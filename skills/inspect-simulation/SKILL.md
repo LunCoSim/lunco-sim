@@ -309,8 +309,9 @@ Use `--sample-seconds 30` for a sustained window; authored and independent
 wall-clock rates must both be within one percent of the requested setting.
 Each rate runs for three seconds before sampling (`--warmup-seconds`); this
 retains all fixed debt and excludes the rate-change presentation transient.
-`--keep-focus` leaves focus unchanged, so report any transitions. `--no-vsync`
-is a presentation diagnostic and does not qualify ordinary desktop pacing.
+`--keep-focus` leaves focus unchanged, so report any transitions. `--vsync`
+is a display-paced presentation diagnostic and does not qualify ordinary
+desktop pacing.
 `--check-modelica-hud` adds the production running/pause/clear gate after rate
 measurement and captures the visible meter. The meter reports actual completion
 bursts; its one-second rate can differ from the requested pacing cadence.

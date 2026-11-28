@@ -70,7 +70,7 @@ def main():
     started = time.monotonic()
     with ProductionSession(
         args.port, windowed=True, require_readiness=False, env=env,
-        extra_args=["--scene", args.scene, "--no-throttle", "--no-vsync"],
+        extra_args=["--scene", args.scene, "--no-throttle"],
         log_path=output / "runtime.log",
     ) as session:
         pid = session.process.pid

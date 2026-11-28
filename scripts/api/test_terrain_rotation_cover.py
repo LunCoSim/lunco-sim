@@ -62,7 +62,7 @@ def main():
     presentation_args = [] if args.windowed else ['--offscreen', '--record-size', args.record_size]
     with ProductionSession(args.port, windowed=True, env=env, log_path=log,
                            extra_args=['--scene', args.scene, '--render-quality', args.quality,
-                                       '--no-throttle', '--no-vsync', *presentation_args]) as session:
+                                       '--no-throttle', *presentation_args]) as session:
         pid = session.process.pid
         if Path(f'/proc/{pid}/cwd').resolve() != ROOT or Path(f'/proc/{pid}/exe').resolve() != BINARY.resolve():
             raise RuntimeError('owned runtime differs from checkout and production binary')

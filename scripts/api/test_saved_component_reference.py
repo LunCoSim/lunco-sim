@@ -27,7 +27,7 @@ def main():
     assembly = (twin / args.assembly).resolve()
     report = {'binary_sha256': hashlib.file_digest(BINARY.open('rb'), 'sha256').hexdigest()}
     log = args.output / 'runtime.log'
-    with ProductionSession(args.port, windowed=True, extra_args=['--no-throttle', '--no-vsync'], log_path=log) as session:
+    with ProductionSession(args.port, windowed=True, extra_args=['--no-throttle'], log_path=log) as session:
         pid = session.process.pid
         if sys.platform.startswith('linux') and (Path(f'/proc/{pid}/cwd').resolve() != ROOT or Path(f'/proc/{pid}/exe').resolve() != BINARY.resolve()):
             raise RuntimeError('Runtime does not belong to this checkout')

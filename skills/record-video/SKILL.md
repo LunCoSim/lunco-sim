@@ -140,8 +140,8 @@ query("GetOfflineRecordingStatus")
 - NEVER "fix" slowness by freezing the clock for readback or writing
   `TimeUpdateStrategy`/`WinitSettings` anywhere new — each knob has exactly one
   writer (doc §2).
-- `--no-vsync` does NOT speed up recording (measured slower: presenting
-  flat-out starves the save workers).
+- Uncapped presentation (the windowed default) does NOT speed up recording
+  (measured slower: presenting flat-out starves the save workers).
 - Frame pacing, capture, and saving live in `lunco-capture`; the workbench and
   offscreen host install the same capability, while the CLI only arms the
   recorder state the commands use.

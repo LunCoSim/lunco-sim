@@ -23,7 +23,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="hud-visibility-") as config:
         os.environ["LUNCOSIM_CONFIG"] = config
         with ProductionSession(args.port, windowed=True,
-                extra_args=("--no-throttle", "--no-vsync", "--window-pos", "1280x720+0+0"),
+                extra_args=("--no-throttle", "--window-pos", "1280x720+0+0"),
                 log_path=output / "runtime.log") as session:
             pid = session.process.pid
             assert Path(f"/proc/{pid}/cwd").resolve() == ROOT

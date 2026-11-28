@@ -25,8 +25,7 @@ def main():
     for windowed, port in [(False, args.port), (True, args.window_port)]:
         host = "windowed" if windowed else "headless"
         with ProductionSession(port, windowed=windowed,
-                               extra_args=["--scene", "scenes/base/lunar_surface.usda",
-                                           "--no-vsync", "--no-throttle"],
+                               extra_args=["--scene", "scenes/base/lunar_surface.usda", "--no-throttle"],
                                log_path=output / f"{host}.log") as session:
             pid = session.process.pid
             assert Path(f"/proc/{pid}/cwd").resolve() == ROOT

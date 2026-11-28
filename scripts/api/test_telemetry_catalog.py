@@ -102,7 +102,7 @@ def main() -> None:
     if not scene.is_file():
         raise RuntimeError(f"scene does not exist: {scene}")
     evidence = {"scene": str(scene), "entity": args.entity, "source_port": args.source_port, "cycles": args.cycles, "measurements": []}
-    with ProductionSession(args.api_port, windowed=True, extra_args=["--scene", str(scene), "--render-quality", "high", "--no-vsync", "--no-throttle"], log_path=ROOT / "target/telemetry-catalog-runtime.log") as session:
+    with ProductionSession(args.api_port, windowed=True, extra_args=["--scene", str(scene), "--render-quality", "high", "--no-throttle"], log_path=ROOT / "target/telemetry-catalog-runtime.log") as session:
         process_root = Path(f"/proc/{session.process.pid}")
         if process_root.exists():
             if (process_root / "cwd").resolve() != ROOT or (process_root / "exe").resolve() != BINARY.resolve():

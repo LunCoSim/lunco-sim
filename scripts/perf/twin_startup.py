@@ -277,8 +277,7 @@ def main():
         extra_args = ["--scene", str(bootstrap)]
         if not args.startup_only:
             extra_args += ["--render-quality", "high"]
-            if not args.desktop_pacing:
-                extra_args += ["--no-throttle", "--no-vsync"]
+            extra_args += ["--vsync"] if args.desktop_pacing else ["--no-throttle"]
         receipt["launch_args"] = extra_args
         display_context = (private_wayland(window_size, output, receipt, trace_repaints=args.compositor_timing)
                            if args.private_wayland else nullcontext(None))

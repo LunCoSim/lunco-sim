@@ -28,7 +28,7 @@ def main():
     log = output / 'runtime.log'
     rows = []
     with ProductionSession(args.port, windowed=True, log_path=log, extra_args=[
-        '--scene', str(scene), '--render-quality', 'high', '--no-throttle', '--no-vsync',
+        '--scene', str(scene), '--render-quality', 'high', '--no-throttle',
     ]) as session:
         pid = session.process.pid
         if sys.platform.startswith('linux') and (

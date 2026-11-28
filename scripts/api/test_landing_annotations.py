@@ -114,7 +114,7 @@ def main():
         print(f"Headless landing annotations verified: {out}")
         return
     with ProductionSession(args.port, windowed=True, log_path=out / "graphics.log",
-                           extra_args=common + ["--render-quality", "high", "--no-vsync", "--no-throttle"]) as session:
+                           extra_args=common + ["--render-quality", "high", "--no-throttle"]) as session:
         pid = session.process.pid
         if Path(f"/proc/{pid}/cwd").resolve() != ROOT or Path(f"/proc/{pid}/exe").resolve() != BINARY.resolve():
             raise RuntimeError("runtime ownership does not match the checkout")

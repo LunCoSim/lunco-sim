@@ -41,7 +41,7 @@ def main() -> None:
             twin.mkdir()
             (twin / "twin.toml").write_text(f'name = "Callback fixture {index}"\nversion = "0.1.0"\n')
         with ProductionSession(args.port, windowed=True,
-                extra_args=("--no-throttle", "--no-vsync"),
+                extra_args=("--no-throttle",),
                 log_path=artifacts / "runtime.log") as session:
             assert session.process is not None
             process = Path(f"/proc/{session.process.pid}")

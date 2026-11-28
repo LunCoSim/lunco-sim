@@ -2188,7 +2188,7 @@ for a sustained rate gate. Both clocks must agree with the requested rate within
 one percent. Three seconds at each rate precede sampling (`--warmup-seconds`), without
 resetting pending fixed time. This excludes the rate-change transient.
 The default gate tests background pacing; `--keep-focus` leaves focus unchanged
-and requires its actual transitions to be reported. `--no-vsync`
+and requires its actual transitions to be reported. `--vsync`
 and `--no-throttle` are separate diagnostic comparisons, not ordinary desktop
 acceptance. The latter forces continuous host updates while unfocused; it does
 not change the simulation transport clock or fixed timestep.

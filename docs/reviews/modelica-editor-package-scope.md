@@ -17,7 +17,7 @@ There is no editor-side prefix parser, guessed alias, readiness override or
 reload retry. Missing declarations still produce the owning projection error.
 The canonical contract is in `docs/architecture/20-domain-modelica.md`.
 
-Regular `cargo run -j 4 -- --api 4384 --no-vsync --no-throttle` built and launched
+Regular `cargo run -j 4 -- --api 4384 --no-throttle` built and launched
 the production windowed host. The owned PID, executable and checkout were
 verified before API control. Opening the Summer Twin and the maintained
 `assets/models/LunCo/Electrical/SolarPanel.mo` reproduced the failed diagram;

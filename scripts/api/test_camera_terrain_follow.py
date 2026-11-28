@@ -40,7 +40,7 @@ def main():
     os.environ['LUNCOSIM_EPHEMERAL_SETTINGS'] = '1'
     log = output / 'runtime.log'
     with ProductionSession(args.port, windowed=True, log_path=log,
-                           extra_args=['--scene', args.scene, '--no-throttle', '--no-vsync',
+                           extra_args=['--scene', args.scene, '--no-throttle',
                                        '--render-quality', args.quality]) as session:
         pid = session.process.pid
         if Path(f'/proc/{pid}/cwd').resolve() != ROOT or Path(f'/proc/{pid}/exe').resolve() != BINARY.resolve():

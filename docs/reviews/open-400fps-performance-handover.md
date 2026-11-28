@@ -530,7 +530,7 @@ duration. The startup log also reports `environment_sun_light_projection`
 firing on 300/300 gate evaluations; that is a separate ineffective change
 gate, not the source of the measured 56.91 ms present span.
 
-The run requested `--no-vsync`, which selects WGPU `AutoNoVsync`, but the
+The run requested uncapped presentation, which selects WGPU `AutoNoVsync`, but the
 runtime receipt does not record the surface mode selected by the backend. The
 capture localizes the stall to `window.present`; it does not distinguish an
 unsupported-mode fallback from a driver or display-server present wait. The

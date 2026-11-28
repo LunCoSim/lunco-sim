@@ -18,7 +18,7 @@ def main():
     p.add_argument('--camera-path', required=True)
     p.add_argument('--port', type=int, default=4794)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--no-vsync', action='store_true', help='diagnostic uncapped presentation')
+    p.add_argument('--vsync', action='store_true', help='diagnostic display-paced presentation')
     p.add_argument('--no-throttle', action='store_true', help='diagnostic continuous host updates')
     p.add_argument('--companion-pid', type=int, help='require this concurrent process throughout the drive')
     args = p.parse_args()
@@ -46,10 +46,10 @@ def main():
                 'exe': str((proc / 'exe').resolve())}
     initial_companion = companion_snapshot()
     extra_args = ['--scene', args.scene, '--window-pos', '1280x720+0+0']
-    if args.no_vsync:
-        extra_args.append('--no-vsync')
+    if args.vsync:
+        extra_args.append('--vsync')
     if args.no_throttle:
-        extra_args.append('--no-throttle')
+        extra_args.append('--no-throttle',)
     with ProductionSession(args.port, windowed=True, log_path=log,
             extra_args=extra_args) as session:
         pid = session.process.pid
@@ -57,7 +57,7 @@ def main():
             raise RuntimeError('owned runtime cwd does not match this checkout')
         if Path(f'/proc/{pid}/exe').resolve() != BINARY.resolve():
             raise RuntimeError('owned runtime executable does not match LUNCOSIM_BIN')
-        cohort = {'pid': pid, 'binary': str(BINARY.resolve()), 'no_vsync': args.no_vsync,
+        cohort = {'pid': pid, 'binary': str(BINARY.resolve()), 'vsync': args.vsync,
                   'no_throttle': args.no_throttle, 'companion': initial_companion, 'phases': rows}
         def execute(command, **params):
             response = session.post({'type': 'ExecuteCommand', 'command': command, 'params': params})

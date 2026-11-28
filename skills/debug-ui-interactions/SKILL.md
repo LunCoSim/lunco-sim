@@ -200,7 +200,7 @@ installed endpoint for fresh input. Verify completed deferred stop verdicts as
 well as input. Nested commands keep their caller's phase and capabilities;
 physical queue placement cannot grant a new authoring context. Its Rhai library
 supplies the assertions. The wrapper uses
-`--no-throttle --no-vsync` and rejects gestures that exceed the click-duration
+`--no-throttle` with the default uncapped presentation and rejects gestures that exceed the click-duration
 limit, so a stretched gesture cannot produce a false pass.
 When a UI hook reads a collection of USD prims, request the member list once
 and use `QueryUsdPrims` for their needed attributes, schemas, or relationships;

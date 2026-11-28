@@ -47,8 +47,8 @@ joins the presentation owner. Main-world extraction and application work can
 therefore overlap the outgoing native present without dropping frames, changing
 simulation admission or accessing simulation state from the render thread.
 
-The interactive `--no-vsync` request prefers Mailbox, with supported Immediate
-then FIFO selection by Bevy. The actual configured mode and supported modes are
+Interactive windows present uncapped by default: Mailbox, with supported
+Immediate then FIFO selection by Bevy. `--vsync` selects display-paced FIFO. The actual configured mode and supported modes are
 logged at surface configuration; Tracy `surface_acquire` and `surface_present`
 measure their separate costs. Surface throughput can still bound interactive
 frame cadence; this is not a separate simulation clock.

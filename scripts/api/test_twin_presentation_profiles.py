@@ -21,7 +21,7 @@ def main():
         if target.suffix == '.fixture': target = target.with_suffix('')
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
-    with ProductionSession(args.port, windowed=True, extra_args=('--no-throttle', '--no-vsync'), log_path=args.log) as session:
+    with ProductionSession(args.port, windowed=True, extra_args=('--no-throttle',), log_path=args.log) as session:
         pid = session.process.pid
         assert Path(f'/proc/{pid}/cwd').resolve() == ROOT
         assert Path(f'/proc/{pid}/exe').resolve() == BINARY.resolve()

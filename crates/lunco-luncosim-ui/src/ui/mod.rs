@@ -449,8 +449,9 @@ impl Plugin for LunCoSimUiPlugin {
         #[cfg(all(feature = "package-icons", not(target_arch = "wasm32")))]
         app.add_systems(Update, install_window_icon);
         app.insert_resource(InitialScenePath(self.config.initial_scene.clone()));
-        // Winit frame pacing. Continuous while focused lets vsync (Fifo present /
-        // requestAnimationFrame on web) act as the frame timer; ReactiveLowPower
+        // Winit frame pacing. Continuous while focused lets the present mode act
+        // as the frame timer (uncapped by default, display-paced FIFO with
+        // `--vsync`, requestAnimationFrame on web); ReactiveLowPower
         // keeps fans quiet when backgrounded and idle. Networked windows stay Continuous
         // unfocused so lightyear keepalives keep flowing (one of two side-by-side
         // windows is always unfocused; the default ~1 FPS throttle starves the

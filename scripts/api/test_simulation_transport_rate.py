@@ -39,8 +39,8 @@ def main():
     parser.add_argument("--check-modelica-hud", action="store_true")
     parser.add_argument("--keep-focus", action="store_true",
                         help="leave desktop focus unchanged instead of testing background pacing")
-    parser.add_argument("--no-vsync", action="store_true",
-                        help="diagnostic presentation comparison; not normal desktop acceptance")
+    parser.add_argument("--vsync", action="store_true",
+                        help="diagnostic display-paced presentation comparison")
     parser.add_argument("--no-throttle", action="store_true",
                         help="diagnostic host cadence comparison; not normal desktop acceptance")
     args = parser.parse_args()
@@ -63,7 +63,7 @@ def main():
                       LUNCO_ASSET_ROOT=str(ROOT / "assets"),
                       LUNCOSIM_CONFIG=str(output / "config"))
     log_path = output / "app.log"
-    extra_args = ("--scene", args.scene) + (("--no-vsync",) if args.no_vsync else ())
+    extra_args = ("--scene", args.scene) + (("--vsync",) if args.vsync else ())
     if args.no_throttle:
         extra_args += ("--no-throttle",)
     with ProductionSession(args.port, windowed=True,

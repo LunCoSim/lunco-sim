@@ -21,7 +21,7 @@ def main():
     receipt = {"binary_sha256": hashlib.sha256(BINARY.read_bytes()).hexdigest(),
                "port": args.port, "windowed": args.windowed}
     with ProductionSession(args.port, windowed=args.windowed,
-                           extra_args=["--no-vsync", "--no-throttle", "--scene",
+                           extra_args=["--no-throttle", "--scene",
                                        "scenes/tests/twin_session_retirement/replacement/replacement.usda"],
                            log_path=output / "app.log") as session:
         pid = session.process.pid

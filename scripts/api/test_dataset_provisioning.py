@@ -163,7 +163,7 @@ def main():
 
     try:
         with ProductionSession(args.port, windowed=True, log_path=log,
-                               extra_args=("--no-throttle", "--no-vsync")) as session, release_transfers_before_exit():
+                               extra_args=("--no-throttle",)) as session, release_transfers_before_exit():
             pid = session.process.pid
             if Path(f"/proc/{pid}/cwd").resolve() != ROOT or Path(f"/proc/{pid}/exe").resolve() != BINARY.resolve():
                 raise RuntimeError("session binary/cwd does not match the task checkout")

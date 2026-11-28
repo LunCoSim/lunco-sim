@@ -34,7 +34,7 @@ def main():
     deadline = time.monotonic() + args.timeout
     with ProductionSession(args.port, windowed=True, require_readiness=False, env=env,
                            log_path=log, extra_args=["--scene", args.scene, "--offscreen",
-                           "--record-size", "640x360", "--no-throttle", "--no-vsync",
+                           "--record-size", "640x360", "--no-throttle",
                            "--record-offline", str(numbered), "--record-frames", "6"]) as session:
         pid = session.process.pid
         assert Path(f"/proc/{pid}/cwd").resolve() == ROOT

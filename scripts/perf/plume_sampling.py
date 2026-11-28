@@ -35,7 +35,7 @@ def main():
                   ['ps', '-eo', 'pid,comm,%cpu,%mem'], text=True)}
     with ProductionSession(args.port, windowed=True, log_path=output / 'authoring.log',
             extra_args=('--scene', 'scenes/tests/rocket_engine_plume_defaults.usda',
-                        '--render-quality', 'high', '--no-throttle', '--no-vsync')) as session:
+                        '--render-quality', 'high', '--no-throttle')) as session:
         def cmd(command, **params):
             result = session.post({'type': 'ExecuteCommand', 'command': command, 'params': params})
             if result.get('error'):
@@ -106,7 +106,7 @@ def main():
     # verifies its published scalar values; only the integration budget varies.
     with ProductionSession(args.port, windowed=True, log_path=log,
             extra_args=('--scene', str(fixture), '--render-quality', 'high',
-                        '--no-throttle', '--no-vsync')) as session:
+                        '--no-throttle')) as session:
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             flame = entity('/World/Engine/Exhaust/Flame')

@@ -54,7 +54,7 @@ def main() -> None:
     output.mkdir(parents=True, exist_ok=False)
     saved = output / "participant-twin"
     with ProductionSession(args.port, windowed=True,
-                           extra_args=("--no-throttle", "--no-vsync", "--window-pos", "1280x720+0+0"),
+                           extra_args=("--no-throttle", "--window-pos", "1280x720+0+0"),
                            log_path=output / "runtime.log") as session:
         pid = session.process.pid
         if Path(f"/proc/{pid}/cwd").resolve() != ROOT or Path(f"/proc/{pid}/exe").resolve() != BINARY.resolve():

@@ -59,7 +59,7 @@ physics-time conservation check passes, and registered runtime diagnostics
 are clear. The window changes focus during measurement and presentation drops
 to roughly 1 FPS, so it is not a stable-focus comparison.
 
-A separate fifteen-second `--no-vsync` diagnostic restores approximately
+A separate fifteen-second uncapped-presentation diagnostic restores approximately
 60.61 FPS but completes only 2.359340x. Electrical worker mean is 2.555 ms;
 recent fixed service median/p95 is 2.828/4.092 ms. Registered diagnostics are
 clear. Concurrent builds and a foreign simulator remain active. These two

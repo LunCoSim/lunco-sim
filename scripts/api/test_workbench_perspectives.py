@@ -16,7 +16,7 @@ def main() -> None:
     title = "Scene-free workbench" if args.scene_free else "Workbench perspectives"
     count = 8 if args.scene_free else 28
     scenario = "workbench_scene_free" if args.scene_free else "workbench_perspectives"
-    extra = ("--no-throttle", "--no-vsync") if args.scene_free else ("--no-throttle", "--no-vsync", "--scene", "scenes/fixtures/usd_query_api/site.usda")
+    extra = ("--no-throttle",) if args.scene_free else ("--no-throttle", "--scene", "scenes/fixtures/usd_query_api/site.usda")
     output = ROOT / "target" / ("workbench-scene-free" if args.scene_free else "workbench-perspectives")
     output.mkdir(parents=True, exist_ok=True)
     log = output / "runtime.log"

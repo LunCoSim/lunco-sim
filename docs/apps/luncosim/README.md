@@ -227,7 +227,7 @@ actually parses, so prefer it if this table and the binary ever disagree.
 | `--record-frames <N>` | Stop a one-shot recording after `N` frames; requires `--record-offline`. |
 | `--record-size <WxH>` | Set the offscreen render target size. Defaults to 1280x720. |
 | `--offscreen` | Use the GPU-backed windowless capture path; combine with `--record-offline` for a one-shot take. |
-| `--no-vsync` | Disable VSync. FPS will not be capped by the display refresh rate. |
+| `--vsync` | Pace presentation to the display refresh (FIFO). Without it the window presents uncapped (Mailbox, falling back to Immediate and then FIFO). |
 | `--no-throttle` | Disable background throttling. The window will update at full rate even when unfocused. |
 | `--log-diag` | Enable Bevy's `LogDiagnosticsPlugin` to print FPS, FrameTime, and physics stats to the console. |
 | `--console` | Windows desktop builds: enable the debug console for this launch without changing the saved preference. |
@@ -237,8 +237,9 @@ actually parses, so prefer it if this table and the binary ever disagree.
 | `--cert <PATH>` | TLS certificate for `--host`: a certbot live dir, or a cert file (then pair with `--key`). Omit both for a dev self-signed cert. See [OPS](OPS.md). |
 | `--key <PATH>` | TLS private key, when `--cert` names a file rather than a directory. |
 
-Measuring FPS? Always pass `--no-vsync --no-throttle` — otherwise you are timing
-the compositor and the unfocused power-save throttle, not the renderer.
+Measuring FPS? Always pass `--no-throttle` and do not pass `--vsync` — otherwise
+you are timing the unfocused power-save throttle or the display refresh, not
+the renderer.
 
 ### Windows debug console
 

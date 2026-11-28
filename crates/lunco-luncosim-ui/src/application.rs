@@ -287,7 +287,7 @@ mod render_profile_tests {
 
 /// Usage text for `--help`. Every flag here is one the binary ACTUALLY parses,
 /// and they are spread across crates — this crate (`--no-ui`, `--api`, `--scene`,
-/// `--no-vsync`, `--log-diag`), `ui::mod` (`--no-throttle`),
+/// `--vsync`, `--log-diag`), `ui::mod` (`--no-throttle`),
 /// `lunco_networking::NetworkMode::from_args` (`--host`, `--connect`),
 /// `lunco_networking::server::resolve_cert_paths` (`--cert`, `--key`) and
 /// `lunco_workbench_window::window_placement` (`--window-pos`). Grep all of them before
@@ -363,7 +363,8 @@ PERFORMANCE:
                          shadow, sky cubemap, lunar terrain, LOD and tessellation
                          budgets. It applies to GPU-backed runs only and does not
                          replace the shaders authored by the USD scene.
-        --no-vsync       Uncap the frame rate (present without vsync).
+        --vsync          Pace presentation to the display refresh (FIFO vsync).
+                         Without it the window presents uncapped.
         --no-throttle    Keep running at full rate while unfocused.
         --headless-max-speed
                          With --no-ui, run the fixed simulation lattice as fast
@@ -379,8 +380,8 @@ SUBCOMMAND:
     test --scene PATH    Run an authored scene's Rhai regression test headless.
                          Deterministic; exits 0=PASS, 1=FAIL, 2=no verdict.
 
-Measuring FPS? Use --no-vsync --no-throttle, else you are timing the
-compositor and the unfocused power-save throttle, not the renderer.",
+Measuring FPS? Use --no-throttle, else an unfocused window is timed by the
+power-save throttle, not the renderer; do not pass --vsync.",
     )
 }
 
@@ -708,7 +709,7 @@ fn default_plugins_with_profile(
     // window-build time, so they're computed here rather than in the UI plugin.
     let (window_title, present_mode) = {
         let args: Vec<String> = std::env::args().collect();
-        let no_vsync = args.iter().any(|a| a == "--no-vsync");
+        let vsync = args.iter().any(|a| a == "--vsync");
         // Networked side-by-side windows: one is ALWAYS unfocused, and an
         // unfocused window under `Fifo` (vsync) can block on present when the
         // compositor stops servicing it — which stalls the WHOLE update loop
@@ -732,12 +733,14 @@ fn default_plugins_with_profile(
             Some(p) => format!("LunCoSim — Listening on {p}"),
             None => "LunCoSim".to_string(),
         };
-        // Prefer mailbox for interactive rendering: the backend selects the
-        // supported mode, falling back to Immediate and then FIFO.
-        let present = if no_vsync || networked {
-            bevy::window::PresentMode::Mailbox
-        } else {
+        // Interactive rendering presents uncapped by default: Mailbox, which
+        // the backend resolves to Immediate and then FIFO when unsupported.
+        // `--vsync` opts into display-paced FIFO; networked windows never block
+        // on present.
+        let present = if vsync && !networked {
             bevy::window::PresentMode::Fifo
+        } else {
+            bevy::window::PresentMode::Mailbox
         };
         (title, present)
     };

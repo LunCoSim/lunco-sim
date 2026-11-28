@@ -39,7 +39,6 @@ cargo build -p lunco-luncosim --features tracy -j 4
 setsid env WINIT_UNIX_BACKEND=x11 \
   target/debug/luncosim \
   --api 4133 \
-  --no-vsync \
   --no-throttle \
   --log-diag \
   --scene /home/rod/Documents/models/summer_space_school/space-school-twin/sim/scenes/traverse_apollo15.usda \
@@ -84,7 +83,7 @@ steady-state frame regression.
 ### Clean runtime
 
 - Scene: `traverse_apollo15.usda` from Summer Space School.
-- Mode: windowed, X11, High quality, `--no-vsync --no-throttle --log-diag`.
+- Mode: windowed, X11, High quality, uncapped presentation, `--no-throttle --log-diag`.
 - Settled entity count: approximately **4008**.
 - Observed settled diagnostics: roughly **50–113 FPS**, with the stable tail
   commonly around **80–90 FPS** and frame times around **13–16 ms**.
