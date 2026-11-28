@@ -465,6 +465,7 @@ fn restore_graph_view(world: &mut World, view: &WorkspaceGraphViewState) {
                     target_gid: GlobalEntityId::from_raw(signal.target),
                     signal: signal.signal.clone(),
                     caption: signal.caption.clone(),
+                    units: Vec::new(),
                 })
                 .collect(),
         ),

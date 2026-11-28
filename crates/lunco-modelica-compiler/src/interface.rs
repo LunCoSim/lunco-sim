@@ -199,6 +199,7 @@ impl ModelicaCompiler {
                         observable,
                         description: variable.description().map(str::to_owned),
                         unit: variable.unit().map(str::to_owned),
+                        display_unit: variable.display_unit().map(str::to_owned),
                         minimum: minimum.as_ref().map(|values| values[index].clone()),
                         maximum: maximum.as_ref().map(|values| values[index].clone()),
                     };

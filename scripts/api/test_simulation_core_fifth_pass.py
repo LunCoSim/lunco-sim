@@ -17,7 +17,7 @@ CASES = {
     "modelica": ("simulation_core_fifth_modelica", "MODELICA FIFTH PASS", 10),
     "joints": ("simulation_core_fifth_joints", "SIMULATION CORE FIFTH JOINTS", 16),
     "gravity": ("simulation_core_fifth_gravity", "SIMULATION CORE FIFTH GRAVITY", 10),
-    "allocator": ("simulation_core_fifth_allocator", "SIMULATION CORE FIFTH ALLOCATOR", 14),
+    "allocator": ("simulation_core_fifth_allocator", "SIMULATION CORE FIFTH ALLOCATOR", 18),
     "dual-actuator": ("simulation_core_fifth_actuation", "SIMULATION CORE FIFTH ACTUATION dual", 10),
     "mass-wake": ("simulation_core_fifth_actuation", "SIMULATION CORE FIFTH ACTUATION mass_wake", 8),
     "inverse-mass-overflow": ("simulation_core_fifth_actuation", "SIMULATION CORE FIFTH ACTUATION inverse_mass_overflow", 10),

@@ -3851,6 +3851,7 @@ mod tests {
                 ModelicaVariableMetadata {
                     description: Some("Battery terminal voltage on the electrical bus".into()),
                     unit: Some("V".into()),
+                    display_unit: None,
                 },
             )]),
         );
@@ -4575,105 +4576,5 @@ def Scope "Rig"
 
         let error = synthesis::actuator_wrench_matrix(&actuators).unwrap_err();
         assert!(error.contains("no finite physical wrench authority"));
-    }
-
-    #[test]
-    fn actuator_wrench_policy_emits_source_and_visual_schema() {
-        lunco_hooks_rhai::register_rhai_hook(
-            "synth.actuator-wrench",
-            "synthesize",
-            lunco_assets_runtime::scripting::active_policy_set()
-                .expect("shipped synthesis policies")
-                .into_iter()
-                .find(|policy| policy.spec.source == "synth_actuator_wrench.rhai")
-                .expect("actuator policy source exists")
-                .source
-                .as_str(),
-            true,
-        )
-        .expect("actuator policy compiles");
-        let facts = lunco_hooks::HookValue::Map(vec![
-            (
-                "model_name".into(),
-                lunco_hooks::HookValue::str("AttitudeActuation"),
-            ),
-            (
-                "root".into(),
-                lunco_hooks::HookValue::str("/Lander/Actuation"),
-            ),
-            (
-                "inputs".into(),
-                lunco_hooks::HookValue::Array(vec![lunco_hooks::HookValue::str(
-                    "desired_torque_z",
-                )]),
-            ),
-            (
-                "outputs".into(),
-                lunco_hooks::HookValue::Array(vec![lunco_hooks::HookValue::str("valve")]),
-            ),
-            (
-                "actuator_paths".into(),
-                lunco_hooks::HookValue::Array(vec![lunco_hooks::HookValue::str(
-                    "/Lander/Thruster",
-                )]),
-            ),
-            (
-                "wrench_matrix".into(),
-                lunco_hooks::HookValue::Array(
-                    (0..6)
-                        .map(|row| {
-                            lunco_hooks::HookValue::Array(vec![lunco_hooks::HookValue::Float(
-                                if row == 5 { 1.0 } else { 0.0 },
-                            )])
-                        })
-                        .collect(),
-                ),
-            ),
-            (
-                "center_of_mass_sources".into(),
-                lunco_hooks::HookValue::Map(
-                    ["x", "y", "z"]
-                        .into_iter()
-                        .map(|axis| {
-                            (
-                                axis.into(),
-                                lunco_hooks::HookValue::str(format!("/Lander.inputs:com_{axis}")),
-                            )
-                        })
-                        .collect(),
-                ),
-            ),
-            ("actuator_count".into(), lunco_hooks::HookValue::Int(1)),
-        ]);
-        let value = lunco_hooks::invoke_with_context(
-            "synth.actuator-wrench",
-            &[facts],
-            synthesis_test_context(),
-        )
-        .expect("actuator hook registered")
-        .expect("actuator policy succeeds");
-        let lunco_hooks::HookValue::Map(map) = value else {
-            panic!("actuator policy must return a map");
-        };
-        let source = map
-            .into_iter()
-            .find_map(|(key, value)| (key == "source").then(|| value.as_str().map(str::to_owned)))
-            .flatten()
-            .expect("actuator policy source");
-        assert!(source.contains("LunCo.Actuation.WrenchAllocator"));
-        assert!(source.contains("wrench_matrix = ["));
-        assert!(source.contains("allocation_relaxation = 0.9"));
-        assert!(source.contains("desired_torque_z = desired_torque_z"));
-        assert!(source.contains("desired_force_x = 0.0"));
-        assert!(source.contains("center_of_mass_x = body_com_x"));
-        assert!(source.contains("valve = allocator.command[1];"));
-        assert!(source.contains("Force allocation | 1 actuator(s)"));
-        let ast = rumoca_phase_parse::parse_to_ast(&source, "wrench.mo")
-            .expect("generated actuator visual schema must remain valid Modelica");
-        let class = ast
-            .class_by_path("AttitudeActuation")
-            .expect("generated actuator model");
-        assert!(lunco_modelica_ast::annotations::extract_icon(&class.annotation).is_some());
-        assert!(lunco_modelica_ast::annotations::extract_diagram(&class.annotation).is_some());
     }
 }

@@ -46,7 +46,9 @@ fn on_tick(me,ctx) {
             ops.push(attr(ROOT,"lunco:synthesizer","token","\"actuator-wrench\""));
             ops.push(attr(ROOT,"collection:components:expansionRule","token","\"explicitOnly\""));
             ops.push(#{SetRelationship:#{edit_target:"@runtime@",path:ROOT,name:"collection:components:includes",targets:[MOUNT]}});
-            for name in ["desired_force_x","desired_force_y","desired_force_z","desired_torque_x","desired_torque_y","desired_torque_z"] {
+            // desired_torque_x stays undeclared: the policy must default an
+            // absent demand to zero instead of inventing an input.
+            for name in ["desired_force_x","desired_force_y","desired_force_z","desired_torque_y","desired_torque_z"] {
                 ops.push(attr(ROOT,"inputs:"+name,"double",if name=="desired_force_y" {"10"} else {"0"}));
             }
             ops.push(attr(ROOT,"outputs:valve","double","0"));
@@ -74,6 +76,14 @@ fn on_tick(me,ctx) {
                 && row.input_bindings.body_com_y==BODY+".inputs:com_y"
                 && row.input_bindings.body_com_z==BODY+".inputs:com_z","generated inputs bind the exact native body's three COM ports"));
             this.checks.push(t_true(row.source.contains("center_of_mass_x = body_com_x"),"generated Modelica consumes live COM inputs"));
+            let source=row.source;
+            this.checks.push(t_true(source.contains("LunCo.Actuation.WrenchAllocator") && source.contains("wrench_matrix = [")
+                && source.contains("allocation_relaxation = 0.9"),"generated source instantiates the shared allocator with its wrench matrix"));
+            this.checks.push(t_true(source.contains("desired_torque_z = desired_torque_z") && source.contains("desired_torque_x = 0.0")
+                && !source.contains("input Real desired_torque_x"),"declared demands are wired and an undeclared demand is zero"));
+            this.checks.push(t_true(source.contains("valve = allocator.command[1];"),"the actuator command output is wired"));
+            this.checks.push(t_true(source.contains("Force allocation | 1 actuator(s)") && source.contains("Icon(coordinateSystem(")
+                && source.contains("Diagram(coordinateSystem(") && !source.contains("\\n"),"generated source carries the visual schema without escaped newlines"));
             this.checks.push(t_true(near(port(BODY,"com_x"),1.0),"native authored COM is admitted"));
             this.checks.push(t_true(near(port(ROOT,"valve"),1.0),"COM at actuator mount produces force without a spurious torque penalty"));
             this.checks.push(t_true(query("QueryPhysicsState",#{id:find_path(BODY)}).computed_inertia_finite,"initial native mass properties remain finite"));

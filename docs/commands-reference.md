@@ -4230,6 +4230,8 @@ actually call, with the fields the deserializer actually accepts. See the
 | `plot` | `u64` |   |
 | `x_label` | `Option < String >` |   |
 | `y_label` | `Option < String >` |   |
+| `y_units` | `Option < Vec < PlotUnit > >` |  Units the plot may present its values in, the default first; an empty  list draws stored units. Replacing the list keeps the selected unit when  it is still offered. |
+| `y_unit` | `Option < String >` |  Select one offered unit by symbol; empty selects the default. |
 | `y_reference_range` | `Option < Vec < f64 > >` |  Empty clears the reference range; otherwise exactly two increasing,  finite values in the plotted signal's units. Autoscaling can expand it. |
 | `line_width` | `Option < f32 >` |   |
 | `series_color` | `Option < Vec < u8 > >` |  Empty restores automatic colours; otherwise exactly three RGB bytes. |

@@ -111,6 +111,15 @@ late-starting sensor or an idle channel therefore stays aligned with the other
 measurements. Y scales and units remain independent; phase-space X bindings
 are not linked. `ConfigureSignalGrid.sync_time_axes:false` opts out.
 `InspectSignalGrid` reports the selected mode and common native time interval.
+Plot units are offered by the configurer, not inferred by the plot. Give each
+`ConfigureSignalGrid` entry `units:[#{symbol, scale, offset}]` (or set
+`ConfigureLinePlot.y_units`), default first; the plot draws a stored value `v`
+as `v * scale + offset`, labels the Y axis with the selected symbol, transforms
+the reference range, and lists the units in its context menu (`y_unit` selects
+one). Resolve the list from the channel's `unit`/`display_unit` with
+`engineering_units::plot_units(unit, display_unit)` so the shared UCUM catalog
+stays the only vocabulary; Crater Cup's `plot_units` is the exemplar. Without
+offered units a plot draws the stored unit.
 For captured charts, `show_hover_values:false` hides hover readouts and
 crosshairs without hiding axes or changing the recorded samples.
 

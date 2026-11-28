@@ -55,6 +55,8 @@ pub struct ModelicaSourceSnapshot {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelicaScalarMetadata {
     pub unit: Option<String>,
+    /// Declared `displayUnit`, the unit the value is presented in.
+    pub display_unit: Option<String>,
     pub description: Option<String>,
     pub minimum: Option<f64>,
     pub maximum: Option<f64>,

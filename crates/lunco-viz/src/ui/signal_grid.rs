@@ -9,7 +9,7 @@ use lunco_core::{Command, GlobalEntityId, on_command, register_commands};
 use lunco_workbench_core::{InstancePanel, PanelCtx, PanelId, PanelSlot};
 use serde::{Deserialize, Serialize};
 
-use crate::kinds::line_plot::{LINE_PLOT_KIND, LinePlotStyle};
+use crate::kinds::line_plot::{LINE_PLOT_KIND, LinePlotStyle, PlotUnit, validate_plot_units};
 use crate::panel::VizPanel;
 use crate::view::ViewTarget;
 use crate::viz::{SignalBinding, VisualizationConfig};
@@ -23,6 +23,10 @@ pub struct SignalGridEntry {
     pub signal: String,
     /// Human quantity name. Empty uses the shared signal label policy.
     pub caption: String,
+    /// Units the plot may present this signal in, the default first. Empty
+    /// draws the signal's stored unit.
+    #[serde(default)]
+    pub units: Vec<PlotUnit>,
 }
 
 /// Compose 1–64 active scalar channels as independent native line plots.
@@ -147,8 +151,9 @@ pub(super) fn configure_signal_grid(
             } else {
                 entry.caption.clone()
             };
+            validate_plot_units(&entry.units)?;
             let unit = meta.and_then(|m| m.unit.clone());
-            Ok((source, caption, unit))
+            Ok((source, caption, unit, entry.units.clone()))
         })
         .collect::<Result<Vec<_>, String>>()?;
     let previous = grids
@@ -157,7 +162,7 @@ pub(super) fn configure_signal_grid(
         .map(|g| g.plots.clone())
         .unwrap_or_default();
     let mut plots = Vec::with_capacity(resolved.len());
-    for (source, caption, unit) in resolved {
+    for (source, caption, unit, units) in resolved {
         let existing = previous.iter().copied().find(|id| {
             registry
                 .get(*id)
@@ -177,9 +182,10 @@ pub(super) fn configure_signal_grid(
         config.title = caption.clone();
         let mut style = LinePlotStyle::load(&config);
         style.caption = Some(caption);
-        if existing.is_none() {
+        if existing.is_none() && units.is_empty() {
             style.y_label = unit;
         }
+        style.set_units(units);
         style.save(&mut config);
         registry.insert(config);
         plots.push(id);
@@ -324,7 +330,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectSignalGridProvider {
             parameters: Some(vec![]),
             exactly_one_of: vec![],
             response: Some(
-                "Grids with ordered plot ids; style each through ConfigureLinePlot.".into(),
+                "Grids with ordered plot ids and each plot's selected and offered Y units; style each through ConfigureLinePlot.".into(),
             ),
         }
     }
@@ -332,10 +338,25 @@ impl lunco_api::queries::ApiQueryProvider for InspectSignalGridProvider {
         use lunco_api_core::api_value;
         let mut grids: Vec<_> = world.resource::<SignalGrids>().0.iter().collect();
         grids.sort_by_key(|(id, _)| **id);
+        let registry = world.resource::<VisualizationRegistry>();
+        let plot_units = |plots: &[VizId]| {
+            plots
+                .iter()
+                .filter_map(|id| registry.get(*id).map(|config| (id, LinePlotStyle::load(config))))
+                .map(|(id, style)| {
+                    api_value!({
+                        "plot": id.raw(),
+                        "unit": style.presentation_unit().map(|unit| unit.symbol.clone()),
+                        "offered": style.y_units.iter().map(|unit| unit.symbol.clone()).collect::<Vec<_>>(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
         Ok(Some(
             api_value!({"grids": grids.into_iter().map(|(id, grid)| api_value!({
             "grid": *id, "title": grid.title.clone(), "columns": grid.columns,
             "plots": grid.plots.iter().map(|id| id.raw()).collect::<Vec<_>>(),
+            "plot_units": plot_units(&grid.plots),
             "sync_time_axes": grid.sync_time_axes,
             "time_span_s": grid_time_span(grid, world.resource::<VisualizationRegistry>(), world.resource::<SignalRegistry>(), None)
         })).collect::<Vec<_>>()}),
@@ -373,6 +394,7 @@ mod tests {
                     target_gid: owner_gid,
                     signal: "late_sensor".into(),
                     caption: "Late sensor".into(),
+                    units: Vec::new(),
                 }],
                 sync_time_axes: None,
             },

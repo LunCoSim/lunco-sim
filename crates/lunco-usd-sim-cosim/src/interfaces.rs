@@ -374,12 +374,16 @@ fn publish(
                 .declarations
                 .iter()
                 .filter_map(|(name, declaration)| {
-                    (declaration.description.is_some() || declaration.unit.is_some()).then(|| {
+                    (declaration.description.is_some()
+                        || declaration.unit.is_some()
+                        || declaration.display_unit.is_some())
+                    .then(|| {
                         (
                             name.clone(),
                             lunco_modelica_ast::ast_extract::ModelicaVariableMetadata {
                                 description: declaration.description.clone(),
                                 unit: declaration.unit.clone(),
+                                display_unit: declaration.display_unit.clone(),
                             },
                         )
                     })

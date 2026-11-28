@@ -439,6 +439,7 @@ fn model_signal_meta(
     SignalMeta {
         description: compiled.and_then(|entry| entry.description.clone()),
         unit: compiled.and_then(|entry| entry.unit.clone()),
+        display_unit: compiled.and_then(|entry| entry.display_unit.clone()),
         provenance: Some("modelica".to_string()),
         group_path: layout
             .and_then(|layout| layout.group_path(name))
@@ -623,6 +624,7 @@ mod tests {
             ModelicaScalarMetadata {
                 description: Some("Current delivered by the member".to_string()),
                 unit: Some("A".to_string()),
+                display_unit: Some("mA".to_string()),
                 ..Default::default()
             },
         );
@@ -630,6 +632,7 @@ mod tests {
         model.variable_metadata = Some(Arc::new(metadata));
         let meta = model_signal_meta(&model, None, "member_current");
         assert_eq!(meta.unit.as_deref(), Some("A"));
+        assert_eq!(meta.display_unit.as_deref(), Some("mA"));
         assert_eq!(
             meta.description.as_deref(),
             Some("Current delivered by the member")

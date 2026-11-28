@@ -282,6 +282,10 @@ pub struct SignalMeta {
     pub description: Option<String>,
     /// Physical unit, e.g. `"kg"`, `"N"`, `"m/s"`.
     pub unit: Option<String>,
+    /// Unit the producer asks presentations to show the value in, such as a
+    /// Modelica `displayUnit`. Values stay in [`Self::unit`].
+    #[serde(default)]
+    pub display_unit: Option<String>,
     /// Free-form tag naming who created the signal: `"modelica"`, `"avian"`, `"script"`,
     /// `"telemetry"`. Lets the inspector group signals by provenance.
     pub provenance: Option<String>,

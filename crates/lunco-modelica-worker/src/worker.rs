@@ -371,6 +371,7 @@ fn build_live_stepper(
                 name,
                 lunco_modelica_runtime::ModelicaScalarMetadata {
                     unit: declaration.unit,
+                    display_unit: declaration.display_unit,
                     description: declaration.description,
                     minimum: bound(declaration.minimum.as_ref()),
                     maximum: bound(declaration.maximum.as_ref()),

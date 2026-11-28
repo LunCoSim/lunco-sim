@@ -50,6 +50,37 @@ pub(crate) struct LinePlotFitRequested {
     pub(crate) viz: lunco_viz_core::VizId,
 }
 
+/// One unit a plot can present its values in. A stored value `v` is drawn as
+/// `v * scale + offset`, so `symbol` names the unit of the drawn axis. The
+/// plot's configurer resolves these from the shared unit vocabulary; the plot
+/// only applies the linear transform.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct PlotUnit {
+    pub symbol: String,
+    pub scale: f64,
+    pub offset: f64,
+}
+
+/// Reject an offered unit list the plot could not apply exactly.
+pub(crate) fn validate_plot_units(units: &[PlotUnit]) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for unit in units {
+        if unit.symbol.trim().is_empty() {
+            return Err("plot unit symbol must not be empty".into());
+        }
+        if !seen.insert(unit.symbol.as_str()) {
+            return Err(format!("plot unit `{}` is offered twice", unit.symbol));
+        }
+        if !unit.scale.is_finite() || unit.scale == 0.0 || !unit.offset.is_finite() {
+            return Err(format!(
+                "plot unit `{}` needs a finite nonzero scale and a finite offset",
+                unit.symbol
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// LinePlot-specific options stashed in
 /// [`VisualizationConfig::style`]. Serialised as JSON for on-disk
 /// round-trip. All fields optional — missing fields keep default
@@ -73,6 +104,13 @@ pub struct LinePlotStyle {
     pub x_label: Option<String>,
     #[serde(default)]
     pub y_label: Option<String>,
+    /// Units the plotted values can be presented in, the default first. Empty
+    /// draws values in the unit they are stored in.
+    #[serde(default)]
+    pub y_units: Vec<PlotUnit>,
+    /// Selected entry of `y_units` by symbol; `None` selects the first.
+    #[serde(default)]
+    pub y_unit: Option<String>,
     /// Values kept visible during automatic scaling; data may expand beyond
     /// this interval. Prevents a steady signal magnifying floating-point noise.
     #[serde(default)]
@@ -141,6 +179,8 @@ impl Default for LinePlotStyle {
             x_persisted_signal: None,
             x_label: None,
             y_label: None,
+            y_units: Vec::new(),
+            y_unit: None,
             y_reference_range: None,
             log_y: false,
             line_width: default_line_width(),
@@ -189,6 +229,35 @@ impl LinePlotStyle {
     }
     pub(crate) fn save(&self, config: &mut VisualizationConfig) {
         config.style = serde_json::to_value(self).unwrap_or(serde_json::Value::Null);
+    }
+    /// The unit values are drawn in, when the plot offers alternatives.
+    pub fn presentation_unit(&self) -> Option<&PlotUnit> {
+        match &self.y_unit {
+            Some(symbol) => self.y_units.iter().find(|unit| &unit.symbol == symbol),
+            None => self.y_units.first(),
+        }
+    }
+    /// Authored Y title, otherwise the selected presentation unit.
+    pub fn y_axis_label(&self) -> Option<String> {
+        self.y_label
+            .clone()
+            .or_else(|| self.presentation_unit().map(|unit| unit.symbol.clone()))
+    }
+    /// Replace the offered units, keeping the selection while it is offered.
+    pub(crate) fn set_units(&mut self, units: Vec<PlotUnit>) {
+        if self
+            .y_unit
+            .as_ref()
+            .is_some_and(|symbol| !units.iter().any(|unit| &unit.symbol == symbol))
+        {
+            self.y_unit = None;
+        }
+        self.y_units = units;
+    }
+    /// Map a stored value onto the drawn axis.
+    fn present(&self, value: f64) -> f64 {
+        self.presentation_unit()
+            .map_or(value, |unit| value * unit.scale + unit.offset)
     }
 }
 
@@ -466,6 +535,8 @@ struct SeriesKey {
     /// X identity matters even when two histories currently share a fingerprint.
     x_signal: Option<SignalRef>,
     log_y: bool,
+    /// Presentation transform `[scale, offset]` bits, applied before `log_y`.
+    y_transform: Option<[u64; 2]>,
     /// Plot pixel width bucket — decimation depth depends on it.
     px_w: u32,
     x_range: Option<[u64; 2]>,
@@ -484,7 +555,10 @@ struct PlotSeriesCache {
 const PLOT_SERIES_REFRESH_INTERVAL_SEC: f64 = 1.0 / 20.0;
 
 fn same_series_presentation(left: &SeriesKey, right: &SeriesKey) -> bool {
-    left.x_signal == right.x_signal && left.log_y == right.log_y && left.px_w == right.px_w
+    left.x_signal == right.x_signal
+        && left.log_y == right.log_y
+        && left.y_transform == right.y_transform
+        && left.px_w == right.px_w
 }
 
 /// Reuse the last plot buffer while a worker builds a newer history snapshot.
@@ -568,6 +642,12 @@ fn cached_plot_series_points(
                     .map(|sample| [sample.time, sample.value])
                     .collect(),
             };
+            if let Some([scale, offset]) = build_key.y_transform {
+                let (scale, offset) = (f64::from_bits(scale), f64::from_bits(offset));
+                for point in &mut points {
+                    point[1] = point[1] * scale + offset;
+                }
+            }
             if build_key.log_y {
                 points = crate::plot_fmt::log_y_points(&points);
             }
@@ -770,6 +850,9 @@ impl LinePlot {
                         x: x_fp,
                         x_signal: style.x_signal.clone(),
                         log_y: style.log_y,
+                        y_transform: style
+                            .presentation_unit()
+                            .map(|unit| [unit.scale.to_bits(), unit.offset.to_bits()]),
                         px_w: remaining.x.max(1.0) as u32,
                         x_range: if style.x_signal.is_some() {
                             None
@@ -877,7 +960,7 @@ impl LinePlot {
         // strings duplicate that information and consume a full plot row, so
         // only an explicit user-authored title is rendered.
         let x_label = style.x_label.clone();
-        let y_label = style.y_label.clone();
+        let y_label = style.y_axis_label();
         let log_y = style.log_y;
 
         // `remaining` (computed above, before tessellation) is the
@@ -912,10 +995,15 @@ impl LinePlot {
         if let Some(label) = x_label.filter(|_| !style.compact_layout) {
             plot = plot.x_axis_label(label);
         }
-        if let Some(label) = y_label.filter(|_| !style.compact_layout) {
+        if let Some(label) = y_label.clone().filter(|_| !style.compact_layout) {
             plot = plot.y_axis_label(label);
         }
-        if let Some([low, high]) = style.y_reference_range {
+        if let Some(range) = style.y_reference_range {
+            // The reference range is authored in stored units.
+            let [low, high] = {
+                let [a, b] = range.map(|value| style.present(value));
+                [a.min(b), a.max(b)]
+            };
             if log_y {
                 if low > 0.0 {
                     plot = plot.include_y(low.log10()).include_y(high.log10());
@@ -993,7 +1081,7 @@ impl LinePlot {
                 ctx.ui,
                 &response.transform,
                 style.x_label.as_deref(),
-                style.y_label.as_deref(),
+                y_label.as_deref(),
                 style.caption.as_deref(),
                 style.text_size,
                 style.log_y,
@@ -1080,6 +1168,25 @@ pub fn render_appearance_menu(
     {
         request.x_label = Some(x_label);
     }
+    if !style.y_units.is_empty() {
+        let selected = style
+            .presentation_unit()
+            .map(|unit| unit.symbol.clone())
+            .unwrap_or_default();
+        egui::ComboBox::from_label("Y units")
+            .selected_text(selected.clone())
+            .show_ui(ui, |ui| {
+                for unit in &style.y_units {
+                    if ui
+                        .selectable_label(unit.symbol == selected, unit.symbol.as_str())
+                        .clicked()
+                        && unit.symbol != selected
+                    {
+                        request.y_unit = Some(unit.symbol.clone());
+                    }
+                }
+            });
+    }
     ui.label("Y axis title (include units)");
     if ui
         .add(lunco_workbench_widgets::text_editor::singleline(
@@ -1161,6 +1268,7 @@ pub fn render_appearance_menu(
         || request.show_hover_values.is_some()
         || request.x_label.is_some()
         || request.y_label.is_some()
+        || request.y_unit.is_some()
         || request.y_reference_range.is_some()
         || request.line_width.is_some()
         || request.follow_latest.is_some()
@@ -1178,6 +1286,12 @@ pub struct ConfigureLinePlot {
     pub plot: u64,
     pub x_label: Option<String>,
     pub y_label: Option<String>,
+    /// Units the plot may present its values in, the default first; an empty
+    /// list draws stored units. Replacing the list keeps the selected unit when
+    /// it is still offered.
+    pub y_units: Option<Vec<PlotUnit>>,
+    /// Select one offered unit by symbol; empty selects the default.
+    pub y_unit: Option<String>,
     /// Empty clears the reference range; otherwise exactly two increasing,
     /// finite values in the plotted signal's units. Autoscaling can expand it.
     pub y_reference_range: Option<Vec<f64>>,
@@ -1238,6 +1352,9 @@ fn configure_line_plot(
             "time window must be finite and nonnegative; zero uses the current window".into(),
         );
     }
+    if let Some(units) = &request.y_units {
+        validate_plot_units(units)?;
+    }
     let config = registry
         .get_mut(lunco_viz_core::VizId(request.plot))
         .ok_or_else(|| format!("plot {} does not exist", request.plot))?;
@@ -1245,6 +1362,21 @@ fn configure_line_plot(
         return Err("visualization is not a line plot".into());
     }
     let mut style = LinePlotStyle::load(config);
+    if let Some(units) = &request.y_units {
+        style.set_units(units.clone());
+    }
+    if let Some(symbol) = &request.y_unit {
+        if symbol.trim().is_empty() {
+            style.y_unit = None;
+        } else if style.y_units.iter().any(|unit| &unit.symbol == symbol) {
+            style.y_unit = Some(symbol.clone());
+        } else {
+            return Err(format!(
+                "plot {} does not offer unit `{symbol}`",
+                request.plot
+            ));
+        }
+    }
     if let Some(label) = &request.x_label {
         style.x_label = (!label.trim().is_empty()).then(|| label.clone());
     }
@@ -1742,6 +1874,8 @@ mod tests {
             x_persisted_signal: None,
             x_label: Some("phi [rad]".into()),
             y_label: Some("w [rad/s]".into()),
+            y_units: Vec::new(),
+            y_unit: None,
             y_reference_range: Some([-10.0, 10.0]),
             log_y: true,
             line_width: 4.0,
@@ -1803,6 +1937,19 @@ mod tests {
                 plot: 42,
                 x_label: Some("Time [s]".into()),
                 y_label: Some("Temperature [K]".into()),
+                y_units: Some(vec![
+                    PlotUnit {
+                        symbol: "K".into(),
+                        scale: 1.0,
+                        offset: 0.0,
+                    },
+                    PlotUnit {
+                        symbol: "Cel".into(),
+                        scale: 1.0,
+                        offset: -273.15,
+                    },
+                ]),
+                y_unit: Some("Cel".into()),
                 y_reference_range: Some(vec![190.0, 310.0]),
                 line_width: Some(4.0),
                 series_color: Some(vec![255, 195, 105]),
@@ -1822,6 +1969,41 @@ mod tests {
         let config = registry.get(VizId(42)).unwrap();
         let before = config.style.clone();
         assert_eq!(config.inputs[0].source.path.as_str(), "temperature");
+        let style = LinePlotStyle::load(config);
+        assert_eq!(
+            style.presentation_unit().map(|unit| unit.symbol.as_str()),
+            Some("Cel")
+        );
+        assert!((style.present(300.0) - 26.85).abs() < 1e-9);
+        assert_eq!(style.y_axis_label().as_deref(), Some("Temperature [K]"));
+        assert!(
+            configure_line_plot(
+                &mut registry,
+                &ConfigureLinePlot {
+                    plot: 42,
+                    y_unit: Some("degF".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err()
+            .contains("does not offer unit `degF`")
+        );
+        assert!(
+            configure_line_plot(
+                &mut registry,
+                &ConfigureLinePlot {
+                    plot: 42,
+                    y_units: Some(vec![PlotUnit {
+                        symbol: "K".into(),
+                        scale: 0.0,
+                        offset: 0.0,
+                    }]),
+                    ..Default::default()
+                },
+            )
+            .is_err()
+        );
+        let config = registry.get(VizId(42)).unwrap();
         let style = LinePlotStyle::load(config);
         assert!(style.log_y);
         assert!(!style.show_controls);

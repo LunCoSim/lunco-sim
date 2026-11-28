@@ -96,6 +96,8 @@ pub struct ModelicaScalarDeclaration {
     pub observable: bool,
     pub description: Option<String>,
     pub unit: Option<String>,
+    /// Declared `displayUnit`: the unit the value is presented in.
+    pub display_unit: Option<String>,
     pub minimum: Option<ModelicaScalarBound>,
     pub maximum: Option<ModelicaScalarBound>,
 }

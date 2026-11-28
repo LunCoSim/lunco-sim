@@ -119,9 +119,8 @@ pub fn workspace_snapshots(world: &World) -> Vec<GraphHudSnapshot> {
                     let target_gid = persisted
                         .and_then(|source| source.entity)
                         .or_else(|| signals.global_owner(&binding.source))?;
-                    let caption = LinePlotStyle::load(config)
-                        .caption
-                        .unwrap_or_else(|| config.title.clone());
+                    let style = LinePlotStyle::load(config);
+                    let caption = style.caption.unwrap_or_else(|| config.title.clone());
                     Some(SignalGridEntry {
                         target_gid,
                         signal: persisted.map_or_else(
@@ -129,6 +128,7 @@ pub fn workspace_snapshots(world: &World) -> Vec<GraphHudSnapshot> {
                             |source| source.path.clone(),
                         ),
                         caption,
+                        units: style.y_units,
                     })
                 })
                 .collect();
@@ -470,6 +470,7 @@ pub(crate) fn signal_entry(
             meta.and_then(|meta| meta.unit.as_deref()),
             false,
         ),
+        units: Vec::new(),
     })
 }
 

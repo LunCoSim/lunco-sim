@@ -82,6 +82,17 @@ typed relationship to place components and summaries under one semantic group, w
 API exposes the metadata for other clients. Producers therefore define the unit, frame, and
 summary meaning once, and no UI parses channel names to reconstruct vectors.
 
+Units follow the same rule. `SignalMeta::unit` is the unit the value is computed and stored in;
+`SignalMeta::display_unit` is the unit its producer asks presentations to use. Modelica
+participants take both from the checked DAE (`unit` and the standard `displayUnit` attribute),
+and `ListTelemetryChannels` publishes them as `unit` and `display_unit`. Values are never rescaled
+in the registry: a presentation converts at its own boundary through the shared UCUM catalog
+(`lunco://scripting/tools/engineering_units`, `convert_ucum`), as the Crater Cup HUD does, and
+never infers a unit from a channel name. Plots follow the same boundary: a configurer passes
+`engineering_units::plot_units(unit, display_unit)` (display unit first, then every compatible
+catalog unit) to `ConfigureSignalGrid`/`ConfigureLinePlot`, and the line plot applies the
+selected linear transform on its series worker and offers the others in its unit picker.
+
 Retained history whose publisher has disappeared is not part of the normal live telemetry
 tree. The browser defaults to current publishers and exposes archived history only through
 an explicit display setting; `ListTelemetryChannels` keeps the `active` field so API clients

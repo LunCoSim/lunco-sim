@@ -938,15 +938,23 @@ fn retain_sample(
             .cloned(),
         _ => None,
     };
+    let unit = (!channel.unit.is_empty())
+        .then_some(channel.unit.clone())
+        .or_else(|| producer_meta.as_ref().and_then(|meta| meta.unit.clone()));
+    // The producer's display unit applies only while the declaration keeps the
+    // producer's stored unit; a declared unit of its own presents as itself.
+    let display_unit = producer_meta
+        .as_ref()
+        .filter(|meta| meta.unit == unit)
+        .and_then(|meta| meta.display_unit.clone());
     let signal_meta = lunco_signal::SignalMeta {
         description: channel.description.clone().or_else(|| {
             producer_meta
                 .as_ref()
                 .and_then(|meta| meta.description.clone())
         }),
-        unit: (!channel.unit.is_empty())
-            .then_some(channel.unit.clone())
-            .or_else(|| producer_meta.as_ref().and_then(|meta| meta.unit.clone())),
+        unit,
+        display_unit,
         provenance: Some("telemetry".to_string()),
         group_path: producer_meta
             .as_ref()

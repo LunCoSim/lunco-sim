@@ -79,6 +79,8 @@ pub struct ModelicaVariableMetadata {
     pub description: Option<String>,
     /// Optional `unit` modification from the declaration.
     pub unit: Option<String>,
+    /// Optional `displayUnit` modification from the declaration.
+    pub display_unit: Option<String>,
 }
 
 fn declaration_metadata(component: &rumoca_ir_ast::Component) -> Option<ModelicaVariableMetadata> {
@@ -88,8 +90,18 @@ fn declaration_metadata(component: &rumoca_ir_ast::Component) -> Option<Modelica
         .get("unit")
         .and_then(string_literal_value)
         .filter(|unit| !unit.is_empty());
-    (description.is_some() || unit.is_some())
-        .then_some(ModelicaVariableMetadata { description, unit })
+    let display_unit = component
+        .modifications
+        .get("displayUnit")
+        .and_then(string_literal_value)
+        .filter(|unit| !unit.is_empty());
+    (description.is_some() || unit.is_some() || display_unit.is_some()).then_some(
+        ModelicaVariableMetadata {
+            description,
+            unit,
+            display_unit,
+        },
+    )
 }
 
 /// Read a model's interface from source, in one lenient parse.
@@ -1020,7 +1032,7 @@ end Test;
     fn variable_metadata_preserves_authored_description_and_unit() {
         let source = r#"
 model Thermal
-  Real case_temperature(unit="K") "Motor case temperature";
+  Real case_temperature(unit="K", displayUnit="degC") "Motor case temperature";
   Real undocumented;
 end Thermal;
 "#;
@@ -1030,6 +1042,7 @@ end Thermal;
             Some(&ModelicaVariableMetadata {
                 description: Some("Motor case temperature".to_string()),
                 unit: Some("K".to_string()),
+                display_unit: Some("degC".to_string()),
             })
         );
         assert!(
@@ -1051,6 +1064,7 @@ end Battery;
             Some(&ModelicaVariableMetadata {
                 description: Some("Charge currently available".to_string()),
                 unit: Some("Ah".to_string()),
+                display_unit: None,
             })
         );
     }

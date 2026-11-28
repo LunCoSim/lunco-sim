@@ -151,6 +151,7 @@ impl ApiQueryProvider for ListTelemetryChannelsProvider {
                         }),
                     },
                     "unit": meta.and_then(|m| m.unit.clone()),
+                    "display_unit": meta.and_then(|m| m.display_unit.clone()),
                     "description": meta.and_then(|m| m.description.clone()),
                     "provenance": meta.and_then(|m| m.provenance.clone()),
                     "group_path": meta.and_then(|m| m.group_path.clone()),

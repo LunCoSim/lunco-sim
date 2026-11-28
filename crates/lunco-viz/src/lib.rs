@@ -54,7 +54,7 @@ pub use ui::graph_hud::{
 pub use ui::signal_grid::{ConfigureSignalGrid, SignalGridEntry};
 
 #[cfg(feature = "ui")]
-pub use kinds::line_plot::{LINE_PLOT_KIND, LinePlot};
+pub use kinds::line_plot::{LINE_PLOT_KIND, LinePlot, PlotUnit};
 #[cfg(feature = "ui")]
 pub use lunco_viz_core::VizId;
 #[cfg(feature = "ui")]
