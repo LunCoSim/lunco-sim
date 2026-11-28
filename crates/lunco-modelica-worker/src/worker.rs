@@ -3208,48 +3208,61 @@ pub fn modelica_worker(
         // owner keeps its solver serial, while this loop retains command order.
         let mut dispatched_entities: HashSet<Entity> = HashSet::default();
         for command in &mut to_process {
-            let ModelicaCommand::Step {
-                entity,
-                session_id,
-                step_id,
-                start_time,
-                stop_time,
-                model_name,
-                inputs,
-                dt,
-            } = command
-            else {
+            let Some(entity) = step_command_entity(command) else {
                 continue;
             };
-            if !dispatched_entities.insert(*entity)
-                || *session_id < *current_sessions.get(entity).unwrap_or(&0)
-            {
+            if !dispatched_entities.insert(entity) {
                 continue;
             }
-            let Some((owner_session, owner_name, stepper)) = steppers.get_mut(entity) else {
-                continue;
-            };
-            if owner_session != session_id
-                || owner_name != model_name
-                || stepper.has_pending_step()
-                || validate_step_request(stepper.time(), *start_time, *stop_time, *dt).is_err()
-            {
-                continue;
-            }
-            if let Err(error) = stepper.start_step(
-                *step_id,
-                *start_time,
-                *stop_time,
-                *dt,
-                std::mem::take(inputs),
-            ) {
-                let _ = tx.send(ModelicaResult::worker_failure(error.to_string()));
+            if let Err(error) = start_step_transaction(command, &mut steppers, &current_sessions) {
+                let _ = tx.send(ModelicaResult::worker_failure(error));
                 return;
             }
         }
+        // Steps that arrive while this round waits on ordered receipts start
+        // their solver transactions at once and keep their FIFO admission slot
+        // in the next round. Lifecycle work suspends early starts: a Step must
+        // never overtake a compile, parameter, reset or source-root command.
+        let early_start_admitted = compile_lane.is_empty()
+            && compiler_order.is_empty()
+            && !source_roots_pending
+            && to_process
+                .iter()
+                .all(|command| matches!(command, ModelicaCommand::Step { .. }));
         let round_size = to_process.len();
         for (round_index, cmd) in to_process.into_iter().enumerate() {
             let is_step = matches!(&cmd, ModelicaCommand::Step { .. });
+            if is_step && early_start_admitted && round_index > 0 {
+                for _ in 0..MAX_COMMANDS_PER_ROUND {
+                    let Ok(arrived) = rx.try_recv() else { break };
+                    admit_worker_command(
+                        arrived,
+                        &mut compile_lane,
+                        &mut step_lane,
+                        &mut compiler,
+                        &mut compiler_order,
+                        &mut pending_source_root_installs,
+                        &mut latest_source_root_operations,
+                        &tx,
+                        &mut preparation_requests,
+                    );
+                }
+                if compile_lane.is_empty() && compiler_order.is_empty() {
+                    for command in &mut step_lane {
+                        if step_command_entity(command)
+                            .is_none_or(|entity| pending_entities.contains(&entity))
+                        {
+                            continue;
+                        }
+                        if let Err(error) =
+                            start_step_transaction(command, &mut steppers, &current_sessions)
+                        {
+                            let _ = tx.send(ModelicaResult::worker_failure(error));
+                            return;
+                        }
+                    }
+                }
+            }
             let worker_backlog_count = is_step.then(|| {
                 let remaining_round = round_size.saturating_sub(round_index + 1);
                 remaining_round
@@ -3883,6 +3896,62 @@ pub fn modelica_worker(
             }
         }
     }
+}
+
+/// The entity of a `Step` command; `None` for every other command.
+#[cfg(not(target_arch = "wasm32"))]
+fn step_command_entity(command: &ModelicaCommand) -> Option<Entity> {
+    match command {
+        ModelicaCommand::Step { entity, .. } => Some(*entity),
+        _ => None,
+    }
+}
+
+/// Start one queued `Step` transaction on its persistent solver owner when
+/// that owner can accept it now. The command keeps its scheduling position;
+/// its inputs move to the owner, and ordered admission later collects the
+/// receipt. A command the owner cannot accept yet is left unchanged.
+#[cfg(not(target_arch = "wasm32"))]
+fn start_step_transaction(
+    command: &mut ModelicaCommand,
+    steppers: &mut HashMap<Entity, (u64, String, SessionHandle)>,
+    current_sessions: &HashMap<Entity, u64>,
+) -> Result<(), String> {
+    let ModelicaCommand::Step {
+        entity,
+        session_id,
+        step_id,
+        start_time,
+        stop_time,
+        model_name,
+        inputs,
+        dt,
+    } = command
+    else {
+        return Ok(());
+    };
+    if *session_id < *current_sessions.get(entity).unwrap_or(&0) {
+        return Ok(());
+    }
+    let Some((owner_session, owner_name, stepper)) = steppers.get_mut(entity) else {
+        return Ok(());
+    };
+    if owner_session != session_id
+        || owner_name != model_name
+        || stepper.has_pending_step()
+        || validate_step_request(stepper.time(), *start_time, *stop_time, *dt).is_err()
+    {
+        return Ok(());
+    }
+    stepper
+        .start_step(
+            *step_id,
+            *start_time,
+            *stop_time,
+            *dt,
+            std::mem::take(inputs),
+        )
+        .map_err(|error| error.to_string())
 }
 
 /// One-line identifier for a `ModelicaCommand`, used in worker

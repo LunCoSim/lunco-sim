@@ -129,6 +129,15 @@ This is why the rover's electrical network is owned by the rover root while the 
   the assembly intentionally publishes a public boundary for scripts or
   external consumers; it must never hide the producer from another solver.
 
+Separate network roots are separate solver participants and run in parallel
+worker lanes. Programs whose outputs drive only rendering (plume photometry,
+nozzle glow) therefore live in their own presentation roots beside the physics
+root they observe, one root per independent group. A presentation root reads
+physics through its own `inputs:` boundary with the ordinary one-step causal
+coupling, and nothing physical reads it back. The Griffin Twin's
+`MainPropulsion` and `MainEnginePresentation/EngineNN` roots follow this rule;
+`lunco://scripting/tools/network_boundary` plans the boundary routing.
+
 Connector domains are not inferred from USD property names. The resolved
 Modelica connector declarations own their types, flow variables and stream
 variables; generated `connect()` equations and the compiler's structural/type

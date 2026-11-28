@@ -381,6 +381,39 @@ cross-root algebraic connection with a Rhai loop, a duplicated state, or a
 hidden fallback. Automatic island fusion is a future capability, not a reason
 to redesign a working MVP.
 
+### Keep presentation-only programs out of physics networks
+
+Every member of a generated root is evaluated at every integration stage of
+that root's solver. A program whose outputs feed only rendering (plume
+photometry, nozzle glow, light colour, flow phase) must not be a member of a
+physics network: it multiplies the physics solver's cost on the critical path,
+and its states join that solver's error control. Author it in its own
+`CollectionAPI:components` root beside the physics root, with the USD
+hierarchy matching solver ownership (for example `Lander/MainPropulsion` and
+`Lander/MainEnginePresentation/EngineNN`). Check the direction first: a
+program is presentation-only when no physics member, force actuator, mass
+port or control input reads its outputs.
+
+- Give mutually independent presentation groups (one per engine or jet) their
+  own roots. The worker solves separate roots in parallel lanes; one large
+  presentation root becomes the new critical path.
+- A member's causal input from outside its collection must enter through the
+  root's `inputs:` boundary; the projector rejects a direct cross-network member
+  read. `lunco://scripting/tools/network_boundary` plans that routing:
+  `route_external_inputs_plan(doc, edit_target, root, members, boundary_name)`
+  authors one root input per distinct producer and retargets the members; the
+  caller's closure chooses the boundary names.
+- The root input names the real producer. A member output of another generated
+  network resolves through that network's wrapper alias, which exists only
+  for outputs declared directly by the member's Modelica class. An output
+  inherited through `extends` (for example `PressureFedCombustionChamber`'s
+  `thrust_n`) has no alias; read the producer network's published root output
+  instead. The wiring pass reports such an unaliased read as an error.
+- Presentation reads physics with the usual one-communication-step causal
+  coupling. That is acceptable only because nothing physical reads it back.
+
+The Griffin Twin's `griffin_propulsion_builder` is the worked example.
+
 A vessel's OWN flight-control system is the one exception to the child prim: it is not
 separable from the airframe (its `inputs:` are what the stick talks to), so the vessel
 prim applies `LunCoProgramAPI` in place — see

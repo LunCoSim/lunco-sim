@@ -73,7 +73,7 @@ equation
   end for;
   for k in 1:allocation_iterations loop
     for i in 1:actuator_count loop
-      command_iteration[i, k + 1] = if column_norm_squared[i] > 0.0 then
+      command_iteration[i, k + 1] = if noEvent(column_norm_squared[i] > 0.0) then
         max(lower_command[i], min(upper_command[i],
         command_iteration[i, k] - allocation_relaxation
           * (sum(coupling[i, j]

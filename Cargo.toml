@@ -618,6 +618,29 @@ opt-level = 3
 [profile.dev.package.lunco-usd-sim-cosim]
 opt-level = 3
 
+# Rumoca's runtime crates use `debug_assertions` to re-evaluate every compiled
+# Jacobian, torn sweep and grouped residual through a reference path and
+# compare the results bit for bit. That doubles live solver work in development
+# builds without changing a computed value; Rumoca's own test suite owns those
+# equivalence checks.
+[profile.dev.package.rumoca-solver]
+debug-assertions = false
+
+[profile.dev.package.rumoca-sim]
+debug-assertions = false
+
+[profile.dev.package.rumoca-solver-rk45]
+debug-assertions = false
+
+[profile.dev.package.rumoca-eval-solve]
+debug-assertions = false
+
+[profile.dev.package.rumoca-exec-cranelift]
+debug-assertions = false
+
+[profile.dev.package.rumoca-ir-solve]
+debug-assertions = false
+
 # Keep Avian's overflow checks enabled in development. Physics teardown is
 # explicitly retired through Avian's graph-removal components above, so the
 # development profile must retain the engine's assertions as a real invariant

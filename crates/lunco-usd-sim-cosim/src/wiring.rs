@@ -655,6 +655,12 @@ pub(super) fn rewire_usd_connections(
         (bevy::asset::AssetId<UsdStageAsset>, Option<u64>, &str, &str),
         (Entity, &str),
     > = HashMap::new();
+    // Members absorbed by a generated network, keyed to that network root. An
+    // output read from one of them must resolve through a wrapper alias.
+    let mut generated_members: HashMap<
+        (bevy::asset::AssetId<UsdStageAsset>, Option<u64>, &str),
+        &str,
+    > = HashMap::new();
     let mut environment_probe_entities = HashSet::new();
     let mut direction_requirements_already_required = HashMap::new();
     let mut declared_probe_outputs = HashMap::new();
@@ -674,6 +680,12 @@ pub(super) fn rewire_usd_connections(
             let key = (p.stage_handle.id(), instance, p.path.as_str());
             by_path.insert(key, e);
             if let Some(generated) = generated {
+                for member in &generated.component_paths {
+                    generated_members.insert(
+                        (p.stage_handle.id(), instance, member.as_str()),
+                        generated.network_root.as_str(),
+                    );
+                }
                 for (member, output, alias) in &generated.member_output_aliases {
                     generated_member_outputs.insert(
                         (
@@ -980,6 +992,27 @@ pub(super) fn rewire_usd_connections(
                     let (start_element, src_conn) = if let Some((wrapper, alias)) = generated_alias
                     {
                         (wrapper, alias.to_string())
+                    } else if let Some(network) = (!start_is_input)
+                        .then(|| {
+                            generated_members.get(&(
+                                prim_path.stage_handle.id(),
+                                sink_instance,
+                                src_prim,
+                            ))
+                        })
+                        .flatten()
+                    {
+                        // The member is solved inside its network and has no
+                        // participant of its own. Waiting for it would hold the
+                        // coupled initializer forever, so the edge is rejected.
+                        error!(
+                            "[usd-cosim] {}.{}: connection source '{}' reads output `{}` of a \
+                             member of generated network `{}`, which publishes no wrapper \
+                             alias for it. The member's Modelica class must declare that \
+                             output; the wire is dropped.",
+                            prim_path.path, attr, src, src_conn, network
+                        );
+                        continue;
                     } else {
                         // A source path is absolute in the composed USD stage. An
                         // instance-local source must resolve in the sink's instance,

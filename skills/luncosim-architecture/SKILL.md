@@ -1181,6 +1181,13 @@ participant with one public boundary. The synthesizer may partition its graph
 into several generated Modelica units, but those units remain inside the same
 root and are not additional ECS participants.
 
+A member's causal input produced outside its collection enters through the
+root's own `inputs:` boundary. Another root reads a member output through the
+wrapper alias, which exists only for outputs the member class declares directly;
+inherited outputs are read from the producing root's published outputs. Separate
+roots solve in parallel, so render-only programs belong in their own roots, not
+inside a physics root (see `compose-multidomain-twin`).
+
 After validating a generated source, publish it with its parsed interface and
 link it to the normal Modelica document. Lifecycle compile admission dispatches
 the compile once that document is current, using the same generation/session

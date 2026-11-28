@@ -25,6 +25,31 @@ that key without rehashing the declaration inventory. Never remove those
 checks or weaken duplicate-alias, non-finite, stale-session or atomic-write gates
 to improve a timing.
 
+For a slow coupled Modelica tick, attribute the critical path before tuning:
+`CosimStatus` per-participant `worker_step_mean_ns`, then
+`scripts/perf/modelica_tick_latency.py` for the slowest solver per wave and its
+`admit_step_inputs` / `integrate_macro_step` / `collect_step_observables` split.
+The HUD's per-step Modelica cost is the sum over participants; the tick waits on
+the slowest participant plus fixed-step host work. Then check, in order:
+
+- **Build profile.** The dev profile keeps `debug_assertions` for dependencies,
+  and Rumoca's runtime crates use them to re-evaluate compiled kernels through
+  reference paths. The root manifest disables them for the Rumoca runtime crates;
+  compare a debug number only with a binary that has the same setting.
+- **Event indicators.** A relation in a stateless algebraic model (for example
+  an `if x > 0.0` division guard) becomes an event indicator, and every input
+  change then pays an input-event iteration. Write pure guards as
+  `noEvent(...)`; this cut `WrenchAllocator` from about 4 ms to 0.5 ms per step
+  with bit-identical results.
+- **Presentation members in physics networks.** Move render-only programs into
+  their own parallel network roots; see
+  [compose-multidomain-twin](../compose-multidomain-twin/SKILL.md#keep-presentation-only-programs-out-of-physics-networks).
+- **Worker dispatch.** All Steps of one wave must start before the worker blocks
+  on ordered receipts. The worker starts Steps that arrive during a round as soon
+  as their owner is idle and admits them in arrival order. A regression shows up
+  as a heavy participant whose `wave_to_job` p90 equals another participant's
+  solver time.
+
 For native Modelica startup comparisons, use the same production executable
 and scene to measure an empty local cache with and without a prebuilt directory.
 Generate it with `scripts/prebuild_modelica.py` and select it with
