@@ -208,6 +208,15 @@ For a new rover, lander, or multi-domain scene, use the shared Rhai
 5. `publish_component` validates a reusable component and returns an explicit
    Save-As plan.
 
+A connection joins ports of the same declared scalar type. When a `double`
+source (rigid-body ports, most program outputs) must feed a reusable component
+that declares `float` ports, or the reverse, route it through
+`lunco://components/interfaces/single_precision.usda` or
+`double_precision.usda` (`LunCo.Interfaces.PrecisionBoundary`, four channels).
+The boundary names the precision change in USD and stops the simulation when a
+value leaves the single-precision range; never redeclare the consumer's port
+type or connect across types. Crater Cup's Kestrel altimeter is the exemplar.
+
 Keep vehicle manifests, limits, and mission thresholds in the Twin's Rhai
 package. The facades do not create a Modelica compiler path, a vehicle schema,
 or a Rust builder. See the [scripting guide](../../docs/scripting-guide.md#model-and-assembly-authoring-human-and-ai)

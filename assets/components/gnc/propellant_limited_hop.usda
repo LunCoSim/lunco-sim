@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "PropellantLimitedHop"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Reusable propellant-limited vertical hop guidance (LunCo.GNC.PropellantLimitedHop). Reference it as a child of the vehicle and connect every input in the scene: altitude_m and altitude_valid from an altimeter mounted at the footpad soles (through a precision boundary when the altimeter publishes single precision), vertical_speed_mps, mass_kg and contact from the rigid body, gravity_mps2 from the environment, and propellant_kg, exhaust_velocity_mps and max_thrust_n from the propulsion owner. A mission writes ascend and ends the ascent on cutoff; the propulsion owner consumes thrust_request_n and ascending. Gear contact ends the descent burn."
+)
+
+def Scope "PropellantLimitedHop" (
+    prepend apiSchemas = ["LunCoProgramAPI"]
+    doc = "Burns the ascent until the delta-v above the landing reserve only just covers a safe landing from the implied apex, then flies the braking profile to touchdown."
+)
+{
+    uniform token info:implementationSource = "sourceAsset"
+    uniform asset info:sourceAsset = @lunco://models/LunCo/GNC/PropellantLimitedHop.mo@
+    uniform bool lunco:program:realtimeSafe = false
+    custom double inputs:ascend = 0.0
+    custom double outputs:thrust_request_n = 0.0
+    custom double outputs:cutoff = 0.0
+    custom double outputs:ascending = 0.0
+    custom double outputs:guidance_valid = 0.0
+    custom double outputs:predicted_apex_m = 0.0
+    custom double outputs:landing_delta_v_mps = 0.0
+    custom double outputs:available_delta_v_mps = 0.0
+    custom double outputs:usable_propellant_kg = 0.0
+}

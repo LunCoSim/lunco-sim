@@ -12,7 +12,8 @@ model CraterRelay "Polar ice mine, water electrolysis, three service vehicles an
   input Real mine_unload;
   input Real tails_load;
   input Real tails_dump;
-  parameter Real exhaust_velocity_mps = 2150 "Effective vacuum exhaust velocity";
+  parameter Real exhaust_velocity_mps = 3300
+    "Effective vacuum exhaust velocity of the gaseous H2/O2 engine: 338 s, measured in vacuum for a water-electrolysis thruster (NASA CR 1969)";
   parameter Real max_thrust_n = 2600;
   input Real altitude;
   input Real vertical_speed;
@@ -32,7 +33,9 @@ model CraterRelay "Polar ice mine, water electrolysis, three service vehicles an
   input Real pad_x;
   input Real pad_z;
   input Real fly "Engine enabled";
-  input Real climb "Select hop top instead of final approach";
+  input Real climb "1 while the hop guidance is burning its ascent";
+  input Real guidance_thrust_n(unit="N") = 0 "Main-engine request from the hop guidance";
+  input Real transfer = 0 "Hold the transfer height while trim thrusters return the lander to the pad";
   input Real load "Depot valves commanded open";
   input Real service "Berth valves commanded open";
   input Real piloted = 0 "Manual command authority from the lander";
@@ -61,13 +64,13 @@ model CraterRelay "Polar ice mine, water electrolysis, three service vehicles an
   output Real dumped_kg(start=0, fixed=true, unit="kg");
   output Real split_kg(start=0, fixed=true, unit="kg");
   output Real samples_kg(start=0, fixed=true, unit="kg");
-  output Real process_w(unit="W");
-  output Real field_w(unit="W");
+  output Real process_w(unit="W", displayUnit="kW");
+  output Real field_w(unit="W", displayUnit="kW");
   output Real battery_soc(unit="%");
-  output Real battery_w(unit="W") "Positive when charging";
+  output Real battery_w(unit="W", displayUnit="kW") "Positive when charging";
   output Real battery_kwh(unit="kW.h");
   output Real bus_v(unit="V");
-  output Real bus_load_w(unit="W");
+  output Real bus_load_w(unit="W", displayUnit="kW");
   output Real cell_temp_k(start=309,fixed=true,unit="K");
   output Real h2_temp_k(start=285,fixed=true,unit="K");
   output Real o2_temp_k(start=285,fixed=true,unit="K");
@@ -98,6 +101,9 @@ model CraterRelay "Polar ice mine, water electrolysis, three service vehicles an
   output Real engine_flow_kgs(unit="kg/s");
   output Real exhaust_mps(unit="m/s");
   output Real rated_thrust_n(unit="N");
+  output Real fuel_ullage_kg(unit="kg") "Free propellant capacity in the lander tank";
+  output Real ore_ullage_kg(unit="kg") "Free capacity in the ore hauler hopper";
+
   output Real arm_center_m(unit="m");
   output Real umbilical_scale;
   output Real depot_distance(unit="m");
@@ -123,6 +129,7 @@ protected
   parameter Real rate_gain_nm_s = 760;
   parameter Real rcs_torque_limit_nm = 220;
   parameter Real rcs_arm_m = 1.0;
+  parameter Real transfer_height_m = 7.5 "Hold height while returning to the pad";
   LunCo.Sensors.FrameVectorTransform up_in_body(quaternion_w=quat_w,
     quaternion_x=quat_x, quaternion_y=quat_y, quaternion_z=quat_z, vector_y=1.0);
   LunCo.Sensors.FrameVectorTransform rate_in_body(quaternion_w=quat_w,
@@ -132,12 +139,12 @@ protected
     quaternion_x=quat_x, quaternion_y=quat_y, quaternion_z=quat_z,
     vector_x=body_torque_x, vector_y=body_torque_y, vector_z=body_torque_z);
   Real main_request_n;
+
   Real rcs_limit;
   Real body_torque_x;
   Real body_torque_y;
   Real body_torque_z;
   Real available_w;
-  Real desired_v;
   Real load_gate;
   Real dock_gate;
   Real fuel_load;
@@ -161,9 +168,11 @@ equation
   module_iz = 5 + 0.55*tender_kg;
   mine_module_kg = 32 + cargo_kg;
   tail_module_kg = 32 + tail_cargo_kg;
-  desired_v = max(-1.75,min(2.5,0.95*((if climb>0.5 then 7.5 else 0.65)-altitude)));
   main_request_n = if piloted>0.5 then max_thrust_n*max(0,min(1,external_throttle))
-    else if fly>0.5 then max(0,lander_mass*(gravity+2.4*(desired_v-vertical_speed))) else 0;
+    else if fly>0.5 and transfer>0.5 then max(0,lander_mass*(gravity+2.4*(max(-1.75,
+      min(2.5,0.95*(transfer_height_m-altitude)))-vertical_speed)))
+    else if fly>0.5 then guidance_thrust_n else 0;
+
   thrust_n = min(max_thrust_n,min(max(0,fuel_kg)*exhaust_velocity_mps,main_request_n));
   // Upright attitude hold uses bounded reaction-control couples. Pilot pitch and
   // roll select tilt in body axes. Neutral yaw damps rotation without choosing a heading.
@@ -182,8 +191,8 @@ equation
   attitude_torque_z = torque_in_world.world_frame_z;
   clearance = sqrt((rover_x-lander_x)^2+(rover_z-lander_z)^2);
   // Opposed vacuum trim nozzles hold the surveyed pad center during free flight.
-  trim_x = if piloted<0.5 and thrust_n>1 and (contact<0.5 or climb>0.5) then lander_mass*max(-0.28,min(0.28,0.65*(pad_x-lander_x)-1.6*speed_x)) else 0;
-  trim_z = if piloted<0.5 and thrust_n>1 and (contact<0.5 or climb>0.5) then lander_mass*max(-0.28,min(0.28,0.65*(pad_z-lander_z)-1.6*speed_z)) else 0;
+  trim_x = if piloted<0.5 and thrust_n>1 and (contact<0.5 or climb>0.5 or transfer>0.5) then lander_mass*max(-0.28,min(0.28,0.65*(pad_x-lander_x)-1.6*speed_x)) else 0;
+  trim_z = if piloted<0.5 and thrust_n>1 and (contact<0.5 or climb>0.5 or transfer>0.5) then lander_mass*max(-0.28,min(0.28,0.65*(pad_z-lander_z)-1.6*speed_z)) else 0;
   rated_thrust_n = max_thrust_n;
   exhaust_mps = exhaust_velocity_mps;
   engine_flow_kgs = thrust_n/exhaust_velocity_mps;
@@ -256,6 +265,8 @@ equation
   der(fuel_kg) = transfer_kgs-burn;
   der(burned_kg) = burn;
   fill_scale = 0.40*cargo_kg/hopper_capacity_kg;
+  fuel_ullage_kg = tank_capacity_kg - fuel_kg;
+  ore_ullage_kg = hopper_capacity_kg - cargo_kg;
   tail_fill = 0.40*tail_cargo_kg/hopper_capacity_kg;
   // Self-similar conical heap: fixed footprint-to-height ratio and 1500 kg/m3.
   pile_scale = (max(0,dumped_kg)/(3.14159265*1.7^2*1500/3)+0.000001)^(1.0/3.0);

@@ -41,7 +41,7 @@ fn task(me,ctx) {
          once(|m| {
              let hint=cmd_data("InspectGuidedHud",#{}).cards[0].hint;
              this.checks.push(t_true(hint.contains("Oxygen receiver") && hint.contains("kg") &&
-                 hint.contains("kPa abs") && hint.contains("K"),"picking the receiver shows live gas telemetry: "+hint));
+                 hint.contains("kPa") && hint.contains("K"),"picking the receiver shows live gas telemetry: "+hint));
              this.aim_at(SCOUT+"/RoofPanel");
          }),wait(0.25),once(Fn("press")),wait(0.15),once(Fn("release")),
          wait_until(|m| current_camera_name().ends_with("/MastCam")),

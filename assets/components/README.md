@@ -8,6 +8,8 @@ what they are so the spawn palette and text search expose a stable category:
 - `cameras/` and `lights/` for reusable presentation hardware
 - `environment/` for non-spawnable environment source/adaptor prims
 - `mounting/` for plug/socket examples and mounting hardware
+- `interfaces/` for explicit port-contract boundaries, such as the
+  double/single precision adapters
 - `terrain/` for reusable terrain fixtures
 
 A part owns its intrinsic model, ports, geometry, and mount frames. It does not

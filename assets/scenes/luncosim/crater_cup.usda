@@ -3075,6 +3075,7 @@ def Xform "World" (
         double inputs:torque_y.connect = </World/RelayPlant.outputs:attitude_torque_y>
         custom double inputs:torque_z = 0.0
         double inputs:torque_z.connect = </World/RelayPlant.outputs:attitude_torque_z>
+        custom double outputs:mass = 0.0
         def Xform "Environment" (
             prepend apiSchemas = ["LunCoEnvironmentProbeAPI"]
         )
@@ -3770,6 +3771,78 @@ def Xform "World" (
         )
         {
         }
+        def "Altimeter" (
+            prepend references = @lunco://vessels/sensors/altimeter.usda@</Altimeter>
+        )
+        {
+            custom double3 xformOp:translate = (0.0, -1.27, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            float lunco:raycast:maxDistance = 1000.0
+            over "Beam"
+            {
+                token visibility = "invisible"
+            }
+            over "Hit"
+            {
+                token visibility = "invisible"
+            }
+            over "Model"
+            {
+                float inputs:attitude_quat_w
+                float inputs:attitude_quat_w.connect = </World/HopperLander/AttitudeToSingle.outputs:y1>
+                float inputs:attitude_quat_x
+                float inputs:attitude_quat_x.connect = </World/HopperLander/AttitudeToSingle.outputs:y2>
+                float inputs:attitude_quat_y
+                float inputs:attitude_quat_y.connect = </World/HopperLander/AttitudeToSingle.outputs:y3>
+                float inputs:attitude_quat_z
+                float inputs:attitude_quat_z.connect = </World/HopperLander/AttitudeToSingle.outputs:y4>
+            }
+        }
+        def "HopGuidance" (
+            prepend references = @lunco://components/gnc/propellant_limited_hop.usda@</PropellantLimitedHop>
+        )
+        {
+            custom double inputs:vertical_speed_mps
+            double inputs:vertical_speed_mps.connect = </World/HopperLander.outputs:velocity_y>
+            custom double inputs:mass_kg
+            double inputs:mass_kg.connect = </World/HopperLander.outputs:mass>
+            custom double inputs:gravity_mps2
+            double inputs:gravity_mps2.connect = </World/HopperLander/Environment.outputs:gravity_accel>
+            custom double inputs:propellant_kg
+            double inputs:propellant_kg.connect = </World/RelayPlant.outputs:fuel_kg>
+            custom double inputs:exhaust_velocity_mps
+            double inputs:exhaust_velocity_mps.connect = </World/RelayPlant.outputs:exhaust_mps>
+            custom double inputs:max_thrust_n
+            double inputs:max_thrust_n.connect = </World/RelayPlant.outputs:rated_thrust_n>
+            custom double inputs:altitude_m
+            double inputs:altitude_m.connect = </World/HopperLander/RangeToDouble.outputs:y1>
+            custom double inputs:altitude_valid
+            double inputs:altitude_valid.connect = </World/HopperLander/RangeToDouble.outputs:y2>
+            custom double inputs:contact
+            double inputs:contact.connect = </World/HopperLander.outputs:contact>
+        }
+        def "AttitudeToSingle" (
+            prepend references = @lunco://components/interfaces/single_precision.usda@</SinglePrecision>
+        )
+        {
+            custom double inputs:u1
+            double inputs:u1.connect = </World/HopperLander.outputs:quat_w>
+            custom double inputs:u2
+            double inputs:u2.connect = </World/HopperLander.outputs:quat_x>
+            custom double inputs:u3
+            double inputs:u3.connect = </World/HopperLander.outputs:quat_y>
+            custom double inputs:u4
+            double inputs:u4.connect = </World/HopperLander.outputs:quat_z>
+        }
+        def "RangeToDouble" (
+            prepend references = @lunco://components/interfaces/double_precision.usda@</DoublePrecision>
+        )
+        {
+            custom float inputs:u1
+            float inputs:u1.connect = </World/HopperLander/Altimeter/Model.outputs:range_m>
+            custom float inputs:u2
+            float inputs:u2.connect = </World/HopperLander/Altimeter/Model.outputs:range_valid>
+        }
     }
     def Scope "RelayPlant" (
         prepend apiSchemas = ["LunCoProgramAPI"]
@@ -3810,6 +3883,7 @@ def Xform "World" (
         double inputs:pad_z.connect = </World/LandingApron.outputs:position_z>
         custom double inputs:fly = 1.0
         custom double inputs:climb = 0.0
+        double inputs:climb.connect = </World/HopperLander/HopGuidance.outputs:ascending>
         custom double inputs:load = 0.0
         custom double inputs:service = 0.0
         custom double outputs:fuel_kg = 0.0
@@ -3900,6 +3974,9 @@ def Xform "World" (
         custom double outputs:attitude_torque_x = 0.0
         custom double outputs:attitude_torque_y = 0.0
         custom double outputs:attitude_torque_z = 0.0
+        custom double inputs:transfer = 0.0
+        custom double inputs:guidance_thrust_n
+        double inputs:guidance_thrust_n.connect = </World/HopperLander/HopGuidance.outputs:thrust_request_n>
     }
     def Xform "TransferRack"
     {

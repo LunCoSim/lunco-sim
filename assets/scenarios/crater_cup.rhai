@@ -1,4 +1,5 @@
 // Crater Cup challenge and camera controls. The gate sensors report live entrants.
+import "lunco://scripting/tools/engineering_units" as engineering_units;
 const SCOUT = "/World/Scout";
 const COMET = "/World/Comet";
 const LINE = "/World/Works/PackingLine";
@@ -14,7 +15,7 @@ fn simulation_dependencies(me, ctx) {
     }
     #{ modelica_entities: [scout, comet, find_path(LINE)], entity_reads: reads,
        entity_writes: [scout, comet, find_path(LINE), find_path(SCOUT + "/PanJoint")],
-       query_reads: ["InspectSignalGrid"], required_inputs: [] }
+       query_reads: ["InspectSignalGrid", "ListTelemetryChannels"], required_inputs: [] }
 }
 
 fn required(result) {
@@ -43,18 +44,52 @@ fn station(path) {
 }
 fn signals_for(station) {
     switch station {
-        "Hydrogen receiver"=>[["h2_kg","Hydrogen (kg)"],["h2_kpa","Absolute pressure (kPa)"],["h2_temp_k","Gas temperature (K)"]],
-        "Oxygen receiver"=>[["o2_kg","Oxygen (kg)"],["o2_kpa","Absolute pressure (kPa)"],["o2_temp_k","Gas temperature (K)"]],
-        "Battery bank"=>[["battery_kwh","Stored energy (kWh)"],["battery_w","Charging power (W)"],["bus_v","DC bus (V)"]],
-        "Photovoltaic field"=>[["field_w","Field output (W)"],["cell_temp_k","Cell temperature (K)"]],
-        "Ice quarry"=>[["stock_ore_kg","Mine stock (kg)"],["received_kg","Delivered feed (kg)"]],
-        "Spoil bank" | "Mule"=>[["tail_cargo_kg","On truck (kg)"],["dumped_kg","Spoil bank (kg)"]],
-        "Auger"=>[["cargo_kg","Icy feed aboard (kg)"],["feed_kg","Retort feed (kg)"]],
-        "Dewar"=>[["tender_h2_kg","Hydrogen aboard (kg)"],["tender_o2_kg","Oxygen aboard (kg)"]],
-        "Kestrel"=>[["fuel_kg","Onboard fuel and oxidizer (kg)"],["thrust_n","Main thrust (N)"]],
-        "Refinery"=>[["process_w","Process power (W)"],["water_kg","Recovered water (kg)"]],
+        "Hydrogen receiver"=>[["h2_kg","Hydrogen"],["h2_kpa","Absolute pressure"],["h2_temp_k","Gas temperature"]],
+        "Oxygen receiver"=>[["o2_kg","Oxygen"],["o2_kpa","Absolute pressure"],["o2_temp_k","Gas temperature"]],
+        "Battery bank"=>[["battery_kwh","Stored energy"],["battery_w","Charging power"],["bus_v","DC bus"]],
+        "Photovoltaic field"=>[["field_w","Field output"],["cell_temp_k","Cell temperature"]],
+        "Ice quarry"=>[["stock_ore_kg","Mine stock"],["received_kg","Delivered feed"]],
+        "Spoil bank" | "Mule"=>[["tail_cargo_kg","On truck"],["dumped_kg","Spoil bank"]],
+        "Auger"=>[["cargo_kg","Icy feed aboard"],["feed_kg","Retort feed"]],
+        "Dewar"=>[["tender_h2_kg","Hydrogen aboard"],["tender_o2_kg","Oxygen aboard"]],
+        "Kestrel"=>[["fuel_kg","Onboard fuel and oxidizer"],["thrust_n","Main thrust"]],
+        "Refinery"=>[["process_w","Process power"],["water_kg","Recovered water"]],
         _=>[]
     }
+}
+// The unit a signal is stored in and the unit its producer declares for
+// display (Modelica `displayUnit`), or () before the producer publishes them.
+fn channel_units(entity, name) {
+    for channel in query("ListTelemetryChannels", #{name: name}).channels {
+        if channel.source == entity && channel.unit != () { return [channel.unit, channel.display_unit]; }
+    }
+    ()
+}
+fn unit_symbol(unit) {
+    let symbol = unit;
+    symbol.replace(".", "·");
+    symbol
+}
+// Present a value in its display unit, converted through the shared UCUM
+// catalog. A signal whose producer has not published its unit has none.
+fn presented(entity, name, value) {
+    let units = channel_units(entity, name);
+    if units == () { return (); }
+    let target = if units[1] == () { units[0] } else { units[1] };
+    let converted = engineering_units::convert_ucum(value, units[0], target);
+    if converted == () { throw "Crater Cup: " + name + " cannot be presented in " + target + " from " + units[0]; }
+    [converted, unit_symbol(target)]
+}
+// Plot units for a signal: its display unit first, then every compatible
+// catalog unit, so the plot's unit picker can switch between them.
+fn plot_units(entity, name) {
+    let units = channel_units(entity, name);
+    if units == () { return []; }
+    let offered = [];
+    for unit in engineering_units::plot_units(units[0], units[1]) {
+        offered.push(#{symbol: unit_symbol(unit.symbol), scale: unit.scale, offset: unit.offset});
+    }
+    offered
 }
 fn readout(s) {
     let id=s.inspection;
@@ -72,15 +107,14 @@ fn readout(s) {
     }
     let text=id+" · ";
     for t in traces {
-        let v=get(s.subjects["overview"],t[0]);
+        let plant=s.subjects["overview"];
+        let v=get(plant,t[0]);
         if v==() {return id+" · instruments starting";}
-        let unit=if t[0].ends_with("_kg") {"kg"} else if t[0].ends_with("_kpa") {"kPa abs"}
-            else if t[0].ends_with("_k") {"K"} else if t[0].ends_with("_w") {"kW"}
-            else if t[0]=="bus_v" {"V"} else if t[0].ends_with("_kwh") {"kWh"} else {"N"};
-        if unit=="kW" {v/=1000.0;}
+        let shown=presented(plant,t[0],v);
+        if shown==() {return id+" · instruments starting";}
         let label=if ["Hydrogen receiver","Oxygen receiver","Photovoltaic field","Battery bank","Kestrel","Refinery"].contains(id) {""}
-            else {t[1].split(" (")[0]+" "};
-        text+=label+((v*100.0).round()/100.0)+" "+unit+"   ";
+            else {t[1]+" "};
+        text+=label+((shown[0]*100.0).round()/100.0)+" "+shown[1]+"   ";
     }
     text.trim();
     text
@@ -154,12 +188,12 @@ fn show_instruments(s) {
         return;
     }
     let traces = switch s.mode {
-        "scout" => [["linear_speed","Rover speed"],["bus_power","Drive power (W)"]],
+        "scout" => [["linear_speed","Rover speed"],["bus_power","Drive power"]],
         "comet" => [["linear_speed","Road speed"],["position.y","Chassis height"]],
         "overview" => [["process_w","Refinery power"],["split_kg","Water split"]],
-        "mine" => [["cargo_kg","Icy feed aboard (kg)"],["feed_kg","Retort feed (kg)"]],
-        "tail" => [["tail_cargo_kg","Tailings aboard (kg)"],["dumped_kg","Spoil bank (kg)"]],
-        "fuel" => [["tender_h2_kg","Hydrogen aboard (kg)"],["tender_o2_kg","Oxygen aboard (kg)"]],
+        "mine" => [["cargo_kg","Icy feed aboard"],["feed_kg","Retort feed"]],
+        "tail" => [["tail_cargo_kg","Tailings aboard"],["dumped_kg","Spoil bank"]],
+        "fuel" => [["tender_h2_kg","Hydrogen aboard"],["tender_o2_kg","Oxygen aboard"]],
         "lander" => signals_for("Kestrel"),
         "works" => [["solar_w","Array output"],["packed_kg","Packed regolith"]],
         _ => { throw "Unknown Crater Cup subject"; }
@@ -168,7 +202,9 @@ fn show_instruments(s) {
     if s.mode=="overview" && !object_traces.is_empty() {traces=object_traces;}
     let signals = [];
     let owner = if ["mine","tail","fuel","lander"].contains(s.mode) { s.subjects["overview"] } else { s.subjects[s.mode] };
-    for trace in traces { signals.push(#{target_gid:owner, signal:trace[0], caption:trace[1]}); }
+    for trace in traces {
+        signals.push(#{target_gid:owner, signal:trace[0], caption:trace[1], units:plot_units(owner,trace[0])});
+    }
     required(cmd("ConfigureSignalGrid", #{grid:1,title:if s.mode=="overview" && !object_traces.is_empty() {s.inspection} else {s.mode},signals:signals,columns:1,sync_time_axes:true}));
     required(cmd("ActivatePerspective", #{id:"twin/instruments"}));
     emit("crater_cup.graph_opened", s.mode);

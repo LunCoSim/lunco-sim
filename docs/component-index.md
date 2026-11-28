@@ -41,6 +41,7 @@ All physical equations, conservation laws, and component dynamics live in `asset
 - **[GravityTurnGuidance.mo](../assets/models/LunCo/GNC/GravityTurnGuidance.mo)**: Retrograde velocity vector alignment for high-speed atmospheric/orbital braking.
 - **[ThrusterMapper.mo](../assets/models/LunCo/GNC/ThrusterMapper.mo)**: RCS thruster command allocation matrix translating 3D torque/force demands into PWM duty cycles.
 - **[LanderPID.mo](../assets/models/LunCo/GNC/LanderPID.mo)**: Continuous attitude rate and vertical descent PID feedback controller in Modelica.
+- **[PropellantLimitedHop.mo](../assets/models/LunCo/GNC/PropellantLimitedHop.mo)**: Vertical hop guidance. It burns the ascent until the Tsiolkovsky delta-v above a landing reserve only just covers a free fall from the predicted apex plus a constant-deceleration braking burn, then flies that braking profile to the surface with a feed-forward of the profile deceleration.
 
 ### 1.5 Propulsion & Pointing (`LunCo.Propulsion` / `LunCo.Pointing`)
 - **[RCSThruster.mo](../assets/models/LunCo/Propulsion/RCSThruster.mo)**: RCS attitude pulse thruster ($F = u \cdot F_{\text{nom}}$, mass flow rate $\dot{m} = \frac{F}{I_{\text{sp}} g_0}$).
@@ -87,10 +88,14 @@ assets/components/
 ├── environment/
 │   ├── probe.usda
 │   └── starfield_sky.usda
+├── interfaces/
+│   ├── double_precision.usda
+│   └── single_precision.usda
 ├── gnc/
 │   ├── descent_guidance.usda
 │   ├── landing_target.usda
-│   └── position_pid_guidance.usda
+│   ├── position_pid_guidance.usda
+│   └── propellant_limited_hop.usda
 ├── lights/
 │   ├── headlight.usda
 │   └── headlight_controller.usda
@@ -130,6 +135,17 @@ inputs are intentionally un-authored: WESL defaults are shared with
 `power_bus.usda` is a passive USD bus/membership node; it is not a wrapper for
 `LunCo.Electrical.PDU`. `descent_guidance.usda` is the shipped powered-descent
 guidance overlay; there is no duplicate `powered_descent_guidance.usda` spelling.
+`interfaces/single_precision.usda` and `interfaces/double_precision.usda` wrap
+`LunCo.Interfaces.PrecisionBoundary`. They are the explicit boundary between
+`double` and `float` scalar ports: the wrapper declares each side's type, the
+values pass unchanged, and a value outside the single-precision range stops the
+simulation with the channel named.
+
+`propellant_limited_hop.usda` is the `LunCo.GNC.PropellantLimitedHop` program
+prim. A scene references it under the vehicle and connects every input over
+USD: an altimeter at the footpad soles, body velocity, mass and contact, environment
+gravity, and the propulsion owner's propellant, exhaust velocity and thrust.
+Crater Cup's Kestrel is the production consumer.
 
 The following library models currently have no standalone USD component wrapper:
 `LunCo.Thermal.Radiator`, `LunCo.Thermal.ThermostatHeater`,

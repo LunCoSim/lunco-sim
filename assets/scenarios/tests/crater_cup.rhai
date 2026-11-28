@@ -1,10 +1,11 @@
+import "lunco://scripting/tools/engineering_units" as engineering_units;
 // Drive both lanes against the same physics and scoring scripts shipped in the demo.
 fn simulation_dependencies(me, ctx) {
     let scout = find_path("/World/Scout");
     let comet = find_path("/World/Comet");
     let line = find_path("/World/Works/PackingLine");
     #{modelica_entities: [scout, comet, line, find_path("/World/RelayPlant")], entity_reads: [scout,comet,line,find_path("/World/Judge/DropBall"),find_path("/World/Works/Shuttle"),find_path("/World/Works/Array"),find_path("/World/RelayPlant"),find_path("/World/Scout/Turret/Head/MastCam"),find_path("/World/Scout/TiltJoint"),find_path("/World/Scout/PanJoint")],
-      entity_writes: [scout, comet, line], query_reads: ["QueryUsdPrims"], required_inputs: []}
+      entity_writes: [scout, comet, line], query_reads: ["QueryUsdPrims", "ListTelemetryChannels"], required_inputs: []}
 }
 
 fn on_start(me, ctx) {
@@ -110,6 +111,19 @@ fn on_tick(me, ctx) {
         if index < 0 { valid_scores = false; } else { remaining.remove(index); }
     }
     let top = world_pos(find_path("/World/Judge/DropBall"));
+    // The plant's Modelica `displayUnit` reaches the telemetry catalog beside the
+    // stored unit, and the shared UCUM catalog converts between them.
+    let plant = find_path("/World/RelayPlant");
+    let units = #{};
+    for name in ["battery_w", "process_w", "fuel_kg"] {
+        for channel in query("ListTelemetryChannels", #{name: name}).channels {
+            if channel.source == plant { units[name] = [channel.unit, channel.display_unit]; }
+        }
+    }
+    let display_units = units.battery_w == ["W", "kW"] && units.process_w == ["W", "kW"]
+        && units.fuel_kg == ["kg", ()]
+        && engineering_units::convert_ucum(1250.0, "W", "kW") == 1.25
+        && engineering_units::convert_ucum(1.0, "W", "kg") == ();
     report_verdict([
         t_true((this.camera1[0]-this.camera0[0]).abs()>0.15 && (this.camera1[1]-this.camera0[1]).abs()>0.1,
             "Scout steers its optical axis in azimuth and elevation "+this.camera0+" to "+this.camera1),
@@ -130,6 +144,7 @@ fn on_tick(me, ctx) {
         t_true(this.crest, "Comet clears the launch ramp"),
         t_true(valid_scores, "the first sample scores, each ball counts once, and the following rover cannot score"),
         t_true(this.times.len() == 1 && this.times[0] > 0.0 && this.times[0] < 6.0, "the two timing beams record a finish time"),
+        t_true(display_units, "plant channels publish their Modelica display units and convert through the UCUM catalog: " + units),
     ], "CRATER CUP", "CRATER_CUP");
     this.done = true;
 }

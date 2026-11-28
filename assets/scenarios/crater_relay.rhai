@@ -1,7 +1,8 @@
 // Each truck owns a berth-to-berth route. Pumps and augers run only at rest.
 fn simulation_dependencies(me,ctx) {
     let members = [find_path("/World/RelayPlant"), find_path("/World/Miner"),
-                   find_path("/World/Tailings"), find_path("/World/Tanker")];
+                   find_path("/World/Tailings"), find_path("/World/Tanker"),
+                   find_path("/World/HopperLander/HopGuidance")];
     let reads = members + [find_path("/World/HopperLander")];
     for berth in ["MineFace","OreIntake","ResidueBay","SpoilTip","LoadPoint","ServicePoint"] {
         reads.push(find_path("/World/"+berth));
@@ -70,15 +71,21 @@ fn service_route(plant, leave_source, leave_sink) {
 }
 fn flight(phase) {
     this.phase = phase;
-    let climb = phase == "Liftoff" || phase == "Return";
-    let fly = phase == "Approach" || climb;
+    // Liftoff commands the guidance's propellant-limited hop ascent; Return
+    // holds the transfer height while the trim thrusters bring the lander back
+    // over the pad.
+    let ascend = phase == "Liftoff";
+    let transfer = phase == "Return";
+    let fly = phase == "Approach" || ascend || transfer;
+    accept(cmd("SetPorts",#{target:this.guidance,writes:[["ascend",if ascend {1.0} else {0.0}]]}));
     accept(cmd("SetPorts",#{target:this.plant,writes:[["fly",if fly {1.0} else {0.0}],
-        ["climb",if climb {1.0} else {0.0}]]}));
+        ["transfer",if transfer {1.0} else {0.0}]]}));
     emit("crater_relay.phase",phase);
 }
 fn on_start(me,ctx) {
     this.plant = find_path("/World/RelayPlant");
     this.lander = find_path("/World/HopperLander");
+    this.guidance = find_path("/World/HopperLander/HopGuidance");
     this.mine = route("Miner","MineFace","OreIntake","mine_load","mine_unload","ore");
     this.tail = route("Tailings","ResidueBay","SpoilTip","tails_load","tails_dump","tailings");
     this.fuel = route("Tanker","LoadPoint","ServicePoint","load","service","propellant");
@@ -89,7 +96,7 @@ fn advance(me) {
     let p = this.plant;
     let ore = get(p,"cargo_kg");
     let spent = get(p,"tail_cargo_kg");
-    this.mine.service_route(p,ore>95.85,ore<0.12);
+    this.mine.service_route(p,get(p,"ore_ullage_kg")<0.15,ore<0.12);
     this.tail.service_route(p,spent>70.0,spent<0.12);
     if get(this.lander,"piloted") > 0.5 {
         this.fuel.set_valve(p,"");
@@ -103,9 +110,14 @@ fn advance(me) {
         this.flight(if landed {"Waiting"} else if pad_error<0.9 {"Approach"} else {"Return"});
     }
     if this.phase == "Return" && pad_error < 0.8 { this.flight("Approach"); }
-    let full = get(p,"fuel_kg")>11.92;
+    // A touchdown away from the pad (after manual flight, for example) is not a
+    // landing: lift off again and transfer back over the pad.
+    if this.phase == "Approach" && get(this.lander,"contact")>0.5 && get(this.lander,"speed")<0.22
+        && pad_error >= 0.9 { this.flight("Return"); }
+    let ullage = get(p,"fuel_ullage_kg");
+    let full = ullage<0.08;
     let needs_service = this.phase=="Waiting" && landed;
-    let enough = get(p,"tender_kg") >= 12.02-get(p,"fuel_kg");
+    let enough = get(p,"tender_kg") >= ullage+0.02;
     if needs_service && get(p,"transfer_kgs")>0.01 {this.serviced = true;}
     this.fuel.service_route(p,needs_service && enough,needs_service && full);
     if this.phase=="Approach" && landed {
@@ -113,7 +125,9 @@ fn advance(me) {
         this.flight("Waiting");
     } else if needs_service && this.serviced && full && get(p,"clearance")>13.0 {
         this.flight("Liftoff");
-    } else if this.phase=="Liftoff" && world_pos(this.lander)[1]>7.0 {
+    } else if this.phase=="Liftoff" && get(this.guidance,"cutoff")>0.5 {
+        // The guidance ends the ascent when the remaining propellant only just
+        // covers a safe landing from the apex.
         this.flight("Approach");
     }
     true
