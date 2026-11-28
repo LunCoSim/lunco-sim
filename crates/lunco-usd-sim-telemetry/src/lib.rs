@@ -163,7 +163,8 @@ fn retain_physics_telemetry(
         state.sample_rate_hz = Some(settings.default_rate_hz);
         state.next_sample_time = None;
     }
-    if state.last_sample_time.is_some_and(|last| time < last) {
+    let restarted = state.last_sample_time.is_some_and(|last| time < last);
+    if restarted {
         state.next_sample_time = None;
     }
     let sample_due = !state.next_sample_time.is_some_and(|next_sample_time| {
@@ -177,6 +178,11 @@ fn retain_physics_telemetry(
         state.last_sample_time = Some(time);
         state.next_sample_time = Some(time + sample_interval);
     }
+    let admission = SampleAdmission {
+        time,
+        due: sample_due,
+        restarted,
+    };
 
     // The registry owns the channel catalog. Snapshot its size once per fixed
     // pass without walking every retained history.
@@ -325,7 +331,7 @@ fn retain_physics_telemetry(
             entity,
             global_owner.copied(),
             &prim.path,
-            time,
+            admission,
             samples.drain(..),
             &mut channel_count,
             &mut state.sources,
@@ -374,7 +380,7 @@ fn retain_physics_telemetry(
             entity,
             global_owner.copied(),
             &prim.path,
-            time,
+            admission,
             samples,
             &mut channel_count,
             &mut state.sources,
@@ -563,13 +569,23 @@ impl PhysicsSamplePresentation {
     }
 }
 
+/// The pass's single cadence decision for every physics telemetry source.
+#[derive(Clone, Copy)]
+struct SampleAdmission {
+    time: f64,
+    /// The shared retention rate admits this pass's time.
+    due: bool,
+    /// The mission clock moved backwards; bound histories restart.
+    restarted: bool,
+}
+
 fn retain_samples(
     signals: &mut SignalRegistry,
     settings: &TelemetrySettings,
     entity: Entity,
     global_owner: Option<GlobalEntityId>,
     group_path: &str,
-    time: f64,
+    admission: SampleAdmission,
     samples: impl IntoIterator<Item = PhysicsSample>,
     channel_count: &mut usize,
     sources: &mut HashMap<Entity, SourceRecorders>,
@@ -589,13 +605,24 @@ fn retain_samples(
             if slot.published_group == Some(source.group_revision)
                 && global_owner.is_none_or(|owner| slot.global_owner == Some(owner))
             {
-                match signals.record_bound_scalar(
-                    binding,
-                    time,
-                    sample.value,
-                    settings.default_rate_hz,
-                    settings.default_retention,
-                ) {
+                // The pass admitted its cadence once for every channel.
+                if !admission.due {
+                    continue;
+                }
+                let appended = if admission.restarted {
+                    signals.clear_bound_history(binding)
+                } else {
+                    Ok(())
+                }
+                .and_then(|()| {
+                    signals.append_bound_scalar(
+                        binding,
+                        admission.time,
+                        sample.value,
+                        settings.default_retention,
+                    )
+                });
+                match appended {
                     Ok(written) => {
                         retained |= written;
                         continue;
@@ -649,7 +676,7 @@ fn retain_samples(
         if let Some(binding) = slot.binding.as_ref() {
             match signals.record_bound_scalar(
                 binding,
-                time,
+                admission.time,
                 sample.value,
                 settings.default_rate_hz,
                 settings.default_retention,
@@ -662,7 +689,7 @@ fn retain_samples(
             // history. Only take the binding after the history is live.
             let written = signals.record_scalar_at_rate(
                 &signal,
-                time,
+                admission.time,
                 sample.value,
                 settings.default_rate_hz,
                 settings.default_retention,
@@ -706,6 +733,14 @@ fn physics_channel_allowed(
 mod tests {
     use super::*;
 
+    fn due_at(time: f64) -> SampleAdmission {
+        SampleAdmission {
+            time,
+            due: true,
+            restarted: false,
+        }
+    }
+
     /// Isolates the producer/registry seam with settled metadata and bounded histories.
     #[test]
     #[ignore = "manual retention performance measurement"]
@@ -728,7 +763,7 @@ mod tests {
                 entity,
                 None,
                 "/Body",
-                0.0,
+                due_at(0.0),
                 vector_channels(LINEAR_VELOCITY, DVec3::new(1.0, 2.0, 3.0)),
                 &mut count,
                 &mut metadata,
@@ -743,7 +778,7 @@ mod tests {
                     entity,
                     None,
                     "/Body",
-                    f64::from(time),
+                    due_at(f64::from(time)),
                     vector_channels(LINEAR_VELOCITY, DVec3::new(1.0, 2.0, 3.0)),
                     &mut count,
                     &mut metadata,
@@ -792,7 +827,7 @@ mod tests {
                 entity,
                 None,
                 "/Body",
-                time,
+                due_at(time),
                 vector_channels(LINEAR_VELOCITY, DVec3::X),
                 &mut count,
                 &mut metadata,
