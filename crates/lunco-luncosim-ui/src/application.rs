@@ -768,7 +768,7 @@ fn default_plugins_with_profile(
         })
         .set(bevy::log::LogPlugin {
             // Quieten third-party noise (rumoca JIT + diffsol per-step).
-            filter: "wgpu=error,naga=warn,cranelift=warn,cranelift_jit=warn,cranelift_codegen=warn,diffsol=warn,info".into(),
+            filter: lunco_luncosim_core::default_log_filter(),
             // Bevy's default fmt layer always emits ANSI colour codes to stderr,
             // even when stderr is redirected to a file or pipe — which peppers
             // captured logs (agent/CI/`> log 2>&1`) with `\x1b[..m` escapes. Emit

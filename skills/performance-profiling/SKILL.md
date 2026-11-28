@@ -55,8 +55,11 @@ and scene to measure an empty local cache with and without a prebuilt directory.
 Generate it with `scripts/prebuild_modelica.py` and select it with
 `LUNCOSIM_MODELICA_PREBUILT`. Count both strict DAE and checked component hits
 and compare initialized observations and the active participant count.
-Set `RUMOCA_PROFILE_NATIVE_ENTRIES=1` for a separate diagnostic run. The
-`rumoca_native_entry first_call` events count dispatched native entries by
+Set `LUNCOSIM_PROFILE_NATIVE_ENTRIES=1` for a separate diagnostic run. The
+shared LunCoSim core enables the `rumoca_exec_cranelift::native_entry=debug`
+tracing target before either production host constructs simulation sessions.
+An explicit `RUST_LOG` directive can override the target's level. The
+`first native entry dispatch` events count dispatched native entries by
 family, once per handle. Emitted symbols and repeated calls are different
 measurements.
 
