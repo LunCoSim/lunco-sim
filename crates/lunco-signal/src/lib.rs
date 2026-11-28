@@ -776,6 +776,33 @@ impl SignalRegistry {
         Ok(true)
     }
 
+    /// Append through a live recording capability whose producer owns the
+    /// sampling cadence for its whole session. The producer has already
+    /// admitted this sample's time once for all of its channels and guarantees
+    /// non-decreasing time within the bound history (it clears the history
+    /// through `clear_bound_history` when its clock restarts), so the
+    /// per-channel rate test and its read of the retained tail are skipped.
+    pub fn append_bound_scalar(
+        &mut self,
+        binding: &ScalarRecordingBinding,
+        time: f64,
+        value: f64,
+        capacity: usize,
+    ) -> Result<bool, &'static str> {
+        let history = self
+            .entries
+            .get_mut(binding.index)
+            .and_then(Option::as_mut)
+            .filter(|entry| entry.active && Arc::ptr_eq(&entry.lease, &binding.lease))
+            .and_then(|entry| entry.history.as_mut())
+            .ok_or("scalar recording binding is stale or belongs to another registry")?;
+        if !time.is_finite() || !value.is_finite() {
+            return Ok(false);
+        }
+        Self::append_history(history, ScalarSample { time, value }, Some(capacity));
+        Ok(true)
+    }
+
     /// Named admission for one-shot producers. Streaming producers retain a
     /// `ScalarRecordingBinding`; both paths append to the same owner storage.
     pub fn push_scalar(&mut self, sig: SignalRef, time: f64, value: f64) {
@@ -1093,6 +1120,44 @@ pub fn drop_signals_of_removed_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn producer_paced_append_records_finite_samples_through_a_live_binding() {
+        let mut registry = SignalRegistry::default();
+        let signal = SignalRef::new(Entity::PLACEHOLDER, "paced");
+        let binding = registry
+            .admit_scalar(&signal, 8, 4)
+            .expect("admitted recorder");
+        assert_eq!(
+            registry.append_bound_scalar(&binding, 0.0, 1.0, 8),
+            Ok(true)
+        );
+        assert_eq!(
+            registry.append_bound_scalar(&binding, 0.001, 2.0, 8),
+            Ok(true)
+        );
+        assert_eq!(
+            registry.append_bound_scalar(&binding, 0.002, f64::NAN, 8),
+            Ok(false)
+        );
+        let samples: Vec<_> = registry
+            .scalar_history(&signal)
+            .unwrap()
+            .iter()
+            .copied()
+            .collect();
+        assert_eq!(
+            samples.len(),
+            2,
+            "the producer owns cadence; non-finite values are rejected"
+        );
+        registry.deactivate_signal(&signal);
+        assert!(
+            registry
+                .append_bound_scalar(&binding, 0.003, 3.0, 8)
+                .is_err()
+        );
+    }
 
     #[test]
     fn recording_bindings_fence_owner_removal_reuse_and_scene_lifetime() {

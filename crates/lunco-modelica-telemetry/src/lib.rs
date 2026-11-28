@@ -154,7 +154,6 @@ struct RuntimeTelemetrySession {
     admission_revision: Option<u64>,
     max_channels: Option<usize>,
     global_owner: Option<GlobalEntityId>,
-    owner_catalog_revision: Option<u64>,
 }
 
 struct RuntimeSignalCache {
@@ -252,14 +251,20 @@ pub fn retain_modelica_runtime_state(
                 _ => true,
             }
             || layout.as_ref().is_some_and(|layout| layout.is_changed());
-        let owner_dirty = session.global_owner != global_owner.copied()
-            || session.owner_catalog_revision != Some(signals.catalog_revision());
+        // Another producer's descriptor change does not touch this session's
+        // owner association; re-admitted channels associate on admission.
+        let owner_dirty = session.global_owner != global_owner.copied();
         let admission_dirty = layout_dirty
             || session.admission_revision != Some(signals.recording_revision())
             || session.max_channels != Some(settings.max_channels);
-        let sample_due = session.last_sample_time.is_none_or(|last| {
-            model.current_time < last || model.current_time - last >= 1.0 / settings.default_rate_hz
-        });
+        let period = 1.0 / settings.default_rate_hz;
+        let restarted = session
+            .last_sample_time
+            .is_some_and(|last| model.current_time < last);
+        let sample_due = restarted
+            || session
+                .last_sample_time
+                .is_none_or(|last| model.current_time - last >= period);
         if !sample_due && !metadata_dirty && !owner_dirty && !admission_dirty {
             continue;
         }
@@ -348,6 +353,11 @@ pub fn retain_modelica_runtime_state(
         let mut retained_any = false;
         for &index in &session.recorders {
             let cached = &mut session.signals[index];
+            // A channel admitted between due times records its first sample
+            // now; later samples follow the session cadence.
+            if (!sample_due && cached.started) || !model.current_time.is_finite() {
+                continue;
+            }
             let recorder = cached
                 .recorder
                 .as_ref()
@@ -359,21 +369,18 @@ pub fn retain_modelica_runtime_state(
                 );
                 continue;
             };
-            if !model.current_time.is_finite() {
-                continue;
-            }
-            if !cached.started {
+            if !cached.started || restarted {
                 if let Err(error) = signals.clear_bound_history(recorder) {
                     error!("modelica telemetry: {error}");
                     continue;
                 }
                 cached.started = true;
             }
-            match signals.record_bound_scalar(
+            // The session gate above admitted this time for every channel.
+            match signals.append_bound_scalar(
                 recorder,
                 model.current_time,
                 value,
-                settings.default_rate_hz,
                 settings.default_retention,
             ) {
                 Ok(retained) => retained_any |= retained,
@@ -382,7 +389,6 @@ pub fn retain_modelica_runtime_state(
         }
         session.metadata = model.variable_metadata.clone();
         session.global_owner = global_owner.copied();
-        session.owner_catalog_revision = Some(signals.catalog_revision());
         session.admission_revision = model
             .current_time
             .is_finite()
