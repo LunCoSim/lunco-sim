@@ -387,11 +387,10 @@ that consumer and its negative cases.
 
 ## Ownership review
 
-All Rumoca dependencies pin commit
-`2a3716da596e18598e21a3683b1ff6d13ee650a0` from
-[LunCoSim/rumoca](https://github.com/LunCoSim/rumoca). It integrates upstream
-`e0a856feaf1c9e32e09b005a6564d5b77001e3e3`, with the fork’s prepared exact-assignment
-certificates and indexed projection diagnostics. Rumoca orders algebraic
+All Rumoca dependencies pin upstream commit
+`c4450c80142209756ac2fd489e57bb408e1ee09f` (Rumoca 0.11.0) from
+[CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main`, with no
+LunCoSim fork changes. Rumoca orders algebraic
 projection stages by the values each output reads and the checks its program
 executes. A compact declaration moves as one stage. An ambiguous owner
 retains its issued order, and the solver checks the resulting execution schedule
