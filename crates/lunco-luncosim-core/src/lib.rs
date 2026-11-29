@@ -38,6 +38,23 @@ pub fn log_build_identity(mode: &str) {
     );
 }
 
+/// Product-owned logging defaults for both desktop and headless runtimes.
+/// The optional Modelica diagnostic enables Rumoca's structured tracing target;
+/// the dependency itself does not read a LunCoSim environment variable.
+pub fn default_log_filter() -> String {
+    log_filter(std::env::var_os("LUNCOSIM_PROFILE_NATIVE_ENTRIES").is_some())
+}
+
+fn log_filter(profile_native_entries: bool) -> String {
+    let mut filter = String::from(
+        "wgpu=error,naga=warn,cranelift=warn,cranelift_jit=warn,cranelift_codegen=warn,diffsol=warn,info",
+    );
+    if profile_native_entries {
+        filter.push_str(",rumoca_exec_cranelift::native_entry=debug");
+    }
+    filter
+}
+
 struct HeadlessAssetTypePlugin;
 
 impl Plugin for HeadlessAssetTypePlugin {
@@ -63,7 +80,7 @@ pub fn default_plugins() -> std::io::Result<bevy::app::PluginGroupBuilder> {
         .disable::<bevy::app::ScheduleRunnerPlugin>()
         .add(bevy::app::PanicHandlerPlugin)
         .add(bevy::log::LogPlugin {
-            filter: "wgpu=error,naga=warn,cranelift=warn,cranelift_jit=warn,cranelift_codegen=warn,diffsol=warn,info".into(),
+            filter: default_log_filter(),
             fmt_layer: |_app| {
                 use bevy::log::tracing_subscriber::Layer;
                 use std::io::IsTerminal;
@@ -128,6 +145,17 @@ pub fn build_core_app(compute_threads: Option<usize>) -> std::io::Result<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_entry_diagnostics_extend_only_the_product_log_filter() {
+        let normal = log_filter(false);
+        let profiling = log_filter(true);
+        assert!(!normal.contains("rumoca_exec_cranelift::native_entry"));
+        assert_eq!(
+            profiling,
+            format!("{normal},rumoca_exec_cranelift::native_entry=debug")
+        );
+    }
 
     #[test]
     fn headless_substrate_installs_only_data_asset_stores() {
