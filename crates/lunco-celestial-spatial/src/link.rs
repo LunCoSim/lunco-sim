@@ -1518,6 +1518,7 @@ mod tests {
     fn class_catalog_tracks_link_node_topology() {
         let mut app = App::new();
         app.init_resource::<LinkClassCatalog>();
+        app.init_resource::<lunco_port_core::ports::PortTopologyRevision>();
         app.add_systems(Update, refresh_link_class_catalog);
 
         let rover = app
@@ -2061,6 +2062,8 @@ mod tests {
             drop_debounce: 1,
         });
         world.insert_resource(LinkSolverState::default());
+        // Installed by the crate plugin in production; the kernel advances it.
+        world.init_resource::<lunco_port_core::ports::PortTopologyRevision>();
         world
     }
 
