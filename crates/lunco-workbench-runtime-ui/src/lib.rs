@@ -3616,8 +3616,12 @@ fn report_runtime_ui_readiness(
             .is_some_and(|exposure| exposure.visible);
         let capture_required = contract.required_namespaces.contains(&surface.namespace);
         if !capture_required || !exposure_visible {
-            surface.presentation_ready = false;
-            surface.presentation_visible = false;
+            // Only write a real transition: an identical write marks every
+            // ordinary surface changed on every frame.
+            if surface.presentation_ready || surface.presentation_visible {
+                surface.presentation_ready = false;
+                surface.presentation_visible = false;
+            }
             continue;
         }
         required += 1;
@@ -3639,8 +3643,11 @@ fn report_runtime_ui_readiness(
             && surface.has_projected_exposure
             && target_ready
             && layout_ready;
-        surface.presentation_ready = !image_waits.contains_key(&entity)
+        let presentation_ready = !image_waits.contains_key(&entity)
             && (surface.presentation_ready || initial_presentation_ready);
+        if surface.presentation_ready != presentation_ready {
+            surface.presentation_ready = presentation_ready;
+        }
         let surface_ready =
             surface.presentation_ready && matches!(*visibility, Visibility::Visible);
         if !surface_ready {
@@ -3661,7 +3668,9 @@ fn report_runtime_ui_readiness(
                 layout_ready,
             ));
         }
-        presentation_generation.start_if_visible(&mut surface, surface_ready);
+        if surface.presentation_visible != surface_ready {
+            presentation_generation.start_if_visible(&mut surface, surface_ready);
+        }
         if surface_ready {
             ready += 1;
             current_generation = current_generation.max(surface.presentation_generation);
@@ -4786,19 +4795,26 @@ fn apply_runtime_ui_exposures(
                 apply_placement(&mut node, placement.rect);
             }
         }
-        surface.applied_placement = placement;
+        // Writes below go through equality checks: a live HUD advances the
+        // global exposure revision every frame, and an identical write would
+        // still mark every surface and its visibility changed for downstream
+        // change-driven consumers (visibility propagation, accessibility).
+        if placement_changed {
+            surface.applied_placement = placement;
+        }
 
         let Some(exposure) = exposure else {
-            *visibility = Visibility::Hidden;
-            surface.applied_revision = exposures.revision;
+            visibility.set_if_neq(Visibility::Hidden);
+            // `applied_revision` is this system's private projection cache key.
+            surface.bypass_change_detection().applied_revision = exposures.revision;
             continue;
         };
 
-        *visibility = if presentation_visible {
+        visibility.set_if_neq(if presentation_visible {
             Visibility::Visible
         } else {
             Visibility::Hidden
-        };
+        });
 
         let Some(mut properties) = properties else {
             // The root is intentionally unmounted until its exposure becomes
@@ -4867,8 +4883,10 @@ fn apply_runtime_ui_exposures(
         if properties_changed {
             commands.queue(move |world: &mut World| compile_runtime_ui_context(world, entity));
         }
-        surface.has_projected_exposure = true;
-        surface.applied_revision = exposures.revision;
+        if !surface.has_projected_exposure {
+            surface.has_projected_exposure = true;
+        }
+        surface.bypass_change_detection().applied_revision = exposures.revision;
     }
 }
 
@@ -8331,11 +8349,45 @@ mod tests {
             .resource_mut::<EngineExposures>()
             .writer("control-hud")
             .property("value", "updated");
+        let updated_since = app.world_mut().change_tick();
         app.update();
         assert!(matches!(
             app.world().get::<Visibility>(root),
             Some(Visibility::Visible)
         ));
+        // A live value update keeps the presentation lifecycle unchanged, so
+        // it must not report a visibility or surface change downstream.
+        let now = app.world().read_change_tick();
+        let root_ref = app.world().entity(root);
+        assert!(
+            !root_ref
+                .get_ref::<Visibility>()
+                .unwrap()
+                .last_changed()
+                .is_newer_than(updated_since, now),
+            "an unchanged visibility must not be rewritten"
+        );
+        assert!(
+            !root_ref
+                .get_ref::<RuntimeUiSurface>()
+                .unwrap()
+                .last_changed()
+                .is_newer_than(updated_since, now),
+            "a projection cache-key update must not mark the surface changed"
+        );
+        assert_eq!(
+            root_ref.get::<RuntimeUiSurface>().unwrap().applied_revision,
+            app.world().resource::<EngineExposures>().revision,
+            "the projection still records the revision it applied"
+        );
+        assert_eq!(
+            app.world()
+                .get::<TemplateProperties>(root)
+                .and_then(|properties| properties.get("value"))
+                .map(String::as_str),
+            Some("updated"),
+            "the live value is still projected"
+        );
     }
 
     #[test]
