@@ -1,0 +1,237 @@
+//! Steady frame pacing for the focused workbench window.
+//!
+//! An uncapped interactive loop renders as fast as the CPU and GPU allow. Its
+//! frame intervals then follow every variation in per-frame work (most visibly
+//! the frames that carry a 60 Hz simulation tick), and the sustained full load
+//! drives a laptop into its power and thermal limits, lowering clock speed for
+//! every thread. Pacing to a target rate gives evenly spaced frames and leaves
+//! headroom that keeps the processor out of those limits.
+//!
+//! The limiter runs in [`FramePace`], after `Last`: it waits until the frame's slot (a
+//! high-resolution sleep, then a short spin for precision) so input is sampled
+//! fresh at the start of the next frame. A frame that overruns its slot starts
+//! the next slot from its own end; pacing never runs frames back-to-back to
+//! catch up. Explicit max-speed work — continuous pacing demand (offline
+//! recording, `--no-throttle`) or `SimulationExecutionMode::MaxSpeed` — runs
+//! unpaced. Unfocused windows keep the reactive update modes chosen by the
+//! host's pacing owner.
+
+use std::time::{Duration, Instant};
+
+use bevy::prelude::*;
+use bevy_egui::egui;
+use serde::{Deserialize, Serialize};
+
+/// Frame-rate targets offered in the Settings menu; `None` is uncapped.
+pub const FRAME_RATE_CHOICES: [Option<u16>; 5] = [None, Some(60), Some(90), Some(120), Some(144)];
+
+/// Accepted frame-rate targets, in frames per second.
+pub const FRAME_RATE_RANGE: std::ops::RangeInclusive<u16> = 15..=500;
+
+/// Final part of a wait spent spinning; sleeping wakes up too coarsely to
+/// land on the slot.
+const SPIN_MARGIN: Duration = Duration::from_micros(800);
+
+/// Persisted frame pacing. Stored under `"frame_pacing"`.
+#[derive(Resource, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(default)]
+pub struct FramePacingSettings {
+    /// Target frames per second for the focused window; `None` is uncapped.
+    pub target_fps: Option<u16>,
+}
+
+impl Default for FramePacingSettings {
+    fn default() -> Self {
+        Self {
+            target_fps: Some(120),
+        }
+    }
+}
+
+impl FramePacingSettings {
+    /// Interval between frame slots, or `None` when uncapped.
+    pub fn interval(&self) -> Option<Duration> {
+        self.target_fps
+            .map(|fps| Duration::from_secs_f64(1.0 / f64::from(fps.max(1))))
+    }
+}
+
+impl lunco_settings::SettingsSection for FramePacingSettings {
+    const KEY: &'static str = "frame_pacing";
+
+    fn validate_section(&self) -> Result<(), String> {
+        match self.target_fps {
+            Some(fps) if !FRAME_RATE_RANGE.contains(&fps) => Err(format!(
+                "target_fps must be within {}..={}, got {fps}",
+                FRAME_RATE_RANGE.start(),
+                FRAME_RATE_RANGE.end()
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// End of the most recent paced frame.
+#[derive(Resource, Default)]
+struct FrameSlot {
+    last_end: Option<Instant>,
+}
+
+/// Main-loop schedule that runs after `Last`; it holds only the frame limiter.
+#[derive(bevy::ecs::schedule::ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FramePace;
+
+/// Install frame pacing.
+pub(crate) fn install(app: &mut App) {
+    use lunco_settings::AppSettingsExt;
+    app.register_settings_section::<FramePacingSettings>();
+    app.init_resource::<FrameSlot>()
+        .init_schedule(FramePace)
+        .add_systems(FramePace, pace_frame);
+    app.world_mut()
+        .resource_mut::<bevy::app::MainScheduleOrder>()
+        .insert_after(Last, FramePace);
+}
+
+/// Whether the current frame should be paced.
+fn pacing_applies(world: &World) -> bool {
+    let max_speed = world
+        .get_resource::<lunco_core_runtime::SimulationExecutionMode>()
+        .is_some_and(|mode| *mode == lunco_core_runtime::SimulationExecutionMode::MaxSpeed);
+    let continuous = world
+        .get_resource::<lunco_core_runtime::FramePacingDemand>()
+        .is_some_and(lunco_core_runtime::FramePacingDemand::continuous_wanted);
+    !max_speed && !continuous
+}
+
+/// Next slot after a frame that ended at `now`, given the previous frame end.
+fn next_slot(previous_end: Option<Instant>, interval: Duration, now: Instant) -> Option<Instant> {
+    let target = previous_end? + interval;
+    (target > now).then_some(target)
+}
+
+/// Wait for the frame's slot, then record its end.
+fn pace_frame(world: &mut World) {
+    let interval = world.resource::<FramePacingSettings>().interval();
+    let now = Instant::now();
+    let Some(interval) = interval.filter(|_| pacing_applies(world)) else {
+        world.resource_mut::<FrameSlot>().last_end = None;
+        return;
+    };
+    let previous = world.resource::<FrameSlot>().last_end;
+    let end = match next_slot(previous, interval, now) {
+        Some(target) => {
+            let _span = info_span!("frame_pacing_wait").entered();
+            if let Some(sleep) = target.checked_duration_since(now + SPIN_MARGIN) {
+                std::thread::sleep(sleep);
+            }
+            while Instant::now() < target {
+                std::hint::spin_loop();
+            }
+            target
+        }
+        // An overrun (or the first paced frame) starts the next slot from
+        // its own end instead of compressing the following frames.
+        None => now,
+    };
+    world.resource_mut::<FrameSlot>().last_end = Some(end);
+}
+
+/// Settings > Interface: the focused window's frame-rate target.
+pub(crate) fn register_settings_submenu(world: &mut World) {
+    let Some(mut menus) = world.get_resource_mut::<lunco_workbench_core::WorkbenchMenuRegistry>()
+    else {
+        return;
+    };
+    menus.register_settings_submenu("Interface", |ui, ctx| {
+        let Some(current) = ctx.resource::<FramePacingSettings>().copied() else {
+            return;
+        };
+        ui.label(
+            egui::RichText::new("Frame rate")
+                .text_style(lunco_theme::TypographyRole::Label.text_style())
+                .weak(),
+        );
+        let mut next = current;
+        ui.horizontal(|ui| {
+            for choice in FRAME_RATE_CHOICES {
+                let label = choice.map_or_else(|| "Uncapped".to_owned(), |fps| format!("{fps}"));
+                ui.selectable_value(&mut next.target_fps, choice, label)
+                    .on_hover_text(match choice {
+                        None => "Render as fast as possible; frame intervals vary with load.",
+                        Some(_) => {
+                            "Render evenly spaced frames at this rate while the window is focused."
+                        }
+                    });
+            }
+        });
+        if next != current {
+            ctx.set_resource(next);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slots_follow_the_previous_end_and_overruns_restart_from_now() {
+        let interval = Duration::from_millis(8);
+        let start = Instant::now();
+        assert_eq!(
+            next_slot(None, interval, start),
+            None,
+            "the first frame is not delayed"
+        );
+        assert_eq!(
+            next_slot(Some(start), interval, start + Duration::from_millis(3)),
+            Some(start + interval)
+        );
+        assert_eq!(
+            next_slot(Some(start), interval, start + Duration::from_millis(11)),
+            None,
+            "an overrun is not followed by a catch-up burst"
+        );
+    }
+
+    #[test]
+    fn target_rate_is_validated() {
+        use lunco_settings::SettingsSection;
+        assert!(FramePacingSettings::default().validate_section().is_ok());
+        assert!(
+            FramePacingSettings { target_fps: None }
+                .validate_section()
+                .is_ok()
+        );
+        for fps in [0, 14, 501] {
+            assert!(
+                FramePacingSettings {
+                    target_fps: Some(fps)
+                }
+                .validate_section()
+                .is_err()
+            );
+        }
+        assert_eq!(
+            FramePacingSettings {
+                target_fps: Some(125)
+            }
+            .interval(),
+            Some(Duration::from_millis(8))
+        );
+    }
+
+    #[test]
+    fn max_speed_work_is_not_paced() {
+        let mut world = World::new();
+        assert!(pacing_applies(&world));
+        world.insert_resource(lunco_core_runtime::SimulationExecutionMode::MaxSpeed);
+        assert!(!pacing_applies(&world));
+        world.insert_resource(lunco_core_runtime::SimulationExecutionMode::Realtime);
+        let mut demand = lunco_core_runtime::FramePacingDemand::default();
+        demand.acquire_continuous();
+        world.insert_resource(demand);
+        assert!(!pacing_applies(&world));
+    }
+}
