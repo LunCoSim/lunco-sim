@@ -105,6 +105,19 @@ checks.push(t_eq(complete.rows[0].rebuild_action,"rebuild","only an installed pr
 checks.push(t_true(complete.phase_color=="var(--ok-color)"
     && complete.rows[0].status_color=="var(--ok-color)" && complete.activity_display=="none",
     "completed preparation is green and stops showing activity"));
+facts.datasets[0].available=true;
+facts.datasets[0].state=#{kind:"processing",detail:"replacement"};
+let rebuild=provisioned_view(facts);
+checks.push(t_true(rebuild.rows[0].ready && rebuild.rows[0].action=="cancel"
+    && rebuild.title=="Data ready · rebuilding" && rebuild.activity_display=="flex",
+    "a rebuild reports activity without removing the verified previous artifact"));
+facts.datasets[0].state=#{kind:"failed",detail:"processing failed: fixture"};
+let failed_rebuild=provisioned_view(facts);
+checks.push(t_true(failed_rebuild.rows[0].ready && failed_rebuild.rows[0].action=="rebuild"
+    && failed_rebuild.title=="Data ready · rebuild needs attention",
+    "a failed rebuild preserves verified availability and offers replacement retry"));
+facts.datasets[0].available=false;
+facts.datasets[0].state=#{kind:"installed",detail:()};
 facts.simulation=#{pending:[],world_hold:false,blockers:[],playing:false,fault:(),
     terrain_maps_pending:false,terrain_views_pending:false};
 let paused=provisioned_view(facts);
@@ -234,13 +247,39 @@ let download_policy = invoke_hook("assets.download.prepare", [#{
     version: (),
     expected_sha256: (),
     has_process: false,
+    retry: #{max_attempts:5,initial_delay_secs:1,multiplier:2,max_delay_secs:5},
 }]);
 checks.push(t_true(download_policy.ok == true
         && download_policy.value.allow_network == true
         && download_policy.value.cache == "use_existing"
         && download_policy.value.install_mode == "keep_existing"
         && download_policy.value.backup == "discard_after_commit"
-        && download_policy.value.retain_max_count == 0,
+        && download_policy.value.retain_max_count == 0
+        && download_policy.value.retry_delays_secs == [1,2,4,5],
     "Rhai owns the default download mode"));
+
+// The application plan works from authorized facts, not file paths or URLs.
+let schedule = invoke_hook("assets.provision.plan", [#{requests:[
+    #{id:"optional",required_for_scene:false,processed:true,inputs_ready:false,intent:"obtain",force:false,inputs:[#{id:"source",state:"missing"}],remaining:()},
+    #{id:"required",required_for_scene:true,processed:true,inputs_ready:false,intent:"obtain",force:false,inputs:[#{id:"source",state:"missing"},#{id:"label",state:"missing"}],remaining:()},
+    #{id:"cached",required_for_scene:true,processed:true,inputs_ready:true,intent:"obtain",force:false,inputs:[#{id:"source",state:"ready"}],remaining:()},
+    #{id:"continuation",required_for_scene:false,processed:true,inputs_ready:true,intent:"obtain",force:false,inputs:[#{id:"source",state:"ready"}],remaining:[#{kind:"prepare",force:false}]},
+    #{id:"partial",required_for_scene:false,processed:true,inputs_ready:false,intent:"obtain",force:false,inputs:[#{id:"source",state:"ready"},#{id:"label",state:"missing"}],remaining:()},
+    #{id:"cli",required_for_scene:false,processed:true,inputs_ready:true,intent:"acquire",force:false,inputs:[#{id:"source",state:"ready"}],remaining:()}
+]}]);
+// Registry-only hosts intentionally do not install native provisioning.
+let plan_declared = false;
+for hook in hooks { if hook.id == "assets.provision.plan" && hook.declared { plan_declared = true; } }
+if plan_declared {
+    checks.push(t_true(schedule.ok, "application provisioning plan is installed"));
+    if schedule.ok {
+        checks.push(t_eq(schedule.value.map(|job| job.id), ["required","cached","optional","continuation","partial","cli"], "required jobs are ordered before optional work"));
+        checks.push(t_eq(schedule.value[0].steps, [#{kind:"acquire",sources:["source","label"]},#{kind:"prepare",force:false}], "Rhai selects declared acquisition then preparation"));
+        checks.push(t_eq(schedule.value[1].steps, [#{kind:"prepare",force:false}], "verified shared inputs skip network work"));
+        checks.push(t_eq(schedule.value[3].steps, [#{kind:"prepare",force:false}], "continuation does not repeat acquisition"));
+        checks.push(t_eq(schedule.value[4].steps, [#{kind:"acquire",sources:["label"]},#{kind:"prepare",force:false}], "only missing inputs occupy transfer capacity"));
+        checks.push(t_eq(schedule.value[5].steps, [#{kind:"acquire",sources:["source"]}], "CLI acquisition uses the same plan without requesting preparation"));
+    }
+}
 
 t_report(checks);

@@ -143,6 +143,7 @@ fn required_missing(
         &entry.scope == scope
             && requirements
                 .is_some_and(|requirements| requirements.artifacts.contains_key(&entry.id))
+            && !entry.available()
             && needs_provisioning(&entry.state)
     })
 }
@@ -408,6 +409,9 @@ fn state_value(state: &DatasetState) -> HookValue {
             match state {
                 DatasetState::Failed(error) => HookValue::str(error.clone()),
                 DatasetState::Processing { kind } => HookValue::str(kind.clone()),
+                DatasetState::Downloading { detail, .. } => {
+                    detail.clone().map_or(HookValue::Unit, HookValue::str)
+                }
                 _ => HookValue::Unit,
             },
         ),
@@ -415,6 +419,15 @@ fn state_value(state: &DatasetState) -> HookValue {
             "bytes_done",
             match state {
                 DatasetState::Downloading { bytes_done, .. } => HookValue::UInt(*bytes_done),
+                _ => HookValue::Unit,
+            },
+        ),
+        (
+            "bytes_per_second",
+            match state {
+                DatasetState::Downloading {
+                    bytes_per_second, ..
+                } => HookValue::UInt(*bytes_per_second),
                 _ => HookValue::Unit,
             },
         ),
@@ -490,6 +503,7 @@ fn invoke_policy(
                     HookValue::str(entry.artifact_rel.clone()),
                 ),
                 ("state", state_value(&entry.state)),
+                ("available", HookValue::Bool(entry.available())),
                 (
                     "expanded",
                     HookValue::Bool(expanded.is_some_and(|ids| ids.contains(&entry.id))),
@@ -1023,7 +1037,7 @@ fn request_startup_assets(
     };
     state.startup_ids = entries.iter().map(|entry| entry.id.clone()).collect();
     for entry in entries {
-        if entry.state.is_installed() {
+        if entry.available() {
             continue;
         }
         state.startup_notice_open = true;
@@ -1092,7 +1106,27 @@ fn startup_selection<'a>(
         .collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn bind_dataset_plan_policy(
+    policies: Res<ScriptedPolicyRegistry>,
+    mut policy: ResMut<lunco_assets::datasets::DatasetPlanPolicy>,
+) {
+    policy.set(
+        policies.application_hook_handle(lunco_assets::datasets::DATASET_PLAN_HOOK),
+        policies.application_hook_handle(lunco_assets::datasets::ASSET_DOWNLOAD_PREPARE_HOOK),
+    );
+}
+
 pub(crate) fn install(app: &mut App) {
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_systems(
+        Update,
+        bind_dataset_plan_policy
+            .run_if(
+                bevy::ecs::schedule::common_conditions::resource_changed::<ScriptedPolicyRegistry>,
+            )
+            .before(lunco_assets::datasets::DatasetPlanAdmission),
+    );
     app.init_resource::<DatasetProvisioningState>()
         .init_scene_resource::<EngineExposures>()
         .add_observer(on_dataset_scope_removed)
@@ -1228,7 +1262,9 @@ mod tests {
         assert!(!needs_provisioning(&DatasetState::Downloading {
             source: "Fixture".to_owned(),
             bytes_done: 1,
-            bytes_total: 2
+            bytes_total: 2,
+            bytes_per_second: 0,
+            detail: None,
         }));
         assert!(!needs_provisioning(&DatasetState::Processing {
             kind: "fixture".to_owned(),

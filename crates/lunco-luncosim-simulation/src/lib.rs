@@ -312,7 +312,7 @@ impl Plugin for LunCoSimSimulationPlugin {
         // terrain projection consumes this registry in GUI and headless hosts;
         // installing it only in the headless constructor leaves the windowed
         // production app with a missing-resource panic during its first update.
-        app.add_plugins(lunco_assets_datasets::DatasetRegistryPlugin);
+        app.add_plugins(lunco_assets_catalog::registry_plugin());
         app.add_plugins(lunco_assets_runtime::DatasetArtifactPlugin);
         app.add_plugins(input_profiles::InputProfilesPlugin);
 

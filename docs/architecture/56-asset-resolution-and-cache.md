@@ -11,10 +11,11 @@ owns URI and relative-path algebra without Bevy or filesystem dependencies. `lun
 owns cache/Twin roots and storage-facing identity/resolution contracts;
 `lunco-assets-runtime` owns registered source readers, runtime sources, and
 discovery.
-`lunco-assets-datasets` owns the lightweight manifest and lifecycle contract.
-Native provisioning is layered on top: `lunco-assets-transport` owns
-HTTP byte policy, `lunco-assets-download` owns manifest-aware verification and
-atomic installation, `lunco-assets-processing` owns native decode/raster/glTF
+`lunco-assets-datasets` owns the typed catalog projection and lifecycle contract.
+`lunco-assets-catalog` binds the application Rhai catalog policy before a
+live Twin is mounted. Native provisioning is layered on top:
+`lunco-assets-transport` owns bounded HTTP methods and streaming transfer,
+`lunco-assets-download` owns single-source verification and atomic installation, `lunco-assets-processing` owns native decode/raster/glTF
 baking, and `lunco-assets` composes those workers for the explicit application
 boundary and CLI. Runtime readers depend on the core/contract packages;
 ordinary readers do not inherit the native baking graph.
@@ -376,15 +377,18 @@ supplemented with one Bevy `AssetSource` per storage backend.
 
 ## Declared datasets: the runtime half of `Assets.toml`
 
-`crates/lunco-assets-datasets` is where a *running* app describes and observes
-the manifest. Its `DatasetRegistry` knows what is declared, what is on disk,
-and what a user has asked for. `lunco-assets-datasets::DatasetRegistryPlugin`
+`assets/scripting/policy/dataset_catalog.rhai` defines the application catalog
+format, engine groups, Twin document discovery and recipe lowering. The
+`lunco-assets-catalog` bootstrap runs it on the owning I/O worker and validates
+the returned paths and typed values. The format-independent
+`DatasetRegistry` projects declared operations, verified storage and user
+requests; native asset readers do not parse the catalog document. `lunco-assets-datasets::DatasetRegistryPlugin`
 is the lightweight discovery/read-side plugin. The optional
 `lunco-assets::datasets::DatasetProvisioningPlugin` owns worker lifecycle and
 composes `lunco-assets-download` and `lunco-assets-processing`; the GUI adds it
 explicitly, while headless hosts can install only the registry contract.
-Engine manifest enumeration, file reads, TOML parsing, and installed-artifact
-checks run on Bevy's async-compute pool during startup. The main thread merges
+Catalog discovery, reads, Rhai decoding and installed-artifact
+checks run on a worker during startup. The main thread merges
 the prepared typed registry and emits `DatasetScopeReady` only after that scan
 finishes. Open Twin manifests use the same worker boundary. Independent scans
 can overlap; their typed registry results commit in discovery order, and
@@ -401,6 +405,18 @@ installed state continue to come from `DatasetRegistry`. This is a rule about
 trust, not bandwidth: a simulator that phones home when you open a file has to
 be *explained* rather than *read*.
 
+Rhai receives independent source facts and authorized intents and returns a
+validated acquisition/preparation plan. Verified inputs need not occupy a
+transfer slot. Desktop and CLI use a dedicated bounded transport pool; CPU
+preparation uses the separate shared async-work admission budget. Transfers
+retain durable private prefixes only when the server supplies a strong
+representation validator. Header timeouts are separate from idle-read
+timeouts, so a steadily arriving large response is not limited to two minutes.
+Per-source byte counts, unknown lengths, throughput, retry delays, verification
+and publication phases reach the UI; a verified delivered artifact can remain
+available while its replacement is running. The captured application hook
+registration cannot be replaced by an unrelated active Twin.
+
 Fetching lives in the explicit provisioning package family. Domain crates
 consume artifacts delivered by the shared asset runtime and do not choose
 network behavior.
@@ -410,10 +426,12 @@ network behavior.
 | URI/path algebra and traversal rules | `lunco-assets-path` |
 | identity and roots | `lunco-assets-core` |
 | registered sources and source readers | `lunco-assets-runtime` |
-| manifest, URL, cache path, and lifecycle state | `lunco-assets-datasets` |
-| retry policy and resumable HTTP bytes | `lunco-assets-transport` |
-| manifest verification, extraction, and atomic source installation | `lunco-assets-download` |
-| per-transaction network/cache/replacement/backup decision | `assets.download.prepare` Rhai policy through `lunco-assets-download` |
+| typed catalog projection, cache identity and lifecycle state | `lunco-assets-datasets` |
+| catalog discovery, schema interpretation and recipe lowering | `dataset_catalog.rhai` through `lunco-assets-catalog` |
+| bounded HTTP requests and representation-safe streaming | `lunco-assets-transport` |
+| one-source integrity, extraction and atomic installation | `lunco-assets-download` |
+| acquisition/preparation selection and priority | application `assets.provision.plan` Rhai policy |
+| per-transaction network/cache/replacement/backup decision | captured application `assets.download.prepare` Rhai policy |
 | decode, raster math, external glTF processing, and baked sidecars | `lunco-assets-processing` |
 | Bevy worker lifecycle and CLI composition | `lunco-assets` |
 | selecting scene dataset artifacts | `application.asset.lifecycle` Rhai policy |
@@ -613,7 +631,7 @@ Built-in assets card shows progress and recovery actions. A body with no
 imagery renders its own colour (ocean blue, regolith grey).
 
 A derived dataset is only ready when its **completed process output** exists,
-not its download. The processor's `.bakekey` completion stamp is part of that
+not its download. The processor's integrity receipt (`.bakekey` for a leaf, `.pipeline.toml` for a recipe) is part of that
 contract, including for directory products such as DEM sites; a partial output
 directory is still missing. File-based `map` products also require their
 normaliser sidecar (`<output>.mean`); RGB maps write the explicit identity value

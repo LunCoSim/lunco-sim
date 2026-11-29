@@ -71,6 +71,8 @@ pub enum AsyncWorkKind {
     ExperimentArtifact,
     /// One-shot asset validation through an existing async source reader.
     ValidationPreparation,
+    /// Prepare a dataset artifact from its admitted, verified source inputs.
+    DatasetPreparation,
 }
 
 /// Stable identity for one preparation operation.

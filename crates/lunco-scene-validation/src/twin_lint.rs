@@ -378,8 +378,7 @@ fn inspect_usd_file(
         display_name: twin.display_name(),
         root: twin.root.clone(),
     };
-    let routes = match lunco_assets_datasets::DatasetRegistry::read_twin_asset_routes(&route_scope)
-    {
+    let routes = match lunco_assets_catalog::read_twin_asset_routes(&route_scope) {
         Ok(routes) => routes,
         Err(error) => {
             read_errors.push(error);

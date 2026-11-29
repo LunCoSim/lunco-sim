@@ -11,5 +11,7 @@
 #![allow(clippy::disallowed_methods)]
 
 pub mod datasets;
+#[cfg(not(target_arch = "wasm32"))]
+mod provision_plan;
 
 pub mod settings;

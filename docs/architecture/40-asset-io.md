@@ -7,11 +7,13 @@
 `lunco-storage`; platform-neutral URI and relative-path rules belong to
 `lunco-assets-path`, while roots and cache identity belong to
 `lunco-assets-core`, and registered source readers belong to
-`lunco-assets-runtime`. Dataset declarations and lifecycle state belong to
+`lunco-assets-runtime`. Application Rhai defines catalog discovery and recipe lowering through
+`lunco-assets-catalog`. Typed declarations and lifecycle state belong to
 `lunco-assets-datasets`; native provisioning is composed by `lunco-assets`
-from the transport, download, and processing packages. The shared
-retry/backoff policy is owned by
-`lunco-settings::DownloadSettings` and is passed to every network fetch path.
+from the transport, download, and processing packages. `lunco-settings::DownloadSettings` supplies the shared network budgets.
+Application asset policy lowers its retry settings to explicit delays; the
+transport executes the approved schedule, and other native network callers
+use the same configured retry mechanism.
 `lunco-workbench` may own picker and command routing, but it
 must not perform backend I/O itself. Never use `std::fs::read*`,
 `std::thread::spawn`, `std::time::Instant`, or `tokio::fs` in a wasm-shipped
@@ -229,9 +231,10 @@ backend owner separate:
 |---|---|---|
 | URI/path algebra and traversal validation | `lunco-assets-path` | none |
 | Asset identity, source resolution, and cache roots | `lunco-assets-core` | none |
-| Dataset manifests, artifact identity, and installed status | `lunco-assets-datasets` | none |
-| Native HTTP retry/resume and byte transfer | `lunco-assets-transport` | none |
-| Manifest verification, extraction, and atomic installation | `lunco-assets-download` | none |
+| Typed catalog projection, artifact identity, and installed status | `lunco-assets-datasets` | none |
+| Application catalog discovery and lowering | `dataset_catalog.rhai` / `lunco-assets-catalog` | none |
+| Native HTTP methods, retry/resume and byte transfer | `lunco-assets-transport` | none |
+| Single-source verification, extraction, and atomic installation | `lunco-assets-download` | none |
 | Native image/DEM/glTF decoding and baking | `lunco-assets-processing` | none |
 | Bevy worker lifecycle and CLI composition | `lunco-assets` | none |
 | Read/write/rename/delete, entry metadata, directory listing/preparation, and backend selection | `lunco-storage` | dispatch a typed command; never call the backend directly |

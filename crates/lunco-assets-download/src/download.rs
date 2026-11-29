@@ -1,39 +1,17 @@
-//! Asset download and version verification for the provisioning runtime.
-//!
-//! Each crate can declare its own `Assets.toml` mirroring the `Cargo.toml` pattern.
-//! Manifest parsing and shared dataset contracts live in
-//! [`lunco-assets-datasets`]. This module downloads the declared assets and
-//! verifies their integrity.
-//!
-//! ## Assets.toml Format
-//!
-//! ```toml
-//! [library]
-//! name = "Example Modelica Source Library"
-//! version = "4.1.0"
-//! url = "https://github.com/modelica/ModelicaStandardLibrary/archive/refs/tags/v4.1.0.tar.gz"
-//! dest = "library"
-//! # sha256 = ""  # fill after first download
-//! ```
-//!
-//! ## Versioning Strategies
-//!
-//! | Asset | Identity and integrity | Example |
-//! |-------|----------------------|---------|
-//! | Libraries (source library) | manifest `version` (semver) | `"4.1.0"` → `library/4.1.0/` |
-//! | Declared datasets | manifest `dest`, with optional `sha256` | `data/vectors.csv` |
-//! | Textures | `sha256` (content hash) | `"abc123..."` |
+//! Single-source transfer, integrity verification, extraction and atomic installation.
 
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_assets_datasets::{
-    AssetEntry, AssetManifest, archive_extension, entry_dest_path, install_marker_path,
-    installed_destination_present, process_output_path, processed_output_present,
+    AssetEntry, archive_extension, entry_dest_path, install_marker_path,
+    installed_destination_present,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use lunco_assets_transport::{TransferError, download_to_writer};
+use lunco_assets_transport::{
+    ResumeCheckpoint, TransferError, TransferEvent, TransferOptions, download_to_writer,
+};
 use lunco_settings::DownloadSettings;
 #[cfg(not(target_arch = "wasm32"))]
-use std::io::{Seek, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 /// Authored decision hook for one generic asset transaction.
@@ -46,7 +24,7 @@ lunco_hooks::declare_hook! {
     signature: [facts: Map],
     output: Map,
     deterministic: false,
-    required: false,
+    required: true,
     installable: true,
 }
 
@@ -55,105 +33,76 @@ fn scratch_name(process_id: u32, attempt: u64) -> String {
     format!("lunco_{process_id}_{attempt}")
 }
 
-/// Downloads an asset from the manifest entry. Equivalent to
-/// [`download_asset_with_control`] with no progress callback and no
-/// cancellation flag.
-///
-/// `dest_root` supplies the owning cache when the declaration is Twin-scoped:
-/// `None` selects the global engine cache; `Some(dir)` selects that Twin's
-/// local cache unless `shared = true`, which selects the global cache.
+/// Acquire exactly one declared source. The caller selects which source to
+/// acquire; this owner authenticates its identity, transfer, and publication.
+/// No recipe traversal or preparation decision occurs in this primitive.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn download_asset(
-    entry: &AssetEntry,
-    key: &str,
-    settings: &DownloadSettings,
-    dest_root: Option<&Path>,
-) -> Result<(), DownloadError> {
-    download_asset_with_control(entry, key, settings, DownloadControl::default(), dest_root)
-}
-
-/// Downloads an asset from the manifest entry with caller-supplied
-/// progress reporting and cooperative cancellation.
-///
-/// 1. Checks if already installed (version + path exist).
-/// 2. Streams bytes from the URL, calling `control.progress` per chunk
-///    and aborting if `control.cancel` flips to `true`.
-/// 3. Verifies or computes SHA-256.
-/// 4. Extracts (if tarball) or writes (if single file).
-/// 5. Prints the computed SHA-256 for the user to fill in.
-///
-/// `dest_root` supplies the owning cache for a Twin declaration. `None` selects
-/// the global engine cache; `Some(dir)` selects the Twin-local cache unless
-/// `shared = true`, which selects the global cache. Authored USD always
-/// addresses the resulting artifact through its logical Twin URI, never via
-/// the physical cache path.
-/// The shared destination owner validates portable relative filenames before
-/// policy evaluation or writes, for both Twin and engine downloads.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn download_asset_with_control(
+pub fn download_source(
     entry: &AssetEntry,
     key: &str,
     settings: &DownloadSettings,
     mut control: DownloadControl<'_>,
     dest_root: Option<&Path>,
 ) -> Result<(), DownloadError> {
-    let result = download_asset_transaction(entry, key, settings, &mut control, dest_root);
-    if result.is_ok() {
-        if let Some(completed) = control.completed.as_mut() {
-            completed(key);
-        }
-    }
-    result
-}
+    let dest = entry_dest_path(entry, dest_root)
+        .map_err(|error| DownloadError::InvalidDeclaration(error.to_string()))?;
 
-#[cfg(not(target_arch = "wasm32"))]
-fn download_asset_transaction(
-    entry: &AssetEntry,
-    key: &str,
-    settings: &DownloadSettings,
-    control: &mut DownloadControl<'_>,
-    dest_root: Option<&Path>,
-) -> Result<(), DownloadError> {
-    if let Some(process) = &entry.process {
-        if let Some(pipeline) = &process.pipeline {
-            pipeline
-                .validate()
-                .map_err(|e| DownloadError::ManifestFailed(e.to_string()))?;
-            for (id, input) in &pipeline.sources {
-                let progress = &mut control.progress;
-                let extracting = &mut control.extracting;
-                let completed = &mut control.completed;
-                let input_control = DownloadControl {
-                    progress: progress.as_mut().map(|cb| {
-                        Box::new(move |source: &str, done, total| cb(source, done, total)) as _
-                    }),
-                    extracting: extracting
-                        .as_mut()
-                        .map(|cb| Box::new(move |count| cb(count)) as _),
-                    completed: completed
-                        .as_mut()
-                        .map(|cb| Box::new(move |key: &str| cb(key)) as _),
-                    cancel: control.cancel.clone(),
-                    commit_gate: control.commit_gate.clone(),
-                };
-                download_asset_with_control(
-                    input,
-                    &format!("{key}/{id}"),
-                    settings,
-                    input_control,
-                    dest_root,
-                )?;
+    // The same physical destination has exactly one writer, including CLI
+    // and another running app. Wait before checking the cache, not after the
+    // network transfer. Distinct URL-pool files have independent locks.
+    let install_parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let filename = dest.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+        DownloadError::InvalidDeclaration("invalid source destination filename".into())
+    })?;
+    let identity = if cfg!(windows) {
+        filename.to_lowercase()
+    } else {
+        filename.to_owned()
+    };
+    use sha2::{Digest, Sha256};
+    let lock_key = hex_digest(&Sha256::digest(identity.as_bytes()));
+    let transfer_dir = install_parent.join(".lunco-transfers").join(lock_key);
+    let handle = lunco_storage::StorageHandle::File(transfer_dir.clone());
+    let storage = lunco_storage::FileStorage::new();
+    let cancel = control.cancel.clone();
+    let cancelled = || {
+        cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire))
+    };
+    let mut waiting = false;
+    let _source_lease = loop {
+        if cancelled() {
+            return Err(DownloadError::Cancelled);
+        }
+        match storage
+            .try_lock_cache_directory(&handle)
+            .map_err(|e| DownloadError::WriteFailed(transfer_dir.clone(), e.to_string()))?
+        {
+            Some(lease) => break lease,
+            None => {
+                if !waiting {
+                    if let Some(cb) = control.phase.as_mut() {
+                        cb(&entry.name, DownloadPhase::WaitingForSource);
+                    }
+                    waiting = true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }
-    }
-    let dest = entry_dest_path(entry, dest_root)
-        .map_err(|error| DownloadError::ManifestFailed(error.to_string()))?;
+    };
 
-    let policy = prepare_download_policy(entry, key, &dest, dest_root.is_some())?;
+    let policy = prepare_download_policy(
+        entry,
+        key,
+        &dest,
+        dest_root.is_some(),
+        settings,
+        control.policy.as_deref(),
+    )?;
 
-    // Cache-hit check #1 — versioned install (used by libraries like
-    // the source library tarball where `version = "4.1.0"` pins an upstream
-    // release). Matches on `.version` marker sibling.
+    // Cache hit: a `.version` marker for versioned archives, or the pinned
+    // `sha256` (file digest or extracted-file integrity marker).
     let installed = installed_destination_present(entry, &dest);
     if installed && policy.install_mode == InstallMode::Reject {
         return Err(DownloadError::PolicyDenied(format!(
@@ -181,104 +130,172 @@ fn download_asset_transaction(
         )));
     }
 
-    // Cache-hit check #2 — sha256 match. When the manifest pins a
-    // content hash, trust the existing file if its hash matches. This
-    // is what prevents the NASA textures (no `version`, just a
-    // `sha256`) from re-downloading tens of megabytes on every run
-    // after they've been pinned. Only runs for single-file entries:
-    // computing the hash of an extracted directory tree
-    // would be surprisingly subtle (order sensitivity, hidden files)
-    // and isn't worth the complexity here — tarball entries still
-    // need the `version` path for cache-hit.
+    // `installed_destination_present` above already accepted a pinned
+    // `sha256` match or a `.version` marker; anything else is transferred.
     println!("  ↓ downloading {} ({})...", entry.name, entry.url);
 
-    // Cancel probe — caller may have flipped the flag before we even
-    // hit the network.
-    let cancelled = || {
-        control
-            .cancel
-            .as_ref()
-            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
-    };
     if cancelled() {
         return Err(DownloadError::Cancelled);
     }
 
-    // Stream to one temp file, hashing incrementally — never the whole payload
-    // in RAM. A failed body read leaves the received prefix in this file. The
-    // next policy attempt asks for the remaining range when the server supports
-    // HTTP Range; a server that returns 200 instead is treated as a fresh full
-    // response and the file/hash are reset safely.
     let attempt = {
         static ATTEMPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         ATTEMPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     };
     let scratch = scratch_name(std::process::id(), attempt);
-    let install_parent = dest.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(install_parent)
-        .map_err(|e| DownloadError::WriteFailed(install_parent.to_path_buf(), e.to_string()))?;
-    // Keep the staging file on the destination filesystem. The final install
-    // is therefore one atomic rename, with no copy path that could expose a
-    // partial artifact or hide a cross-device deployment error.
-    let download_path = install_parent.join(format!(".{scratch}.download"));
+    let download_path = transfer_dir.join("payload.part");
+    let record_path = transfer_dir.join("checkpoint.toml");
     let mut out = std::fs::OpenOptions::new()
+        .read(true)
         .write(true)
-        .create_new(true)
+        .create(true)
+        .truncate(false)
         .open(&download_path)
         .map_err(|e| DownloadError::WriteFailed(download_path.clone(), e.to_string()))?;
     let mut download_stage = StagingPath::file(download_path.clone());
-    use sha2::{Digest, Sha256};
-    let hasher = std::cell::RefCell::new(Sha256::new());
+    let mut record_stage = StagingPath::file(record_path.clone());
+    // Reuse only bytes with a durable, verified prefix in the same source
+    // representation. An interrupted atomic checkpoint write leaves the
+    // previous prefix valid; discard the uncommitted suffix on next start.
+    let (saved, mut digest) = restore_prefix(entry, &record_path, &mut out)
+        .map_err(|error| DownloadError::ReadFailed(error.to_string()))?;
+    let mut saved_bytes = saved.as_ref().map_or(0, |r| r.bytes);
+    let mut revision = saved.as_ref().map(|r| r.revision.clone());
+    let sync_file = out
+        .try_clone()
+        .map_err(|error| DownloadError::WriteFailed(download_path.clone(), error.to_string()))?;
+    let hasher = std::cell::RefCell::new(std::mem::take(&mut digest));
+    let last_bytes = std::cell::Cell::new(saved_bytes);
     let stream_result = download_to_writer(
         &entry.url,
-        settings,
         &mut out,
         |out| {
             out.set_len(0).map_err(|error| error.to_string())?;
             out.seek(std::io::SeekFrom::Start(0))
                 .map_err(|error| error.to_string())?;
             *hasher.borrow_mut() = Sha256::new();
+            last_bytes.set(0);
             Ok(())
         },
-        |chunk, downloaded, total| {
-            hasher.borrow_mut().update(chunk);
-            if let Some(cb) = control.progress.as_mut() {
-                cb(&entry.name, downloaded, total);
+        |event| {
+            match event {
+                TransferEvent::Connecting { attempt, offset } => {
+                    if let Some(cb) = control.phase.as_mut() {
+                        cb(&entry.name, DownloadPhase::Connecting { attempt, offset });
+                    }
+                }
+                TransferEvent::Retrying {
+                    attempt,
+                    delay,
+                    detail,
+                } => {
+                    eprintln!(
+                        "  {}: retry after attempt {attempt}: {detail}; waiting {delay:?}",
+                        entry.name
+                    );
+                    if let Some(cb) = control.phase.as_mut() {
+                        cb(
+                            &entry.name,
+                            DownloadPhase::Retrying {
+                                attempt,
+                                delay,
+                                detail,
+                            },
+                        );
+                    }
+                }
+                TransferEvent::Checkpoint(checkpoint) => {
+                    revision = checkpoint;
+                    saved_bytes = 0;
+                    remove_checkpoint(&record_path).map_err(|e| e.to_string())?;
+                }
+                TransferEvent::Progress { chunk, done, total } => {
+                    hasher.borrow_mut().update(chunk);
+                    last_bytes.set(done);
+                    if let Some(cb) = control.progress.as_mut() {
+                        cb(&entry.name, done, total);
+                    }
+                    if let Some(revision) = &revision {
+                        if done.saturating_sub(saved_bytes) >= 8 * 1024 * 1024 {
+                            persist_prefix(
+                                entry,
+                                &record_path,
+                                &sync_file,
+                                revision,
+                                done,
+                                &hasher.borrow(),
+                            )
+                            .map_err(|e| e.to_string())?;
+                            saved_bytes = done;
+                        }
+                    }
+                }
             }
+            Ok(())
         },
-        || !cancelled(),
+        TransferOptions {
+            checkpoint: saved.map(|r| r.revision),
+            cancel: cancel.clone(),
+            retry_delays: policy.retry_delays.clone(),
+        },
     );
-    // Close the writer before any error unwinds the staging-path cleanup.
+    // Keep only a durably verified prefix after recoverable interruption.
+    let resumable = matches!(
+        &stream_result,
+        Ok(_) | Err(TransferError::Cancelled | TransferError::Request(_) | TransferError::Body(_))
+    );
+    if resumable
+        && let Some(revision) = &revision
+        && last_bytes.get() > 0
+    {
+        persist_prefix(
+            entry,
+            &record_path,
+            &sync_file,
+            revision,
+            last_bytes.get(),
+            &hasher.borrow(),
+        )
+        .map_err(|e| DownloadError::WriteFailed(record_path.clone(), e.to_string()))?;
+        if stream_result.is_err() {
+            download_stage.disarm();
+            record_stage.disarm();
+        }
+    }
+    drop(sync_file);
     drop(out);
     if let Err(error) = stream_result {
-        if cancelled() || matches!(error, TransferError::Cancelled) {
-            return Err(DownloadError::Cancelled);
-        }
         return Err(match error {
             TransferError::Request(error) => {
                 DownloadError::DownloadFailed(entry.url.clone(), error)
             }
-            TransferError::Body(error) => DownloadError::ReadFailed(error),
-            TransferError::Write(error) => {
-                DownloadError::WriteFailed(download_stage.path.clone(), error)
+            TransferError::Body(error) | TransferError::Protocol(error) => {
+                DownloadError::ReadFailed(error)
             }
-            TransferError::Protocol(error) => DownloadError::ReadFailed(error),
+            TransferError::Write(error) => DownloadError::WriteFailed(download_path, error),
             TransferError::Cancelled => DownloadError::Cancelled,
         });
     }
-
-    let hash: String = hasher
-        .into_inner()
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    if last_bytes.get() == 0 {
+        return Err(DownloadError::ReadFailed("asset response was empty".into()));
+    }
+    if let Some(cb) = control.phase.as_mut() {
+        cb(&entry.name, DownloadPhase::Verifying);
+    }
+    let hash = hex_digest(&hasher.into_inner().finalize());
 
     // Check against expected if provided and non-empty
     if let Some(ref expected) = entry.sha256 {
-        if !expected.is_empty() && hash != *expected {
+        if !expected.is_empty() && !hash.eq_ignore_ascii_case(expected) {
             return Err(DownloadError::HashMismatch(expected.clone(), hash));
         }
+    }
+
+    // A verified source can be reused if extraction/installation fails. For
+    // an unresumable origin, keep no partial checkpoint.
+    if revision.is_some() {
+        download_stage.disarm();
+        record_stage.disarm();
     }
 
     // Tarball detection — `.tar.gz` / `.tgz` (gzip) and `.tar.bz2` /
@@ -294,16 +311,8 @@ fn download_asset_transaction(
             .map_err(|e| DownloadError::WriteFailed(temp_dir.clone(), e.to_string()))?;
         let _extract_stage = StagingPath::directory(temp_dir.clone());
 
-        let ext = if is_tar_gz { "tar.gz" } else { "tar.bz2" };
-        let tar_path = temp_dir.join(format!("asset.{ext}"));
-        // Same filesystem (both under the destination parent), so a rename moves
-        // the streamed download into place without touching the payload again.
-        std::fs::rename(&download_path, &tar_path)
-            .map_err(|e| DownloadError::WriteFailed(tar_path.clone(), e.to_string()))?;
-        download_stage.disarm();
-
-        let file =
-            std::fs::File::open(&tar_path).map_err(|e| DownloadError::ReadFailed(e.to_string()))?;
+        let file = std::fs::File::open(&download_path)
+            .map_err(|e| DownloadError::ReadFailed(e.to_string()))?;
         // Dispatch to the right decompressor. Both flate2::GzDecoder
         // and bzip2::read::BzDecoder implement `Read`, so the tar
         // unpacker receives a `Box<dyn Read>` either way.
@@ -327,9 +336,14 @@ fn download_asset_transaction(
                 return Err(DownloadError::Cancelled);
             }
             let mut entry = entry.map_err(|e| DownloadError::ExtractFailed(e.to_string()))?;
-            entry
+            if !entry
                 .unpack_in(&temp_dir)
-                .map_err(|e| DownloadError::ExtractFailed(e.to_string()))?;
+                .map_err(|e| DownloadError::ExtractFailed(e.to_string()))?
+            {
+                return Err(DownloadError::ExtractFailed(
+                    "archive contains an entry outside the extraction root".into(),
+                ));
+            }
             extracted += 1;
             if extracted.is_multiple_of(64) {
                 if let Some(cb) = control.extracting.as_mut() {
@@ -342,11 +356,19 @@ fn download_asset_transaction(
         }
 
         // Find extracted dir
-        let entries: Vec<_> = std::fs::read_dir(&temp_dir)
-            .map_err(|e| DownloadError::ReadFailed(e.to_string()))?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().is_dir())
-            .collect();
+        let mut entries = Vec::new();
+        for item in
+            std::fs::read_dir(&temp_dir).map_err(|e| DownloadError::ReadFailed(e.to_string()))?
+        {
+            let item = item.map_err(|e| DownloadError::ReadFailed(e.to_string()))?;
+            if item
+                .file_type()
+                .map_err(|e| DownloadError::ReadFailed(e.to_string()))?
+                .is_dir()
+            {
+                entries.push(item);
+            }
+        }
 
         let source_dir = match entries.as_slice() {
             [] => {
@@ -362,18 +384,30 @@ fn download_asset_transaction(
             }
         };
 
+        if let Some(cb) = control.phase.as_mut() {
+            cb(&entry.name, DownloadPhase::Installing);
+        }
         if let Some(inner) = entry.extract.as_ref() {
             // Single-file extraction mode: pick just the named file
             // from inside the archive, write it to `dest`, discard
             // the rest. `dest` is interpreted as a file path.
-            let src_file = source_dir.join(inner);
-            if !src_file.is_file() {
-                return Err(DownloadError::ExtractFailed(format!(
-                    "archive does not contain `{}` (looked in {})",
-                    inner,
-                    source_dir.display()
-                )));
-            }
+            let relative = lunco_assets_path::relative_path(inner).ok_or_else(|| {
+                DownloadError::ExtractFailed(
+                    "selected archive entry must be a relative path".into(),
+                )
+            })?;
+            let source_root = lunco_storage::canonicalize_file_path(&source_dir)
+                .map_err(|error| DownloadError::ExtractFailed(error.to_string()))?;
+            let src_file = lunco_assets_core::resolve_native_asset(
+                &[source_root],
+                &relative,
+                Some(lunco_storage::StorageEntryKind::File),
+            )
+            .map_err(|error| DownloadError::ExtractFailed(error.to_string()))?
+            .map(|(_, path)| path)
+            .ok_or_else(|| {
+                DownloadError::ExtractFailed(format!("archive does not contain '{inner}'"))
+            })?;
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| DownloadError::WriteFailed(parent.to_path_buf(), e.to_string()))?;
@@ -401,6 +435,9 @@ fn download_asset_transaction(
             )?;
         }
     } else {
+        if let Some(cb) = control.phase.as_mut() {
+            cb(&entry.name, DownloadPhase::Installing);
+        }
         install_staged_path(
             &download_path,
             &dest,
@@ -412,368 +449,132 @@ fn download_asset_transaction(
         download_stage.disarm();
     }
 
+    remove_checkpoint(&record_path)
+        .map_err(|e| DownloadError::WriteFailed(record_path.clone(), e.to_string()))?;
+    if download_path.exists() {
+        std::fs::remove_file(&download_path)
+            .map_err(|e| DownloadError::WriteFailed(download_path.clone(), e.to_string()))?;
+    }
     println!("  ✓ installed at {}", dest.display());
     if entry.sha256.as_deref().unwrap_or("").is_empty() {
         println!("    sha256 = \"{}\"", hash);
-        println!("    (add this to Assets.toml for integrity verification)");
-    }
-
-    Ok(())
-}
-
-/// Downloads every asset in one engine manifest group with a parallel download limit.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn download_all_for_group_with_limit(
-    group: &str,
-    max_parallel: usize,
-    settings: &DownloadSettings,
-) -> Result<(), DownloadError> {
-    let path = lunco_assets_core::manifests_dir()
-        .map_err(|error| DownloadError::ManifestFailed(error.to_string()))?
-        .join(format!("{group}.toml"));
-    let manifest = AssetManifest::from_file(&path)
-        .map_err(|e| DownloadError::ManifestFailed(e.to_string()))?;
-
-    if manifest.assets.is_empty() {
-        println!("No assets declared in {}", path.display());
-        return Ok(());
-    }
-
-    let entries: Vec<(String, AssetEntry)> = manifest.assets.into_iter().collect();
-    download_entries_with_limit(
-        &format!("`{group}`"),
-        entries,
-        max_parallel,
-        settings,
-        |_| None,
-    )
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn download_entries_with_limit(
-    label: &str,
-    entries: Vec<(String, AssetEntry)>,
-    max_parallel: usize,
-    settings: &DownloadSettings,
-    destination_root: impl Fn(&AssetEntry) -> Option<PathBuf> + Sync,
-) -> Result<(), DownloadError> {
-    let limit = max_parallel.max(1);
-    println!("Downloading assets for {label} (parallel limit: {limit})...");
-
-    if entries.is_empty() {
-        println!("No assets declared for {label}");
-        return Ok(());
-    }
-
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(limit)
-        .build()
-        .map_err(|e| DownloadError::ManifestFailed(format!("Failed to build thread pool: {e}")))?;
-
-    let errors = std::sync::Mutex::new(Vec::new());
-    pool.scope(|s| {
-        for (key, entry) in entries {
-            let errors = &errors;
-            let destination_root = &destination_root;
-            s.spawn(move |_| {
-                let destination = destination_root(&entry);
-                if let Err(error) = download_asset(&entry, &key, settings, destination.as_deref()) {
-                    record_parallel_download_error(errors, error);
-                }
-            });
-        }
-    });
-
-    let errs = finish_parallel_downloads(errors);
-    if let Some(err) = errs.into_iter().next() {
-        return Err(err);
+        println!("    (pin this digest in the source declaration for integrity verification)");
     }
 
     Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn record_parallel_download_error(
-    errors: &std::sync::Mutex<Vec<DownloadError>>,
-    error: DownloadError,
-) {
-    match errors.lock() {
-        Ok(mut errors) => errors.push(error),
-        Err(poisoned) => {
-            let mut errors = poisoned.into_inner();
-            errors.push(error);
-            errors.push(DownloadError::ManifestFailed(
-                "parallel download error collector was poisoned".into(),
-            ));
-        }
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DurablePrefix {
+    url: String,
+    expected_sha256: Option<String>,
+    revision: ResumeCheckpoint,
+    bytes: u64,
+    sha256: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn hex_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn remove_checkpoint(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn finish_parallel_downloads(errors: std::sync::Mutex<Vec<DownloadError>>) -> Vec<DownloadError> {
-    match errors.into_inner() {
-        Ok(errors) => errors,
-        Err(poisoned) => {
-            let mut errors = poisoned.into_inner();
-            errors.push(DownloadError::ManifestFailed(
-                "parallel download error collector was poisoned".into(),
-            ));
-            errors
-        }
-    }
-}
-
-/// Downloads every engine-manifest entry declared for one package target.
-///
-/// Package targets are authored in `Assets.toml` beside the dataset. This is
-/// the same selection used by the staging command, so a package build cannot
-/// download one set of files and stage another set by accident.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn download_all_for_bundle_with_limit(
-    bundle: &str,
-    max_parallel: usize,
-    settings: &DownloadSettings,
-) -> Result<(), DownloadError> {
-    let manifests = lunco_assets_core::engine_manifests()
-        .map_err(|error| DownloadError::ManifestFailed(error.to_string()))?;
-    let mut entries = Vec::new();
-    for (group, path) in manifests {
-        let manifest = AssetManifest::from_file(&path)
-            .map_err(|error| DownloadError::ManifestFailed(error.to_string()))?;
-        entries.extend(
-            manifest
-                .assets
-                .into_iter()
-                .filter(|(_, entry)| entry.bundled_for(bundle))
-                .map(|(key, entry)| (format!("{group}/{key}"), entry)),
-        );
-    }
-    download_entries_with_limit(
-        &format!("bundle `{bundle}`"),
-        entries,
-        max_parallel,
-        settings,
-        |_| None,
-    )
-}
-
-/// Downloads every asset in one engine manifest group
-/// (`assets/manifests/<group>.toml`). Resolves each `dest` against the shared
-/// cache root — engine declarations are not Twin-owned, so their downloads
-/// belong in the machine-wide pool.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn download_all_for_group(
-    group: &str,
-    settings: &DownloadSettings,
-) -> Result<(), DownloadError> {
-    download_all_for_group_with_limit(group, settings.max_parallel_downloads, settings)
-}
-
-/// Downloads all assets from a Twin folder's `Assets.toml` with a specified parallel limit.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn download_all_for_twin_with_limit(
-    twin_root: &Path,
-    max_parallel: usize,
-    settings: &DownloadSettings,
-) -> Result<(), DownloadError> {
-    let manifest = AssetManifest::from_crate_dir(twin_root)
-        .map_err(|e| DownloadError::ManifestFailed(e.to_string()))?;
-
-    if manifest.assets.is_empty() {
-        println!(
-            "No assets declared in {}",
-            twin_root.join("Assets.toml").display()
-        );
-        return Ok(());
-    }
-    let entries: Vec<(String, AssetEntry)> = manifest.assets.into_iter().collect();
-    let label = format!("twin {}", twin_root.display());
-    let local_cache_root = lunco_assets_core::twin_cache_dir(twin_root);
-    let destination_root = move |_entry: &AssetEntry| Some(local_cache_root.clone());
-    download_entries_with_limit(&label, entries, max_parallel, settings, destination_root)
-}
-
-/// Downloads all assets from a **Twin folder's** `Assets.toml`, using each
-/// entry's declared write owner and the parallel download limit configured in
-/// settings.json (default: 3).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn download_all_for_twin(
-    twin_root: &Path,
-    settings: &DownloadSettings,
-) -> Result<(), DownloadError> {
-    download_all_for_twin_with_limit(twin_root, settings.max_parallel_downloads, settings)
-}
-
-/// Downloads a single asset by key from a **Twin folder's** `Assets.toml` —
-/// the `-a KEY` filter composed with `--twin <DIR>`. A twin that manifests
-/// every candidate terrain site would otherwise pull multiple GB of DTMs on
-/// each provisioning run just to refresh one site.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn download_one_for_twin(
-    twin_root: &Path,
-    asset_key: &str,
-    settings: &DownloadSettings,
-) -> Result<(), DownloadError> {
-    let manifest = AssetManifest::from_crate_dir(twin_root)
-        .map_err(|e| DownloadError::ManifestFailed(e.to_string()))?;
-    match manifest.assets.get(asset_key) {
-        Some(entry) => {
-            let dest_root = lunco_assets_core::twin_cache_dir(twin_root);
-            download_asset(entry, asset_key, settings, Some(&dest_root))
-        }
-        None => Err(DownloadError::ManifestFailed(format!(
-            "no asset `{}` in {}",
-            asset_key,
-            twin_root.join("Assets.toml").display()
-        ))),
-    }
-}
-
-/// Downloads a single asset by key, searching every engine manifest group.
-/// Returns the first match.
-///
-/// Use case: `cargo run -p lunco-assets -- download -a dejavu_sans`
-/// — pulls only the DejaVu font without refetching 20+ MB of NASA
-/// textures from an unrelated group.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn download_one_engine(
-    asset_key: &str,
-    settings: &DownloadSettings,
-) -> Result<(), DownloadError> {
-    let manifests = lunco_assets_core::engine_manifests()
-        .map_err(|error| DownloadError::ManifestFailed(error.to_string()))?;
-    for (group, path) in manifests {
-        let manifest = AssetManifest::from_file(&path)
-            .map_err(|error| DownloadError::ManifestFailed(error.to_string()))?;
-        if let Some(entry) = manifest.assets.get(asset_key) {
-            println!("Downloading `{asset_key}` from `{group}`...");
-            return download_asset(entry, asset_key, settings, None);
-        }
-    }
-
-    Err(DownloadError::ManifestFailed(format!(
-        "asset `{asset_key}` not declared in any manifest under {}",
-        lunco_assets_core::manifests_dir()
-            .map_err(|error| DownloadError::ManifestFailed(error.to_string()))?
-            .display()
-    )))
-}
-
-/// Downloads every asset declared by every engine manifest group.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn download_all_engine(settings: &DownloadSettings) -> Result<(), DownloadError> {
-    let manifests = lunco_assets_core::engine_manifests()
-        .map_err(|error| DownloadError::ManifestFailed(error.to_string()))?;
-    for (group, _) in manifests {
-        download_all_for_group(&group, settings)?;
-    }
-    Ok(())
-}
-
-/// Lists all assets in one manifest FILE. `dest_root` selects the base `dest`
-/// is probed against (`None` = shared cache; `Some` = that folder) so the
-/// status reflects where a download would actually land. `label` names the set
-/// in the heading — a group for the engine, the folder for a Twin.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn list_manifest(
-    manifest_path: &Path,
-    label: &str,
-    dest_root: Option<&Path>,
-) -> Result<(), std::io::Error> {
-    list_manifest_with_twin(manifest_path, label, dest_root, None)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn list_manifest_with_twin(
-    manifest_path: &Path,
-    label: &str,
-    dest_root: Option<&Path>,
-    twin_root: Option<&Path>,
-) -> Result<(), std::io::Error> {
-    let manifest = AssetManifest::from_file(manifest_path)?;
-
-    if manifest.assets.is_empty() {
-        println!("No assets declared in {}", manifest_path.display());
-        return Ok(());
-    }
-
-    println!("Assets for {label}:");
-    for (key, entry) in &manifest.assets {
-        let local_cache = twin_root
-            .map(lunco_assets_core::twin_cache_dir)
-            .or_else(|| dest_root.map(Path::to_path_buf))
-            .unwrap_or_else(lunco_assets_core::cache_dir);
-        let owner_cache = lunco_assets_datasets::dataset_cache_root(&local_cache, entry.shared);
-        let dest = entry_dest_path(entry, Some(&local_cache))?;
-        let status = if let Some(process) = &entry.process {
-            let artifact = process_output_path(process, Some(&owner_cache), twin_root)?;
-            if processed_output_present(
-                &artifact,
-                process,
-                Some(dest.as_path()).filter(|path| path.is_file()),
-            ) {
-                "✓ installed"
-            } else if installed_destination_present(entry, &dest) {
-                "⚠ downloaded; needs processing"
-            } else {
-                "✗ not installed"
+fn restore_prefix(
+    entry: &AssetEntry,
+    record: &Path,
+    file: &mut std::fs::File,
+) -> std::io::Result<(Option<DurablePrefix>, sha2::Sha256)> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    let saved = match std::fs::read_to_string(record) {
+        Ok(text) => match toml::from_str::<DurablePrefix>(&text) {
+            Ok(saved) => Some(saved),
+            Err(error) => {
+                eprintln!(
+                    "Ignoring invalid private download checkpoint '{}': {error}",
+                    record.display()
+                );
+                None
             }
-        } else if installed_destination_present(entry, &dest) {
-            "✓ installed"
-        } else {
-            "✗ not installed"
-        };
-
-        let version = entry.version.as_deref().unwrap_or("latest");
-        let has_process = if entry.process.is_some() {
-            " [process]"
-        } else {
-            ""
-        };
-        println!(
-            "  {} [{}] {} → {}{}",
-            key, version, entry.name, status, has_process
-        );
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    if let Some(saved) = saved.filter(|r| {
+        r.url == entry.url
+            && r.expected_sha256 == entry.sha256
+            && r.bytes > 0
+            && r.bytes <= r.revision.total
+            && r.revision.etag.starts_with('"')
+            && r.revision.etag.ends_with('"')
+    }) {
+        if file.metadata()?.len() >= saved.bytes {
+            file.seek(std::io::SeekFrom::Start(0))?;
+            let mut prefix = (&mut *file).take(saved.bytes);
+            let mut chunk = [0u8; 64 * 1024];
+            loop {
+                let n = prefix.read(&mut chunk)?;
+                if n == 0 {
+                    break;
+                }
+                digest.update(&chunk[..n]);
+            }
+            if hex_digest(&digest.clone().finalize()) == saved.sha256 {
+                file.set_len(saved.bytes)?;
+                file.seek(std::io::SeekFrom::End(0))?;
+                return Ok((Some(saved), digest));
+            }
+            eprintln!(
+                "Discarding changed private download prefix '{}'",
+                record.display()
+            );
+        }
     }
-
-    Ok(())
+    remove_checkpoint(record)?;
+    file.set_len(0)?;
+    file.seek(std::io::SeekFrom::Start(0))?;
+    Ok((None, Sha256::new()))
 }
 
-/// Lists all assets from a **Twin folder's** `Assets.toml`, probing each
-/// declaration against its authoritative write owner so the status reflects
-/// where files land.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn list_for_twin(twin_root: &Path) -> Result<(), std::io::Error> {
-    let label = twin_root
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    list_manifest_with_twin(
-        &twin_root.join("Assets.toml"),
-        &label,
-        None,
-        Some(twin_root),
-    )
-}
-
-/// Lists one engine manifest group (`assets/manifests/<group>.toml`).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn list_group(group: &str) -> Result<(), std::io::Error> {
-    list_manifest(
-        &lunco_assets_core::manifests_dir()?.join(format!("{group}.toml")),
-        group,
-        None,
-    )
+fn persist_prefix(
+    entry: &AssetEntry,
+    record: &Path,
+    file: &std::fs::File,
+    revision: &ResumeCheckpoint,
+    bytes: u64,
+    digest: &sha2::Sha256,
+) -> std::io::Result<()> {
+    use sha2::Digest;
+    file.sync_data()?;
+    let saved = DurablePrefix {
+        url: entry.url.clone(),
+        expected_sha256: entry.sha256.clone(),
+        revision: revision.clone(),
+        bytes,
+        sha256: hex_digest(&digest.clone().finalize()),
+    };
+    let text = toml::to_string(&saved).map_err(std::io::Error::other)?;
+    lunco_storage::write_file_sync(record, text.as_bytes()).map_err(std::io::Error::other)
 }
 
 /// Errors raised while resolving, transferring, extracting, or installing an
 /// asset declaration.
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
-    /// The manifest or one of its paths is invalid.
-    #[error("Failed to read manifest: {0}")]
-    ManifestFailed(String),
+    /// The authorized source declaration or one of its paths is invalid.
+    #[error("Invalid asset declaration: {0}")]
+    InvalidDeclaration(String),
     /// The remote server rejected or could not serve the request.
     #[error("Failed to download {0}: {1}")]
     DownloadFailed(String, String),
@@ -813,15 +614,17 @@ enum BackupDisposition {
     Retain,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct DownloadPolicy {
     allow_network: bool,
     cache_refresh: bool,
     install_mode: InstallMode,
     backup: BackupDisposition,
     retain_max_count: usize,
+    retry_delays: Vec<std::time::Duration>,
 }
 
+#[cfg(test)]
 impl Default for DownloadPolicy {
     fn default() -> Self {
         Self {
@@ -830,6 +633,7 @@ impl Default for DownloadPolicy {
             install_mode: InstallMode::KeepExisting,
             backup: BackupDisposition::DiscardAfterCommit,
             retain_max_count: 0,
+            retry_delays: Vec::new(),
         }
     }
 }
@@ -840,6 +644,8 @@ fn prepare_download_policy(
     key: &str,
     destination: &Path,
     twin_scoped: bool,
+    settings: &DownloadSettings,
+    policy: Option<&lunco_hooks::RegisteredHook>,
 ) -> Result<DownloadPolicy, DownloadError> {
     use lunco_hooks::HookValue;
 
@@ -871,13 +677,32 @@ fn prepare_download_policy(
             entry.sha256.clone().map_or(HookValue::Unit, HookValue::str),
         ),
         ("has_process", HookValue::Bool(entry.process.is_some())),
+        (
+            "retry",
+            HookValue::map([
+                ("max_attempts", HookValue::Int(settings.max_attempts as i64)),
+                (
+                    "initial_delay_secs",
+                    HookValue::Int(settings.retry_initial_delay_secs as i64),
+                ),
+                (
+                    "multiplier",
+                    HookValue::Int(i64::from(settings.retry_backoff_multiplier)),
+                ),
+                (
+                    "max_delay_secs",
+                    HookValue::Int(settings.retry_max_delay_secs as i64),
+                ),
+            ]),
+        ),
     ]);
 
-    let Some(result) = lunco_hooks::invoke_unclassified(ASSET_DOWNLOAD_PREPARE_HOOK, &[facts])
-    else {
-        return Ok(DownloadPolicy::default());
-    };
-    let value = result.map_err(|error| DownloadError::PolicyInvalid(error.to_string()))?;
+    let policy = policy.ok_or_else(|| {
+        DownloadError::PolicyInvalid("application download policy is not installed".into())
+    })?;
+    let value = policy
+        .invoke(&lunco_hooks::HookInvocation::unclassified(&[facts]))
+        .map_err(|error| DownloadError::PolicyInvalid(error.to_string()))?;
     parse_download_policy(value)
 }
 
@@ -894,6 +719,7 @@ fn parse_download_policy(value: lunco_hooks::HookValue) -> Result<DownloadPolicy
         "install_mode",
         "backup",
         "retain_max_count",
+        "retry_delays_secs",
     ];
     for (name, _) in &fields {
         if !allowed.contains(&name.as_str()) {
@@ -902,26 +728,13 @@ fn parse_download_policy(value: lunco_hooks::HookValue) -> Result<DownloadPolicy
             )));
         }
     }
-    if fields
-        .iter()
-        .filter(|(name, _)| name == "allow_network")
-        .count()
-        != 1
-        || fields.iter().filter(|(name, _)| name == "cache").count() != 1
-        || fields
+    if fields.len() != allowed.len()
+        || allowed
             .iter()
-            .filter(|(name, _)| name == "install_mode")
-            .count()
-            != 1
-        || fields.iter().filter(|(name, _)| name == "backup").count() != 1
-        || fields
-            .iter()
-            .filter(|(name, _)| name == "retain_max_count")
-            .count()
-            != 1
+            .any(|name| fields.iter().filter(|(field, _)| field == name).count() != 1)
     {
         return Err(DownloadError::PolicyInvalid(
-            "all decision fields are required exactly once".to_owned(),
+            "all decision fields are required exactly once".into(),
         ));
     }
     let get = |name: &str| {
@@ -977,12 +790,34 @@ fn parse_download_policy(value: lunco_hooks::HookValue) -> Result<DownloadPolicy
             "retained backups require retain_max_count > 0".to_owned(),
         ));
     }
+    let HookValue::Array(delays) = get("retry_delays_secs") else {
+        return Err(DownloadError::PolicyInvalid(
+            "retry_delays_secs must be an array".into(),
+        ));
+    };
+    if delays.len() >= *DownloadSettings::MAX_ATTEMPTS_RANGE.end() {
+        return Err(DownloadError::PolicyInvalid(
+            "retry schedule exceeds attempt budget".into(),
+        ));
+    }
+    let retry_delays = delays
+        .iter()
+        .map(|value| match value {
+            HookValue::Int(seconds) if (0..=86_400).contains(seconds) => {
+                Ok(std::time::Duration::from_secs(*seconds as u64))
+            }
+            _ => Err(DownloadError::PolicyInvalid(
+                "retry delay must be an integer between 0 and 86400 seconds".into(),
+            )),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(DownloadPolicy {
         allow_network,
         cache_refresh: cache,
         install_mode,
         backup,
         retain_max_count,
+        retry_delays,
     })
 }
 
@@ -992,6 +827,33 @@ fn policy_type(field: &str, expected: &str, actual: &lunco_hooks::HookValue) -> 
         "field `{field}` must be {expected}, got {}",
         actual.type_name()
     ))
+}
+
+/// Observable stages of the native source acquisition.
+#[cfg(not(target_arch = "wasm32"))]
+pub enum DownloadPhase {
+    /// Another cooperating worker owns this source.
+    WaitingForSource,
+    /// Connecting to the origin or resuming at an offset.
+    Connecting {
+        /// One-based request attempt.
+        attempt: usize,
+        /// Received prefix length before requesting more.
+        offset: u64,
+    },
+    /// Transient failure; waiting for another attempt.
+    Retrying {
+        /// Failed one-based request attempt.
+        attempt: usize,
+        /// Delay before the next attempt.
+        delay: std::time::Duration,
+        /// Failure diagnostic.
+        detail: String,
+    },
+    /// Checking the final digest.
+    Verifying,
+    /// Publishing the verified source.
+    Installing,
 }
 
 /// Caller-supplied control surface for a download. It carries optional HTTP
@@ -1012,11 +874,14 @@ fn policy_type(field: &str, expected: &str, actual: &lunco_hooks::HookValue) -> 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub struct DownloadControl<'a> {
+    /// Exact application policy captured for this operation; a Twin cannot
+    /// substitute another registration while the transfer is running.
+    pub policy: Option<std::sync::Arc<lunco_hooks::RegisteredHook>>,
+    /// Discrete transfer phases, including retry diagnostics.
+    pub phase: Option<Box<dyn FnMut(&str, DownloadPhase) + Send + 'a>>,
     /// Called as bytes stream in. Keep the closure cheap — it runs on
     /// the read loop's hot path.
     pub progress: Option<Box<dyn FnMut(&str, u64, u64) + Send + 'a>>,
-    /// Called after the named declaration passes download/integrity/install.
-    pub completed: Option<Box<dyn FnMut(&str) + Send + 'a>>,
     /// Called while a tarball is being unpacked. Argument is the
     /// running count of unpacked entries.
     pub extracting: Option<Box<dyn FnMut(u64) + Send + 'a>>,
@@ -1164,6 +1029,7 @@ fn install_staged_path(
     let mut destination_backed_up = false;
     let mut marker_backed_up = vec![false; marker_paths.len()];
     let mut destination_installed = false;
+    let mut marker_installed = vec![false; marker_paths.len()];
     let result = (|| {
         if destination.exists() {
             std::fs::rename(destination, &backup_destination).map_err(|error| {
@@ -1183,34 +1049,55 @@ fn install_staged_path(
             DownloadError::WriteFailed(destination.to_path_buf(), error.to_string())
         })?;
         destination_installed = true;
-        for ((marker_path, staged_path), _) in marker_paths.iter().zip(&marker_stages) {
+        for (index, (marker_path, staged_path)) in marker_paths.iter().enumerate() {
             std::fs::rename(staged_path, marker_path).map_err(|error| {
                 DownloadError::WriteFailed(marker_path.clone(), error.to_string())
             })?;
+            marker_installed[index] = true;
         }
         Ok::<(), DownloadError>(())
     })();
 
     if let Err(error) = result {
-        if destination_installed && destination.exists() {
-            // Keep rollback O(1) while the gate is held. The guard removes the
-            // failed tree after the lifecycle barrier is released.
-            let _ = std::fs::rename(destination, backup_root.join("failed"));
+        let mut restoration_failures = Vec::new();
+        let mut restore = |from: &Path, to: &Path| {
+            if let Err(error) = std::fs::rename(from, to) {
+                restoration_failures.push(format!(
+                    "restore '{}' to '{}': {error}",
+                    from.display(),
+                    to.display()
+                ));
+            }
+        };
+        if destination_installed {
+            restore(destination, &backup_root.join("failed"));
         }
         for (index, (marker_path, _)) in marker_paths.iter().enumerate() {
-            if marker_path.exists() {
-                let _ = std::fs::remove_file(marker_path);
+            if marker_installed[index] {
+                restore(
+                    marker_path,
+                    &backup_root.join(format!("failed-marker-{index}")),
+                );
             }
             if marker_backed_up[index] {
-                let _ = std::fs::rename(&marker_backups[index], marker_path);
+                restore(&marker_backups[index], marker_path);
             }
         }
         if destination_backed_up {
-            let _ = std::fs::rename(&backup_destination, destination);
+            restore(&backup_destination, destination);
         }
         drop(_gate);
-        drop(backup);
-        drop(marker_stages);
+        if !restoration_failures.is_empty() {
+            backup.disarm();
+            return Err(DownloadError::WriteFailed(
+                destination.to_path_buf(),
+                format!(
+                    "{error}; rollback failed: {}. Recovery files kept in '{}'",
+                    restoration_failures.join("; "),
+                    backup_root.display()
+                ),
+            ));
+        }
         return Err(error);
     }
 
@@ -1257,6 +1144,32 @@ mod tests {
     use super::*;
     use lunco_assets_core::{cache_dir, twin_cache_dir};
 
+    fn test_control() -> DownloadControl<'static> {
+        struct Permit;
+        impl lunco_hooks::ScriptHook for Permit {
+            fn invoke(&self, _: &lunco_hooks::HookInvocation<'_>) -> lunco_hooks::HookResult {
+                use lunco_hooks::HookValue as V;
+                Ok(V::map([
+                    ("allow_network", V::Bool(true)),
+                    ("cache", V::str("use_existing")),
+                    ("install_mode", V::str("keep_existing")),
+                    ("backup", V::str("discard_after_commit")),
+                    ("retain_max_count", V::Int(0)),
+                    ("retry_delays_secs", V::Array(Vec::new())),
+                ]))
+            }
+        }
+        DownloadControl {
+            policy: Some(std::sync::Arc::new(lunco_hooks::RegisteredHook {
+                id: ASSET_DOWNLOAD_PREPARE_HOOK.into(),
+                backend: "test".into(),
+                deterministic: false,
+                hook: std::sync::Arc::new(Permit),
+            })),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn failed_transfer_closes_staging_and_allows_retry_in_literal_paths() {
         use std::io::{Read, Write};
@@ -1276,10 +1189,10 @@ mod tests {
                 stream.write_all(response.as_bytes()).unwrap();
             }
         });
-        let manifest: AssetManifest =
-            format!("[input]\nname='Input'\nurl='{url}'\ndest='подаци with spaces/input.bin'\n")
-                .parse()
-                .unwrap();
+        let manifest: lunco_assets_datasets::AssetCatalog = toml::from_str(&format!(
+            "[input]\nname='Input'\nurl='{url}'\ndest='подаци with spaces/input.bin'\n"
+        ))
+        .unwrap();
         let entry = &manifest.assets["input"];
         let root = tempfile::tempdir().unwrap();
         let destination = entry_dest_path(entry, Some(root.path())).unwrap();
@@ -1287,17 +1200,117 @@ mod tests {
             max_attempts: 1,
             ..Default::default()
         };
-        assert!(download_asset(entry, "input", &settings, Some(root.path())).is_err());
-        assert!(!destination.exists());
-        assert_eq!(
-            std::fs::read_dir(destination.parent().unwrap())
-                .unwrap()
-                .count(),
-            0,
-            "failed transfer must leave no staging file, including on Windows"
+        assert!(
+            download_source(entry, "input", &settings, test_control(), Some(root.path())).is_err()
         );
-        download_asset(entry, "input", &settings, Some(root.path())).unwrap();
+        assert!(!destination.exists());
+        let transfers = destination.parent().unwrap().join(".lunco-transfers");
+        for directory in std::fs::read_dir(transfers).unwrap() {
+            let path = directory.unwrap().path();
+            assert!(!path.join("payload.part").exists());
+            assert!(!path.join("checkpoint.toml").exists());
+        }
+        download_source(entry, "input", &settings, test_control(), Some(root.path())).unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"data");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn cancelled_source_resumes_durable_verified_prefix() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (index, response) in [
+                b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nETag: \"source\"\r\nConnection: close\r\n\r\nabc".as_slice(),
+                b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"source\"\r\nConnection: close\r\n\r\ndef".as_slice(),
+            ].into_iter().enumerate() {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                let mut request = [0u8;4096];
+                let count=stream.read(&mut request).unwrap();
+                if index==1 {
+                    let request=String::from_utf8_lossy(&request[..count]).to_ascii_lowercase();
+                    assert!(request.contains("range: bytes=3-"));
+                    assert!(request.contains("if-range: \"source\""));
+                }
+                stream.write_all(response).unwrap();
+            }
+        });
+        let manifest: lunco_assets_datasets::AssetCatalog = toml::from_str(&format!(
+            "[test]\nname='Test'\nurl='{url}'\ndest='input.bin'\n"
+        ))
+        .unwrap();
+        let entry = &manifest.assets["test"];
+        let root = tempfile::tempdir().unwrap();
+        let settings = DownloadSettings {
+            max_attempts: 1,
+            ..Default::default()
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let control = DownloadControl {
+            cancel: Some(cancel),
+            progress: Some(Box::new(move |_, done, _| {
+                if done >= 3 {
+                    flag.store(true, Ordering::Release);
+                }
+            })),
+            ..test_control()
+        };
+        assert!(matches!(
+            download_source(entry, "test", &settings, control, Some(root.path())),
+            Err(DownloadError::Cancelled)
+        ));
+        assert!(!root.path().join("input.bin").exists());
+        download_source(entry, "test", &settings, test_control(), Some(root.path())).unwrap();
+        assert_eq!(
+            std::fs::read(root.path().join("input.bin")).unwrap(),
+            b"abcdef"
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn cooperating_downloads_acquire_one_source_once() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            stream.read(&mut request).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata")
+                .unwrap();
+        });
+        let manifest: lunco_assets_datasets::AssetCatalog = toml::from_str(&format!(
+            "[test]\nname='Test'\nurl='{url}'\ndest='input.bin'\n"
+        ))
+        .unwrap();
+        let entry = &manifest.assets["test"];
+        let root = tempfile::tempdir().unwrap();
+        let settings = DownloadSettings {
+            max_attempts: 1,
+            ..Default::default()
+        };
+        std::thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                download_source(entry, "a", &settings, test_control(), Some(root.path()))
+            });
+            let b = scope.spawn(|| {
+                download_source(entry, "b", &settings, test_control(), Some(root.path()))
+            });
+            a.join().unwrap().unwrap();
+            b.join().unwrap().unwrap();
+        });
+        assert_eq!(
+            std::fs::read(root.path().join("input.bin")).unwrap(),
+            b"data"
+        );
         server.join().unwrap();
     }
 
@@ -1361,14 +1374,15 @@ mod tests {
             package_only: false,
             extra: Default::default(),
         };
-        let err = download_asset(
+        let err = download_source(
             &entry,
             "evil",
             &DownloadSettings::default(),
+            DownloadControl::default(),
             Some(std::path::Path::new("/tmp")),
         )
         .expect_err("traversal must be rejected");
-        assert!(matches!(err, DownloadError::ManifestFailed(_)));
+        assert!(matches!(err, DownloadError::InvalidDeclaration(_)));
     }
 
     #[test]
@@ -1459,27 +1473,6 @@ mod tests {
         );
     }
 
-    /// Sanity-check that `list_manifest` honours `dest_root` so `--twin`
-    /// reports against the Twin folder, not the cache. We can't exercise a
-    /// real `Assets.toml` without a fixture, but the path-join is the only
-    /// behaviour the twin path adds to `list`, so assert the resolved probe
-    /// dir matches the twin root for a synthetic manifest.
-    #[test]
-    fn list_for_twin_probes_twin_root() {
-        // Build a throwaway twin folder with an Assets.toml.
-        let tmp_dir = tempfile::tempdir().expect("temporary Twin directory");
-        let tmp = tmp_dir.path();
-        lunco_storage::write_file_sync(
-            &tmp.join("Assets.toml"),
-            b"[x]\nname = \"X\"\nurl = \"http://x/x\"\ndest = \"terrain/x.tif\"\n",
-        )
-        .unwrap();
-        // Not downloaded yet → "not installed", but the function must not
-        // panic and must complete (i.e. dest_root was accepted).
-        let res = list_manifest(&tmp.join("Assets.toml"), "twin", Some(tmp));
-        assert!(res.is_ok());
-    }
-
     #[test]
     fn staged_install_replaces_a_directory_and_version_as_one_commit() {
         let root = tempfile::tempdir().expect("temporary install root");
@@ -1540,6 +1533,13 @@ mod tests {
             ("install_mode", lunco_hooks::HookValue::str("replace")),
             ("backup", lunco_hooks::HookValue::str("retain")),
             ("retain_max_count", lunco_hooks::HookValue::Int(2)),
+            (
+                "retry_delays_secs",
+                lunco_hooks::HookValue::Array(vec![
+                    lunco_hooks::HookValue::Int(1),
+                    lunco_hooks::HookValue::Int(2),
+                ]),
+            ),
         ]))
         .expect("valid policy");
         assert!(!policy.allow_network);
@@ -1560,6 +1560,10 @@ mod tests {
                 lunco_hooks::HookValue::str("discard_after_commit"),
             ),
             ("retain_max_count", lunco_hooks::HookValue::Int(0)),
+            (
+                "retry_delays_secs",
+                lunco_hooks::HookValue::Array(Vec::new()),
+            ),
             ("delete_path", lunco_hooks::HookValue::str("/tmp")),
         ]));
         assert!(matches!(unknown, Err(DownloadError::PolicyInvalid(_))));
@@ -1570,6 +1574,10 @@ mod tests {
             ("install_mode", lunco_hooks::HookValue::str("replace")),
             ("backup", lunco_hooks::HookValue::str("retain")),
             ("retain_max_count", lunco_hooks::HookValue::Int(0)),
+            (
+                "retry_delays_secs",
+                lunco_hooks::HookValue::Array(Vec::new()),
+            ),
         ]));
         assert!(matches!(
             zero_retention,

@@ -429,14 +429,14 @@ pub(crate) fn bind_dataset_body_imagery(
             registry
                 .entries()
                 .iter()
-                .any(|e| &e.id == id && e.state.is_installed())
+                .any(|e| &e.id == id && e.available())
         });
     }
     if q_globes.is_empty() {
         return;
     }
     for entry in registry.entries() {
-        if !entry.state.is_installed() {
+        if !entry.available() {
             continue;
         }
         let Some(naif_id) = declared_body(entry) else {
@@ -582,12 +582,15 @@ mod tests {
     fn a_dataset_without_a_body_table_declares_no_imagery() {
         let mut r = DatasetRegistry::default();
         r.register(
-            r#"
+            toml::from_str(
+                r#"
 [some_vectors]
 name = "Vectors"
 url = "https://example.invalid/data.csv"
 dest = "data/v.csv"
 "#,
+            )
+            .unwrap(),
             "other",
         );
         assert_eq!(declared_body(&r.entries()[0]), None);

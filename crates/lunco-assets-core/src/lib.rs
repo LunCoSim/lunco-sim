@@ -168,56 +168,6 @@ fn global_cache_dir(home: &Path) -> PathBuf {
     home.join(".lunco").join("cache")
 }
 
-/// The directory holding the engine's dataset manifests: `assets/manifests`.
-///
-/// Manifests are DATA, not code. They live beside the assets they declare, ship
-/// with the package (`assets/` is staged), and are read at runtime — so adding a
-/// dataset, correcting a URL or bumping a version is an edit to a `.toml`, not a
-/// rebuild. A Twin's `Assets.toml` already worked this way; this makes the
-/// engine's own declarations the same kind of thing rather than a compiled-in
-/// special case.
-///
-/// One file per **group**, named for it: `celestial.toml` declares the
-/// `celestial` group. The file stem is what the UI shows as the owning library,
-/// so a new group is a new file and nothing else.
-pub fn manifests_dir() -> std::io::Result<PathBuf> {
-    Ok(assets_dir_abs()?.join("manifests"))
-}
-
-/// Every engine manifest as `(group, path)`, sorted by group.
-///
-/// Sorted because it drives both a UI listing and the CLI's iteration order, and
-/// `read_dir` order is whatever the filesystem feels like — which would make the
-/// download list reshuffle between machines for no reason.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn engine_manifests() -> Result<Vec<(String, PathBuf)>, std::io::Error> {
-    let entries = std::fs::read_dir(manifests_dir()?)?;
-    let mut out: Vec<(String, PathBuf)> = entries
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
-        .filter_map(|p| {
-            let group = p.file_stem()?.to_str()?.to_string();
-            Some((group, p))
-        })
-        .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(out)
-}
-
-/// The text of one engine manifest by group name, or `None` when there is no
-/// such group. This is for a consumer that wants one group's declarations
-/// rather than the whole manifest set.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn engine_manifest_text(group: &str) -> std::io::Result<Option<String>> {
-    match std::fs::read_to_string(manifests_dir()?.join(format!("{group}.toml"))) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
 /// Cache roots for engine-library references. Bundled files are staged into
 /// `assets/`; downloaded and processed artifacts use the shared global pool.
 ///

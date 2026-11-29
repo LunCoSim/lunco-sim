@@ -95,6 +95,7 @@ lunco-viewport-core = { path = "../lunco-viewport-core" }
 # terrain through `lunco-terrain-surface`'s types and must not depend on the DEM
 # raster layer.
 lunco-obstacle-field = { path = "../lunco-obstacle-field" }
+toml = { workspace = true }
 
 [lints]
 workspace = true

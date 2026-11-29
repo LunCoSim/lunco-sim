@@ -199,6 +199,7 @@ pub(crate) fn process(
         output,
         config,
         &key,
+        None,
         &[],
         control,
         "processed_asset",
@@ -263,7 +264,7 @@ pub(crate) fn process(
                 if let Some(parent) = target.parent() {
                     create_directory(parent)?;
                 }
-                let cfg = effective.step_config(config, step)?;
+                let cfg = effective.operation_config(step)?;
                 println!("  pipeline step {} ({})", step.id, step.kind);
                 control.report_step(&format!("{} ({})", step.id, step.kind));
                 let run = || -> std::io::Result<()> {
@@ -360,6 +361,7 @@ pub(crate) fn process(
                 ));
             }
             let receipt = PipelineReceipt {
+                key: key.clone(),
                 declaration,
                 inputs: input_hashes,
                 steps: executed_steps,
@@ -576,6 +578,8 @@ id = "pixels"
 input = "source"
 kind = "texture"
 output = "pixels.png"
+target_resolution = [2, 2]
+color_space = "linear"
 "#,
         )
         .unwrap()
@@ -603,9 +607,12 @@ output = "pixels.png"
         let product = dir.path().join("product.v1");
         assert!(pipeline::bundle_present(&product, &cfg));
         let original = std::fs::read(product.join("image.png")).unwrap();
-        let stamp = std::fs::read(product.join(".bakekey")).unwrap();
+        let stamp = std::fs::read(product.join(pipeline::RECEIPT)).unwrap();
         run(&cfg).unwrap();
-        assert_eq!(std::fs::read(product.join(".bakekey")).unwrap(), stamp);
+        assert_eq!(
+            std::fs::read(product.join(pipeline::RECEIPT)).unwrap(),
+            stamp
+        );
         std::fs::write(product.join("image.png"), b"broken").unwrap();
         assert!(!pipeline::bundle_present(&product, &cfg));
         run(&cfg).unwrap();
@@ -623,18 +630,44 @@ output = "pixels.png"
         });
         assert!(run(&cfg).unwrap_err().to_string().contains("unregistered"));
         assert_eq!(std::fs::read(product.join("image.png")).unwrap(), original);
-        assert_eq!(std::fs::read(product.join(".bakekey")).unwrap(), stamp);
+        assert_eq!(
+            std::fs::read(product.join(pipeline::RECEIPT)).unwrap(),
+            stamp
+        );
         std::fs::write(
             dir.path().join("plan.rhai"),
             "fn plan(facts) { facts.plan.steps[0].color_space = \"linear\"; facts.plan }",
         )
         .unwrap();
         run(&cfg).unwrap();
-        assert_ne!(std::fs::read(product.join(".bakekey")).unwrap(), stamp);
-        assert!(pipeline::inputs_current(
+        assert_ne!(
+            std::fs::read(product.join(pipeline::RECEIPT)).unwrap(),
+            stamp
+        );
+        let make_entry = |cfg: &ProcessConfig| lunco_assets_datasets::AssetEntry {
+            name: "Fixture".into(),
+            url: "https://example.invalid/source.png".into(),
+            version: None,
+            dest: Some("source.png".into()),
+            extract: None,
+            shared: false,
+            sha256: Some(lunco_assets_datasets::file_digest(&source).unwrap()),
+            recommended: false,
+            bundle: Vec::new(),
+            package_only: false,
+            process: Some(cfg.clone()),
+            extra: Default::default(),
+        };
+        let entry = make_entry(&cfg);
+        assert!(pipeline::prepared_inputs_match(
             &product,
-            &cfg,
-            &source,
+            &entry,
+            Some(dir.path())
+        ));
+        // No raw file is needed for the receipt when the original digest is pinned.
+        assert!(pipeline::prepared_inputs_match(
+            &product,
+            &entry,
             Some(dir.path())
         ));
         std::fs::write(
@@ -642,10 +675,9 @@ output = "pixels.png"
             "fn plan(facts) { throw \"rejected\"; }",
         )
         .unwrap();
-        assert!(!pipeline::inputs_current(
+        assert!(!pipeline::prepared_inputs_match(
             &product,
-            &cfg,
-            &source,
+            &entry,
             Some(dir.path())
         ));
         assert!(run(&cfg).unwrap_err().to_string().contains("rejected"));

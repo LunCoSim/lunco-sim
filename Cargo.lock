@@ -8184,6 +8184,8 @@ name = "lunco-assets"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "crossbeam-channel",
+ "lunco-assets-catalog",
  "lunco-assets-core",
  "lunco-assets-datasets",
  "lunco-assets-download",
@@ -8192,13 +8194,31 @@ dependencies = [
  "lunco-celestial-data",
  "lunco-command-contracts",
  "lunco-core",
+ "lunco-core-runtime",
  "lunco-geotiff",
+ "lunco-hooks",
  "lunco-settings",
  "lunco-status-core",
+ "lunco-storage",
  "lunco-twin",
  "lunco-workspace",
+ "rayon",
  "tiff",
  "toml 1.1.2+spec-1.1.0",
+]
+
+[[package]]
+name = "lunco-assets-catalog"
+version = "0.1.0"
+dependencies = [
+ "lunco-assets-core",
+ "lunco-assets-datasets",
+ "lunco-assets-path",
+ "lunco-hooks",
+ "lunco-hooks-rhai",
+ "lunco-storage",
+ "rhai",
+ "serde",
 ]
 
 [[package]]
@@ -8258,11 +8278,12 @@ dependencies = [
  "lunco-hooks",
  "lunco-settings",
  "lunco-storage",
- "rayon",
+ "serde",
  "sha2 0.11.0",
  "tar",
  "tempfile",
  "thiserror 2.0.18",
+ "toml 1.1.2+spec-1.1.0",
 ]
 
 [[package]]
@@ -8311,6 +8332,7 @@ dependencies = [
  "egui",
  "egui_extras",
  "image",
+ "lunco-assets-catalog",
  "lunco-assets-core",
  "lunco-assets-datasets",
  "lunco-assets-path",
@@ -8333,6 +8355,7 @@ name = "lunco-assets-transport"
 version = "0.1.0-dev"
 dependencies = [
  "lunco-settings",
+ "serde",
  "ureq",
 ]
 
@@ -8592,6 +8615,7 @@ dependencies = [
  "lunco-time",
  "lunco-viewport-core",
  "serde",
+ "toml 1.1.2+spec-1.1.0",
 ]
 
 [[package]]
@@ -8909,6 +8933,7 @@ dependencies = [
  "lunco-hooks",
  "rhai",
  "serde_json",
+ "toml 1.1.2+spec-1.1.0",
 ]
 
 [[package]]
@@ -9378,6 +9403,7 @@ dependencies = [
  "bevy",
  "bevy_transform_interpolation",
  "big_space",
+ "lunco-assets-catalog",
  "lunco-assets-datasets",
  "lunco-assets-runtime",
  "lunco-avatar",
@@ -10555,6 +10581,7 @@ dependencies = [
  "bevy",
  "lunco-api",
  "lunco-api-core",
+ "lunco-assets-catalog",
  "lunco-assets-core",
  "lunco-assets-datasets",
  "lunco-assets-path",
@@ -10783,6 +10810,7 @@ dependencies = [
  "lunco-assets-datasets",
  "lunco-assets-path",
  "lunco-assets-runtime",
+ "lunco-assets-transport",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",
@@ -10814,7 +10842,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "ureq",
  "url",
 ]
 
@@ -18187,11 +18214,11 @@ checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
 
 [[package]]
 name = "ureq"
-version = "3.3.0"
+version = "3.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dea7109cdcd5864d4eeb1b58a1648dc9bf520360d7af16ec26d0a9354bafcfc0"
+checksum = "9a7ac20be9b7726e0bbdbf974c059676d9acb1cd414961f570a4e8231cacd7fc"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "flate2",
  "log",
  "percent-encoding",
@@ -18204,11 +18231,11 @@ dependencies = [
 
 [[package]]
 name = "ureq-proto"
-version = "0.6.0"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e994ba84b0bd1b1b0cf92878b7ef898a5c1760108fe7b6010327e274917a808c"
+checksum = "841583fc36089d7d59419568ae157f43a5a03a2e5a81ba87c77d1596ef46e922"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "http",
  "httparse",
  "log",

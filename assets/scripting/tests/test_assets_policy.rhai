@@ -6,10 +6,10 @@
 fn query(name, params) {
     #{
         datasets: [
-            #{ id: "engine/moon", processed: true, recommended: true, state: #{ kind: "missing" } },
-            #{ id: "engine/earth", processed: true, recommended: true, state: #{ kind: "installed" } },
-            #{ id: "engine/stars", processed: false, recommended: false, state: #{ kind: "missing" } },
-            #{ id: "engine/busy", processed: true, recommended: true, state: #{ kind: "processing" } },
+            #{ id: "engine/moon", processed: true, recommended: true, available: false, inputs_ready: false, state: #{ kind: "missing" } },
+            #{ id: "engine/earth", processed: true, recommended: true, available: true, inputs_ready: true, state: #{ kind: "installed" } },
+            #{ id: "engine/stars", processed: false, recommended: false, available: false, inputs_ready: false, state: #{ kind: "missing" } },
+            #{ id: "engine/busy", processed: true, recommended: true, available: false, inputs_ready: true, state: #{ kind: "processing" } },
         ]
     }
 }

@@ -26,7 +26,7 @@ fn find(id) {
 fn request(id) {
     let declared = find(id);
     if declared.ok == false { return declared; }
-    if declared.dataset.state.kind == "installed" {
+    if declared.dataset.available == true {
         return #{ ok: true, status: "already_installed", id: id };
     }
     if declared.dataset.inputs_ready && declared.dataset.processed {

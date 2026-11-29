@@ -1,0 +1,19 @@
+[package]
+name = "lunco-assets-catalog"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Application Rhai catalog bootstrap and typed dataset projection adapter"
+
+[dependencies]
+lunco-assets-core = { path = "../lunco-assets-core" }
+lunco-assets-path = { path = "../lunco-assets-path" }
+lunco-assets-datasets = { path = "../lunco-assets-datasets" }
+lunco-storage = { path = "../lunco-storage" }
+lunco-hooks = { path = "../lunco-hooks" }
+lunco-hooks-rhai = { path = "../lunco-hooks-rhai" }
+rhai.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

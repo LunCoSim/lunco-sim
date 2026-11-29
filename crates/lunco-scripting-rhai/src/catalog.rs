@@ -266,6 +266,11 @@ fn native_verb_entries() -> Result<Vec<NativeVerbEntry>, ApiQueryError> {
 /// verbs. Callable signatures are read from the runtime registration schema.
 const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
+        "parse_toml",
+        "map",
+        "Parse TOML text into typed values; datetime values retain their canonical string spelling.",
+    ),
+    (
         "http_request",
         "integer request id",
         "Native. Start a configured Twin HTTP connection with unit (GET) or a JSON value (POST).",

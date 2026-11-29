@@ -198,9 +198,8 @@ fn register_twin_root(
             display_name: twin.display_name(),
             root: twin.root.clone(),
             admitted_root,
-            task: pool.spawn(async move {
-                lunco_assets_datasets::DatasetRegistry::read_twin_asset_routes(&route_scope)
-            }),
+            task: pool
+                .spawn(async move { lunco_assets_catalog::read_twin_asset_routes(&route_scope) }),
         });
     }
     #[cfg(target_arch = "wasm32")]
@@ -221,8 +220,7 @@ fn register_twin_root(
         let root = twin.root.clone();
         let admitted_root = admitted_root;
         wasm_bindgen_futures::spawn_local(async move {
-            let result =
-                lunco_assets_datasets::DatasetRegistry::read_twin_asset_routes(&scope).await;
+            let result = lunco_assets_catalog::read_twin_asset_routes(&scope).await;
             let _ = sender.send(PendingTwinAssetMountResult {
                 twin_id,
                 authority,

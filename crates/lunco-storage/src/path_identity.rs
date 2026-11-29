@@ -110,6 +110,11 @@ impl FilePathIdentity {
         })
     }
 
+    /// Whether both snapshots select exactly the same physical destination.
+    pub fn same_location(&self, other: &Self) -> StorageResult<bool> {
+        Ok(self.components.len() == other.components.len() && self.overlaps(other)?)
+    }
+
     /// Whether one identity owns the other identity or an ancestor of it.
     pub fn overlaps(&self, other: &Self) -> StorageResult<bool> {
         for (index, (left, right)) in self.components.iter().zip(&other.components).enumerate() {

@@ -175,7 +175,7 @@ fn request_dataset_artifact(
     } else {
         reads.requested.insert(id.to_owned());
     }
-    if !entry.state.is_installed() {
+    if !entry.available() {
         return;
     }
     let Some(asset_server) = asset_server else {
@@ -338,17 +338,16 @@ fn report_dataset_request_failure(
 }
 
 fn report_dataset_asset_failure(world: &mut World, id: &str, error: &str) {
-    let state = world
+    let entry = world
         .get_resource::<lunco_assets_datasets::DatasetRegistry>()
-        .and_then(|registry| registry.entry(id))
-        .map(|entry| entry.state.clone());
-    if state.as_ref().is_some_and(|state| !state.is_installed()) {
+        .and_then(|registry| registry.entry(id));
+    if entry.is_some_and(|entry| !entry.available()) {
         if let Some(mut reads) = world.get_resource_mut::<DatasetArtifactReads>() {
             reads.failed.remove(id);
         }
         return;
     }
-    let state_text = state.map_or_else(
+    let state_text = entry.map(|entry| entry.state.clone()).map_or_else(
         || "dataset state unavailable".to_owned(),
         |state| format!("dataset state is {state:?}"),
     );

@@ -14,8 +14,8 @@
 
 use image::GenericImageView;
 use lunco_assets_datasets::{
-    ProcessConfig, bake_key, bake_stamp_path, default_dem_pixel_scale_m, process_output_path,
-    processed_output_present,
+    BakeIdentity, ProcessConfig, bake_identity, bake_stamp_path, default_dem_pixel_scale_m,
+    prepared_cache_key, process_output_path, processed_output_present, write_leaf_receipt,
 };
 use resvg::tiny_skia;
 use std::collections::BTreeMap;
@@ -300,7 +300,7 @@ fn process_asset_to(
         )
     })?;
 
-    let key = bake_key(source_path, process).map_err(|error| {
+    let identity = bake_identity(source_path, process).map_err(|error| {
         file_error(
             error,
             format_args!("Fingerprint source '{}'", source_path.display()),
@@ -309,7 +309,8 @@ fn process_asset_to(
     transaction(
         &output_path,
         process,
-        &key,
+        &identity.key,
+        Some(&identity),
         processor.sidecars,
         control,
         "processed_asset",
@@ -336,6 +337,7 @@ pub(crate) fn transaction(
     output_path: &Path,
     process: &ProcessConfig,
     key: &str,
+    identity: Option<&BakeIdentity>,
     sidecars: &[&str],
     control: &ProcessControl,
     artifact_kind: &str,
@@ -344,8 +346,7 @@ pub(crate) fn transaction(
     run: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> std::io::Result<()> {
     let cache_hit = !control.force
-        && std::fs::read_to_string(bake_stamp_path(output_path, process))
-            .is_ok_and(|s| s.trim() == key)
+        && prepared_cache_key(output_path, process).is_some_and(|s| s == key)
         && processed_output_present(output_path, process, None);
     let decision = lunco_assets_core::cache_policy::artifact_cache_decision(
         artifact_kind,
@@ -391,13 +392,12 @@ pub(crate) fn transaction(
         run(&stage_output, &staging.path().join("work"))?;
         control.check()?;
 
-        let stamp = bake_stamp_path(&stage_output, process);
-        std::fs::write(&stamp, key).map_err(|error| {
-            file_error(
-                error,
-                format_args!("Write bake stamp '{}'", stamp.display()),
-            )
-        })?;
+        if let Some(identity) = identity {
+            write_leaf_receipt(&stage_output, process, identity)?;
+        }
+        if !processed_output_present(&stage_output, process, None) {
+            return Err(io_err("Staged artifact failed its own receipt validation".into()).into());
+        }
 
         control.report_step("publishing prepared artifacts");
         commit_staged_output(
@@ -2268,6 +2268,9 @@ mod tests {
         let config: super::ProcessConfig =
             toml::from_str("kind='texture'\noutput='product.png'").unwrap();
         let stamp = super::bake_stamp_path(&output, &config);
+        let source = dir.path().join("source.bin");
+        fs::write(&source, "source payload").unwrap();
+        let identity = super::bake_identity(&source, &config).unwrap();
         fs::write(&output, "previous payload").unwrap();
         fs::write(&stamp, "previous key").unwrap();
         let locked = fs::OpenOptions::new()
@@ -2280,7 +2283,8 @@ mod tests {
             super::transaction(
                 &output,
                 &config,
-                "replacement key",
+                &identity.key,
+                Some(&identity),
                 &[],
                 &control,
                 "processed_asset",
@@ -2296,7 +2300,10 @@ mod tests {
         drop(locked);
         assert_eq!(fs::read_to_string(&output).unwrap(), "previous payload");
         publish().unwrap();
-        assert_eq!(fs::read_to_string(&stamp).unwrap(), "replacement key");
+        assert_eq!(
+            super::prepared_cache_key(&output, &config).as_deref(),
+            Some(identity.key.as_str())
+        );
         assert_eq!(fs::read_to_string(&output).unwrap(), "replacement payload");
     }
 
@@ -2981,14 +2988,14 @@ END
         assert_eq!((geo.origin_x_m, geo.origin_y_m), (-4.0, 4.0));
     }
 
-    /// `kind = "dem"` must ingest a PDS3 `.IMG` source using the label's own
-    /// extent + MAP_SCALE (no `src_*` fields in the manifest) — the
+    /// `kind = "dem"` must ingest a PDS3 `.IMG` source using the label's explicit
+    /// spherical projection and MAP_SCALE (no `src_*` fields in the manifest) — the
     /// non-GeoTIFF path.
     #[test]
-    fn dem_process_ingests_pds_img_via_label_extent() {
+    fn dem_process_ingests_pds_img_via_projected_label() {
         let tmp = tempfile::tempdir().expect("temporary PDS DEM directory");
 
-        // 8×8 PC_REAL grid with an attached label declaring extent + scale.
+        // 8×8 PC_REAL grid with an attached label declaring a spherical projection + scale.
         let record_bytes: usize = 1024;
         let mut label = "PDS_VERSION_ID = PDS3\r\n\
                          RECORD_BYTES  = 1024\r\n\
@@ -3003,6 +3010,14 @@ END
                          OBJECT = IMAGE_MAP_PROJECTION\r\n\
                            MAP_PROJECTION_TYPE = \"EQUIRECTANGULAR\"\r\n\
                            MAP_SCALE = 2.0 <METERS/PIXEL>\r\n\
+                           A_AXIS_RADIUS = 1737.4 <KM>\r\n\
+                           B_AXIS_RADIUS = 1737.4 <KM>\r\n\
+                           C_AXIS_RADIUS = 1737.4 <KM>\r\n\
+                           POSITIVE_LONGITUDE_DIRECTION = EAST\r\n\
+                           CENTER_LATITUDE = 0.0\r\n\
+                           CENTER_LONGITUDE = 0.0\r\n\
+                           LINE_PROJECTION_OFFSET = 3.5\r\n\
+                           SAMPLE_PROJECTION_OFFSET = 3.5\r\n\
                            MAXIMUM_LATITUDE = 1.0 <DEG>\r\n\
                            MINIMUM_LATITUDE = -1.0 <DEG>\r\n\
                            EASTERNMOST_LONGITUDE = 1.0 <DEG>\r\n\
@@ -3030,7 +3045,7 @@ END
             pixel_scale_m: None, // label's MAP_SCALE supplies the source scale
             source_height_scale_m_per_unit: 1.0,
             source_height_offset_m: 0.0,
-            src_min_lat: None, // absent on purpose: label extent must serve
+            src_min_lat: None, // the authoritative projection supplies registration
             src_max_lat: None,
             src_min_lon: None,
             src_max_lon: None,

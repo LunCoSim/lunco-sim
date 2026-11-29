@@ -465,7 +465,7 @@ fn record_scene_load_terminal_outcome(
             || requirements
                 .artifacts
                 .keys()
-                .any(|id| !registry.state(id).is_some_and(|state| state.is_installed()))
+                .any(|id| registry.installed(id).is_none())
         {
             return;
         }

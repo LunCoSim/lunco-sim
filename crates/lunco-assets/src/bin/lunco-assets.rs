@@ -18,11 +18,12 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(clippy::disallowed_methods))]
 
 use lunco_assets_datasets::{
-    AssetEntry, AssetManifest, entry_artifact_path, entry_dest_path,
-    extracted_file_integrity_marker, installed_destination_present, processed_output_present,
+    AssetEntry, entry_artifact_path, entry_dest_path, extracted_file_integrity_marker,
+    installed_destination_present, processed_output_present,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use lunco_assets_download::download;
+#[path = "../cli_download.rs"]
+mod download;
 use lunco_assets_processing::process;
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_settings::DownloadSettings;
@@ -84,9 +85,15 @@ fn main() {
             }
             "-j" | "--parallel" => {
                 i += 1;
-                if let Some(val) = args.get(i).and_then(|s| s.parse::<usize>().ok()) {
-                    parallel_limit = Some(val);
+                let Some(value) = args.get(i).and_then(|s| s.parse::<usize>().ok()) else {
+                    eprintln!("Error: --parallel expects an integer between 1 and 64");
+                    std::process::exit(1);
+                };
+                if !DownloadSettings::MAX_PARALLEL_DOWNLOADS_RANGE.contains(&value) {
+                    eprintln!("Error: --parallel expects an integer between 1 and 64");
+                    std::process::exit(1);
                 }
+                parallel_limit = Some(value);
             }
             "--force" => force = true,
             "--quality" => {
@@ -153,8 +160,10 @@ fn main() {
             }
         };
         let result = match (action, asset_key) {
-            ("download", Some(key)) => download::download_one_for_twin(&twin_root, key, &settings)
-                .map_err(|e| e.to_string()),
+            ("download", Some(key)) => {
+                download::download_one_for_twin(&twin_root, key, parallel, &settings)
+                    .map_err(|e| e.to_string())
+            }
             ("download", None) => {
                 download::download_all_for_twin_with_limit(&twin_root, parallel, &settings)
                     .map_err(|e| e.to_string())
@@ -184,12 +193,12 @@ fn main() {
             } else if let Some(key) = asset_key {
                 // `-a` targets a single asset in any group. Takes precedence
                 // over `-g` (one asset is more specific than one group).
-                download::download_one_engine(key, &settings).map_err(|e| e.to_string())
+                download::download_one_engine(key, parallel, &settings).map_err(|e| e.to_string())
             } else if let Some(g) = group {
                 download::download_all_for_group_with_limit(g, parallel, &settings)
                     .map_err(|e| e.to_string())
             } else {
-                download::download_all_engine(&settings).map_err(|e| e.to_string())
+                download::download_all_engine(parallel, &settings).map_err(|e| e.to_string())
             }
         }
         "process" => {
@@ -249,7 +258,7 @@ fn process_filtered(
     quality: &str,
     force: bool,
 ) -> Result<(), String> {
-    let manifest = AssetManifest::from_file(manifest_path)
+    let manifest = lunco_assets_catalog::load_file(manifest_path)
         .map_err(|e| format!("Failed to read {}: {}", manifest_path.display(), e))?;
 
     if let Some(key) = only_key {
@@ -373,9 +382,7 @@ fn entry_owner_cache_root(
 fn process_group(group: &str, force: bool) -> Result<(), String> {
     println!("Processing `{group}`...");
     process_filtered(
-        &lunco_assets_core::manifests_dir()
-            .map_err(|error| error.to_string())?
-            .join(format!("{group}.toml")),
+        &lunco_assets_catalog::engine_catalog_path(group).map_err(|error| error.to_string())?,
         None,
         None,
         "good",
@@ -386,7 +393,7 @@ fn process_group(group: &str, force: bool) -> Result<(), String> {
 /// Process every engine manifest group.
 #[cfg(not(target_arch = "wasm32"))]
 fn process_all_groups(force: bool) -> Result<(), String> {
-    let manifests = lunco_assets_core::engine_manifests().map_err(|error| error.to_string())?;
+    let manifests = lunco_assets_catalog::engine_catalogs().map_err(|error| error.to_string())?;
     for (group, _) in manifests {
         process_group(&group, force)?;
     }
@@ -396,7 +403,7 @@ fn process_all_groups(force: bool) -> Result<(), String> {
 /// List every engine manifest group.
 #[cfg(not(target_arch = "wasm32"))]
 fn list_all_groups() -> Result<(), String> {
-    let manifests = lunco_assets_core::engine_manifests().map_err(|error| error.to_string())?;
+    let manifests = lunco_assets_catalog::engine_catalogs().map_err(|error| error.to_string())?;
     for (group, _) in manifests {
         println!();
         download::list_group(&group).map_err(|error| error.to_string())?;
@@ -416,7 +423,7 @@ fn process_for_twin(
     force: bool,
 ) -> Result<(), String> {
     process_filtered(
-        &twin_root.join("Assets.toml"),
+        &lunco_assets_catalog::twin_catalog_path(twin_root).map_err(|error| error.to_string())?,
         Some(twin_root),
         only_key,
         quality,
@@ -439,7 +446,15 @@ fn verify_twin(root: &std::path::Path, only_key: Option<&str>) -> Result<(), Str
     let source_identity = lunco_assets_core::logical_twin_source_identity(&twin);
     let display_name = twin.display_name();
     let mut registry = lunco_assets_datasets::DatasetRegistry::default();
-    registry.scan_twin(&source_identity, None, &display_name, root);
+    let scope = lunco_assets_datasets::DatasetScope::Twin {
+        source_identity,
+        authority: None,
+        display_name,
+        root: root.to_path_buf(),
+    };
+    use lunco_assets_datasets::DatasetCatalogProvider;
+    let discovered = lunco_assets_catalog::RhaiCatalogProvider.scan(&scope);
+    registry.register_discovered_scope(scope, discovered);
     let failures = registry.take_pending_failures();
     if !failures.is_empty() {
         return Err(failures.join("\n"));
@@ -453,7 +468,7 @@ fn verify_twin(root: &std::path::Path, only_key: Option<&str>) -> Result<(), Str
         return Err("no matching required datasets".to_string());
     }
     for entry in selected {
-        if !entry.state.is_installed() {
+        if !entry.available() {
             return Err(format!(
                 "{}: artifact '{}' in Twin '{}' is incomplete or stale",
                 entry.key,
@@ -461,18 +476,7 @@ fn verify_twin(root: &std::path::Path, only_key: Option<&str>) -> Result<(), Str
                 entry.scope.label()
             ));
         }
-        let artifact = entry
-            .installed_artifact()
-            .map_err(|error| format!("{}: {error}", entry.key))?
-            .ok_or_else(|| {
-                format!(
-                    "{}: artifact '{}' in Twin '{}' became unavailable during verification",
-                    entry.key,
-                    entry.artifact_rel,
-                    entry.scope.label()
-                )
-            })?;
-        println!("  verified {}", artifact.display());
+        println!("  verified {}", entry.artifact_path.display());
     }
     Ok(())
 }
@@ -488,8 +492,9 @@ fn stage_engine_bundle(
 ) -> Result<(), String> {
     let mut staged = std::collections::BTreeSet::new();
     let mut artifacts = 0;
-    for (group, path) in lunco_assets_core::engine_manifests().map_err(|e| e.to_string())? {
-        let manifest = AssetManifest::from_file(&path).map_err(|e| format!("{group}: {e}"))?;
+    for (group, path) in lunco_assets_catalog::engine_catalogs().map_err(|e| e.to_string())? {
+        let manifest =
+            lunco_assets_catalog::load_file(&path).map_err(|e| format!("{group}: {e}"))?;
         for (key, entry) in manifest.assets {
             if !entry.bundled_for(binary) {
                 continue;

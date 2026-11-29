@@ -285,6 +285,11 @@ impl ScriptedPolicyRegistry {
     pub fn application_hook(&self, id: &str) -> Option<&lunco_hooks::RegisteredHook> {
         self.application_hooks.get(id).map(Arc::as_ref)
     }
+
+    /// Capture the exact application-owned policy for an independent lifecycle operation.
+    pub fn application_hook_handle(&self, id: &str) -> Option<Arc<lunco_hooks::RegisteredHook>> {
+        self.application_hooks.get(id).cloned()
+    }
 }
 
 #[derive(Default)]

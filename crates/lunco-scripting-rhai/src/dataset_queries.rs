@@ -73,11 +73,15 @@ impl ApiQueryProvider for ListDatasetsProvider {
                         source,
                         bytes_done,
                         bytes_total,
+                        bytes_per_second,
+                        detail,
                     } => api_value!({
                         "kind": "downloading",
                         "source": source.clone(),
                         "bytes_done": *bytes_done,
                         "bytes_total": *bytes_total,
+                        "bytes_per_second": *bytes_per_second,
+                        "detail": detail.clone(),
                     }),
                     lunco_assets_datasets::DatasetState::Processing { kind } => {
                         api_value!({ "kind": "processing", "process": kind.clone() })
@@ -118,6 +122,7 @@ impl ApiQueryProvider for ListDatasetsProvider {
                     "scope": entry.scope.id(),
                     "name": entry.name.clone(),
                     "state": state,
+                    "available": entry.available(),
                     "processed": entry.spec.process.is_some(),
                     "recommended": entry.recommended,
                     "required_for_scene": world.get_resource::<lunco_assets_datasets::SceneDatasetRequirements>()

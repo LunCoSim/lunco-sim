@@ -17,6 +17,7 @@ anyhow = { workspace = true }
 bevy = { workspace = true, features = ["bevy_asset"] }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-datasets = { path = "../lunco-assets-datasets" }
+lunco-assets-catalog.workspace = true
 lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-core = { path = "../lunco-core" }
 lunco-settings = { path = "../lunco-settings" }

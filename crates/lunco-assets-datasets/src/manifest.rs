@@ -152,61 +152,27 @@ fn default_dem_height_scale() -> f64 {
     1.0
 }
 
-/// Parsed `Assets.toml` from a crate, engine manifest, or Twin.
+/// Typed catalog projection supplied by the application policy.
 #[derive(Debug, Clone, Deserialize)]
-pub struct AssetManifest {
-    /// Entries keyed by their manifest table name.
+pub struct AssetCatalog {
+    /// Entries keyed by their stable catalog identity.
     #[serde(flatten)]
     pub assets: BTreeMap<String, AssetEntry>,
 }
 
-impl std::str::FromStr for AssetManifest {
-    type Err = std::io::Error;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let manifest: Self = toml::from_str(s).map_err(|error| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
-        })?;
-        for entry in manifest.assets.values() {
-            if entry.package_only && (entry.bundle.is_empty() || entry.recommended) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "package-only assets need a bundle target and cannot be recommended downloads",
-                ));
-            }
-            if let Some(process) = &entry.process {
-                if (process.kind == "pipeline") != process.pipeline.is_some() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "kind=pipeline and process.pipeline must be declared together",
-                    ));
-                }
-                if let Some(pipeline) = &process.pipeline {
-                    pipeline.validate()?;
-                }
+impl AssetCatalog {
+    /// Validate native recipe topology before admitting operations.
+    pub fn validate(&self) -> std::io::Result<()> {
+        for entry in self.assets.values() {
+            if let Some(pipeline) = entry
+                .process
+                .as_ref()
+                .and_then(|process| process.pipeline.as_ref())
+            {
+                pipeline.validate()?;
             }
         }
-        Ok(manifest)
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl AssetManifest {
-    /// Read and parse an `Assets.toml` file.
-    pub fn from_file(path: &Path) -> Result<Self, std::io::Error> {
-        if !path.exists() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("No manifest at {}", path.display()),
-            ));
-        }
-        let content = std::fs::read_to_string(path)?;
-        content.parse()
-    }
-
-    /// Read and parse the `Assets.toml` at a Twin root.
-    pub fn from_crate_dir(crate_dir: &Path) -> Result<Self, std::io::Error> {
-        Self::from_file(&crate_dir.join("Assets.toml"))
+        Ok(())
     }
 }
 
@@ -442,7 +408,7 @@ pub fn source_pool_path(root: &Path, url: &str) -> std::io::Result<PathBuf> {
 }
 
 /// Current processing pipeline identity used by bake completion stamps.
-pub const PROCESS_PIPELINE_VERSION: u32 = 14;
+pub const PROCESS_PIPELINE_VERSION: u32 = 15;
 
 /// Resolve the output path of a manifest process declaration.
 pub fn process_output_path(
@@ -488,7 +454,10 @@ pub fn process_output_path(
 
 /// Path of the completion stamp for a processed artifact.
 pub fn bake_stamp_path(output_path: &Path, process: &ProcessConfig) -> PathBuf {
-    if matches!(process.kind.as_str(), "pipeline" | "dem") || output_path.extension().is_none() {
+    if process.kind == "pipeline" {
+        return output_path.join(crate::pipeline::RECEIPT);
+    }
+    if process.kind == "dem" || output_path.extension().is_none() {
         return output_path.join(".bakekey");
     }
     let mut name = output_path
@@ -517,6 +486,27 @@ pub fn pds_detached_label(source: &Path) -> Result<PathBuf, std::io::Error> {
 #[cfg(not(target_arch = "wasm32"))]
 /// Content-address the source, process declaration, and pipeline identity.
 pub fn bake_key(source: &Path, config: &ProcessConfig) -> Result<String, std::io::Error> {
+    Ok(bake_identity(source, config)?.key)
+}
+
+/// Content identity computed in one streaming pass over the source.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub struct BakeIdentity {
+    /// Key of the source and recipe together.
+    pub key: String,
+    /// Digest of the original payload, distinct from detached metadata.
+    pub source_sha256: String,
+    /// A separate PDS label is required to validate this source revision.
+    pub detached_label: bool,
+}
+
+/// Calculate source and recipe identity together, without rereading the source.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn bake_identity(
+    source: &Path,
+    config: &ProcessConfig,
+) -> Result<BakeIdentity, std::io::Error> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
 
@@ -537,6 +527,12 @@ pub fn bake_key(source: &Path, config: &ProcessConfig) -> Result<String, std::io
         false
     };
     hash_file_into(source, &mut hasher)?;
+    let source_sha256 = hasher
+        .clone()
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     // A detached PDS label defines the raster's geometry, scaling and missing
     // values. It is part of the source identity just like the image bytes.
     if is_pds && !attached_pds_label {
@@ -551,11 +547,167 @@ pub fn bake_key(source: &Path, config: &ProcessConfig) -> Result<String, std::io
         .map_err(|error| std::io::Error::other(format!("serializing ProcessConfig: {error}")))?;
     hasher.update(config_toml.as_bytes());
     hasher.update(PROCESS_PIPELINE_VERSION.to_le_bytes());
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(BakeIdentity {
+        key: hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        source_sha256,
+        detached_label: is_pds && !attached_pds_label,
+    })
+}
+
+/// Verified inventory for a leaf processor. Compound pipelines use their
+/// existing declared artifact receipt and step provenance.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LeafReceipt {
+    key: String,
+    declaration: String,
+    source_sha256: String,
+    detached_label: bool,
+    artifacts: Vec<crate::pipeline::ArtifactDigest>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn leaf_receipt(output: &Path, process: &ProcessConfig) -> Option<LeafReceipt> {
+    let text = std::fs::read_to_string(bake_stamp_path(output, process)).ok()?;
+    toml::from_str(&text).ok()
+}
+
+/// Stream a file's integrity digest without collecting its bytes in memory.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn file_digest(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash_file_into(path, &mut hash)?;
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Write the receipt for a staging delivery before its atomic publication.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_leaf_receipt(
+    output: &Path,
+    process: &ProcessConfig,
+    identity: &BakeIdentity,
+) -> std::io::Result<()> {
+    let root = output
+        .parent()
+        .ok_or_else(|| std::io::Error::other("staged output has no parent"))?;
+    let mut pending = vec![root.to_path_buf()];
+    let mut artifacts = Vec::new();
+    while let Some(dir) = pending.pop() {
+        for item in std::fs::read_dir(dir)? {
+            let item = item?;
+            let kind = item.file_type()?;
+            if kind.is_dir() {
+                pending.push(item.path());
+            } else if kind.is_file() {
+                let path = item.path();
+                let relative = path.strip_prefix(root).map_err(std::io::Error::other)?;
+                artifacts.push(crate::pipeline::ArtifactDigest {
+                    path: lunco_assets_path::slashed(relative),
+                    sha256: file_digest(&path)?,
+                });
+            } else {
+                return Err(std::io::Error::other(
+                    "prepared artifact is not a regular file",
+                ));
+            }
+        }
+    }
+    artifacts.sort_by(|a, b| a.path.cmp(&b.path));
+    if artifacts.is_empty() {
+        return Err(std::io::Error::other(
+            "prepared artifact inventory is empty",
+        ));
+    }
+    let receipt = LeafReceipt {
+        key: identity.key.clone(),
+        declaration: crate::pipeline::declaration_key(process)?,
+        source_sha256: identity.source_sha256.clone(),
+        detached_label: identity.detached_label,
+        artifacts,
+    };
+    std::fs::write(
+        bake_stamp_path(output, process),
+        toml::to_string(&receipt).map_err(std::io::Error::other)?,
+    )
+}
+
+/// Read the cache key from the authoritative receipt for the recipe kind.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prepared_cache_key(output: &Path, process: &ProcessConfig) -> Option<String> {
+    if process.kind == "pipeline" {
+        crate::pipeline::read_receipt(output).map(|receipt| receipt.key)
+    } else {
+        leaf_receipt(output, process).map(|r| r.key)
+    }
+}
+
+/// A source-only absence is not an integrity override. A packaged leaf can be
+/// independently verified when its manifest pins the original source digest.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prepared_source_matches(
+    output: &Path,
+    process: &ProcessConfig,
+    expected: Option<&str>,
+) -> bool {
+    let Some(expected) = expected.filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    leaf_receipt(output, process)
+        .is_some_and(|r| !r.detached_label && r.source_sha256.eq_ignore_ascii_case(expected))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn leaf_payload_valid(output: &Path, process: &ProcessConfig, receipt: &LeafReceipt) -> bool {
+    if crate::pipeline::declaration_key(process).ok().as_deref()
+        != Some(receipt.declaration.as_str())
+        || receipt.artifacts.is_empty()
+    {
+        return false;
+    }
+    let Some(root) = output.parent() else {
+        return false;
+    };
+    let expected = if process.kind == "dem" {
+        output.join("materials/textures/heightmap.tif")
+    } else {
+        output.to_path_buf()
+    };
+    let Ok(expected) = expected.strip_prefix(root) else {
+        return false;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut has_main = false;
+    for artifact in &receipt.artifacts {
+        let Some(relative) = lunco_assets_path::relative_path(&artifact.path) else {
+            return false;
+        };
+        if !seen.insert(relative.clone()) {
+            return false;
+        }
+        if relative == expected || (output.is_dir() && relative.starts_with(expected)) {
+            has_main = true;
+        }
+        let Some((_, path)) = lunco_assets_core::resolve_native_asset(
+            &[root.to_path_buf()],
+            &relative,
+            Some(lunco_storage::StorageEntryKind::File),
+        )
+        .ok()
+        .flatten() else {
+            return false;
+        };
+        if std::fs::metadata(&path).is_err()
+            || file_digest(&path).ok().as_deref() != Some(artifact.sha256.as_str())
+        {
+            return false;
+        }
+    }
+    has_main
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -595,14 +747,15 @@ pub fn processed_output_present(
     if !payload_present {
         return false;
     }
-    let Ok(stamp) = std::fs::read_to_string(bake_stamp_path(output_path, process)) else {
+    if process.kind == "pipeline" {
+        return prepared_cache_key(output_path, process).is_some_and(|key| !key.is_empty());
+    }
+    let Some(receipt) = leaf_receipt(output_path, process) else {
         return false;
     };
-    let stamp = stamp.trim();
-    !stamp.is_empty()
-        && (process.kind == "pipeline"
-            || source_path
-                .is_none_or(|source| bake_key(source, process).is_ok_and(|key| key == stamp)))
+    leaf_payload_valid(output_path, process, &receipt)
+        && source_path
+            .is_none_or(|source| bake_key(source, process).is_ok_and(|key| key == receipt.key))
 }
 
 #[cfg(test)]
@@ -633,6 +786,32 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn leaf_receipt_rejects_corrupt_output_and_recipe_changes_without_raw_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.bin");
+        let delivery = root.path().join("delivery");
+        std::fs::create_dir(&delivery).unwrap();
+        let output = delivery.join("map.png");
+        std::fs::write(&source, b"original scientific data").unwrap();
+        std::fs::write(&output, b"prepared payload").unwrap();
+        let mut config: ProcessConfig = toml::from_str("kind='map'\noutput='map.png'").unwrap();
+        let identity = bake_identity(&source, &config).unwrap();
+        write_leaf_receipt(&output, &config, &identity).unwrap();
+        std::fs::remove_file(&source).unwrap();
+        assert!(prepared_source_matches(
+            &output,
+            &config,
+            Some(&identity.source_sha256)
+        ));
+        assert!(processed_output_present(&output, &config, None));
+        config.target_resolution = Some([64, 64]);
+        assert!(!processed_output_present(&output, &config, None));
+        config.target_resolution = None;
+        std::fs::write(&output, b"corrupted payload").unwrap();
+        assert!(!processed_output_present(&output, &config, None));
+    }
+
+    #[test]
     fn pds_bake_identity_tracks_the_authoritative_label() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("regional.IMG");
@@ -649,20 +828,6 @@ mod tests {
         let attached = bake_key(&source, &config).unwrap();
         lunco_storage::write_file_sync(&label, b"unused label").unwrap();
         assert_eq!(bake_key(&source, &config).unwrap(), attached);
-    }
-
-    #[test]
-    fn package_only_inputs_require_bundle_targets_and_cannot_be_recommended() {
-        let input =
-            "[font]\nname='Font'\nurl='https://example.invalid/font.ttf'\npackage_only=true\n";
-        assert!(input.parse::<AssetManifest>().is_err());
-        let valid = format!("{input}bundle=['desktop']\n");
-        assert!(valid.parse::<AssetManifest>().unwrap().assets["font"].package_only);
-        assert!(
-            format!("{valid}recommended=true\n")
-                .parse::<AssetManifest>()
-                .is_err()
-        );
     }
 
     #[test]

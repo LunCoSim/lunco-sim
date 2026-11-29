@@ -57,6 +57,7 @@ lunco-avatar-camera = { path = "../lunco-avatar-camera" }
 lunco-scene-selection = { path = "../lunco-scene-selection" }
 lunco-scene-validation = { path = "../lunco-scene-validation" }
 lunco-assets-datasets = { workspace = true }
+lunco-assets-catalog.workspace = true
 lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
 
 [dev-dependencies]

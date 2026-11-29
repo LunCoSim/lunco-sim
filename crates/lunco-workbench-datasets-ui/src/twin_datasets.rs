@@ -91,7 +91,7 @@ impl BrowserSection for TwinDatasetsSection {
         let scanned = registry.scanned_scopes().iter().any(scope_matches);
         if !scanned {
             ui.label(
-                egui::RichText::new("Inspecting this Twin's Assets.toml…")
+                egui::RichText::new("Inspecting this Twin’s asset catalog…")
                     .weak()
                     .italics(),
             );
@@ -118,10 +118,7 @@ impl BrowserSection for TwinDatasetsSection {
             return;
         }
 
-        let installed = rows
-            .iter()
-            .filter(|entry| entry.state.is_installed())
-            .count();
+        let installed = rows.iter().filter(|entry| entry.available()).count();
         ui.label(
             egui::RichText::new(format!("{installed}/{} ready", rows.len()))
                 .weak()

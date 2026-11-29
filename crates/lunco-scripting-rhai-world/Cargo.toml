@@ -61,6 +61,6 @@ tempfile.workspace = true
 workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ureq = { workspace = true, features = ["rustls"] }
+lunco-assets-transport = { path = "../lunco-assets-transport" }
 url.workspace = true
 serde_json.workspace = true

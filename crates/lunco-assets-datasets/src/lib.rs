@@ -13,21 +13,22 @@ mod plugin;
 mod registry;
 
 pub use manifest::{
-    AssetEntry, AssetManifest, PROCESS_PIPELINE_VERSION, ProcessConfig, archive_extension,
+    AssetCatalog, AssetEntry, PROCESS_PIPELINE_VERSION, ProcessConfig, archive_extension,
     bake_stamp_path, dataset_cache_root, default_dem_pixel_scale_m, entry_artifact_path,
     entry_dest_path, install_marker_path, process_output_path, source_pool_path,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use manifest::{
-    bake_key, extracted_file_integrity_marker, installed_destination_present, pds_detached_label,
-    processed_output_present, source_cache_path, version_marker_path,
+    BakeIdentity, bake_identity, bake_key, extracted_file_integrity_marker, file_digest,
+    installed_destination_present, pds_detached_label, prepared_cache_key, prepared_source_matches,
+    processed_output_present, source_cache_path, version_marker_path, write_leaf_receipt,
 };
-pub use plugin::{DatasetProvisioningActive, DatasetRegistryPlugin};
+pub use plugin::{DatasetCatalogProvider, DatasetProvisioningActive, DatasetRegistryPlugin};
 pub use registry::{
     AssetRequired, CancelDataset, DATASET_FAILED, DatasetEntry, DatasetInput, DatasetInputState,
     DatasetInstalled, DatasetRegistry, DatasetScope, DatasetScopeReady, DatasetScopeRemoved,
     DatasetState, ProcessDataset, RequestDataset, RequireAsset, RetireDatasetScope,
-    RuntimeAssetRequirements, dataset_failed, dataset_id, dataset_state_changed,
+    RuntimeAssetRequirements, dataset_failed, dataset_id, dataset_state_changed, same_raw_source,
 };
 
 /// Current scene's declared data dependencies. The USD owner supplies composed
@@ -69,7 +70,7 @@ pub fn required_asset_data_pending(
         pending = !registry.is_scope_scanned(&scope);
         if let Some(entry) = registry.declared_artifact(&scope, &relative) {
             commands.trigger(AssetRequired { scene, uri });
-            pending |= !entry.state.is_installed();
+            pending |= !entry.available();
         }
     }
     // Publication restarts failed handles synchronously. A parent can still

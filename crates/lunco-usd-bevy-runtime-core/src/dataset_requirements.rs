@@ -109,7 +109,7 @@ fn update(
                 Ok(None) if !dependency.runtime_required => continue,
                 Ok(None) => {
                     faults.raise("required-asset-undeclared", root, "Runtime asset dependency",
-                        format!("No artifact is declared for {reference}. Correct the URI or declare it in Assets.toml."));
+                        format!("No artifact is declared for {reference}. Correct the URI or add it to the asset catalog."));
                     continue;
                 }
                 Err(error) => {
@@ -142,7 +142,7 @@ fn update(
                     .insert(uri);
             } else if dependency.runtime_required && scanned {
                 faults.raise("required-asset-undeclared", root, "Runtime asset dependency",
-                    format!("No artifact is declared for {reference}. Correct the URI or declare it in Assets.toml."));
+                    format!("No artifact is declared for {reference}. Correct the URI or add it to the asset catalog."));
             }
         }
     }
@@ -150,7 +150,7 @@ fn update(
         .artifacts
         .keys()
         .filter_map(|id| registry.as_ref()?.entry(id))
-        .filter(|entry| !entry.state.is_installed())
+        .filter(|entry| !entry.available())
         .map(|entry| entry.name.as_str())
         .collect();
     let key = SimulationProgressKey::scene_datasets();

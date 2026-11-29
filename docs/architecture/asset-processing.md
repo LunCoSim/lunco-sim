@@ -2,9 +2,12 @@
 
 > Status: Active · Audience: asset pipeline and Twin authors
 
-`Assets.toml` owns source declarations, processing parameters, ordered steps,
-and delivered artifacts. `lunco-assets` composes downloads and workers;
-`lunco-assets-processing` executes operations. CLI and application commands use
+`Assets.toml` authors source declarations, processing parameters, dependency
+steps and delivered artifacts. The application `dataset_catalog.rhai` policy
+discovers and decodes those documents, lowers preparation steps to explicit
+native operations and orders their dependencies. The `assets.provision.plan`
+policy chooses which sources and recipes to run. `lunco-assets` admits jobs;
+`lunco-assets-processing` executes the validated operations. CLI and application commands use
 the same processors and publication transaction. No processing view is required.
 
 On Twin admission, route declarations are read through the platform storage
@@ -18,6 +21,7 @@ from their first read.
 | Concern | Owner |
 | --- | --- |
 | Source identity, root order, containment | `lunco-assets-core` and `lunco-storage` |
+| Catalog discovery, ordering, parameter inheritance and acquisition plan | Application Rhai (catalog and provision policies) |
 | Recipe types, validation, receipts and installed state | `lunco-assets-datasets` |
 | Download, integrity, archive install | `lunco-assets-download` |
 | Decode, projection, raster math and artifact transaction | `lunco-assets-processing` |
@@ -84,10 +88,10 @@ and shared-cache choice. One request obtains the complete input set, including
 when the primary source is already cached. Nested processing declarations are
 rejected: ordered steps express computation within this recipe.
 
-Steps inherit the enclosing process's scalar settings, then apply their own
-overrides. A DEM and orthophoto therefore share crop coordinates while choosing
-different output resolutions. Step inputs name `source`, a declared source/code
-input, or an earlier step. Scratch outputs must be distinct and cannot overlap.
+The catalog policy inherits the enclosing process's scalar settings and applies
+step overrides before converting to explicit native operation arguments. A DEM and orthophoto therefore share crop coordinates while choosing
+different output resolutions. Step inputs name `source`, a declared source/code input, or another step.
+The catalog policy chooses stable topological order and rejects cycles or missing inputs. Scratch outputs must be distinct and cannot overlap.
 Each artifact names its producing step, an optional file inside its directory,
 the final relative path, format (`dem`, `image`, `file`) and optional dimensions.
 The artifact table is the final consumer contract; a planner cannot replace it.
@@ -140,7 +144,8 @@ through the existing atomic transaction, keeping the last good artifact
 visible until a replacement succeeds.
 
 For a simple processed dataset with its declared source available, registry
-admission checks `.bakekey` against the current source bytes and process
+admission checks the leaf `.bakekey` integrity receipt against pinned source
+identity (or the current source bytes), its complete artifact inventory and process
 declaration. A mismatch reports the artifact as missing; with its inputs
 available, the ordinary **Prepare** action dispatches `ProcessDataset` and
 recomputes it. **Rebuild** remains the explicit forced action for an installed
@@ -292,11 +297,14 @@ DEMs, bad dimensions and incomplete images fail at the owner. Input bytes are
 checked again before publication. The existing shared commit barrier prevents
 a closed Twin's job from publishing late.
 
-The bundle contains `.bakekey` and `.pipeline.toml`. The latter records the
+The bundle contains the authoritative `.pipeline.toml` receipt. It records its
+effective recipe key and the
 declaration hash, hashes of all source/code inputs, resolved executed step
 settings and output checksums. The bake key also covers the effective plan and
 processor version. The registry reports installed only for a complete bundle
-matching the declaration, current inputs and receipt. An incomplete authored
+matching the declaration, pinned source identities or current input hashes,
+code bytes and output inventory. A prepared bundle with all raw sources pinned
+can load without downloading those files again. An incomplete authored
 directory continues to shadow its cached counterpart according to the common
 resolver; it is reported incomplete rather than silently bypassed. The worker
 validates that same consumer-facing selection before reporting installed.
@@ -403,7 +411,8 @@ USD runtime matches logical identities through `DatasetRegistry.declared_artifac
 including explicit pipeline members and archive directory members, then publishes
 scene-scoped `SceneDatasetRequirements`. It waits for manifest discovery before
 asserting completeness. A `SceneDatasets` progress hold persists until every
-required declaration is installed. Teardown releases the exact scene hold and
+required declaration has a verified artifact available, independently of an
+optional rebuild in progress. Teardown releases the exact scene hold and
 clears requirements; byte/worker completion never controls transport Play/Pause.
 
 Installation publishes a dataset ID and its exact owning scope after verifying

@@ -13,7 +13,9 @@ description = "Dataset provisioning and native offline asset processing for LunC
 bevy = { workspace = true, features = ["bevy_asset"] }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-path = { path = "../lunco-assets-path" }
+lunco-storage = { path = "../lunco-storage" }
 lunco-assets-datasets = { path = "../lunco-assets-datasets" }
+lunco-assets-catalog.workspace = true
 lunco-assets-download = { path = "../lunco-assets-download" }
 lunco-assets-processing = { path = "../lunco-assets-processing" }
 lunco-celestial-data = { path = "../lunco-celestial-data" }
@@ -29,6 +31,11 @@ toml = { workspace = true }
 # `[dependencies]`, not target-gated: `drain_dataset_status` runs on wasm too.
 # No cycle — lunco-core's only path deps are command-macro/hash/hooks.
 lunco-core = { path = "../lunco-core" }
+lunco-core-runtime = { path = "../lunco-core-runtime" }
+lunco-hooks = { path = "../lunco-hooks" }
+crossbeam-channel = { workspace = true }
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon.workspace = true
 
 [lints]
 workspace = true

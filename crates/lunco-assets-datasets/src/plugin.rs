@@ -16,12 +16,14 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 use std::collections::VecDeque;
 use std::collections::{BTreeSet, HashMap};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::DatasetScopeReady;
+use crate::{AssetCatalog, DatasetScope};
 use crate::{
     DatasetInstalled, DatasetRegistry, DatasetScopeRemoved, SceneDatasetRequirements,
     dataset_failed,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use crate::{DatasetScope, DatasetScopeReady};
+use std::sync::Arc;
 
 use crate::RequireAsset;
 use lunco_core::{AppSceneExt, on_command, register_commands};
@@ -49,7 +51,7 @@ fn on_require_asset(
         registry.is_scope_scanned(&scope) && registry.declared_artifact(&scope, &relative).is_none()
     }) {
         return Err(format!(
-            "No downloadable artifact is declared for {reference}; correct the URI or declare it in Assets.toml"
+            "No downloadable artifact is declared for {reference}; correct the URI or add it to the application catalog"
         ));
     }
     commands.trigger(crate::AssetRequired { scene, uri });
@@ -82,8 +84,33 @@ fn on_asset_required(
 #[derive(Resource, Default)]
 pub struct DatasetProvisioningActive;
 
-/// Installs dataset declarations, scoped registry state, and discovery.
-pub struct DatasetRegistryPlugin;
+/// Application-provided catalog discovery. The registry does not interpret
+/// the format, location, or selection of authored catalog documents.
+pub trait DatasetCatalogProvider: Send + Sync + 'static {
+    /// Discover typed declarations for an admitted scope. The outer error
+    /// means discovery itself failed; a per-document error is reported for
+    /// that group alone, so one malformed document cannot hide the others.
+    fn scan(
+        &self,
+        scope: &DatasetScope,
+    ) -> Result<Vec<(String, Result<AssetCatalog, String>)>, String>;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Resource)]
+struct CatalogProvider(Arc<dyn DatasetCatalogProvider>);
+
+/// Installs the typed registry and scope lifecycle.
+pub struct DatasetRegistryPlugin {
+    provider: Arc<dyn DatasetCatalogProvider>,
+}
+
+impl DatasetRegistryPlugin {
+    /// Bind the application-owned discovery provider.
+    pub fn new(provider: Arc<dyn DatasetCatalogProvider>) -> Self {
+        Self { provider }
+    }
+}
 
 #[derive(Resource, Default)]
 struct PendingTwinManifestScans {
@@ -456,6 +483,7 @@ fn scan_open_twins_for_datasets(
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     registry: Res<DatasetRegistry>,
+    provider: Res<CatalogProvider>,
     mut pending: ResMut<PendingTwinManifestScans>,
     mut commands: Commands,
 ) {
@@ -477,29 +505,15 @@ fn scan_open_twins_for_datasets(
         if registry.is_scope_scanned(&scope) || pending.contains(&scope) {
             continue;
         }
-        let DatasetScope::Twin {
-            source_identity,
-            authority,
-            display_name,
-            root,
-        } = &scope
-        else {
-            continue;
-        };
-        let scan_source_identity = source_identity.clone();
-        let scan_authority = authority.clone();
-        let scan_display_name = display_name.clone();
-        let scan_root = root.clone();
+        let scan_scope = scope.clone();
+        let provider = provider.0.clone();
         let task = AsyncComputeTaskPool::get().spawn(async move {
-            let _span = bevy::log::info_span!("dataset_twin_manifest_scan",twin=%scan_display_name)
-                .entered();
+            let _span =
+                bevy::log::info_span!("dataset_twin_catalog_scan", twin=%scan_scope.label())
+                    .entered();
+            let result = provider.scan(&scan_scope);
             let mut prepared = DatasetRegistry::default();
-            prepared.scan_twin(
-                &scan_source_identity,
-                scan_authority.as_deref(),
-                &scan_display_name,
-                &scan_root,
-            );
+            prepared.register_discovered_scope(scan_scope, result);
             prepared
         });
         pending.scans.push_back(PendingTwinManifestScan {
@@ -562,6 +576,8 @@ fn commit_pending_twin_manifest_scans(
             let routes = match prepared.twin_asset_routes(&scope) {
                 Ok(routes) => routes,
                 Err(error) => {
+                    registry.mark_scope_scanned(scope.clone());
+                    registry.record_failure(error.clone());
                     lunco_core::trigger_runtime_error(
                         &mut commands,
                         "twin-dataset-asset-routes-invalid",
@@ -581,6 +597,8 @@ fn commit_pending_twin_manifest_scans(
                 _ => Err(lunco_assets_core::TwinRootsError::RegistryUnavailable),
             };
             if let Err(error) = route_result {
+                registry.mark_scope_scanned(scope.clone());
+                registry.record_failure(error.to_string());
                 lunco_core::trigger_runtime_error(
                     &mut commands,
                     "twin-dataset-asset-routes-unavailable",
@@ -599,23 +617,17 @@ fn commit_pending_twin_manifest_scans(
 struct PendingEngineManifestScan(Option<Task<Result<DatasetRegistry, String>>>);
 
 #[cfg(not(target_arch = "wasm32"))]
-fn start_engine_manifest_scan(mut pending: ResMut<PendingEngineManifestScan>) {
+fn start_engine_manifest_scan(
+    mut pending: ResMut<PendingEngineManifestScan>,
+    provider: Res<CatalogProvider>,
+) {
+    let provider = provider.0.clone();
     pending.0 = Some(AsyncComputeTaskPool::get().spawn(async move {
-        let _scan_span = bevy::log::info_span!("dataset_engine_manifest_scan").entered();
-        let manifests = lunco_assets_core::engine_manifests()
-            .map_err(|error| format!("cannot enumerate engine manifests: {error}"))?;
+        let _scan_span = bevy::log::info_span!("dataset_engine_catalog_scan").entered();
+        let scope = DatasetScope::Engine;
+        let result = provider.scan(&scope)?;
         let mut prepared = DatasetRegistry::default();
-        for (group, path) in manifests {
-            match std::fs::read_to_string(&path) {
-                Ok(text) => {
-                    prepared.register(&text, &group);
-                }
-                Err(error) => {
-                    prepared.record_failure(format!("cannot read {}: {error}", path.display()))
-                }
-            }
-        }
-        prepared.mark_scope_scanned(DatasetScope::Engine);
+        prepared.register_discovered_scope(scope, Ok(result));
         Ok(prepared)
     }));
 }
@@ -638,9 +650,18 @@ fn commit_engine_manifest_scan(
     match result {
         Ok(prepared) => {
             let total = registry.merge_prepared(prepared);
-            info!("[datasets] {total} declared dataset(s) from assets/manifests");
+            info!("[datasets] {total} declared dataset(s) from application catalog");
         }
-        Err(error) => registry.record_failure(error),
+        Err(error) => {
+            registry.mark_scope_scanned(DatasetScope::Engine);
+            registry.record_failure(error.clone());
+            lunco_core::trigger_runtime_error(
+                &mut commands,
+                "engine-dataset-discovery-failed",
+                error,
+            );
+            return;
+        }
     }
     commands.trigger(DatasetScopeReady {
         scope: DatasetScope::Engine,
@@ -651,6 +672,10 @@ impl Plugin for DatasetRegistryPlugin {
     fn build(&self, app: &mut App) {
         lunco_settings::ensure_download_settings(app);
         app.init_resource::<DatasetRegistry>();
+        #[cfg(not(target_arch = "wasm32"))]
+        app.insert_resource(CatalogProvider(self.provider.clone()));
+        #[cfg(target_arch = "wasm32")]
+        let _ = &self.provider;
         app.init_scene_resource::<crate::RuntimeAssetRequirements>();
         app.add_observer(on_asset_required);
         register_all_commands(app);

@@ -138,6 +138,7 @@ members = [
     "crates/lunco-assets-path",
     "crates/lunco-telemetry-core",
     "crates/lunco-assets-datasets",
+    "crates/lunco-assets-catalog",
     "crates/lunco-assets-transport",
     "crates/lunco-assets-download",
     "crates/lunco-assets-processing",
@@ -300,6 +301,7 @@ bevy = { version = "0.20.0", default-features = false, features = [
 # ECS-only substrate for small protocol crates that do not need the Bevy facade.
 bevy_ecs = { version = "0.20.0", default-features = false, features = ["std"] }
 lunco-assets-datasets = { path = "crates/lunco-assets-datasets" }
+lunco-assets-catalog = { path = "crates/lunco-assets-catalog" }
 # NOTE: `debug-plugin` is deliberately OFF. It pulls bevy_gizmos → bevy_render →
 # wgpu/naga/x11rb into every consumer, including the `--no-ui` server and the
 # wasm worker — the same feature-unification trap as A1. Nothing in the tree
@@ -446,7 +448,7 @@ console_error_panic_hook = "0.1"
 # Keep the shared HTTP client lean. HTTPS and response compression are enabled
 # only by the asset/update consumers that need them; local API clients opt into
 # TLS through their own feature.
-ureq = { version = "3", default-features = false }
+ureq = { version = "3.4.2", default-features = false }
 # NB: bincode 3.0.0 on crates.io is a non-functional troll release
 # (`compile_error!("https://xkcd.com/2347/")`); 2.x is the real latest. The
 # The `serde` feature exposes `bincode::serde::{encode_to_vec,decode_from_slice}`

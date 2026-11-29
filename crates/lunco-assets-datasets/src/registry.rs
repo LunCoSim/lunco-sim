@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use lunco_core::Command;
 
-use crate::{AssetEntry, AssetManifest, dataset_cache_root, entry_dest_path, process_output_path};
+use crate::{AssetCatalog, AssetEntry, dataset_cache_root, entry_dest_path, process_output_path};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{installed_destination_present, processed_output_present};
 
@@ -25,6 +25,10 @@ pub enum DatasetState {
         bytes_done: u64,
         /// Expected bytes, or zero when unknown.
         bytes_total: u64,
+        /// Measured transfer throughput, zero when no sample exists.
+        bytes_per_second: u64,
+        /// Discrete connection, retry, verification or publication phase.
+        detail: Option<String>,
     },
     /// A manifest-declared local processing pipeline is running.
     Processing {
@@ -270,6 +274,8 @@ pub struct DatasetEntry {
     pub artifact_path: PathBuf,
     /// Live lifecycle state.
     pub state: DatasetState,
+    /// A verified delivered artifact remains available independently of an active rebuild.
+    available: bool,
     /// Source facts captured at admission and preparation boundaries.
     pub inputs: Vec<DatasetInput>,
     /// Full declaration, including domain metadata.
@@ -301,7 +307,72 @@ fn cache_storage_owner(scope: &DatasetScope, shared: bool) -> &'static str {
     }
 }
 
+fn source_state(spec: &AssetEntry, root: &Path) -> DatasetInputState {
+    #[cfg(not(target_arch = "wasm32"))]
+    match crate::source_cache_path(spec, root) {
+        Ok(_) => DatasetInputState::Ready,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => DatasetInputState::Missing,
+        Err(error) => DatasetInputState::Invalid(error.to_string()),
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (spec, root);
+        DatasetInputState::Missing
+    }
+}
+
+// Scan-local cache: identical source identities are verified once, even when
+// several recipes consume the same large raster. Never survives the scan.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ScanSourceIdentity {
+    destination: PathBuf,
+    url: String,
+    version: Option<String>,
+    sha256: Option<String>,
+    extract: Option<String>,
+}
+impl ScanSourceIdentity {
+    fn new(spec: &AssetEntry, root: &Path) -> Result<Self, String> {
+        Ok(Self {
+            destination: entry_dest_path(spec, Some(root)).map_err(|error| error.to_string())?,
+            url: spec.url.clone(),
+            version: spec.version.clone(),
+            sha256: spec
+                .sha256
+                .as_deref()
+                .filter(|value| !value.is_empty())
+                .map(str::to_ascii_lowercase),
+            extract: spec.extract.clone(),
+        })
+    }
+}
+
 impl DatasetEntry {
+    /// Whether an authoritative verified artifact is available to consumers.
+    pub fn available(&self) -> bool {
+        self.available
+    }
+
+    /// Resolve an exact source ID from the admitted declaration.
+    pub fn source_spec(&self, id: &str) -> Option<&AssetEntry> {
+        if id == "source" {
+            Some(&self.spec)
+        } else {
+            self.spec
+                .process
+                .as_ref()?
+                .pipeline
+                .as_ref()?
+                .sources
+                .get(id)
+        }
+    }
+
+    /// Physical cache destination of this input, selected by the manifest owner.
+    pub fn source_destination(&self, id: &str) -> Option<PathBuf> {
+        entry_dest_path(self.source_spec(id)?, Some(&self.scope.local_cache_root())).ok()
+    }
+
     /// Whether every declared download has passed integrity verification.
     pub fn inputs_ready(&self) -> bool {
         !self.inputs.is_empty()
@@ -329,6 +400,13 @@ impl DatasetEntry {
 
     /// Inspect all declared downloads on the owning I/O worker.
     pub fn inspect_inputs(&self) -> Result<Vec<DatasetInput>, String> {
+        self.inspect_inputs_with(|spec, root| Ok(source_state(spec, root)))
+    }
+
+    fn inspect_inputs_with(
+        &self,
+        mut verify: impl FnMut(&AssetEntry, &Path) -> Result<DatasetInputState, String>,
+    ) -> Result<Vec<DatasetInput>, String> {
         let mut declarations = vec![("source", &self.spec)];
         if let Some(pipeline) = self.spec.process.as_ref().and_then(|p| p.pipeline.as_ref()) {
             declarations.extend(
@@ -343,16 +421,7 @@ impl DatasetEntry {
             .map(|(id, spec)| {
                 let relative_path = crate::manifest::entry_relative_path(spec)
                     .map_err(|error| error.to_string())?;
-                #[cfg(not(target_arch = "wasm32"))]
-                let state = match crate::source_cache_path(spec, &self.scope.local_cache_root()) {
-                    Ok(_) => DatasetInputState::Ready,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        DatasetInputState::Missing
-                    }
-                    Err(e) => DatasetInputState::Invalid(e.to_string()),
-                };
-                #[cfg(target_arch = "wasm32")]
-                let state = DatasetInputState::Missing;
+                let state = verify(spec, &self.scope.local_cache_root())?;
                 Ok(DatasetInput {
                     id: id.to_owned(),
                     name: spec.name.clone(),
@@ -433,35 +502,38 @@ impl DatasetEntry {
                 DatasetScope::Twin { root, .. } => Some(root.as_path()),
                 DatasetScope::Engine => None,
             };
-            let source = match process {
-                Some(_) => {
-                    match crate::source_cache_path(&self.spec, &self.scope.local_cache_root()) {
-                        Ok(source) => Some(source),
-                        Err(error)
-                            if matches!(
-                                error.kind(),
-                                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
-                            ) =>
-                        {
-                            None
+            if let Some(process) = process {
+                if process.pipeline.is_some() {
+                    if !artifact_present(&self.spec, &path, None)
+                        || !crate::pipeline::prepared_inputs_match(&path, &self.spec, owner)
+                    {
+                        return Ok(None);
+                    }
+                } else {
+                    let pinned =
+                        crate::prepared_source_matches(&path, process, self.spec.sha256.as_deref());
+                    let source = if pinned {
+                        None
+                    } else {
+                        match crate::source_cache_path(&self.spec, &self.scope.local_cache_root()) {
+                            Ok(source) => Some(source),
+                            Err(error)
+                                if matches!(
+                                    error.kind(),
+                                    std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+                                ) =>
+                            {
+                                return Ok(None);
+                            }
+                            Err(error) => return Err(error.to_string()),
                         }
-                        Err(error) => return Err(error.to_string()),
+                    };
+                    if !artifact_present(&self.spec, &path, source.as_deref()) {
+                        return Ok(None);
                     }
                 }
-                None => None,
-            };
-            if process.is_some_and(|process| process.pipeline.is_some()) && source.is_none() {
+            } else if !artifact_present(&self.spec, &path, None) {
                 return Ok(None);
-            }
-            if !artifact_present(&self.spec, &path, source.as_deref()) {
-                return Ok(None);
-            }
-            if let (Some(process), Some(source)) = (process, source.as_deref()) {
-                if process.pipeline.is_some()
-                    && !crate::pipeline::inputs_current(&path, process, source, owner)
-                {
-                    return Ok(None);
-                }
             }
             Ok(Some(path))
         }
@@ -590,7 +662,12 @@ pub fn dataset_state_changed(
     let detail = match state {
         DatasetState::Failed(error) => return dataset_failed(format!("{name} ({id}): {error}")),
         DatasetState::Processing { kind } => format!("{name}: preparing {kind}"),
-        DatasetState::Downloading { source, .. } => format!("{name}: downloading {source}"),
+        DatasetState::Downloading { source, detail, .. } => format!(
+            "{name}: {}",
+            detail
+                .clone()
+                .unwrap_or_else(|| format!("downloading {source}"))
+        ),
         DatasetState::Queued => format!("{name}: queued for preparation"),
         DatasetState::Installed => format!("{name}: data ready"),
         DatasetState::Cancelled => {
@@ -619,43 +696,40 @@ pub struct DatasetRegistry {
 }
 
 impl DatasetRegistry {
-    /// Register an engine-scoped manifest.
-    pub fn register(&mut self, assets_toml: &str, group: &str) -> usize {
-        self.register_scoped(assets_toml, group, DatasetScope::Engine)
+    /// Register an engine-scoped typed catalog.
+    pub fn register(&mut self, catalog: AssetCatalog, group: &str) -> usize {
+        self.register_scoped(catalog, group, DatasetScope::Engine)
     }
 
-    /// Register a manifest under an explicit scope on the owning I/O worker.
-    /// Native destination identities are prepared here; admission compares them without I/O.
+    /// Register a typed catalog under an explicit scope on the owning I/O worker.
     pub fn register_scoped(
         &mut self,
-        assets_toml: &str,
+        catalog: AssetCatalog,
         group: &str,
         scope: DatasetScope,
     ) -> usize {
-        let manifest: AssetManifest = match assets_toml.parse() {
-            Ok(manifest) => manifest,
-            Err(error) => {
-                if matches!(&scope, DatasetScope::Twin { .. }) {
-                    self.twin_routes.insert(scope, Err(error.to_string()));
-                }
-                self.record_failure(format!("{group}: Assets.toml parse failed: {error}"));
-                return 0;
+        if let Err(error) = catalog.validate() {
+            if matches!(&scope, DatasetScope::Twin { .. }) {
+                self.twin_routes.insert(scope, Err(error.to_string()));
             }
-        };
+            self.record_failure(format!("{group}: invalid catalog: {error}"));
+            return 0;
+        }
         if matches!(&scope, DatasetScope::Twin { .. }) {
-            let routes = Self::manifest_asset_routes(&manifest, &scope);
+            let routes = Self::catalog_asset_routes(&catalog, &scope);
             self.twin_routes.insert(scope.clone(), routes);
         }
-        self.register_manifest_scoped(manifest, group, scope)
+        self.register_catalog_scoped(catalog, group, scope)
     }
 
-    fn register_manifest_scoped(
+    fn register_catalog_scoped(
         &mut self,
-        manifest: AssetManifest,
+        manifest: AssetCatalog,
         group: &str,
         scope: DatasetScope,
     ) -> usize {
         let mut added = 0;
+        let mut inspected: HashMap<ScanSourceIdentity, DatasetInputState> = HashMap::new();
         for (key, spec) in manifest.assets {
             if spec.package_only {
                 continue;
@@ -753,7 +827,9 @@ impl DatasetRegistry {
                 .as_ref()
                 .map(|(path, _)| path.clone())
                 .unwrap_or_else(|| path.clone());
-            if let Err(conflict) = self.process_output_conflict(&key, &sources, output.as_ref()) {
+            if let Err(conflict) =
+                self.process_output_conflict(&key, &spec, &sources, output.as_ref())
+            {
                 self.record_failure(conflict);
                 continue;
             }
@@ -768,12 +844,19 @@ impl DatasetRegistry {
                 artifact_rel,
                 artifact_path,
                 state: DatasetState::Missing,
+                available: false,
                 inputs: Vec::new(),
                 spec,
                 sources,
                 output,
             };
-            entry.inputs = match entry.inspect_inputs() {
+            entry.inputs = match entry.inspect_inputs_with(|spec, root| {
+                let identity = ScanSourceIdentity::new(spec, root)?;
+                Ok(inspected
+                    .entry(identity)
+                    .or_insert_with(|| source_state(spec, root))
+                    .clone())
+            }) {
                 Ok(inputs) => inputs,
                 Err(error) => {
                     self.record_failure(format!(
@@ -783,7 +866,10 @@ impl DatasetRegistry {
                 }
             };
             entry.state = match entry.installed_artifact() {
-                Ok(Some(_)) => DatasetState::Installed,
+                Ok(Some(_)) => {
+                    entry.available = true;
+                    DatasetState::Installed
+                }
                 Ok(None) => DatasetState::Missing,
                 Err(error) => DatasetState::Failed(error),
             };
@@ -814,9 +900,12 @@ impl DatasetRegistry {
                 ));
                 continue;
             }
-            if let Err(conflict) =
-                self.process_output_conflict(&entry.key, &entry.sources, entry.output.as_ref())
-            {
+            if let Err(conflict) = self.process_output_conflict(
+                &entry.key,
+                &entry.spec,
+                &entry.sources,
+                entry.output.as_ref(),
+            ) {
                 self.record_failure(conflict);
                 continue;
             }
@@ -829,6 +918,7 @@ impl DatasetRegistry {
     fn process_output_conflict(
         &self,
         key: &str,
+        spec: &AssetEntry,
         sources: &[(PathBuf, lunco_storage::FilePathIdentity)],
         output: Option<&(PathBuf, lunco_storage::FilePathIdentity)>,
     ) -> Result<(), String> {
@@ -838,6 +928,34 @@ impl DatasetRegistry {
                 format!("dataset '{key}' output ownership could not be established: {e}")
             })
         };
+        let source_specs = raw_source_specs(spec);
+        let check_source = |left: &(PathBuf, lunco_storage::FilePathIdentity),
+                            a: &AssetEntry,
+                            right: &(PathBuf, lunco_storage::FilePathIdentity),
+                            b: &AssetEntry|
+         -> Result<(), String> {
+            if overlaps(&left.1, &right.1)?
+                && !(left.1.same_location(&right.1).map_err(|e| e.to_string())?
+                    && same_raw_source(a, b))
+            {
+                return Err(format!(
+                    "dataset '{key}' declares conflicting sources '{}' and '{}'",
+                    left.0.display(),
+                    right.0.display()
+                ));
+            }
+            Ok(())
+        };
+        for (index, left) in sources.iter().enumerate() {
+            for (other, right) in sources.iter().enumerate().skip(index + 1) {
+                check_source(left, source_specs[index], right, source_specs[other])?;
+            }
+            for entry in &self.entries {
+                for (right, other) in entry.sources.iter().zip(raw_source_specs(&entry.spec)) {
+                    check_source(left, source_specs[index], right, other)?;
+                }
+            }
+        }
         if let Some((path, identity)) = output {
             for (source, source_identity) in sources {
                 if overlaps(identity, source_identity)? {
@@ -888,56 +1006,45 @@ impl DatasetRegistry {
         Ok(())
     }
 
-    /// Scan and register an opened Twin's `Assets.toml`.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn scan_twin(
+    /// Admit a completed policy discovery result. An empty catalog is a
+    /// completed scan; a failed scan retains the authoritative diagnostic.
+    pub fn register_discovered_scope(
         &mut self,
-        source_identity: &str,
-        authority: Option<&str>,
-        display_name: &str,
-        root: &Path,
+        scope: DatasetScope,
+        result: Result<Vec<(String, Result<AssetCatalog, String>)>, String>,
     ) -> usize {
-        let scope = DatasetScope::Twin {
-            source_identity: source_identity.to_owned(),
-            authority: authority.map(str::to_owned),
-            display_name: display_name.to_owned(),
-            root: root.to_path_buf(),
-        };
         self.forget_scope(&scope);
-        self.scanned_scopes.push(scope.clone());
-        let path = root.join("Assets.toml");
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                self.twin_routes.insert(scope, Ok(Vec::new()));
-                return 0;
+        self.mark_scope_scanned(scope.clone());
+        match result {
+            Ok(catalogs) => {
+                if matches!(&scope, DatasetScope::Twin { .. }) {
+                    self.twin_routes.insert(scope.clone(), Ok(Vec::new()));
+                }
+                let mut added = 0;
+                for (group, catalog) in catalogs {
+                    match catalog {
+                        Ok(catalog) => {
+                            added += self.register_scoped(catalog, &group, scope.clone())
+                        }
+                        Err(error) => {
+                            let error = format!("{group}: {error}");
+                            if matches!(&scope, DatasetScope::Twin { .. }) {
+                                self.twin_routes.insert(scope.clone(), Err(error.clone()));
+                            }
+                            self.record_failure(error);
+                        }
+                    }
+                }
+                added
             }
             Err(error) => {
-                self.twin_routes.insert(
-                    scope,
-                    Err(format!(
-                        "cannot read Twin manifest {}: {error}",
-                        path.display()
-                    )),
-                );
-                self.record_failure(format!(
-                    "cannot read Twin manifest {}: {error}",
-                    path.display()
-                ));
-                return 0;
+                if matches!(&scope, DatasetScope::Twin { .. }) {
+                    self.twin_routes.insert(scope, Err(error.clone()));
+                }
+                self.record_failure(error);
+                0
             }
-        };
-        let manifest = match text.parse::<AssetManifest>() {
-            Ok(manifest) => manifest,
-            Err(error) => {
-                self.twin_routes.insert(scope, Err(error.to_string()));
-                self.record_failure(format!("{display_name}: Assets.toml parse failed: {error}"));
-                return 0;
-            }
-        };
-        let routes = Self::manifest_asset_routes(&manifest, &scope);
-        self.twin_routes.insert(scope.clone(), routes);
-        self.register_manifest_scoped(manifest, display_name, scope)
+        }
     }
 
     /// Record a registry-owned failure for the runtime telemetry drain.
@@ -1074,67 +1181,9 @@ impl DatasetRegistry {
         Ok(routes.into_values().collect())
     }
 
-    /// Read only a Twin's lightweight route declarations on a worker, before
-    /// consumers receive the `TwinAssetMounted` event. Artifact integrity and
-    /// dataset state are prepared separately by the registry scan.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn read_twin_asset_routes(
-        scope: &DatasetScope,
-    ) -> Result<Vec<lunco_assets_core::TwinAssetRoute>, String> {
-        let DatasetScope::Twin { root, .. } = scope else {
-            return Err("Twin asset routes require a Twin dataset scope".into());
-        };
-        let path = root.join("Assets.toml");
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => {
-                return Err(format!(
-                    "cannot read Twin manifest {}: {error}",
-                    path.display()
-                ));
-            }
-        };
-        let manifest = text
-            .parse::<AssetManifest>()
-            .map_err(|error| format!("Twin manifest {} is invalid: {error}", path.display()))?;
-        Self::manifest_asset_routes(&manifest, scope)
-    }
-
-    /// Read a Twin's route declarations from OPFS before its web asset source
-    /// becomes available. Dataset discovery and provisioning remain disabled
-    /// on wasm; this lightweight read is required for authored Twin assets.
-    #[cfg(target_arch = "wasm32")]
-    pub async fn read_twin_asset_routes(
-        scope: &DatasetScope,
-    ) -> Result<Vec<lunco_assets_core::TwinAssetRoute>, String> {
-        let DatasetScope::Twin { root, .. } = scope else {
-            return Err("Twin asset routes require a Twin dataset scope".into());
-        };
-        let path = root.join("Assets.toml");
-        let bytes = match lunco_storage::OpfsStorage::new()
-            .read(&lunco_storage::StorageHandle::File(path.clone()))
-            .await
-        {
-            Ok(bytes) => bytes,
-            Err(lunco_storage::StorageError::NotFound) => return Ok(Vec::new()),
-            Err(error) => {
-                return Err(format!(
-                    "cannot read Twin manifest {}: {error}",
-                    path.display()
-                ));
-            }
-        };
-        let text = String::from_utf8(bytes)
-            .map_err(|error| format!("Twin manifest {} is not UTF-8: {error}", path.display()))?;
-        let manifest = text
-            .parse::<AssetManifest>()
-            .map_err(|error| format!("Twin manifest {} is invalid: {error}", path.display()))?;
-        Self::manifest_asset_routes(&manifest, scope)
-    }
-
-    fn manifest_asset_routes(
-        manifest: &AssetManifest,
+    /// Validate and lower typed catalog entries into exact logical asset routes.
+    pub fn catalog_asset_routes(
+        manifest: &AssetCatalog,
         scope: &DatasetScope,
     ) -> Result<Vec<lunco_assets_core::TwinAssetRoute>, String> {
         let DatasetScope::Twin { .. } = scope else {
@@ -1257,7 +1306,7 @@ impl DatasetRegistry {
     pub fn installed(&self, id: &str) -> Option<&DatasetEntry> {
         self.entries
             .iter()
-            .find(|entry| entry.id == id && entry.state.is_installed())
+            .find(|entry| entry.id == id && entry.available())
     }
 
     /// Iterate over entries that may be requested.
@@ -1280,20 +1329,24 @@ impl DatasetRegistry {
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else {
             return false;
         };
-        if matches!(
-            entry.state,
-            DatasetState::Installed
-                | DatasetState::Queued
-                | DatasetState::Downloading { .. }
-                | DatasetState::Processing { .. }
-                | DatasetState::Cancelling
-        ) {
+        if entry.available()
+            || matches!(
+                entry.state,
+                DatasetState::Installed
+                    | DatasetState::Queued
+                    | DatasetState::Downloading { .. }
+                    | DatasetState::Processing { .. }
+                    | DatasetState::Cancelling
+            )
+        {
             return false;
         }
         entry.state = DatasetState::Downloading {
             source: entry.name.clone(),
             bytes_done: 0,
             bytes_total: 0,
+            bytes_per_second: 0,
+            detail: None,
         };
         true
     }
@@ -1361,16 +1414,83 @@ impl DatasetRegistry {
         {
             return false;
         }
+        if state.is_installed() {
+            entry.available = true;
+        }
         entry.state = state;
         true
     }
 
-    /// Commit input facts prepared by the current scope's I/O worker.
-    pub fn set_inputs(&mut self, id: &str, inputs: Vec<DatasetInput>) {
+    /// Publish independently verified availability from the owning worker.
+    pub fn set_available(&mut self, id: &str, available: bool) {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-            entry.inputs = inputs;
+            entry.available = available;
         }
     }
+
+    /// Commit input facts prepared by the current scope's I/O worker.
+    pub fn set_inputs(&mut self, id: &str, inputs: Vec<DatasetInput>) {
+        let Some(source) = self.entry(id) else {
+            return;
+        };
+        // Publish one verified source fact to other declarations of the same
+        // representation, not just the recipe that performed the transfer.
+        let ready: Vec<_> = inputs
+            .iter()
+            .filter(|input| input.state == DatasetInputState::Ready)
+            .filter_map(|input| {
+                Some((
+                    source.source_destination(&input.id)?,
+                    source.source_spec(&input.id)?.clone(),
+                ))
+            })
+            .collect();
+        for entry in &mut self.entries {
+            if entry.id == id {
+                entry.inputs = inputs.clone();
+                continue;
+            }
+            let matched: Vec<_> = entry
+                .inputs
+                .iter()
+                .filter_map(|input| {
+                    let path = entry.source_destination(&input.id)?;
+                    let spec = entry.source_spec(&input.id)?;
+                    ready
+                        .iter()
+                        .any(|(destination, other)| {
+                            *destination == path && same_raw_source(spec, other)
+                        })
+                        .then(|| input.id.clone())
+                })
+                .collect();
+            for input in &mut entry.inputs {
+                if matched.contains(&input.id) {
+                    input.state = DatasetInputState::Ready;
+                }
+            }
+        }
+    }
+}
+
+fn raw_source_specs(spec: &AssetEntry) -> Vec<&AssetEntry> {
+    let mut sources = vec![spec];
+    if let Some(pipeline) = spec.process.as_ref().and_then(|p| p.pipeline.as_ref()) {
+        sources.extend(pipeline.sources.values());
+    }
+    sources
+}
+
+/// Whether two source declarations identify the same downloaded representation.
+pub fn same_raw_source(a: &AssetEntry, b: &AssetEntry) -> bool {
+    let pinned = |entry: &AssetEntry| {
+        entry
+            .sha256
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .map(str::to_ascii_lowercase)
+    };
+    a.url == b.url && pinned(a) == pinned(b) && a.version == b.version && a.extract == b.extract
 }
 
 /// Build the stable registry id for a scoped manifest entry.
@@ -1464,8 +1584,7 @@ bundle = ["desktop"]
             let asset_root = lunco_assets_core::assets_dir_abs().unwrap();
             let packaged = asset_root.join("data/asset.bin");
             let cached = lunco_assets_core::cache_dir().join("data/asset.bin");
-            let spec = BUNDLE
-                .parse::<AssetManifest>()
+            let spec = toml::from_str::<AssetCatalog>(BUNDLE)
                 .unwrap()
                 .assets
                 .remove("fixture")
@@ -1482,7 +1601,10 @@ bundle = ["desktop"]
             write_artifact(&packaged);
             let inspect = || {
                 let mut registry = DatasetRegistry::default();
-                assert_eq!(registry.register(BUNDLE, "bundle"), 1);
+                assert_eq!(
+                    registry.register(toml::from_str(BUNDLE).unwrap(), "bundle"),
+                    1
+                );
                 let entry = &registry.entries()[0];
                 (entry.state.clone(), entry.installed_artifact().unwrap())
             };
@@ -1579,7 +1701,6 @@ bundle = ["desktop"]
         std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
         std::fs::write(&authored, b"stale Twin copy").unwrap();
         std::fs::write(&cached, b"valid cached artifact").unwrap();
-        std::fs::write(root.path().join("Assets.toml"), MANIFEST).unwrap();
         let roots = lunco_assets_core::TwinRoots::default();
         let authority = roots
             .register_authority("fixture", root.path())
@@ -1592,7 +1713,7 @@ bundle = ["desktop"]
         };
         let mut registry = DatasetRegistry::default();
         assert_eq!(
-            registry.register_scoped(MANIFEST, "fixture", scope.clone()),
+            registry.register_scoped(toml::from_str(MANIFEST).unwrap(), "fixture", scope.clone()),
             1
         );
         assert_eq!(
@@ -1604,7 +1725,9 @@ bundle = ["desktop"]
             registry.entries()[0].installed_artifact().unwrap(),
             Some(std::fs::canonicalize(&cached).unwrap())
         );
-        let routes = DatasetRegistry::read_twin_asset_routes(&scope).unwrap();
+        let routes =
+            DatasetRegistry::catalog_asset_routes(&toml::from_str(MANIFEST).unwrap(), &scope)
+                .unwrap();
         assert_eq!(routes, registry.twin_asset_routes(&scope).unwrap());
         roots
             .replace_asset_routes(&authority, routes)
@@ -1641,14 +1764,14 @@ output_root = "twin"
         std::fs::write(&source, b"source bytes").unwrap();
         std::fs::write(&output, b"Twin-shared artifact").unwrap();
         std::fs::write(&cache_copy, b"different cache artifact").unwrap();
-        std::fs::write(root.path().join("Assets.toml"), MANIFEST).unwrap();
-        let process = MANIFEST.parse::<AssetManifest>().unwrap().assets["prepared"]
+        let process = toml::from_str::<AssetCatalog>(MANIFEST).unwrap().assets["prepared"]
             .process
             .clone()
             .unwrap();
-        std::fs::write(
-            crate::bake_stamp_path(&output, &process),
-            crate::bake_key(&source, &process).unwrap(),
+        crate::write_leaf_receipt(
+            &output,
+            &process,
+            &crate::bake_identity(&source, &process).unwrap(),
         )
         .unwrap();
 
@@ -1664,12 +1787,14 @@ output_root = "twin"
         };
         let mut registry = DatasetRegistry::default();
         assert_eq!(
-            registry.register_scoped(MANIFEST, "fixture", scope.clone()),
+            registry.register_scoped(toml::from_str(MANIFEST).unwrap(), "fixture", scope.clone()),
             1
         );
         assert_eq!(registry.entries()[0].state, DatasetState::Installed);
         assert_eq!(registry.entries()[0].artifact_path, output);
-        let routes = DatasetRegistry::read_twin_asset_routes(&scope).unwrap();
+        let routes =
+            DatasetRegistry::catalog_asset_routes(&toml::from_str(MANIFEST).unwrap(), &scope)
+                .unwrap();
         assert_eq!(routes, registry.twin_asset_routes(&scope).unwrap());
         roots
             .replace_asset_routes(&authority, routes)
@@ -1684,7 +1809,10 @@ output_root = "twin"
     #[test]
     fn registration_is_local_and_scoped() {
         let mut registry = DatasetRegistry::default();
-        assert_eq!(registry.register(MANIFEST, "demo"), 1);
+        assert_eq!(
+            registry.register(toml::from_str(MANIFEST).unwrap(), "demo"),
+            1
+        );
         let entry = &registry.entries()[0];
         assert_eq!(entry.id, "engine/demo/demo_vectors");
         assert_eq!(entry.state, DatasetState::Missing);
@@ -1712,7 +1840,11 @@ output_root = "twin"
         };
         let mut offline_registry = DatasetRegistry::default();
         assert_eq!(
-            offline_registry.register_scoped(MANIFEST, "Named fixture", offline_scope),
+            offline_registry.register_scoped(
+                toml::from_str(MANIFEST).unwrap(),
+                "Named fixture",
+                offline_scope
+            ),
             1
         );
         let offline_entry = &offline_registry.entries()[0];
@@ -1736,19 +1868,41 @@ output_root = "twin"
     }
 
     #[test]
-    fn duplicate_ids_and_invalid_manifests_are_visible() {
+    fn duplicate_ids_and_catalog_discovery_failures_are_visible() {
         let mut registry = DatasetRegistry::default();
-        assert_eq!(registry.register(MANIFEST, "demo"), 1);
-        assert_eq!(registry.register(MANIFEST, "demo"), 0);
-        assert_eq!(registry.register("not = [toml", "broken"), 0);
+        assert_eq!(
+            registry.register(toml::from_str(MANIFEST).unwrap(), "demo"),
+            1
+        );
+        assert_eq!(
+            registry.register(toml::from_str(MANIFEST).unwrap(), "demo"),
+            0
+        );
         assert_eq!(registry.entries().len(), 1);
-        assert_eq!(registry.take_pending_failures().len(), 2);
+        assert_eq!(registry.take_pending_failures().len(), 1);
+
+        // One malformed engine document is reported for its group alone.
+        let mut registry = DatasetRegistry::default();
+        let added = registry.register_discovered_scope(
+            DatasetScope::Engine,
+            Ok(vec![
+                ("broken".into(), Err("invalid TOML".into())),
+                ("demo".into(), Ok(toml::from_str(MANIFEST).unwrap())),
+            ]),
+        );
+        assert_eq!(added, 1);
+        assert_eq!(registry.entries().len(), 1);
+        assert_eq!(
+            registry.take_pending_failures(),
+            vec!["broken: invalid TOML".to_owned()]
+        );
+        assert!(registry.is_scope_scanned(&DatasetScope::Engine));
     }
 
     #[test]
     fn lifecycle_requests_only_change_state() {
         let mut registry = DatasetRegistry::default();
-        registry.register(MANIFEST, "demo");
+        registry.register(toml::from_str(MANIFEST).unwrap(), "demo");
         let id = registry.entries()[0].id.clone();
         assert!(registry.request(&id));
         assert!(matches!(
@@ -1763,6 +1917,8 @@ output_root = "twin"
                 source: "Fixture".to_owned(),
                 bytes_done: 1,
                 bytes_total: 2,
+                bytes_per_second: 0,
+                detail: None,
             }
         ));
         assert!(!registry.set_state(&id, DatasetState::Processing { kind: "dem".into() }));
@@ -1781,7 +1937,7 @@ output_root = "twin"
             root: PathBuf::from("/twins/school"),
         };
         assert_eq!(
-            registry.register_scoped(MANIFEST, "school", scope.clone()),
+            registry.register_scoped(toml::from_str(MANIFEST).unwrap(), "school", scope.clone()),
             1
         );
         assert!(
@@ -1820,7 +1976,10 @@ output = "terrain/site/materials/textures/albedo.png"
         };
         let mut registry = DatasetRegistry::default();
 
-        assert_eq!(registry.register_scoped(manifest, "school", scope), 1);
+        assert_eq!(
+            registry.register_scoped(toml::from_str(manifest).unwrap(), "school", scope),
+            1
+        );
         assert_eq!(registry.entries().len(), 1);
         assert_eq!(registry.entries()[0].key, "base_dem");
         let failures = registry.take_pending_failures();

@@ -200,7 +200,7 @@ fn discover_scene_test(
             display_name: roots.display_name_for_authority(&authority)?,
             root: twin_root.clone(),
         };
-        let routes = lunco_assets_datasets::DatasetRegistry::read_twin_asset_routes(&route_scope)
+        let routes = lunco_assets_catalog::read_twin_asset_routes(&route_scope)
             .map_err(anyhow::Error::msg)?;
         roots.replace_asset_routes(&authority, routes)?;
         let origin = bevy::asset::AssetPath::from_path_buf(

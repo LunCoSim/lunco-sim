@@ -79,6 +79,8 @@ pub struct ArtifactDigest {
 /// Portable receipt shipped with an artifact bundle.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PipelineReceipt {
+    /// Effective recipe and admitted input identity.
+    pub key: String,
     /// Hash of the authored recipe, independent of machine-specific paths.
     pub declaration: String,
     /// Hashes of every admitted input and code asset.
@@ -218,18 +220,13 @@ impl PipelineConfig {
         Ok(())
     }
 
-    /// Lower one step to the authoritative native processor configuration.
-    pub fn step_config(
-        &self,
-        common: &ProcessConfig,
-        step: &PipelineStep,
-    ) -> std::io::Result<ProcessConfig> {
-        let mut table = toml::Table::try_from(common).map_err(|e| invalid(e.to_string()))?;
-        table.remove("pipeline");
+    /// Decode an explicitly lowered operation. Parameter inheritance and order
+    /// are chosen by the application policy before this contract is admitted.
+    pub fn operation_config(&self, step: &PipelineStep) -> std::io::Result<ProcessConfig> {
+        let mut table = toml::Table::from_iter(step.parameters.clone());
         table.insert("kind".into(), step.kind.clone().into());
         table.insert("output".into(), step.output.clone().into());
         table.insert("output_root".into(), "cache".into());
-        table.extend(step.parameters.clone());
         table
             .try_into()
             .map_err(|e| invalid(format!("step '{}': {e}", step.id)))
@@ -263,18 +260,9 @@ pub fn input_paths(
 ) -> std::io::Result<BTreeMap<String, PathBuf>> {
     config.validate()?;
     let mut paths = BTreeMap::from([("source".to_owned(), source.to_path_buf())]);
-    let code_root = owner
-        .map(Path::to_path_buf)
-        .map(Ok)
-        .unwrap_or_else(lunco_assets_core::assets_dir_abs)?;
     let local_cache_root = owner
         .map(lunco_assets_core::twin_cache_dir)
         .unwrap_or_else(lunco_assets_core::cache_dir);
-    let roots = if owner.is_some() {
-        vec![code_root.clone()]
-    } else {
-        lunco_assets_core::engine_asset_read_roots(&code_root)
-    };
     for (id, input) in &config.sources {
         let path = crate::source_cache_path(input, &local_cache_root)?;
         if !path.is_file() {
@@ -284,6 +272,28 @@ pub fn input_paths(
         }
         paths.insert(id.clone(), path);
     }
+    paths.extend(code_input_paths(config, owner)?);
+    Ok(paths)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn code_input_paths(
+    config: &PipelineConfig,
+    owner: Option<&Path>,
+) -> std::io::Result<BTreeMap<String, PathBuf>> {
+    let mut paths = BTreeMap::new();
+    if config.files.is_empty() {
+        return Ok(paths);
+    }
+    let code_root = owner
+        .map(Path::to_path_buf)
+        .map(Ok)
+        .unwrap_or_else(lunco_assets_core::assets_dir_abs)?;
+    let roots = if owner.is_some() {
+        vec![code_root.clone()]
+    } else {
+        lunco_assets_core::engine_asset_read_roots(&code_root)
+    };
     if !config.files.is_empty() {
         for (id, relative) in &config.files {
             let engine_relative = lunco_assets_core::parse_lunco_uri(relative);
@@ -307,26 +317,50 @@ pub fn input_paths(
     Ok(paths)
 }
 
-/// Compare a delivered receipt with the exact currently admitted input bytes.
+/// Read the authoritative prepared recipe receipt.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn inputs_current(
-    output: &Path,
-    config: &ProcessConfig,
-    source: &Path,
-    owner: Option<&Path>,
-) -> bool {
-    let Some(pipeline) = &config.pipeline else {
+pub fn read_receipt(output: &Path) -> Option<PipelineReceipt> {
+    let receipt: PipelineReceipt =
+        toml::from_str(&std::fs::read_to_string(output.join(RECEIPT)).ok()?).ok()?;
+    (receipt.key.len() == 64 && receipt.key.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then_some(receipt)
+}
+
+/// Verify prepared-only delivery using pinned identities for absent raw inputs,
+/// actual hashes for unpinned sources, and current code-asset hashes.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prepared_inputs_match(output: &Path, entry: &AssetEntry, owner: Option<&Path>) -> bool {
+    let Some(recipe) = entry.process.as_ref().and_then(|p| p.pipeline.as_ref()) else {
         return false;
     };
-    let Ok(text) = std::fs::read_to_string(output.join(RECEIPT)) else {
+    let Some(receipt) = read_receipt(output) else {
         return false;
     };
-    let Ok(receipt) = toml::from_str::<PipelineReceipt>(&text) else {
-        return false;
+    let local_cache_root = owner
+        .map(lunco_assets_core::twin_cache_dir)
+        .unwrap_or_else(lunco_assets_core::cache_dir);
+    let mut expected = match code_input_paths(recipe, owner).and_then(|paths| input_digests(&paths))
+    {
+        Ok(expected) => expected,
+        Err(_) => return false,
     };
-    input_paths(pipeline, source, owner)
-        .and_then(|paths| input_digests(&paths))
-        .is_ok_and(|current| current == receipt.inputs)
+    for (id, source) in std::iter::once(("source", entry))
+        .chain(recipe.sources.iter().map(|(id, spec)| (id.as_str(), spec)))
+    {
+        let digest = match source.sha256.as_deref().filter(|hash| !hash.is_empty()) {
+            Some(pinned) if source.extract.is_none() && source.version.is_none() => {
+                pinned.to_ascii_lowercase()
+            }
+            _ => match crate::source_cache_path(source, &local_cache_root)
+                .and_then(|path| crate::file_digest(&path))
+            {
+                Ok(digest) => digest,
+                Err(_) => return false,
+            },
+        };
+        expected.insert(id.to_owned(), digest);
+    }
+    receipt.inputs == expected
 }
 
 /// Hash all actual admitted source/code bytes. Reused by bakes and readiness scans.
@@ -368,10 +402,7 @@ pub fn bundle_present(path: &Path, config: &ProcessConfig) -> bool {
     if pipeline.validate().is_err() {
         return false;
     }
-    let Ok(text) = std::fs::read_to_string(path.join(RECEIPT)) else {
-        return false;
-    };
-    let Ok(receipt) = toml::from_str::<PipelineReceipt>(&text) else {
+    let Some(receipt) = read_receipt(path) else {
         return false;
     };
     if declaration_key(config).ok().as_ref() != Some(&receipt.declaration)
@@ -395,8 +426,8 @@ pub fn bundle_present(path: &Path, config: &ProcessConfig) -> bool {
         .ok()
         .flatten()
         .is_some_and(|(_, file)| {
-            std::fs::read(file)
-                .is_ok_and(|bytes| !bytes.is_empty() && digest(&bytes) == record.sha256)
+            std::fs::metadata(&file).is_ok_and(|m| m.len() > 0)
+                && crate::file_digest(&file).is_ok_and(|hash| hash == record.sha256)
         })
     })
 }

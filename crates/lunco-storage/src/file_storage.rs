@@ -149,6 +149,26 @@ impl FileStorage {
         &self,
         handle: &StorageHandle,
     ) -> StorageResult<DirectoryCacheTransaction> {
+        self.cache_directory_lock(handle, false)?
+            .ok_or_else(|| StorageError::Unsupported("blocking cache lock was not acquired".into()))
+    }
+
+    /// Try to acquire the same cross-process cache transaction without waiting.
+    /// An occupied lock returns `None`; other errors remain terminal.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn try_lock_cache_directory(
+        &self,
+        handle: &StorageHandle,
+    ) -> StorageResult<Option<DirectoryCacheTransaction>> {
+        self.cache_directory_lock(handle, true)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cache_directory_lock(
+        &self,
+        handle: &StorageHandle,
+        nonblocking: bool,
+    ) -> StorageResult<Option<DirectoryCacheTransaction>> {
         let StorageHandle::File(directory) = handle else {
             return Err(StorageError::Unsupported(
                 "native cache transactions require a File directory".into(),
@@ -164,11 +184,19 @@ impl FileStorage {
             .open(directory.join(".cache-lock"))?;
         // A separate open per transaction avoids reentrant/cloned-handle lock
         // semantics. Read+write is supported by both flock and Windows LockFileEx.
-        lock.lock()?;
-        Ok(DirectoryCacheTransaction {
+        if nonblocking {
+            match lock.try_lock() {
+                Ok(()) => {}
+                Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+                Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+            }
+        } else {
+            lock.lock()?;
+        }
+        Ok(Some(DirectoryCacheTransaction {
             directory,
             _lock: lock,
-        })
+        }))
     }
 
     /// Record a use of a native cache file by advancing its modification time,

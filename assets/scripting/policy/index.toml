@@ -91,6 +91,12 @@ source = "dataset_provisioning.rhai"
 entry = "dataset_provisioning"
 
 [[policies]]
+hook = "assets.provision.plan"
+source = "dataset_plan.rhai"
+entry = "dataset_plan"
+skip_when_hook_unavailable = true
+
+[[policies]]
 hook = "assets.download.prepare"
 source = "asset_download_prepare.rhai"
 entry = "asset_download_prepare"

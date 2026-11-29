@@ -13,14 +13,8 @@ use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString, Map};
 use serde::Deserialize;
 
 const BODY_LIMIT: u64 = 60 * 1024;
-static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(20)))
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build()
-        .into()
-});
+static CLIENT: LazyLock<lunco_assets_transport::HttpClient> =
+    LazyLock::new(|| lunco_assets_transport::HttpClient::new(Duration::from_secs(20), 0));
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,43 +58,35 @@ fn transfer(c: Connection, body: Option<String>) -> Reply {
         .as_ref()
         .map(|key| std::env::var(key).map_err(|_| "HTTP credential unavailable"))
         .transpose()?;
-    let auth = token.map(|v| format!("Bearer {v}"));
-    let mut response = match (c.method.as_str(), body) {
-        ("GET", None) => {
-            let mut req = CLIENT.get(c.url.as_str());
-            if let Some(auth) = auth {
-                req = req.header("Authorization", auth);
-            }
-            req.header("Accept", "application/json").call()
-        }
-        ("POST", Some(data)) => {
-            let mut req = CLIENT.post(c.url.as_str());
-            if let Some(auth) = auth {
-                req = req.header("Authorization", auth);
-            }
-            req.header("Accept", "application/json")
-                .content_type("application/json")
-                .send(data.as_bytes())
-        }
+    use lunco_assets_transport::HttpError;
+    let mut headers = vec![("Accept".to_owned(), "application/json".to_owned())];
+    if let Some(token) = token {
+        headers.push(("Authorization".into(), format!("Bearer {token}")));
+    }
+    match (c.method.as_str(), &body) {
+        ("GET", None) => {}
+        ("POST", Some(_)) => headers.push(("Content-Type".into(), "application/json".into())),
         _ => return Err("GET takes unit; POST takes a JSON value".into()),
     }
-    .map_err(|error| match error {
-        ureq::Error::Timeout(_) => "HTTP request timed out",
-        ureq::Error::HostNotFound => "HTTP host could not be resolved",
-        ureq::Error::ConnectionFailed => "HTTP connection failed",
-        ureq::Error::Rustls(_) => "HTTPS certificate or TLS negotiation failed",
-        _ => "HTTP transport failed",
-    })?;
-    let status = response.status().as_u16();
-    let bytes = response
-        .body_mut()
-        .with_config()
-        .limit(BODY_LIMIT)
-        .read_to_vec()
-        .map_err(|_| "Response exceeded 60 KiB or could not be read")?;
+    let response = CLIENT
+        .request(
+            &c.method,
+            &c.url,
+            &headers,
+            body.as_deref().map(str::as_bytes),
+            BODY_LIMIT,
+        )
+        .map_err(|error| match error {
+            HttpError::Timeout => "HTTP request timed out",
+            HttpError::HostNotFound => "HTTP host could not be resolved",
+            HttpError::Connection => "HTTP connection failed",
+            HttpError::Tls => "HTTPS certificate or TLS negotiation failed",
+            HttpError::Body => "Response exceeded 60 KiB or could not be read",
+            _ => "HTTP transport failed",
+        })?;
     Ok(Response {
-        status,
-        text: String::from_utf8(bytes).map_err(|_| "Expected a UTF-8 response")?,
+        status: response.status,
+        text: String::from_utf8(response.body).map_err(|_| "Expected a UTF-8 response")?,
     })
 }
 

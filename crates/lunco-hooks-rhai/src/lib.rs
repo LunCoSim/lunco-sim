@@ -29,6 +29,35 @@ mod strings;
 pub fn register_value_functions(engine: &mut Engine) {
     strings::register_string_functions(engine);
     integers::register_integer_functions(engine);
+    engine.register_fn("parse_toml", parse_toml);
+}
+
+/// Parse a bounded text document into the common typed value ABI. TOML dates
+/// retain their canonical textual spelling; no application schema is imposed.
+fn parse_toml(source: &str) -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+    fn lower(value: toml::Value) -> HookValue {
+        match value {
+            toml::Value::String(value) => HookValue::Str(value),
+            toml::Value::Integer(value) => HookValue::Int(value),
+            toml::Value::Float(value) => HookValue::Float(value),
+            toml::Value::Boolean(value) => HookValue::Bool(value),
+            toml::Value::Datetime(value) => HookValue::Str(value.to_string()),
+            toml::Value::Array(values) => HookValue::Array(values.into_iter().map(lower).collect()),
+            toml::Value::Table(values) => HookValue::Map(
+                values
+                    .into_iter()
+                    .map(|(key, value)| (key, lower(value)))
+                    .collect(),
+            ),
+        }
+    }
+    let table: toml::Table = toml::from_str(source).map_err(|error| {
+        Box::new(rhai::EvalAltResult::ErrorRuntime(
+            Dynamic::from(format!("invalid TOML: {error}")),
+            rhai::Position::NONE,
+        ))
+    })?;
+    Ok(hook_to_dynamic(&lower(toml::Value::Table(table))))
 }
 
 /// Register the shared JSON-to-Rhai value bridge on an engine.

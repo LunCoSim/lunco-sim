@@ -292,7 +292,8 @@ at the DEM folder.
 Use the existing `assets` Rhai library to process declared sources at runtime:
 `assets::bake(id)` dispatches `ProcessDataset`, and
 `assets::bake_scope(scope)` queues each idle processing declaration in a scope.
-Both read source identity and pipeline settings from `Assets.toml`; the command
+Both use the same application Rhai catalog policy to read `Assets.toml`,
+lower dependencies and explicit operation settings, and validate source identity; the command
 carries only the dataset id. `ListDatasets` reports completion through each
 entry's `state`. Calling bake again is safe: the content bake key skips current
 outputs. Adding another source or changing its output size/ROI therefore needs
@@ -483,13 +484,13 @@ multi-domain architecture before introducing a new graph owner.
 ## Caching & staleness
 
 - Downloads skip when the resolved file exists with matching `sha256`.
-- Bakes stamp a `.bakekey` =
+- Leaf bakes publish a `.bakekey` integrity receipt with a key =
   `sha256(source bytes ‖ effective config ‖ PIPELINE_VERSION)` beside each
   output; a matching stamp skips the bake before the expensive decode.
   Changing the source, ROI, `--quality`, or bumping `PIPELINE_VERSION`
   (`src/process.rs`) rebakes exactly what changed. Never time-based.
 - The dataset registry treats that stamp as the completion boundary: a DEM
-  output directory without `.bakekey` is partial and remains downloadable/
+  output directory without its leaf `.bakekey` or compound `.pipeline.toml` receipt is partial and remains downloadable/
   processable, even if the directory itself exists.
 - Processing roots are strict (`cache`, `twin`, or `assets`); an unknown root or
   missing required owner fails visibly. Processing uses a unique staging output

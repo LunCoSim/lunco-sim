@@ -132,7 +132,8 @@ mounted Twin's display name and relative path. For legacy sources without a
 UUID, the source identity is the encoded display name and changes if that name
 changes.
 `LoadScene` resolves it to the current mount; only internal asset reads use the
-mount authority. Each Twin `Assets.toml` declaration maps a logical asset path
+mount authority. The application Rhai catalog policy interprets each Twin
+`Assets.toml` declaration and maps a logical asset path
 to one physical owner: the Twin cache by default, the global cache when
 `shared = true`, or the authored Twin folder when a processed output sets
 `output_root = "twin"`. Missing content at that owner fails there; another copy

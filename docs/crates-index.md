@@ -32,9 +32,10 @@ Low-level primitives, document/journal systems, time, and cross-cutting concerns
 | **`lunco-assets-path`** | Platform-neutral URI and relative-path algebra: scheme constants/parsing, authority-preserving canonicalization, separator normalization, traversal checks, and portable materialization tree validation. It has no Bevy, filesystem, storage, or application dependency. |
 | **`lunco-assets-core`** | Lightweight asset identity and resolution: canonical `lunco://`/`twin://` sources, human-readable source-path presentation from mounted Twin metadata, engine packaged-asset/global-cache roots, manifest-selected Twin artifact routes with authored-root-only resolution for unlisted paths, identity-checked Twin read scopes, traversal-safe cache operations, worker-prepared native asset paths and OpenUSD search-path resolutions pinned to live Twin mounts, scheme registration classification for asynchronous document admission, and storage-facing identity contracts. It excludes source catalogs, scripting, text loaders, discovery, network, and archive/runtime integration. |
 | **`lunco-assets-runtime`** | Bevy asset-source and authored-text runtime: source registration, native runner/watcher lifetime, discovery/catalogs, typed scene inventory facts from admitted Twin inventories, canonical installed-source admission with language-neutral resident inventories and an explicit configured primary source-library identity, library/model/script/text loaders, typed persisted-result source facts for asset policies, policy-requested dataset artifact reads, web fetch integration, and the asset-manifest tool. Its Modelica asset inventory provides the shared structured-package roots consumed by source admission and the native source store. It discovers assets; Rhai application policy chooses how scenes appear in menus. It consumes `lunco-assets-core` without making the identity layer depend on runtime services. |
-| **`lunco-assets-datasets`** | Lightweight `Assets.toml` declarations, scoped dataset identity, shared-versus-Twin-local cache ownership, explicit logical Twin artifact routes, exact artifact installation probes, exact mounted-handle refresh after installation, process-output ownership validation, lifecycle state, and typed request/process/cancel command contracts. It has no HTTP, archive, image, GeoTIFF, or native processing dependencies. |
-| **`lunco-assets-transport`** | Small native HTTP transport boundary: shared timeout, retry/backoff, and resumable byte-transfer primitives. It has no manifest, archive, raster, or Bevy dependency. |
-| **`lunco-assets-download`** | Manifest-aware native download, SHA-256 verification, archive extraction, staging, and atomic source installation. It has no Bevy or raster-processing dependency. |
+| **`lunco-assets-datasets`** | Typed catalog projections, scoped dataset identity, shared-versus-Twin-local cache ownership, explicit logical Twin artifact routes, exact artifact installation probes, exact mounted-handle refresh after installation, process-output ownership validation, lifecycle state, and typed request/process/cancel command contracts. It has no HTTP, archive, image, GeoTIFF, or native processing dependencies. |
+| **`lunco-assets-catalog`** | Application bootstrap adapter for the shipped Rhai catalog policy: discovery, decoding, recipe lowering and typed route admission. Shared by desktop, browser mount preflight, CLI and scene validation. |
+| **`lunco-assets-transport`** | Small native HTTP transport boundary: bounded HTTP methods, idle-read timeouts, caller-scheduled retries, and representation-safe (strong-validator) resumable streaming. It has no catalog, archive, raster, or Bevy dependency. |
+| **`lunco-assets-download`** | Single-source native acquisition: cross-process source lock, durable verified prefix, SHA-256 verification, archive extraction, staging, and atomic installation. It does not discover catalogs or traverse recipes and has no Bevy or raster-processing dependency. |
 | **`lunco-assets-processing`** | Native offline image/DEM/map/albedo/normal-map/glTF processors, with shared staging/commit and an open `ProcessorRegistry` selected by `ProcessConfig.kind`. Heavy decode and raster math live here. |
 | **`lunco-assets`** | Explicit Bevy provisioning and manifest-processing workers plus the asset-manager CLI. It composes the lightweight dataset contract with transport, download, processing, and renderer-independent operation status; ordinary asset readers should not depend on this package. Rhai selects and sequences authored provisioning and bake policy. |
 | **`lunco-modelica-assets`** | Native Modelica asset packaging and indexing: bundles source-library files and pre-parsed Rumoca definitions for the web runtime and provides the shared editor-index tools; keeps Modelica build-only dependencies out of the generic asset manager. |
@@ -438,21 +439,28 @@ points use `run_asset_app` to retain event receivers through asynchronous watche
 retirement after the runner ends.
 
 **`lunco-assets-datasets`**
-The lightweight dataset contract boundary. It owns `Assets.toml` declarations,
+The lightweight dataset contract boundary. It admits typed catalog projections,
 scoped dataset identity, artifact-path and integrity contracts, lifecycle state,
 process-output ownership validation, and the Bevy registry and command events. It deliberately excludes network,
 archive, image, GeoTIFF, and native processing dependencies so readers and
 domain crates can inspect dataset state without linking the provisioning stack.
 
+**`lunco-assets-catalog`**
+The application bootstrap adapter. The shipped Rhai catalog policy chooses
+document paths, groups, syntax interpretation and explicit preparation steps.
+The adapter validates paths and converts typed values once. Registry, mount
+preflight, offline CLI and validation share it; the core has no catalog
+file-format dependency.
+
 **`lunco-assets-transport`**
-The small native byte-transfer boundary. It owns the shared
+The small native HTTP request and streaming-transfer boundary. It owns the shared
 `DownloadSettings`-driven timeout/retry/resume mechanism used by asset and
 other native HTTP consumers. It does not know what the bytes mean.
 
 **`lunco-assets-download`**
-The manifest-aware materialization layer. It verifies sources, extracts
+The single-source materialization layer. It verifies sources, extracts
 archives, and atomically installs downloaded artifacts using the path/cache
-contracts from `lunco-assets-datasets`. It does not depend on Bevy or image
+contracts from `lunco-assets-datasets`. It does not discover catalogs, traverse recipes or depend on Bevy or image
 processing.
 
 **`lunco-assets-processing`**

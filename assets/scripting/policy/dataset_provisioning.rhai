@@ -1,6 +1,7 @@
 // assets.provision receives one scope's authoritative dataset state. Rhai owns
 // visibility, wording, and actions; the host validates and publishes this model.
 fn dataset_download_status(state) {
+    if state.detail != () { return state.detail; }
     let done = state.bytes_done.to_float();
     let total = state.bytes_total.to_float();
     let mib = ((done / 1048576.0) * 10.0).round() / 10.0;
@@ -12,6 +13,7 @@ fn dataset_download_status(state) {
     let total_mib = ((total / 1048576.0) * 10.0).round() / 10.0;
     let status = "Downloading · " + percent.to_string() + "% · ";
     status += mib.to_string() + " / " + total_mib.to_string() + " MiB";
+    if state.bytes_per_second != () && state.bytes_per_second > 0 { status += " · " + ((state.bytes_per_second.to_float() / 1048576.0 * 10.0).round() / 10.0).to_string() + " MiB/s"; }
     status
 }
 
@@ -125,6 +127,10 @@ fn dataset_preparation_row(dataset,scope) {
         row.action_label=provision_choice(can_prepare,"Retry preparation","Retry download");
     }
     if state=="cancelled" {row.status="Cancelled";row.action_label=provision_choice(can_prepare,"Resume preparation","Resume download");}
+    if dataset.available==true && state!="installed" {
+        row.ready=true;
+        if state=="failed" || state=="cancelled" {row.status="Previous artifact ready · "+row.status;row.action="rebuild";row.action_label="Retry rebuild";}
+    }
     if can_prepare && state=="installed" {row.rebuild_action="rebuild";row.rebuild_label="Rebuild";}
     if row.detail!="" {row.min_height="180px";}
     row
@@ -198,6 +204,7 @@ fn dataset_provisioning(ctx) {
     let installed_count=0;
     let missing=0;
     let busy=0;
+    let active_work=0;
     let failed=0;
     let recommended=0;
     let downloads_needed=0;
@@ -207,9 +214,12 @@ fn dataset_provisioning(ctx) {
         recommended+=1;
         let state=dataset.state.kind;
         let idle=["missing","failed","cancelled"].contains(state);
-        if idle {missing+=1;}
-        if idle && !dataset.inputs_ready {downloads_needed+=1;}
-        if dataset_working(state) {busy+=1;}
+        if idle && dataset.available!=true {missing+=1;}
+        if idle && dataset.available!=true && !dataset.inputs_ready {downloads_needed+=1;}
+        if dataset_working(state) {
+            active_work+=1;
+            if dataset.available!=true {busy+=1;}
+        }
         let row=dataset_preparation_row(dataset,ctx.scope_id);
         if state=="failed" || row.status=="Source validation failed" {failed+=1;}
         if settings {
@@ -251,9 +261,16 @@ fn dataset_provisioning(ctx) {
         title=simulation.terrain.title;
         description=simulation.terrain.detail;
     }
+    if complete && active_work>0 && !simulation.fault && simulation.terrain==() {
+        title="Data ready · rebuilding";
+        description="Verified files remain available while replacement artifacts are prepared.";
+    } else if complete && failed>0 && !simulation.fault && simulation.terrain==() {
+        title="Data ready · rebuild needs attention";
+        description="The previous verified files remain available. Retry the replacement when ready.";
+    }
     if simulation.fault {title="Simulation needs attention";}
     if ctx.startup_working==true {description+=" Built-in downloads continue in the background.";}
-    let working=busy>0 || (complete && ctx.simulation!=() && !simulation.fault
+    let working=active_work>0 || (complete && ctx.simulation!=() && !simulation.fault
         && (!simulation.ready || simulation.terrain!=()));
     let dismiss=provision_choice(complete,"Close","Keep scene paused");
     if working {dismiss="Continue in background";}
