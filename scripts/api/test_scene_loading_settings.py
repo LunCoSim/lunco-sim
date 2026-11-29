@@ -210,12 +210,12 @@ def main():
         author_scene(session, root, "explicit.usda", "ExplicitMarker")
         author_scene(session, plain, "plain.usda", "ExplicitMarker")
         execute(session, "CreateTwin", path=str(root), name="Scene settings gate", default_scene="default.usda")
-        current = wait_selection(session, None, True, "global", "default")
-        verdict(session, "verify_scene_loading", True, "global", None, "default")
+        current = wait_selection(session, None, True, "system", "default")
+        verdict(session, "verify_scene_loading", True, "system", None, "default")
 
         output = execute(session, "RunRhai", code='if !set_setting("SceneLoadingSettings.load_default", false) { throw "global setting failed"; }')
         if output.get("error"): raise RuntimeError(output)
-        current = reopen(session, root, False, "global", "empty")
+        current = reopen(session, root, False, "system", "empty")
         execute(session, "SetProjectSceneLoading", twin=current, value=True)
         wait_for(session, lambda: execute(session, "GetSceneLoadingSettings").get("project") is True, "project save")
         current = reopen(session, root, True, "project", "default")
@@ -351,7 +351,7 @@ def main():
             raise RuntimeError("Editor document operations changed the authored default scene")
 
     with ProductionSession(args.port, windowed=True, extra_args=("--scene", str(plain / "plain.usda")), log_path=area / "plain.log") as session:
-        scope = wait_selection(session, None, False, "global", "explicit", require_tool=False)
+        scope = wait_selection(session, None, False, "system", "explicit", require_tool=False)
         verdict(session, "verify_ephemeral_workspace")
         if "no authored Twin" not in rejection(session, "SetProjectSceneLoading", twin=scope, value=True):
             raise RuntimeError("temporary workspace accepted a project setting")

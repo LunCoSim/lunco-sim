@@ -66,56 +66,18 @@ pub fn parse_scene_loading_cli(args: &[String]) -> Result<SceneLoadingCli, Strin
     Ok(SceneLoadingCli(value))
 }
 
-/// The scope which supplied an effective value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SceneLoadingSource {
-    Global,
-    Project,
-    Twin,
-    Cli,
-}
+/// The scene-loading decision for the next or admitted Twin open.
+pub type SceneLoadingDecision = lunco_settings::scoped::Scoped<bool>;
 
-impl SceneLoadingSource {
-    /// Stable name exposed to policies and presentation.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Global => "global",
-            Self::Project => "project",
-            Self::Twin => "twin",
-            Self::Cli => "cli",
-        }
-    }
-}
-
-/// The effective automatic-loading value and its source.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SceneLoadingDecision {
-    /// Whether to load the authored default when no explicit scene was requested.
-    pub load_default: bool,
-    /// Scope which supplied this decision.
-    pub source: SceneLoadingSource,
-}
-
-/// Resolve the declared order without conflating false with absence.
+/// Resolve the persisted scopes, then the process flag.
 pub fn resolve_scene_loading(
-    global: bool,
+    system: bool,
     project: Option<bool>,
     twin: Option<bool>,
     cli: Option<bool>,
 ) -> SceneLoadingDecision {
-    let (load_default, source) = if let Some(value) = cli {
-        (value, SceneLoadingSource::Cli)
-    } else if let Some(value) = twin {
-        (value, SceneLoadingSource::Twin)
-    } else if let Some(value) = project {
-        (value, SceneLoadingSource::Project)
-    } else {
-        (global, SceneLoadingSource::Global)
-    };
-    SceneLoadingDecision {
-        load_default,
-        source,
-    }
+    lunco_settings::scoped::resolve(system, project, twin)
+        .overridden_by(lunco_settings::scoped::SettingScope::Cli, cli)
 }
 
 /// Validate and read the Twin's optional automatic-loading override.
@@ -167,11 +129,28 @@ pub struct SetProjectViewStateRestoration {
     pub value: Option<bool>,
 }
 
+/// Request a local project telemetry channel limit; `None` restores inheritance.
+#[lunco_core::Command(default)]
+pub struct SetProjectTelemetryChannelLimit {
+    /// Twin whose project settings are being edited.
+    pub twin: u64,
+    /// Positive channel limit, or inheritance from the system setting.
+    pub value: Option<u64>,
+}
+
 #[derive(Clone, Copy)]
 enum ProjectSettingField {
     SceneLoadDefault,
     FiniteWorldEscapeGuard,
     ViewStateRestoration,
+    TelemetryMaxChannels,
+}
+
+/// A typed project override; `None` restores inheritance.
+#[derive(Clone, Copy)]
+enum ProjectSettingValue {
+    Bool(Option<bool>),
+    Count(Option<usize>),
 }
 
 impl ProjectSettingField {
@@ -180,6 +159,7 @@ impl ProjectSettingField {
             Self::SceneLoadDefault => SCENE_SECTION,
             Self::FiniteWorldEscapeGuard => crate::physics_escape_settings::PHYSICS_SECTION,
             Self::ViewStateRestoration => crate::ui_settings::UI_SECTION,
+            Self::TelemetryMaxChannels => crate::telemetry_settings::TELEMETRY_SECTION,
         }
     }
 
@@ -190,6 +170,7 @@ impl ProjectSettingField {
                 crate::physics_escape_settings::FINITE_WORLD_ESCAPE_GUARD_FIELD
             }
             Self::ViewStateRestoration => crate::ui_settings::RESTORE_VIEW_STATE_FIELD,
+            Self::TelemetryMaxChannels => crate::telemetry_settings::MAX_CHANNELS_FIELD,
         }
     }
 }
@@ -198,7 +179,7 @@ struct ProjectWrite {
     twin: crate::TwinId,
     root: PathBuf,
     field: ProjectSettingField,
-    value: Option<bool>,
+    value: ProjectSettingValue,
     task: Task<Result<(), String>>,
     revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
     command_id: Option<u64>,
@@ -235,10 +216,10 @@ fn set_project_scene_loading(
     opens: Res<crate::open::PendingTwinOpens>,
     active: Res<lunco_core::ActiveCommandId>,
 ) -> lunco_core::CommandOutcome {
-    start_project_bool_write(
+    start_project_write(
         trigger.event().twin,
         ProjectSettingField::SceneLoadDefault,
-        trigger.event().value,
+        ProjectSettingValue::Bool(trigger.event().value),
         &mut workspace,
         &mut pending,
         opens.settings_revision.clone(),
@@ -254,10 +235,10 @@ fn set_project_physics_escape_guard(
     opens: Res<crate::open::PendingTwinOpens>,
     active: Res<lunco_core::ActiveCommandId>,
 ) -> lunco_core::CommandOutcome {
-    start_project_bool_write(
+    start_project_write(
         trigger.event().twin,
         ProjectSettingField::FiniteWorldEscapeGuard,
-        trigger.event().value,
+        ProjectSettingValue::Bool(trigger.event().value),
         &mut workspace,
         &mut pending,
         opens.settings_revision.clone(),
@@ -273,10 +254,10 @@ fn set_project_view_state_restoration(
     opens: Res<crate::open::PendingTwinOpens>,
     active: Res<lunco_core::ActiveCommandId>,
 ) -> lunco_core::CommandOutcome {
-    start_project_bool_write(
+    start_project_write(
         trigger.event().twin,
         ProjectSettingField::ViewStateRestoration,
-        trigger.event().value,
+        ProjectSettingValue::Bool(trigger.event().value),
         &mut workspace,
         &mut pending,
         opens.settings_revision.clone(),
@@ -284,10 +265,45 @@ fn set_project_view_state_restoration(
     )
 }
 
-fn start_project_bool_write(
+#[lunco_core::on_command(SetProjectTelemetryChannelLimit)]
+fn set_project_telemetry_channel_limit(
+    trigger: On<SetProjectTelemetryChannelLimit>,
+    mut workspace: ResMut<crate::WorkspaceResource>,
+    mut pending: ResMut<PendingProjectSettingsWrites>,
+    opens: Res<crate::open::PendingTwinOpens>,
+    active: Res<lunco_core::ActiveCommandId>,
+) -> lunco_core::CommandOutcome {
+    let value = match trigger.event().value.map(usize::try_from).transpose() {
+        Ok(value) => crate::telemetry_settings::validate_channel_limit(value).map(|()| value),
+        Err(_) => Err(format!(
+            "{} is out of range",
+            crate::TELEMETRY_MAX_CHANNELS_KEY
+        )),
+    };
+    let value = match value {
+        Ok(value) => value,
+        Err(error) => {
+            warn!("SetProjectTelemetryChannelLimit rejected: {error}");
+            return lunco_core::CommandOutcome::Rejected(
+                lunco_command_contracts::Reject::InvalidOp(error),
+            );
+        }
+    };
+    start_project_write(
+        trigger.event().twin,
+        ProjectSettingField::TelemetryMaxChannels,
+        ProjectSettingValue::Count(value),
+        &mut workspace,
+        &mut pending,
+        opens.settings_revision.clone(),
+        active.get(),
+    )
+}
+
+fn start_project_write(
     twin_raw: u64,
     field: ProjectSettingField,
-    value: Option<bool>,
+    value: ProjectSettingValue,
     workspace: &mut crate::WorkspaceResource,
     pending: &mut PendingProjectSettingsWrites,
     revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -345,8 +361,24 @@ fn start_project_bool_write(
                 // optional values during Twin open. The field writer can
                 // replace an invalid value without disturbing sibling fields.
             }
+            ProjectSettingField::TelemetryMaxChannels => {
+                lunco_settings::read_optional_section::<crate::ProjectTelemetrySettings>(&path)?;
+            }
         }
-        lunco_settings::write_optional_field(&path, field.section(), field.field(), value.as_ref())
+        match value {
+            ProjectSettingValue::Bool(value) => lunco_settings::write_optional_field(
+                &path,
+                field.section(),
+                field.field(),
+                value.as_ref(),
+            ),
+            ProjectSettingValue::Count(value) => lunco_settings::write_optional_field(
+                &path,
+                field.section(),
+                field.field(),
+                value.as_ref(),
+            ),
+        }
     });
     workspace.project_settings_errors.remove(&id);
     workspace.project_settings_pending.insert(id);
@@ -397,24 +429,39 @@ fn poll_project_settings_writes(
                 .map(|(id, _)| id)
                 .collect();
             for id in ids {
-                match write.field {
-                    ProjectSettingField::SceneLoadDefault => {
+                match (write.field, write.value) {
+                    (ProjectSettingField::SceneLoadDefault, ProjectSettingValue::Bool(value)) => {
                         if let Some(project) = workspace.project_scene_settings.get_mut(&id) {
-                            project.load_default = write.value;
+                            project.load_default = value;
                         }
                     }
-                    ProjectSettingField::FiniteWorldEscapeGuard => {
+                    (
+                        ProjectSettingField::FiniteWorldEscapeGuard,
+                        ProjectSettingValue::Bool(value),
+                    ) => {
                         if let Some(project) =
                             workspace.project_physics_escape_settings.get_mut(&id)
                         {
-                            project.finite_world_escape_guard = write.value;
+                            project.finite_world_escape_guard = value;
                         }
                     }
-                    ProjectSettingField::ViewStateRestoration => {
+                    (
+                        ProjectSettingField::ViewStateRestoration,
+                        ProjectSettingValue::Bool(value),
+                    ) => {
                         if let Some(project) = workspace.project_ui_settings.get_mut(&id) {
-                            project.restore_view_state = write.value;
+                            project.restore_view_state = value;
                         }
                     }
+                    (
+                        ProjectSettingField::TelemetryMaxChannels,
+                        ProjectSettingValue::Count(value),
+                    ) => {
+                        if let Some(project) = workspace.project_telemetry_settings.get_mut(&id) {
+                            project.max_channels = value;
+                        }
+                    }
+                    _ => unreachable!("project setting writes pair each field with its value type"),
                 }
             }
         }
@@ -474,7 +521,8 @@ pub(crate) fn install(app: &mut App) {
 lunco_core::register_commands!(
     set_project_scene_loading,
     set_project_physics_escape_guard,
-    set_project_view_state_restoration
+    set_project_view_state_restoration,
+    set_project_telemetry_channel_limit
 );
 
 #[cfg(test)]
@@ -511,19 +559,19 @@ mod tests {
         assert_eq!(
             resolve_scene_loading(true, project, None, None),
             SceneLoadingDecision {
-                load_default: false,
-                source: SceneLoadingSource::Project
+                value: false,
+                source: lunco_settings::scoped::SettingScope::Project
             }
         );
         assert_eq!(
             resolve_scene_loading(true, project, Some(true), None).source,
-            SceneLoadingSource::Twin
+            lunco_settings::scoped::SettingScope::Twin
         );
         assert_eq!(
             resolve_scene_loading(true, project, Some(true), Some(false)),
             SceneLoadingDecision {
-                load_default: false,
-                source: SceneLoadingSource::Cli
+                value: false,
+                source: lunco_settings::scoped::SettingScope::Cli
             }
         );
         lunco_settings::write_optional_field::<bool>(&path, "scene", "load_default", None).unwrap();

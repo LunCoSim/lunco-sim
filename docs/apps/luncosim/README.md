@@ -80,6 +80,16 @@ The shared Twin setting is authored in `twin.toml`:
 The `GetPhysicsEscapeGuardSettings` query reports the effective value and its
 source. See the [Twin workflow guide](../../architecture/13-twin-and-workflow.md#finite-world-physics-escape-containment).
 
+### Telemetry channel limit
+
+LunCoSim retains up to 24,576 live telemetry channels by default. Change the
+system value under **Settings → General → Telemetry channel limit**, a
+project's value under **Settings → Project → Telemetry channel limit**, or the
+shared Twin value in **Twin settings**. The Twin value wins over the project
+value, which wins over the system value. `GetTelemetryChannelLimitSettings`
+reports every scope and the limit in effect. See the
+[Twin workflow guide](../../architecture/13-twin-and-workflow.md#telemetry-channel-limit).
+
 ### Open a Twin without its default scene
 
 LunCoSim normally loads the default scene declared by a Twin. To change the

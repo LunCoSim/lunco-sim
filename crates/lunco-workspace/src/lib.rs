@@ -48,23 +48,27 @@ pub mod recents;
 pub mod rename;
 pub mod scene_settings;
 pub mod session;
+pub mod telemetry_settings;
 pub mod ui_settings;
 
 pub use open::{ResetTwinSetting, SetTwinSetting, TwinSettingInput};
 pub use physics_escape_settings::{
-    FINITE_WORLD_ESCAPE_GUARD_KEY, PhysicsEscapeGuardDecision, PhysicsEscapeGuardSettings,
-    PhysicsEscapeGuardSource, ProjectPhysicsEscapeSettings, read_project_physics_escape_settings,
-    resolve_physics_escape_guard, twin_physics_escape_guard_setting,
+    FINITE_WORLD_ESCAPE_GUARD_KEY, PhysicsEscapeGuardSettings, ProjectPhysicsEscapeSettings,
+    read_project_physics_escape_settings, twin_physics_escape_guard_setting,
 };
 pub use recents::Recents;
 pub use scene_settings::{
     ProjectSceneSettings, SceneLoadingCli, SceneLoadingDecision, SceneLoadingSettings,
-    SceneLoadingSource, SetProjectPhysicsEscapeGuard, SetProjectSceneLoading,
+    SetProjectPhysicsEscapeGuard, SetProjectSceneLoading, SetProjectTelemetryChannelLimit,
     SetProjectViewStateRestoration,
 };
 pub use session::{
     DocumentClosed, DocumentOpened, FileRenamed, RegisterDocument, TwinAdded, TwinClosed,
     UnregisterDocument, WorkspacePlugin, WorkspaceResource, view_layout_saving_enabled,
+};
+pub use telemetry_settings::{
+    ProjectTelemetrySettings, TELEMETRY_MAX_CHANNELS_KEY, read_project_telemetry_settings,
+    twin_telemetry_max_channels,
 };
 pub use ui_settings::ProjectUiSettings;
 
@@ -491,6 +495,8 @@ pub struct Workspace {
         std::collections::BTreeMap<TwinId, ProjectPhysicsEscapeSettings>,
     /// Local runtime-view persistence settings captured for this Twin.
     project_ui_settings: std::collections::BTreeMap<TwinId, ProjectUiSettings>,
+    /// Local telemetry overrides captured for this Twin.
+    project_telemetry_settings: std::collections::BTreeMap<TwinId, ProjectTelemetrySettings>,
     scene_loading_decisions: std::collections::BTreeMap<TwinId, SceneLoadingDecision>,
     project_settings_pending: std::collections::BTreeSet<TwinId>,
     project_settings_errors: std::collections::BTreeMap<TwinId, String>,
@@ -556,6 +562,7 @@ impl Workspace {
         self.project_scene_settings.remove(&id);
         self.project_physics_escape_settings.remove(&id);
         self.project_ui_settings.remove(&id);
+        self.project_telemetry_settings.remove(&id);
         self.scene_loading_decisions.remove(&id);
         self.project_settings_pending.remove(&id);
         self.project_settings_errors.remove(&id);
@@ -601,6 +608,11 @@ impl Workspace {
         self.project_ui_settings.get(&id)
     }
 
+    /// Local telemetry override loaded for this Twin session.
+    pub fn project_telemetry_settings(&self, id: TwinId) -> Option<&ProjectTelemetrySettings> {
+        self.project_telemetry_settings.get(&id)
+    }
+
     /// Whether the active Twin's View dock, camera windows, and graph windows
     /// should be saved and restored.
     pub fn view_layout_saving_enabled(&self) -> bool {
@@ -619,7 +631,7 @@ impl Workspace {
         if let Some(scene) = self.scene_override(id) {
             return Some(scene);
         }
-        if !self.scene_loading_decision(id)?.load_default {
+        if !self.scene_loading_decision(id)?.value {
             return None;
         }
         self.twin(id)?

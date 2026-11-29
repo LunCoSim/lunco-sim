@@ -117,6 +117,18 @@ fn on_set_twin_setting(
             lunco_command_contracts::Reject::InvalidOp(error),
         ));
     }
+    if event.key == crate::TELEMETRY_MAX_CHANNELS_KEY
+        && !matches!(&event.value, TwinSettingInput::Integer(value) if *value > 0)
+    {
+        let error = format!(
+            "{} must be a positive integer",
+            crate::TELEMETRY_MAX_CHANNELS_KEY
+        );
+        warn!("SetTwinSetting rejected: {error}");
+        return Ok(lunco_core::CommandOutcome::Rejected(
+            lunco_command_contracts::Reject::InvalidOp(error),
+        ));
+    }
     let value = into_twin_setting(event.value.clone());
     let twin_id = workspace.active_twin;
     let Some(twin_id) = twin_id else {
@@ -711,6 +723,7 @@ struct PreparedTwinSettings {
     twin_load_default: Option<bool>,
     project_physics_escape: crate::ProjectPhysicsEscapeSettings,
     project_ui: crate::ProjectUiSettings,
+    project_telemetry: crate::ProjectTelemetrySettings,
 }
 
 fn prepare_twin_open(twin: TwinMode) -> PreparedTwinOpen {
@@ -736,6 +749,7 @@ fn prepare_twin_settings(twin: &TwinMode) -> Result<PreparedTwinSettings, TwinEr
                 twin_load_default: None,
                 project_physics_escape: Default::default(),
                 project_ui: Default::default(),
+                project_telemetry: Default::default(),
             });
         }
     };
@@ -759,6 +773,15 @@ fn prepare_twin_settings(twin: &TwinMode) -> Result<PreparedTwinSettings, TwinEr
             source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
         })?;
     let project_ui = crate::ui_settings::read_project_ui_settings(root);
+    let project_telemetry =
+        crate::read_project_telemetry_settings(root).map_err(|error| TwinError::Io {
+            path: crate::scene_settings::project_settings_path(root),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+        })?;
+    crate::twin_telemetry_max_channels(twin.manifest.as_ref()).map_err(|error| TwinError::Io {
+        path: root.join(lunco_twin::MANIFEST_FILENAME),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+    })?;
     crate::twin_physics_escape_guard_setting(twin.manifest.as_ref()).map_err(|error| {
         TwinError::Io {
             path: root.join(lunco_twin::MANIFEST_FILENAME),
@@ -770,6 +793,7 @@ fn prepare_twin_settings(twin: &TwinMode) -> Result<PreparedTwinSettings, TwinEr
         twin_load_default,
         project_physics_escape,
         project_ui,
+        project_telemetry,
     })
 }
 
@@ -994,6 +1018,9 @@ pub fn drain_pending_twin_opens(
                     workspace
                         .project_ui_settings
                         .insert(twin_id, settings.project_ui);
+                    workspace
+                        .project_telemetry_settings
+                        .insert(twin_id, settings.project_telemetry);
                     workspace.scene_loading_decisions.insert(twin_id, decision);
                     if let Some(rel) = &entry.scene {
                         workspace.scene_overrides.insert(twin_id, rel.clone());
@@ -1162,8 +1189,8 @@ mod tests {
         assert_eq!(
             workspace.scene_loading_decision(workspace.active_twin.unwrap()),
             Some(crate::SceneLoadingDecision {
-                load_default: false,
-                source: crate::SceneLoadingSource::Twin,
+                value: false,
+                source: lunco_settings::scoped::SettingScope::Twin,
             })
         );
     }
@@ -1218,8 +1245,8 @@ mod tests {
         assert_eq!(
             workspace.scene_loading_decision(new),
             Some(crate::SceneLoadingDecision {
-                load_default: false,
-                source: crate::SceneLoadingSource::Twin,
+                value: false,
+                source: lunco_settings::scoped::SettingScope::Twin,
             })
         );
     }

@@ -79,6 +79,9 @@ pub struct TelemetrySettings {
     pub default_rate_hz: f64,
     /// Backpressure guard: refuse to sample beyond this many live channels, and say so
     /// once. A silently-truncated telemetry feed is worse than a loud one.
+    ///
+    /// This is the system scope. A project or Twin may override it; producers
+    /// read the effective [`TelemetryChannelLimit`].
     pub max_channels: usize,
     /// Ring-buffer depth for a channel that doesn't specify one, in SAMPLES.
     ///
@@ -88,7 +91,7 @@ pub struct TelemetrySettings {
     /// silently shortens that window instead of costing memory, which is the
     /// failure mode that looks like "the plot keeps eating my history".
     ///
-    /// Costs 16 B per sample: 24 KB per channel, ~281 MiB at the default cap.
+    /// Costs 16 B per sample: 24 KB per channel, ~563 MiB at the default cap.
     pub default_retention: usize,
     /// Maximum number of queued sample notifications delivered during one app frame.
     /// The queue can hold at most this many samples per permitted fixed step.
@@ -109,10 +112,11 @@ impl Default for TelemetrySettings {
             // channel. Model state uses this policy through the Modelica runtime
             // projection; authored channels use it when they omit their own rate.
             default_rate_hz: 5.0,
-            // Keep measured production scenes above 8,192 channels plus headroom.
-            // Histories allocate as samples arrive; the configured cap remains
-            // an explicit backpressure guard and persisted user values win.
-            max_channels: 12288,
+            // Measured production scenes exceed 8,192 channels; keep twice the
+            // previous 12,288 headroom. Histories allocate as samples arrive;
+            // the configured cap remains an explicit backpressure guard and
+            // persisted user, project and Twin values win.
+            max_channels: 24576,
             default_retention: 1500,
             max_sample_deliveries_per_update: default_max_sample_deliveries_per_update(),
             enabled: true,
@@ -734,6 +738,7 @@ fn mark_sampling_plan_dirty(
     mut removed_params: RemovedComponents<Parameter>,
     mut removed_bindings: RemovedComponents<TimeBinding>,
     settings: Res<TelemetrySettings>,
+    limit: Res<TelemetryChannelLimit>,
     mut plan: ResMut<SamplingPlan>,
 ) {
     // `ChannelClock` caches source resolution, the due time, and the last emitted
@@ -758,9 +763,64 @@ fn mark_sampling_plan_dirty(
         || !removed_binding_entities.is_empty()
         || !changed.is_empty()
         || settings.is_changed()
+        || limit.is_changed()
     {
         plan.dirty = true;
     }
+}
+
+/// Project and Twin channel limits of the active Twin, published by the
+/// workspace owner. `None` inherits the next lower scope.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Resource)]
+pub struct TelemetryChannelScope {
+    /// Project-local override.
+    pub project: Option<usize>,
+    /// Twin manifest override.
+    pub twin: Option<usize>,
+}
+
+/// Effective live-channel limit read by every telemetry producer.
+///
+/// Resolved from [`TelemetrySettings::max_channels`] and
+/// [`TelemetryChannelScope`] through the shared settings inheritance;
+/// producers must not read either input directly.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(Resource)]
+pub struct TelemetryChannelLimit {
+    /// Maximum number of live retained channels.
+    pub max_channels: usize,
+    /// Scope that supplied `max_channels`.
+    pub source: lunco_settings::scoped::SettingScope,
+}
+
+impl Default for TelemetryChannelLimit {
+    fn default() -> Self {
+        Self::resolve(
+            &TelemetrySettings::default(),
+            &TelemetryChannelScope::default(),
+        )
+    }
+}
+
+impl TelemetryChannelLimit {
+    /// Twin, then project, then the application setting.
+    pub fn resolve(settings: &TelemetrySettings, scope: &TelemetryChannelScope) -> Self {
+        let scoped =
+            lunco_settings::scoped::resolve(settings.max_channels, scope.project, scope.twin);
+        Self {
+            max_channels: scoped.value,
+            source: scoped.source,
+        }
+    }
+}
+
+fn resolve_telemetry_channel_limit(
+    settings: Res<TelemetrySettings>,
+    scope: Res<TelemetryChannelScope>,
+    mut limit: ResMut<TelemetryChannelLimit>,
+) {
+    limit.set_if_neq(TelemetryChannelLimit::resolve(&settings, &scope));
 }
 
 pub struct LunCoTelemetryPlugin;
@@ -775,6 +835,17 @@ impl Plugin for TelemetryRetentionPlugin {
             app.add_plugins(lunco_signal::SignalRegistryPlugin);
         }
         app.register_settings_section::<TelemetrySettings>();
+        app.init_resource::<TelemetryChannelScope>()
+            .init_resource::<TelemetryChannelLimit>()
+            .register_type::<TelemetryChannelScope>()
+            .register_type::<TelemetryChannelLimit>()
+            .add_systems(
+                First,
+                resolve_telemetry_channel_limit.run_if(
+                    resource_changed::<TelemetrySettings>
+                        .or_else(resource_changed::<TelemetryChannelScope>),
+                ),
+            );
     }
 }
 
@@ -1006,6 +1077,7 @@ fn sample_parameters(world: &mut World) {
     // These resources are installed by the plugin. A missing one is an integration
     // error, not a reason to invent telemetry settings or a second simulation clock.
     let settings = *world.resource::<TelemetrySettings>();
+    let max_channels = world.resource::<TelemetryChannelLimit>().max_channels;
     if !settings.enabled {
         return;
     }
@@ -1036,7 +1108,7 @@ fn sample_parameters(world: &mut World) {
         .remove_resource::<SamplingPlan>()
         .expect("LunCoTelemetryPlugin requires its SamplingPlan resource");
     if plan.dirty {
-        let duplicate_count = rebuild_sampling_plan(world, &mut plan, settings.max_channels);
+        let duplicate_count = rebuild_sampling_plan(world, &mut plan, max_channels);
         if duplicate_count > 0 {
             debug!(
                 duplicate_count,
@@ -1060,13 +1132,13 @@ fn sample_parameters(world: &mut World) {
     let delivery_capacity =
         delivery_budget.saturating_mul(lunco_time::MAX_FIXED_STEPS_PER_SERVICE as usize);
 
-    if plan.channels.len() > settings.max_channels {
+    if plan.channels.len() > max_channels {
         warn_once!(
             "telemetry: {} channels exceeds max_channels ({}); sampling the first {} \
-             and DROPPING the rest — raise TelemetrySettings::max_channels",
+             and DROPPING the rest — raise the system, project or Twin telemetry.max_channels",
             plan.channels.len(),
-            settings.max_channels,
-            settings.max_channels
+            max_channels,
+            max_channels
         );
     }
 
@@ -1805,8 +1877,44 @@ mod tests {
     fn settings_default_channel_cap_covers_the_current_scene_budget() {
         assert_eq!(
             TelemetrySettings::default().max_channels,
-            12288,
+            24576,
             "the default must retain a full multi-rover scene with headroom"
+        );
+    }
+
+    #[test]
+    fn a_scoped_channel_limit_overrides_the_app_setting() {
+        let mut app = App::new();
+        app.add_plugins(TelemetryRetentionPlugin);
+        app.world_mut()
+            .resource_mut::<TelemetrySettings>()
+            .max_channels = 100;
+        app.update();
+        use lunco_settings::scoped::SettingScope;
+        assert_eq!(
+            *app.world().resource::<TelemetryChannelLimit>(),
+            TelemetryChannelLimit {
+                max_channels: 100,
+                source: SettingScope::System
+            }
+        );
+        *app.world_mut().resource_mut::<TelemetryChannelScope>() = TelemetryChannelScope {
+            project: Some(60),
+            twin: Some(40),
+        };
+        app.update();
+        assert_eq!(
+            *app.world().resource::<TelemetryChannelLimit>(),
+            TelemetryChannelLimit {
+                max_channels: 40,
+                source: SettingScope::Twin
+            }
+        );
+        *app.world_mut().resource_mut::<TelemetryChannelScope>() = TelemetryChannelScope::default();
+        app.update();
+        assert_eq!(
+            app.world().resource::<TelemetryChannelLimit>().source,
+            SettingScope::System
         );
     }
 

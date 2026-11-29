@@ -19,7 +19,7 @@ use lunco_physics::kinematics::SolvedBodyAcceleration;
 use lunco_signal::{
     ScalarRecordingBinding, SignalMeta, SignalPresentation, SignalRef, SignalRegistry, SignalSource,
 };
-use lunco_telemetry::TelemetrySettings;
+use lunco_telemetry::{TelemetryChannelLimit, TelemetrySettings};
 use lunco_time::MissionClock;
 use std::collections::{HashMap, HashSet};
 
@@ -67,6 +67,7 @@ impl SceneResource for PhysicsTelemetryState {}
 fn retain_physics_telemetry(
     mut commands: Commands,
     settings: Option<Res<TelemetrySettings>>,
+    limit: Option<Res<TelemetryChannelLimit>>,
     mut signals: Option<ResMut<SignalRegistry>>,
     mut state: ResMut<PhysicsTelemetryState>,
     tick: Res<SimTick>,
@@ -106,7 +107,7 @@ fn retain_physics_telemetry(
     )>,
 ) {
     queued_signal_sources.clear();
-    let Some(settings) = settings else {
+    let (Some(settings), Some(limit)) = (settings, limit) else {
         state.next_sample_time = None;
         state.last_sample_time = None;
         state.sample_rate_hz = None;
@@ -187,6 +188,7 @@ fn retain_physics_telemetry(
     // The registry owns the channel catalog. Snapshot its size once per fixed
     // pass without walking every retained history.
     let mut channel_count = signals.scalar_count();
+    let max_channels = limit.max_channels;
 
     for (
         entity,
@@ -328,6 +330,7 @@ fn retain_physics_telemetry(
         if retain_samples(
             signals,
             settings.as_ref(),
+            max_channels,
             entity,
             global_owner.copied(),
             &prim.path,
@@ -377,6 +380,7 @@ fn retain_physics_telemetry(
         if retain_samples(
             signals,
             settings.as_ref(),
+            max_channels,
             entity,
             global_owner.copied(),
             &prim.path,
@@ -582,6 +586,7 @@ struct SampleAdmission {
 fn retain_samples(
     signals: &mut SignalRegistry,
     settings: &TelemetrySettings,
+    max_channels: usize,
     entity: Entity,
     global_owner: Option<GlobalEntityId>,
     group_path: &str,
@@ -638,14 +643,14 @@ fn retain_samples(
         // Cold path only: resolve stable names and publish metadata on admission,
         // owner change or changed USD group. A capacity refusal stays deferred
         // until the shared recorder membership or configured cap changes.
-        let stamp = (signals.recording_revision(), settings.max_channels);
+        let stamp = (signals.recording_revision(), max_channels);
         if slot.binding.is_none() && slot.refused == Some(stamp) {
             continue;
         }
         let descriptor = sample.channel.descriptor();
         let signal = SignalRef::new(entity, descriptor.path);
         if slot.binding.is_none()
-            && !physics_channel_allowed(signals, &signal, *channel_count, settings)
+            && !physics_channel_allowed(signals, &signal, *channel_count, max_channels)
         {
             slot.refused = Some(stamp);
             continue;
@@ -715,14 +720,13 @@ fn physics_channel_allowed(
     signals: &SignalRegistry,
     signal: &SignalRef,
     channel_count: usize,
-    settings: &TelemetrySettings,
+    max_channels: usize,
 ) -> bool {
     // Below the limit append can admit any history; only a full catalog needs
     // the extra lookup. Cached producer identity does not prove live history.
-    if channel_count >= settings.max_channels && signals.scalar_history(signal).is_none() {
+    if channel_count >= max_channels && signals.scalar_history(signal).is_none() {
         warn_once!(
-            "physics telemetry: max_channels ({}) reached; additional state is not retained",
-            settings.max_channels
+            "physics telemetry: max_channels ({max_channels}) reached; additional state is not retained"
         );
         return false;
     }
@@ -760,6 +764,7 @@ mod tests {
             retain_samples(
                 &mut signals,
                 &settings,
+                settings.max_channels,
                 entity,
                 None,
                 "/Body",
@@ -775,6 +780,7 @@ mod tests {
                 assert!(retain_samples(
                     &mut signals,
                     &settings,
+                    settings.max_channels,
                     entity,
                     None,
                     "/Body",
@@ -824,6 +830,7 @@ mod tests {
             retain_samples(
                 signals,
                 settings,
+                settings.max_channels,
                 entity,
                 None,
                 "/Body",
@@ -901,6 +908,7 @@ mod tests {
             default_rate_hz: 10.0,
             ..Default::default()
         })
+        .insert_resource(TelemetryChannelLimit::default())
         .insert_resource(SignalRegistry::default())
         .insert_resource(SimTick(0))
         .insert_resource(MissionClock::default())
@@ -985,6 +993,7 @@ mod tests {
     fn removed_body_retires_transient_state_but_preserves_history() {
         let mut app = App::new();
         app.insert_resource(TelemetrySettings::default())
+            .insert_resource(TelemetryChannelLimit::default())
             .insert_resource(SignalRegistry::default())
             .insert_resource(SimTick(0))
             .insert_resource(MissionClock::default())

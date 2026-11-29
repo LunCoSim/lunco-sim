@@ -4998,6 +4998,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | `twin` | `u64` |  Twin whose project settings are being edited. |
 | `value` | `Option < bool >` |  Explicit override or inheritance. |
 
+#### `SetProjectTelemetryChannelLimit`
+
+ Request a local project telemetry channel limit; `None` restores inheritance.
+
+- *defined in:* `crates/lunco-workspace/src/scene_settings.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `twin` | `u64` |  Twin whose project settings are being edited. |
+| `value` | `Option < u64 >` |  Positive channel limit, or inheritance from the system setting. |
+
 #### `SetProjectViewStateRestoration`
 
  Request a local project override for saving and restoring the View layout.

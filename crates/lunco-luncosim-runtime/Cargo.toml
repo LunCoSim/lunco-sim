@@ -25,6 +25,8 @@ lunco-luncosim-simulation = { path = "../lunco-luncosim-simulation", default-fea
 lunco-luncosim-services = { path = "../lunco-luncosim-services", default-features = false, features = ["session-input-archive-export"] }
 lunco-celestial-spatial = { path = "../lunco-celestial-spatial", default-features = false }
 lunco-physics = { workspace = true }
+lunco-settings = { path = "../lunco-settings" }
+lunco-telemetry = { path = "../lunco-telemetry" }
 lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }
 lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core" }
 lunco-scripting-rhai = { path = "../lunco-scripting-rhai" }

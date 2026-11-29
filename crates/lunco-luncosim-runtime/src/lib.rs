@@ -73,6 +73,20 @@ impl Plugin for LunCoSimRuntimePlugin {
 
         app.add_systems(
             PreUpdate,
+            sync_telemetry_channel_scope.run_if(
+                bevy::ecs::schedule::common_conditions::resource_exists::<
+                    lunco_telemetry::TelemetryChannelScope,
+                >
+                    .and_then(
+                        bevy::ecs::schedule::common_conditions::resource_changed::<
+                            lunco_workspace::WorkspaceResource,
+                        >,
+                    ),
+            ),
+        );
+
+        app.add_systems(
+            PreUpdate,
             sync_twin_globe_lod_mesh_budget.run_if(
                 bevy::ecs::schedule::common_conditions::resource_exists::<
                     lunco_workspace::WorkspaceResource,
@@ -174,10 +188,54 @@ fn sync_physics_escape_guard(
         }
     };
     *last_invalid = None;
-    let decision = lunco_workspace::resolve_physics_escape_guard(system, project, twin);
-    if guard.enabled != decision.enabled {
-        guard.enabled = decision.enabled;
+    let decision = lunco_settings::scoped::resolve(system, project, twin);
+    if guard.enabled != decision.value {
+        guard.enabled = decision.value;
     }
+}
+
+/// Publish the active Twin's project and Twin channel limits to the telemetry
+/// owner, which resolves them against the system setting.
+///
+/// Twin open and `SetTwinSetting` reject an invalid Twin value, so an invalid
+/// value here means the manifest changed outside those owners. It is reported
+/// and does not override the lower scopes.
+fn sync_telemetry_channel_scope(
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    mut scope: ResMut<lunco_telemetry::TelemetryChannelScope>,
+    mut last_invalid: Local<Option<String>>,
+) {
+    let Some(workspace) = workspace else {
+        scope.set_if_neq(Default::default());
+        return;
+    };
+    let active_id = workspace.active_twin;
+    let project = active_id
+        .and_then(|id| workspace.project_telemetry_settings(id))
+        .and_then(|settings| settings.max_channels);
+    let twin = active_id.and_then(|id| workspace.twin(id)).and_then(|twin| {
+        match lunco_workspace::twin_telemetry_max_channels(twin.manifest.as_ref()) {
+            Ok(value) => {
+                *last_invalid = None;
+                value
+            }
+            Err(error) => {
+                let message = format!(
+                    "Twin '{}' has invalid `{}`: {error}; the project or system channel limit applies",
+                    twin.manifest
+                        .as_ref()
+                        .map_or("<unnamed>", |manifest| manifest.name.as_str()),
+                    lunco_workspace::TELEMETRY_MAX_CHANNELS_KEY
+                );
+                if last_invalid.as_deref() != Some(message.as_str()) {
+                    bevy::log::error!("{message}");
+                    *last_invalid = Some(message);
+                }
+                None
+            }
+        }
+    });
+    scope.set_if_neq(lunco_telemetry::TelemetryChannelScope { project, twin });
 }
 
 fn install_usd_policy_projection(app: &mut App) {

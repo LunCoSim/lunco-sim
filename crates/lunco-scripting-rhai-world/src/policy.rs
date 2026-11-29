@@ -1716,7 +1716,7 @@ fn plan_twin_asset_loading_for(
         (
             "scene_loading",
             HookValue::map([
-                ("load_default", HookValue::Bool(scene_loading.load_default)),
+                ("load_default", HookValue::Bool(scene_loading.value)),
                 ("source", HookValue::str(scene_loading.source.as_str())),
             ]),
         ),
@@ -1829,7 +1829,7 @@ fn plan_twin_asset_loading_for(
             };
             return;
         }
-    } else if !scene_loading.load_default {
+    } else if !scene_loading.value {
         let default = twin
             .manifest
             .as_ref()

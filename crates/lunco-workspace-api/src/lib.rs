@@ -22,21 +22,9 @@ fn has_project_settings_replies(pending: Res<PendingProjectSettingsReplies>) -> 
     !pending.0.is_empty()
 }
 
-fn capture_project_settings_reply(
-    _: On<lunco_workspace::SetProjectSceneLoading>,
-    active: Res<lunco_core::ActiveCommandId>,
-    request: Res<PendingApiRequest>,
-    mut pending: ResMut<PendingProjectSettingsReplies>,
-) {
-    if let Some(id) = active.get() {
-        if request.correlation_id != 0 {
-            pending.0.push((id, request.correlation_id));
-        }
-    }
-}
-
-fn capture_project_physics_settings_reply(
-    _: On<lunco_workspace::SetProjectPhysicsEscapeGuard>,
+/// Answer a deferred project-settings command once its write completes.
+fn capture_project_settings_reply<E: bevy::ecs::event::Event>(
+    _: On<E>,
     active: Res<lunco_core::ActiveCommandId>,
     request: Res<PendingApiRequest>,
     mut pending: ResMut<PendingProjectSettingsReplies>,
@@ -93,9 +81,15 @@ impl Plugin for WorkspaceApiQueriesPlugin {
     fn build(&self, app: &mut App) {
         app.register_deferred_command::<lunco_workspace::SetProjectSceneLoading>()
             .register_deferred_command::<lunco_workspace::SetProjectPhysicsEscapeGuard>()
+            .register_deferred_command::<lunco_workspace::SetProjectTelemetryChannelLimit>()
             .init_resource::<PendingProjectSettingsReplies>()
-            .add_observer(capture_project_settings_reply)
-            .add_observer(capture_project_physics_settings_reply)
+            .add_observer(capture_project_settings_reply::<lunco_workspace::SetProjectSceneLoading>)
+            .add_observer(
+                capture_project_settings_reply::<lunco_workspace::SetProjectPhysicsEscapeGuard>,
+            )
+            .add_observer(
+                capture_project_settings_reply::<lunco_workspace::SetProjectTelemetryChannelLimit>,
+            )
             .add_systems(
                 Update,
                 finish_project_settings_replies.run_if(has_project_settings_replies),
@@ -109,6 +103,7 @@ impl Plugin for WorkspaceApiQueriesPlugin {
         registry.register(ReadActiveWorkspaceProvider);
         registry.register(SceneLoadingSettingsProvider);
         registry.register(PhysicsEscapeGuardSettingsProvider);
+        registry.register(TelemetryChannelLimitSettingsProvider);
     }
 }
 
@@ -143,17 +138,64 @@ impl ApiQueryProvider for PhysicsEscapeGuardSettingsProvider {
             twin.and_then(|twin| twin.manifest.as_ref()),
         )
         .map_err(|error| ApiQueryError::new(ApiErrorCode::InternalError, error))?;
-        let effective = lunco_workspace::resolve_physics_escape_guard(
-            global.finite_world_escape_guard,
-            project,
-            twin_value,
-        );
+        let effective =
+            lunco_settings::scoped::resolve(global.finite_world_escape_guard, project, twin_value);
         Ok(Some(api_value!({
             "global": global.finite_world_escape_guard,
             "project": project,
             "twin": twin_value,
-            "effective": effective.enabled,
+            "effective": effective.value,
             "source": effective.source.as_str(),
+            "project_pending": id.is_some_and(|id| workspace.project_settings_pending(id)),
+            "project_error": id.and_then(|id| workspace.project_settings_error(id)),
+        })))
+    }
+}
+
+struct TelemetryChannelLimitSettingsProvider;
+
+impl ApiQueryProvider for TelemetryChannelLimitSettingsProvider {
+    fn name(&self) -> &'static str {
+        "GetTelemetryChannelLimitSettings"
+    }
+
+    fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
+        let workspace = world.get_resource::<WorkspaceResource>().ok_or_else(|| {
+            ApiQueryError::new(
+                ApiErrorCode::InternalError,
+                "WorkspacePlugin is not installed",
+            )
+        })?;
+        let installed = |name: &str| {
+            ApiQueryError::new(
+                ApiErrorCode::InternalError,
+                format!("{name} is not installed"),
+            )
+        };
+        let system = world
+            .get_resource::<lunco_telemetry::TelemetrySettings>()
+            .ok_or_else(|| installed("Telemetry settings"))?;
+        let runtime = world
+            .get_resource::<lunco_telemetry::TelemetryChannelLimit>()
+            .ok_or_else(|| installed("The telemetry channel limit"))?;
+        let id = workspace.active_twin;
+        let twin = id.and_then(|id| workspace.twin(id));
+        let project = id
+            .and_then(|id| workspace.project_telemetry_settings(id))
+            .and_then(|value| value.max_channels);
+        let twin_value = lunco_workspace::twin_telemetry_max_channels(
+            twin.and_then(|twin| twin.manifest.as_ref()),
+        )
+        .map_err(|error| ApiQueryError::new(ApiErrorCode::InternalError, error))?;
+        let effective = lunco_settings::scoped::resolve(system.max_channels, project, twin_value);
+        Ok(Some(api_value!({
+            "system": system.max_channels,
+            "project": project,
+            "twin": twin_value,
+            "effective": effective.value,
+            "source": effective.source.as_str(),
+            "runtime": runtime.max_channels,
+            "runtime_source": runtime.source.as_str(),
             "project_pending": id.is_some_and(|id| workspace.project_settings_pending(id)),
             "project_error": id.and_then(|id| workspace.project_settings_error(id)),
         })))
@@ -211,9 +253,9 @@ impl ApiQueryProvider for SceneLoadingSettingsProvider {
             "project": project,
             "twin": twin_value,
             "cli": cli.0,
-            "effective": effective.load_default,
+            "effective": effective.value,
             "source": effective.source.as_str(),
-            "admitted": admitted.map(|value| value.load_default),
+            "admitted": admitted.map(|value| value.value),
             "admitted_source": admitted.map(|value| value.source.as_str()),
             "scene_override": id.and_then(|id| workspace.scene_override(id)),
             "project_pending": id.is_some_and(|id| workspace.project_settings_pending(id)),

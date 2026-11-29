@@ -12,7 +12,7 @@
 use bevy::prelude::*;
 use lunco_core::{AppSceneExt, GlobalEntityId, SceneResource};
 use lunco_signal::{ScalarRecordingBinding, SignalMeta, SignalRef, SignalRegistry, SignalSource};
-use lunco_telemetry::TelemetrySettings;
+use lunco_telemetry::{TelemetryChannelLimit, TelemetrySettings};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -62,12 +62,14 @@ fn modelica_telemetry_inputs_changed(
         )>,
     >,
     settings: Option<Res<TelemetrySettings>>,
+    limit: Option<Res<TelemetryChannelLimit>>,
     signals: Option<Res<SignalRegistry>>,
     sessions: Res<RuntimeTelemetrySessions>,
 ) -> bool {
     sessions.refresh_pending
         || !models.is_empty()
         || settings.is_some_and(|settings| settings.is_changed())
+        || limit.is_some_and(|limit| limit.is_changed())
         || signals.is_some_and(|signals| {
             signals.is_added()
                 || signals.recording_revision() != sessions.recording_revision
@@ -175,6 +177,7 @@ struct RuntimeSignalCache {
 pub fn retain_modelica_runtime_state(
     mut commands: Commands,
     settings: Option<Res<TelemetrySettings>>,
+    limit: Option<Res<TelemetryChannelLimit>>,
     mut signals: Option<ResMut<SignalRegistry>>,
     mut sessions: ResMut<RuntimeTelemetrySessions>,
     models: Query<(
@@ -221,9 +224,10 @@ pub fn retain_modelica_runtime_state(
     // Publisher lifetime is independent of recording settings.
     *recording_revision = signals.recording_revision();
     *catalog_revision = signals.catalog_revision();
-    let Some(settings) = settings else {
+    let (Some(settings), Some(limit)) = (settings, limit) else {
         return;
     };
+    let max_channels = limit.max_channels;
     if !settings.enabled {
         return;
     }
@@ -256,7 +260,7 @@ pub fn retain_modelica_runtime_state(
         let owner_dirty = session.global_owner != global_owner.copied();
         let admission_dirty = layout_dirty
             || session.admission_revision != Some(signals.recording_revision())
-            || session.max_channels != Some(settings.max_channels);
+            || session.max_channels != Some(max_channels);
         let period = 1.0 / settings.default_rate_hz;
         let restarted = session
             .last_sample_time
@@ -318,20 +322,17 @@ pub fn retain_modelica_runtime_state(
                     cached.recorder = signals.admit_scalar(
                         &cached.signal,
                         settings.default_retention,
-                        settings.max_channels,
+                        max_channels,
                     );
                     if cached.recorder.is_none() {
                         warn_once!(
-                            "modelica telemetry: max_channels ({}) reached; additional runtime variables are not retained",
-                            settings.max_channels
+                            "modelica telemetry: max_channels ({max_channels}) reached; additional runtime variables are not retained"
                         );
                         continue;
                     }
                     documents.insert(cached.signal.clone(), model.document);
                 }
-                if cached.recorder.is_none()
-                    && signals.active_scalar_count() >= settings.max_channels
-                {
+                if cached.recorder.is_none() && signals.active_scalar_count() >= max_channels {
                     continue;
                 }
                 if metadata_dirty || needs_admission {
@@ -393,7 +394,7 @@ pub fn retain_modelica_runtime_state(
             .current_time
             .is_finite()
             .then(|| signals.recording_revision());
-        session.max_channels = Some(settings.max_channels);
+        session.max_channels = Some(max_channels);
         if retained_any && signal_source.is_none() {
             commands.entity(entity).try_insert(SignalSource);
         }
@@ -470,6 +471,7 @@ mod tests {
         model.is_compiled = true;
         let mut app = App::new();
         app.insert_resource(TelemetrySettings::default());
+        app.insert_resource(TelemetryChannelLimit::default());
         app.insert_resource(SignalRegistry::default());
         app.init_resource::<RuntimeTelemetrySessions>();
         app.add_systems(
@@ -771,7 +773,7 @@ mod tests {
             .expect("finite admitted observation");
         let (mut app, entity) = app_with_model(ModelicaModel::default(), variables);
         app.world_mut()
-            .resource_mut::<TelemetrySettings>()
+            .resource_mut::<TelemetryChannelLimit>()
             .max_channels = 1;
         let archived = SignalRef::new(Entity::PLACEHOLDER, "archive");
         let live = SignalRef::new(Entity::PLACEHOLDER, "live");
@@ -1001,7 +1003,7 @@ mod tests {
             .expect("finite admitted observation");
         let (mut app, entity) = app_with_model(model, variables);
         app.world_mut()
-            .resource_mut::<TelemetrySettings>()
+            .resource_mut::<TelemetryChannelLimit>()
             .max_channels = 1;
         app.update();
         let signal = {
@@ -1012,7 +1014,7 @@ mod tests {
 
         // Lowering the limit stops admissions, not the existing recorder.
         app.world_mut()
-            .resource_mut::<TelemetrySettings>()
+            .resource_mut::<TelemetryChannelLimit>()
             .max_channels = 0;
         app.world_mut()
             .get_mut::<ModelicaModel>(entity)
@@ -1041,7 +1043,7 @@ mod tests {
         assert_eq!(app.world().resource::<SignalRegistry>().scalar_count(), 0);
 
         app.world_mut()
-            .resource_mut::<TelemetrySettings>()
+            .resource_mut::<TelemetryChannelLimit>()
             .max_channels = 1;
         app.world_mut()
             .get_mut::<ModelicaModel>(entity)

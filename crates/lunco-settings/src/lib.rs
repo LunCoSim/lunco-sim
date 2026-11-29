@@ -39,6 +39,8 @@
 //! After that, mutate `ResMut<PerfHudSettings>` from any system; the
 //! crate persists the change next frame.
 
+pub mod scoped;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -437,20 +439,41 @@ impl AppSettingsExt for App {
 
 /// Is this process a `cargo test` binary?
 ///
-/// Cargo builds test/bench binaries into `target/<profile>/deps/`; real application
-/// binaries live one level up (`target/<profile>/<name>`), examples in `examples/`, and an
-/// installed binary anywhere else. Nothing legitimately *runs* an app from `deps/`, so
-/// "my parent directory is named `deps`" identifies a test harness without libtest
-/// cooperating (it sets no env var we could read).
+/// Cargo builds test/bench binaries into `target/<profile>/deps/`, or, with the
+/// unit-per-directory build layout, into
+/// `<build-dir>/build/<package>/<hash>/out/<crate>-<hash>`. Real application
+/// binaries live at `target/<profile>/<name>`, examples in `examples/`, and an
+/// installed binary anywhere else. Nothing legitimately *runs* an app from
+/// either test location, so the executable's path identifies a test harness
+/// without libtest cooperating (it sets no env var we could read).
 #[cfg(not(target_arch = "wasm32"))]
 fn is_test_binary() -> bool {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| {
-            exe.parent()
-                .map(|dir| dir.file_name() == Some(std::ffi::OsStr::new("deps")))
+        .is_some_and(|exe| is_test_binary_path(&exe))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_test_binary_path(exe: &Path) -> bool {
+    fn name(path: Option<&Path>) -> Option<&str> {
+        path.and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+    }
+    let parent = exe.parent();
+    if name(parent) == Some("deps") {
+        return true;
+    }
+    // <build-dir>/build/<package>/<hash>/out/<crate>-<hash>
+    let hash_dir = parent.and_then(Path::parent);
+    let build_dir = hash_dir.and_then(Path::parent).and_then(Path::parent);
+    name(parent) == Some("out")
+        && name(build_dir) == Some("build")
+        && name(hash_dir).is_some_and(|hash| {
+            name(Some(exe)).is_some_and(|file| {
+                file.strip_suffix(hash)
+                    .is_some_and(|stem| stem.ends_with('-'))
+            })
         })
-        .unwrap_or(false)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1020,6 +1043,24 @@ mod disk_guard_tests {
     /// is right it must say so. If cargo ever stops building test binaries into `deps/`,
     /// this test fails loudly rather than the guard silently opening up and letting the
     /// whole suite write to the developer's real config again.
+    #[test]
+    fn test_binary_layouts_are_recognised_and_app_binaries_are_not() {
+        for test in [
+            "/w/target/debug/deps/lunco_settings-4e64c75a51d355de",
+            "/w/target/debug/build/lunco-settings/4e64c75a51d355de/out/lunco_settings-4e64c75a51d355de",
+        ] {
+            assert!(is_test_binary_path(Path::new(test)), "{test}");
+        }
+        for app in [
+            "/w/target/debug/luncosim",
+            "/w/target/debug/scene_test",
+            "/w/target/debug/build/lunco-settings/4e64c75a51d355de/out/generated",
+            "/opt/lunco/bin/luncosim",
+        ] {
+            assert!(!is_test_binary_path(Path::new(app)), "{app}");
+        }
+    }
+
     #[test]
     fn a_test_binary_is_detected_as_such() {
         assert!(

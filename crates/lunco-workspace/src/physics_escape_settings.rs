@@ -46,53 +46,6 @@ impl SettingsSection for ProjectPhysicsEscapeSettings {
     const KEY: &'static str = PHYSICS_SECTION;
 }
 
-/// The scope that supplied an effective finite-world escape setting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PhysicsEscapeGuardSource {
-    /// System-wide user setting.
-    System,
-    /// Project-local `.lunco/settings.json` override.
-    Project,
-    /// Shared Twin manifest override.
-    Twin,
-}
-
-impl PhysicsEscapeGuardSource {
-    /// Stable source label for presentation and diagnostics.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Project => "project",
-            Self::Twin => "twin",
-        }
-    }
-}
-
-/// Effective finite-world escape setting and its source.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PhysicsEscapeGuardDecision {
-    /// Whether finite static-world bounds contain dynamic bodies.
-    pub enabled: bool,
-    /// Scope which supplied this decision.
-    pub source: PhysicsEscapeGuardSource,
-}
-
-/// Resolve precedence while preserving `false` as an explicit override.
-pub fn resolve_physics_escape_guard(
-    system: bool,
-    project: Option<bool>,
-    twin: Option<bool>,
-) -> PhysicsEscapeGuardDecision {
-    let (enabled, source) = if let Some(value) = twin {
-        (value, PhysicsEscapeGuardSource::Twin)
-    } else if let Some(value) = project {
-        (value, PhysicsEscapeGuardSource::Project)
-    } else {
-        (system, PhysicsEscapeGuardSource::System)
-    };
-    PhysicsEscapeGuardDecision { enabled, source }
-}
-
 /// Read the Twin's optional finite-world escape override without coercion.
 pub fn twin_physics_escape_guard_setting(
     manifest: Option<&lunco_twin::TwinManifest>,

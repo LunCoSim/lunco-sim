@@ -406,6 +406,21 @@ with `setting_default`; the shipped camera-status surface declares `true`.
 Twin settings are authored in `twin.toml`; user-global preferences are stored
 in `<OS config dir>/lunco/settings.json` (or `LUNCOSIM_CONFIG/settings.json`).
 
+#### Scoped settings
+
+A scoped setting has a system value in the user's `lunco/settings.json`, an
+optional project value in `<project>/.lunco/settings.json` under the same
+section and field, and an optional Twin value under its dotted key in
+`[settings]`. Precedence is Twin, project, then system; a missing value
+inherits, and an explicit value always wins over the scopes below it. Every
+scoped setting resolves through `lunco_settings::scoped::resolve`, which
+reports the effective value and its `SettingScope` (`system`, `project`,
+`twin`, or `cli` for a process flag). The workspace reads and validates the
+project and Twin values on the open worker; a malformed value rejects the
+candidate open and keeps the current workspace. `SetTwinSetting` rejects a Twin
+value of the wrong type, and each setting's `SetProject…` command writes or
+removes its project value.
+
 #### Default scene loading
 
 The global `scene.load_default` preference defaults to `true`. A project can
@@ -480,6 +495,25 @@ rejected with a visible error.
 ```toml
 [settings]
 "physics.finite_world_escape_guard" = true
+```
+
+#### Telemetry channel limit
+
+`telemetry.max_channels` bounds the live telemetry channels retained by the
+physics, Modelica and declared-channel producers. The system default is 24,576;
+a project or Twin may set any positive integer. **Settings → General**,
+**Settings → Project** and **Twin settings** edit the three scopes.
+`SetProjectTelemetryChannelLimit` writes or removes the project value, and
+`GetTelemetryChannelLimitSettings` reports all scopes, the effective source,
+and the limit the producers apply.
+
+```json
+{ "telemetry": { "max_channels": 16384 } }
+```
+
+```toml
+[settings]
+"telemetry.max_channels" = 16384
 ```
 
 An explicit scene selected while opening a Twin, including `--scene PATH`,

@@ -7,8 +7,9 @@ use lunco_workbench_core::commands::ResetTwinViewLayout;
 use lunco_workbench_widgets::{UiIcon, icon_button, text_editor};
 use lunco_workspace::{
     PhysicsEscapeGuardSettings, ResetTwinSetting, SceneLoadingCli, SceneLoadingSettings,
-    SetProjectPhysicsEscapeGuard, SetProjectSceneLoading, SetProjectViewStateRestoration,
-    SetTwinSetting, TwinClosed, TwinId, TwinSettingInput, WorkspaceResource,
+    SetProjectPhysicsEscapeGuard, SetProjectSceneLoading, SetProjectTelemetryChannelLimit,
+    SetProjectViewStateRestoration, SetTwinSetting, TwinClosed, TwinId, TwinSettingInput,
+    WorkspaceResource,
 };
 
 use crate::{MenuCtx, Panel, PanelCtx, PanelId, PanelMenuGroup, PanelSlot, WorkbenchMenuRegistry};
@@ -44,6 +45,7 @@ pub(crate) fn refresh_view(workspace: Res<WorkspaceResource>, mut view: ResMut<T
                 .filter(|(key, _)| {
                     key.as_str() != lunco_workspace::scene_settings::SCENE_LOAD_DEFAULT_KEY
                         && key.as_str() != lunco_workspace::FINITE_WORLD_ESCAPE_GUARD_KEY
+                        && key.as_str() != lunco_workspace::TELEMETRY_MAX_CHANNELS_KEY
                 })
                 .map(|(key, value)| TwinSettingRow {
                     key: key.clone(),
@@ -118,6 +120,7 @@ impl Panel for TwinSettingsPanel {
             }
             render_shared_scene_setting(ui, ctx, active_twin);
             render_shared_physics_escape_setting(ui, ctx, active_twin);
+            render_shared_telemetry_channel_limit(ui, ctx, active_twin);
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Find").strong());
@@ -241,6 +244,61 @@ fn render_global_settings(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
     {
         ctx.set_resource(physics);
     }
+    let Some(mut telemetry) = ctx
+        .resource::<lunco_telemetry::TelemetrySettings>()
+        .copied()
+    else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.label("Telemetry channel limit");
+        if ui
+            .add(egui::DragValue::new(&mut telemetry.max_channels).range(0..=usize::MAX))
+            .on_hover_text(
+                "Maximum number of live telemetry channels retained. A project or Twin may override it.",
+            )
+            .changed()
+        {
+            ctx.set_resource(telemetry);
+        }
+    });
+}
+
+/// Edit an optional channel-limit override. Returns the value to commit when
+/// the user applies a new limit (`Some(Some(n))`) or restores inheritance
+/// (`Some(None)`).
+fn channel_limit_override(
+    ui: &mut egui::Ui,
+    salt: &str,
+    current: Option<usize>,
+    inherited: usize,
+    inherit_label: &str,
+    enabled: bool,
+) -> Option<Option<usize>> {
+    let id = ui.id().with(salt);
+    let stored: Option<(Option<usize>, usize)> = ui.data(|data| data.get_temp(id));
+    let mut draft = match stored {
+        Some((seen, draft)) if seen == current => draft,
+        _ => current.unwrap_or(inherited),
+    };
+    let mut commit = None;
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.horizontal(|ui| {
+            // Twin settings store a signed integer, which bounds every scope.
+            ui.add(egui::DragValue::new(&mut draft).range(1..=i64::MAX as usize));
+            if ui
+                .add_enabled(Some(draft) != current, egui::Button::new("Apply"))
+                .clicked()
+            {
+                commit = Some(Some(draft));
+            }
+            if current.is_some() && ui.button(inherit_label).clicked() {
+                commit = Some(None);
+            }
+        });
+    });
+    ui.data_mut(|data| data.insert_temp(id, (current, draft)));
+    commit
 }
 
 fn render_project_settings(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
@@ -280,6 +338,11 @@ fn render_project_settings(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
         return;
     };
     let twin_physics = lunco_workspace::twin_physics_escape_guard_setting(twin.manifest.as_ref());
+    let Some(project_telemetry) = workspace.project_telemetry_settings(id).cloned() else {
+        ui.label("Project telemetry settings are unavailable.");
+        return;
+    };
+    let twin_telemetry = lunco_workspace::twin_telemetry_max_channels(twin.manifest.as_ref());
     let pending = workspace.project_settings_pending(id);
     let error = workspace.project_settings_error(id).map(str::to_owned);
     let Some(global) = ctx.resource::<SceneLoadingSettings>().cloned() else {
@@ -443,6 +506,55 @@ fn render_project_settings(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
             ui.label(error);
         }
     }
+    ui.separator();
+    ui.label("Telemetry channel limit");
+    let Some(system_telemetry) = ctx
+        .resource::<lunco_telemetry::TelemetrySettings>()
+        .copied()
+    else {
+        return;
+    };
+    let project_limit = project_telemetry.max_channels;
+    match project_limit {
+        Some(limit) => ui.weak(format!("This project retains up to {limit} live channels.")),
+        None => ui.weak(format!(
+            "Using the system setting ({}).",
+            system_telemetry.max_channels
+        )),
+    };
+    if let Some(value) = channel_limit_override(
+        ui,
+        "project_telemetry_channel_limit",
+        project_limit,
+        system_telemetry.max_channels,
+        "Use system setting",
+        !pending,
+    ) {
+        ctx.trigger_command(
+            SetProjectTelemetryChannelLimit {
+                twin: id.raw(),
+                value: value.map(|limit| limit as u64),
+            },
+            local_user(),
+        );
+    }
+    match twin_telemetry {
+        Ok(Some(limit)) => {
+            ui.label(format!(
+                "The shared Twin setting overrides this project: {limit} channels."
+            ));
+            if ui.button("Edit Twin telemetry setting...").clicked() {
+                ctx.trigger(lunco_workbench_core::commands::FocusPanel {
+                    id: TWIN_SETTINGS_PANEL_ID.as_str().into(),
+                });
+                ui.close();
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            ui.label(error);
+        }
+    }
 }
 
 fn scene_choice_label(value: bool) -> &'static str {
@@ -593,6 +705,63 @@ fn render_shared_physics_escape_setting(ui: &mut egui::Ui, ctx: &mut PanelCtx, i
     ui.label(
         "Off by default. When enabled, dynamic objects that leave finite static-world bounds are paused; non-finite physics state is always contained.",
     );
+}
+
+fn render_shared_telemetry_channel_limit(ui: &mut egui::Ui, ctx: &mut PanelCtx, id: TwinId) {
+    let Some(workspace) = ctx.resource::<WorkspaceResource>() else {
+        return;
+    };
+    let Some(manifest) = workspace.twin(id).and_then(|twin| twin.manifest.as_ref()) else {
+        return;
+    };
+    let current = match lunco_workspace::twin_telemetry_max_channels(Some(manifest)) {
+        Ok(value) => value,
+        Err(error) => {
+            ui.label(error);
+            return;
+        }
+    };
+    let project = workspace
+        .project_telemetry_settings(id)
+        .and_then(|settings| settings.max_channels);
+    let Some(system) = ctx.resource::<lunco_telemetry::TelemetrySettings>() else {
+        return;
+    };
+    let inherited = lunco_settings::scoped::resolve(system.max_channels, project, None);
+    ui.separator();
+    ui.label("Telemetry channel limit");
+    ui.weak(match current {
+        Some(limit) => format!("This Twin retains up to {limit} live channels."),
+        None => format!(
+            "Using the {} setting ({}).",
+            inherited.source.as_str(),
+            inherited.value
+        ),
+    });
+    if let Some(value) = channel_limit_override(
+        ui,
+        "twin_telemetry_channel_limit",
+        current,
+        inherited.value,
+        "Use project/system setting",
+        true,
+    ) {
+        match value {
+            Some(limit) => ctx.trigger_command(
+                SetTwinSetting {
+                    key: lunco_workspace::TELEMETRY_MAX_CHANNELS_KEY.into(),
+                    value: TwinSettingInput::Integer(limit as i64),
+                },
+                local_user(),
+            ),
+            None => ctx.trigger_command(
+                ResetTwinSetting {
+                    key: lunco_workspace::TELEMETRY_MAX_CHANNELS_KEY.into(),
+                },
+                local_user(),
+            ),
+        }
+    }
 }
 
 fn matches_query(key: &str, query: &str) -> bool {
