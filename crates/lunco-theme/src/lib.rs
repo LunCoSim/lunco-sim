@@ -1339,13 +1339,16 @@ impl Plugin for ThemePlugin {
         app.register_type::<DiagramPresentationSettings>();
         app.init_resource::<Theme>()
             .init_resource::<fonts::FontsInstalled>()
-            .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                publish_active_theme.in_set(ThemeApplySet),
+            // Theme and fonts are context state, not pass content: apply them
+            // to every egui context before any pass of the frame runs, so a
+            // demand-driven pass and the per-frame scene overlay agree.
+            .configure_sets(
+                PostUpdate,
+                ThemeApplySet.before(bevy_egui::EguiPostUpdateSet::EndPass),
             )
             .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                install_fallback_fonts_once,
+                PostUpdate,
+                (publish_active_theme, install_fallback_fonts_once).in_set(ThemeApplySet),
             );
     }
 }
@@ -1368,93 +1371,107 @@ impl Plugin for ThemePlugin {
 /// Change-driven: the clone only happens when `Theme` actually changes (or on the first
 /// frames, until the context exists).
 fn publish_active_theme(
-    mut contexts: bevy_egui::EguiContexts,
+    mut contexts: Query<&mut bevy_egui::EguiContext>,
     theme: Res<Theme>,
     diagrams: Res<DiagramPresentationSettings>,
 ) {
-    let Ok(ctx) = contexts.ctx_mut() else { return };
-    // `is_changed()` covers insertion, so the first successful frame always publishes.
-    // The `get_temp` check re-publishes if egui evicted the entry.
-    let present = ctx.data(|d| d.get_temp::<Arc<Theme>>(active_theme_id()).is_some());
-    if theme.is_changed() || !present {
-        store_active(ctx, &theme);
-        ctx.all_styles_mut(|style| theme.typography.apply_to_style(style));
-    }
-    let key = egui::Id::new("lunco_theme.diagram_authored_colors");
-    if diagrams.is_changed() || ctx.data(|data| data.get_temp::<bool>(key)).is_none() {
-        ctx.data_mut(|data| data.insert_temp(key, diagrams.use_authored_colors));
-    }
-    let hover_key = egui::Id::new("lunco_theme.diagram_hover_values");
-    if diagrams.is_changed() || ctx.data(|data| data.get_temp::<bool>(hover_key)).is_none() {
-        ctx.data_mut(|data| data.insert_temp(hover_key, diagrams.show_hover_values));
+    for mut context in &mut contexts {
+        let ctx = context.get_mut();
+        // `is_changed()` covers insertion, so the first successful frame always
+        // publishes. The `get_temp` check publishes into a context created
+        // later and re-publishes if egui evicted the entry.
+        let present = ctx.data(|d| d.get_temp::<Arc<Theme>>(active_theme_id()).is_some());
+        let mut published = false;
+        if theme.is_changed() || !present {
+            store_active(ctx, &theme);
+            ctx.all_styles_mut(|style| theme.typography.apply_to_style(style));
+            published = true;
+        }
+        let key = egui::Id::new("lunco_theme.diagram_authored_colors");
+        if diagrams.is_changed() || ctx.data(|data| data.get_temp::<bool>(key)).is_none() {
+            ctx.data_mut(|data| data.insert_temp(key, diagrams.use_authored_colors));
+            published = true;
+        }
+        let hover_key = egui::Id::new("lunco_theme.diagram_hover_values");
+        if diagrams.is_changed() || ctx.data(|data| data.get_temp::<bool>(hover_key)).is_none() {
+            ctx.data_mut(|data| data.insert_temp(hover_key, diagrams.show_hover_values));
+            published = true;
+        }
+        if published {
+            // Presentation changed outside any pass; show it on the next one.
+            ctx.request_repaint();
+        }
     }
 }
 
-/// Install the DejaVu fallback once the egui context and font bytes are
-/// available, then short-circuit subsequent frames. Lives here (not in an
-/// `on_startup` system) because the egui context is created on the first
-/// render pass — calling `set_fonts` earlier would be a no-op.
+/// Install the DejaVu fallback into every egui context once the font bytes are
+/// available. Lives in a frame schedule (not `on_startup`) because egui
+/// contexts are created with their cameras, and a context created later (for
+/// example the scene overlay) must receive the same glyph coverage.
 ///
-/// Calling `set_fonts` from inside `EguiPrimaryContextPass` (i.e.
-/// between `ctx.begin_pass` and `ctx.end_pass`) is harmless — egui
-/// queues the FontDefinitions change and applies it on the next
-/// frame's atlas build. While a cold-start download is pending, egui keeps its
+/// `set_fonts` outside a pass is applied by egui at the start of that
+/// context's next pass. While a cold-start download is pending, egui keeps its
 /// default font and installs this fallback when the asset arrives.
 fn install_fallback_fonts_once(
-    mut contexts: bevy_egui::EguiContexts,
-    mut done: ResMut<fonts::FontsInstalled>,
+    mut contexts: Query<&mut bevy_egui::EguiContext>,
+    mut loaded: ResMut<fonts::FontsInstalled>,
     mut initial_attempted: Local<bool>,
     mut font_load: Local<Option<std::sync::mpsc::Receiver<Vec<u8>>>>,
     settings: Res<lunco_settings::DownloadSettings>,
     registry: Option<Res<lunco_assets_datasets::DatasetRegistry>>,
 ) {
-    if done.0 {
-        return;
-    }
-    let Ok(ctx) = contexts.ctx_mut() else {
-        bevy::log::warn!(
-            "[lunco-theme] install_fallback_fonts_once: egui ctx not yet \
-             available; retrying next frame"
-        );
-        return;
-    };
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = &registry;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if let Some(registry) = registry {
-            if !registry.is_scope_scanned(&lunco_assets_datasets::DatasetScope::Engine)
-                || !registry
-                    .state(lunco_assets_runtime::font::DEJAVU_ASSET_ID)
-                    .is_some_and(lunco_assets_datasets::DatasetState::is_installed)
-            {
+    if loaded.0.is_none() {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = &registry;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(registry) = registry {
+                if !registry.is_scope_scanned(&lunco_assets_datasets::DatasetScope::Engine)
+                    || !registry
+                        .state(lunco_assets_runtime::font::DEJAVU_ASSET_ID)
+                        .is_some_and(lunco_assets_datasets::DatasetState::is_installed)
+                {
+                    return;
+                }
+            }
+        }
+        if !*initial_attempted {
+            *initial_attempted = true;
+            bevy::log::info!("[lunco-theme] loading fallback fonts (Greek/math/arrow coverage)…");
+            *font_load = Some(lunco_assets_runtime::font::load_dejavu_sans_bytes(
+                &settings,
+            ));
+        }
+        let Some(receiver) = font_load.as_ref() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(bytes) => {
+                loaded.0 = Some(Arc::new(bytes));
+                *font_load = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                bevy::log::warn!("[lunco-theme] fallback font loader ended without font bytes");
+                *font_load = None;
                 return;
             }
         }
     }
-    if !*initial_attempted {
-        *initial_attempted = true;
-        bevy::log::info!("[lunco-theme] loading fallback fonts (Greek/math/arrow coverage)…");
-        *font_load = Some(lunco_assets_runtime::font::load_dejavu_sans_bytes(
-            &settings,
-        ));
-    }
-    let Some(receiver) = font_load.as_ref() else {
+    let Some(bytes) = loaded.0.as_ref() else {
         return;
     };
-    match receiver.try_recv() {
-        Ok(bytes) => {
-            fonts::install_fallback_fonts_with_bytes(ctx, bytes);
-            done.0 = true;
-            *font_load = None;
+    for mut context in &mut contexts {
+        let ctx = context.get_mut();
+        let marker = fonts::installed_marker();
+        if ctx.data(|data| data.get_temp::<bool>(marker)).is_some() {
+            continue;
         }
-        Err(std::sync::mpsc::TryRecvError::Empty) => {}
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-            bevy::log::warn!("[lunco-theme] fallback font loader ended without font bytes");
-            *font_load = None;
-        }
+        fonts::install_fallback_fonts_with_bytes(ctx, bytes.as_ref().clone());
+        ctx.data_mut(|data| data.insert_temp(marker, true));
+        ctx.request_repaint();
     }
 }
 

@@ -420,9 +420,12 @@ fn run_primary_ui_pass(
         state.outcome = FrameOutcome::Passed;
     }
     let mut result = Ok(());
+    // One bounded zone name per reason, so a capture attributes each pass.
+    let pass_span = info_span!("workbench_ui_pass", reason = reason.label()).entered();
     let output = ctx.run_ui(input, |_| {
         result = world.try_run_schedule(EguiPrimaryContextPass);
     });
+    drop(pass_span);
     let delay = output
         .viewport_output
         .get(&egui::ViewportId::ROOT)

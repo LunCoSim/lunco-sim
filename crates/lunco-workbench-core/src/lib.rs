@@ -61,3 +61,17 @@ pub struct WorkbenchRenderSet;
 /// workbench and authored Bevy UI.
 #[derive(bevy::ecs::schedule::SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ApplicationOverlayRenderSet;
+
+/// Per-frame egui pass for annotations that follow the 3D scene.
+///
+/// Labels projected from scene positions move whenever the camera or their
+/// subject moves, so they are drawn on every rendered frame. They use their own
+/// egui context, composited between the scene and the workbench chrome, so the
+/// chrome's pass can stay demand-driven. Systems in this schedule draw into the
+/// context marked [`SceneOverlayEguiContext`]; it takes no input.
+#[derive(bevy::ecs::schedule::ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SceneOverlayContextPass;
+
+/// Marks the egui context that [`SceneOverlayContextPass`] draws into.
+#[derive(bevy::prelude::Component, Clone, Copy, Debug, Default)]
+pub struct SceneOverlayEguiContext;

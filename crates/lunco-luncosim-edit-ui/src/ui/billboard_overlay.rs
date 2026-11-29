@@ -117,7 +117,10 @@ pub fn draw_billboard_overlay(
         &UiGlobalTransform,
         &InheritedVisibility,
     )>,
-    mut egui_ctx: bevy_egui::EguiContexts,
+    mut overlay: Query<
+        &mut bevy_egui::EguiContext,
+        With<lunco_workbench_core::SceneOverlayEguiContext>,
+    >,
     theme: Option<Res<lunco_theme::Theme>>,
 ) {
     if q_billboards.is_empty() {
@@ -145,7 +148,12 @@ pub fn draw_billboard_overlay(
         GridRot(bevy::math::DQuat::IDENTITY),
     );
     let scene_up_render = (scene_rotation.0 * bevy::math::DVec3::Y).as_vec3();
-    let Ok(ctx) = egui_ctx.ctx_mut() else { return };
+    // Labels follow the scene every frame, so they draw into the per-frame
+    // scene-overlay context rather than the demand-driven chrome pass.
+    let Ok(mut overlay) = overlay.single_mut() else {
+        return;
+    };
+    let ctx = overlay.get_mut();
     let origin = ctx.content_rect().min.to_vec2();
     let clip_rect = panel_rects
         .as_ref()
@@ -290,11 +298,6 @@ pub fn draw_billboard_overlay(
             lunco_workbench_runtime_ui::runtime_ui_input_rect(node, transform)
         })
         .collect();
-    if !placed.is_empty() {
-        // Labels follow projected scene positions, which can move on every
-        // rendered frame; keep the interface pass running while any is shown.
-        painter.ctx().request_repaint();
-    }
     for label in placed {
         let mut visible = vec![label.bg.intersect(clip_rect)];
         for cover in &occluders {

@@ -477,10 +477,8 @@ impl Plugin for AvatarUiPlugin {
         app.add_systems(Update, populate_avatar_status_view);
         app.add_systems(Startup, register_avatar_settings);
         app.add_systems(
-            EguiPrimaryContextPass,
-            draw_rover_name_tags
-                .after(lunco_theme::ThemeApplySet)
-                .before(lunco_workbench_core::WorkbenchRenderSet),
+            lunco_workbench_core::SceneOverlayContextPass,
+            draw_rover_name_tags,
         );
         app.add_systems(
             EguiPrimaryContextPass,
@@ -498,7 +496,10 @@ impl Plugin for AvatarUiPlugin {
 /// camera; rovers behind the camera or off the near plane are skipped
 /// (`world_to_viewport` returns `Err`).
 pub fn draw_rover_name_tags(
-    mut egui_ctx: EguiContexts,
+    mut overlay: Query<
+        &mut bevy_egui::EguiContext,
+        With<lunco_workbench_core::SceneOverlayEguiContext>,
+    >,
     registry: Res<SessionRegistry>,
     profiles: Res<SessionProfiles>,
     settings: Res<RoverNameTagSettings>,
@@ -527,7 +528,12 @@ pub fn draw_rover_name_tags(
         return;
     };
 
-    let Ok(ctx) = egui_ctx.ctx_mut() else { return };
+    // Tags follow the scene every frame, so they draw into the per-frame
+    // scene-overlay context rather than the demand-driven chrome pass.
+    let Ok(mut overlay) = overlay.single_mut() else {
+        return;
+    };
+    let ctx = overlay.get_mut();
 
     let [tr, tg, tb, _] = settings.text_color.to_srgba().to_u8_array();
     let origin = ctx.content_rect().min.to_vec2();
@@ -548,7 +554,6 @@ pub fn draw_rover_name_tags(
         .layer_painter(egui::LayerId::background())
         .with_clip_rect(clip_rect);
 
-    let mut drew_tag = false;
     for (gid, gtf) in q_rovers.iter() {
         let Some(session) = registry.owner_of(gid.get()) else {
             continue;
@@ -604,14 +609,11 @@ pub fn draw_rover_name_tags(
             egui::Color32::from_black_alpha((150.0 * fade) as u8),
         );
         painter.galley(top_left, galley, text_color);
-        drew_tag = true;
-    }
-    if drew_tag {
-        // Tags follow projected rover positions, which can move on every
-        // rendered frame; keep the interface pass running while any is shown.
-        ctx.request_repaint();
     }
 }
+
+/// Final seconds of a toast's lifetime over which it fades out.
+const TOAST_FADE_SECONDS: f32 = 1.0;
 
 /// Draw active [`ScreenNotifications`] toasts as a centered stack near the
 /// top of the screen, newest at the bottom; each fades out over its final second.
@@ -624,8 +626,18 @@ pub fn draw_notifications(mut egui_ctx: EguiContexts, notes: Res<ScreenNotificat
         return;
     }
     let Ok(ctx) = egui_ctx.ctx_mut() else { return };
-    // Toasts fade continuously over their final second.
-    ctx.request_repaint();
+    // Toasts are opaque until their final second and fade continuously in it.
+    // Repaint every frame only while one fades; otherwise wake for the next fade.
+    let next_fade = notes
+        .toasts
+        .iter()
+        .map(|toast| toast.remaining - TOAST_FADE_SECONDS)
+        .fold(f32::INFINITY, f32::min);
+    if next_fade <= 0.0 {
+        ctx.request_repaint();
+    } else if next_fade.is_finite() {
+        ctx.request_repaint_after_secs(next_fade);
+    }
     let painter = ctx.layer_painter(
         lunco_theme::HudTier::General.layer(ctx, egui::Id::new("lunco_notifications")),
     );
@@ -636,7 +648,7 @@ pub fn draw_notifications(mut egui_ctx: EguiContexts, notes: Res<ScreenNotificat
 
     for t in &notes.toasts {
         // Fully opaque until the final second, then linearly fade out.
-        let fade = t.remaining.clamp(0.0, 1.0);
+        let fade = (t.remaining / TOAST_FADE_SECONDS).clamp(0.0, 1.0);
         let a = |base: f32| (base * fade) as u8;
         // Toast backgrounds are severity-specific contrast treatments; the
         // available theme tokens cover the corresponding semantic foregrounds.

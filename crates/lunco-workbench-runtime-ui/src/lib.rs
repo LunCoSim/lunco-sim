@@ -4598,7 +4598,7 @@ fn bind_runtime_ui_to_camera(
                 .spawn((
                     Camera2d,
                     Camera {
-                        order: 2,
+                        order: lunco_workbench_core::presentation::RETAINED_OVERLAY_CAMERA_ORDER,
                         clear_color: bevy::camera::ClearColorConfig::None,
                         ..default()
                     },

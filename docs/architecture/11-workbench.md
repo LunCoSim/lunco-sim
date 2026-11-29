@@ -383,10 +383,22 @@ re-presents the previous pass's paint jobs: render extraction moves
 belong to the pass that produced them and are never replayed. Pass-time geometry
 (`ScenePickGate`, `PanelRects`, `HelpAnchors`) already keeps its last pass.
 
+Annotations that follow the 3D scene (USD billboards, rover name tags) move
+whenever the camera or their subject moves, so they do not live in the chrome
+pass. They draw in `SceneOverlayContextPass` into a second egui context
+(`SceneOverlayEguiContext`) that bevy_egui runs every frame. It reads no input
+and never captures the pointer. The window composites in this order:
+scene camera (0), scene-overlay labels (`SCENE_OVERLAY_CAMERA_ORDER`), workbench
+chrome and its Bevy UI (`EGUI_HOST_CAMERA_ORDER`), retained overlays above the
+dock (`RETAINED_OVERLAY_CAMERA_ORDER`). Both egui cameras share the scene's main
+texture through the same framebuffer synchronization. Theme publication and
+fallback fonts are context state applied in `ThemeApplySet` (`PostUpdate`, before
+any pass) to every egui context, so the two contexts always agree.
+
 Interface code follows egui's contract: content that changes without input asks
-for it — `ctx.request_repaint()` for per-frame motion (labels that follow the 3D
-camera, fading toasts), `ctx.request_repaint_after(dt)` for its own cadence, and
-`UiRepaint::request()` from a non-UI system that changes what the chrome shows.
+for it — `ctx.request_repaint()` while it animates (a fading toast),
+`ctx.request_repaint_after(dt)` for its own cadence, and `UiRepaint::request()`
+from a non-UI system that changes what the chrome shows.
 Everything else read from the world refreshes at the live-content rate, so no
 value is staler than that interval. `Settings > Interface` selects **Adaptive**
 (default, 30 Hz live values) or **Every frame**, and shows the measured pass rate.
