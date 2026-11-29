@@ -3297,7 +3297,7 @@ struct RuntimeUiCollection {
 #[derive(Component)]
 struct RuntimeUiScrollbarThumb;
 
-#[derive(Component, Debug)]
+#[derive(Component, Debug, PartialEq, Eq)]
 struct RuntimeUiCollectionRow {
     host: Entity,
     key: String,
@@ -4891,6 +4891,7 @@ fn reconcile_runtime_ui_collections(
     mut properties: Query<&mut TemplateProperties>,
     styles: Query<&InlineStyle>,
     scrollbars: Query<(), With<bevy_ui_widgets::Scrollbar>>,
+    host_children: Query<&Children>,
     theme: Option<Res<lunco_theme::Theme>>,
 ) {
     let collections_belong_to_active_twin = forms.owner_twin_id
@@ -5060,11 +5061,16 @@ fn reconcile_runtime_ui_collections(
                             });
                         }
                     }
-                    commands.entity(entity).insert(RuntimeUiCollectionRow {
+                    // Rewriting an identical row marks it changed every frame and
+                    // reopens every change-driven UI consumer downstream.
+                    let row = RuntimeUiCollectionRow {
                         host,
                         key: key.clone(),
                         property_names: fields.iter().map(|(name, _)| name.clone()).collect(),
-                    });
+                    };
+                    if rows.get(entity).ok().map(|(_, current)| current) != Some(&row) {
+                        commands.entity(entity).insert(row);
+                    }
                     entity
                 } else {
                     added_row = true;
@@ -5135,7 +5141,16 @@ fn reconcile_runtime_ui_collections(
                     .despawn_related::<Children>()
                     .try_despawn();
             }
-            commands.entity(host).replace_children(&ordered);
+            // Replacing an unchanged child list still marks `Children` changed,
+            // which reopens hierarchy validation, transform propagation and UI
+            // layout for the whole tree on every frame.
+            let current_children = host_children
+                .get(host)
+                .map(|children| &children[..])
+                .unwrap_or(&[]);
+            if current_children != ordered.as_slice() {
+                commands.entity(host).replace_children(&ordered);
+            }
         }
     }
 }
@@ -6358,6 +6373,70 @@ mod tests {
                 .get::<RuntimeUiCollectionRow>(scroll_target)
                 .map(|row| row.key.as_str()),
             Some("ingredient-3")
+        );
+
+        // A settled collection must not report hierarchy or row changes:
+        // change-driven layout, propagation and validation consume them.
+        let settled_since = app.world_mut().change_tick();
+        app.update();
+        let host = app.world().entity(container);
+        assert!(
+            !host
+                .get_ref::<Children>()
+                .expect("host keeps its rows")
+                .last_changed()
+                .is_newer_than(settled_since, app.world().read_change_tick()),
+            "an unchanged collection must not rewrite its host's children"
+        );
+        for (entity, _, _) in query.iter(app.world()) {
+            assert!(
+                !app.world()
+                    .entity(entity)
+                    .get_ref::<RuntimeUiCollectionRow>()
+                    .expect("row keeps its identity")
+                    .last_changed()
+                    .is_newer_than(settled_since, app.world().read_change_tick()),
+                "an unchanged row must not be rewritten"
+            );
+        }
+
+        // Reordering the same keys is still a hierarchy change.
+        let reordered = runtime_ui_data_source_value(
+            "row_key",
+            &[
+                BTreeMap::from([
+                    ("row_key".to_owned(), "ingredient-3".to_owned()),
+                    ("material_value".to_owned(), "Milk".to_owned()),
+                ]),
+                BTreeMap::from([
+                    ("row_key".to_owned(), "ingredient-2".to_owned()),
+                    ("material_value".to_owned(), "Cocoa".to_owned()),
+                ]),
+            ],
+        )
+        .unwrap();
+        app.world_mut()
+            .resource_mut::<EngineExposures>()
+            .writer("factory-studio")
+            .property("ingredient_rows", reordered);
+        app.update();
+        let order = app
+            .world()
+            .get::<Children>(container)
+            .expect("host keeps its rows")
+            .iter()
+            .map(|row| {
+                app.world()
+                    .get::<RuntimeUiCollectionRow>(row)
+                    .map(|row| row.key.clone())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            order,
+            [
+                Some("ingredient-3".to_owned()),
+                Some("ingredient-2".to_owned())
+            ]
         );
     }
 
