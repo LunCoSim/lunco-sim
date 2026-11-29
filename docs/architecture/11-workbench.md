@@ -403,6 +403,17 @@ Everything else read from the world refreshes at the live-content rate, so no
 value is staler than that interval. `Settings > Interface` selects **Adaptive**
 (default, 30 Hz live values) or **Every frame**, and shows the measured pass rate.
 
+Frame pacing (`frame_pacing` setting, `Settings > Interface > Frame rate`)
+paces the focused window to a target rate, 120 FPS by default. The `FramePace`
+schedule runs after `Last` and waits until the frame's slot with a
+high-resolution sleep and a short final spin; a frame that overruns starts the
+next slot from its own end, so pacing never produces catch-up bursts. Pacing
+evens out frames that finish early and keeps sustained load below the
+processor's power limit; it cannot shorten a frame whose work exceeds the
+slot. Continuous pacing demand (offline recording, `--no-throttle`) and
+`SimulationExecutionMode::MaxSpeed` run unpaced, and unfocused windows keep
+the host's reactive update modes.
+
 ### 3.2 Contract-only integrations
 
 `WorkbenchRenderSet` and `ApplicationOverlayRenderSet` are scheduling labels,
@@ -1329,6 +1340,7 @@ crates):
 | `welcome_progress` | `lunco-modelica-ui` | Open-count progress for the Welcome learning paths |
 | `perf_hud` | `lunco-workbench` | Performance HUD visibility and live status-bar diagnostics |
 | `interface_refresh` | `lunco-workbench` | Interface pass scheduling (`adaptive`/`every_frame`) and the live-content refresh rate |
+| `frame_pacing` | `lunco-workbench` | Focused-window frame-rate target (`target_fps`; `null` is uncapped) |
 | `input_overlay` | `lunco-input-ui` | Input HUD visibility for recording and observation |
 | `download` | `lunco-settings` | Shared download concurrency, attempt budget, exponential backoff, and delay cap |
 | `journal` | `lunco-twin-journal` | Retention, blob commit policy (`twin.toml` may override) |
