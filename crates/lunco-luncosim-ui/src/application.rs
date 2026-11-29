@@ -20,6 +20,19 @@ enum LunCoSimRenderProfile {
     Fast,
 }
 
+/// Minimum AsyncCompute threads for the interactive window. Bevy compiles
+/// render pipelines on this pool, and the first frame's upscaling pass waits
+/// for its blit pipeline behind every pipeline queued for that frame. Bevy's
+/// 25% share rounds to one thread on a 4-core machine, so a cold first start
+/// (empty GPU shader cache) serialized those compiles and froze the window.
+const ASYNC_COMPUTE_MIN_THREADS: usize = 2;
+
+/// Minimum Compute threads, Bevy's own split on a 4-core machine. Compute
+/// receives the threads left after IO and AsyncCompute, so raising the async
+/// minimum alone would take a thread from parallel ECS systems; this keeps it,
+/// oversubscribing small machines only while async work is running.
+const COMPUTE_MIN_THREADS: usize = 2;
+
 fn parse_render_profile(args: &[String]) -> Result<LunCoSimRenderProfile, String> {
     let mut profile = LunCoSimRenderProfile::Standard;
     let mut index = 0;
@@ -747,6 +760,8 @@ fn default_plugins_with_profile(
 
     let mut task_pool_options = bevy::app::TaskPoolOptions::default();
     task_pool_options.max_total_threads = num_cpus::get_physical().max(1);
+    task_pool_options.async_compute.min_threads = ASYNC_COMPUTE_MIN_THREADS;
+    task_pool_options.compute.min_threads = COMPUTE_MIN_THREADS;
 
     let group = DefaultPlugins
         .set(bevy::pbr::PbrPlugin {
@@ -756,7 +771,9 @@ fn default_plugins_with_profile(
         })
         .set(bevy::app::TaskPoolPlugin { task_pool_options })
         .set(AssetPlugin {
-            file_path: lunco_assets_core::assets_dir_abs()?.to_string_lossy().to_string(),
+            file_path: lunco_assets_core::assets_dir_abs()?
+                .to_string_lossy()
+                .to_string(),
             // File watching is an interactive authoring capability. Offscreen
             // runs must be deterministic and must not allocate OS watcher
             // resources; scene tests and render capture use explicit paths.
