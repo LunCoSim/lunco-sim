@@ -89,6 +89,7 @@ num_cpus = { workspace = true }
 
 lunco-api-contracts = { path = "../lunco-api-contracts" }
 lunco-api = { path = "../lunco-api" }
+lunco-render-api = { path = "../lunco-render-api" }
 lunco-api-core = { path = "../lunco-api-core" }
 lunco-api-transport = { path = "../lunco-api-transport", default-features = false, optional = true }
 lunco-updater = { path = "../lunco-updater", optional = true }

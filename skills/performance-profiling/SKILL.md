@@ -2077,6 +2077,17 @@ measure ordering cost separately from numerical correctness.
 
 ## Evidence
 
+Read what the frame is asked to do before attributing its time. `RenderInventory`
+reports mesh entities, visible and shadow-casting meshes, shadowed lights and
+cameras; `ScheduleInventory` reports each schedule's exclusive, main-thread-only
+and sync-point systems and its most-written resources; `CosimStatus` reports each
+Modelica participant's observed variables, inputs, outputs and parameters.
+A `tracy` build enables Bevy's per-system spans (thousands per frame), which
+inflate the gaps between systems and skew attribution toward many small
+systems. For attribution that matches the product, capture with
+`RUST_LOG="info,bevy_ecs::system::function_system=warn,bevy_ecs::schedule::executor=warn"`
+so schedule and application zones remain; take FPS from a build without `tracy`.
+
 For frame distributions, query `EnginePerformance` after a quiet measurement
 window. It reads the core health owner's chronological raw frame history, including
 while simulation is paused; `frame_sample_count` identifies the last observation

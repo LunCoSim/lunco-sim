@@ -218,6 +218,7 @@ members = [
     "crates/lunco-render",
     "crates/lunco-render-recovery",
     "crates/lunco-render-bevy",
+    "crates/lunco-render-api",
     "crates/lunco-obstacle-field",
     "crates/lunco-physics",
     "crates/lunco-readiness",

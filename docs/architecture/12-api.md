@@ -24,6 +24,18 @@ through to process-local entity bits. Peer serialization similarly rejects an
 entity without a global identity. The explicit `sync_local` role substitutes the
 local placeholder at that boundary.
 
+`ScheduleInventory` (owner `lunco-api`) reports the structure of every built
+schedule: system count, exclusive and main-thread-only systems by name, deferred
+systems, `apply_deferred` sync points, and the components/resources written by
+the most systems. A running schedule is checked out of `Schedules`, so the
+snapshot is captured in `First` and `Last` and rebuilt only when a schedule's
+system count changes. `RenderInventory` (owner `lunco-render-api`, windowed
+hosts only) reports entity and mesh counts with current view visibility and
+shadow participation, lights by kind with shadow maps, every camera, and the
+scene parts contributing the most mesh entities (`group_depth`, `group_limit`).
+Together with `CosimStatus` participant sizes they describe what each frame is
+asked to do, separately from how long it takes.
+
 `EnginePerformance` exposes the core runtime's bounded render-frame history,
 latest FPS/frame diagnostics, retained capacity and process-scoped sample counter.
 Use this render-cadence query for frame distributions, including while simulation
@@ -632,7 +644,9 @@ propagated wire values by default. For fleet diagnostics, pass
 `{"include_values":false}` to omit input/output maps and verbose model/error
 strings; timing, status, counts, and bounded worker diagnostics remain available.
 Compact error status is `Error`; the default full view includes its reason.
-Both views retain `modelica_construction_profile` with worker task timings.
+Both views retain `modelica_construction_profile` with worker task timings and
+the participant's size: `modelica_var_count` (observed variables),
+`input_count`, `output_count`, and `modelica_parameter_count`.
 Uninstalled values are unavailable. Root `last_coupled_initialization` retains
 the current scene's
 last successful certification receipt (`scene_generation`, `solver_id`,
@@ -663,6 +677,9 @@ curl -X POST http://127.0.0.1:4101/api/commands \
         "vy": 3.04,
         "has_simcomponent": true,
         "modelica_var_count": 7,
+        "input_count": 1,
+        "output_count": 2,
+        "modelica_parameter_count": 4,
         "modelica_current_time": 9.62,
         "netForce": 44.16,
         "force_y_input": 44.16,

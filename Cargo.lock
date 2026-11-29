@@ -9510,6 +9510,7 @@ dependencies = [
  "lunco-notifications-core",
  "lunco-readiness",
  "lunco-render",
+ "lunco-render-api",
  "lunco-render-bevy",
  "lunco-render-recovery",
  "lunco-scene-camera",
@@ -10311,6 +10312,15 @@ dependencies = [
  "lunco-hooks",
  "lunco-settings",
  "serde",
+]
+
+[[package]]
+name = "lunco-render-api"
+version = "0.1.0-dev"
+dependencies = [
+ "bevy",
+ "lunco-api",
+ "lunco-api-core",
 ]
 
 [[package]]

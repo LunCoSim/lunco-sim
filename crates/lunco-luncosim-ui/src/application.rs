@@ -605,6 +605,7 @@ fn build_gui_app_with_profile(
             info!("[render] fast profile enabled");
         }
         app.add_plugins(lunco_render_bevy::LuncoRenderPlugin);
+        app.add_plugins(lunco_render_api::RenderApiQueriesPlugin);
     }
     app.add_plugins(LunCoSimSimulationPlugin);
     app.add_plugins(LunCoSimRuntimePlugin {
@@ -756,7 +757,9 @@ fn default_plugins_with_profile(
         })
         .set(bevy::app::TaskPoolPlugin { task_pool_options })
         .set(AssetPlugin {
-            file_path: lunco_assets_core::assets_dir_abs()?.to_string_lossy().to_string(),
+            file_path: lunco_assets_core::assets_dir_abs()?
+                .to_string_lossy()
+                .to_string(),
             // File watching is an interactive authoring capability. Offscreen
             // runs must be deterministic and must not allocate OS watcher
             // resources; scene tests and render capture use explicit paths.

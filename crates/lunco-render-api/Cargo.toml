@@ -1,0 +1,14 @@
+[package]
+name = "lunco-render-api"
+version = "0.1.0-dev"
+edition = "2024"
+license.workspace = true
+description = "API query providers for render-world inventory: meshes, visibility, shadow casters, lights and cameras"
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_light"] }
+lunco-api = { path = "../lunco-api" }
+lunco-api-core = { path = "../lunco-api-core" }
+
+[lints]
+workspace = true

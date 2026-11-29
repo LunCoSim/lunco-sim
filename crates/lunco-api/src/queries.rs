@@ -14,6 +14,9 @@ pub mod modelica;
 pub use modelica::ReadModelicaStepSamplesProvider;
 mod performance;
 pub use performance::EnginePerformanceProvider;
+mod schedules;
+pub(crate) use schedules::install as install_schedule_inventory;
+pub use schedules::{ScheduleInventory, ScheduleInventoryEntry, ScheduleInventoryProvider};
 
 pub(crate) fn query_schema(
     name: &'static str,
@@ -885,6 +888,7 @@ pub fn register_builtin_queries(registry: &mut ApiQueryRegistry) {
     registry.register(ReadSessionInputArchiveExportProvider);
     registry.register(ReadExposuresProvider);
     registry.register(EnginePerformanceProvider);
+    registry.register(ScheduleInventoryProvider);
 }
 
 // ─── ApiVisibility ─────────────────────────────────────────────────────
