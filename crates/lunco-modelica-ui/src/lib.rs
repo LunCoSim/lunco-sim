@@ -68,12 +68,17 @@ impl Plugin for ModelicaPlugin {
             );
         pretty::set_options(pretty::PrettyOptions::tabs());
 
-        app.init_resource::<FrameTimeProbe>();
-        app.add_systems(First, frame_time_probe_start);
-        app.add_systems(PreUpdate, frame_time_probe_pre_update_end);
-        app.add_systems(Update, frame_time_probe_update_end);
-        app.add_systems(PostUpdate, frame_time_probe_post_update_end);
-        app.add_systems(Last, (sim_focus_pace, frame_time_probe_end).chain());
+        // The frame-time probe is an opt-in diagnostic: its schedule-boundary
+        // timers exist only when `LUNCO_FRAME_PROBE` is set at startup.
+        if std::env::var_os("LUNCO_FRAME_PROBE").is_some() {
+            app.init_resource::<FrameTimeProbe>();
+            app.add_systems(First, frame_time_probe_start);
+            app.add_systems(PreUpdate, frame_time_probe_pre_update_end);
+            app.add_systems(Update, frame_time_probe_update_end);
+            app.add_systems(PostUpdate, frame_time_probe_post_update_end);
+            app.add_systems(Last, frame_time_probe_end.after(sim_focus_pace));
+        }
+        app.add_systems(Last, sim_focus_pace);
     }
 }
 
@@ -230,8 +235,7 @@ fn frame_time_probe_end(mut probe: ResMut<FrameTimeProbe>) {
         .last_edit
         .map(|t| t.elapsed().as_secs_f64() < 5.0)
         .unwrap_or(false);
-    let probe_enabled = std::env::var_os("LUNCO_FRAME_PROBE").is_some();
-    if probe_enabled && (dt_ms > 30.0 || in_window) {
+    if dt_ms > 30.0 || in_window {
         bevy::log::info!(
             "[FrameTimeProbe] total={dt_ms:.0}ms pre={:.0} update={:.0} post={:.0} last={last_ms:.0}{}",
             probe.pre_update_ms,
