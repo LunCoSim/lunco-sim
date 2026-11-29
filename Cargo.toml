@@ -718,7 +718,7 @@ bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "c7582e05fadde13
 bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "b33d65990122c80aa73f835cd0c77d5a22ab4dd0" }
 # Exact retained camera visibility and batched local/directional shadow caster membership.
 bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "4f66e4bc7b04782681d454e400308b85e49df1c3" }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "4f66e4bc7b04782681d454e400308b85e49df1c3" }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "b29550ff050b735565c1adb23fdc8676f729bdf7" }
 # Native prepared uniforms and persistent shadow allocation/layer leases.
 bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "994611cd8cf2d286958a14daa1047622fafa436f" }
 bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "4cea221a4792adb3922abffd522b5c779b5b5c0f" }
