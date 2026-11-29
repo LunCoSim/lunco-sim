@@ -548,6 +548,7 @@ pub fn draw_rover_name_tags(
         .layer_painter(egui::LayerId::background())
         .with_clip_rect(clip_rect);
 
+    let mut drew_tag = false;
     for (gid, gtf) in q_rovers.iter() {
         let Some(session) = registry.owner_of(gid.get()) else {
             continue;
@@ -603,6 +604,12 @@ pub fn draw_rover_name_tags(
             egui::Color32::from_black_alpha((150.0 * fade) as u8),
         );
         painter.galley(top_left, galley, text_color);
+        drew_tag = true;
+    }
+    if drew_tag {
+        // Tags follow projected rover positions, which can move on every
+        // rendered frame; keep the interface pass running while any is shown.
+        ctx.request_repaint();
     }
 }
 
@@ -617,6 +624,8 @@ pub fn draw_notifications(mut egui_ctx: EguiContexts, notes: Res<ScreenNotificat
         return;
     }
     let Ok(ctx) = egui_ctx.ctx_mut() else { return };
+    // Toasts fade continuously over their final second.
+    ctx.request_repaint();
     let painter = ctx.layer_painter(
         lunco_theme::HudTier::General.layer(ctx, egui::Id::new("lunco_notifications")),
     );

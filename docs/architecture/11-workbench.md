@@ -363,6 +363,34 @@ heuristic is allowed. The tutorial draw systems are chained within that layer,
 so HUD, spotlight, coach, and recovery surfaces do not depend on scheduler
 interleaving.
 
+### 3.1a Interface pass scheduling
+
+The workbench owns the primary egui context's pass
+(`EguiContextSettings::run_manually`); bevy_egui never begins it. In `PostUpdate`,
+inside `EguiPostUpdateSet::EndPass` and before bevy_egui's context loop,
+`WorkbenchUiPassSet` decides whether the pass runs, then runs
+`EguiPrimaryContextPass` exactly as bevy_egui would. The decision sees the whole
+frame: pending input (events, files, focus, window size and scale), egui's own
+repaint deadline (`ViewportOutput::repaint_delay` of the previous pass, plus any
+request made between passes), `UiRepaint::request()` from code outside the pass,
+pending window screenshots and an active offline recording, and the
+live-content interval of the `interface_refresh` setting.
+
+A frame without a pass leaves the accumulated input in `EguiInput`, removes the
+output buffer so bevy_egui's output processing keeps platform state, and
+re-presents the previous pass's paint jobs: render extraction moves
+`EguiRenderOutput` every frame, so the scheduler retains a copy. Texture deltas
+belong to the pass that produced them and are never replayed. Pass-time geometry
+(`ScenePickGate`, `PanelRects`, `HelpAnchors`) already keeps its last pass.
+
+Interface code follows egui's contract: content that changes without input asks
+for it — `ctx.request_repaint()` for per-frame motion (labels that follow the 3D
+camera, fading toasts), `ctx.request_repaint_after(dt)` for its own cadence, and
+`UiRepaint::request()` from a non-UI system that changes what the chrome shows.
+Everything else read from the world refreshes at the live-content rate, so no
+value is staler than that interval. `Settings > Interface` selects **Adaptive**
+(default, 30 Hz live values) or **Every frame**, and shows the measured pass rate.
+
 ### 3.2 Contract-only integrations
 
 `WorkbenchRenderSet` and `ApplicationOverlayRenderSet` are scheduling labels,
@@ -1288,6 +1316,7 @@ crates):
 | `modelica.editor` | `lunco-modelica-ui` | Source editor word-wrap, tab width, auto-format-on-save |
 | `welcome_progress` | `lunco-modelica-ui` | Open-count progress for the Welcome learning paths |
 | `perf_hud` | `lunco-workbench` | Performance HUD visibility and live status-bar diagnostics |
+| `interface_refresh` | `lunco-workbench` | Interface pass scheduling (`adaptive`/`every_frame`) and the live-content refresh rate |
 | `input_overlay` | `lunco-input-ui` | Input HUD visibility for recording and observation |
 | `download` | `lunco-settings` | Shared download concurrency, attempt budget, exponential backoff, and delay cap |
 | `journal` | `lunco-twin-journal` | Retention, blob commit policy (`twin.toml` may override) |

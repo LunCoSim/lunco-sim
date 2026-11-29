@@ -290,6 +290,11 @@ pub fn draw_billboard_overlay(
             lunco_workbench_runtime_ui::runtime_ui_input_rect(node, transform)
         })
         .collect();
+    if !placed.is_empty() {
+        // Labels follow projected scene positions, which can move on every
+        // rendered frame; keep the interface pass running while any is shown.
+        painter.ctx().request_repaint();
+    }
     for label in placed {
         let mut visible = vec![label.bg.intersect(clip_rect)];
         for cover in &occluders {
