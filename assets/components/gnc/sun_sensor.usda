@@ -1,0 +1,47 @@
+#usda 1.0
+(
+    defaultPrim = "SunSensor"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Coarse sun sensor head: an environment probe on the sensor mount and the LunCo.Sensors.SunSensor detector model. Boresight is mount +Z."
+)
+
+def Xform "SunSensor" (
+    kind = "component"
+    doc = "Sun sensor head. Place this prim on the face it serves with +Z along that face's normal. Probe supplies the true Sun direction and disc visibility in the mount frame; Sensor reports only what the head can measure inside its field of view."
+)
+{
+    def "Probe" (
+        prepend references = @lunco://components/environment/probe.usda@</EnvironmentProbe>
+    )
+    {
+    }
+    def Scope "Sensor" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+        doc = "Detector model: field-of-view and visibility gate on the probe's true Sun facts."
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Sensors/SunSensor.mo@
+        uniform bool lunco:program:realtimeSafe = true
+        custom double parameters:field_of_view_half_angle_deg = 85.0 (
+            doc = "Detector half-angle about boresight +Z, deg. Study value for a cosine coarse sun sensor."
+        )
+        custom double parameters:visibility_threshold = 0.5 (
+            doc = "Minimum visible fraction of the solar disc for a valid measurement."
+        )
+        custom double outputs:measured_x = 0.0
+        custom double outputs:measured_y = 0.0
+        custom double outputs:measured_z = 0.0
+        custom double outputs:sun_valid = 0.0
+        custom double outputs:off_boresight_deg = 0.0
+        custom double inputs:sun_direction_x
+        double inputs:sun_direction_x.connect = </SunSensor/Probe.outputs:sun_direction_x>
+        custom double inputs:sun_direction_y
+        double inputs:sun_direction_y.connect = </SunSensor/Probe.outputs:sun_direction_y>
+        custom double inputs:sun_direction_z
+        double inputs:sun_direction_z.connect = </SunSensor/Probe.outputs:sun_direction_z>
+        custom double inputs:sun_visibility
+        double inputs:sun_visibility.connect = </SunSensor/Probe.outputs:sun_visibility>
+    }
+}

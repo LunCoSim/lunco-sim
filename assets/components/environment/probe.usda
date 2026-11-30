@@ -2,16 +2,12 @@
 (
     defaultPrim = "EnvironmentProbe"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
+    doc = "Explicit source of local environment signals. The probe's transform defines the mount frame. LunCoSim publishes gravity and the Sun's direction, apparent radius, visibility and irradiance onto schema-declared outputs; LunCoSightLine children reach other targets. Consumers select those facts with ordinary USD connections. The probe has no solver and no policy."
 )
 
-# Explicit source of local environment signals.
-#
-# The probe's transform defines the mount frame. LunCoSim publishes gravity and
-# requested target directions onto schema-declared outputs; consumers select
-# those facts with ordinary USD connections. The probe has no solver and no policy.
 def Xform "EnvironmentProbe" (
-    doc = "Mount-frame source for local gravity and requested target directions."
+    doc = "Mount-frame source for local gravity, the Sun's geometry and visibility, and child sight lines."
     kind = "component"
     prepend apiSchemas = ["LunCoEnvironmentProbeAPI"]
 )
