@@ -618,6 +618,7 @@ fn build_gui_app_with_profile(
             info!("[render] fast profile enabled");
         }
         app.add_plugins(lunco_render_bevy::LuncoRenderPlugin);
+        app.add_plugins(lunco_render_api::RenderApiQueriesPlugin);
     }
     app.add_plugins(LunCoSimSimulationPlugin);
     app.add_plugins(LunCoSimRuntimePlugin {

@@ -34,10 +34,15 @@
 
 use bevy_egui::egui;
 
-/// Marker resource: set after the fonts are installed, so the
-/// install system short-circuits on every subsequent frame.
+/// Fallback font bytes once loaded. Every egui context installs them once;
+/// a context created later receives them on its first frame.
 #[derive(bevy::prelude::Resource, Default)]
-pub struct FontsInstalled(pub bool);
+pub struct FontsInstalled(pub Option<std::sync::Arc<Vec<u8>>>);
+
+/// egui memory key marking a context that already has the fallback fonts.
+pub(crate) fn installed_marker() -> egui::Id {
+    egui::Id::new("lunco_theme.fallback_fonts_installed")
+}
 
 /// Install the font bytes supplied by the shared asset runtime.
 pub fn install_fallback_fonts_with_bytes(ctx: &egui::Context, dejavu: Vec<u8>) {

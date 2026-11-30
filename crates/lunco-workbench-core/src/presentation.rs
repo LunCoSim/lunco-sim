@@ -10,6 +10,15 @@ use crate::{PanelCtx, PanelId};
 #[derive(bevy::prelude::Component)]
 pub struct WorkbenchOverlayCamera;
 
+/// Window composition order. The scene camera renders at order 0.
+///
+/// Scene-overlay labels follow the scene and stay beneath all interface.
+pub const SCENE_OVERLAY_CAMERA_ORDER: isize = 1;
+/// The workbench chrome's egui host and the Bevy UI it carries.
+pub const EGUI_HOST_CAMERA_ORDER: isize = 2;
+/// Retained overlays that stack above the dock shell.
+pub const RETAINED_OVERLAY_CAMERA_ORDER: isize = 3;
+
 /// Screen-space rectangles of named UI landmarks, refreshed by their renderers.
 ///
 /// Guided overlays and other presentation adapters use these stable keys to

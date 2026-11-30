@@ -69,6 +69,7 @@ use std::sync::Arc;
 
 mod accessibility;
 mod authored_perspectives;
+mod frame_pacing;
 mod keybindings;
 mod layout_render;
 mod navigation;
@@ -76,6 +77,7 @@ mod render;
 mod resource_preview;
 mod session;
 mod twin_settings;
+mod ui_refresh;
 mod viewport;
 
 use lunco_workbench_layout::sanitize_dock_fractions;
@@ -591,7 +593,12 @@ register_commands!(on_focus_panel, on_open_tab, on_close_tab);
 // The session binding (WorkspaceResource, WorkspacePlugin, add/close events)
 // lives in `lunco-workspace` now — consumers import it from there directly.
 // `session` here is just the workbench-side recents persistence.
+pub use frame_pacing::{FRAME_RATE_CHOICES, FRAME_RATE_RANGE, FramePace, FramePacingSettings};
 use lunco_workspace::WorkspaceResource;
+pub use ui_refresh::{
+    InterfaceRefreshMode, InterfaceRefreshSettings, LIVE_REFRESH_HZ_CHOICES, LIVE_REFRESH_HZ_RANGE,
+    UiPassReason, UiPassStats, UiRepaint, WorkbenchUiPassSet,
+};
 pub use viewport::{ViewportPanel, WorkbenchEguiHost, WorkbenchViewportPlugin};
 
 /// Resolve the one themed surface used behind ordinary workbench panels.
@@ -734,6 +741,17 @@ impl Plugin for WorkbenchPlugin {
             }
         }
         accessibility::install(app);
+        // The workbench owns the primary egui pass and runs it on demand.
+        ui_refresh::install(app);
+        frame_pacing::install(app);
+        app.add_systems(
+            Startup,
+            (
+                frame_pacing::register_settings_submenu,
+                ui_refresh::register_settings_submenu,
+            )
+                .chain(),
+        );
         if !app.is_plugin_added::<bevy_egui::EguiPlugin>() {
             app.add_plugins(bevy_egui::EguiPlugin {
                 // egui owns the workbench chrome and its transient surfaces:

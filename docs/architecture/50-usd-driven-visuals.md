@@ -414,8 +414,13 @@ independent segments preserve contact breaks, and one streaming source per
 wheel/terrain remains stable across landing. The terrain shader paints the
 footprint on its own fragments, so width edges and the centreline follow LOD,
 geomorph and elevation without height-fitting vertices or per-history terrain
-samples. Non-DEM static supports use solved contact-plane triangle strips;
-terrain tracks never acquire an independent mesh. Neither product edits USD,
+samples. Non-DEM static supports use solved contact-plane triangle strips,
+split into meshes of 256 contact points; each chunk begins at the previous
+chunk's last point. Point ids are contiguous per lane and never reused, and
+only the newest point moves in place, so a chunk is identified by its width,
+first and last ids and its newest point. Recorded chunks are compared in
+constant time and never rebuilt: per-update ribbon work is one chunk whatever
+the retained history. Terrain tracks never acquire an independent mesh. Neither product edits USD,
 alters physics, or models terrain deformation.
 
 The annotation owner indexes exact retained segments in a fixed DEM-local grid.

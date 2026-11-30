@@ -363,6 +363,57 @@ heuristic is allowed. The tutorial draw systems are chained within that layer,
 so HUD, spotlight, coach, and recovery surfaces do not depend on scheduler
 interleaving.
 
+### 3.1a Interface pass scheduling
+
+The workbench owns the primary egui context's pass
+(`EguiContextSettings::run_manually`); bevy_egui never begins it. In `PostUpdate`,
+inside `EguiPostUpdateSet::EndPass` and before bevy_egui's context loop,
+`WorkbenchUiPassSet` decides whether the pass runs, then runs
+`EguiPrimaryContextPass` exactly as bevy_egui would. The decision sees the whole
+frame: pending input (events, files, focus, window size and scale), egui's own
+repaint deadline (`ViewportOutput::repaint_delay` of the previous pass, plus any
+request made between passes), `UiRepaint::request()` from code outside the pass,
+pending window screenshots and an active offline recording, and the
+live-content interval of the `interface_refresh` setting.
+
+A frame without a pass leaves the accumulated input in `EguiInput`, removes the
+output buffer so bevy_egui's output processing keeps platform state, and
+re-presents the previous pass's paint jobs: render extraction moves
+`EguiRenderOutput` every frame, so the scheduler retains a copy. Texture deltas
+belong to the pass that produced them and are never replayed. Pass-time geometry
+(`ScenePickGate`, `PanelRects`, `HelpAnchors`) already keeps its last pass.
+
+Annotations that follow the 3D scene (USD billboards, rover name tags) move
+whenever the camera or their subject moves, so they do not live in the chrome
+pass. They draw in `SceneOverlayContextPass` into a second egui context
+(`SceneOverlayEguiContext`) that bevy_egui runs every frame. It reads no input
+and never captures the pointer. The window composites in this order:
+scene camera (0), scene-overlay labels (`SCENE_OVERLAY_CAMERA_ORDER`), workbench
+chrome and its Bevy UI (`EGUI_HOST_CAMERA_ORDER`), retained overlays above the
+dock (`RETAINED_OVERLAY_CAMERA_ORDER`). Both egui cameras share the scene's main
+texture through the same framebuffer synchronization. Theme publication and
+fallback fonts are context state applied in `ThemeApplySet` (`PostUpdate`, before
+any pass) to every egui context, so the two contexts always agree.
+
+Interface code follows egui's contract: content that changes without input asks
+for it — `ctx.request_repaint()` while it animates (a fading toast),
+`ctx.request_repaint_after(dt)` for its own cadence, and `UiRepaint::request()`
+from a non-UI system that changes what the chrome shows.
+Everything else read from the world refreshes at the live-content rate, so no
+value is staler than that interval. `Settings > Interface` selects **Adaptive**
+(default, 30 Hz live values) or **Every frame**, and shows the measured pass rate.
+
+Frame pacing (`frame_pacing` setting, `Settings > Interface > Frame rate`)
+paces the focused window to a target rate, 120 FPS by default. The `FramePace`
+schedule runs after `Last` and waits until the frame's slot with a
+high-resolution sleep and a short final spin; a frame that overruns starts the
+next slot from its own end, so pacing never produces catch-up bursts. Pacing
+evens out frames that finish early and keeps sustained load below the
+processor's power limit; it cannot shorten a frame whose work exceeds the
+slot. Continuous pacing demand (offline recording, `--no-throttle`) and
+`SimulationExecutionMode::MaxSpeed` run unpaced, and unfocused windows keep
+the host's reactive update modes.
+
 ### 3.2 Contract-only integrations
 
 `WorkbenchRenderSet` and `ApplicationOverlayRenderSet` are scheduling labels,
@@ -1288,6 +1339,8 @@ crates):
 | `modelica.editor` | `lunco-modelica-ui` | Source editor word-wrap, tab width, auto-format-on-save |
 | `welcome_progress` | `lunco-modelica-ui` | Open-count progress for the Welcome learning paths |
 | `perf_hud` | `lunco-workbench` | Performance HUD visibility and live status-bar diagnostics |
+| `interface_refresh` | `lunco-workbench` | Interface pass scheduling (`adaptive`/`every_frame`) and the live-content refresh rate |
+| `frame_pacing` | `lunco-workbench` | Focused-window frame-rate target (`target_fps`; `null` is uncapped) |
 | `input_overlay` | `lunco-input-ui` | Input HUD visibility for recording and observation |
 | `download` | `lunco-settings` | Shared download concurrency, attempt budget, exponential backoff, and delay cap |
 | `journal` | `lunco-twin-journal` | Retention, blob commit policy (`twin.toml` may override) |

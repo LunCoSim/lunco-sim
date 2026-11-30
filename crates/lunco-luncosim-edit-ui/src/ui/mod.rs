@@ -823,12 +823,13 @@ impl Plugin for SceneEditUiPlugin {
             )
             .add_systems(
                 bevy_egui::EguiPrimaryContextPass,
-                (
-                    billboard_overlay::draw_billboard_overlay,
-                    scene_context_menu::draw_scene_context_menu,
-                )
+                scene_context_menu::draw_scene_context_menu
                     .after(lunco_theme::ThemeApplySet)
                     .before(lunco_workbench_core::WorkbenchRenderSet),
+            )
+            .add_systems(
+                lunco_workbench_core::SceneOverlayContextPass,
+                billboard_overlay::draw_billboard_overlay,
             );
         cinematic::register_all_commands(app);
     }

@@ -2062,7 +2062,7 @@ dependencies = [
 [[package]]
 name = "bevy_light"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=4f66e4bc7b04782681d454e400308b85e49df1c3#4f66e4bc7b04782681d454e400308b85e49df1c3"
+source = "git+https://github.com/LunCoSim/bevy?rev=b29550ff050b735565c1adb23fdc8676f729bdf7#b29550ff050b735565c1adb23fdc8676f729bdf7"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -9510,6 +9510,7 @@ dependencies = [
  "lunco-notifications-core",
  "lunco-readiness",
  "lunco-render",
+ "lunco-render-api",
  "lunco-render-bevy",
  "lunco-render-recovery",
  "lunco-scene-camera",
@@ -10311,6 +10312,15 @@ dependencies = [
  "lunco-hooks",
  "lunco-settings",
  "serde",
+]
+
+[[package]]
+name = "lunco-render-api"
+version = "0.1.0-dev"
+dependencies = [
+ "bevy",
+ "lunco-api",
+ "lunco-api-core",
 ]
 
 [[package]]

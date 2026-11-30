@@ -432,7 +432,10 @@ impl AppSettingsExt for App {
             }
         };
         self.insert_resource(initial);
-        self.add_systems(Last, persist_section::<S>);
+        // Every section writes the shared `Settings` resource, so unconditional
+        // instances serialize behind one another on every frame. Gate each on
+        // its own section's change so an idle frame dispatches none of them.
+        self.add_systems(Last, persist_section::<S>.run_if(resource_changed::<S>));
         self
     }
 }

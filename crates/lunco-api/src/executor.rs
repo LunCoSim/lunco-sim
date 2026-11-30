@@ -1339,6 +1339,7 @@ impl Plugin for ApiExecutorPlugin {
         // Session commands (`Ping`) — registered with the command CORE, so any
         // host that can receive a command can answer a readiness probe.
         crate::session::register_all_commands(app);
+        crate::queries::install_schedule_inventory(app);
         app.init_resource::<crate::session::InteractiveExitHandler>();
         app.init_resource::<ApiIdCounter>()
             // Command-result store + active-id scope. Also init'd by

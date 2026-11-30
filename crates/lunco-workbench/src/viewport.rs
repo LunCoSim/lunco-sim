@@ -86,9 +86,12 @@ use lunco_render::SceneCamera;
 use lunco_status_core::status_bus::{INPUT_SOURCE, StatusBus, StatusLevel};
 use lunco_viewport_core::PanelRect;
 use lunco_viewport_core::SceneViewport;
-use lunco_workbench_core::presentation::{ViewportPlaceholder, WorkbenchOverlayCamera};
+use lunco_workbench_core::presentation::{
+    EGUI_HOST_CAMERA_ORDER, SCENE_OVERLAY_CAMERA_ORDER, ViewportPlaceholder, WorkbenchOverlayCamera,
+};
 use lunco_workbench_core::scene_pick::{EguiPointerState, ScenePickGate, SceneTarget};
 use lunco_workbench_core::viewport::{PanelRects, VIEWPORT_PANEL_ID};
+use lunco_workbench_core::{SceneOverlayContextPass, SceneOverlayEguiContext};
 
 /// Marker component on the egui-owning camera for one window.
 ///
@@ -177,7 +180,8 @@ impl Panel for ViewportPanel {
 
     fn transparent_background(&self) -> bool {
         // TRANSPARENT — required by the current render order
-        // (`WorkbenchEguiHost` Camera2d order=1, Camera3d order=0).
+        // (Camera3d order 0, scene-overlay labels order 1, then the
+        // `WorkbenchEguiHost` Camera2d at `EGUI_HOST_CAMERA_ORDER`).
         // Camera3d paints 3D first; the host then alpha-composites egui chrome.
         // If this panel painted an opaque backdrop, egui would overpaint the
         // 3D pixels in the centre. Bleed safety isn't lost — the camera
@@ -241,7 +245,14 @@ pub(crate) fn sync_egui_host_framebuffer(
     mut removed: RemovedComponents<SceneCamera>,
     mut removed_hdr: RemovedComponents<Hdr>,
     mut removed_usages: RemovedComponents<CameraMainTextureUsages>,
-    host_added: Query<(), Or<(Added<WorkbenchEguiHost>, Added<WorkbenchOverlayCamera>)>>,
+    host_added: Query<
+        (),
+        Or<(
+            Added<WorkbenchEguiHost>,
+            Added<WorkbenchOverlayCamera>,
+            Added<SceneOverlayEguiContext>,
+        )>,
+    >,
     scene_cams: Query<
         (
             Entity,
@@ -263,7 +274,11 @@ pub(crate) fn sync_egui_host_framebuffer(
             Has<WorkbenchEguiHost>,
         ),
         (
-            Or<(With<WorkbenchEguiHost>, With<WorkbenchOverlayCamera>)>,
+            Or<(
+                With<WorkbenchEguiHost>,
+                With<WorkbenchOverlayCamera>,
+                With<SceneOverlayEguiContext>,
+            )>,
             Without<SceneCamera>,
         ),
     >,
@@ -314,11 +329,47 @@ pub(crate) fn sync_egui_host_framebuffer(
 /// Construct the Bevy camera used by the persistent egui host.
 fn egui_host_camera() -> Camera {
     Camera {
-        // The scene camera is order 0; egui paints into the shared main texture
-        // after it. The workbench layout enables the host clear only while
-        // presenting a full-window backdrop.
-        order: 1,
+        // The scene camera is order 0 and the scene-overlay labels follow it;
+        // egui chrome paints into the shared main texture after both. The
+        // workbench layout enables the host clear only while presenting a
+        // full-window backdrop.
+        order: EGUI_HOST_CAMERA_ORDER,
         clear_color: ClearColorConfig::None,
+        ..default()
+    }
+}
+
+/// Construct the camera carrying the per-frame scene-overlay egui context.
+fn scene_overlay_camera() -> Camera {
+    Camera {
+        order: SCENE_OVERLAY_CAMERA_ORDER,
+        clear_color: ClearColorConfig::None,
+        ..default()
+    }
+}
+
+/// Settings for the scene-overlay context: it paints annotations only, so it
+/// reads no input and never captures the pointer from the scene or chrome.
+fn scene_overlay_context_settings() -> bevy_egui::EguiContextSettings {
+    let mut input = bevy_egui::EguiInputSystemSettings::default();
+    input.run_write_modifiers_keys_state_system = false;
+    input.run_write_window_pointer_moved_messages = false;
+    input.run_write_pointer_button_messages = false;
+    input.run_write_window_touch_messages_system = false;
+    input.run_write_non_window_pointer_moved_messages_system = false;
+    input.run_write_mouse_wheel_messages_system = false;
+    input.run_write_pinch_gesture_messages_system = false;
+    input.run_write_non_window_touch_messages_system = false;
+    input.run_write_keyboard_input_messages_system = false;
+    input.run_write_ime_messages_system = false;
+    input.run_write_file_dnd_messages_system = false;
+    #[cfg(target_arch = "wasm32")]
+    {
+        input.run_write_text_agent_channel_messages_system = false;
+    }
+    bevy_egui::EguiContextSettings {
+        capture_pointer_input: false,
+        input_system_settings: input,
         ..default()
     }
 }
@@ -365,6 +416,7 @@ fn ensure_egui_host(
     mut commands: Commands,
     mut egui_global: ResMut<EguiGlobalSettings>,
     existing: Query<(), With<PrimaryEguiContext>>,
+    overlays: Query<(), With<SceneOverlayEguiContext>>,
     bindings: Res<lunco_input_core::ActiveInputBindings>,
     mut status: ResMut<StatusBus>,
     mut bindings_status: ResMut<InputBindingsStatus>,
@@ -387,7 +439,8 @@ fn ensure_egui_host(
         }
         commands.spawn((
             Camera2d,
-            // `order = 1` places egui strictly after the scene Camera3d.
+            // `EGUI_HOST_CAMERA_ORDER` places egui chrome strictly after the
+            // scene Camera3d and its scene-overlay labels.
             // `egui_host_camera` keeps the UI pass on the scene camera's shared
             // main texture; `sync_egui_host_framebuffer` maintains the texture key.
             egui_host_camera(),
@@ -404,6 +457,18 @@ fn ensure_egui_host(
             IntentState::default(),
             input_map,
             Name::new("WorkbenchEguiHost"),
+        ));
+    }
+    if overlays.is_empty() {
+        commands.spawn((
+            Camera2d,
+            scene_overlay_camera(),
+            // Like the chrome host, this camera paints egui only.
+            RenderLayers::none(),
+            SceneOverlayEguiContext,
+            bevy_egui::EguiSchedule::new(SceneOverlayContextPass),
+            scene_overlay_context_settings(),
+            Name::new("SceneOverlayEguiHost"),
         ));
     }
 }
@@ -978,10 +1043,42 @@ mod tests {
     }
 
     #[test]
+    fn scene_overlay_context_reads_no_input() {
+        let settings = scene_overlay_context_settings();
+        let input = &settings.input_system_settings;
+        assert!(!settings.capture_pointer_input);
+        assert!(
+            !settings.run_manually,
+            "bevy_egui runs the overlay every frame"
+        );
+        for enabled in [
+            input.run_write_modifiers_keys_state_system,
+            input.run_write_window_pointer_moved_messages,
+            input.run_write_pointer_button_messages,
+            input.run_write_window_touch_messages_system,
+            input.run_write_non_window_pointer_moved_messages_system,
+            input.run_write_mouse_wheel_messages_system,
+            input.run_write_pinch_gesture_messages_system,
+            input.run_write_non_window_touch_messages_system,
+            input.run_write_keyboard_input_messages_system,
+            input.run_write_ime_messages_system,
+            input.run_write_file_dnd_messages_system,
+        ] {
+            assert!(!enabled);
+        }
+    }
+
+    #[test]
     fn egui_host_camera_uses_the_shared_scene_target_contract() {
         let camera = egui_host_camera();
+        let overlay = scene_overlay_camera();
 
-        assert_eq!(camera.order, 1);
+        // Scene (0), then its labels, then the chrome; both egui cameras
+        // composite into the shared scene target without clearing it.
+        assert!(0 < overlay.order && overlay.order < camera.order);
+        assert_eq!(overlay.order, SCENE_OVERLAY_CAMERA_ORDER);
+        assert_eq!(camera.order, EGUI_HOST_CAMERA_ORDER);
+        assert!(matches!(overlay.clear_color, ClearColorConfig::None));
         assert!(matches!(camera.clear_color, ClearColorConfig::None));
         assert!(matches!(
             camera.output_mode,
