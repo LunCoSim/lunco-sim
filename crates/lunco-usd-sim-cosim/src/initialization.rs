@@ -513,6 +513,49 @@ impl InitialExpressions<'_> {
     }
 }
 
+/// Stalled participants that feed no other stalled participant, applied until
+/// none remain: they sit downstream of any coupled cycle and only consume its
+/// outputs. Solving them inside the shared initialization adds unknowns and
+/// construction work without changing any coupled value; once the coupled
+/// participants publish certified samples, each admits through its own
+/// initialization, like any acyclic participant.
+fn downstream_only_participants(
+    world: &mut World,
+    candidates: &[(Entity, String)],
+) -> Result<std::collections::HashSet<Entity>, String> {
+    let mut stalled = std::collections::HashSet::new();
+    for (entity, _) in candidates {
+        if lunco_cosim_core::initialization::initialization_inputs(world, *entity)?.is_none() {
+            stalled.insert(*entity);
+        }
+    }
+    let mut wires_query = world.query::<&SimConnection>();
+    let edges: Vec<(Entity, Entity)> = wires_query
+        .iter(world)
+        .filter(|wire| wire.start_element != wire.end_element)
+        .map(|wire| (wire.start_element, wire.end_element))
+        .collect();
+    let mut remaining = stalled.clone();
+    loop {
+        let sinks: Vec<Entity> = remaining
+            .iter()
+            .copied()
+            .filter(|entity| {
+                !edges
+                    .iter()
+                    .any(|(start, end)| start == entity && remaining.contains(end))
+            })
+            .collect();
+        if sinks.is_empty() {
+            break;
+        }
+        for sink in sinks {
+            remaining.remove(&sink);
+        }
+    }
+    Ok(stalled.difference(&remaining).copied().collect())
+}
+
 /// Capture only stalled Modelica participants; admitted producers supply their
 /// real current samples through the registered port owner. Stable prim paths
 /// determine instance identity and floating-point sum order.
@@ -557,6 +600,7 @@ fn capture(world: &mut World) -> Result<Option<Plan>, String> {
         return Ok(None);
     }
     candidates.sort_by(|a, b| a.1.cmp(&b.1));
+    let downstream = downstream_only_participants(world, &candidates)?;
     let mut members = Vec::new();
     let mut scalar_bindings = Vec::new();
     let mut input_names = BTreeMap::new();
@@ -584,6 +628,11 @@ fn capture(world: &mut World) -> Result<Option<Plan>, String> {
         // Ready acyclic participants use their own admission. Dependencies on
         // their outputs still wait in InitialExpressions until samples exist.
         if lunco_cosim_core::initialization::initialization_inputs(world, entity)?.is_some() {
+            continue;
+        }
+        // A participant that only consumes the coupled solution initializes
+        // on its own from the certified samples; it is not part of the solve.
+        if downstream.contains(&entity) {
             continue;
         }
         let (handle, resume, source_address, source, class, session) =
@@ -1460,6 +1509,38 @@ mod tests {
                 .unwrap_err()
                 .contains("checked input shape and scalar order disagree")
         );
+    }
+
+    #[test]
+    fn coupled_solve_excludes_participants_that_only_consume_it() {
+        let mut world = World::new();
+        world.init_resource::<lunco_port_core::ports::PortRegistry>();
+        world.init_resource::<lunco_cosim_core::PortHolds>();
+        let participant = |world: &mut World| {
+            let mut component = SimComponent::default();
+            component.inputs.declare("x".into());
+            world
+                .spawn((component, lunco_port_core::InputPorts::new(&["x"])))
+                .id()
+        };
+        let (a, b, consumer) = (participant(&mut world), participant(&mut world), participant(&mut world));
+        for (start, end) in [(a, b), (b, a), (a, consumer)] {
+            world.spawn(SimConnection {
+                start_element: start,
+                start_connector: "x".into(),
+                start_is_input: true,
+                end_element: end,
+                end_connector: "x".into(),
+                scale: 1.0,
+                offset: 0.0,
+            });
+        }
+        let candidates: Vec<_> = [(a, "/A"), (b, "/B"), (consumer, "/C")]
+            .into_iter()
+            .map(|(entity, path)| (entity, path.to_owned()))
+            .collect();
+        let downstream = downstream_only_participants(&mut world, &candidates).unwrap();
+        assert_eq!(downstream, std::collections::HashSet::from([consumer]));
     }
 
     #[test]
