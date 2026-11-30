@@ -390,7 +390,8 @@ fn lint_usd(facts) {
     for f in stage_meters_per_unit_missing(facts) { out.push(f); }
     for f in epoch_api_requires_authored_time(facts) { out.push(f); }
     for f in site_anchor_gravity_source(facts) { out.push(f); }
-    for f in direction_source_contract(facts) { out.push(f); }
+    for f in sight_line_contract(facts) { out.push(f); }
+    for f in direction_consumer_contract(facts) { out.push(f); }
     for f in connection_contract(facts) { out.push(f); }
     for f in runtime_connection_contract(facts) { out.push(f); }
     for f in runtime_connection_engineering_contract(facts) { out.push(f); }
@@ -954,353 +955,171 @@ fn site_anchor_gravity_source(facts) {
     out
 }
 
-/// A model's generic target vector is independent of which object the source
-/// wire names. This policy checks a complete f64 triplet, follows direct
-/// EnvironmentProbe wires and assembly input relays, and validates each source
-/// id against one target. Spawnable parts defer target selection to their
-/// parent composition.
-fn direction_source_contract(facts) {
+/// A `LunCoSightLine` measures one target from its parent environment probe.
+/// The probe supplies origin, mount frame, sampling points and optical proxies,
+/// so the parent must apply `LunCoEnvironmentProbeAPI`. The target is exactly
+/// one prim named by `lunco:sight:target`. A spawnable asset cannot reach scene
+/// prims across its reference boundary, so it may leave the relationship for
+/// the composing scene to bind with an `over`.
+fn sight_line_contract(facts) {
     let out = [];
-    let root_path = if facts.stage.default_prim == () {
-        "<stage>"
-    } else {
-        "/" + facts.stage.default_prim
-    };
-
     for prim in facts.prims {
-        if !prim.schemas.contains("LunCoDirectionTargetAPI") { continue; }
-        for issue in direction_target_identity_findings(facts, prim) { out.push(issue); }
+        if prim.type != "LunCoSightLine" { continue; }
+        for issue in sight_line_findings(facts, prim) { out.push(issue); }
     }
+    out
+}
 
+fn sight_line_findings(facts, prim) {
+    let out = [];
+    if !sight_prim_has_schema(facts, prim.parent, "LunCoEnvironmentProbeAPI") {
+        out.push(sight_parent_not_probe(prim));
+    }
+    let issue = sight_target_finding(facts, prim);
+    if issue != () { out.push(issue); }
+    out
+}
+
+fn sight_parent_not_probe(prim) {
+    finding(
+        "sight-line-parent-not-probe", "error", prim.path,
+        "A LunCoSightLine must be a child of a prim that applies LunCoEnvironmentProbeAPI; the probe is its origin and mount frame.",
+    )
+}
+
+fn sight_target_finding(facts, prim) {
+    let targets = prim.sight_targets;
+    let count = targets.len();
+    if count > 1 { return sight_target_ambiguous(prim, count); }
+    if count == 0 {
+        if facts.stage.root_spawnable == true { return (); }
+        return sight_target_unbound(prim);
+    }
+    if targets[0].exists { return (); }
+    sight_target_missing(prim, targets[0].path)
+}
+
+fn sight_target_ambiguous(prim, count) {
+    let message = "`lunco:sight:target` names " + count;
+    message += " prims; a sight line measures exactly one target.";
+    finding("sight-line-target-ambiguous", "error", prim.path, message)
+}
+
+fn sight_target_unbound(prim) {
+    finding(
+        "sight-line-target-unbound", "error", prim.path,
+        "`lunco:sight:target` is empty. Bind the target in this scene, for example with an `over` that sets `rel lunco:sight:target = </Path/To/Target>`.",
+    )
+}
+
+fn sight_target_missing(prim, target) {
+    let message = "`lunco:sight:target` names `" + target;
+    message += "`, which is not a prim in this stage.";
+    finding("sight-line-target-missing", "error", prim.path, message)
+}
+
+/// A direction consumer exposes the generic `inputs:target_mount_x/y/z` vector.
+/// All three components are f64 and come from one provider with matching axes:
+/// an environment probe's `outputs:sun_direction_*`, a sight line's
+/// `outputs:direction_*`, or an assembly input relay `inputs:*_mount_*`. A
+/// spawnable asset may leave the whole vector for its composition to connect.
+fn direction_consumer_contract(facts) {
+    let out = [];
     for prim in facts.prims {
-        let frames = direction_input_frames(prim);
-        if frames.is_empty() { continue; }
-        for issue in direction_prim_input_findings(facts, prim, frames, root_path) {
-            out.push(issue);
-        }
+        for issue in direction_consumer_findings(facts, prim) { out.push(issue); }
     }
     out
 }
 
-fn direction_prim_input_findings(facts, prim, frames, root_path) {
+fn direction_consumer_findings(facts, prim) {
     let out = [];
-    for frame in frames {
-        if frame == "target" || direction_component_relay(facts, prim.path, frame) != () {
-            if frame == "target" && facts.stage.root_spawnable == true
-                && direction_spawnable_target_interface(prim) {
-                continue;
-            }
-            for issue in direction_frame_findings(facts, prim, frame, root_path) {
-                out.push(issue);
-            }
-        } else {
-            out.push(direction_input_name_non_generic(prim, frame));
-        }
-    }
-    out
-}
-
-// A components collection exposes member inputs under the member's name.
-// This is an assembly boundary alias, not a source-specific sensor interface.
-// Resolve it against the declared program member rather than accepting an
-// arbitrary prefix or treating an unrelated sibling's input as the same frame.
-fn direction_component_relay(facts, owner, frame) {
-    let suffix = "_target";
-    if !frame.ends_with(suffix) || frame.len() <= suffix.len() { return (); }
-    let member = owner + "/" + frame.sub_string(0, frame.len() - suffix.len());
-    let declared = false;
-    for collection in facts.collections {
-        if collection.path == owner && collection.name == "components"
-            && collection.error == () && collection.members != ()
-            && collection.members.contains(member) {
-            declared = true;
-        }
-    }
-    if !declared { return (); }
-    for candidate in facts.prims {
-        if candidate.path == member && candidate.schemas.contains("LunCoProgramAPI")
-            && candidate.attributes.contains("inputs:target_mount_x")
-            && candidate.attributes.contains("inputs:target_mount_y")
-            && candidate.attributes.contains("inputs:target_mount_z") {
-            return member;
-        }
-    }
-    ()
-}
-
-fn direction_spawnable_target_interface(prim) {
+    let present = 0;
     for axis in ["x", "y", "z"] {
-        let name = "inputs:target_mount_" + axis;
-        if !prim.attributes.contains(name) { return false; }
-        let connection = direction_connection(prim, name);
-        if connection != () && connection.sources.len() != 0 { return false; }
+        if prim.attributes.contains("inputs:target_mount_" + axis) { present += 1; }
     }
-    true
-}
-
-fn direction_input_name_non_generic(prim, frame) {
-    finding(
-        "direction-input-name-non-generic", "error", prim.path,
-        "Direction consumer inputs must use `target_mount_x/y/z`; the source identity (`" + frame + "`) belongs on the EnvironmentProbe output wire, not in the consumer port name.",
-    )
-}
-
-fn direction_target_identity_findings(facts, prim) {
-    let out = [];
-    let id = prim.direction_target_id;
-    if prim.schemas.contains("LunCoCelestialBodyAPI") { out.push(direction_celestial_conflict(prim)); }
-    if !valid_direction_id(id) {
-        out.push(direction_target_id_invalid(prim));
-        return out;
-    }
-    for issue in direction_duplicate_target_findings(facts, prim, id) { out.push(issue); }
-    out
-}
-
-fn direction_celestial_conflict(prim) {
-    finding(
-        "direction-target-celestial-identity-conflict", "error", prim.path,
-        "A celestial target uses its `lunco:body` NAIF identity. Remove `LunCoDirectionTargetAPI`; use the canonical source id (`sun`, `earth`, `moon`, or `body_<NAIF>`).",
-    )
-}
-
-fn direction_target_id_invalid(prim) {
-    finding(
-        "direction-target-id-invalid", "error", prim.path,
-        "LunCoDirectionTargetAPI requires a non-empty lower-case ASCII id beginning with a letter and containing only letters, digits, and underscores; the id must not end with an underscore.",
-    )
-}
-
-fn direction_duplicate_target_findings(facts, prim, id) {
-    let out = [];
-    for other in facts.prims {
-        if other.path <= prim.path { continue; }
-        if other.schemas.contains("LunCoDirectionTargetAPI") && other.direction_target_id == id {
-            out.push(direction_duplicate_target_finding(prim, other, id));
-        }
-    }
-    out
-}
-
-fn direction_duplicate_target_finding(prim, other, id) {
-    let description = "direction target id `" + id + "` is already used by " + prim.path;
-    finding(
-        "direction-target-id-duplicate", "error", other.path,
-        description + "; each id must resolve to exactly one target in the active scene.",
-    )
-}
-
-fn direction_input_frames(prim) {
-    let frames = [];
-    for attribute in prim.attributes {
-        let parts = direction_input_parts(attribute);
-        if parts != () && !frames.contains(parts.frame) { frames.push(parts.frame); }
-    }
-    frames
-}
-
-fn direction_frame_findings(facts, prim, frame, root_path) {
-    let out = [];
-    let contract = inspect_direction_frame(facts, prim, frame);
-    for issue in contract.issues { out.push(issue); }
-    if !contract.valid {
-        out.push(finding(
-            "direction-input-triplet-invalid", "error", prim.path,
-            "Target frame `" + frame + "` requires exactly one connected double input for each x/y/z component. All axes must come from one EnvironmentProbe source id or relay through the same assembly input triplet.",
-        ));
-    }
-    if contract.kind == "probe" && contract.target_id != () {
-        for issue in direction_source_target_findings(facts, prim, contract.target_id, root_path) {
-            out.push(issue);
-        }
-    }
-    out
-}
-
-fn inspect_direction_frame(facts, prim, frame) {
-    let result = #{ valid: true, kind: (), provider: (), target_id: (), issues: [] };
+    if present == 0 { return out; }
+    if present != 3 { out.push(direction_triplet_invalid(prim)); return out; }
+    let providers = [];
+    let unconnected = 0;
+    let valid = true;
     for axis in ["x", "y", "z"] {
-        let edge = inspect_direction_axis_contract(facts, prim, frame, axis);
-        for issue in edge.issues { result.issues.push(issue); }
-        result = merge_direction_axis_contract(result, edge);
+        let edge = direction_axis_edge(facts, prim, axis);
+        if edge.precision != () { out.push(edge.precision); }
+        if edge.unconnected { unconnected += 1; }
+        if !edge.valid { valid = false; }
+        if edge.provider != () { providers.push(edge.provider); }
     }
-    result
+    if unconnected == 3 && facts.stage.root_spawnable == true { return out; }
+    if unconnected > 0 || !valid || !direction_single_provider(providers) {
+        out.push(direction_triplet_invalid(prim));
+    }
+    out
 }
 
-fn inspect_direction_axis_contract(facts, prim, frame, axis) {
-    let result = #{ valid: true, kind: (), provider: (), target_id: (), issues: [] };
-    let name = "inputs:" + frame + "_mount_" + axis;
-    if !prim.attributes.contains(name) { result.valid = false; return result; }
+fn direction_axis_edge(facts, prim, axis) {
+    let edge = #{ unconnected: false, valid: true, provider: (), precision: () };
+    let name = "inputs:target_mount_" + axis;
     let connection = direction_connection(prim, name);
-    if connection == () || connection.sources.len() != 1 {
-        result.valid = false;
-        return result;
+    if connection == () || connection.sources.len() == 0 {
+        edge.unconnected = true;
+        return edge;
     }
     if connection.target_type != "double" {
-        result.issues.push(direction_input_precision_finding(prim, name));
-        result.valid = false;
+        edge.precision = direction_precision_finding(prim, name);
+        edge.valid = false;
     }
-    let source = connection.sources[0].path;
-    let edge = inspect_direction_axis(facts, prim, frame, axis, source);
-    if !edge.valid { result.valid = false; return result; }
-    result.kind = edge.kind;
-    result.provider = edge.provider;
-    result.target_id = edge.target_id;
-    result
+    if connection.sources.len() != 1 { edge.valid = false; return edge; }
+    edge.provider = direction_provider(facts, connection.sources[0].path, axis);
+    if edge.provider == () { edge.valid = false; }
+    edge
 }
 
-fn direction_input_precision_finding(prim, name) {
+fn direction_single_provider(providers) {
+    if providers.len() != 3 { return false; }
+    providers[0] == providers[1] && providers[1] == providers[2]
+}
+
+fn direction_precision_finding(prim, name) {
     finding(
         "direction-input-precision", "error", prim.path + "." + name,
         "Direction components are canonical f64 values; author this input as USD `double` so the connection does not narrow precision.",
     )
 }
 
-fn merge_direction_axis_contract(result, edge) {
-    if !edge.valid { result.valid = false; return result; }
-    if result.kind == () { result.kind = edge.kind; result.provider = edge.provider; }
-    if result.kind != edge.kind || result.provider != edge.provider { result.valid = false; }
-    if edge.target_id == () { return result; }
-    if result.target_id == () { result.target_id = edge.target_id; }
-    else if result.target_id != edge.target_id { result.valid = false; }
-    result
-}
-
-fn inspect_direction_axis(facts, prim, frame, axis, path) {
-    let direct = direction_output_parts(path);
-    if direct != () && direct.axis == axis {
-        let provider = path.sub_string(0, path.len() - direct.suffix.len());
-        return #{ valid: direction_provider_exists(facts, provider), kind: "probe", provider: provider, target_id: direct.id };
-    }
-    let relay = direction_input_source_parts(path);
-    if relay != () && relay.axis == axis {
-        let provider = path.sub_string(0, path.len() - relay.suffix.len());
-        if relay.frame == frame || (frame == "target"
-            && direction_component_relay(facts, provider, relay.frame) == prim.path) {
-            return #{ valid: true, kind: "relay", provider: provider, target_id: () };
-        }
-    }
-    #{ valid: false, kind: (), provider: (), target_id: () }
-}
-
-fn direction_provider_exists(facts, path) {
-    for candidate in facts.prims {
-        if candidate.path == path && candidate.schemas.contains("LunCoEnvironmentProbeAPI") {
-            return true;
-        }
-    }
-    false
-}
-
-fn direction_source_target_findings(facts, prim, id, root_path) {
-    if !valid_direction_id(id) {
-        return [direction_input_id_invalid(prim, id)];
-    }
-    if facts.stage.root_spawnable == true { return []; }
-    direction_source_target_count_findings(facts, prim, id, root_path)
-}
-
-fn direction_input_id_invalid(prim, id) {
+fn direction_triplet_invalid(prim) {
     finding(
-        "direction-input-id-invalid", "error", prim.path,
-        "Direction source id `" + id + "` is not a valid lower-case ASCII id.",
+        "direction-input-triplet-invalid", "error", prim.path,
+        "`inputs:target_mount_x/y/z` requires one connected double per axis, all from one provider with the matching axis: an EnvironmentProbe's `outputs:sun_direction_*`, a LunCoSightLine's `outputs:direction_*`, or an assembly input relay.",
     )
 }
 
-fn direction_source_target_count_findings(facts, prim, id, root_path) {
-    let count = direction_target_count(facts, id, root_path);
-    if count == 0 { return [direction_target_missing(prim, id)]; }
-    if count > 1 { return [direction_target_ambiguous(prim, id, count)]; }
-    []
-}
-
-fn direction_target_missing(prim, id) {
-    finding(
-        "direction-source-target-missing", "error", prim.path,
-        "Direction source `" + id + "` has no matching position target or static Sun ray. Apply LunCoDirectionTargetAPI with this id to the target prim, or use the matching celestial body; static scenes use one root DistantLight for `sun`.",
-    )
-}
-
-fn direction_target_ambiguous(prim, id, count) {
-    let description = "Direction source `" + id + "` resolves to " + count;
-    finding(
-        "direction-source-target-ambiguous", "error", prim.path,
-        description + " target definitions; author exactly one target entity or static ray.",
-    )
-}
-
-fn direction_input_parts(attribute) {
-    if !attribute.starts_with("inputs:") { return (); }
-    let connector = attribute.sub_string("inputs:".len());
-    for axis in ["x", "y", "z"] {
-        let suffix = "_mount_" + axis;
-        if connector.ends_with(suffix) && connector.len() > suffix.len() {
-            let frame_length = connector.len() - suffix.len();
-            let frame = connector.sub_string(0, frame_length);
-            let result = #{};
-            result.frame = frame;
-            result.axis = axis;
-            return result;
-        }
+/// The provider prim of one direction-component source, or `()` when the source
+/// is not a direction output with the expected axis.
+fn direction_provider(facts, source, axis) {
+    let split = source.index_of(".");
+    if split < 0 { return (); }
+    let owner = source.sub_string(0, split);
+    let property = source.sub_string(split + 1);
+    if direction_probe_sun_source(facts, owner, property, axis) { return owner; }
+    if direction_sight_source(facts, owner, property, axis) { return owner; }
+    if direction_relay_source(property, axis) {
+        return owner + "." + property.sub_string(0, property.len() - 1);
     }
     ()
 }
 
-fn direction_output_parts(path) {
-    let marker = ".outputs:";
-    let parts = path.split(marker);
-    if parts.len() != 2 { return (); }
-    let connector = parts[1];
-    for axis in ["x", "y", "z"] {
-        let suffix = "_mount_" + axis;
-        if connector.ends_with(suffix) && connector.len() > suffix.len() {
-            let source_length = connector.len() - suffix.len();
-            let id = connector.sub_string(0, source_length);
-            let property_suffix = marker + connector;
-            let result = #{};
-            result.id = id;
-            result.axis = axis;
-            result.suffix = property_suffix;
-            return result;
-        }
-    }
-    ()
+fn direction_probe_sun_source(facts, owner, property, axis) {
+    if property != "outputs:sun_direction_" + axis { return false; }
+    sight_prim_has_schema(facts, owner, "LunCoEnvironmentProbeAPI")
 }
 
-fn direction_input_source_parts(path) {
-    let marker = ".inputs:";
-    let parts = path.split(marker);
-    if parts.len() != 2 { return (); }
-    let connector = parts[1];
-    for axis in ["x", "y", "z"] {
-        let suffix = "_mount_" + axis;
-        if connector.ends_with(suffix) && connector.len() > suffix.len() {
-            let frame_length = connector.len() - suffix.len();
-            let frame = connector.sub_string(0, frame_length);
-            let property_suffix = marker + connector;
-            let result = #{};
-            result.frame = frame;
-            result.axis = axis;
-            result.suffix = property_suffix;
-            return result;
-        }
-    }
-    ()
+fn direction_sight_source(facts, owner, property, axis) {
+    if property != "outputs:direction_" + axis { return false; }
+    sight_prim_type(facts, owner) == "LunCoSightLine"
 }
 
-fn valid_direction_id(id) {
-    if id == () || id.len() == 0 || id.ends_with("_") { return false; }
-    let letters = "abcdefghijklmnopqrstuvwxyz";
-    let rest = letters + "0123456789_";
-    for index in 0..id.len() {
-        let character = id.sub_string(index, 1);
-        if index == 0 {
-            if !letters.contains(character) { return false; }
-        } else if !rest.contains(character) {
-            return false;
-        }
-    }
-    true
+fn direction_relay_source(property, axis) {
+    property.starts_with("inputs:") && property.ends_with("_mount_" + axis)
 }
 
 fn direction_connection(prim, name) {
@@ -1310,34 +1129,18 @@ fn direction_connection(prim, name) {
     ()
 }
 
-fn direction_target_count(facts, id, root_path) {
-    let celestial_targets = 0;
-    for prim in facts.prims {
-        if prim.celestial_direction_id == id {
-            celestial_targets += 1;
-        }
+fn sight_prim_type(facts, path) {
+    for candidate in facts.prims {
+        if candidate.path == path { return candidate.type; }
     }
+    ""
+}
 
-    let explicit_targets = 0;
-    for prim in facts.prims {
-        if prim.schemas.contains("LunCoDirectionTargetAPI")
-            && prim.direction_target_id == id {
-            explicit_targets += 1;
-        }
+fn sight_prim_has_schema(facts, path, schema) {
+    for candidate in facts.prims {
+        if candidate.path == path && candidate.schemas.contains(schema) { return true; }
     }
-    if celestial_targets > 0 {
-        return celestial_targets + explicit_targets;
-    }
-
-    let static_sun_rays = 0;
-    if id == "sun" {
-        for prim in facts.prims {
-            if prim.type == "DistantLight" && prim.parent == root_path {
-                static_sun_rays += 1;
-            }
-        }
-    }
-    explicit_targets + static_sun_rays
+    false
 }
 
 /// A connector WIRE only has meaning inside the one generated Modelica island

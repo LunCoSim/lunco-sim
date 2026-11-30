@@ -54,14 +54,14 @@ pub use solar::{
     tracked_sun_light_projection,
 };
 
-/// Universal framed direction sources, coordinate conversion, and direct
-/// source-to-cosim publication.
+/// Direction sources, and the relationship-targeted sight lines that publish
+/// them to co-simulation.
 pub mod directions;
 pub use directions::{
-    CelestialSourceClassification, DirectionResolutionError, DirectionSourceId,
-    DirectionSourceRequirements, DirectionTargetId, EARTH_DIRECTION_SOURCE, EnvironmentDirections,
-    FramedDirection, SUN_DIRECTION_SOURCE, publish_direction_sources_to_cosim,
-    resolve_direction_for_frame,
+    CelestialSourceClassification, DirectionResolutionError, DirectionSourceId, DirectionTargetId,
+    DirectionTargetRadius, EARTH_DIRECTION_SOURCE, EnvironmentDirections, FramedDirection,
+    PhysicalPresence, ResolvedSight, ResolvedSun, SUN_DIRECTION_SOURCE, SightLine,
+    resolve_direction_for_frame, resolve_probe_suns, resolve_sight_lines,
 };
 
 /// Explicit USD-authored source of mount-local environmental signals.
@@ -91,7 +91,8 @@ pub struct ProbeOccluderPaths(pub Vec<String>);
 pub mod horizon;
 pub use horizon::{
     HeightField, HorizonMap, HorizonShadowCache, HorizonShadowCacheConfig, HorizonShadowPlugin,
-    SunQuery, horizon_march_parameters, install_horizon_map_from_field, pick_sun,
+    SunQuery, authored_angular_diameter_deg, disc_fraction_above_edge, horizon_march_parameters,
+    install_horizon_map_from_field, pick_sun,
 };
 
 /// System sets for environment computation and consumption.
@@ -793,7 +794,19 @@ pub fn update_environment_light(
         );
         let direction = lunco_spatial::coords::UnitDirection3::normalized(rotation * DVec3::Z)
             .ok_or("Invalid Sun direction")?;
-        Some((rotation, FramedDirection { frame, direction }))
+        // Re-aiming a light changes neither the disc it authored nor its emitter.
+        let authored = directions
+            .get_named(SUN_DIRECTION_SOURCE)
+            .ok_or("Sun ray has no authored source to re-aim")?;
+        Some((
+            rotation,
+            FramedDirection {
+                frame,
+                direction,
+                angular_radius: authored.angular_radius,
+                emitter: authored.emitter,
+            },
+        ))
     } else {
         None
     };
@@ -955,7 +968,8 @@ impl Plugin for EnvironmentPlugin {
                 compute_local_gravity.in_set(EnvironmentSet::Compute),
                 inject_local_gravity_into_cosim.in_set(EnvironmentSet::Apply),
                 solar::publish_fixed_solar_irradiance.in_set(EnvironmentSet::Compute),
-                publish_direction_sources_to_cosim.in_set(EnvironmentSet::Apply),
+                resolve_sight_lines.in_set(EnvironmentSet::Apply),
+                resolve_probe_suns.in_set(EnvironmentSet::Apply),
             ),
         );
 
@@ -1005,7 +1019,10 @@ impl Plugin for EnvironmentPlugin {
             FixedUpdate,
             (
                 solar::publish_fixed_solar_irradiance.in_set(EnvironmentSet::Compute),
-                publish_direction_sources_to_cosim
+                resolve_sight_lines
+                    .in_set(EnvironmentSet::Apply)
+                    .before(lunco_cosim_core::schedule::CosimSet::Propagate),
+                resolve_probe_suns
                     .in_set(EnvironmentSet::Apply)
                     .before(lunco_cosim_core::schedule::CosimSet::Propagate),
             ),

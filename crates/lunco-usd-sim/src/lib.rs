@@ -4344,6 +4344,7 @@ struct AuthoredSunSource<'w, 's> {
         (
             &'static UsdPrimPath,
             Ref<'static, lunco_environment::solar::AuthoredDirectionalLight>,
+            Option<&'static lunco_core::SunAngularDiameter>,
             Option<&'static lunco_usd_bevy_scene::UsdAnimated>,
             Has<lunco_usd_bevy_scene::UsdAnimatedTransform>,
             &'static ChildOf,
@@ -4414,7 +4415,9 @@ fn project_authored_sun_state(
         return;
     }
     let Some(entity) = light else { return };
-    let Ok((prim, light, animation, animated_transform, parent)) = source.lights.get(entity) else {
+    let Ok((prim, light, angular_diameter, animation, animated_transform, parent)) =
+        source.lights.get(entity)
+    else {
         return;
     };
 
@@ -4523,7 +4526,14 @@ fn project_authored_sun_state(
             let direction = lunco_spatial::coords::UnitDirection3::normalized(
                 parent_rotation * local * DVec3::Z,
             )?;
-            Some(lunco_environment::FramedDirection { frame, direction })
+            // The ray carries the disc its light authored (UsdLux `inputs:angle`).
+            let diameter_deg = lunco_environment::authored_angular_diameter_deg(angular_diameter)?;
+            Some(lunco_environment::FramedDirection {
+                frame,
+                direction,
+                angular_radius: f64::from(diameter_deg).to_radians() * 0.5,
+                emitter: entity,
+            })
         });
     if projection.direction != direction {
         directions.set_named(lunco_environment::SUN_DIRECTION_SOURCE, direction);
@@ -4554,6 +4564,8 @@ mod authored_sun_direction_tests {
             Some(lunco_environment::FramedDirection {
                 frame: Entity::PLACEHOLDER,
                 direction,
+                angular_radius: 0.0,
+                emitter: Entity::PLACEHOLDER,
             }),
         );
     }

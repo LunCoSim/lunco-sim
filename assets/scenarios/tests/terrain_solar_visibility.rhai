@@ -1,6 +1,10 @@
 // Real terrain -> environment probe -> electrical network -> panel power.
-// The independent ray query selects lit and occulted ground in the maintained
-// DEM; the elevated case verifies that visibility uses the mount height.
+// The independent ray query selects lit, occulted and limb-crossing ground in
+// the maintained DEM; the elevated case verifies that visibility uses the
+// mount height. Visibility is the visible fraction of the solar disc, so fully
+// shaded and clear sites are chosen from the Sun's upper and lower limbs.
+const SUN_ELEVATION_DEG = 5.0;
+const SUN_RADIUS_DEG = 0.265;
 const ROOT = "/TerrainSolarVisibility";
 const POWER = ROOT + "/Power";
 const PROBE = POWER + "/Panel/Environment";
@@ -21,6 +25,8 @@ fn on_start(me, ctx) {
     this.probe = find_path(PROBE);
     this.shadow = ();
     this.clear = ();
+    this.partial = ();
+    this.partial_expected = ();
     this.results = [];
     this.raised_power = ();
     this.blocker = find_path(ROOT + "/Blocker");
@@ -31,6 +37,26 @@ fn move_panel(position, phase) {
     cmd("MoveEntity", #{ entity_id: this.power, translation: position });
     this.phase = phase;
     this.phase_time = 0.0;
+}
+
+fn sun_ray_hits(point, elevation_deg) {
+    let a = elevation_deg * PI() / 180.0;
+    query("TerrainRaycast", #{origin: point, dir: [0.0, sin(a), cos(a)], max: 2000.0}).hit == true
+}
+
+// Independent single-point reference at the site: bisect the skyline across
+// the disc with the public ray query and apply the circle-segment area law.
+fn disc_fraction_at(point) {
+    let low = SUN_ELEVATION_DEG - SUN_RADIUS_DEG;
+    let high = SUN_ELEVATION_DEG + SUN_RADIUS_DEG;
+    for i in 0..16 {
+        let middle = 0.5 * (low + high);
+        if sun_ray_hits(point, middle) { low = middle; } else { high = middle; }
+    }
+    let x = (SUN_ELEVATION_DEG - 0.5 * (low + high)) / SUN_RADIUS_DEG;
+    if x > 1.0 { x = 1.0; }
+    if x < -1.0 { x = -1.0; }
+    (acos(-x) + x * sqrt(1.0 - x * x)) / PI()
 }
 
 fn on_tick(me, ctx) {
@@ -47,16 +73,19 @@ fn on_tick(me, ctx) {
     if this.phase == "find_sites" {
         let ready = query("TerrainHeight", #{x: 0.0, z: 0.0});
         if ready == () || ready.found != true || get(this.power, "available_power") == () { return; }
-        let sy = sin(5.0 * PI() / 180.0);
-        let sz = cos(5.0 * PI() / 180.0);
         for x in [-400.0, -200.0, 0.0, 200.0, 400.0] {
             for z in [-400.0, -300.0, -200.0, -100.0, 0.0, 100.0, 200.0, 300.0, 400.0] {
                 let h = query("TerrainHeight", #{x: x, z: z});
                 if h.found != true { continue; }
                 let point = [x, h.height + 1.5, z];
-                let hit = query("TerrainRaycast", #{origin: point, dir: [0.0, sy, sz], max: 2000.0});
-                if hit.hit == true && this.shadow == () { this.shadow = point; }
-                if hit.hit == false && this.clear == () { this.clear = point; }
+                let lower_hit = sun_ray_hits(point, SUN_ELEVATION_DEG - SUN_RADIUS_DEG);
+                let upper_hit = sun_ray_hits(point, SUN_ELEVATION_DEG + SUN_RADIUS_DEG);
+                if upper_hit && this.shadow == () { this.shadow = point; }
+                if !lower_hit && this.clear == () { this.clear = point; }
+                if lower_hit && !upper_hit && this.partial == () {
+                    this.partial = point;
+                    this.partial_expected = disc_fraction_at(point);
+                }
             }
         }
         if this.shadow == () || this.clear == () {
@@ -115,6 +144,22 @@ fn on_tick(me, ctx) {
             "terrain-occluded panel must publish zero available solar power"));
         this.results.push(t_true(incidence > 0.05,
             "terrain shade must not be confused with a back-facing panel"));
+        if this.partial != () {
+            this.move_panel(this.partial, "partial_disc");
+        } else {
+            this.move_panel(this.clear, "clear");
+        }
+    } else if this.phase == "partial_disc" {
+        print("[terrain-solar] partial disc reference=" + this.partial_expected);
+        this.results.push(t_true(visibility > 0.0 && visibility < 1.0,
+            "a skyline crossing the solar disc must publish a partial disc fraction"));
+        // The panel averages nine cell centres at different heights, so a
+        // single-point reference cannot predict the mean; both must agree that
+        // the skyline crosses the disc, and power must follow the published value.
+        this.results.push(t_true(this.partial_expected > 0.0 && this.partial_expected < 1.0,
+            "the independent skyline reference must also find a partial disc"));
+        this.results.push(t_true(abs(available - this.raised_power * visibility) < 1.0e-6 * this.raised_power + 1.0e-6,
+            "panel power must scale with the published disc fraction"));
         this.move_panel(this.clear, "clear");
     } else if this.phase == "clear" {
         this.results.push(t_true(visibility == 1.0 && available > 10.0,

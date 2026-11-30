@@ -2,31 +2,20 @@
 (
     defaultPrim = "DSSCanberra"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
 
-# DSS-43 — Canberra Deep Space Communication Complex, Tidbinbilla, Australia.
-# 70 m aperture; the DSN's southern-hemisphere longitude, and for deep-southern
-# declinations often the only one that can see a target at all.
-#
-# See `structures/ground_stations/README.md`.
 def Xform "DSSCanberra" (
     prepend references = @lunco://components/comms/ground_station.usda@</GroundStation>
-    prepend apiSchemas = "LunCoDirectionTargetAPI"
     kind = "component"
     displayName = "DSN Canberra · DSS-43"
-    doc = "DSN Canberra (DSS-43), Tidbinbilla — 70 m deep-space dish."
+    doc = "DSN Canberra (DSS-43), Tidbinbilla — 70 m deep-space dish.\n\nDSS-43 — Canberra Deep Space Communication Complex, Tidbinbilla, Australia. 70 m aperture; the DSN's southern-hemisphere longitude, and for deep-southern declinations often the only one that can see a target at all.\n\nSee `structures/ground_stations/README.md`."
 )
 {
-    uniform token lunco:directionTarget:id = "dss_canberra"
-
-
     double lunco:anchor:lat = -35.4014
     double lunco:anchor:lon = 148.9817
-    double lunco:anchor:height = 688
+    double lunco:anchor:height = 688.0
     int lunco:anchor:body = 399
-
-    # 70 m aperture = 1.16 · 60.34.
     over "Antenna"
     {
         over "YawHead"
@@ -35,7 +24,9 @@ def Xform "DSSCanberra" (
             {
                 over "DishHead"
                 {
-                    double3 xformOp:scale = (60.34, 60.34, 60.34)
+                    double3 xformOp:scale = (60.34, 60.34, 60.34) (
+                        doc = "70 m aperture = 1.16 · 60.34."
+                    )
                 }
             }
         }

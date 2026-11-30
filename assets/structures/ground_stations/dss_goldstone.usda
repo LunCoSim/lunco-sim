@@ -2,30 +2,20 @@
 (
     defaultPrim = "DSSGoldstone"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
 
-# DSS-14 "Mars" — Goldstone Deep Space Communications Complex, Mojave Desert,
-# California. 70 m aperture; the DSN's original big dish.
-#
-# See `structures/ground_stations/README.md`.
 def Xform "DSSGoldstone" (
     prepend references = @lunco://components/comms/ground_station.usda@</GroundStation>
-    prepend apiSchemas = "LunCoDirectionTargetAPI"
     kind = "component"
     displayName = "DSN Goldstone · DSS-14"
-    doc = "DSN Goldstone (DSS-14 'Mars'), Mojave — 70 m deep-space dish."
+    doc = "DSN Goldstone (DSS-14 'Mars'), Mojave — 70 m deep-space dish.\n\nDSS-14 \"Mars\" — Goldstone Deep Space Communications Complex, Mojave Desert, California. 70 m aperture; the DSN's original big dish.\n\nSee `structures/ground_stations/README.md`."
 )
 {
-    uniform token lunco:directionTarget:id = "dss_goldstone"
-
-
     double lunco:anchor:lat = 35.4267
     double lunco:anchor:lon = -116.89
-    double lunco:anchor:height = 1001
+    double lunco:anchor:height = 1001.0
     int lunco:anchor:body = 399
-
-    # 70 m aperture = 1.16 · 60.34.
     over "Antenna"
     {
         over "YawHead"
@@ -34,7 +24,9 @@ def Xform "DSSGoldstone" (
             {
                 over "DishHead"
                 {
-                    double3 xformOp:scale = (60.34, 60.34, 60.34)
+                    double3 xformOp:scale = (60.34, 60.34, 60.34) (
+                        doc = "70 m aperture = 1.16 · 60.34."
+                    )
                 }
             }
         }

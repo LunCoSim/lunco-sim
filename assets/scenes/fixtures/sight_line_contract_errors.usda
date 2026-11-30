@@ -1,0 +1,113 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+    def Xform "Station"
+    {
+    }
+    def Xform "Probe" (
+        prepend apiSchemas = ["LunCoEnvironmentProbeAPI"]
+    )
+    {
+        def LunCoSightLine "ToStation"
+        {
+            rel lunco:sight:target = </World/Station>
+        }
+        def LunCoSightLine "Unbound"
+        {
+        }
+        def LunCoSightLine "Ambiguous"
+        {
+            rel lunco:sight:target = [</World/Station>, </World/Gone>]
+        }
+        def LunCoSightLine "Missing"
+        {
+            rel lunco:sight:target = </World/Gone>
+        }
+    }
+    def Xform "NotAProbe"
+    {
+        def LunCoSightLine "Orphan"
+        {
+            rel lunco:sight:target = </World/Station>
+        }
+    }
+    def Xform "Assembly"
+    {
+        custom double inputs:target_mount_x = 0.0
+        custom double inputs:target_mount_y = 0.0
+        custom double inputs:target_mount_z = 0.0
+    }
+    def Xform "FloatRelay"
+    {
+        custom float inputs:target_mount_x = 0.0
+        custom float inputs:target_mount_y = 0.0
+        custom float inputs:target_mount_z = 0.0
+    }
+    def Xform "ValidSun"
+    {
+        custom double inputs:target_mount_x = 0.0
+        double inputs:target_mount_x.connect = </World/Probe.outputs:sun_direction_x>
+        custom double inputs:target_mount_y = 0.0
+        double inputs:target_mount_y.connect = </World/Probe.outputs:sun_direction_y>
+        custom double inputs:target_mount_z = 0.0
+        double inputs:target_mount_z.connect = </World/Probe.outputs:sun_direction_z>
+    }
+    def Xform "ValidSight"
+    {
+        custom double inputs:target_mount_x = 0.0
+        double inputs:target_mount_x.connect = </World/Probe/ToStation.outputs:direction_x>
+        custom double inputs:target_mount_y = 0.0
+        double inputs:target_mount_y.connect = </World/Probe/ToStation.outputs:direction_y>
+        custom double inputs:target_mount_z = 0.0
+        double inputs:target_mount_z.connect = </World/Probe/ToStation.outputs:direction_z>
+    }
+    def Xform "ValidRelay"
+    {
+        custom double inputs:target_mount_x = 0.0
+        double inputs:target_mount_x.connect = </World/Assembly.inputs:target_mount_x>
+        custom double inputs:target_mount_y = 0.0
+        double inputs:target_mount_y.connect = </World/Assembly.inputs:target_mount_y>
+        custom double inputs:target_mount_z = 0.0
+        double inputs:target_mount_z.connect = </World/Assembly.inputs:target_mount_z>
+    }
+    def Xform "Mixed"
+    {
+        custom double inputs:target_mount_x = 0.0
+        double inputs:target_mount_x.connect = </World/Probe/ToStation.outputs:direction_x>
+        custom double inputs:target_mount_y = 0.0
+        double inputs:target_mount_y.connect = </World/Probe/ToStation.outputs:direction_y>
+        custom double inputs:target_mount_z = 0.0
+        double inputs:target_mount_z.connect = </World/Probe.outputs:sun_direction_z>
+    }
+    def Xform "Incomplete"
+    {
+        custom double inputs:target_mount_x = 0.0
+        double inputs:target_mount_x.connect = </World/Probe.outputs:sun_direction_x>
+        custom double inputs:target_mount_y = 0.0
+        double inputs:target_mount_y.connect = </World/Probe.outputs:sun_direction_y>
+    }
+    def Xform "WrongAxis"
+    {
+        custom double inputs:target_mount_x = 0.0
+        double inputs:target_mount_x.connect = </World/Probe.outputs:sun_direction_y>
+        custom double inputs:target_mount_y = 0.0
+        double inputs:target_mount_y.connect = </World/Probe.outputs:sun_direction_y>
+        custom double inputs:target_mount_z = 0.0
+        double inputs:target_mount_z.connect = </World/Probe.outputs:sun_direction_z>
+    }
+    def Xform "Narrow"
+    {
+        custom float inputs:target_mount_x = 0.0
+        float inputs:target_mount_x.connect = </World/FloatRelay.inputs:target_mount_x>
+        custom float inputs:target_mount_y = 0.0
+        float inputs:target_mount_y.connect = </World/FloatRelay.inputs:target_mount_y>
+        custom float inputs:target_mount_z = 0.0
+        float inputs:target_mount_z.connect = </World/FloatRelay.inputs:target_mount_z>
+    }
+}

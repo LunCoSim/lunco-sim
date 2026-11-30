@@ -167,13 +167,23 @@ class "LunCoEnvironmentProbeAPI"
     double outputs:gravity_x = 0.0
     double outputs:gravity_y = 0.0
     double outputs:gravity_z = 0.0
+    double outputs:sun_direction_x
+    double outputs:sun_direction_y
+    double outputs:sun_direction_z
+    double outputs:sun_angular_radius
     double outputs:sun_visibility
     double outputs:sun_irradiance_w_m2
 }
 
-class "LunCoDirectionTargetAPI"
+class LunCoSightLine "LunCoSightLine"
 {
-    uniform token lunco:directionTarget:id = ""
+    rel lunco:sight:target
+    double outputs:direction_x
+    double outputs:direction_y
+    double outputs:direction_z
+    double outputs:range_m
+    double outputs:angular_radius
+    double outputs:visibility
 }
 
 class LunCoEvent "LunCoEvent"

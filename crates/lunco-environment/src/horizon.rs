@@ -96,8 +96,9 @@ fn tan_sun_radius(diameter_deg: f32) -> f32 {
 /// Resolve the standard UsdLux angular-size fallback without turning an
 /// explicitly malformed component into an omitted attribute. Zero is valid:
 /// it represents a point-like distant source and the march's texel floor keeps
-/// that hard-shadow case finite.
-fn sun_diameter_deg(angle: Option<&SunAngularDiameter>) -> Option<f32> {
+/// that hard-shadow case finite. Shared by rendering and by the physical ray
+/// a directional light registers as an environment direction source.
+pub fn authored_angular_diameter_deg(angle: Option<&SunAngularDiameter>) -> Option<f32> {
     match angle {
         None => Some(lunco_core::SOLAR_ANGULAR_DIAMETER_DEG),
         Some(SunAngularDiameter(diameter))
@@ -342,9 +343,22 @@ impl HorizonSun {
         if skyline <= self.lower {
             return 1.0;
         }
-        let x = ((self.elevation - skyline.atan()) / self.radius).clamp(-1.0, 1.0);
-        ((-x).acos() + x * (1.0 - x * x).max(0.0).sqrt()) / std::f32::consts::PI
+        let x = (self.elevation - skyline.atan()) / self.radius;
+        // The baked cache stores u8 transmission; f32 is its GPU-side boundary.
+        disc_fraction_above_edge(f64::from(x)) as f32
     }
+}
+
+/// Fraction of a uniform circular disc lying above a straight horizontal edge.
+///
+/// `x` is the disc centre's height above the edge in units of the disc radius:
+/// `1` places the edge at the lower limb (whole disc visible), `-1` at the upper
+/// limb (none visible). Values outside that range clamp to the limbs. This is
+/// the one circle-segment law shared by the rendered horizon cache and the
+/// physical solar probe.
+pub fn disc_fraction_above_edge(x: f64) -> f64 {
+    let x = x.clamp(-1.0, 1.0);
+    ((-x).acos() + x * (1.0 - x * x).max(0.0).sqrt()) / std::f64::consts::PI
 }
 
 /// Baked heightfield living on the terrain entity: CPU copy for entity
@@ -1407,7 +1421,7 @@ pub fn pick_sun(sun: &SunQuery) -> Option<(Entity, f32, f32)> {
     } else {
         0.0
     };
-    let Some(diameter_deg) = sun_diameter_deg(ang) else {
+    let Some(diameter_deg) = authored_angular_diameter_deg(ang) else {
         warn_once!(
             "[environment] authored `SunAngularDiameter` is invalid; refusing the sun until it is finite and in [0, 180] degrees"
         );
@@ -1667,17 +1681,29 @@ mod tests {
     #[test]
     fn sun_angle_uses_schema_default_only_when_omitted() {
         assert_eq!(
-            sun_diameter_deg(None),
+            authored_angular_diameter_deg(None),
             Some(lunco_core::SOLAR_ANGULAR_DIAMETER_DEG)
         );
-        assert_eq!(sun_diameter_deg(Some(&SunAngularDiameter(0.0))), Some(0.0));
         assert_eq!(
-            sun_diameter_deg(Some(&SunAngularDiameter(0.53))),
+            authored_angular_diameter_deg(Some(&SunAngularDiameter(0.0))),
+            Some(0.0)
+        );
+        assert_eq!(
+            authored_angular_diameter_deg(Some(&SunAngularDiameter(0.53))),
             Some(0.53)
         );
-        assert_eq!(sun_diameter_deg(Some(&SunAngularDiameter(-1.0))), None);
-        assert_eq!(sun_diameter_deg(Some(&SunAngularDiameter(f32::NAN))), None);
-        assert_eq!(sun_diameter_deg(Some(&SunAngularDiameter(181.0))), None);
+        assert_eq!(
+            authored_angular_diameter_deg(Some(&SunAngularDiameter(-1.0))),
+            None
+        );
+        assert_eq!(
+            authored_angular_diameter_deg(Some(&SunAngularDiameter(f32::NAN))),
+            None
+        );
+        assert_eq!(
+            authored_angular_diameter_deg(Some(&SunAngularDiameter(181.0))),
+            None
+        );
     }
 
     #[test]

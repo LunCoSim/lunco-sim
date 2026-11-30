@@ -1143,7 +1143,8 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         let has_connections = attributes
             .iter()
             .any(|name| !reader.connections(p, name).is_empty());
-        if schemas.is_empty() && !has_connections {
+        let sight_line = reader.prim_type_name(p).as_deref() == Some("LunCoSightLine");
+        if schemas.is_empty() && !has_connections && !sight_line {
             continue;
         }
         if schemas.iter().any(|schema| schema == "LunCoProgramAPI") {
@@ -1286,19 +1287,26 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
             .value::<f64>(p, "lunco:time:epochJd")
             .map(H::Float)
             .unwrap_or(H::Unit);
-        let direction_target_id = schemas
-            .contains(&"LunCoDirectionTargetAPI".to_string())
-            .then(|| reader.text(p, "lunco:directionTarget:id"))
-            .flatten()
-            .map(H::str)
-            .unwrap_or(H::Unit);
-        let celestial_direction_id = schemas
-            .contains(&"LunCoCelestialBodyAPI".to_string())
-            .then(|| reader.value::<i32>(p, "lunco:body"))
-            .flatten()
-            .and_then(lunco_celestial::ephemeris_id::direction_source_id)
-            .map(H::str)
-            .unwrap_or(H::Unit);
+        // A sight line's relationship targets, each with whether it names a
+        // composed prim; the target itself need not apply any schema.
+        let sight_targets = if sight_line {
+            reader
+                .rel_targets(p, "lunco:sight:target")
+                .into_iter()
+                .map(|target| {
+                    let exists = reader
+                        .stage()
+                        .prim(target.clone())
+                        .is_ok_and(|prim| prim.is_valid().unwrap_or(false));
+                    H::map([
+                        ("path", H::str(target.to_string())),
+                        ("exists", H::Bool(exists)),
+                    ])
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         prims.push(H::map([
             ("path", H::str(p.to_string())),
             ("type", H::str(reader.prim_type_name(p).unwrap_or_default())),
@@ -1317,8 +1325,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
             ),
             ("connections", H::Array(connections)),
             ("epoch_jd", epoch_jd),
-            ("direction_target_id", direction_target_id),
-            ("celestial_direction_id", celestial_direction_id),
+            ("sight_targets", H::Array(sight_targets)),
         ]));
     }
 

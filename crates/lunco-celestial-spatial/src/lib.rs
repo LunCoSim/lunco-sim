@@ -278,6 +278,7 @@ impl Plugin for CelestialPlugin {
                 ),
                 big_space_setup::setup_observer_camera
                     .run_if(big_space_setup::observer_camera_needed),
+                big_space_setup::link_body_declarations,
             )
                 .chain(),
         );

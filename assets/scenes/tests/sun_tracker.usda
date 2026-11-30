@@ -8,7 +8,7 @@
 def Xform "SunTrackerTest" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
     kind = "assembly"
-    documentation = "A solar panel that turns to face the sun. A controller reads where the sun is and turns the panel to point at it; move the sun and watch the panel re-aim."
+    doc = "A solar panel that turns to face the sun. A controller reads where the sun is and turns the panel to point at it; move the sun and watch the panel re-aim."
     prepend apiSchemas = ["LunCoCatalogAPI"]
 )
 {
@@ -130,6 +130,10 @@ def Xform "SunTrackerTest" (
             prepend references = @lunco://components/environment/probe.usda@</EnvironmentProbe>
         )
         {
+            def LunCoSightLine "SpacecraftBSight"
+            {
+                rel lunco:sight:target = </SunTrackerTest/SpacecraftTarget>
+            }
         }
         def Xform "Controller" (
             prepend apiSchemas = ["LunCoProgramAPI"]
@@ -138,11 +142,11 @@ def Xform "SunTrackerTest" (
             uniform token info:implementationSource = "sourceAsset"
             uniform asset info:sourceAsset = @lunco://models/LunCo/Pointing/SunTracker.mo@
             custom double inputs:target_mount_x
-            double inputs:target_mount_x.connect = </SunTrackerTest/SolarTower/Environment.outputs:sun_mount_x>
+            double inputs:target_mount_x.connect = </SunTrackerTest/SolarTower/Environment.outputs:sun_direction_x>
             custom double inputs:target_mount_y
-            double inputs:target_mount_y.connect = </SunTrackerTest/SolarTower/Environment.outputs:sun_mount_y>
+            double inputs:target_mount_y.connect = </SunTrackerTest/SolarTower/Environment.outputs:sun_direction_y>
             custom double inputs:target_mount_z
-            double inputs:target_mount_z.connect = </SunTrackerTest/SolarTower/Environment.outputs:sun_mount_z>
+            double inputs:target_mount_z.connect = </SunTrackerTest/SolarTower/Environment.outputs:sun_direction_z>
         }
     }
     def Scope "Scenario"
@@ -157,10 +161,8 @@ def Xform "SunTrackerTest" (
         }
     }
     def Xform "SpacecraftTarget" (
-        prepend apiSchemas = ["LunCoDirectionTargetAPI"]
     )
     {
-        uniform token lunco:directionTarget:id = "spacecraft_b"
         custom double3 xformOp:translate = (10.0, 0.0, 0.0)
         custom token[] xformOpOrder = ["xformOp:translate"]
     }
@@ -171,10 +173,10 @@ def Xform "SunTrackerTest" (
         uniform token info:implementationSource = "sourceAsset"
         uniform asset info:sourceAsset = @lunco://models/LunCo/Pointing/SunTracker.mo@
         custom double inputs:target_mount_x
-        double inputs:target_mount_x.connect = </SunTrackerTest/SolarTower/Environment.outputs:spacecraft_b_mount_x>
+        double inputs:target_mount_x.connect = </SunTrackerTest/SolarTower/Environment/SpacecraftBSight.outputs:direction_x>
         custom double inputs:target_mount_y
-        double inputs:target_mount_y.connect = </SunTrackerTest/SolarTower/Environment.outputs:spacecraft_b_mount_y>
+        double inputs:target_mount_y.connect = </SunTrackerTest/SolarTower/Environment/SpacecraftBSight.outputs:direction_y>
         custom double inputs:target_mount_z
-        double inputs:target_mount_z.connect = </SunTrackerTest/SolarTower/Environment.outputs:spacecraft_b_mount_z>
+        double inputs:target_mount_z.connect = </SunTrackerTest/SolarTower/Environment/SpacecraftBSight.outputs:direction_z>
     }
 }

@@ -433,13 +433,22 @@ The High render gate invokes that driver after the initial-frame pixel check.
 
 
 Physical illumination is independent of the camera and GPU shadow cache.
-`LunCoEnvironmentProbeAPI.outputs:sun_visibility` is the fraction of explicitly
-authored sampling points with a clear ray to the Sun centre. A point probe is
+`LunCoEnvironmentProbeAPI.outputs:sun_visibility`, and a `LunCoSightLine`'s
+`outputs:visibility`, are the visible fraction of the target's disc averaged over
+the probe's explicitly authored sampling points. The disc size is the target's
+resolved apparent angular radius: `asin(R/d)` from its real radius and live
+distance, or the angle a directional light authored. For each point the sampler
+tests the lower and upper limbs, then bisects ray elevation across the disc in
+the target's vertical plane to locate the occluding edge, and converts it with
+the shared `disc_fraction_above_edge` circle-segment law that the rendered
+horizon also uses. The edge is treated as horizontal across the disc: exact for
+a heightfield skyline, an approximation for an optical proxy that clips the disc
+from the side. A point probe is
 an `Xform`; an area probe uses standard `UsdGeomPoints.points`. The shared panel
 uses nine equal-area cell centres just above its collecting face. The USD bridge
 composes their metric offsets with the native double transform, including scale and `resetXformStack`;
 the live framed pose supplies motion. This declares a spatial approximation,
-not exact cell coverage or solar-disc penumbra.
+not exact cell coverage.
 
 `lunco-terrain-surface::solar_visibility` publishes demanded samples before the
 fixed co-simulation exchange. Initialization waits for irradiance, terrain
@@ -560,7 +569,10 @@ and solar-skyline samples. The globe compares terrain slopes with the rise and
 run of each solar limb. Only a partly visible disc needs angular conversion.
 
 Production gates: `terrain_solar_visibility` exercises raised, partially shaded,
-moving-proxy, selected and unselected compound siblings, fully terrain-shaded and clear panel states through Modelica;
+moving-proxy, selected and unselected compound siblings, fully terrain-shaded,
+skyline-crossing partial-disc and clear panel states through Modelica, choosing
+shaded and clear sites from the Sun's limbs and checking the partial disc
+against an independent skyline bisection;
 `terrain_solar_visibility_night` verifies below-surface sunlight with a panel
 that faces the Sun; `terrain_solar_visibility_invalid_admission` declares the expected runtime fault
 before loading `terrain_solar_visibility_invalid`, then requires the terminal

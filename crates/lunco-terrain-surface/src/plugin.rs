@@ -56,13 +56,15 @@ impl Plugin for TerrainSurfacePlugin {
         crate::solar_visibility::register_solar_membership(app);
         app.add_systems(
             FixedUpdate,
-            crate::solar_visibility::publish_sun_visibility
+            crate::solar_visibility::publish_probe_visibility
                 .in_set(lunco_environment::EnvironmentSet::Apply)
+                .after(lunco_environment::resolve_sight_lines)
+                .after(lunco_environment::resolve_probe_suns)
                 .before(lunco_cosim_core::schedule::CosimSet::Propagate),
         );
         app.add_systems(
             lunco_cosim_core::schedule::InitializationSampling,
-            crate::solar_visibility::publish_sun_visibility
+            crate::solar_visibility::publish_probe_visibility
                 .after(lunco_environment::EnvironmentSet::Apply)
                 .run_if(crate::solar_visibility::initialization_sample_ready),
         );

@@ -233,6 +233,59 @@ pub struct MoonSurfaceRoot;
 /// This matches the established LunCoSim architecture and keeps
 /// orbit cameras star-fixed while surface cameras use world-space
 /// rotation computed from `LocalGravityField`.
+/// Direction-source identity and physical radius for one catalogued body. The
+/// radius is catalog data, so probes size the body's disc from its real extent
+/// and live distance rather than from a per-body constant.
+fn direction_target(
+    body: &lunco_celestial::BodyDescriptor,
+) -> (
+    lunco_environment::DirectionTargetId,
+    lunco_environment::DirectionTargetRadius,
+) {
+    (
+        lunco_environment::DirectionTargetId::new(
+            &lunco_celestial::ephemeris_id::direction_source_id(body.ephemeris_id)
+                .expect("catalogued bodies have non-zero NAIF ids"),
+        )
+        .expect("canonical celestial source ids follow the direction contract"),
+        lunco_environment::DirectionTargetRadius(body.radius_m),
+    )
+}
+
+/// Link each USD celestial body declaration to the ephemeris body entity that
+/// represents it physically, so a sight line targeting the declaration prim
+/// resolves the body's live pose. Re-links when the hierarchy is respawned.
+pub fn link_body_declarations(
+    mut commands: Commands,
+    declarations: Query<(
+        Entity,
+        &lunco_celestial_spatial_core::CelestialBodyDecl,
+        Option<&lunco_environment::PhysicalPresence>,
+    )>,
+    bodies: Query<(Entity, &CelestialBody)>,
+) {
+    for (declaration, decl, current) in &declarations {
+        let body = bodies
+            .iter()
+            .find(|(_, body)| body.ephemeris_id == decl.naif)
+            .map(|(entity, _)| entity);
+        match (body, current) {
+            (Some(body), Some(current)) if current.0 == body => {}
+            (Some(body), _) => {
+                commands
+                    .entity(declaration)
+                    .try_insert(lunco_environment::PhysicalPresence(body));
+            }
+            (None, Some(_)) => {
+                commands
+                    .entity(declaration)
+                    .try_remove::<lunco_environment::PhysicalPresence>();
+            }
+            (None, None) => {}
+        }
+    }
+}
+
 pub fn setup_big_space_hierarchy(
     mut commands: Commands,
     registry: Res<CelestialBodyRegistry>,
@@ -439,11 +492,7 @@ pub fn setup_big_space_hierarchy(
     let _sun_body = commands
         .spawn((
             sun.body_component(),
-            lunco_environment::DirectionTargetId::new(
-                &lunco_celestial::ephemeris_id::direction_source_id(sun.ephemeris_id)
-                    .expect("the Sun has a non-zero NAIF id"),
-            )
-            .expect("canonical celestial source ids follow the direction contract"),
+            direction_target(&sun),
             CellCoord::default(),
             Transform::default(),
             GlobalTransform::default(),
@@ -559,11 +608,7 @@ pub fn setup_big_space_hierarchy(
     let earth_body = commands
         .spawn((
             earth.body_component(),
-            lunco_environment::DirectionTargetId::new(
-                &lunco_celestial::ephemeris_id::direction_source_id(earth.ephemeris_id)
-                    .expect("Earth has a non-zero NAIF id"),
-            )
-            .expect("canonical celestial source ids follow the direction contract"),
+            direction_target(&earth),
             CellCoord::default(),
             Transform::default(),
             GlobalTransform::default(),
@@ -660,11 +705,7 @@ pub fn setup_big_space_hierarchy(
     let moon_body = commands
         .spawn((
             moon.body_component(),
-            lunco_environment::DirectionTargetId::new(
-                &lunco_celestial::ephemeris_id::direction_source_id(moon.ephemeris_id)
-                    .expect("the Moon has a non-zero NAIF id"),
-            )
-            .expect("canonical celestial source ids follow the direction contract"),
+            direction_target(&moon),
             CellCoord::default(),
             Transform::default(),
             GlobalTransform::default(),
@@ -728,11 +769,7 @@ pub fn setup_big_space_hierarchy(
         }
         commands.spawn((
             body_desc.body_component(),
-            lunco_environment::DirectionTargetId::new(
-                &lunco_celestial::ephemeris_id::direction_source_id(body_desc.ephemeris_id)
-                    .expect("catalog entries represent bodies with non-zero NAIF ids"),
-            )
-            .expect("canonical celestial source ids follow the direction contract"),
+            direction_target(body_desc),
             CellCoord::default(),
             Transform::default(),
             GlobalTransform::default(),

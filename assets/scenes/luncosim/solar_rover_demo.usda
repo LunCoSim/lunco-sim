@@ -94,11 +94,11 @@ def Xform "SolarRoverTest" (
         rel collection:components:includes
         prepend rel collection:components:includes = </SolarRoverTest/SolarRover/YawHead/SolarPanel>
         custom double inputs:target_mount_x
-        double inputs:target_mount_x.connect = </SolarRoverTest/SolarRover/YawHead/SolarPanel/Environment.outputs:sun_mount_x>
+        double inputs:target_mount_x.connect = </SolarRoverTest/SolarRover/YawHead/SolarPanel/Environment.outputs:sun_direction_x>
         custom double inputs:target_mount_y
-        double inputs:target_mount_y.connect = </SolarRoverTest/SolarRover/YawHead/SolarPanel/Environment.outputs:sun_mount_y>
+        double inputs:target_mount_y.connect = </SolarRoverTest/SolarRover/YawHead/SolarPanel/Environment.outputs:sun_direction_y>
         custom double inputs:target_mount_z
-        double inputs:target_mount_z.connect = </SolarRoverTest/SolarRover/YawHead/SolarPanel/Environment.outputs:sun_mount_z>
+        double inputs:target_mount_z.connect = </SolarRoverTest/SolarRover/YawHead/SolarPanel/Environment.outputs:sun_direction_z>
         custom double inputs:irradiance
         double inputs:irradiance.connect = </SolarRoverTest/SolarRover/YawHead/SolarPanel/Environment.outputs:sun_irradiance_w_m2>
         custom double inputs:sun_visibility
@@ -174,11 +174,11 @@ def Xform "SolarRoverTest" (
             uniform token info:implementationSource = "sourceAsset"
             uniform asset info:sourceAsset = @lunco://models/LunCo/Pointing/SunTracker.mo@
             custom double inputs:target_mount_x
-            double inputs:target_mount_x.connect = </SolarRoverTest/SolarRover/TrackingEnvironment.outputs:sun_mount_x>
+            double inputs:target_mount_x.connect = </SolarRoverTest/SolarRover/TrackingEnvironment.outputs:sun_direction_x>
             custom double inputs:target_mount_y
-            double inputs:target_mount_y.connect = </SolarRoverTest/SolarRover/TrackingEnvironment.outputs:sun_mount_y>
+            double inputs:target_mount_y.connect = </SolarRoverTest/SolarRover/TrackingEnvironment.outputs:sun_direction_y>
             custom double inputs:target_mount_z
-            double inputs:target_mount_z.connect = </SolarRoverTest/SolarRover/TrackingEnvironment.outputs:sun_mount_z>
+            double inputs:target_mount_z.connect = </SolarRoverTest/SolarRover/TrackingEnvironment.outputs:sun_direction_z>
         }
         over "Comms" (
             references = @lunco://components/comms/antenna_tracking.usda@</CommsAntenna>
@@ -187,11 +187,11 @@ def Xform "SolarRoverTest" (
             over "AntennaTrackerController"
             {
                 custom double inputs:target_mount_x
-                double inputs:target_mount_x.connect = </SolarRoverTest/SolarRover/Comms/Environment.outputs:dss_goldstone_mount_x>
+                double inputs:target_mount_x.connect = </SolarRoverTest/SolarRover/Comms/Environment/DssGoldstoneSight.outputs:direction_x>
                 custom double inputs:target_mount_y
-                double inputs:target_mount_y.connect = </SolarRoverTest/SolarRover/Comms/Environment.outputs:dss_goldstone_mount_y>
+                double inputs:target_mount_y.connect = </SolarRoverTest/SolarRover/Comms/Environment/DssGoldstoneSight.outputs:direction_y>
                 custom double inputs:target_mount_z
-                double inputs:target_mount_z.connect = </SolarRoverTest/SolarRover/Comms/Environment.outputs:dss_goldstone_mount_z>
+                double inputs:target_mount_z.connect = </SolarRoverTest/SolarRover/Comms/Environment/DssGoldstoneSight.outputs:direction_z>
             }
             over "YawJoint"
             {
@@ -203,6 +203,13 @@ def Xform "SolarRoverTest" (
             {
                 over "DishGimbal"
                 {
+                }
+            }
+            over "Environment"
+            {
+                def LunCoSightLine "DssGoldstoneSight"
+                {
+                    rel lunco:sight:target = </SolarRoverTest/Goldstone>
                 }
             }
         }

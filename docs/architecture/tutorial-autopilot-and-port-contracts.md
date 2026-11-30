@@ -107,10 +107,10 @@ gravity_accel, gravity_x, gravity_y, gravity_z
 ```
 
 The gravity fields are USD `double`, matching their f64 simulation values.
-Direction outputs use `<id>_mount_x/y/z`, where `id` is the stable identity of
-any finite target or explicitly framed ray. The source id comes from the
-connection; the consuming Modelica component names its local vector
-`target_mount_x/y/z` and can be rewired to another object without changing its
+Direction outputs are fixed ports: a probe's `sun_direction_x/y/z` for the scene
+Sun, and a `LunCoSightLine`'s `direction_x/y/z` for the target its relationship
+names. The consuming Modelica component names its local vector
+`target_mount_x/y/z` and can be rewired to another provider without changing its
 equations. Each probe resolves its own vector through the shared BigSpace f64
 conversion and normalizes once at the provider boundary. If a target or
 coordinate frame is absent, ambiguous, or coincident with the probe, the

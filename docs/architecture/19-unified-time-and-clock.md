@@ -383,10 +383,9 @@ camera's input bindings. Invalid bindings withhold that interactive camera and
 report the settings error; they must not suppress finite Sun/Earth/Moon targets
 or environment inputs used by physics and Modelica.
 
-Celestial target ids come from the existing `lunco:body` NAIF identity: `sun`,
-`earth`, and `moon` for NAIF 10, 399, and 301, with `body_<NAIF>` for other
-bodies. Other position-bearing objects use `LunCoDirectionTargetAPI` with an
-authored unique id.
+Probes publish the scene Sun as fixed outputs; any other target is named by a
+`LunCoSightLine` relationship, with celestial declarations resolving to their
+ephemeris body through `PhysicalPresence`.
 
 ## 3. Clock tree
 

@@ -135,9 +135,6 @@ pub(super) struct WiringQueries<'w, 's> {
             &'static UsdPrimPath,
             Has<ModelicaModel>,
             Option<&'static GeneratedModelicaSource>,
-            Has<lunco_environment::EnvironmentProbe>,
-            Option<&'static lunco_environment::DirectionSourceRequirements>,
-            Option<&'static DeclaredOutputPorts>,
             Option<&'static lunco_port_core::PortSurface>,
         ),
         Or<(
@@ -661,21 +658,9 @@ pub(super) fn rewire_usd_connections(
         (bevy::asset::AssetId<UsdStageAsset>, Option<u64>, &str),
         &str,
     > = HashMap::new();
-    let mut environment_probe_entities = HashSet::new();
-    let mut direction_requirements_already_required = HashMap::new();
-    let mut declared_probe_outputs = HashMap::new();
     {
         let _span = bevy::log::info_span!("usd_cosim_wiring_index_live_endpoints").entered();
-        for (e, p, _, generated, is_probe, direction_requirements, declared, _) in
-            live_endpoints.iter().copied()
-        {
-            if is_probe {
-                environment_probe_entities.insert(e);
-                declared_probe_outputs.insert(e, declared);
-                if let Some(requirements) = direction_requirements {
-                    direction_requirements_already_required.insert(e, requirements.clone());
-                }
-            }
+        for (e, p, _, generated, _) in live_endpoints.iter().copied() {
             let instance = instance_of(e);
             let key = (p.stage_handle.id(), instance, p.path.as_str());
             by_path.insert(key, e);
@@ -710,9 +695,6 @@ pub(super) fn rewire_usd_connections(
     // Direction demand is a composed-wire fact, not a property of every
     // environment probe. The connector stem selects any source (`sun`, `earth`,
     // `moon`, or another authored identifier) through one generic contract.
-    let mut direction_requirements =
-        HashMap::<Entity, std::collections::BTreeSet<lunco_environment::DirectionSourceId>>::new();
-
     // Reuse identical edge entities so a new endpoint does not invalidate and
     // rebind every connection in the scene. A changed authored edge is replaced
     // through the normal add/remove lifecycle.
@@ -738,7 +720,7 @@ pub(super) fn rewire_usd_connections(
 
     {
         let _span = bevy::log::info_span!("usd_cosim_wiring_derive_connections").entered();
-        for (entity, prim_path, has_modelica, generated, _, _, _, wheel_endpoints) in
+        for (entity, prim_path, has_modelica, generated, wheel_endpoints) in
             live_endpoints.iter().copied()
         {
             let id = prim_path.stage_handle.id();
@@ -1063,17 +1045,6 @@ pub(super) fn rewire_usd_connections(
                             .or_default()
                             .insert(sink_conn.to_owned());
                     }
-                    if !start_is_input && environment_probe_entities.contains(&start_element) {
-                        if let Some(source) =
-                            lunco_environment::DirectionSourceId::from_mount_connector(&src_conn)
-                        {
-                            direction_requirements
-                                .entry(start_element)
-                                .or_default()
-                                .insert(source);
-                        }
-                    }
-
                     // Keep the source's declared identity. The port registry
                     // selects its live producer, including native child-backed
                     // ports, and withholds a preparing solver's own samples.
@@ -1235,55 +1206,6 @@ pub(super) fn rewire_usd_connections(
             .unwrap_or(true)
         {
             commands.entity(entity).try_insert(UsdInputDefaults(map));
-        }
-    }
-
-    for (entity, previous) in &direction_requirements_already_required {
-        if direction_requirements.get(entity) != Some(&previous.0) {
-            commands
-                .entity(*entity)
-                .remove::<lunco_environment::DirectionSourceRequirements>();
-        }
-    }
-    for (entity, required) in &direction_requirements {
-        if direction_requirements_already_required
-            .get(entity)
-            .map(|previous| &previous.0)
-            != Some(required)
-        {
-            commands
-                .entity(*entity)
-                .try_insert(lunco_environment::DirectionSourceRequirements(
-                    required.clone(),
-                ));
-        }
-    }
-
-    // Direction outputs are dynamic ports: the authored connection names the
-    // source id, and the environment publisher later supplies its samples. Add
-    // those names to the existing optional-sample port contract now so binding
-    // does not depend on a target having produced its first valid bearing.
-    // The static gravity outputs and demanded direction triplets share the one
-    // `DeclaredOutputPorts` owner consumed by PortRegistry.
-    for entity in environment_probe_entities {
-        let mut names: HashSet<String> = lunco_cosim_core::ENVIRONMENT_PROBE_BASE_OUTPUTS
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect();
-        if let Some(sources) = direction_requirements.get(&entity) {
-            for source in sources {
-                names.extend(
-                    ['x', 'y', 'z']
-                        .into_iter()
-                        .filter_map(|axis| source.mount_connector(axis)),
-                );
-            }
-        }
-        let current = declared_probe_outputs.get(&entity).copied().flatten();
-        if current.is_none_or(|current| current.names() != &names) {
-            commands
-                .entity(entity)
-                .try_insert(DeclaredOutputPorts::new(names));
         }
     }
 }

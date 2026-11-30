@@ -233,11 +233,11 @@ def Xform "RockerBogie" (
             custom double inputs:sun_visibility
             double inputs:sun_visibility.connect = </RockerBogie/SolarPanel/Environment.outputs:sun_visibility>
             custom double inputs:target_mount_x
-            double inputs:target_mount_x.connect = </RockerBogie/SolarPanel/Environment.outputs:sun_mount_x>
+            double inputs:target_mount_x.connect = </RockerBogie/SolarPanel/Environment.outputs:sun_direction_x>
             custom double inputs:target_mount_y
-            double inputs:target_mount_y.connect = </RockerBogie/SolarPanel/Environment.outputs:sun_mount_y>
+            double inputs:target_mount_y.connect = </RockerBogie/SolarPanel/Environment.outputs:sun_direction_y>
             custom double inputs:target_mount_z
-            double inputs:target_mount_z.connect = </RockerBogie/SolarPanel/Environment.outputs:sun_mount_z>
+            double inputs:target_mount_z.connect = </RockerBogie/SolarPanel/Environment.outputs:sun_direction_z>
             custom double outputs:solar_power
             double outputs:solar_power.connect = </RockerBogie/SolarPanel.outputs:power_out>
             custom double outputs:solar_incidence

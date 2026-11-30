@@ -1,7 +1,9 @@
 // TEST-ONLY. Runs against `scenes/tests/sun_tracker.usda`.
-// The test sends a static `sun` ray and a moving `spacecraft_b` point target
-// through one EnvironmentProbe. Both consumers expose only `target_mount_xyz`;
-// the provider wire selects the source. It checks unit length, frame conversion,
+// One EnvironmentProbe serves two consumers: the panel reads the probe's fixed
+// `sun_direction_*` outputs (a static authored-light ray), and the spacecraft
+// controller reads a `LunCoSightLine` child whose relationship targets the
+// moving SpacecraftTarget prim. Both consumers expose only `target_mount_xyz`;
+// the wire selects the provider. It checks unit length, frame conversion,
 // Modelica response, and the final joint motion through the production scene
 // test binary.
 
@@ -15,7 +17,8 @@ fn simulation_dependencies(me, ctx) {
         find_path("/SunTrackerTest/SpacecraftController"),
     ], entity_reads: [find_path("/SunTrackerTest/SolarTower/Hinge"),
         find_path("/SunTrackerTest/SolarTower/Mast"), find_path("/SunTrackerTest/SolarTower/YawHead"),
-        find_path("/SunTrackerTest/SpacecraftTarget")],
+        find_path("/SunTrackerTest/SpacecraftTarget"),
+        find_path("/SunTrackerTest/SolarTower/Environment/SpacecraftBSight")],
        entity_writes: [find_path("/SunTrackerTest/SpacecraftTarget")],
        query_reads: [], required_inputs: [] }
 }
@@ -31,6 +34,8 @@ fn on_start(me, ctx) {
     this.ctrl = find_path("/SunTrackerTest/SolarTower/Controller");
     this.spacecraft_ctrl = find_path("/SunTrackerTest/SpacecraftController");
     this.spacecraft_target = find_path("/SunTrackerTest/SpacecraftTarget");
+    this.spacecraft_sight = find_path("/SunTrackerTest/SolarTower/Environment/SpacecraftBSight");
+    this.sight_after = ();
     this.hinge = find_path("/SunTrackerTest/SolarTower/Hinge");
     this.mast = find_path("/SunTrackerTest/SolarTower/Mast");
     this.head = find_path("/SunTrackerTest/SolarTower/YawHead");
@@ -102,7 +107,7 @@ fn on_tick(me, ctx) {
             let moved = cmd("MoveEntity", #{ entity_id: this.spacecraft_target,
                                                 translation: [0.0, 0.0, -10.0] });
             if moved == () || moved.ok == false {
-                fail_fast("could not move the tagged spacecraft direction target",
+                fail_fast("could not move the sight line's spacecraft target",
                     "SUN TRACKER", "SUN_TRACKER");
                 this.phase = "done";
                 return;
@@ -118,6 +123,12 @@ fn on_tick(me, ctx) {
             this.spacecraft_y_after = get(this.spacecraft_ctrl, "target_mount_y");
             this.spacecraft_z_after = get(this.spacecraft_ctrl, "target_mount_z");
             this.spacecraft_yaw_after = get(this.spacecraft_ctrl, "yaw");
+            this.sight_after = #{
+                x: get(this.spacecraft_sight, "direction_x"),
+                z: get(this.spacecraft_sight, "direction_z"),
+                range: get(this.spacecraft_sight, "range_m"),
+                radius: get(this.spacecraft_sight, "angular_radius"),
+            };
             cmd("SetEnvironmentLight", #{ sun_yaw: STEP_YAW });
             print("[sun] step: SetEnvironmentLight sun_yaw=" + STEP_YAW + " rad");
             this.phase = "sun_track";
@@ -144,6 +155,7 @@ fn on_tick(me, ctx) {
                 spacecraft_y_after: this.spacecraft_y_after,
                 spacecraft_z_after: this.spacecraft_z_after,
                 spacecraft_yaw_after: this.spacecraft_yaw_after,
+                sight_after: this.sight_after,
                 yaw_before: this.yaw_before,
                 az: get(this.ctrl, "target_mount_x"),
                 direction_y: get(this.ctrl, "target_mount_y"),
@@ -223,6 +235,19 @@ fn verdict(s) {
                       s.spacecraft_y_after.abs() < 1.0e-6,
             "moving the target spacecraft to -Z did not update its observer-frame bearing; got " +
             s.spacecraft_x_after + "," + s.spacecraft_y_after + "," + s.spacecraft_z_after));
+    }
+    // The relationship-targeted sight line is the provider the consumer reads:
+    // its published direction is the consumer's input, and its range and
+    // apparent size are physical samples of the target it names.
+    let sight = s.sight_after;
+    f.push(t_true(sight != () && sight.x != () && sight.z != () && sight.range != ()
+        && sight.radius != (), "the spacecraft sight line published no direction, range or size"));
+    if sight != () && sight.z != () && sight.range != () && sight.radius != () {
+        f.push(t_true(s.spacecraft_z_after != () && (sight.z - s.spacecraft_z_after).abs() < 1.0e-9,
+            "the consumer must receive exactly the sight line's direction"));
+        f.push(t_true(sight.range > 0.0 && sight.radius >= 0.0 && sight.radius < 1.5707963,
+            "the sight line's range and apparent angular radius must be physical; got range "
+            + sight.range + " m, radius " + sight.radius + " rad"));
     }
     if s.spacecraft_yaw_before != () && s.spacecraft_yaw_after != () {
         f.push(t_true((s.spacecraft_yaw_after - s.spacecraft_yaw_before).abs() > 0.2,

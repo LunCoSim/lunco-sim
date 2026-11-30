@@ -86,8 +86,9 @@ under `assets/scenes/tests/` and `assets/scenarios/tests/`.
 Environment facts are produced by a distinct
 `components/environment/probe.usda` source prim. Never make a Modelica/Python
 consumer declare `gravity_accel` or a direction-target triplet as its own
-output and connect that output back to itself. EnvironmentProbe outputs use
-`<target-id>_mount_x/y/z`; reusable Modelica consumers use the generic
+output and connect that output back to itself. EnvironmentProbe outputs publish the Sun as `sun_direction_x/y/z`; any other
+target is a `LunCoSightLine` child naming it by relationship and publishing
+`direction_x/y/z`. Reusable Modelica consumers use the generic
 `target_mount_x/y/z` inputs, and their wires choose which object supplies the
 direction. Use `components/comms/antenna.usda` for passive geometry carried by
 its parent. For articulated pointing, reference `components/comms/antenna_tracking.usda`

@@ -11925,6 +11925,7 @@ dependencies = [
  "lunco-cosim-core",
  "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-engineering-values",
  "lunco-environment",
  "lunco-hooks",
  "lunco-modelica-ast",

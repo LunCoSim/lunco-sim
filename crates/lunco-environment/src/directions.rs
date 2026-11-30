@@ -1,17 +1,31 @@
-//! Universal direction targets and their scalar cosim projection.
+//! Direction sources and the sight lines that publish them to co-simulation.
 //!
-//! A requested source identifier resolves either to one explicitly tagged
-//! target entity or to one explicitly supplied framed ray (used for authored
-//! directional lights). Every probe computes its own target bearing from its
-//! position and axes. Point targets use BigSpace-relative positions; ray
-//! sources use the same frame-rotation operation. A duplicate target, a ray
-//! and point with the same id, or an unresolved frame is an error and publishes
-//! no value.
+//! The engine resolves two kinds of direction source. A finite target is a
+//! position-bearing entity, and its bearing is computed per observer from
+//! authoritative simulation poses through BigSpace. A framed ray is an
+//! infinitely distant direction registered by an authored directional light,
+//! carrying the angular size that light authored.
+//!
+//! Authored scenes reach these sources only through `LunCoSightLine` prims: a
+//! child of an environment probe that names its target by USD relationship.
+//! The USD bridge binds that relationship to a [`SightLine`]; this module
+//! resolves it to a [`ResolvedSight`] and publishes the sight line's fixed
+//! direction, range and angular-radius outputs. Visibility through terrain is
+//! published by the terrain owner from the same resolved geometry.
+//!
+//! Engine lighting resolves the celestial Sun and Earth by their internal
+//! [`DirectionSourceId`] through [`resolve_direction_for_frame`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
+use avian3d::prelude::{Collider, Position, RigidBodyColliders, Rotation, Sensor, SimpleCollider};
+use bevy::math::DVec3;
 use bevy::prelude::*;
 
+use lunco_cosim_core::{
+    SIGHT_ANGULAR_RADIUS_OUTPUT, SIGHT_DIRECTION_X_OUTPUT, SIGHT_DIRECTION_Y_OUTPUT,
+    SIGHT_DIRECTION_Z_OUTPUT, SIGHT_RANGE_OUTPUT, SimComponent,
+};
 use lunco_spatial::coords::UnitDirection3;
 
 pub const SUN_DIRECTION_SOURCE: &str = "sun";
@@ -29,7 +43,8 @@ pub struct CelestialSourceClassification {
     pub has_source: bool,
 }
 
-/// Explicit target identity attached to a non-celestial position-bearing entity.
+/// Engine identity of a catalogued celestial body entity, used by the
+/// lighting systems to resolve the Sun and Earth.
 #[derive(Component, Clone, Debug, Eq, PartialEq)]
 pub struct DirectionTargetId(DirectionSourceId);
 
@@ -43,15 +58,33 @@ impl DirectionTargetId {
     }
 }
 
+/// Physical radius of a finite target, metres, from its owner's authoritative
+/// body data (a celestial catalog entry, for example). A target without it is
+/// sized from its admitted collision geometry, and is a point when it has none.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct DirectionTargetRadius(pub f64);
+
+/// The physical entity standing for a declaration prim. A celestial body
+/// declaration in USD links to the ephemeris body entity its owner spawned, so
+/// a sight line that targets the declaration resolves the body's live pose.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhysicalPresence(pub Entity);
+
 /// A unit direction together with the frame in which its components live.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FramedDirection {
     pub frame: Entity,
     pub direction: UnitDirection3,
+    /// Apparent angular radius of the ray's source disc, radians. A ray has no
+    /// position, so its registering light supplies the size it authored (its
+    /// UsdLux angle); zero is a point source.
+    pub angular_radius: f64,
+    /// The light entity that registered this ray. A sight line targeting that
+    /// light's prim resolves to this ray.
+    pub emitter: Entity,
 }
 
-/// Explicit infinite-range direction rays. Finite targets are entities tagged
-/// with [`DirectionTargetId`] and are resolved separately for each probe.
+/// Explicit infinite-range direction rays, keyed by engine source identity.
 #[derive(Resource, Debug, Default)]
 pub struct EnvironmentDirections {
     rays: BTreeMap<DirectionSourceId, FramedDirection>,
@@ -80,6 +113,14 @@ impl EnvironmentDirections {
         self.rays.get(source).copied()
     }
 
+    /// The ray registered by `emitter`, if that entity is a registered light.
+    pub fn emitted_by(&self, emitter: Entity) -> Option<FramedDirection> {
+        self.rays
+            .values()
+            .find(|ray| ray.emitter == emitter)
+            .copied()
+    }
+
     fn ray(&self, source: &DirectionSourceId) -> Option<FramedDirection> {
         self.rays.get(source).copied()
     }
@@ -96,12 +137,7 @@ impl EnvironmentDirections {
     }
 }
 
-/// Composed-wire demand for framed direction sources on one environment
-/// probe. The connector stem is the target's authored `DirectionTargetId`.
-#[derive(Component, Debug, Default, Clone, PartialEq, Eq)]
-pub struct DirectionSourceRequirements(pub BTreeSet<DirectionSourceId>);
-
-/// Why a requested target direction could not be converted.
+/// Why a requested direction could not be converted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DirectionResolutionError {
     Missing,
@@ -110,7 +146,7 @@ pub enum DirectionResolutionError {
     Coincident,
 }
 
-/// Resolve and express a named direction source in `target_frame`.
+/// Resolve and express an engine direction source in `target_frame`.
 ///
 /// Point targets are computed per consumer from authoritative simulation poses. Framed
 /// rays are rotated from their declared frame. A source must resolve to exactly
@@ -132,28 +168,42 @@ pub fn resolve_direction_for_frame<F: bevy::ecs::query::QueryFilter + 'static>(
     {
         return Err(DirectionResolutionError::Ambiguous);
     }
-
     if let Some(target) = first_target {
-        let (observer_position, observer_rotation) = poses
-            .pose(target_frame)
-            .ok_or(DirectionResolutionError::FrameUnavailable)?;
-        let target_position = poses
-            .position(target)
-            .ok_or(DirectionResolutionError::FrameUnavailable)?;
-        let displacement =
-            observer_rotation.0.inverse() * (target_position.0 - observer_position.0);
-        return UnitDirection3::normalized(displacement)
-            .ok_or(DirectionResolutionError::Coincident);
+        return point_from(target_frame, target, poses).map(|(direction, _)| direction);
     }
-
     let ray = rays
         .and_then(|rays| rays.ray(source))
         .ok_or(DirectionResolutionError::Missing)?;
+    ray_in(target_frame, &ray, poses)
+}
+
+fn point_from<F: bevy::ecs::query::QueryFilter + 'static>(
+    observer: Entity,
+    target: Entity,
+    poses: &lunco_physics::SimulationPoseQuery<F>,
+) -> Result<(UnitDirection3, f64), DirectionResolutionError> {
+    let (observer_position, observer_rotation) = poses
+        .pose(observer)
+        .ok_or(DirectionResolutionError::FrameUnavailable)?;
+    let target_position = poses
+        .position(target)
+        .ok_or(DirectionResolutionError::FrameUnavailable)?;
+    let displacement = observer_rotation.0.inverse() * (target_position.0 - observer_position.0);
+    let direction =
+        UnitDirection3::normalized(displacement).ok_or(DirectionResolutionError::Coincident)?;
+    Ok((direction, displacement.length()))
+}
+
+fn ray_in<F: bevy::ecs::query::QueryFilter + 'static>(
+    observer: Entity,
+    ray: &FramedDirection,
+    poses: &lunco_physics::SimulationPoseQuery<F>,
+) -> Result<UnitDirection3, DirectionResolutionError> {
     let (_, source_rotation) = poses
         .pose(ray.frame)
         .ok_or(DirectionResolutionError::FrameUnavailable)?;
     let (_, observer_rotation) = poses
-        .pose(target_frame)
+        .pose(observer)
         .ok_or(DirectionResolutionError::FrameUnavailable)?;
     UnitDirection3::normalized(
         observer_rotation.0.inverse() * source_rotation.0 * ray.direction.components(),
@@ -161,252 +211,370 @@ pub fn resolve_direction_for_frame<F: bevy::ecs::query::QueryFilter + 'static>(
     .ok_or(DirectionResolutionError::FrameUnavailable)
 }
 
-fn direction_diagnostic(
-    code: &str,
-    subject: String,
-    message: String,
-) -> lunco_core::RuntimeDiagnostic {
-    lunco_core::RuntimeDiagnostic {
-        code: code.to_string(),
-        severity: lunco_core::DiagnosticSeverity::Error,
-        producer: "environment-directions".to_string(),
-        subject,
-        message,
+/// One authored sight line: its parent probe (origin and mount frame) and the
+/// entity its `lunco:sight:target` relationship names.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SightLine {
+    pub probe: Entity,
+    pub target: Entity,
+}
+
+/// A sight line's geometry in its probe's mount frame, published each fixed
+/// tick by [`resolve_sight_lines`] and consumed by visibility sampling.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ResolvedSight {
+    pub direction: UnitDirection3,
+    /// Probe-origin to target-origin distance; `None` for a framed ray.
+    pub range_m: Option<f64>,
+    /// Apparent angular radius of the target disc, radians.
+    pub angular_radius: f64,
+}
+
+/// Collision-shape access for sizing a target without catalog radius data.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct TargetShapes<'w, 's> {
+    bodies: Query<
+        'w,
+        's,
+        (
+            Option<&'static RigidBodyColliders>,
+            Option<&'static lunco_physics::SourceColliders>,
+        ),
+    >,
+    colliders:
+        Query<'w, 's, (&'static Collider, &'static Position, &'static Rotation), Without<Sensor>>,
+}
+
+impl TargetShapes<'_, '_> {
+    /// Bounding-sphere radius of the target's admitted collision shapes about
+    /// `centre`, metres; zero for a target without shapes.
+    fn bounding_radius(&self, target: Entity, centre: DVec3) -> f64 {
+        let Ok((body, cooked)) = self.bodies.get(target) else {
+            return 0.0;
+        };
+        let mut radius: f64 = 0.0;
+        for native in lunco_physics::collider_candidates(target, body, cooked) {
+            let Ok((collider, position, rotation)) = self.colliders.get(native) else {
+                continue;
+            };
+            // Avian's broad-phase bounds are f32; widening them to f64 is exact.
+            let aabb = collider.aabb(position.0, *rotation, 0.0);
+            let (min, max) = (aabb.min.as_dvec3(), aabb.max.as_dvec3());
+            for x in [min.x, max.x] {
+                for y in [min.y, max.y] {
+                    for z in [min.z, max.z] {
+                        radius = radius.max((DVec3::new(x, y, z) - centre).length());
+                    }
+                }
+            }
+        }
+        radius
     }
 }
 
-/// Publish every demanded direction directly to probe cosim outputs. Each
-/// probe resolves finite target entities in its own simulation frame;
-/// no body-specific local projection is retained between provider and model.
-pub fn publish_direction_sources_to_cosim(
+/// What a sight resolves against: a posed entity or a registered light ray.
+enum SightTarget {
+    Point(Entity),
+    Ray(FramedDirection),
+}
+
+/// Direction, range and apparent size of `target` seen from `observer`'s
+/// mount frame. Apparent size is `asin(R/d)` from the target's catalog radius,
+/// else its collision bounding sphere, and the live distance; a ray carries its
+/// authored angle.
+fn sight_geometry(
+    observer: Entity,
+    target: SightTarget,
+    poses: &lunco_physics::SimulationPoseQuery,
+    radii: &Query<&DirectionTargetRadius>,
+    shapes: &TargetShapes,
+) -> Result<ResolvedSight, DirectionResolutionError> {
+    match target {
+        SightTarget::Ray(ray) => ray_in(observer, &ray, poses).map(|direction| ResolvedSight {
+            direction,
+            range_m: None,
+            angular_radius: ray.angular_radius,
+        }),
+        SightTarget::Point(target) => {
+            let (direction, range) = point_from(observer, target, poses)?;
+            let radius = match radii.get(target) {
+                Ok(DirectionTargetRadius(radius)) => *radius,
+                Err(_) => {
+                    let centre = poses
+                        .position(target)
+                        .ok_or(DirectionResolutionError::FrameUnavailable)?
+                        .0;
+                    shapes.bounding_radius(target, centre)
+                }
+            };
+            Ok(ResolvedSight {
+                direction,
+                range_m: Some(range),
+                angular_radius: (radius.max(0.0) / range).min(1.0).asin(),
+            })
+        }
+    }
+}
+
+/// Why a sight has no current sample.
+fn sight_error_detail(error: DirectionResolutionError) -> &'static str {
+    match error {
+        DirectionResolutionError::Missing => {
+            "the target has no simulated pose and is not a registered directional light"
+        }
+        DirectionResolutionError::Ambiguous => "the target resolves to more than one source",
+        DirectionResolutionError::FrameUnavailable => {
+            "BigSpace cannot resolve the probe and target frames"
+        }
+        DirectionResolutionError::Coincident => "the target coincides with the probe origin",
+    }
+}
+
+/// Resolve every sight line in its probe's mount frame and publish its fixed
+/// direction, range and angular-radius outputs.
+///
+/// A target is resolved through its [`PhysicalPresence`] link when it is a
+/// declaration, as the ray it emitted when it is a registered directional
+/// light, and otherwise from its own simulated pose. Apparent size is
+/// `asin(R/d)` from the target's [`DirectionTargetRadius`] or collision
+/// bounding sphere and the live distance; a ray carries its authored angle. An
+/// unresolvable sight line withdraws its samples and reports a diagnostic; a
+/// running consumer of a withdrawn sample faults the exchange.
+pub fn resolve_sight_lines(
+    mut commands: Commands,
     rays: Option<Res<EnvironmentDirections>>,
     poses: lunco_physics::SimulationPoseQuery,
-    q_targets: Query<(Entity, &DirectionTargetId)>,
-    mut q_probes: Query<
-        (
-            Entity,
-            Option<&DirectionSourceRequirements>,
-            Option<&mut lunco_cosim_core::SimComponent>,
-        ),
-        With<crate::EnvironmentProbe>,
-    >,
+    presence: Query<&PhysicalPresence>,
+    radii: Query<&DirectionTargetRadius>,
+    shapes: TargetShapes,
+    mut sights: Query<(
+        Entity,
+        &SightLine,
+        &mut SimComponent,
+        Option<&mut ResolvedSight>,
+    )>,
     q_connections: Query<&lunco_cosim_core::SimConnection>,
-    q_consumers: Query<&lunco_cosim_core::SimComponent, Without<crate::EnvironmentProbe>>,
+    q_consumers: Query<&SimComponent, Without<SightLine>>,
     diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
 ) {
     let mut findings = Vec::new();
-    let mut ambiguous_sources = BTreeSet::new();
-    let mut invalid_frames = BTreeSet::new();
-    let mut coincident_targets = BTreeSet::new();
-    let mut missing_sources = BTreeSet::new();
-    let mut missing_interfaces = 0;
-
-    for (probe, requirements, sim) in &mut q_probes {
-        let Some(mut sim) = sim else {
-            if let Some(requirements) = requirements {
-                missing_interfaces += requirements.0.len();
-            }
-            continue;
+    for (entity, sight, mut sim, mut previous) in &mut sights {
+        let target = presence
+            .get(sight.target)
+            .map_or(sight.target, |link| link.0);
+        let target = match rays.as_deref().and_then(|rays| rays.emitted_by(target)) {
+            Some(ray) => SightTarget::Ray(ray),
+            None => SightTarget::Point(target),
         };
-
-        let requirements = requirements.map(|required| &required.0);
-        let existing_sources: BTreeSet<_> = sim
-            .outputs
-            .keys()
-            .filter_map(|connector| DirectionSourceId::from_mount_connector(connector))
-            .collect();
-        let mut source_ids = existing_sources;
-        if let Some(requirements) = requirements {
-            source_ids.extend(requirements.iter().cloned());
-        }
-
-        for source in source_ids {
-            let demanded = requirements.is_some_and(|required| required.contains(&source));
-            let converted = if !demanded {
-                None
-            } else {
-                match resolve_direction_for_frame(
-                    &source,
-                    probe,
-                    rays.as_deref(),
-                    &q_targets,
-                    &poses,
-                ) {
-                    Ok(direction) => Some(direction),
-                    Err(DirectionResolutionError::Ambiguous) => {
-                        ambiguous_sources.insert(source.clone());
-                        fault_running_direction_consumer(
-                            probe,
-                            &source,
-                            "source resolves to multiple targets",
-                            &q_connections,
-                            &q_consumers,
-                            &mut faults,
-                        );
-                        None
-                    }
-                    Err(DirectionResolutionError::FrameUnavailable) => {
-                        invalid_frames.insert(source.clone());
-                        fault_running_direction_consumer(
-                            probe,
-                            &source,
-                            "BigSpace cannot resolve the source and probe frames",
-                            &q_connections,
-                            &q_consumers,
-                            &mut faults,
-                        );
-                        None
-                    }
-                    Err(DirectionResolutionError::Coincident) => {
-                        coincident_targets.insert(source.clone());
-                        fault_running_direction_consumer(
-                            probe,
-                            &source,
-                            "target position coincides with the probe origin",
-                            &q_connections,
-                            &q_consumers,
-                            &mut faults,
-                        );
-                        None
-                    }
-                    Err(DirectionResolutionError::Missing) => {
-                        missing_sources.insert(source.clone());
-                        fault_running_direction_consumer(
-                            probe,
-                            &source,
-                            "no target position or framed ray is registered",
-                            &q_connections,
-                            &q_consumers,
-                            &mut faults,
-                        );
-                        None
+        let resolved = sight_geometry(sight.probe, target, &poses, &radii, &shapes);
+        let changed = match resolved {
+            Ok(resolved) => {
+                // Same-tick consumers read the geometry in place; the first
+                // sample is inserted once.
+                match previous.as_deref_mut() {
+                    Some(current) if *current != resolved => *current = resolved,
+                    Some(_) => {}
+                    None => {
+                        commands.entity(entity).try_insert(resolved);
                     }
                 }
-            };
-
-            let connectors = [
-                source.mount_connector('x').expect("validated axis"),
-                source.mount_connector('y').expect("validated axis"),
-                source.mount_connector('z').expect("validated axis"),
-            ];
-            let changed = {
+                let components = resolved.direction.components();
+                let outputs = &mut sim.bypass_change_detection().outputs;
+                let mut changed = outputs.set(SIGHT_DIRECTION_X_OUTPUT, components.x);
+                changed |= outputs.set(SIGHT_DIRECTION_Y_OUTPUT, components.y);
+                changed |= outputs.set(SIGHT_DIRECTION_Z_OUTPUT, components.z);
+                changed |= outputs.set(SIGHT_ANGULAR_RADIUS_OUTPUT, resolved.angular_radius);
+                changed |= match resolved.range_m {
+                    Some(range) => outputs.set(SIGHT_RANGE_OUTPUT, range),
+                    None => outputs.remove(SIGHT_RANGE_OUTPUT).is_some(),
+                };
+                changed
+            }
+            Err(error) => {
+                if previous.is_some() {
+                    commands.entity(entity).try_remove::<ResolvedSight>();
+                }
+                findings.push(lunco_core::RuntimeDiagnostic {
+                    code: "sight-line-unresolved".to_string(),
+                    severity: lunco_core::DiagnosticSeverity::Error,
+                    producer: "environment-sight-lines".to_string(),
+                    subject: format!("{entity:?}"),
+                    message: format!(
+                        "sight line cannot be resolved: {}",
+                        sight_error_detail(error)
+                    ),
+                });
+                fault_running_sight_consumer(
+                    entity,
+                    sight_error_detail(error),
+                    &q_connections,
+                    &q_consumers,
+                    &mut faults,
+                );
                 let outputs = &mut sim.bypass_change_detection().outputs;
                 let mut changed = false;
-                if let Some(components) = converted.map(UnitDirection3::components) {
-                    for (connector, value) in
-                        connectors
-                            .iter()
-                            .zip([components.x, components.y, components.z])
-                    {
-                        changed |= outputs.set(connector, value);
-                    }
-                } else {
-                    for connector in &connectors {
-                        changed |= outputs.remove(connector).is_some();
-                    }
+                for name in [
+                    SIGHT_DIRECTION_X_OUTPUT,
+                    SIGHT_DIRECTION_Y_OUTPUT,
+                    SIGHT_DIRECTION_Z_OUTPUT,
+                    SIGHT_RANGE_OUTPUT,
+                    SIGHT_ANGULAR_RADIUS_OUTPUT,
+                ] {
+                    changed |= outputs.remove(name).is_some();
                 }
                 changed
-            };
-            if changed {
-                sim.set_changed();
             }
+        };
+        if changed {
+            sim.set_changed();
         }
     }
-
-    for source in ambiguous_sources {
-        findings.push(direction_diagnostic(
-            "direction-source-ambiguous",
-            source.as_str().to_string(),
-            format!(
-                "direction source `{}` resolves to multiple target entities or both a target entity and a framed ray",
-                source.as_str()
-            ),
-        ));
-    }
-    for source in invalid_frames {
-        findings.push(direction_diagnostic(
-            "direction-frame-invalid",
-            source.as_str().to_string(),
-            format!(
-                "simulation poses cannot resolve the requested direction between source `{}` and an environment probe",
-                source.as_str()
-            ),
-        ));
-    }
-    for source in coincident_targets {
-        findings.push(direction_diagnostic(
-            "direction-target-coincident",
-            source.as_str().to_string(),
-            format!(
-                "direction target `{}` is at the probe origin, so its bearing is undefined",
-                source.as_str()
-            ),
-        ));
-    }
-    for source in missing_sources {
-        findings.push(direction_diagnostic(
-            "direction-source-missing",
-            source.as_str().to_string(),
-            format!(
-                "one or more environment probes require direction source `{}` but no matching target or framed ray exists",
-                source.as_str()
-            ),
-        ));
-    }
-    if missing_interfaces > 0 {
-        findings.push(direction_diagnostic(
-            "direction-probe-interface-missing",
-            "EnvironmentProbe".to_string(),
-            format!("{missing_interfaces} demanded direction source(s) have no SimComponent output interface"),
-        ));
-    }
     if let Some(mut diagnostics) = diagnostics {
-        diagnostics.replace_producer("environment-directions", findings);
+        diagnostics.replace_producer("environment-sight-lines", findings);
     }
 }
 
-fn fault_running_direction_consumer(
-    probe: Entity,
-    source: &DirectionSourceId,
+/// A probe's resolved view of the scene Sun, consumed by visibility sampling.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ResolvedSun(pub ResolvedSight);
+
+/// Resolve the scene Sun for every probe whose Sun outputs are wired, and
+/// publish its direction and apparent angular radius. The Sun is the unique
+/// ephemeris `sun` body when the scene declares celestial bodies, otherwise
+/// the ray registered by the scene's authored directional light.
+pub fn resolve_probe_suns(
+    mut commands: Commands,
+    rays: Option<Res<EnvironmentDirections>>,
+    poses: lunco_physics::SimulationPoseQuery,
+    q_targets: Query<(Entity, &DirectionTargetId)>,
+    radii: Query<&DirectionTargetRadius>,
+    shapes: TargetShapes,
+    mut probes: Query<
+        (Entity, &mut SimComponent, Option<&mut ResolvedSun>),
+        With<crate::EnvironmentProbe>,
+    >,
+    q_connections: Query<&lunco_cosim_core::SimConnection>,
+    diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
+    mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
+) {
+    use lunco_cosim_core::{SUN_GEOMETRY_OUTPUTS, SUN_VISIBILITY_OUTPUT};
+    let wired: std::collections::HashSet<Entity> = q_connections
+        .iter()
+        .filter(|wire| {
+            !wire.start_is_input
+                && (SUN_GEOMETRY_OUTPUTS.contains(&wire.start_connector.as_str())
+                    || wire.start_connector == SUN_VISIBILITY_OUTPUT)
+        })
+        .map(|wire| wire.start_element)
+        .collect();
+    let source = DirectionSourceId::parse(SUN_DIRECTION_SOURCE).expect("canonical Sun source id");
+    let mut findings = Vec::new();
+    for (probe, mut sim, mut previous) in &mut probes {
+        let resolved = if wired.contains(&probe) {
+            let mut bodies = q_targets
+                .iter()
+                .filter(|(_, id)| id.as_str() == SUN_DIRECTION_SOURCE)
+                .map(|(entity, _)| entity);
+            let ray = rays.as_deref().and_then(|rays| rays.ray(&source));
+            let target = match (bodies.next(), bodies.next(), ray) {
+                (Some(body), None, None) => Ok(SightTarget::Point(body)),
+                (None, None, Some(ray)) => Ok(SightTarget::Ray(ray)),
+                (None, None, None) => Err(DirectionResolutionError::Missing),
+                _ => Err(DirectionResolutionError::Ambiguous),
+            };
+            Some(target.and_then(|target| sight_geometry(probe, target, &poses, &radii, &shapes)))
+        } else {
+            None
+        };
+        let changed = {
+            let outputs = &mut sim.bypass_change_detection().outputs;
+            match resolved {
+                Some(Ok(resolved)) => {
+                    match previous.as_deref_mut() {
+                        Some(current) if current.0 != resolved => current.0 = resolved,
+                        Some(_) => {}
+                        None => {
+                            commands.entity(probe).try_insert(ResolvedSun(resolved));
+                        }
+                    }
+                    let components = resolved.direction.components();
+                    let mut changed =
+                        outputs.set(lunco_cosim_core::SUN_DIRECTION_X_OUTPUT, components.x);
+                    changed |= outputs.set(lunco_cosim_core::SUN_DIRECTION_Y_OUTPUT, components.y);
+                    changed |= outputs.set(lunco_cosim_core::SUN_DIRECTION_Z_OUTPUT, components.z);
+                    changed |= outputs.set(
+                        lunco_cosim_core::SUN_ANGULAR_RADIUS_OUTPUT,
+                        resolved.angular_radius,
+                    );
+                    changed
+                }
+                unavailable => {
+                    if previous.is_some() {
+                        commands.entity(probe).try_remove::<ResolvedSun>();
+                    }
+                    if let Some(Err(error)) = unavailable {
+                        let detail = sight_error_detail(error);
+                        findings.push(lunco_core::RuntimeDiagnostic {
+                            code: "probe-sun-unresolved".to_string(),
+                            severity: lunco_core::DiagnosticSeverity::Error,
+                            producer: "environment-probe-sun".to_string(),
+                            subject: format!("{probe:?}"),
+                            message: format!("the scene Sun cannot be resolved: {detail}"),
+                        });
+                        if let Some(faults) = faults.as_deref_mut() {
+                            faults.raise(
+                                "environment-sun-unavailable",
+                                Some(probe),
+                                "EnvironmentProbe Sun",
+                                format!(
+                                    "the scene Sun is unavailable for wired probe outputs: {detail}"
+                                ),
+                            );
+                        }
+                    }
+                    let mut changed = false;
+                    for name in SUN_GEOMETRY_OUTPUTS {
+                        changed |= outputs.remove(name).is_some();
+                    }
+                    changed
+                }
+            }
+        };
+        if changed {
+            sim.set_changed();
+        }
+    }
+    if let Some(mut diagnostics) = diagnostics {
+        diagnostics.replace_producer("environment-probe-sun", findings);
+    }
+}
+
+fn fault_running_sight_consumer(
+    sight: Entity,
     cause: &str,
     q_connections: &Query<&lunco_cosim_core::SimConnection>,
-    q_consumers: &Query<&lunco_cosim_core::SimComponent, Without<crate::EnvironmentProbe>>,
+    q_consumers: &Query<&SimComponent, Without<SightLine>>,
     faults: &mut Option<ResMut<lunco_core::RuntimeFaults>>,
 ) {
     let has_live_consumer = q_connections.iter().any(|connection| {
-        if connection.start_element != probe || connection.start_is_input {
-            return false;
-        }
-        let Some(required) = DirectionSourceId::from_mount_connector(&connection.start_connector)
-        else {
-            return false;
-        };
-        if &required != source {
-            return false;
-        }
-        q_consumers
-            .get(connection.end_element)
-            .is_ok_and(|consumer| {
-                matches!(
-                    consumer.status,
-                    lunco_cosim_core::SimStatus::Running | lunco_cosim_core::SimStatus::Paused
-                )
-            })
+        connection.start_element == sight
+            && !connection.start_is_input
+            && q_consumers
+                .get(connection.end_element)
+                .is_ok_and(|consumer| {
+                    matches!(
+                        consumer.status,
+                        lunco_cosim_core::SimStatus::Running | lunco_cosim_core::SimStatus::Paused
+                    )
+                })
     });
-    if !has_live_consumer {
-        return;
-    }
-    let detail = format!(
-        "direction source `{}` is unavailable for a running co-simulation consumer: {cause}",
-        source.as_str()
-    );
-    if let Some(faults) = faults.as_deref_mut() {
+    if has_live_consumer && let Some(faults) = faults.as_deref_mut() {
         faults.raise(
-            "environment-direction-unavailable",
-            Some(probe),
-            "EnvironmentProbe direction",
-            detail,
+            "environment-sight-unavailable",
+            Some(sight),
+            "LunCoSightLine",
+            format!("sight line is unavailable for a running co-simulation consumer: {cause}"),
         );
     }
 }

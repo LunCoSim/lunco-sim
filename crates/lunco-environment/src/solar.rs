@@ -836,6 +836,8 @@ mod tests {
             frame: Entity::PLACEHOLDER,
             direction: lunco_spatial::coords::UnitDirection3::from_unit(bevy::math::DVec3::X)
                 .unwrap(),
+            angular_radius: 0.0,
+            emitter: Entity::PLACEHOLDER,
         };
         directions.set_named(crate::EARTH_DIRECTION_SOURCE, Some(ray));
         assert_eq!(

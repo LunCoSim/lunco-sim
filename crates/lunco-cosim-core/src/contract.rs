@@ -3,12 +3,11 @@
 //! These are data-contract names only. Runtime behavior belongs to the owning
 //! environment or celestial domain, while connections remain generic.
 
-/// Stable source identifier carried by a framed direction output triplet.
-///
-/// A probe output is named `<id>_mount_x/y/z`; consumers choose their own input
-/// names and connect them to the selected source. Keeping this parser beside
-/// the cosim port contract gives USD authoring, wiring, and environment code
-/// one identity grammar.
+/// Stable engine identity of an internal direction source, such as the
+/// celestial `sun` and `earth` the lighting systems resolve. Authored scenes
+/// do not name sources by string: a probe publishes the scene Sun through its
+/// fixed outputs, and a `LunCoSightLine` targets any other prim by
+/// relationship and publishes the fixed [`SIGHT_LINE_OUTPUTS`].
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct DirectionSourceId(String);
 
@@ -33,19 +32,6 @@ impl DirectionSourceId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    pub fn mount_connector(&self, axis: char) -> Option<String> {
-        matches!(axis, 'x' | 'y' | 'z').then(|| format!("{}_mount_{axis}", self.0))
-    }
-
-    /// Resolve a direction-source output connector to its stable id.
-    pub fn from_mount_connector(connector: &str) -> Option<Self> {
-        let (source, axis) = connector.rsplit_once("_mount_")?;
-        if !matches!(axis, "x" | "y" | "z") {
-            return None;
-        }
-        Self::parse(source)
-    }
 }
 
 #[cfg(test)]
@@ -53,18 +39,11 @@ mod direction_source_tests {
     use super::DirectionSourceId;
 
     #[test]
-    fn direction_source_ids_round_trip_through_axis_connectors() {
-        for axis in ['x', 'y', 'z'] {
-            let source = DirectionSourceId::parse("spacecraft_7").unwrap();
-            let connector = source.mount_connector(axis).unwrap();
-            assert_eq!(
-                DirectionSourceId::from_mount_connector(&connector),
-                Some(source.clone())
-            );
-        }
+    fn direction_source_ids_follow_the_identifier_grammar() {
+        assert!(DirectionSourceId::parse("spacecraft_7").is_some());
         assert!(DirectionSourceId::parse("7_spacecraft").is_none());
         assert!(DirectionSourceId::parse("spacecraft_").is_none());
-        assert!(DirectionSourceId::from_mount_connector("spacecraft_mount_w").is_none());
+        assert!(DirectionSourceId::parse("Sun").is_none());
     }
 }
 
@@ -83,25 +62,66 @@ pub const GRAVITY_X_SOURCE_CONNECTOR: &str = "gravity_x";
 pub const GRAVITY_Y_SOURCE_CONNECTOR: &str = "gravity_y";
 pub const GRAVITY_Z_SOURCE_CONNECTOR: &str = "gravity_z";
 
-/// Terrain visibility of the Sun centre at an environment probe.
-pub const SUN_VISIBILITY_SOURCE_CONNECTOR: &str = "sun_visibility";
-/// Physical direct-normal irradiance at an environment probe, W/m².
+/// The scene Sun is an environment fact of every probe, like gravity: unit
+/// direction in the probe mount frame, apparent angular radius (rad), and the
+/// visible fraction of its disc through terrain and the probe's optical proxies.
+pub const SUN_DIRECTION_X_OUTPUT: &str = "sun_direction_x";
+pub const SUN_DIRECTION_Y_OUTPUT: &str = "sun_direction_y";
+pub const SUN_DIRECTION_Z_OUTPUT: &str = "sun_direction_z";
+pub const SUN_ANGULAR_RADIUS_OUTPUT: &str = "sun_angular_radius";
+pub const SUN_VISIBILITY_OUTPUT: &str = "sun_visibility";
+/// Physical direct-normal solar irradiance at an environment probe, W/m².
 pub const SUN_IRRADIANCE_SOURCE_CONNECTOR: &str = "sun_irradiance_w_m2";
 
 /// Static output contract of a `LunCoEnvironmentProbeAPI` source prim.
 ///
 /// These are schema-declared properties, so they are not necessarily present in
 /// a live prim's authored `property_names()` list. The USD runtime projection
-/// uses this contract to materialize fixed environmental scalars. Direction
-/// outputs are source-identified and materialized from composed wire demand by
-/// the generic environment publisher.
+/// uses this contract to materialize fixed environmental scalars: gravity and
+/// the scene Sun. Geometry and visibility of any other target belong to
+/// `LunCoSightLine` children.
 pub const ENVIRONMENT_PROBE_BASE_OUTPUTS: &[&str] = &[
     GRAVITY_SOURCE_CONNECTOR,
     GRAVITY_X_SOURCE_CONNECTOR,
     GRAVITY_Y_SOURCE_CONNECTOR,
     GRAVITY_Z_SOURCE_CONNECTOR,
-    SUN_VISIBILITY_SOURCE_CONNECTOR,
+    SUN_DIRECTION_X_OUTPUT,
+    SUN_DIRECTION_Y_OUTPUT,
+    SUN_DIRECTION_Z_OUTPUT,
+    SUN_ANGULAR_RADIUS_OUTPUT,
+    SUN_VISIBILITY_OUTPUT,
     SUN_IRRADIANCE_SOURCE_CONNECTOR,
+];
+
+/// Probe outputs describing the scene Sun's geometry, resolved by the
+/// environment owner when wired.
+pub const SUN_GEOMETRY_OUTPUTS: &[&str] = &[
+    SUN_DIRECTION_X_OUTPUT,
+    SUN_DIRECTION_Y_OUTPUT,
+    SUN_DIRECTION_Z_OUTPUT,
+    SUN_ANGULAR_RADIUS_OUTPUT,
+];
+
+/// `LunCoSightLine` outputs: unit direction to the target in the parent probe's
+/// mount frame.
+pub const SIGHT_DIRECTION_X_OUTPUT: &str = "direction_x";
+pub const SIGHT_DIRECTION_Y_OUTPUT: &str = "direction_y";
+pub const SIGHT_DIRECTION_Z_OUTPUT: &str = "direction_z";
+/// Probe-origin to target-origin distance, m; absent for a directional light.
+pub const SIGHT_RANGE_OUTPUT: &str = "range_m";
+/// Apparent angular radius of the target disc, rad.
+pub const SIGHT_ANGULAR_RADIUS_OUTPUT: &str = "angular_radius";
+/// Visible fraction of the target disc through terrain and optical proxies.
+pub const SIGHT_VISIBILITY_OUTPUT: &str = "visibility";
+
+/// Static output contract of a `LunCoSightLine` prim, mirroring its schema.
+pub const SIGHT_LINE_OUTPUTS: &[&str] = &[
+    SIGHT_DIRECTION_X_OUTPUT,
+    SIGHT_DIRECTION_Y_OUTPUT,
+    SIGHT_DIRECTION_Z_OUTPUT,
+    SIGHT_RANGE_OUTPUT,
+    SIGHT_ANGULAR_RADIUS_OUTPUT,
+    SIGHT_VISIBILITY_OUTPUT,
 ];
 
 /// Prefix of the SimComponent **output** connectors `lunco-celestial`'s link bridge

@@ -7,7 +7,7 @@
 
 def Xform "CommsDemoScene" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
-    documentation = "MoonDAO comms demo: Malapert Massif site with rover, base mast, lunar relay (ELFO) and the three DSN complexes on Earth — connectivity via the generic link kernel (lunco:linkNode; link.aos/link.los events)."
+    doc = "MoonDAO comms demo: Malapert Massif site with rover, base mast, lunar relay (ELFO) and the three DSN complexes on Earth — connectivity via the generic link kernel (lunco:linkNode; link.aos/link.los events)."
     prepend apiSchemas = ["LunCoCatalogAPI", "LunCoEpochAPI"]
     kind = "assembly"
 )
@@ -68,11 +68,11 @@ def Xform "CommsDemoScene" (
             over "AntennaTrackerController"
             {
                 custom double inputs:target_mount_x
-                double inputs:target_mount_x.connect = </CommsDemoScene/Rover/Comms/Environment.outputs:dss_goldstone_mount_x>
+                double inputs:target_mount_x.connect = </CommsDemoScene/Rover/Comms/Environment/DssGoldstoneSight.outputs:direction_x>
                 custom double inputs:target_mount_y
-                double inputs:target_mount_y.connect = </CommsDemoScene/Rover/Comms/Environment.outputs:dss_goldstone_mount_y>
+                double inputs:target_mount_y.connect = </CommsDemoScene/Rover/Comms/Environment/DssGoldstoneSight.outputs:direction_y>
                 custom double inputs:target_mount_z
-                double inputs:target_mount_z.connect = </CommsDemoScene/Rover/Comms/Environment.outputs:dss_goldstone_mount_z>
+                double inputs:target_mount_z.connect = </CommsDemoScene/Rover/Comms/Environment/DssGoldstoneSight.outputs:direction_z>
             }
             over "YawJoint"
             {
@@ -93,6 +93,13 @@ def Xform "CommsDemoScene" (
                             double lunco:link:maxRangeM = 100000000.0
                         }
                     }
+                }
+            }
+            over "Environment"
+            {
+                def LunCoSightLine "DssGoldstoneSight"
+                {
+                    rel lunco:sight:target = </CommsDemoScene/DSS_Goldstone>
                 }
             }
         }

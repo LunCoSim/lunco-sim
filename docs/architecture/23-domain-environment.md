@@ -167,24 +167,53 @@ recomputes it every frame from the Sun–Earth–site geometry as
 its own driver on the next frame. There is correspondingly no slider — the inspector shows
 a readout, and what moves it is the sim clock.
 
-Every finite direction target is one position-bearing entity. Celestial bodies
-derive their stable source id from their existing `lunco:body` NAIF identifier:
-`sun`, `earth`, and `moon` for NAIF 10, 399, and 301, then `body_<NAIF>` for
-other bodies. Do not apply `LunCoDirectionTargetAPI` to a celestial body. Other
-objects use that API to author one unique lower-case id. The selected source id
-is the stem of the probe output triplet (`<id>_mount_x/y/z`); it does not
-determine consumer input names. Each consumer exposes a generic
-`target_mount_x/y/z` vector, so the same solar panel or pointing controller can
-receive a bearing to the Sun, Earth, Moon, a spacecraft, or another vehicle by
+An environment probe publishes the two facts every scene supplies as fixed,
+schema-declared outputs: local gravity and the scene Sun. The Sun outputs are
+`sun_direction_x/y/z` (unit direction in the probe mount frame),
+`sun_angular_radius`, `sun_visibility` and `sun_irradiance_w_m2`. The Sun is the
+ephemeris `sun` body when the scene declares celestial bodies, and otherwise the
+ray registered by the scene's authored `DistantLight`. Because these are fixed
+ports, a reusable vehicle reaches the Sun without naming anything, as it reaches
+gravity.
+
+Every other target is reached through a `LunCoSightLine`, a typed prim that is a
+child of an environment probe and names its target by USD relationship,
+`rel lunco:sight:target`. The target may be a celestial body declaration
+(`lunco:body`), an authored `DistantLight`, or any prim with a simulated pose such
+as a spacecraft, ground station or vehicle. A sight line publishes fixed outputs:
+`direction_x/y/z`, `range_m`, `angular_radius` and `visibility`. Retargeting is an
+ordinary relationship edit; nothing is encoded in a port name. Each consumer
+exposes a generic `target_mount_x/y/z` vector, so the same solar panel or pointing
+controller receives a bearing to the Sun, Earth, a station or another vehicle by
 changing only its USD wire.
 
-The environment publisher reads source demand from composed USD connections,
-resolves each probe-to-target displacement through `SimulationPoseQuery`,
-normalizes it once into `UnitDirection3`, then writes the
-three `double` values to that probe's `SimComponent` before
-`CosimSet::Propagate`. A missing, coincident, ambiguous, or unresolvable target
-removes the sample and emits a structured `RuntimeDiagnostic`; no local-body
-projection cache or guessed direction feeds Modelica.
+A USD relationship cannot reach outside the asset that authors it, so a reusable
+asset may declare an unbound sight line and leave its target to the composing
+scene, which binds it with an `over` setting `lunco:sight:target`. The USD bridge
+binds the relationship to live entities through the prim index: the parent probe
+is the origin and mount frame, and the target prim's entity is the target. A
+celestial declaration carries a `PhysicalPresence` link, maintained by the
+celestial bridge, to the ephemeris body entity spawned for it.
+
+`resolve_sight_lines` and `resolve_probe_suns` run before
+`CosimSet::Propagate`. Each resolves the probe-to-target displacement through
+`SimulationPoseQuery`, normalizes it once into `UnitDirection3`, and publishes the
+direction, range and apparent angular radius. Apparent size follows the real
+geometry: `asin(R/d)` with `R` the target's `DirectionTargetRadius` (catalog data
+for celestial bodies), else the bounding sphere of its admitted collision shapes,
+else zero, and `d` the live distance. A ray carries the angle its light authored
+(UsdLux `inputs:angle`). The resolved geometry is kept as `ResolvedSight` (and
+`ResolvedSun` on a probe) for visibility sampling. A missing, coincident,
+ambiguous or unresolvable target withdraws the sample and emits a structured
+`RuntimeDiagnostic`; a running consumer of a withdrawn sample faults.
+
+Every probe and sight-line output carries an engineering contract beside its
+declared name, so `ListPorts`/`ReadPorts` report units, bounds and frames: gravity
+in `m/s2`, direction components as `1` in `[-1, 1]` in frame
+`lunco:environment-probe-mount` (the probe prim's composed transform), angular
+radius in `rad`, range in `m`, visibility as `1` in `[0, 1]`, and irradiance in
+`W/m2`. Missing physical samples are `RequiredOutputSamples`, so a wired exchange
+stops rather than receive a fabricated zero.
 
 Celestial point providers publish `PrescribedSimulationPose` in the active
 physics frame, with the admitted cycle tick. Pending, stale, conflicting native
@@ -224,38 +253,30 @@ rotation and parent-composition order; it does not quantize time or approximate
 positions. The cache belongs to the provider instance and uses its existing
 serialized access boundary.
 
-Direction target ids must be unique and valid, every composed consumer triplet
-must be complete and `double`, and its three axes must come from one
-probe/source or relay through one assembly input. A spawnable component may
-expose the complete unconnected `target_mount_x/y/z` interface; its parent
-composition supplies and validates those wires. The consumer port name is
-always `target_mount_x/y/z`; the source id appears only on the probe output
-wire. A `CollectionAPI:components` assembly may expose a declared program
-member's triplet as `<member>_target_mount_x/y/z`. The member retains its
-generic inputs and must relay all three axes through its own boundary alias;
-using another member's alias is invalid. Each assembly triplet still needs a
-complete double-valued connection to one probe/source. The alias names a
-declared program member, never an implicit direction target.
-Rhai policy `lint_usd.rhai` reports source-named consumer inputs, invalid
-target identity, missing targets, ambiguous targets, incomplete triplets, and
-precision narrowing before simulation.
+Every composed consumer triplet must be complete and `double`, and its three
+axes must come from one provider with matching axes: a probe's
+`sun_direction_*`, a sight line's `direction_*`, or one assembly input relay. A
+spawnable component may expose the complete unconnected `target_mount_x/y/z`
+interface, and may declare unbound sight lines; its parent composition supplies
+and validates those wires and targets. A `CollectionAPI:components` assembly may
+expose a declared program member's triplet as `<member>_target_mount_x/y/z`;
+each assembly triplet still needs a complete connection to one provider. Rhai
+policy `lint_usd.rhai` reports a sight line whose parent is not a probe, an
+unbound sight line outside a spawnable asset, an ambiguous or missing target,
+incomplete or mixed triplets, and precision narrowing before simulation.
 
-There is no implicit direction target. In an assembled scene, a target triplet
-without a valid source connection is a lint error; the publisher never guesses
-Sun/Earth or fabricates zero components. A connected source that cannot be
-resolved has its sample withdrawn and raises a diagnostic, and a running
-co-simulation consumer faults. The authoring action is to connect one valid
-source id to the generic target triplet or resolve the lint finding before
-running the model.
+There is no implicit target. In an assembled scene, a target triplet without a
+valid provider connection is a lint error; the publishers never guess a body or
+fabricate zero components.
 
 The passive antenna, `components/comms/antenna.usda`, contains geometry and its
 directional endpoint, with no nested rigid bodies, joints or controller. It
 follows its parent through the ordinary hierarchy. The articulated
 `components/comms/antenna_tracking.usda` references that geometry and owns its
 two rigid links, hinge joints, mass properties and `AntennaTrackerController`.
-A pointing scene references this component and connects a named
-`LunCoDirectionTargetAPI` probe directly to the controller's
-`inputs:target_mount_x/y/z`. Those inputs have no target defaults. The plain
+A pointing scene references this component, adds a `LunCoSightLine` under the
+antenna's probe targeting the station or body, and connects its
+`outputs:direction_*` to the controller's `inputs:target_mount_x/y/z`. Those inputs have no target defaults. The plain
 antenna Xform does not duplicate this interface. A passive antenna needs no
 station or `SolarSystem`; a target positioned relative to a celestial body
 still requires that scene's celestial composition.

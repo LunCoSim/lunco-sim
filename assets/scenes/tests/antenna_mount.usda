@@ -3,13 +3,13 @@
     defaultPrim = "AntennaMountTest"
     upAxis = "Y"
     metersPerUnit = 1.0
-    documentation = "One antenna component mounted on three host kinds with a passive control: active mounts must attach and slew to DSS Goldstone."
+    doc = "One antenna component mounted on three host kinds with a passive control: active mounts must attach and slew to DSS Goldstone."
 )
 
 def Xform "AntennaMountTest" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
     kind = "assembly"
-    documentation = "The antenna component on four host kinds plus a parked control — the mount contract, end to end."
+    doc = "The antenna component on four host kinds plus a parked control — the mount contract, end to end."
     prepend apiSchemas = ["LunCoCatalogAPI"]
 )
 {
@@ -41,11 +41,11 @@ def Xform "AntennaMountTest" (
             over "AntennaTrackerController"
             {
                 custom double inputs:target_mount_x
-                double inputs:target_mount_x.connect = </AntennaMountTest/Rover/Comms/Environment.outputs:dss_goldstone_mount_x>
+                double inputs:target_mount_x.connect = </AntennaMountTest/Rover/Comms/Environment/DssGoldstoneSight.outputs:direction_x>
                 custom double inputs:target_mount_y
-                double inputs:target_mount_y.connect = </AntennaMountTest/Rover/Comms/Environment.outputs:dss_goldstone_mount_y>
+                double inputs:target_mount_y.connect = </AntennaMountTest/Rover/Comms/Environment/DssGoldstoneSight.outputs:direction_y>
                 custom double inputs:target_mount_z
-                double inputs:target_mount_z.connect = </AntennaMountTest/Rover/Comms/Environment.outputs:dss_goldstone_mount_z>
+                double inputs:target_mount_z.connect = </AntennaMountTest/Rover/Comms/Environment/DssGoldstoneSight.outputs:direction_z>
             }
             over "YawJoint"
             {
@@ -57,6 +57,13 @@ def Xform "AntennaMountTest" (
             {
                 over "DishGimbal"
                 {
+                }
+            }
+            over "Environment"
+            {
+                def LunCoSightLine "DssGoldstoneSight"
+                {
+                    rel lunco:sight:target = </AntennaMountTest/Goldstone>
                 }
             }
         }
@@ -74,11 +81,11 @@ def Xform "AntennaMountTest" (
             over "AntennaTrackerController"
             {
                 custom double inputs:target_mount_x
-                double inputs:target_mount_x.connect = </AntennaMountTest/Mast/Antenna/Environment.outputs:dss_goldstone_mount_x>
+                double inputs:target_mount_x.connect = </AntennaMountTest/Mast/Antenna/Environment/DssGoldstoneSight.outputs:direction_x>
                 custom double inputs:target_mount_y
-                double inputs:target_mount_y.connect = </AntennaMountTest/Mast/Antenna/Environment.outputs:dss_goldstone_mount_y>
+                double inputs:target_mount_y.connect = </AntennaMountTest/Mast/Antenna/Environment/DssGoldstoneSight.outputs:direction_y>
                 custom double inputs:target_mount_z
-                double inputs:target_mount_z.connect = </AntennaMountTest/Mast/Antenna/Environment.outputs:dss_goldstone_mount_z>
+                double inputs:target_mount_z.connect = </AntennaMountTest/Mast/Antenna/Environment/DssGoldstoneSight.outputs:direction_z>
             }
             over "YawJoint"
             {
@@ -90,6 +97,13 @@ def Xform "AntennaMountTest" (
             {
                 over "DishGimbal"
                 {
+                }
+            }
+            over "Environment"
+            {
+                def LunCoSightLine "DssGoldstoneSight"
+                {
+                    rel lunco:sight:target = </AntennaMountTest/Goldstone>
                 }
             }
         }
@@ -112,11 +126,11 @@ def Xform "AntennaMountTest" (
             over "AntennaTrackerController"
             {
                 custom double inputs:target_mount_x
-                double inputs:target_mount_x.connect = </AntennaMountTest/Bare/Antenna/Environment.outputs:dss_goldstone_mount_x>
+                double inputs:target_mount_x.connect = </AntennaMountTest/Bare/Antenna/Environment/DssGoldstoneSight.outputs:direction_x>
                 custom double inputs:target_mount_y
-                double inputs:target_mount_y.connect = </AntennaMountTest/Bare/Antenna/Environment.outputs:dss_goldstone_mount_y>
+                double inputs:target_mount_y.connect = </AntennaMountTest/Bare/Antenna/Environment/DssGoldstoneSight.outputs:direction_y>
                 custom double inputs:target_mount_z
-                double inputs:target_mount_z.connect = </AntennaMountTest/Bare/Antenna/Environment.outputs:dss_goldstone_mount_z>
+                double inputs:target_mount_z.connect = </AntennaMountTest/Bare/Antenna/Environment/DssGoldstoneSight.outputs:direction_z>
             }
             over "YawJoint"
             {
@@ -128,6 +142,13 @@ def Xform "AntennaMountTest" (
             {
                 over "DishGimbal"
                 {
+                }
+            }
+            over "Environment"
+            {
+                def LunCoSightLine "DssGoldstoneSight"
+                {
+                    rel lunco:sight:target = </AntennaMountTest/Goldstone>
                 }
             }
         }

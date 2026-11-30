@@ -333,6 +333,227 @@ fn environment_probe_interface() -> DeclaredOutputPorts {
     )
 }
 
+/// Frame of every vector component an environment probe publishes: the probe
+/// prim's own composed transform (+X right, +Y up, -Z forward).
+const ENVIRONMENT_PROBE_MOUNT_FRAME: &str = "lunco:environment-probe-mount";
+
+/// Engineering contracts for a probe's declared outputs, kept beside the
+/// declared names so units, bounds and frames travel with the same surface.
+pub(crate) fn environment_probe_port_contracts<'a>(
+    names: impl IntoIterator<Item = &'a String>,
+) -> lunco_port_core::ScalarPortContracts {
+    use lunco_engineering_values::{
+        CoordinateFrameId, Dimension, Unit, UnitReference, UnitScaleExactness,
+    };
+    let unit = |symbol: &str, dimension: [i8; 7]| {
+        Some(UnitReference::resolved(
+            Unit::new_with_exactness(
+                symbol,
+                Dimension(dimension),
+                1.0,
+                0.0,
+                UnitScaleExactness::Exact,
+            )
+            .expect("environment probe unit definition is valid"),
+        ))
+    };
+    let mount = || {
+        Some(
+            CoordinateFrameId::new(ENVIRONMENT_PROBE_MOUNT_FRAME)
+                .expect("static frame id is valid"),
+        )
+    };
+    let acceleration = || unit("m/s2", [1, 0, -2, 0, 0, 0, 0]);
+    let mut contracts = lunco_port_core::ScalarPortContracts::default();
+    for name in names {
+        use lunco_cosim_core::*;
+        let contract = match name.as_str() {
+            GRAVITY_SOURCE_CONNECTOR => lunco_port_core::ScalarPortContract {
+                unit: acceleration(),
+                min: Some(0.0),
+                ..Default::default()
+            },
+            GRAVITY_X_SOURCE_CONNECTOR
+            | GRAVITY_Y_SOURCE_CONNECTOR
+            | GRAVITY_Z_SOURCE_CONNECTOR => lunco_port_core::ScalarPortContract {
+                unit: acceleration(),
+                frame: mount(),
+                ..Default::default()
+            },
+            SUN_DIRECTION_X_OUTPUT | SUN_DIRECTION_Y_OUTPUT | SUN_DIRECTION_Z_OUTPUT => {
+                lunco_port_core::ScalarPortContract {
+                    unit: unit("1", [0; 7]),
+                    min: Some(-1.0),
+                    max: Some(1.0),
+                    frame: mount(),
+                }
+            }
+            SUN_ANGULAR_RADIUS_OUTPUT => lunco_port_core::ScalarPortContract {
+                unit: unit("rad", [0; 7]).map(|unit| {
+                    lunco_engineering_values::UnitReference::resolved(
+                        unit.definition()
+                            .expect("resolved unit")
+                            .clone()
+                            .with_angle_power(1),
+                    )
+                }),
+                min: Some(0.0),
+                max: Some(std::f64::consts::FRAC_PI_2),
+                frame: None,
+            },
+            SUN_VISIBILITY_OUTPUT => lunco_port_core::ScalarPortContract {
+                unit: unit("1", [0; 7]),
+                min: Some(0.0),
+                max: Some(1.0),
+                frame: None,
+            },
+            SUN_IRRADIANCE_SOURCE_CONNECTOR => lunco_port_core::ScalarPortContract {
+                unit: unit("W/m2", [0, 1, -3, 0, 0, 0, 0]),
+                min: Some(0.0),
+                ..Default::default()
+            },
+            _ => continue,
+        };
+        contracts
+            .set(name.clone(), contract)
+            .expect("environment probe port contract is valid");
+    }
+    contracts
+}
+
+/// Engineering contracts for a sight line's fixed outputs, mirroring its schema.
+fn sight_line_port_contracts<'a>(
+    names: impl IntoIterator<Item = &'a String>,
+) -> lunco_port_core::ScalarPortContracts {
+    use lunco_engineering_values::{
+        CoordinateFrameId, Dimension, Unit, UnitReference, UnitScaleExactness,
+    };
+    let unit = |symbol: &str, dimension: [i8; 7], angle_power: i32| {
+        Some(UnitReference::resolved(
+            Unit::new_with_exactness(
+                symbol,
+                Dimension(dimension),
+                1.0,
+                0.0,
+                UnitScaleExactness::Exact,
+            )
+            .expect("sight line unit definition is valid")
+            .with_angle_power(angle_power),
+        ))
+    };
+    let mount = || {
+        Some(
+            CoordinateFrameId::new(ENVIRONMENT_PROBE_MOUNT_FRAME)
+                .expect("static frame id is valid"),
+        )
+    };
+    let mut contracts = lunco_port_core::ScalarPortContracts::default();
+    for name in names {
+        use lunco_cosim_core::*;
+        let contract = match name.as_str() {
+            SIGHT_DIRECTION_X_OUTPUT | SIGHT_DIRECTION_Y_OUTPUT | SIGHT_DIRECTION_Z_OUTPUT => {
+                lunco_port_core::ScalarPortContract {
+                    unit: unit("1", [0; 7], 0),
+                    min: Some(-1.0),
+                    max: Some(1.0),
+                    frame: mount(),
+                }
+            }
+            SIGHT_RANGE_OUTPUT => lunco_port_core::ScalarPortContract {
+                unit: unit("m", [1, 0, 0, 0, 0, 0, 0], 0),
+                min: Some(0.0),
+                ..Default::default()
+            },
+            SIGHT_ANGULAR_RADIUS_OUTPUT => lunco_port_core::ScalarPortContract {
+                unit: unit("rad", [0; 7], 1),
+                min: Some(0.0),
+                max: Some(std::f64::consts::FRAC_PI_2),
+                frame: None,
+            },
+            SIGHT_VISIBILITY_OUTPUT => lunco_port_core::ScalarPortContract {
+                unit: unit("1", [0; 7], 0),
+                min: Some(0.0),
+                max: Some(1.0),
+                frame: None,
+            },
+            _ => continue,
+        };
+        contracts
+            .set(name.clone(), contract)
+            .expect("sight line port contract is valid");
+    }
+    contracts
+}
+
+/// The relationship target a `LunCoSightLine` prim names, in its own stage.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct SightTargetPath {
+    stage: bevy::asset::AssetId<UsdStageAsset>,
+    target: Result<String, String>,
+}
+
+/// Bind each sight line's relationship to live entities: its parent probe and
+/// its target prim. A missing or non-probe parent, or a target that is not
+/// projected, withdraws the binding and reports a diagnostic.
+pub(crate) fn bind_sight_lines(
+    mut commands: Commands,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
+    sights: Query<(
+        Entity,
+        &SightTargetPath,
+        &UsdPrimPath,
+        Option<&ChildOf>,
+        Option<&lunco_environment::SightLine>,
+    )>,
+    probes: Query<(), With<lunco_environment::EnvironmentProbe>>,
+    mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
+) {
+    let mut findings = Vec::new();
+    for (entity, path, prim, parent, current) in &sights {
+        let bound = (|| -> Result<lunco_environment::SightLine, String> {
+            let probe = parent
+                .map(ChildOf::parent)
+                .filter(|parent| probes.contains(*parent))
+                .ok_or("parent prim is not an environment probe")?;
+            let target_path = path.target.as_ref().map_err(Clone::clone)?;
+            let target = match prims.in_stage(path.stage, target_path) {
+                [target] => *target,
+                [] => return Err(format!("target `{target_path}` is not projected")),
+                _ => {
+                    return Err(format!(
+                        "target `{target_path}` resolves to several entities"
+                    ));
+                }
+            };
+            Ok(lunco_environment::SightLine { probe, target })
+        })();
+        match bound {
+            Ok(line) => {
+                if current != Some(&line) {
+                    commands.entity(entity).try_insert(line);
+                }
+            }
+            Err(message) => {
+                if current.is_some() {
+                    commands
+                        .entity(entity)
+                        .try_remove::<lunco_environment::SightLine>();
+                }
+                findings.push(lunco_core::RuntimeDiagnostic {
+                    code: "sight-line-unbound".into(),
+                    severity: lunco_core::DiagnosticSeverity::Error,
+                    producer: "usd-sight-lines".into(),
+                    subject: prim.path.clone(),
+                    message: format!("LunCoSightLine {message}"),
+                });
+            }
+        }
+    }
+    if let Some(diagnostics) = diagnostics.as_deref_mut() {
+        diagnostics.replace_producer("usd-sight-lines", findings);
+    }
+}
+
 /// A compile-specific port-contract verdict already reported to the console.
 ///
 /// Keeping the session id makes validation reactive to a later recompile while
@@ -650,15 +871,37 @@ pub(crate) fn process_usd_cosim_prims(
         // queued by this pipeline uses the same despawn-safe form for the same
         // reason. The visual synchronization boundary owns that policy.
         commands.entity(entity).try_insert(UsdSourcedCosim);
-        if reader.has_api_schema(&sdf_path, "LunCoDirectionTargetAPI")
-            && !reader.has_api_schema(&sdf_path, "LunCoCelestialBodyAPI")
-        {
-            if let Some(target_id) = reader
-                .text(&sdf_path, "lunco:directionTarget:id")
-                .and_then(|value| lunco_environment::DirectionTargetId::new(&value))
-            {
-                commands.entity(entity).try_insert(target_id);
-            }
+        if reader.type_name(&sdf_path).as_deref() == Some("LunCoSightLine") {
+            // A sight line's target is a USD relationship; its live entity is
+            // bound by `bind_sight_lines` once the target prim is projected.
+            let targets = reader.rel_targets(&sdf_path, "lunco:sight:target");
+            let target = match targets.as_slice() {
+                [target] => Ok(target.to_string()),
+                [] => Err("has no `lunco:sight:target`".to_string()),
+                _ => Err(format!(
+                    "names {} targets; exactly one is required",
+                    targets.len()
+                )),
+            };
+            let names: HashSet<String> = lunco_cosim_core::SIGHT_LINE_OUTPUTS
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect();
+            let contracts = sight_line_port_contracts(&names);
+            let mut required: Vec<String> = names.iter().cloned().collect();
+            required.sort();
+            commands.entity(entity).try_insert((
+                SightTargetPath { stage: id, target },
+                lunco_cosim_core::RequiredOutputSamples(required),
+                SimComponent {
+                    model_name: "SightLine".into(),
+                    ..default()
+                },
+                DeclaredOutputPorts::new(names),
+                contracts,
+            ));
+            wiring_dirty.0 = true;
+            continue;
         }
         if reader.has_api_schema(&sdf_path, "LunCoEnvironmentProbeAPI") {
             let mut sample_points: Vec<bevy::math::DVec3> =
@@ -729,19 +972,30 @@ pub(crate) fn process_usd_cosim_prims(
                 }
             };
             let declared_outputs = environment_probe_interface();
+            let port_contracts = environment_probe_port_contracts(declared_outputs.names());
+            // Physical Sun samples must stop a wired exchange when absent
+            // rather than contribute a fabricated zero.
+            let required_samples = lunco_cosim_core::RequiredOutputSamples(
+                lunco_cosim_core::SUN_GEOMETRY_OUTPUTS
+                    .iter()
+                    .chain([
+                        &lunco_cosim_core::SUN_VISIBILITY_OUTPUT,
+                        &lunco_cosim_core::SUN_IRRADIANCE_SOURCE_CONNECTOR,
+                    ])
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+            );
             commands.entity(entity).try_insert((
                 lunco_environment::EnvironmentProbe,
                 lunco_environment::ProbeSampling(sample_points),
                 lunco_environment::ProbeOccluderPaths(occluder_paths),
-                lunco_cosim_core::RequiredOutputSamples(vec![
-                    lunco_cosim_core::SUN_VISIBILITY_SOURCE_CONNECTOR.into(),
-                    lunco_cosim_core::SUN_IRRADIANCE_SOURCE_CONNECTOR.into(),
-                ]),
+                required_samples,
                 SimComponent {
                     model_name: "EnvironmentProbe".into(),
                     ..default()
                 },
                 declared_outputs,
+                port_contracts,
             ));
             // A stage may finish composing after the prim's Added event. Force
             // the native USD wiring cache to resolve connections from this
@@ -2717,6 +2971,7 @@ impl Plugin for UsdSimCosimPlugin {
                 // implies. Before it in the chain: a class landing this frame should
                 // project this frame.
                 lunco_usd_sim_domain::resolve_member_classes,
+                bind_sight_lines,
             )
                 .chain()
                 .in_set(CosimUpdateSet::Scene),
@@ -3423,7 +3678,7 @@ mod tests {
     }
 
     #[test]
-    fn environment_probe_declares_fixed_fields_and_leaves_direction_ports_dynamic() {
+    fn environment_probe_declares_only_its_fixed_outputs_with_units() {
         let outputs = environment_probe_interface();
         assert_eq!(
             outputs
@@ -3436,9 +3691,52 @@ mod tests {
                 .copied()
                 .collect::<BTreeSet<_>>()
         );
-        assert!(outputs.names().iter().all(|name| {
-            lunco_environment::DirectionSourceId::from_mount_connector(name).is_none()
-        }));
+        let contracts = environment_probe_port_contracts(outputs.names());
+        for name in lunco_cosim_core::ENVIRONMENT_PROBE_BASE_OUTPUTS {
+            assert!(
+                contracts
+                    .get(name)
+                    .is_some_and(|contract| contract.unit.is_some()),
+                "probe output `{name}` declares its unit"
+            );
+        }
+    }
+
+    #[test]
+    fn sight_line_outputs_carry_their_schema_units_and_bounds() {
+        let names: HashSet<String> = lunco_cosim_core::SIGHT_LINE_OUTPUTS
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        let contracts = sight_line_port_contracts(&names);
+        let unit = |name: &str| {
+            contracts
+                .get(name)
+                .and_then(|contract| contract.unit.as_ref())
+                .map(|unit| unit.id().to_owned())
+        };
+        assert_eq!(
+            unit(lunco_cosim_core::SIGHT_DIRECTION_X_OUTPUT).as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            unit(lunco_cosim_core::SIGHT_RANGE_OUTPUT).as_deref(),
+            Some("m")
+        );
+        assert_eq!(
+            unit(lunco_cosim_core::SIGHT_ANGULAR_RADIUS_OUTPUT).as_deref(),
+            Some("rad")
+        );
+        let visibility = contracts
+            .get(lunco_cosim_core::SIGHT_VISIBILITY_OUTPUT)
+            .expect("visibility contract");
+        assert_eq!((visibility.min, visibility.max), (Some(0.0), Some(1.0)));
+        assert!(
+            contracts
+                .get(lunco_cosim_core::SIGHT_DIRECTION_Z_OUTPUT)
+                .is_some_and(|contract| contract.frame.is_some()),
+            "direction components name the probe mount frame"
+        );
     }
 
     /// A participant awaiting interface and solver preparation.

@@ -6,7 +6,7 @@
 )
 
 def Xform "SolarPanel" (
-    documentation = "Reusable photovoltaic panel component with mass, collision, electrical source, and telemetry facets."
+    doc = "Reusable photovoltaic panel component with mass, collision, electrical source, and telemetry facets."
     kind = "component"
     prepend apiSchemas = ["LunCoCatalogAPI", "PhysicsMassAPI", "LunCoProgramAPI", "LunCoTelemetryAPI", "LunCoModelicaTopologyAPI"]
 )
@@ -24,11 +24,11 @@ def Xform "SolarPanel" (
     string lunco:telemetry:description = "Solved power delivered by the solar panel at its terminals."
     float physics:mass = 15.0
     custom double inputs:target_mount_x
-    double inputs:target_mount_x.connect = </SolarPanel/Environment.outputs:sun_mount_x>
+    double inputs:target_mount_x.connect = </SolarPanel/Environment.outputs:sun_direction_x>
     custom double inputs:target_mount_y
-    double inputs:target_mount_y.connect = </SolarPanel/Environment.outputs:sun_mount_y>
+    double inputs:target_mount_y.connect = </SolarPanel/Environment.outputs:sun_direction_y>
     custom double inputs:target_mount_z
-    double inputs:target_mount_z.connect = </SolarPanel/Environment.outputs:sun_mount_z>
+    double inputs:target_mount_z.connect = </SolarPanel/Environment.outputs:sun_direction_z>
     custom double inputs:irradiance
     double inputs:irradiance.connect = </SolarPanel/Environment.outputs:sun_irradiance_w_m2>
     custom double inputs:sun_visibility
@@ -53,11 +53,11 @@ def Xform "SolarPanel" (
     custom double outputs:generated_current_a
     double outputs:generated_current_a.connect = None
     custom double inputs:cell_temperature_k = 298.15 (
-        documentation = "Absolute cell temperature in kelvin. Prescribed at reference temperature until connected to a thermal-mass temperature output."
+        doc = "Absolute cell temperature in kelvin. Prescribed at reference temperature until connected to a thermal-mass temperature output."
     )
     custom double parameters:reference_temperature_k = 298.15
     custom double parameters:power_temperature_coefficient_per_k = -0.0037 (
-        documentation = "Relative per-kelvin power coefficient. Default -0.0037/K is the PVWatts standard crystalline-silicon study value, not a FLIP supplier measurement. Source: https://samrepo.nlr.gov/help/pvwatts_system_design.html (accessed 2026-10-20)."
+        doc = "Relative per-kelvin power coefficient. Default -0.0037/K is the PVWatts standard crystalline-silicon study value, not a FLIP supplier measurement. Source: https://samrepo.nlr.gov/help/pvwatts_system_design.html (accessed 2026-10-20)."
     )
     custom double parameters:solar_absorptivity = 1.0
     custom double outputs:temperature_k = 0.0

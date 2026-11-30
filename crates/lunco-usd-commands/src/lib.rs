@@ -2781,6 +2781,15 @@ fn validate_attribute_types_in_stage(
                         continue;
                     }
                 }
+                if type_name == "double"
+                    && is_sight_line_output(source_name)
+                    && prim
+                        .type_name()
+                        .map_err(|error| error.to_string())?
+                        .is_some_and(|type_name| type_name.as_str() == "LunCoSightLine")
+                {
+                    continue;
+                }
                 if lunco_usd_bevy_stage::read::has_runtime_port_surface(&view, &source_prim)
                     && stage_id.is_some_and(|stage_id| {
                         live_runtime_port_exists(world, stage_id, &source_prim, source_name)
@@ -2811,13 +2820,19 @@ fn attribute_type_is_replaced(ops: &[UsdOp], path: &str, name: &str) -> bool {
     })
 }
 
-/// Environment probes expose fixed schema outputs plus demanded source-id
-/// direction outputs without needing a local authored attribute declaration.
+/// Environment probes expose their fixed schema outputs without a local
+/// authored declaration.
 fn is_environment_probe_output(name: &str) -> bool {
     name.strip_prefix("outputs:").is_some_and(|connector| {
         lunco_cosim_core::ENVIRONMENT_PROBE_BASE_OUTPUTS.contains(&connector)
-            || lunco_cosim_core::DirectionSourceId::from_mount_connector(connector).is_some()
     })
+}
+
+/// A `LunCoSightLine` exposes its fixed schema outputs without a local
+/// authored declaration.
+fn is_sight_line_output(name: &str) -> bool {
+    name.strip_prefix("outputs:")
+        .is_some_and(|connector| lunco_cosim_core::SIGHT_LINE_OUTPUTS.contains(&connector))
 }
 
 /// Check the exact dynamic endpoint against the projected registry. A provider

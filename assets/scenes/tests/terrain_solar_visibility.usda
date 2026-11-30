@@ -22,11 +22,11 @@ def Xform "TerrainSolarVisibility" (
         custom double inputs:sun_visibility
         double inputs:sun_visibility.connect = </TerrainSolarVisibility/Power/Panel/Environment.outputs:sun_visibility>
         custom double inputs:target_mount_x
-        double inputs:target_mount_x.connect = </TerrainSolarVisibility/Power/Panel/Environment.outputs:sun_mount_x>
+        double inputs:target_mount_x.connect = </TerrainSolarVisibility/Power/Panel/Environment.outputs:sun_direction_x>
         custom double inputs:target_mount_y
-        double inputs:target_mount_y.connect = </TerrainSolarVisibility/Power/Panel/Environment.outputs:sun_mount_y>
+        double inputs:target_mount_y.connect = </TerrainSolarVisibility/Power/Panel/Environment.outputs:sun_direction_y>
         custom double inputs:target_mount_z
-        double inputs:target_mount_z.connect = </TerrainSolarVisibility/Power/Panel/Environment.outputs:sun_mount_z>
+        double inputs:target_mount_z.connect = </TerrainSolarVisibility/Power/Panel/Environment.outputs:sun_direction_z>
         custom double outputs:available_power
         double outputs:available_power.connect = </TerrainSolarVisibility/Power/Panel.outputs:available_power_w>
         custom double outputs:incidence

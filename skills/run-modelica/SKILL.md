@@ -1240,7 +1240,7 @@ curl -s -X POST $API -H "Content-Type: application/json" \
 
 Use the reusable `components/power/solar_panel.usda` probe and Sun-direction
 connections. A generated assembly exposes `target_mount_x/y/z` boundary inputs
-from the panel's `Environment.outputs:sun_mount_*` source; inherit the panel's
+from the panel's `Environment.outputs:sun_direction_*` source; inherit the panel's
 input wiring. Keep `parameters:area` as a parameter and author only inputs that
 the current Modelica source declares.
 

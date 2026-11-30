@@ -463,9 +463,9 @@ communication boundary through `CelestialClock`; rendering samples it through
 `CelestialTime` for body placement, rotation, lighting and shadows. Avian keeps
 its existing fixed
 physics schedule; it does not run 100,000 catch-up steps. During ordinary
-`FixedUpdate`, the environment resolves demanded target ids into each probe's
-own mount frame and writes `<id>_mount_x/y/z` directly to that probe's
-`SimComponent` before cosim propagation. Modelica consumes the generic
+`FixedUpdate`, the environment resolves each probe's Sun and each sight line's
+relationship target into the probe's own mount frame and writes the fixed
+direction outputs to the publishing `SimComponent` before cosim propagation. Modelica consumes the generic
 `target_mount_x/y/z` input at its usual communication points. A missing,
 coincident, ambiguous, or unresolvable target removes the sample; once a
 consumer is running, a terminal runtime fault stops simulation instead of
@@ -483,14 +483,13 @@ already follows `CelestialTime`; do not mirror it under another frame.
 Celestial body shader looks retain installed dataset albedo unless USD authors
 an explicit albedo map. The generic direction resolver feeds the scene light,
 shadow map, terrain shadow, horizon cache, and mount-local Modelica inputs.
-Each consumer names its source through the authored target id and uses the same
-BigSpace conversion. Celestial sources are positioned and rotated from the
+Each consumer reaches its source through a probe's fixed Sun outputs or a sight
+line's relationship, and uses the same BigSpace conversion. Celestial sources are positioned and rotated from the
 `CelestialTime` child of `WorldTime`; no consumer selects a separate solar
 time.
 
-Celestial source ids use `lunco:body` NAIF identity (`sun`, `earth`, and `moon`
-for 10, 399, and 301; `body_<NAIF>` for other bodies). Non-celestial targets
-use their `LunCoDirectionTargetAPI` id.
+A sight line names its target prim by relationship; a celestial declaration
+resolves through its `PhysicalPresence` link to the ephemeris body entity.
 
 The procedural Sun disc uses the finalized world-space to-Sun direction.
 Each camera reconstructs its own world-space ray; changing one camera cannot

@@ -2,40 +2,20 @@
 (
     defaultPrim = "Kalyazin"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
 
-# Kalyazin (Калязин), Tver oblast — RT-64, a 64 m dish.
-#
-# Primarily a RADIO ASTRONOMY instrument (VLBI). It backs the deep-space network
-# up rather than carrying the daily traffic, so it is NOT one of the operational
-# command stations and scenes modelling the working Russian ground segment
-# should reference `bear_lakes.usda` and `ussuriysk.usda` and stop there.
-#
-# It is in the catalogue anyway, because a station that exists is worth having
-# authored once: it makes a good third endpoint when a lesson deliberately needs
-# one station to be unavailable, and it is the right answer for a scene about
-# VLBI or about the ground segment as a whole. Reference it when you can say why.
-#
-# See `structures/ground_stations/README.md` — the height here is approximate,
-# and the 5° elevation mask is inherited rather than measured for this dish.
 def Xform "Kalyazin" (
     prepend references = @lunco://components/comms/ground_station.usda@</GroundStation>
-    prepend apiSchemas = "LunCoDirectionTargetAPI"
     kind = "component"
     displayName = "Kalyazin · RT-64"
-    doc = "Kalyazin, Tver oblast — RT-64, 64 m. Radio-astronomy dish used as a deep-space and VLBI backup, not an operational command station."
+    doc = "Kalyazin, Tver oblast — RT-64, 64 m. Radio-astronomy dish used as a deep-space and VLBI backup, not an operational command station.\n\nKalyazin (Калязин), Tver oblast — RT-64, a 64 m dish.\n\nPrimarily a RADIO ASTRONOMY instrument (VLBI). It backs the deep-space network up rather than carrying the daily traffic, so it is NOT one of the operational command stations and scenes modelling the working Russian ground segment should reference `bear_lakes.usda` and `ussuriysk.usda` and stop there.\n\nIt is in the catalogue anyway, because a station that exists is worth having authored once: it makes a good third endpoint when a lesson deliberately needs one station to be unavailable, and it is the right answer for a scene about VLBI or about the ground segment as a whole. Reference it when you can say why.\n\nSee `structures/ground_stations/README.md` — the height here is approximate, and the 5° elevation mask is inherited rather than measured for this dish."
 )
 {
-    uniform token lunco:directionTarget:id = "kalyazin"
-
-
     double lunco:anchor:lat = 57.22
-    double lunco:anchor:lon = 37.90
-    double lunco:anchor:height = 130
+    double lunco:anchor:lon = 37.9
+    double lunco:anchor:height = 130.0
     int lunco:anchor:body = 399
-
-    # 64 m aperture = 1.16 · 55.17.
     over "Antenna"
     {
         over "YawHead"
@@ -44,7 +24,9 @@ def Xform "Kalyazin" (
             {
                 over "DishHead"
                 {
-                    double3 xformOp:scale = (55.17, 55.17, 55.17)
+                    double3 xformOp:scale = (55.17, 55.17, 55.17) (
+                        doc = "64 m aperture = 1.16 · 55.17."
+                    )
                 }
             }
         }

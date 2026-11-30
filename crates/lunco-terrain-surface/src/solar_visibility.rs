@@ -1,23 +1,42 @@
-//! Physical solar samples at explicitly wired environment-probe sites.
+//! Physical visibility samples for sight lines and Sun irradiance at probes.
 //!
-//! This consumes the authoritative f64 surface and the shared framed Sun
-//! resolver. It is independent of camera LOD, collider residency, and GPU work.
-//! Exact local pose/direction and surface keys fence reuse between fixed ticks.
+//! A `LunCoSightLine`'s `visibility` output is the visible fraction of its
+//! target's disc through admitted terrain and the parent probe's selected
+//! optical proxies, averaged over the probe's sampling points. The target's
+//! direction and apparent angular radius come from the environment owner's
+//! [`ResolvedSight`]. The occluding edge is located by bisecting ray elevation
+//! across the disc in the target's vertical plane and treated as horizontal
+//! across the disc, which is exact for a heightfield skyline; the shared
+//! circle-segment law converts it to a disc fraction. A probe's
+//! `sun_irradiance_w_m2` publishes the Sun's physical direct-normal irradiance.
+//!
+//! This consumes the authoritative f64 surface independently of camera LOD,
+//! collider residency, and GPU work. Exact local pose/direction and surface
+//! keys fence reuse between fixed ticks. Samples are computed only for wired
+//! outputs.
 
 use crate::oracle::DemHeightField;
 use avian3d::prelude::{Collider, Position, RigidBodyColliders, Rotation, Sensor};
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use lunco_cosim_core::{
-    SUN_IRRADIANCE_SOURCE_CONNECTOR, SUN_VISIBILITY_SOURCE_CONNECTOR, SimComponent, SimConnection,
+    SIGHT_VISIBILITY_OUTPUT, SUN_IRRADIANCE_SOURCE_CONNECTOR, SUN_VISIBILITY_OUTPUT, SimComponent,
+    SimConnection,
 };
 use lunco_environment::{
-    DirectionResolutionError, DirectionSourceId, DirectionTargetId, EnvironmentDirections,
-    EnvironmentProbe, ProbeOccluderPaths, ProbeSampling, resolve_direction_for_frame,
+    EnvironmentProbe, ProbeOccluderPaths, ProbeSampling, ResolvedSight, ResolvedSun, SightLine,
+    disc_fraction_above_edge,
 };
 use lunco_physics::SourceColliders;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+
+/// Bisection steps locating an occluding edge across a target disc. After `n`
+/// halvings the edge lies within `1/2^n` disc radii, and the visible fraction
+/// changes at most `2/π` per radius of edge travel, so seven steps bound the
+/// fraction error at 0.5%. Each step is a grazing terrain ray, the most costly
+/// kind for the certified march, so the count stays at the stated tolerance.
+const DISC_EDGE_BISECTIONS: usize = 7;
 
 #[derive(Clone, PartialEq)]
 struct SampleKey {
@@ -28,22 +47,40 @@ struct SampleKey {
     point: usize,
 }
 
+/// One sight line's last admitted sample and the exact inputs that fence its reuse.
+#[derive(Clone)]
+struct VisibilitySample {
+    keys: Vec<SampleKey>,
+    origins: Vec<DVec3>,
+    direction: DVec3,
+    occluders: Arc<[Entity]>,
+    geometry_revision: u64,
+    angular_radius: f64,
+    visibility: f64,
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct VisibilityMemo {
     geometry_index: lunco_physics::occlusion::CollisionOcclusionIndex,
     geometry_valid: bool,
     terrain_bounds: std::collections::HashMap<Entity, crate::SurfaceOcclusionCache>,
-    samples: std::collections::HashMap<
-        Entity,
-        (Vec<SampleKey>, Vec<DVec3>, DVec3, Arc<[Entity]>, u64, f64),
-    >,
+    samples: std::collections::HashMap<Entity, VisibilitySample>,
+}
+
+/// Outputs one probe's composed wires demand: its own Sun visibility and
+/// irradiance, and the visibility of the sight lines it parents.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ProbeDemand {
+    sights: BTreeSet<Entity>,
+    sun: bool,
+    irradiance: bool,
 }
 
 /// Membership is shared by initialization sampling and the fixed simulation clock.
 #[derive(Resource, Default)]
 pub(crate) struct SolarMembership {
     valid: bool,
-    demand: HashSet<Entity>,
+    demand: HashMap<Entity, ProbeDemand>,
     probe_order: Vec<Entity>,
     participants: HashMap<Entity, Result<Arc<[Entity]>, String>>,
     colliders: Vec<Entity>,
@@ -134,50 +171,91 @@ pub(crate) fn initialization_sample_ready(
             Without<DemHeightField>,
         ),
     >,
-    rays: Option<Res<EnvironmentDirections>>,
-    poses: lunco_physics::SimulationPoseQuery,
-    targets: Query<(Entity, &DirectionTargetId)>,
-    probes: Query<Entity, With<EnvironmentProbe>>,
+    sights: Query<(&SightLine, Has<ResolvedSight>)>,
+    suns: Query<(), With<ResolvedSun>>,
     connections: Query<&SimConnection>,
 ) -> bool {
-    if sun.irradiance_w_m2.is_none() || frame.is_none() || !preparing.is_empty() {
+    if frame.is_none() || !preparing.is_empty() {
         return false;
     }
-    // Irradiance can be published before the celestial provider has resolved
-    // the active physical frame. Initialization must not latch a runtime fault
-    // for that preparation state. Other resolution errors remain terminal.
-    let source = DirectionSourceId::parse(lunco_environment::SUN_DIRECTION_SOURCE)
-        .expect("canonical Sun source id");
-    probes.iter().all(|probe| {
-        !solar_sample_demanded(probe, &connections)
-            || resolve_direction_for_frame(&source, probe, rays.as_deref(), &targets, &poses)
-                != Err(DirectionResolutionError::FrameUnavailable)
+    let plain = |entity: Entity| sights.get(entity).map(|(sight, _)| *sight);
+    let demand = probe_demand_by(&connections, plain);
+    if demand.values().any(|probe| probe.irradiance) && sun.irradiance_w_m2.is_none() {
+        return false;
+    }
+    // A demanded sight waits for its first resolved geometry; the
+    // environment owner reports a target that cannot be resolved.
+    demand.iter().all(|(probe, demand)| {
+        (!demand.sun || suns.contains(*probe))
+            && demand
+                .sights
+                .iter()
+                .all(|sight| sights.get(*sight).is_ok_and(|(_, resolved)| resolved))
     })
 }
 
-fn solar_sample_demanded(probe: Entity, connections: &Query<&SimConnection>) -> bool {
-    connections
-        .iter()
-        .filter_map(solar_wire_probe)
-        .any(|source| source == probe)
+fn probe_demand(
+    connections: &Query<&SimConnection>,
+    sights: &Query<&SightLine>,
+) -> HashMap<Entity, ProbeDemand> {
+    probe_demand_by(connections, |entity| sights.get(entity).copied())
 }
 
-fn solar_wire_probe(wire: &SimConnection) -> Option<Entity> {
-    (!wire.start_is_input
-        && matches!(
-            wire.start_connector.as_str(),
-            SUN_VISIBILITY_SOURCE_CONNECTOR | SUN_IRRADIANCE_SOURCE_CONNECTOR
-        ))
-    .then_some(wire.start_element)
+/// Demand per probe from composed output wires: a wired probe irradiance, or a
+/// wired `visibility` output on one of the probe's sight lines.
+fn probe_demand_by(
+    connections: &Query<&SimConnection>,
+    sight: impl Fn(Entity) -> Result<SightLine, bevy::ecs::query::QueryEntityError>,
+) -> HashMap<Entity, ProbeDemand> {
+    let mut demand = HashMap::<Entity, ProbeDemand>::new();
+    for wire in connections.iter().filter(|wire| !wire.start_is_input) {
+        match wire.start_connector.as_str() {
+            SUN_IRRADIANCE_SOURCE_CONNECTOR => {
+                demand.entry(wire.start_element).or_default().irradiance = true;
+            }
+            SUN_VISIBILITY_OUTPUT => {
+                demand.entry(wire.start_element).or_default().sun = true;
+            }
+            SIGHT_VISIBILITY_OUTPUT => {
+                if let Ok(line) = sight(wire.start_element) {
+                    demand
+                        .entry(line.probe)
+                        .or_default()
+                        .sights
+                        .insert(wire.start_element);
+                }
+            }
+            _ => {}
+        }
+    }
+    demand
 }
 
-/// Publish only demanded visibility ports, before cosimulation propagates wires.
-pub(crate) fn publish_sun_visibility(
-    rays: Option<Res<EnvironmentDirections>>,
+fn withdraw(sim: &mut Mut<SimComponent>, connector: &str) {
+    if sim
+        .bypass_change_detection()
+        .outputs
+        .remove(connector)
+        .is_some()
+    {
+        sim.set_changed();
+    }
+}
+
+fn publish(sim: &mut Mut<SimComponent>, connector: &str, value: f64) {
+    if sim.outputs.get(connector).copied() != Some(value) {
+        sim.bypass_change_detection()
+            .outputs
+            .insert(connector.to_string(), value);
+        sim.set_changed();
+    }
+}
+
+/// Publish only demanded visibility and irradiance, before cosimulation propagates wires.
+pub(crate) fn publish_probe_visibility(
     sun: Res<lunco_environment::SunState>,
     budget: Res<crate::SurfaceOcclusionBudget>,
     poses: lunco_physics::SimulationPoseQuery,
-    targets: Query<(Entity, &DirectionTargetId)>,
     identities: Query<&lunco_usd_bevy_scene::UsdPrimPath>,
     terrains: Query<(Entity, &DemHeightField)>,
     preparing_terrain: Query<
@@ -188,12 +266,23 @@ pub(crate) fn publish_sun_visibility(
         ),
     >,
     connections: Query<&SimConnection>,
+    sights: Query<&SightLine>,
+    mut sight_outputs: Query<
+        (
+            Entity,
+            &SightLine,
+            Option<&ResolvedSight>,
+            &mut SimComponent,
+        ),
+        Without<EnvironmentProbe>,
+    >,
     mut probes: Query<
         (
             Entity,
             &ProbeSampling,
             &ProbeOccluderPaths,
             &mut SimComponent,
+            Option<&ResolvedSun>,
         ),
         With<EnvironmentProbe>,
     >,
@@ -202,11 +291,10 @@ pub(crate) fn publish_sun_visibility(
     mut diagnostics: ResMut<lunco_core::RuntimeDiagnostics>,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
 ) {
-    let source = DirectionSourceId::parse(lunco_environment::SUN_DIRECTION_SOURCE)
-        .expect("canonical Sun source id");
     let mut findings = Vec::new();
     let mut remaining_intervals = budget.max_tick_intervals;
-    memo.samples.retain(|probe, _| probes.contains(*probe));
+    memo.samples
+        .retain(|key, _| sights.contains(*key) || probes.contains(*key));
     memo.terrain_bounds
         .retain(|terrain, _| terrains.contains(*terrain));
     for cache in memo.terrain_bounds.values_mut() {
@@ -222,11 +310,11 @@ pub(crate) fn publish_sun_visibility(
     if membership_changed {
         geometry.membership.valid = false;
         let mut ordered = std::collections::BTreeMap::new();
-        let demanded_probes: HashSet<_> = connections.iter().filter_map(solar_wire_probe).collect();
+        let demanded_probes = probe_demand(&connections, &sights);
         let mut participants = std::collections::HashMap::new();
         let mut shapes = HashSet::new();
         let mut candidates = HashSet::new();
-        for (probe, _, paths, _) in &probes {
+        for (probe, _, paths, _, _) in &probes {
             let Ok(identity) = identities.get(probe) else {
                 faults.raise(
                     "solar-probe-identity",
@@ -245,7 +333,7 @@ pub(crate) fn publish_sun_visibility(
                 );
                 return;
             }
-            if !demanded_probes.contains(&probe) {
+            if !demanded_probes.contains_key(&probe) {
                 continue;
             }
             let members = (|| {
@@ -332,86 +420,126 @@ pub(crate) fn publish_sun_visibility(
     } else {
         Ok(())
     };
+    // Memo keys are sight-line entities, and a probe entity for its own Sun.
+    let demanded_keys: HashSet<Entity> = geometry
+        .membership
+        .demand
+        .iter()
+        .flat_map(|(probe, demand)| {
+            demand
+                .sights
+                .iter()
+                .copied()
+                .chain(demand.sun.then_some(*probe))
+        })
+        .collect();
+    let demanded_sights = &demanded_keys;
+    memo.samples.retain(|key, _| demanded_keys.contains(key));
+    for (sight, _, _, mut sim) in &mut sight_outputs {
+        if !demanded_sights.contains(&sight) {
+            withdraw(&mut sim, SIGHT_VISIBILITY_OUTPUT);
+        }
+    }
     for &entity in &geometry.membership.probe_order {
-        let Ok((probe, sampling, _, mut sim)) = probes.get_mut(entity) else {
+        let Ok((probe, sampling, _, mut probe_sim, probe_sun)) = probes.get_mut(entity) else {
             continue;
         };
-
-        let demanded = geometry.membership.demand.contains(&probe);
-        if !demanded {
-            memo.samples.remove(&probe);
-            if sim
-                .bypass_change_detection()
-                .outputs
-                .remove(SUN_VISIBILITY_SOURCE_CONNECTOR)
-                .is_some()
-            {
-                sim.set_changed();
-            }
-            if sim
-                .bypass_change_detection()
-                .outputs
-                .remove(SUN_IRRADIANCE_SOURCE_CONNECTOR)
-                .is_some()
-            {
-                sim.set_changed();
-            }
+        let probe_sun = probe_sun.copied();
+        let demand = geometry
+            .membership
+            .demand
+            .get(&probe)
+            .cloned()
+            .unwrap_or_default();
+        if !demand.irradiance {
+            withdraw(&mut probe_sim, SUN_IRRADIANCE_SOURCE_CONNECTOR);
+        }
+        if !demand.sun {
+            withdraw(&mut probe_sim, SUN_VISIBILITY_OUTPUT);
+        }
+        if demand == ProbeDemand::default() {
             continue;
         }
-        let sample =
-            (|| -> Result<(Vec<SampleKey>, Vec<DVec3>, DVec3, Arc<[Entity]>, f64), String> {
-                if !preparing_terrain.is_empty() {
-                    return Err("authored terrain has no admitted surface".into());
-                }
+        let samples = (|| -> Result<(Option<f64>, Vec<(Entity, f64)>), String> {
+            if !preparing_terrain.is_empty() {
+                return Err("authored terrain has no admitted surface".into());
+            }
+            let irradiance = if demand.irradiance {
                 let irradiance = sun
                     .irradiance_w_m2
                     .ok_or("physical solar irradiance unavailable")?;
                 if !irradiance.is_finite() || irradiance < 0.0 {
                     return Err("invalid physical solar irradiance".into());
                 }
-                let direction =
-                    resolve_direction_for_frame(&source, probe, rays.as_deref(), &targets, &poses)
-                        .map_err(|reason| format!("Sun direction unavailable: {reason:?}"))?;
-                geometry_sample.clone()?;
-                let occluders = geometry
-                    .membership
-                    .participants
-                    .get(&probe)
-                    .cloned()
-                    .ok_or_else(|| "demanded probe has no admitted USD identity".to_string())??;
-                if sampling.0.is_empty()
-                    || sampling.0.len() > 64
-                    || sampling.0.iter().any(|p| !p.is_finite())
-                {
-                    return Err("solar probe requires 1..64 finite sampling points".into());
+                Some(irradiance)
+            } else {
+                None
+            };
+            let mut visibilities = Vec::new();
+            if demand.sights.is_empty() && !demand.sun {
+                return Ok((irradiance, visibilities));
+            }
+            geometry_sample.clone()?;
+            let occluders = geometry
+                .membership
+                .participants
+                .get(&probe)
+                .cloned()
+                .ok_or_else(|| "demanded probe has no admitted USD identity".to_string())??;
+            if sampling.0.is_empty()
+                || sampling.0.len() > 64
+                || sampling.0.iter().any(|p| !p.is_finite())
+            {
+                return Err("visibility probe requires 1..64 finite sampling points".into());
+            }
+            let (physical_origin, physical_rotation) =
+                poses.pose(probe).ok_or("probe physical pose unavailable")?;
+            let physical_origin = physical_origin.0;
+            let physical_rotation = physical_rotation.0;
+            let origins: Vec<_> = sampling
+                .0
+                .iter()
+                .map(|p| physical_origin + physical_rotation * *p)
+                .collect();
+            let mut targets = Vec::new();
+            if demand.sun {
+                let sun = probe_sun.ok_or("the scene Sun has no resolved geometry")?;
+                targets.push((probe, sun.0));
+            }
+            for &sight in &demand.sights {
+                let Ok((_, line, resolved, _)) = sight_outputs.get(sight) else {
+                    return Err(format!("sight line {sight:?} has no output interface"));
+                };
+                if line.probe != probe {
+                    return Err(format!("sight line {sight:?} changed its probe"));
                 }
-                let (physical_origin, physical_rotation) =
-                    poses.pose(probe).ok_or("probe physical pose unavailable")?;
-                let physical_origin = physical_origin.0;
-                let physical_rotation = physical_rotation.0;
+                let resolved = resolved
+                    .copied()
+                    .ok_or_else(|| format!("sight line {sight:?} has no resolved target"))?;
+                targets.push((sight, resolved));
+            }
+            for (sight, resolved) in targets {
+                let angular_radius = resolved.angular_radius;
                 let physical_direction = lunco_spatial::coords::UnitDirection3::normalized(
-                    physical_rotation * direction.components(),
+                    physical_rotation * resolved.direction.components(),
                 )
-                .ok_or("Sun physical frame unavailable")?
+                .ok_or_else(|| format!("sight line {sight:?} physical frame unavailable"))?
                 .components();
-                let origins: Vec<_> = sampling
-                    .0
-                    .iter()
-                    .map(|p| physical_origin + physical_rotation * *p)
-                    .collect();
                 let mut keys = Vec::with_capacity(terrains.iter().len() * sampling.0.len());
+                let mut terrain_inverse: HashMap<Entity, DQuat> = HashMap::new();
                 for (terrain, field) in &terrains {
                     let (terrain_origin, terrain_rotation) =
                         poses.pose(terrain).ok_or_else(|| {
                             format!("terrain physical pose unavailable for {terrain:?}")
                         })?;
                     let inverse = terrain_rotation.0.inverse();
+                    terrain_inverse.insert(terrain, inverse);
                     let origin = inverse * (physical_origin - terrain_origin.0);
                     let rotation = (inverse * physical_rotation).normalize();
                     let direction = lunco_spatial::coords::UnitDirection3::normalized(
                         inverse * physical_direction,
                     )
-                    .ok_or_else(|| format!("Sun-to-terrain frame unavailable for {terrain:?}"))?
+                    .ok_or_else(|| format!("target-to-terrain frame unavailable for {terrain:?}"))?
                     .components();
                     for (point, offset) in sampling.0.iter().enumerate() {
                         keys.push(SampleKey {
@@ -434,40 +562,50 @@ pub(crate) fn publish_sun_visibility(
                         .then(a.direction.y.total_cmp(&b.direction.y))
                         .then(a.direction.z.total_cmp(&b.direction.z))
                 });
-                if let Some((
-                    previous,
-                    previous_origins,
-                    previous_direction,
-                    previous_occluders,
-                    revision,
-                    visibility,
-                )) = memo.samples.get(&probe)
-                {
-                    if *previous == keys
-                        && *previous_origins == origins
-                        && *previous_direction == physical_direction
-                        && *previous_occluders == occluders
-                        && *revision == memo.geometry_index.revision()
+                if let Some(previous) = memo.samples.get(&sight) {
+                    if previous.keys == keys
+                        && previous.origins == origins
+                        && previous.direction == physical_direction
+                        && previous.occluders == occluders
+                        && previous.geometry_revision == memo.geometry_index.revision()
+                        && previous.angular_radius == angular_radius
                     {
-                        return Ok((keys, origins, physical_direction, occluders, *visibility));
-                    }
-                }
-                let mut lit = 0;
-                for (point, origin) in origins.iter().enumerate() {
-                    if memo
-                        .geometry_index
-                        .occludes(*origin, physical_direction, &occluders)?
-                    {
+                        visibilities.push((sight, previous.visibility));
                         continue;
                     }
-                    let mut blocked = false;
+                }
+                let geometry_revision = memo.geometry_index.revision();
+                // Elevation is measured in the physical frame, which is Y-up.
+                let elevation = physical_direction.y.clamp(-1.0, 1.0).asin();
+                let horizontal =
+                    DVec3::new(physical_direction.x, 0.0, physical_direction.z).normalize_or_zero();
+                let at_elevation = |angle: f64| horizontal * angle.cos() + DVec3::Y * angle.sin();
+                let mut ray_clear = |point: usize,
+                                     origin: DVec3,
+                                     ray: DVec3|
+                 -> Result<bool, String> {
+                    if memo.geometry_index.occludes(origin, ray, &occluders)? {
+                        return Ok(false);
+                    }
                     for key in keys.iter().filter(|key| key.point == point) {
                         let (_, field) = terrains.get(key.terrain).map_err(|e| e.to_string())?;
+                        let inverse = terrain_inverse.get(&key.terrain).ok_or_else(|| {
+                            format!("terrain frame unavailable for {:?}", key.terrain)
+                        })?;
+                        let local =
+                            lunco_spatial::coords::UnitDirection3::normalized(*inverse * ray)
+                                .ok_or_else(|| {
+                                    format!(
+                                        "target-to-terrain frame unavailable for {:?}",
+                                        key.terrain
+                                    )
+                                })?
+                                .components();
                         if field
                             .0
                             .occludes_ray(
                                 key.origin,
-                                key.direction,
+                                local,
                                 *budget,
                                 &mut remaining_intervals,
                                 memo.terrain_bounds.entry(key.terrain).or_insert_with(|| {
@@ -479,66 +617,81 @@ pub(crate) fn publish_sun_visibility(
                             .map_err(|reason| {
                                 format!(
                                     "sample {point} on {:?}, origin {:?}, direction {:?}: {reason}",
-                                    key.terrain, key.origin, key.direction
+                                    key.terrain, key.origin, local
                                 )
                             })?
                         {
-                            blocked = true;
-                            break;
+                            return Ok(false);
                         }
                     }
-                    if !blocked {
-                        lit += 1;
-                    }
+                    Ok(true)
+                };
+                let mut visible = 0.0;
+                for (point, origin) in origins.iter().enumerate() {
+                    visible += if angular_radius <= 0.0 || horizontal == DVec3::ZERO {
+                        if ray_clear(point, *origin, physical_direction)? {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    } else if ray_clear(point, *origin, at_elevation(elevation - angular_radius))? {
+                        1.0
+                    } else if !ray_clear(point, *origin, at_elevation(elevation + angular_radius))?
+                    {
+                        0.0
+                    } else {
+                        let (mut low, mut high) =
+                            (elevation - angular_radius, elevation + angular_radius);
+                        for _ in 0..DISC_EDGE_BISECTIONS {
+                            let middle = 0.5 * (low + high);
+                            if ray_clear(point, *origin, at_elevation(middle))? {
+                                high = middle;
+                            } else {
+                                low = middle;
+                            }
+                        }
+                        disc_fraction_above_edge((elevation - 0.5 * (low + high)) / angular_radius)
+                    };
                 }
-                let visibility = lit as f64 / origins.len() as f64;
-                Ok((keys, origins, physical_direction, occluders, visibility))
-            })();
-        match sample {
-            Ok((keys, origins, physical_direction, occluders, visibility)) => {
-                let revision = memo.geometry_index.revision();
+                let visibility = visible / origins.len() as f64;
                 memo.samples.insert(
-                    probe,
-                    (
+                    sight,
+                    VisibilitySample {
                         keys,
-                        origins,
-                        physical_direction,
-                        occluders,
-                        revision,
+                        origins: origins.clone(),
+                        direction: physical_direction,
+                        occluders: occluders.clone(),
+                        geometry_revision,
+                        angular_radius,
                         visibility,
-                    ),
+                    },
                 );
-                if sim.outputs.get(SUN_VISIBILITY_SOURCE_CONNECTOR).copied() != Some(visibility) {
-                    sim.bypass_change_detection()
-                        .outputs
-                        .insert(SUN_VISIBILITY_SOURCE_CONNECTOR.to_string(), visibility);
-                    sim.set_changed();
+                visibilities.push((sight, visibility));
+            }
+            Ok((irradiance, visibilities))
+        })();
+        match samples {
+            Ok((irradiance, visibilities)) => {
+                if let Some(irradiance) = irradiance {
+                    publish(&mut probe_sim, SUN_IRRADIANCE_SOURCE_CONNECTOR, irradiance);
                 }
-                let irradiance = sun.irradiance_w_m2.expect("validated physical sample");
-                if sim.outputs.get(SUN_IRRADIANCE_SOURCE_CONNECTOR).copied() != Some(irradiance) {
-                    sim.bypass_change_detection()
-                        .outputs
-                        .insert(SUN_IRRADIANCE_SOURCE_CONNECTOR.into(), irradiance);
-                    sim.set_changed();
+                for (key, visibility) in visibilities {
+                    if key == probe {
+                        publish(&mut probe_sim, SUN_VISIBILITY_OUTPUT, visibility);
+                    } else if let Ok((_, _, _, mut sim)) = sight_outputs.get_mut(key) {
+                        publish(&mut sim, SIGHT_VISIBILITY_OUTPUT, visibility);
+                    }
                 }
             }
             Err(message) => {
+                withdraw(&mut probe_sim, SUN_IRRADIANCE_SOURCE_CONNECTOR);
+                withdraw(&mut probe_sim, SUN_VISIBILITY_OUTPUT);
                 memo.samples.remove(&probe);
-                if sim
-                    .bypass_change_detection()
-                    .outputs
-                    .remove(SUN_VISIBILITY_SOURCE_CONNECTOR)
-                    .is_some()
-                {
-                    sim.set_changed();
-                }
-                if sim
-                    .bypass_change_detection()
-                    .outputs
-                    .remove(SUN_IRRADIANCE_SOURCE_CONNECTOR)
-                    .is_some()
-                {
-                    sim.set_changed();
+                for &sight in &demand.sights {
+                    memo.samples.remove(&sight);
+                    if let Ok((_, _, _, mut sim)) = sight_outputs.get_mut(sight) {
+                        withdraw(&mut sim, SIGHT_VISIBILITY_OUTPUT);
+                    }
                 }
                 findings.push(lunco_core::RuntimeDiagnostic {
                     code: "solar-sample-unavailable".into(),
@@ -550,7 +703,7 @@ pub(crate) fn publish_sun_visibility(
                 faults.raise(
                     "solar-sample-unavailable",
                     Some(probe),
-                    "EnvironmentProbe Sun visibility",
+                    "EnvironmentProbe visibility",
                     message,
                 );
                 break;
@@ -564,70 +717,54 @@ pub(crate) fn publish_sun_visibility(
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
-    use lunco_core_runtime::SimTick;
-    use lunco_physics::{PhysicsPoseSeeded, PrescribedSimulationPose};
-    use lunco_spatial::coords::{GridPos, GridRot};
+    use lunco_spatial::coords::UnitDirection3;
 
-    #[test]
-    fn initialization_waits_for_physical_frames_without_hiding_invalid_sources() {
-        let mut world = World::new();
-        let frame = world
-            .spawn((
-                lunco_spatial::WorldGridConfig::default().grid(),
-                Transform::default(),
-            ))
-            .id();
-        world.insert_resource(lunco_spatial::ActivePhysicsFrame(frame));
-        world.insert_resource(SimTick(0));
-        let mut sun = lunco_environment::SunState::default();
-        sun.publish_physical(Some(1361.0)).unwrap();
-        world.insert_resource(sun);
-        let source = world
-            .spawn((
-                DirectionTargetId::new("sun").unwrap(),
-                PrescribedSimulationPose::Pending,
-                Transform::default(),
-                ChildOf(frame),
-            ))
-            .id();
-        let probe = world
-            .spawn((EnvironmentProbe, Transform::default(), ChildOf(frame)))
-            .id();
+    fn wire(world: &mut World, from: Entity, connector: &str, to: Entity) {
         world.spawn(SimConnection {
-            start_element: probe,
-            start_connector: SUN_VISIBILITY_SOURCE_CONNECTOR.into(),
+            start_element: from,
+            start_connector: connector.into(),
             start_is_input: false,
-            end_element: probe,
-            end_connector: "visibility".into(),
+            end_element: to,
+            end_connector: "input".into(),
             scale: 1.0,
             offset: 0.0,
         });
-        assert!(
-            !world.run_system_once(initialization_sample_ready).unwrap(),
-            "pending celestial pose must keep initialization pending"
-        );
-        world
-            .entity_mut(source)
-            .insert(PrescribedSimulationPose::Sample {
-                frame,
-                tick: SimTick(0),
-                position: GridPos(DVec3::X * 100.0),
-                rotation: GridRot(bevy::math::DQuat::IDENTITY),
-            });
-        assert!(world.run_system_once(initialization_sample_ready).unwrap());
-        world
-            .entity_mut(probe)
-            .insert(avian3d::prelude::RigidBody::Dynamic);
-        assert!(
-            !world.run_system_once(initialization_sample_ready).unwrap(),
-            "unseeded native observer must keep initialization pending"
-        );
-        world.entity_mut(probe).insert(PhysicsPoseSeeded);
-        assert!(world.run_system_once(initialization_sample_ready).unwrap());
-        world.entity_mut(source).remove::<DirectionTargetId>();
+    }
+
+    #[test]
+    fn initialization_waits_for_resolved_sight_lines_and_demanded_irradiance() {
+        let mut world = World::new();
+        let frame = world.spawn(Transform::default()).id();
+        world.insert_resource(lunco_spatial::ActivePhysicsFrame(frame));
+        world.insert_resource(lunco_environment::SunState::default());
+        let probe = world.spawn(EnvironmentProbe).id();
+        let target = world.spawn(Transform::default()).id();
+        let consumer = world.spawn_empty().id();
+        let sight = world.spawn(SightLine { probe, target }).id();
         assert!(
             world.run_system_once(initialization_sample_ready).unwrap(),
-            "missing authored source must reach the publisher's diagnostic, not wait forever"
+            "an unwired sight line demands no sample"
         );
+        wire(&mut world, sight, SIGHT_VISIBILITY_OUTPUT, consumer);
+        assert!(
+            !world.run_system_once(initialization_sample_ready).unwrap(),
+            "a wired visibility waits for the environment owner's resolved geometry"
+        );
+        world.entity_mut(sight).insert(ResolvedSight {
+            direction: UnitDirection3::from_unit(DVec3::Y).unwrap(),
+            range_m: Some(100.0),
+            angular_radius: 0.0,
+        });
+        assert!(world.run_system_once(initialization_sample_ready).unwrap());
+        wire(&mut world, probe, SUN_IRRADIANCE_SOURCE_CONNECTOR, consumer);
+        assert!(
+            !world.run_system_once(initialization_sample_ready).unwrap(),
+            "a wired irradiance waits for the physical Sun sample"
+        );
+        world
+            .resource_mut::<lunco_environment::SunState>()
+            .publish_physical(Some(1361.0))
+            .unwrap();
+        assert!(world.run_system_once(initialization_sample_ready).unwrap());
     }
 }

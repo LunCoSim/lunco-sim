@@ -144,14 +144,15 @@ fn read_gravity(q: Query<&LocalGravity>) {
 
 ### Solar direction → Modelica
 
-The direction system is universal. Celestial bodies use their existing NAIF
-identity (`sun`, `earth`, `moon`, or `body_<NAIF>`). Apply
-`LunCoDirectionTargetAPI` with a unique lower-case id to any other
-position-bearing USD object, such as a spacecraft or moving vehicle. A probe connection to
-`<id>_mount_x/y/z` declares demand. Before cosim propagation,
-`publish_direction_sources_to_cosim` resolves that target relative to each
-probe through `lunco-spatial` BigSpace helpers, normalizes the displacement
-once into `UnitDirection3`, and publishes three f64 outputs. The same target can
+The direction system is universal. A probe publishes the scene Sun through fixed
+`sun_direction_x/y/z` and `sun_angular_radius` outputs. Any other
+position-bearing USD object, such as a celestial body, spacecraft or moving
+vehicle, is reached through a `LunCoSightLine` child of the probe whose
+`lunco:sight:target` relationship names it. Before cosim propagation,
+`resolve_probe_suns` and `resolve_sight_lines` resolve each target relative to
+its probe through `lunco-spatial` BigSpace helpers, normalize the displacement
+once into `UnitDirection3`, and publish f64 direction, range and apparent
+angular radius (`asin(R/d)` from the target's real size and distance). The same target can
 therefore produce different vectors for two observers. A model exposes the
 generic `target_mount_x/y/z` input; its wire selects the target, so changing
 from Sun to Earth, Moon, or a spacecraft does not change the model equations.
