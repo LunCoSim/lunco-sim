@@ -954,10 +954,12 @@ pub fn reconcile_scene_viewport(
         vp.active_camera = active;
     }
 
-    // Loading controls the workbench backdrop, not render admission. Keep the
-    // selected, physically valid camera preparing terrain and pipelines behind
-    // that backdrop while simulation initialization completes.
-    let visible = vp.visible;
+    // Nothing renders the scene while it loads: the workbench backdrop covers
+    // the view, and rendering an unseen scene every frame competes with scene
+    // preparation for the CPU. The selected camera stays bound and becomes
+    // active on the first frame after loading ends; terrain streaming and
+    // pipeline preparation for that view start then.
+    let visible = vp.visible && !vp.is_loading();
     let rect = vp.rect;
 
     // Only presentation pose owners are actuated here, not writing image views.
@@ -966,8 +968,7 @@ pub fn reconcile_scene_viewport(
             continue;
         }
         // `active` is gated by projection, target, and cluster admission, so an
-        // incomplete native camera never reaches extraction. Pipeline work can
-        // then prepare asynchronously behind the workbench backdrop.
+        // incomplete native camera never reaches extraction.
         let want_active = Some(e) == active && visible;
         if cam.is_active != want_active {
             cam.is_active = want_active;
@@ -3309,7 +3310,7 @@ mod tests {
     /// When the viewport is not visible (workbench Design perspective), no
     /// window camera renders — but the binding is preserved for restore.
     #[test]
-    fn hidden_viewport_retires_output_but_loading_prepares_the_bound_camera() {
+    fn hidden_or_loading_viewport_renders_nothing_and_keeps_the_binding() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<SceneViewport>()
@@ -3343,7 +3344,10 @@ mod tests {
             vp.loading_since = Some(bevy::platform::time::Instant::now());
         }
         app.update();
-        assert!(app.world().get::<Camera>(b).unwrap().is_active);
+        assert!(
+            !app.world().get::<Camera>(b).unwrap().is_active,
+            "an unseen loading scene is not rendered"
+        );
         assert_eq!(
             app.world().resource::<SceneViewport>().exposed_camera(),
             None

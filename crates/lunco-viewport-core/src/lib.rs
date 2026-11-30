@@ -28,7 +28,7 @@ pub struct SceneViewport {
     /// Whether the host layout requests the main scene view.
     pub visible: bool,
     /// Monotonic start of initial scene preparation while the workbench covers
-    /// the main view. The selected render camera may prepare behind the backdrop.
+    /// the main view. The selected render camera stays inactive until it ends.
     pub loading_since: Option<Instant>,
     /// Physical `(position, size)` sub-rect inside the window, or `None` for
     /// the full window.
@@ -52,7 +52,7 @@ impl SceneViewport {
     }
 
     /// Main-view interaction and screen-space overlays use the exposed view,
-    /// never the camera preparing behind the loading backdrop.
+    /// never the camera bound behind the loading backdrop.
     pub fn exposed_camera(&self) -> Option<Entity> {
         if self.visible && !self.is_loading() {
             self.active_camera

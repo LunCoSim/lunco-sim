@@ -1370,8 +1370,8 @@ pub(crate) fn needs_full_backdrop(
 /// `SceneViewport::active_camera` is the selection binding, while
 /// `Camera::is_active` is the renderer's actual state. A perspective switch
 /// can publish a new visible layout before the camera reconciler has activated
-/// the bound camera. An active camera can also prepare behind the loading
-/// backdrop without exposing that incomplete presentation.
+/// the bound camera, and a bound camera stays inactive behind the loading
+/// backdrop.
 pub(crate) fn scene_camera_is_exposed(world: &World) -> bool {
     let Some(active_camera) = world
         .get_resource::<lunco_viewport_core::SceneViewport>()
