@@ -145,6 +145,11 @@ type WireSnapshot = (
 struct Plan {
     generation: u64,
     members: Vec<Member>,
+    /// Pruned downstream participants whose every connected input is a member
+    /// output: the solve probes those inputs and hands them the certified
+    /// values, so they construct alongside the members' successors instead of
+    /// waiting for those sessions to publish samples.
+    consumers: Vec<Entity>,
     probes: Vec<(Entity, String, String)>,
     wires: Vec<WireSnapshot>,
 }
@@ -602,6 +607,7 @@ fn capture(world: &mut World) -> Result<Option<Plan>, String> {
     candidates.sort_by(|a, b| a.1.cmp(&b.1));
     let downstream = downstream_only_participants(world, &candidates)?;
     let mut members = Vec::new();
+    let mut downstream_order = Vec::new();
     let mut scalar_bindings = Vec::new();
     let mut input_names = BTreeMap::new();
     for (entity, path) in candidates {
@@ -633,6 +639,7 @@ fn capture(world: &mut World) -> Result<Option<Plan>, String> {
         // A participant that only consumes the coupled solution initializes
         // on its own from the certified samples; it is not part of the solve.
         if downstream.contains(&entity) {
+            downstream_order.push(entity);
             continue;
         }
         let (handle, resume, source_address, source, class, session) =
@@ -808,6 +815,58 @@ fn capture(world: &mut World) -> Result<Option<Plan>, String> {
             format!("p{index}.{name}"),
         ));
     }
+    // A pruned consumer whose connected inputs all resolve to member outputs
+    // (or authored holds) receives its t=0 inputs from the same solution.
+    // Any other source leaves it on its ordinary admission.
+    let mut consumers = Vec::new();
+    for consumer in downstream_order {
+        let Some(names) = world
+            .get::<ResolvedUsdModelicaInterface>(consumer)
+            .map(|resolved| resolved.inputs.clone())
+        else {
+            continue;
+        };
+        let mut consumer_sums: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut resolvable = true;
+        for wire in all_wires
+            .iter()
+            .filter(|wire| wire.end_element == consumer && names.contains(&wire.end_connector))
+        {
+            if let Some(value) = world
+                .resource::<lunco_cosim_core::PortHolds>()
+                .get(wire.end_element, &wire.end_connector)
+            {
+                if !value.is_finite() {
+                    resolvable = false;
+                    break;
+                }
+                consumer_sums.insert(wire.end_connector.clone(), vec![value.to_string()]);
+                continue;
+            }
+            let Some(source) = expressions.resolve(
+                wire.start_element,
+                &wire.start_connector,
+                wire.start_is_input,
+                &mut BTreeSet::new(),
+            )?
+            else {
+                resolvable = false;
+                break;
+            };
+            let (scale, offset) = wire.resolved_transform(registry, world)?;
+            consumer_sums
+                .entry(wire.end_connector.clone())
+                .or_default()
+                .push(InitialExpression::Affine(Box::new(source), scale, offset).source());
+        }
+        if !resolvable || consumer_sums.is_empty() {
+            continue;
+        }
+        for (name, terms) in consumer_sums {
+            probes.push((consumer, name, terms.join(" + ")));
+        }
+        consumers.push(consumer);
+    }
     for (member, values) in members.iter_mut().zip(scalar_bindings) {
         let interface = &world
             .get::<ResolvedUsdModelicaInterface>(member.entity)
@@ -820,6 +879,7 @@ fn capture(world: &mut World) -> Result<Option<Plan>, String> {
     Ok(Some(Plan {
         generation,
         members,
+        consumers,
         probes,
         wires,
     }))
@@ -1023,6 +1083,11 @@ fn certify(world: &mut World, certificate: &Certificate) -> Result<bool, String>
 fn fail(world: &mut World, plan: &Plan, error: String) {
     error!("[usd-cosim] coupled initialization failed: {error}");
     world.resource_mut::<CoupledInitialization>().failed = true;
+    for consumer in &plan.consumers {
+        if let Ok(mut entity) = world.get_entity_mut(*consumer) {
+            entity.remove::<ConsistentInitialInputs>();
+        }
+    }
     for member in &plan.members {
         if let Some(channels) = world.get_resource::<ModelicaChannels>() {
             let _ = channels.tx.send(ModelicaCommand::Despawn {
@@ -1189,6 +1254,16 @@ pub(super) fn complete(world: &mut World) {
                             ));
                         if let Some(mut model) = world.get_mut::<ModelicaModel>(member.entity) {
                             model.paused = true;
+                        }
+                    }
+                    for consumer in &job.plan.consumers {
+                        if let Ok(mut entity) = world.get_entity_mut(*consumer) {
+                            entity.insert(ConsistentInitialInputs(
+                                lunco_cosim_core::initialization::InitialInputAdmission {
+                                    inputs: inputs.get(consumer).cloned().unwrap_or_default(),
+                                    state_values: None,
+                                },
+                            ));
                         }
                     }
                     world.resource_mut::<CoupledInitialization>().certificate = Some(Certificate {
@@ -1431,6 +1506,11 @@ pub(super) fn retire(world: &mut World) {
                     entity.remove::<CoupledInitializationPending>();
                 }
             }
+            for consumer in certificate.plan.consumers {
+                if let Ok(mut entity) = world.get_entity_mut(consumer) {
+                    entity.remove::<ConsistentInitialInputs>();
+                }
+            }
         }
         if let Some(job) = owner.job.take() {
             if world.contains_resource::<super::preparations::ModelicaPreparations>() {
@@ -1572,6 +1652,7 @@ mod tests {
                 plan: Plan {
                     generation: 1,
                     members,
+                    consumers: Vec::new(),
                     probes: Vec::new(),
                     wires: Vec::new(),
                 },
