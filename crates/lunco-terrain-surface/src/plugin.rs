@@ -68,6 +68,12 @@ impl Plugin for TerrainSurfacePlugin {
                 .after(lunco_environment::EnvironmentSet::Apply)
                 .run_if(crate::solar_visibility::initialization_sample_ready),
         );
+        // The wait above is a held run condition; report its reason while it
+        // lasts (frame-rate, since a held scene runs no fixed ticks).
+        app.add_systems(
+            Update,
+            crate::solar_visibility::report_initialization_sample_wait,
+        );
         // Expose the DEM height field to the API / scripting surface as
         // `query("TerrainHeight", #{x, z})` — analytic height/normal/slope, no
         // raycast. See `crate::query`.

@@ -10,6 +10,40 @@ use lunco_port_core::ports::PortRegistry;
 #[reflect(Component)]
 pub struct PendingInputConnections(pub std::collections::BTreeSet<String>);
 
+/// Output ports a producer has determined it can never publish in this scene,
+/// with the reason. A missing sample on such a port is a failure, not a wait:
+/// initialization admission rejects the consumer with this reason instead of
+/// holding the scene for a value that will not arrive. The producer owns this
+/// component and removes a port once it can publish it again.
+#[derive(Component, Debug, Default, Clone, PartialEq, Eq)]
+pub struct UnavailableOutputs(pub std::collections::BTreeMap<String, String>);
+
+/// Why a participant's initialization admission is currently waiting: the
+/// input and the source it needs a first sample from. Written by
+/// [`connected_initial_inputs`] while it waits and removed once it admits or
+/// fails, so readiness, API and UI can name what a loading scene waits on.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct InitialInputWait {
+    pub input: String,
+    pub source: Entity,
+    pub source_port: String,
+    pub reason: String,
+}
+
+impl InitialInputWait {
+    /// One-line description, with the source named by its `Name` when present.
+    pub fn describe(&self, world: &World) -> String {
+        let source = world
+            .get::<Name>(self.source)
+            .map(|name| name.as_str().to_owned())
+            .unwrap_or_else(|| format!("{:?}", self.source));
+        format!(
+            "input `{}` waits for `{}.{}`: {}",
+            self.input, source, self.source_port, self.reason
+        )
+    }
+}
+
 /// One atomic initial-coordinate admission for a solver constructor.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InitialInputAdmission {
@@ -90,6 +124,29 @@ pub fn connected_initial_inputs(
     target: Entity,
     input_names: &std::collections::BTreeSet<String>,
 ) -> Result<Option<Vec<(String, f64)>>, String> {
+    let mut wait = None;
+    let result = admit_connected_initial_inputs(world, target, input_names, &mut wait);
+    if let Ok(mut entity) = world.get_entity_mut(target) {
+        match (&result, wait) {
+            (Ok(None), Some(wait)) => {
+                if entity.get::<InitialInputWait>() != Some(&wait) {
+                    entity.insert(wait);
+                }
+            }
+            _ => {
+                entity.remove::<InitialInputWait>();
+            }
+        }
+    }
+    result
+}
+
+fn admit_connected_initial_inputs(
+    world: &mut World,
+    target: Entity,
+    input_names: &std::collections::BTreeSet<String>,
+    wait: &mut Option<InitialInputWait>,
+) -> Result<Option<Vec<(String, f64)>>, String> {
     let mut values = std::collections::BTreeMap::new();
     if let Some(pending) = world.get::<PendingInputConnections>(target) {
         for name in &pending.0 {
@@ -100,6 +157,12 @@ pub fn connected_initial_inputs(
                 .get_resource::<PortHolds>()
                 .and_then(|holds| holds.get(target, name))
             else {
+                *wait = Some(InitialInputWait {
+                    input: name.clone(),
+                    source: target,
+                    source_port: name.clone(),
+                    reason: "its producer connection is still being published".into(),
+                });
                 return Ok(None);
             };
             if !value.is_finite() {
@@ -147,6 +210,12 @@ pub fn connected_initial_inputs(
             .get::<lunco_port_core::PortSurfacePending>(wire.start_element)
             .is_some()
         {
+            *wait = Some(InitialInputWait {
+                input: wire.end_connector.clone(),
+                source: wire.start_element,
+                source_port: wire.start_connector.clone(),
+                reason: "the source's port surface is still preparing".into(),
+            });
             return Ok(None);
         }
         let declared = if wire.start_is_input {
@@ -167,6 +236,21 @@ pub fn connected_initial_inputs(
             &wire.start_connector,
             wire.start_is_input,
         ) else {
+            if let Some(reason) = world
+                .get::<UnavailableOutputs>(wire.start_element)
+                .and_then(|unavailable| unavailable.0.get(&wire.start_connector))
+            {
+                return Err(format!(
+                    "initial input '{}' source port '{}' is unavailable: {reason}",
+                    wire.end_connector, wire.start_connector
+                ));
+            }
+            *wait = Some(InitialInputWait {
+                input: wire.end_connector.clone(),
+                source: wire.start_element,
+                source_port: wire.start_connector.clone(),
+                reason: "no first sample published yet".into(),
+            });
             return Ok(None);
         };
         let (scale, offset) = wire.resolved_transform(registry, world)?;
@@ -186,6 +270,51 @@ pub fn connected_initial_inputs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn unsampled_source_world() -> (World, Entity, Entity) {
+        let mut world = World::new();
+        world.init_resource::<PortRegistry>();
+        world.init_resource::<PortHolds>();
+        let source = world
+            .spawn((lunco_port_core::InputPorts::new(&["level"]), Name::new("/Probe")))
+            .id();
+        let mut component = SimComponent::default();
+        component.inputs.declare("level".into());
+        let target = world.spawn(component).id();
+        world.spawn(SimConnection {
+            start_element: source,
+            start_connector: "level".into(),
+            start_is_input: true,
+            end_element: target,
+            end_connector: "level".into(),
+            scale: 1.0,
+            offset: 0.0,
+        });
+        (world, source, target)
+    }
+
+    /// A missing first sample waits, and the wait names its input and source.
+    #[test]
+    fn unsampled_source_records_what_initialization_waits_for() {
+        let (mut world, source, target) = unsampled_source_world();
+        assert_eq!(initialization_inputs(&mut world, target), Ok(None));
+        let wait = world.get::<InitialInputWait>(target).expect("wait reason recorded");
+        assert_eq!((wait.input.as_str(), wait.source), ("level", source));
+        assert!(wait.describe(&world).contains("/Probe.level"));
+    }
+
+    /// A port its producer declared impossible fails instead of waiting.
+    #[test]
+    fn unavailable_source_port_fails_admission_with_its_reason() {
+        let (mut world, source, target) = unsampled_source_world();
+        assert_eq!(initialization_inputs(&mut world, target), Ok(None));
+        world.entity_mut(source).insert(UnavailableOutputs(
+            [("level".to_owned(), "the scene has no Sun".to_owned())].into(),
+        ));
+        let error = initialization_inputs(&mut world, target).unwrap_err();
+        assert!(error.contains("the scene has no Sun"), "{error}");
+        assert!(world.get::<InitialInputWait>(target).is_none());
+    }
 
     #[test]
     fn pending_connections_require_samples_or_finite_holds() {

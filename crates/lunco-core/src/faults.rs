@@ -114,12 +114,19 @@ impl RuntimeFaults {
         if self.first.is_some() {
             return false;
         }
-        self.first = Some(RuntimeFault {
+        let fault = RuntimeFault {
             kind,
             entity,
             subject: subject.into(),
             detail: detail.into(),
-        });
+        };
+        // The first fault stops the scene; record why in the log as well, so a
+        // held scene never reads as a slow load in headless or captured runs.
+        error!(
+            "[runtime-fault] simulation stopped: {} [{}]: {}",
+            fault.subject, fault.kind, fault.detail
+        );
+        self.first = Some(fault);
         true
     }
 

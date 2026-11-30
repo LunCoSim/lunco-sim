@@ -27,6 +27,7 @@ use lunco_environment::{
     EnvironmentProbe, ProbeOccluderPaths, ProbeSampling, ResolvedSight, ResolvedSun, SightLine,
     disc_fraction_above_edge,
 };
+use lunco_cosim_core::initialization::UnavailableOutputs;
 use lunco_physics::SourceColliders;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -159,6 +160,19 @@ pub(crate) struct SolarGeometry<'w, 's> {
     >,
 }
 
+/// Drop demand for probe outputs their owner declared terminally unavailable.
+fn withhold_unavailable(demand: &mut ProbeDemand, unavailable: Option<&UnavailableOutputs>) {
+    let Some(unavailable) = unavailable else {
+        return;
+    };
+    if unavailable.0.contains_key(SUN_VISIBILITY_OUTPUT) {
+        demand.sun = false;
+    }
+    if unavailable.0.contains_key(SUN_IRRADIANCE_SOURCE_CONNECTOR) {
+        demand.irradiance = false;
+    }
+}
+
 /// Initialization samples wait for the physical providers' preparation.
 /// Once admitted, malformed sampling or topology fails at the normal owner.
 pub(crate) fn initialization_sample_ready(
@@ -173,25 +187,102 @@ pub(crate) fn initialization_sample_ready(
     >,
     sights: Query<(&SightLine, Has<ResolvedSight>)>,
     suns: Query<(), With<ResolvedSun>>,
+    unavailable: Query<&UnavailableOutputs>,
     connections: Query<&SimConnection>,
 ) -> bool {
-    if frame.is_none() || !preparing.is_empty() {
-        return false;
+    initialization_sample_wait(&sun, frame.is_some(), &preparing, &sights, &suns, &unavailable, &connections)
+        .is_none()
+}
+
+/// Why initialization samples cannot be published yet, or `None` when they
+/// can. Shared by the run condition and the readiness diagnostic, so the
+/// reason a scene waits is always the reason it is reported.
+pub(crate) fn initialization_sample_wait(
+    sun: &lunco_environment::SunState,
+    frame_ready: bool,
+    preparing: &Query<
+        (),
+        (
+            With<crate::terrain::DemTerrainRequest>,
+            Without<DemHeightField>,
+        ),
+    >,
+    sights: &Query<(&SightLine, Has<ResolvedSight>)>,
+    suns: &Query<(), With<ResolvedSun>>,
+    unavailable: &Query<&UnavailableOutputs>,
+    connections: &Query<&SimConnection>,
+) -> Option<String> {
+    if !frame_ready {
+        return Some("the physical frame is not active yet".into());
+    }
+    if !preparing.is_empty() {
+        return Some("authored terrain is still preparing its surface".into());
     }
     let plain = |entity: Entity| sights.get(entity).map(|(sight, _)| *sight);
-    let demand = probe_demand_by(&connections, plain);
+    let mut demand = probe_demand_by(connections, plain);
+    for (probe, demand) in demand.iter_mut() {
+        withhold_unavailable(demand, unavailable.get(*probe).ok());
+    }
     if demand.values().any(|probe| probe.irradiance) && sun.irradiance_w_m2.is_none() {
-        return false;
+        return Some("solar irradiance has not been published yet".into());
     }
     // A demanded sight waits for its first resolved geometry; the
     // environment owner reports a target that cannot be resolved.
-    demand.iter().all(|(probe, demand)| {
-        (!demand.sun || suns.contains(*probe))
-            && demand
-                .sights
-                .iter()
-                .all(|sight| sights.get(*sight).is_ok_and(|(_, resolved)| resolved))
-    })
+    for (probe, demand) in &demand {
+        if demand.sun && !suns.contains(*probe) {
+            return Some(format!("probe {probe:?} has no resolved Sun geometry yet"));
+        }
+        if let Some(sight) = demand
+            .sights
+            .iter()
+            .find(|sight| !sights.get(**sight).is_ok_and(|(_, resolved)| resolved))
+        {
+            return Some(format!("sight line {sight:?} has no resolved geometry yet"));
+        }
+    }
+    None
+}
+
+/// Publish the initialization wait as a runtime diagnostic while it lasts.
+pub(crate) fn report_initialization_sample_wait(
+    sun: Res<lunco_environment::SunState>,
+    frame: Option<Res<lunco_spatial::ActivePhysicsFrame>>,
+    preparing: Query<
+        (),
+        (
+            With<crate::terrain::DemTerrainRequest>,
+            Without<DemHeightField>,
+        ),
+    >,
+    sights: Query<(&SightLine, Has<ResolvedSight>)>,
+    suns: Query<(), With<ResolvedSun>>,
+    unavailable: Query<&UnavailableOutputs>,
+    connections: Query<&SimConnection>,
+    diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
+) {
+    let Some(mut diagnostics) = diagnostics else {
+        return;
+    };
+    let wait = initialization_sample_wait(
+        &sun, frame.is_some(), &preparing, &sights, &suns, &unavailable, &connections,
+    );
+    let findings = wait.map(|message| lunco_core::RuntimeDiagnostic {
+        code: "solar-initialization-wait".into(),
+        severity: lunco_core::DiagnosticSeverity::Info,
+        producer: "terrain-solar-initialization".into(),
+        subject: "solar probe initialization".into(),
+        message,
+    });
+    let current: Vec<_> = diagnostics
+        .findings
+        .iter()
+        .filter(|finding| finding.producer == "terrain-solar-initialization")
+        .cloned()
+        .collect();
+    let next: Vec<_> = findings.into_iter().collect();
+    if current != next {
+        diagnostics.replace_producer("terrain-solar-initialization", next);
+    }
 }
 
 fn probe_demand(
@@ -283,6 +374,7 @@ pub(crate) fn publish_probe_visibility(
             &ProbeOccluderPaths,
             &mut SimComponent,
             Option<&ResolvedSun>,
+            Option<&UnavailableOutputs>,
         ),
         With<EnvironmentProbe>,
     >,
@@ -314,7 +406,7 @@ pub(crate) fn publish_probe_visibility(
         let mut participants = std::collections::HashMap::new();
         let mut shapes = HashSet::new();
         let mut candidates = HashSet::new();
-        for (probe, _, paths, _, _) in &probes {
+        for (probe, _, paths, _, _, _) in &probes {
             let Ok(identity) = identities.get(probe) else {
                 faults.raise(
                     "solar-probe-identity",
@@ -441,16 +533,21 @@ pub(crate) fn publish_probe_visibility(
         }
     }
     for &entity in &geometry.membership.probe_order {
-        let Ok((probe, sampling, _, mut probe_sim, probe_sun)) = probes.get_mut(entity) else {
+        let Ok((probe, sampling, _, mut probe_sim, probe_sun, unavailable)) =
+            probes.get_mut(entity)
+        else {
             continue;
         };
         let probe_sun = probe_sun.copied();
-        let demand = geometry
+        let mut demand = geometry
             .membership
             .demand
             .get(&probe)
             .cloned()
             .unwrap_or_default();
+        // The environment owner has declared these outputs impossible in this
+        // scene (no Sun); their consumers fail on that reason instead.
+        withhold_unavailable(&mut demand, unavailable);
         if !demand.irradiance {
             withdraw(&mut probe_sim, SUN_IRRADIANCE_SOURCE_CONNECTOR);
         }

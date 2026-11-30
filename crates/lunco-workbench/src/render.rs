@@ -1469,12 +1469,21 @@ pub(crate) fn render_status_bar_inner(
     // collected only after the popup is known to be open below.
     let (mut notification, primary_progress) = {
         let bus = world.resource::<StatusBus>();
-        let notification =
-            status_bar_notification_snapshot(bus, history_surface_open, scene_transition_active);
+        let faulted = runtime_fault.is_some();
+        let notification = status_bar_notification_snapshot(
+            bus,
+            history_surface_open,
+            scene_transition_active,
+            faulted,
+        );
         let primary_progress = bus
             .active_progress()
             .filter(|event| {
-                status_progress_visible_for_scene_lifecycle(*event, scene_transition_active)
+                status_progress_visible_for_scene_lifecycle(
+                    *event,
+                    scene_transition_active,
+                    faulted,
+                )
             })
             .min_by_key(|event| event.at)
             .cloned();
@@ -2178,13 +2187,14 @@ fn status_bar_notification_snapshot(
     bus: &lunco_status_core::status_bus::StatusBus,
     history_surface_open: bool,
     scene_transition_active: bool,
+    runtime_faulted: bool,
 ) -> StatusBarNotificationSnapshot {
     if history_surface_open {
         return StatusBarNotificationSnapshot::Hidden;
     }
 
     bus.display_latest_with_progress_filter(|event| {
-        status_progress_visible_for_scene_lifecycle(event, scene_transition_active)
+        status_progress_visible_for_scene_lifecycle(event, scene_transition_active, runtime_faulted)
     })
     .map(|event| {
         StatusBarNotificationSnapshot::Event(StatusBarEventSnapshot {
@@ -2201,17 +2211,23 @@ fn status_bar_notification_snapshot(
 /// scene transaction is pending. Keep its live status in StatusBus for visual
 /// readiness consumers without presenting camera-driven terrain streaming as
 /// a new scene load after admission completes.
+///
+/// A runtime fault ends the scene: holds that were waiting on it never
+/// complete, so their progress must not keep presenting the scene as loading.
+/// The fault's own error event becomes the status instead.
 fn status_progress_visible_for_scene_lifecycle(
     event: &lunco_status_core::status_bus::StatusEvent,
     scene_transition_active: bool,
+    runtime_faulted: bool,
 ) -> bool {
-    scene_transition_active
+    !runtime_faulted
+        && (scene_transition_active
         || ![
             lunco_status_core::status_bus::TERRAIN_SOURCE,
             lunco_status_core::status_bus::TERRAIN_DERIVED_SOURCE,
             lunco_status_core::status_bus::SCENE_VISUAL_SOURCE,
         ]
-        .contains(&event.source)
+        .contains(&event.source))
 }
 
 fn discrete_status_event_key(
@@ -4000,11 +4016,11 @@ mod tests {
         );
 
         assert!(matches!(
-            status_bar_notification_snapshot(&bus, true, false),
+            status_bar_notification_snapshot(&bus, true, false, false),
             StatusBarNotificationSnapshot::Hidden
         ));
         assert!(matches!(
-            status_bar_notification_snapshot(&bus, false, false),
+            status_bar_notification_snapshot(&bus, false, false, false),
             StatusBarNotificationSnapshot::Event(_)
         ));
         assert!(matches!(
@@ -4012,9 +4028,31 @@ mod tests {
                 &lunco_status_core::status_bus::StatusBus::default(),
                 false,
                 false,
+                false,
             ),
             StatusBarNotificationSnapshot::Ready
         ));
+    }
+
+    #[test]
+    fn runtime_fault_replaces_stalled_scene_progress() {
+        use lunco_status_core::status_bus::{StatusBus, StatusLevel};
+        let mut bus = StatusBus::default();
+        bus.set_progress("modelica", "Preparing Modelica participant `Lander`", 0, 1);
+        bus.push(
+            "Simulation",
+            StatusLevel::Error,
+            "Simulation stopped: EnvironmentProbe Sun [environment-sun-unavailable]",
+        );
+        let progress = bus.active_progress().next().unwrap().clone();
+        assert!(status_progress_visible_for_scene_lifecycle(&progress, true, false));
+        assert!(!status_progress_visible_for_scene_lifecycle(&progress, true, true));
+        let StatusBarNotificationSnapshot::Event(event) =
+            status_bar_notification_snapshot(&bus, false, true, true)
+        else {
+            panic!("a faulted scene must present its fault");
+        };
+        assert_eq!(event.level, StatusLevel::Error);
     }
 
     #[test]

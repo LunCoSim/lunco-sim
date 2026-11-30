@@ -39,8 +39,8 @@ impl ApiQueryProvider for GetDiagnosticsProvider {
                     name: "scope".to_owned(),
                     type_name: "string".to_owned(),
                     required: false,
-                    description: "Lint scope: loaded_stages, twin, or physics".to_owned(),
-                    allowed_values: Some(vec!["loaded_stages".to_owned(), "twin".to_owned(), "physics".to_owned()]),
+                    description: "Lint scope: loaded_stages, twin, or physics; or runtime for the active scene's runtime diagnostics and terminal fault".to_owned(),
+                    allowed_values: Some(vec!["loaded_stages".to_owned(), "twin".to_owned(), "physics".to_owned(), "runtime".to_owned()]),
                 },
             ]),
             exactly_one_of: vec![vec!["doc_id".to_owned(), "scope".to_owned()]],
@@ -197,11 +197,80 @@ fn document_diagnostics(world: &World, doc_id: DocumentId) -> ApiQueryResult {
     })))
 }
 
+/// Owning-boundary runtime findings and the scene's terminal fault, as one
+/// diagnostics report. These explain a scene that is waiting or has stopped.
+fn runtime_diagnostics(world: &World) -> ApiQueryResult {
+    let findings = world
+        .get_resource::<lunco_core::RuntimeDiagnostics>()
+        .map(|diagnostics| diagnostics.findings.clone())
+        .unwrap_or_default();
+    let fault = world
+        .get_resource::<lunco_core::RuntimeFaults>()
+        .and_then(|faults| faults.first.clone());
+    let mut diagnostics: Vec<ApiValue> = findings
+        .iter()
+        .map(|finding| {
+            api_value!({
+                "domain": "runtime",
+                "source": finding.producer.clone(),
+                "code": finding.code.clone(),
+                "severity": finding.severity.as_str(),
+                "message": finding.message.clone(),
+                "subject": finding.subject.clone(),
+            })
+        })
+        .collect();
+    if let Some(fault) = &fault {
+        diagnostics.push(api_value!({
+            "domain": "runtime",
+            "source": "runtime-fault",
+            "code": fault.kind,
+            "severity": "error",
+            "message": fault.detail.clone(),
+            "subject": fault.subject.clone(),
+        }));
+    }
+    let count = |severity: &str| {
+        diagnostics
+            .iter()
+            .filter(|d| d.get("severity").and_then(ApiValue::as_str) == Some(severity))
+            .count()
+    };
+    let errors = count("error");
+    let state = if fault.is_some() {
+        "faulted"
+    } else if errors > 0 {
+        "error"
+    } else {
+        "ready"
+    };
+    Ok(Some(api_value!({
+        "scope": "runtime",
+        "doc_id": (),
+        "generation": (),
+        "revision": (),
+        "state": state,
+        "compile_state": (),
+        "available": true,
+        "complete": true,
+        "ok": state == "ready",
+        "errors": errors,
+        "warnings": count("warning"),
+        "infos": count("info"),
+        "hints": 0,
+        "channels": Vec::<ApiValue>::new(),
+        "diagnostics": diagnostics,
+    })))
+}
+
 fn scene_diagnostics(world: &World, scope: &str) -> ApiQueryResult {
+    if scope == "runtime" {
+        return runtime_diagnostics(world);
+    }
     if !matches!(scope, "loaded_stages" | "twin" | "physics") {
         return Err(ApiQueryError::new(
             ApiErrorCode::DeserializationError,
-            "GetDiagnostics `scope` must be `loaded_stages`, `twin`, or `physics`",
+            "GetDiagnostics `scope` must be `loaded_stages`, `twin`, `physics`, or `runtime`",
         ));
     }
     let report = world.get_resource::<lunco_lint::LintReport>();

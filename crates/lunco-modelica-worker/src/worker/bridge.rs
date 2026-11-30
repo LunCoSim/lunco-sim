@@ -314,7 +314,9 @@ pub fn reconcile_modelica_preparation_progress(
         &ModelicaModel,
         Option<&ModelicaVariables>,
         Option<&lunco_core::GlobalEntityId>,
+        Option<&lunco_cosim_core::initialization::InitialInputWait>,
     )>,
+    names: Query<&Name>,
     mut removed_models: RemovedComponents<ModelicaModel>,
     participants: Option<Res<lunco_core_runtime::SimulationBarrierParticipants>>,
     progress: Option<ResMut<lunco_core_runtime::SimulationProgress>>,
@@ -323,14 +325,14 @@ pub fn reconcile_modelica_preparation_progress(
         return;
     };
     let mut models: Vec<_> = models.iter().collect();
-    models.sort_unstable_by_key(|(entity, _, _, global_id)| {
+    models.sort_unstable_by_key(|(entity, _, _, global_id, _)| {
         (
             global_id.map(lunco_core::GlobalEntityId::get),
             entity.to_bits(),
         )
     });
 
-    for (entity, model, variables, _) in models {
+    for (entity, model, variables, _, wait) in models {
         let key = lunco_core_runtime::SimulationProgressKey::modelica_participant(entity);
         let causal_participant = participants.as_deref().is_some_and(|participants| {
             participants.modelica_entities.contains(&entity)
@@ -344,10 +346,24 @@ pub fn reconcile_modelica_preparation_progress(
                     && variables.is_none_or(|variables| variables.values().is_empty())));
 
         if causal_participant && run_requested && preparation_pending {
-            progress.acquire(
-                key,
-                format!("Preparing Modelica participant `{}`", model.model_name),
-            );
+            // Name what initialization is waiting for, so a stuck load states
+            // its cause instead of an unexplained "preparing".
+            let reason = match wait {
+                Some(wait) => {
+                    let source = names
+                        .get(wait.source)
+                        .map(|name| name.as_str().to_owned())
+                        .unwrap_or_else(|_| format!("{:?}", wait.source));
+                    format!(
+                        "Preparing Modelica participant `{}`: input `{}` waits for `{}.{}` ({})",
+                        model.model_name, wait.input, source, wait.source_port, wait.reason
+                    )
+                }
+                None => format!("Preparing Modelica participant `{}`", model.model_name),
+            };
+            if !progress.acquire(key, reason.clone()) {
+                progress.update_reason(key, reason);
+            }
         } else {
             progress.release(key);
         }

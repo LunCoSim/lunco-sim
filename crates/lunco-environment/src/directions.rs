@@ -455,10 +455,18 @@ pub fn resolve_probe_suns(
         With<crate::EnvironmentProbe>,
     >,
     q_connections: Query<&lunco_cosim_core::SimConnection>,
+    q_consumers: Query<&SimComponent, Without<crate::EnvironmentProbe>>,
+    q_unavailable: Query<&lunco_cosim_core::initialization::UnavailableOutputs>,
+    transitions: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
 ) {
-    use lunco_cosim_core::{SUN_GEOMETRY_OUTPUTS, SUN_VISIBILITY_OUTPUT};
+    use lunco_cosim_core::{SUN_GEOMETRY_OUTPUTS, SUN_IRRADIANCE_SOURCE_CONNECTOR, SUN_VISIBILITY_OUTPUT};
+    // A scene that has finished loading and declares no Sun source can never
+    // publish one: that is a terminal configuration fact, not a wait.
+    let scene_settled = transitions
+        .as_deref()
+        .is_none_or(|coordinator| coordinator.active().is_none() && !coordinator.has_admitted());
     let wired: std::collections::HashSet<Entity> = q_connections
         .iter()
         .filter(|wire| {
@@ -483,6 +491,32 @@ pub fn resolve_probe_suns(
                 (None, None, None) => Err(DirectionResolutionError::Missing),
                 _ => Err(DirectionResolutionError::Ambiguous),
             };
+            // No Sun source at all after loading, or an ambiguous one, cannot
+            // resolve later. A declared Sun without a pose yet is still loading.
+            let terminal = match &target {
+                Err(DirectionResolutionError::Missing) => scene_settled,
+                Err(DirectionResolutionError::Ambiguous) => true,
+                _ => false,
+            };
+            sync_sun_unavailability(
+                &mut commands,
+                probe,
+                q_unavailable.get(probe).ok(),
+                match &target {
+                    Err(DirectionResolutionError::Missing) if terminal => Some(
+                        "this scene declares no Sun: add the solar system (a celestial Sun body) \
+                         or an authored DistantLight, or open the vehicle inside a scene that has one"
+                            .to_owned(),
+                    ),
+                    Err(DirectionResolutionError::Ambiguous) => Some(
+                        "this scene declares more than one Sun source (celestial bodies or \
+                         DistantLights); keep exactly one"
+                            .to_owned(),
+                    ),
+                    _ => None,
+                },
+                &[SUN_GEOMETRY_OUTPUTS, &[SUN_VISIBILITY_OUTPUT, SUN_IRRADIANCE_SOURCE_CONNECTOR]],
+            );
             Some(target.and_then(|target| sight_geometry(probe, target, &poses, &radii, &shapes)))
         } else {
             None
@@ -522,13 +556,15 @@ pub fn resolve_probe_suns(
                             subject: format!("{probe:?}"),
                             message: format!("the scene Sun cannot be resolved: {detail}"),
                         });
-                        if let Some(faults) = faults.as_deref_mut() {
+                        if feeds_running_consumer(probe, &q_connections, &q_consumers)
+                            && let Some(faults) = faults.as_deref_mut()
+                        {
                             faults.raise(
                                 "environment-sun-unavailable",
                                 Some(probe),
                                 "EnvironmentProbe Sun",
                                 format!(
-                                    "the scene Sun is unavailable for wired probe outputs: {detail}"
+                                    "the scene Sun is unavailable for a running co-simulation consumer: {detail}"
                                 ),
                             );
                         }
@@ -550,15 +586,54 @@ pub fn resolve_probe_suns(
     }
 }
 
-fn fault_running_sight_consumer(
-    sight: Entity,
-    cause: &str,
-    q_connections: &Query<&lunco_cosim_core::SimConnection>,
-    q_consumers: &Query<&SimComponent, Without<SightLine>>,
-    faults: &mut Option<ResMut<lunco_core::RuntimeFaults>>,
+/// Keep a producer's terminal output unavailability in step with its owner's
+/// verdict. Consumers waiting on these ports fail with `reason` instead of
+/// waiting for a sample that will never be published.
+fn sync_sun_unavailability(
+    commands: &mut Commands,
+    producer: Entity,
+    current: Option<&lunco_cosim_core::initialization::UnavailableOutputs>,
+    reason: Option<String>,
+    port_groups: &[&[&str]],
 ) {
-    let has_live_consumer = q_connections.iter().any(|connection| {
-        connection.start_element == sight
+    let ports = port_groups.iter().flat_map(|group| group.iter().copied());
+    let mut next = current.cloned().unwrap_or_default();
+    match &reason {
+        Some(reason) => {
+            for port in ports {
+                next.0.insert(port.to_owned(), reason.clone());
+            }
+        }
+        None => {
+            for port in ports {
+                next.0.remove(port);
+            }
+        }
+    }
+    if current == Some(&next) || (current.is_none() && next.0.is_empty()) {
+        return;
+    }
+    if next.0.is_empty() {
+        commands
+            .entity(producer)
+            .try_remove::<lunco_cosim_core::initialization::UnavailableOutputs>();
+    } else {
+        commands.entity(producer).try_insert(next);
+    }
+}
+
+/// True when an output of `source` feeds a co-simulation consumer that is
+/// already running. An unresolved environment fact is a diagnostic while the
+/// scene prepares; it stops the simulation only once a running consumer
+/// depends on it. Preparation (Modelica compilation included) is never held
+/// behind a fact that nothing consumes yet.
+fn feeds_running_consumer<F: bevy::ecs::query::QueryFilter>(
+    source: Entity,
+    q_connections: &Query<&lunco_cosim_core::SimConnection>,
+    q_consumers: &Query<&SimComponent, F>,
+) -> bool {
+    q_connections.iter().any(|connection| {
+        connection.start_element == source
             && !connection.start_is_input
             && q_consumers
                 .get(connection.end_element)
@@ -568,8 +643,19 @@ fn fault_running_sight_consumer(
                         lunco_cosim_core::SimStatus::Running | lunco_cosim_core::SimStatus::Paused
                     )
                 })
-    });
-    if has_live_consumer && let Some(faults) = faults.as_deref_mut() {
+    })
+}
+
+fn fault_running_sight_consumer(
+    sight: Entity,
+    cause: &str,
+    q_connections: &Query<&lunco_cosim_core::SimConnection>,
+    q_consumers: &Query<&SimComponent, Without<SightLine>>,
+    faults: &mut Option<ResMut<lunco_core::RuntimeFaults>>,
+) {
+    if feeds_running_consumer(sight, q_connections, q_consumers)
+        && let Some(faults) = faults.as_deref_mut()
+    {
         faults.raise(
             "environment-sight-unavailable",
             Some(sight),
