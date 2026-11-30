@@ -267,6 +267,14 @@ package checks after changing skill metadata or packaging.
 
 ## Tests and runtime
 
+- **Run one build, the last one.** Cargo must never run two builds at once or
+  back to back in one job: no concurrent builds across worktrees, no chained
+  baseline-plus-branch builds, no build beside a running `cargo test`. Before
+  building, confirm no other `cargo`/`rustc` process is running. Batch the
+  edits, then build once, when the binary is actually needed. A comparison
+  baseline is a separate, deliberate build, started only after the previous
+  one finishes, and only when cheaper evidence (reading the owning code,
+  existing logs) cannot classify the result.
 - **Disk-space recovery preserves source and shared caches.** Before cleanup,
   inspect free space and this checkout's `target/` size. Never delete crates,
   `Cargo.lock`, sibling worktrees, the Cargo registry, or the shared compiler
