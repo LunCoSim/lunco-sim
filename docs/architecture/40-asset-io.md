@@ -270,6 +270,14 @@ An unknown or undiscovered scope rejects explicitly; a discovered empty scope
 may return no entries. `RequestDataset` and `CancelDataset` return terminal
 command results for invalid identities or states.
 
+The GUI and a headless process install the same provisioning through
+`lunco_luncosim_runtime::install_dataset_provisioning` (the provisioning
+plugin plus the application's dataset-plan and download-prepare policy
+binding). A headless process opts in with `luncosim --no-ui --datasets`; a
+plain server carries no download or processing workers. With it,
+`scripts/api/twin_datasets.py --twin <path> --missing` lists a Twin's datasets
+and fetches every missing one through `ListDatasets` and `RequestDataset`.
+
 The provisioning worker reports discrete download, preparation, cancellation,
 completion, and failure transitions through shared telemetry. The worker also
 publishes routine phases to the optional renderer-independent `StatusBus` for
