@@ -382,6 +382,36 @@ pub fn build_headless_app() -> std::io::Result<App> {
     Ok(app)
 }
 
+/// Install native dataset provisioning: download, verify and prepare declared
+/// engine and Twin datasets through `RequestDataset`, `ProcessDataset` and
+/// `CancelDataset`. The GUI always installs it; a headless process opts in
+/// with `--datasets`, so a plain server carries no download/processing workers.
+#[cfg(feature = "datasets")]
+pub fn install_dataset_provisioning(app: &mut App) {
+    use lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry;
+    app.add_plugins(lunco_assets::datasets::DatasetProvisioningPlugin::default());
+    // The application's scripted plan and download-prepare policies decide
+    // what a request fetches; bind them whenever the policy set changes.
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_systems(
+        Update,
+        bind_dataset_plan_policy
+            .run_if(bevy::ecs::schedule::common_conditions::resource_changed::<ScriptedPolicyRegistry>)
+            .before(lunco_assets::datasets::DatasetPlanAdmission),
+    );
+}
+
+#[cfg(all(feature = "datasets", not(target_arch = "wasm32")))]
+fn bind_dataset_plan_policy(
+    policies: Res<lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry>,
+    mut policy: ResMut<lunco_assets::datasets::DatasetPlanPolicy>,
+) {
+    policy.set(
+        policies.application_hook_handle(lunco_assets::datasets::DATASET_PLAN_HOOK),
+        policies.application_hook_handle(lunco_assets::datasets::ASSET_DOWNLOAD_PREPARE_HOOK),
+    );
+}
+
 /// Run the production headless server.
 pub fn run_headless() -> lunco_luncosim_core::AppExit {
     let args: Vec<String> = std::env::args().collect();
@@ -393,7 +423,7 @@ pub fn run_headless() -> lunco_luncosim_core::AppExit {
     lunco_luncosim_core::log_build_identity(mode);
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "luncosim-server — headless LunCoSim runtime\n\nUsage: luncosim-server [--api PORT] [--scene PATH] [--load-default-scene | --no-load-default-scene] [--headless-max-speed] [--host [PORT] | --connect ADDRESS]\n\nNetworking is idle unless --host or --connect is supplied."
+            "luncosim-server — headless LunCoSim runtime\n\nUsage: luncosim-server [--api PORT] [--scene PATH] [--load-default-scene | --no-load-default-scene] [--headless-max-speed] [--host [PORT] | --connect ADDRESS] [--datasets]\n\nNetworking is idle unless --host or --connect is supplied.\n--datasets installs dataset provisioning, so the API's RequestDataset,\nProcessDataset and CancelDataset download and prepare engine and Twin data."
         );
         return lunco_luncosim_core::AppExit::Success;
     }
@@ -428,6 +458,15 @@ pub fn run_headless() -> lunco_luncosim_core::AppExit {
         return lunco_luncosim_core::AppExit::error();
     }
 
+    if args.iter().any(|arg| arg == "--datasets") {
+        #[cfg(feature = "datasets")]
+        install_dataset_provisioning(&mut app);
+        #[cfg(not(feature = "datasets"))]
+        {
+            eprintln!("luncosim: --datasets needs a build with the `datasets` feature");
+            return lunco_luncosim_core::AppExit::error();
+        }
+    }
     app.add_plugins(lunco_luncosim_simulation::LunCoSimHeadlessPlugin { execution_mode });
     lunco_assets_runtime::run_asset_app(&mut app)
 }

@@ -632,10 +632,11 @@ fn build_gui_app_with_profile(
     // The browser boot-screen handshake is an application-shell concern. Keep
     // it at the UI edge so headless/server compositions do not carry web glue.
     app.add_plugins(lunco_web::WebReadyPlugin);
-    // Provisioning is an explicit GUI application capability. The shared core
+    // Provisioning is an explicit application capability. The shared core
     // installs only the lightweight registry/discovery plugin, so headless and
-    // server compositions do not inherit native HTTP/archive/image workers.
-    app.add_plugins(lunco_assets::datasets::DatasetProvisioningPlugin::default());
+    // server compositions do not inherit native HTTP/archive/image workers
+    // unless they ask for them (`luncosim --no-ui --datasets`).
+    lunco_luncosim_runtime::install_dataset_provisioning(&mut app);
     // Scene-wide ambient fill is a presentation concern. Keep the resource on
     // the GUI edge so the shared simulation core has no dependency on Bevy's
     // light/render feature family.
