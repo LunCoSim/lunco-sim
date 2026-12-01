@@ -664,6 +664,7 @@ fn instantiate_usd_prim(
     meshes: &mut Assets<Mesh>,
     primitives: &mut PrimitiveMeshAssets,
     quality: lunco_render::RenderQualityProfile,
+    presents_scene_assets: bool,
     live_child_keys: &mut std::collections::HashSet<(Entity, AssetId<UsdStageAsset>, String)>,
     pending_children: &mut UsdPendingChildAdmissions,
 ) {
@@ -691,6 +692,7 @@ fn instantiate_usd_prim(
         meshes,
         primitives,
         quality,
+        presents_scene_assets,
         stage_generation,
         live_child_keys,
         pending_children,
@@ -718,6 +720,11 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
     meshes: &mut Assets<Mesh>,
     primitives: &mut PrimitiveMeshAssets,
     quality: lunco_render::RenderQualityProfile,
+    // Whether this app presents glTF scenes. A headless runtime is data-only:
+    // it has no `WorldAsset` store, and a scene-mode asset is presentation
+    // (hierarchy, materials, lights), so it keeps its placeholder there.
+    // Mesh-mode assets, which colliders use, load in every runtime.
+    presents_scene_assets: bool,
     stage_generation: u64,
     live_child_keys: &mut std::collections::HashSet<(Entity, AssetId<UsdStageAsset>, String)>,
     pending_children: &mut UsdPendingChildAdmissions,
@@ -1385,6 +1392,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
                         );
                     }
                 }
+                _ if !presents_scene_assets => {}
                 _ => {
                     let label = label.unwrap_or_else(|| "Scene0".to_string());
                     let path = asset_path.clone().with_label(label);
@@ -2245,9 +2253,11 @@ fn process_queued_usd_visuals(
     mut meshes: ResMut<Assets<Mesh>>,
     mut primitives: ResMut<PrimitiveMeshAssets>,
     quality: Res<lunco_render::RenderingQualitySettings>,
+    scene_assets: Option<Res<Assets<WorldAsset>>>,
     mut commands: Commands,
 ) {
     let _span = bevy::log::info_span!("usd_visual_projection_batch").entered();
+    let presents_scene_assets = scene_assets.is_some();
     let active_root = mount_state.active_root();
     if *visual_state.last_active_root != active_root {
         visual_state.queued.clear();
@@ -2368,6 +2378,7 @@ fn process_queued_usd_visuals(
             &mut meshes,
             &mut primitives,
             requested_profile,
+            presents_scene_assets,
             &mut visual_state.child_keys,
             &mut visual_state.pending_children,
         );
