@@ -9,7 +9,7 @@ pub(super) fn render_layout(
     ctx: &egui::Context,
     layout: &mut WorkbenchLayout,
     world: &mut World,
-    host_camera: Option<Entity>,
+    backdrop_camera: Option<Entity>,
     theme: &lunco_theme::Theme,
     menus: &WorkbenchMenuRegistry,
     direct_menu_labels: &[String],
@@ -41,7 +41,7 @@ pub(super) fn render_layout(
         }
         // Presentation panels are deliberate scene overlays, just like a HUD;
         // they survive clean capture without restoring any shell chrome.
-        viewport::set_workbench_backdrop(world, host_camera, None);
+        viewport::set_workbench_backdrop(world, backdrop_camera, None);
         render_floating_panels(ctx, layout, world, theme, ctx.content_rect());
         return;
     }
@@ -117,7 +117,7 @@ pub(super) fn render_layout(
     let needs_full_backdrop = needs_full_backdrop(layout, viewport_empty, no_active_scene_camera);
     viewport::set_workbench_backdrop(
         world,
-        host_camera,
+        backdrop_camera,
         needs_full_backdrop.then_some(theme.colors.mantle),
     );
 

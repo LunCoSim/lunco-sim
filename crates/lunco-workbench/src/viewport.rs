@@ -54,8 +54,11 @@
 //! ## When NO 3D camera renders the window
 //!
 //! Design-style perspectives and the Modelica workbench have no active window
-//! `Camera3d`. The host clears to the workbench backdrop before the
-//! retained UI and egui passes, so both can render during a scene transition.
+//! `Camera3d`. The scene-overlay camera is then the first writer of the shared
+//! main texture, so it clears to the workbench backdrop before the label,
+//! retained UI and chrome passes. A later camera cannot own that clear: Bevy's
+//! automatic MSAA writeback carries the earlier camera's pixels forward and
+//! marks the texture cleared, so the old frame would accumulate.
 //!
 //! ## What goes where
 //!
@@ -224,8 +227,8 @@ impl Panel for ViewportPanel {
 ///
 /// This is change-driven and covers every owner transition: camera quality
 /// changes, camera replacement/activation, a newly bound scene camera, and
-/// scene-camera removal. When the host supplies the backdrop, its texture key
-/// also determines the overlay key.
+/// scene-camera removal. Without an active scene camera, the host's texture key
+/// also determines the overlay keys.
 pub(crate) fn sync_egui_host_framebuffer(
     dirty: Query<
         (),
@@ -330,9 +333,7 @@ pub(crate) fn sync_egui_host_framebuffer(
 fn egui_host_camera() -> Camera {
     Camera {
         // The scene camera is order 0 and the scene-overlay labels follow it;
-        // egui chrome paints into the shared main texture after both. The
-        // workbench layout enables the host clear only while presenting a
-        // full-window backdrop.
+        // egui chrome paints into the shared main texture after both.
         order: EGUI_HOST_CAMERA_ORDER,
         clear_color: ClearColorConfig::None,
         ..default()
@@ -340,6 +341,9 @@ fn egui_host_camera() -> Camera {
 }
 
 /// Construct the camera carrying the per-frame scene-overlay egui context.
+///
+/// It is the lowest workbench camera on the window, so the workbench layout
+/// enables its clear while presenting a full-window backdrop.
 fn scene_overlay_camera() -> Camera {
     Camera {
         order: SCENE_OVERLAY_CAMERA_ORDER,
@@ -374,12 +378,14 @@ fn scene_overlay_context_settings() -> bevy_egui::EguiContextSettings {
     }
 }
 
+/// Set the full-window backdrop clear on the lowest workbench camera.
 pub(super) fn set_workbench_backdrop(
     world: &mut World,
-    host: Option<Entity>,
+    backdrop_camera: Option<Entity>,
     backdrop: Option<egui::Color32>,
 ) {
-    let Some(mut camera) = host.and_then(|entity| world.get_mut::<Camera>(entity)) else {
+    let Some(mut camera) = backdrop_camera.and_then(|entity| world.get_mut::<Camera>(entity))
+    else {
         return;
     };
     let desired = backdrop.map(|color| Color::srgb_u8(color.r(), color.g(), color.b()));

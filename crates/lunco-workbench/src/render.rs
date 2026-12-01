@@ -62,7 +62,7 @@ pub(crate) fn render_workbench(
     state: &mut bevy::ecs::system::SystemState<(
         EguiContexts,
         Res<WorkbenchMenuRegistry>,
-        Query<Entity, With<viewport::WorkbenchEguiHost>>,
+        Query<Entity, With<lunco_workbench_core::SceneOverlayEguiContext>>,
     )>,
     mut menu_snapshot: Local<Option<WorkbenchMenuRegistry>>,
     mut direct_menu_labels: Local<Vec<String>>,
@@ -70,15 +70,15 @@ pub(crate) fn render_workbench(
     mut direct_menu_initialized: Local<bool>,
     mut anchor_rects: Local<Vec<(Cow<'static, str>, egui::Rect)>>,
 ) {
-    let (ctx, menu_registry_changed, host_camera) = {
-        let Ok((mut contexts, menus, host)) = state.get_mut(world) else {
+    let (ctx, menu_registry_changed, backdrop_camera) = {
+        let Ok((mut contexts, menus, backdrop)) = state.get_mut(world) else {
             return;
         };
         let ctx = match contexts.ctx_mut() {
             Ok(ctx) => ctx.clone(),
             Err(_) => return,
         };
-        (ctx, menus.is_changed(), host.single().ok())
+        (ctx, menus.is_changed(), backdrop.single().ok())
     };
     if menu_registry_changed || menu_snapshot.is_none() {
         let snapshot = world.resource::<WorkbenchMenuRegistry>().clone();
@@ -197,7 +197,7 @@ pub(crate) fn render_workbench(
             &ctx,
             &mut layout,
             world,
-            host_camera,
+            backdrop_camera,
             &theme,
             &menus,
             &direct_menu_labels,

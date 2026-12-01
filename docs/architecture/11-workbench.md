@@ -300,8 +300,10 @@ cameras already exist and neither camera's components changed.
 
 When no window `Camera3d` is active at all (a central-content perspective, the
 Modelica workbench, or the short handoff while a selected camera is being
-activated), the workbench host clears to the active theme's backdrop color
-before the retained UI and egui render passes. It checks the selected camera's actual `Camera::is_active`
+activated), the scene-overlay camera, the lowest workbench camera on the
+window, clears to the active theme's backdrop color before the label, retained
+UI and chrome render passes. A higher camera cannot own that clear, because
+Bevy's automatic MSAA writeback would carry the previous frame forward. It checks the selected camera's actual `Camera::is_active`
 state, not only the selection binding, so direct perspective switches show an
 intentional loading surface until the scene camera is ready. A perspective that
 uses the full window as its viewport declares that contract through
