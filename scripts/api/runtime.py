@@ -7,8 +7,11 @@ the runtime readiness contract reports a ready world.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
+import signal
+import sys
 import re
 import socket
 import subprocess
@@ -165,6 +168,17 @@ def wait_for_authored_verdict(
     raise RuntimeErrorWithLog(f"authored scenario timed out: {title}; log={session.log_path}")
 
 
+def _stop_with_controller() -> None:
+    """Child pre-exec hook: receive SIGTERM when the controlling process dies.
+
+    Sessions run in their own process group, so a controller stopped by a
+    timeout, an interrupt or SIGKILL never runs ``close()`` and would leave the
+    runtime holding its API port. Linux delivers this signal on parent death.
+    """
+    PR_SET_PDEATHSIG = 1
+    ctypes.CDLL(None, use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+
+
 class ProductionSession:
     """Run one production `luncosim` API session with verified shutdown."""
 
@@ -215,6 +229,7 @@ class ProductionSession:
             stderr=subprocess.STDOUT,
             start_new_session=True,
             env=self.env,
+            preexec_fn=_stop_with_controller if sys.platform.startswith("linux") else None,
         )
         try:
             if self.require_readiness:
