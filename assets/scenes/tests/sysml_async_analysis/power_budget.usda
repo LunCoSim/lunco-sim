@@ -14,7 +14,7 @@ def Xform "World"
         )
         {
             uniform token info:implementationSource = "sourceAsset"
-            uniform asset info:sourceAsset = @twin://sysml_async_analysis/verify_power_budget.rhai@
+            uniform asset info:sourceAsset = @./verify_power_budget.rhai@
             uniform bool lunco:program:realtimeSafe = false
         }
     }

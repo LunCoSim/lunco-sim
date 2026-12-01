@@ -50,7 +50,7 @@ package AsyncTwinAnalysis {
 
     part power_budget_source : EvidenceSource {
         attribute role : EvidenceSourceRole = "Reference";
-        attribute locator : SourceLocator = "twin://sysml_async_analysis/power_budget_source.md";
+        attribute locator : SourceLocator = "twin:/power_budget_source.md";
     }
     part evidence_power_budget : RequirementEvidence {
         ref targetRequirement = powerBudget;
