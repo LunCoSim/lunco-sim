@@ -388,7 +388,7 @@ that consumer and its negative cases.
 ## Ownership review
 
 All Rumoca dependencies pin upstream commit
-`c4450c80142209756ac2fd489e57bb408e1ee09f` (Rumoca 0.11.0) from
+`c2782fc85d42139b49af805b0996df9a57b3cd94` (Rumoca 0.11.0) from
 [CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main`, with no
 LunCoSim fork changes. Rumoca orders algebraic
 projection stages by the values each output reads and the checks its program

@@ -385,21 +385,21 @@ lunco-readiness = { path = "crates/lunco-readiness" }
 lunco-web = { path = "crates/lunco-web" }
 
 # The Modelica compiler, editor, and runtime share one upstream Rumoca revision.
-rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-solver-rk45 = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
+rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-solver-rk45 = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
 # Structural diagnostics need rumoca-sim's analysis API but not its native solver backends.
-rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
-rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "c4450c80142209756ac2fd489e57bb408e1ee09f" }
+rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
+rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "c2782fc85d42139b49af805b0996df9a57b3cd94" }
 
 # Centralised here so version drift across crates is visible in one
 # place. Each crate opts in via `dep = { workspace = true }`.

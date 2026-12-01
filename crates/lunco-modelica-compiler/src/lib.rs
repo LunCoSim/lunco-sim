@@ -1764,7 +1764,7 @@ fn diagnostics_from_strict_failure(
                 _ => f.error.clone(),
             };
             // Resolve the primary span against its original compilation source map.
-            let resolved = f.primary_label.as_ref().and_then(|label| {
+            let resolved = f.primary_label().and_then(|label| {
                 let (name, content) = source_map?.get_source(label.span.source)?;
                 Some((name, content, label.span.start.0))
             });
