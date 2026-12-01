@@ -199,11 +199,9 @@ target/perf/tracy-samples "$CAPTURE" "$OWNED_PID" 0 "$BEGIN_NS" "$END_NS" \
   > .cache/constructor-samples.csv
 ```
 
-Compiler caching is optional. To use Kache, set CMake's
-`CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER` to `kache`
-at configuration time, and set `CXX_COMPILER_LAUNCHER=kache` when invoking
-`build_tracy_samples.sh`. The script uses `CXX` (default `c++`) directly when
-no launcher is supplied.
+To use a compiler cache, export `CMAKE_C_COMPILER_LAUNCHER` and
+`CMAKE_CXX_COMPILER_LAUNCHER` before configuring; `build_tracy_samples.sh`
+also honors `CMAKE_CXX_COMPILER_LAUNCHER`.
 
 Arguments require the recorded process PID, an OS thread ID (`0` selects all
 threads), and a half-open capture-relative nanosecond interval. The exporter

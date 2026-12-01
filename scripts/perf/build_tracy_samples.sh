@@ -22,11 +22,13 @@ for library in "$tracy_build/libTracyServer.a" \
     fi
 done
 mkdir -p "$task_root/target/perf"
-compiler=("${CXX:-c++}")
-if [[ -n "${CXX_COMPILER_LAUNCHER:-}" ]]; then
-    compiler=("$CXX_COMPILER_LAUNCHER" "${compiler[@]}")
+# Optional compiler launcher (for example a compiler cache), shared with CMake's
+# environment variable of the same name.
+launcher=()
+if [[ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ]]; then
+    launcher=("$CMAKE_CXX_COMPILER_LAUNCHER")
 fi
-"${compiler[@]}" -std=c++20 -O2 -DNDEBUG -Wall -Wextra -flto=4 \
+"${launcher[@]}" "${CXX:-c++}" -std=c++20 -O2 -DNDEBUG -Wall -Wextra -flto=4 \
     -isystem "$tracy_root/server" -isystem "$tracy_root/public/common" -isystem "$sort_source/include" \
     "$task_root/scripts/perf/tracy_samples.cpp" \
     "$tracy_build/libTracyServer.a" \

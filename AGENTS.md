@@ -284,8 +284,9 @@ package checks after changing skill metadata or packaging.
   that cannot free enough space, `cargo clean` may remove this checkout's old
   `target/` build outputs and executables; it leaves source crates and shared
   caches intact but discards local incremental outputs. Rebuild in the normal
-  `target/` directory with `-j 4` and the configured compiler cache (Kache on local hosts); do not lower profile
-  settings or use a temporary build directory as the default space workaround.
+  `target/` directory with `-j 4` and Cargo's configured compiler wrapper; do
+  not lower profile settings or use a temporary build directory as the default
+  space workaround.
 - Test scenes live under `assets/scenes/tests/`, scenarios under
   `assets/scenarios/tests/`. A green gate needs a negative fixture and a real
   verdict. Behavioral, policy, integration, acceptance, and regression tests
@@ -324,8 +325,9 @@ package checks after changing skill metadata or packaging.
   complete and immediately before the final diff review and commit.
 - Establish a behavior baseline before physics/vehicle changes and rerun it.
   Use focused tests first, then production luncosim. Use `-j 4`, the repository
-  `target/`, and the configured compiler cache (Kache on local hosts); never use managed temporary build directories
-  or custom temporary files, and avoid overlapping Cargo builds. Minimize
+  `target/`, and Cargo's configured compiler wrapper; never use managed
+  temporary build directories or custom temporary files, and avoid overlapping
+  Cargo builds. Minimize
   unnecessary test runs: reuse a valid result when the tested code and inputs
   have not changed, do not duplicate equivalent unit/scene coverage, and run
   the full expensive suite only after a meaningful integration change. Repeat a
