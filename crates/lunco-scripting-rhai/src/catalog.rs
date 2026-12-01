@@ -690,7 +690,7 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "twin_address",
         "string",
-        "READ. twin_address(\"twin:/rel\") returns the calling script's own Twin address for rel, for commands that take a source address outside an authored layer. Scripts never name their Twin; other addresses pass through unchanged.",
+        "READ. twin_address(\"twin:/rel\") returns the calling script's own Twin address for rel, for commands that take a source address outside an authored layer. USD references (AddPrim, reference arcs) stay `twin:/rel` or layer-relative so they compose under the scene's own mount. Scripts never name their Twin; other addresses pass through unchanged.",
     ),
     (
         "twin_display_name",

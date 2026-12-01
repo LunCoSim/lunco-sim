@@ -1428,25 +1428,25 @@ fn build_world_engine_base(
     // command_result(id) observes the owner's result.
     engine.register_fn(
         "cmd",
-        |name: ImmutableString, params: Map| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+        |ctx: NativeCallContext,
+         name: ImmutableString,
+         params: Map|
+         -> Result<Dynamic, Box<rhai::EvalAltResult>> {
             bridge_core::ensure_script_command_allowed(name.as_str())
                 .map_err(script_runtime_error)?;
             let params =
                 dynamic_to_hook_value(&Dynamic::from_map(params)).map_err(value_boundary_error)?;
-            Ok(bridge_core::cmd(&RhaiBuilder, name.as_str(), params))
+            within_script_data_limits(&ctx, "cmd", &name, bridge_core::cmd(&RhaiBuilder, name.as_str(), params))
         },
     );
     // cmd(name) -> #{...} — convenience for unit/all-defaulted commands.
     engine.register_fn(
         "cmd",
-        |name: ImmutableString| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+        |ctx: NativeCallContext, name: ImmutableString| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
             bridge_core::ensure_script_command_allowed(name.as_str())
                 .map_err(script_runtime_error)?;
-            Ok(bridge_core::cmd(
-                &RhaiBuilder,
-                name.as_str(),
-                HookValue::Map(Vec::new()),
-            ))
+            let result = bridge_core::cmd(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()));
+            within_script_data_limits(&ctx, "cmd", &name, result)
         },
     );
 
@@ -2424,15 +2424,22 @@ fn build_world_engine_base(
     // `#{ok:false,status,code,error}` value.
     engine.register_fn(
         "query",
-        |name: ImmutableString, params: Map| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+        |ctx: NativeCallContext,
+         name: ImmutableString,
+         params: Map|
+         -> Result<Dynamic, Box<rhai::EvalAltResult>> {
             let params =
                 dynamic_to_hook_value(&Dynamic::from_map(params)).map_err(value_boundary_error)?;
-            Ok(bridge_core::query(&RhaiBuilder, name.as_str(), params))
+            within_script_data_limits(&ctx, "query", &name, bridge_core::query(&RhaiBuilder, name.as_str(), params))
         },
     );
-    engine.register_fn("query", |name: ImmutableString| -> Dynamic {
-        bridge_core::query(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()))
-    });
+    engine.register_fn(
+        "query",
+        |ctx: NativeCallContext, name: ImmutableString| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+            let result = bridge_core::query(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()));
+            within_script_data_limits(&ctx, "query", &name, result)
+        },
+    );
 
     crate::mission_progress::register(&mut engine);
     engine.register_fn(
@@ -4873,11 +4880,87 @@ fn call_event_hook(
     match engine.call_fn_with_options::<Dynamic>(options, scope, ast, "on_event", args) {
         Ok(_) => None,
         Err(e) => {
-            error!("[rhai] on_event() failed: {e}");
+            let detail = data_size_detail(&e, this);
+            error!("[rhai] on_event() failed: {e}{detail}");
             let pos = e.position();
-            Some((e.to_string(), pos))
+            Some((format!("{e}{detail}"), pos))
         }
     }
+}
+
+/// Return a host result to the script, or name the command whose result is
+/// over the script engine's data limits. Rhai sums every string inside a value,
+/// so a large map fails later without naming its source; checking here makes
+/// the failure point at the producing command.
+fn within_script_data_limits(
+    ctx: &NativeCallContext,
+    verb: &str,
+    name: &str,
+    value: Dynamic,
+) -> Result<Dynamic, Box<EvalAltResult>> {
+    if let Err(error) = ctx.engine().ensure_data_size_within_limits(&value) {
+        let mut members = Vec::new();
+        let total = collect_string_bytes("result", &value, 0, &mut members);
+        members.sort_by(|a, b| b.1.cmp(&a.1));
+        members.truncate(4);
+        let listed: Vec<String> = members.iter().map(|(p, b)| format!("{p}={b}B")).collect();
+        return Err(script_runtime_error(format!(
+            "{verb}(\"{name}\") result is over the script data limit ({error}; {total} bytes of strings; largest: {})",
+            listed.join(", ")
+        )));
+    }
+    Ok(value)
+}
+
+/// Explain a data-size failure by the members of `this` that hold the most
+/// data. Rhai measures a value's limit over all of its strings together, so a
+/// script state can fail with no single large string; naming the heaviest
+/// members points at the producer. Other errors get no detail.
+fn data_size_detail(error: &rhai::EvalAltResult, this: &Dynamic) -> String {
+    if !matches!(error, rhai::EvalAltResult::ErrorDataTooLarge(..)) {
+        return String::new();
+    }
+    let mut members = Vec::new();
+    collect_string_bytes("this", this, 0, &mut members);
+    members.sort_by(|a, b| b.1.cmp(&a.1));
+    members.truncate(8);
+    if members.is_empty() {
+        return String::new();
+    }
+    let listed: Vec<String> = members
+        .iter()
+        .map(|(path, bytes)| format!("{path}={bytes}B"))
+        .collect();
+    format!(" (largest string data in script state: {})", listed.join(", "))
+}
+
+/// Record the total string bytes of every map member up to three levels deep.
+fn collect_string_bytes(path: &str, value: &Dynamic, depth: usize, out: &mut Vec<(String, usize)>) -> usize {
+    let value = if value.is_shared() { value.flatten_clone() } else { value.clone() };
+    if let Some(text) = value.read_lock::<rhai::ImmutableString>() {
+        return text.len();
+    }
+    if let Some(array) = value.read_lock::<rhai::Array>() {
+        return array
+            .iter()
+            .map(|item| collect_string_bytes(path, item, depth + 1, &mut Vec::new()))
+            .sum();
+    }
+    if let Some(map) = value.read_lock::<Map>() {
+        let mut total = 0;
+        for (key, member) in map.iter() {
+            let member_path = format!("{path}.{key}");
+            let mut nested = Vec::new();
+            let bytes = collect_string_bytes(&member_path, member, depth + 1, &mut nested);
+            if depth < 3 && bytes > 0 {
+                out.push((member_path, bytes));
+                out.extend(nested);
+            }
+            total += bytes;
+        }
+        return total;
+    }
+    0
 }
 
 /// Build the transient event projection consumed by the Rhai mission driver.
@@ -7644,6 +7727,25 @@ mod tests {
         assert!(!filter.matches("cmd:SetPorts", 8));
     }
     use rhai::{Dynamic, Map};
+
+    #[test]
+    fn data_size_failures_name_the_heaviest_state_members() {
+        use crate::world_bridge::data_size_detail;
+        let mut state = Map::new();
+        state.insert("sources".into(), Dynamic::from_array(vec![Dynamic::from("x".repeat(900))]));
+        state.insert("label".into(), Dynamic::from("ok"));
+        let mut this = Map::new();
+        this.insert("state".into(), Dynamic::from_map(state));
+        let error = rhai::EvalAltResult::ErrorDataTooLarge(
+            "Length of string".into(),
+            rhai::Position::NONE,
+        );
+        let detail = data_size_detail(&error, &Dynamic::from_map(this));
+        assert!(detail.contains("this.state=902B"), "{detail}");
+        assert!(detail.contains("this.state.sources=900B"), "{detail}");
+        let other = rhai::EvalAltResult::ErrorRuntime("x".into(), rhai::Position::NONE);
+        assert!(data_size_detail(&other, &Dynamic::UNIT).is_empty());
+    }
 
     /// **H6** — a re-entrant call into the bridge must not take down the app.
     ///

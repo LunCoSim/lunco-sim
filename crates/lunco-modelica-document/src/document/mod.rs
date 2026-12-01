@@ -271,6 +271,45 @@ mod tests {
     }
 
     #[test]
+    fn a_structured_parameter_edit_is_described_without_a_reparse() {
+        // A design parameter promotion: one batch adds the parameter and binds
+        // the station to it. Consumers describe the class right away, before
+        // any background reparse, so the edited AST must report the binding.
+        let mut host = DocumentHost::new(ModelicaDocument::new(
+            DocumentId::new(1),
+            "model W\n  Cart cart1(rate = 1.2, capacityKg = 4.0);\nend W;\n"
+                .to_string(),
+        ));
+        host.document_mut().refresh_ast_now();
+        host.apply(ModelicaOp::AddComponent {
+            class: "W".into(),
+            decl: ComponentDecl {
+                type_name: "DesignParameter".into(),
+                name: "cart1_capacityKg".into(),
+                modifications: vec![("value".into(), "4.0".into())],
+                placement: None,
+            },
+        })
+        .unwrap();
+        host.apply(ModelicaOp::SetParameter {
+            class: "W".into(),
+            component: "cart1".into(),
+            param: "capacityKg".into(),
+            value: "cart1_capacityKg.value".into(),
+        })
+        .unwrap();
+        assert!(!host.document().syntax_is_stale());
+        assert!(host.document().source().contains("capacityKg = cart1_capacityKg.value"));
+        let ast = host.document().strict_ast().expect("edited AST");
+        let class = lunco_modelica_ast::ModelicaDefinitionExt::class_by_path(&*ast, "W").expect("class W");
+        let described = lunco_modelica_ast::ast_extract::extract_components_for_class(class);
+        let cart = described.iter().find(|c| c.name == "cart1").expect("cart1");
+        assert_eq!(cart.modifications["capacityKg"], "cart1_capacityKg.value");
+        assert_eq!(cart.modifications["rate"], "1.2");
+        assert!(described.iter().any(|c| c.name == "cart1_capacityKg"));
+    }
+
+    #[test]
     fn add_component_is_invertible() {
         let original = "model M\n  Real a;\nend M;\n";
         let mut host = DocumentHost::new(ModelicaDocument::new(

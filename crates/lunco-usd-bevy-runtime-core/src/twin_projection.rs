@@ -4012,8 +4012,16 @@ fn spawn_prim_op(
                     .canonical_reference_id(asset)
                     .map_err(|error| error.to_string())?;
                 if !stage.has_layer_bytes(&id) {
+                    let hint = if stage.layer_ids_under_other_authority(&id).is_empty() {
+                        String::new()
+                    } else {
+                        "; the file is admitted under the scene's own Twin mount: author the \
+                         reference as `twin:/<path>` or relative to the layer, not with a Twin name"
+                            .to_owned()
+                    };
                     return Err(format!(
-                        "reference closure `{id}` was not admitted before its document batch"
+                        "reference closure `{id}` (authored `{asset}`) was not admitted before \
+                         its document batch{hint}"
                     ));
                 }
             }

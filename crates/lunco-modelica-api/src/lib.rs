@@ -1250,6 +1250,8 @@ impl ApiQueryProvider for DescribeModelProvider {
             return err_doc_not_found(doc_id);
         };
         let document = host.document();
+        let syntax_generation = document.syntax_generation();
+        let document_generation = document.generation_owned();
         let Some(ast) = document.strict_ast() else {
             return query_error(
                 ApiErrorCode::InternalError,
@@ -1337,6 +1339,11 @@ impl ApiQueryProvider for DescribeModelProvider {
 
         query_ok(api_value!({
             "doc_id": doc_id.raw(),
+            // The description reflects the parsed syntax, which can trail the
+            // source while a reparse is pending. Callers that cache it per
+            // source generation compare `generation` with GetDocumentSource.
+            "generation": syntax_generation,
+            "document_generation": document_generation,
             "class_name": target_name,
             "class_kind": lunco_modelica_ast::ast_extract::class_kind_label(class),
             "extends": extends,

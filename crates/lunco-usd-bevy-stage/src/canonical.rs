@@ -724,6 +724,30 @@ impl CanonicalStage {
             .unwrap_or(false)
     }
 
+    /// Admitted layer ids for the same Twin-relative file as `id` under a
+    /// different Twin authority. A reference spelled with a Twin name instead
+    /// of the layer's own mount composes as a different layer than the one its
+    /// load admitted; naming the admitted id explains that mismatch.
+    pub fn layer_ids_under_other_authority(&self, id: &str) -> Vec<String> {
+        let relative = |layer: &str| {
+            lunco_assets_core::parse_twin_uri(layer).map(|(_, relative)| relative.to_owned())
+        };
+        let Some(wanted) = relative(id) else {
+            return Vec::new();
+        };
+        self.resolver_bytes
+            .as_ref()
+            .map(|shared| {
+                shared
+                    .borrow()
+                    .keys()
+                    .filter(|key| key.as_str() != id && relative(key).as_deref() == Some(wanted.as_str()))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Capture the admitted source buffers and native root/session identities.
     /// Live edits are captured separately by [`Self::recipe_snapshot`]. A stage
     /// without an owned resolver closure cannot provide a replayable recipe.

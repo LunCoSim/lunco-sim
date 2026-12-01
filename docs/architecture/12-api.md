@@ -134,7 +134,7 @@ Queries return structured data from the simulation. They use the same `POST /api
 | `ListBundled` | `{}` | List the runtime example-model inventory (`bundled://` ids retained for the API contract) and the complete source inventory (`sources[]`) used by authored validation. |
 | `ListOpenDocuments` | `{}` | List all documents currently open in the workspace, including origin and dirty state. |
 | `ListRecentFiles` | `{}` | List recently opened files and Twins from `recents.json`. |
-| `ListTwin` | `{"offset": u64, "limit": u64}` | List files in the currently active Twin folder. |
+| `ListTwin` | `{"offset": u64, "limit": u64, "prefix": string}` | List files in the currently active Twin folder; `prefix` keeps Twin-relative paths that start with it (`/` separators, e.g. `workflow/`), so a tool that owns one folder lists only that folder. |
 | `ReadActiveWorkspace` | `{}` | Read the active scope (`kind` is `twin` or `ephemeral`), its `scope_id` and root, or `open: false`. An ephemeral scope is not an authored Twin. |
 | `ReadActiveTwinContract` | `{}` | Read the active authored Twin contract, or `open: false` when no authored Twin is open. |
 | `GetSceneLoadingSettings` | `{}` | Read global, project, Twin and CLI scene-loading values, the effective and admitted source, the session scene override, and project-write status. |
@@ -150,7 +150,7 @@ Queries return structured data from the simulation. They use the same `POST /api
 | `ListRuns` | `{"doc_id": u64?}` | List all simulation runs, optionally filtered by document. |
 | `GetExperimentResult` | `{"experiment_id": string, "variables": string[]?, "max_points": u64?}` | Retrieve trajectory samples and exact per-run unit/description metadata, filtered by the same series names. |
 | `GetDocumentSource` | `{"doc_id": u64}` | Get the raw source code of a document (Modelica only). |
-| `DescribeModel` | `{"doc_id": u64, "class": string?}` | Get structural info (components, pins, parameters) of a class. |
+| `DescribeModel` | `{"doc_id": u64, "class": string?}` | Get structural info (components, pins, parameters) of a class. `generation` is the source generation the parsed syntax describes and can trail `document_generation` while a reparse is pending; compare it with `GetDocumentSource` before caching a description for a source revision. |
 | `SnapshotVariables` | `{"doc_id": u64, "names": string[]?}` | Get current values and checked scalar metadata (unit, description, minimum, maximum) for simulation variables/inputs. |
 | `FindModel` | `{"query": string, "limit": u64?}` | Fuzzy search across bundled, Twin, admitted source libraries, and open docs. Bundled results remain available in hosts without an active Workspace session; Twin/open-document matches are included when `WorkspacePlugin` is present. |
 | `GetShareLink` | `{"doc_id": u64?}` | Generate a sharing URL for the document source. |

@@ -307,6 +307,12 @@ impl ModelicaDocument {
         }
     }
 
+    /// Source generation the parsed syntax (and [`Self::strict_ast`]) describes.
+    /// It trails [`Self::generation`] while a reparse is pending.
+    pub fn syntax_generation(&self) -> u64 {
+        self.syntax.generation
+    }
+
     pub fn syntax_is_stale(&self) -> bool {
         self.syntax.generation != self.generation
     }

@@ -492,6 +492,12 @@ fn joined_modifier_path(prefix: &str, target: &str) -> String {
     }
 }
 
+/// Add the parse-time modifier paths to `out` without replacing an entry that
+/// is already there. `Component::modifications` is the authoritative direct
+/// value: structured edits (`ast_mut::set_parameter`) update it in place,
+/// while `source_modifications` keeps the text that was parsed. Letting the
+/// parsed list win would report a stale value after every structured edit
+/// until the next reparse.
 fn collect_nested_modification_paths(
     modifier: &Expression,
     prefix: &str,
@@ -500,7 +506,7 @@ fn collect_nested_modification_paths(
     match modifier {
         Expression::Modification { target, value, .. } => {
             let path = joined_modifier_path(prefix, &target.to_string());
-            out.insert(path.clone(), value.to_string());
+            out.entry(path.clone()).or_insert_with(|| value.to_string());
             if let Expression::ClassModification {
                 target,
                 modifications,
@@ -536,7 +542,7 @@ fn collect_nested_modification_paths(
             } = lhs.as_ref()
             {
                 let path = joined_modifier_path(prefix, &target.to_string());
-                out.insert(path.clone(), rhs.to_string());
+                out.entry(path.clone()).or_insert_with(|| rhs.to_string());
                 for nested in modifications {
                     collect_nested_modification_paths(nested, &path, out);
                 }

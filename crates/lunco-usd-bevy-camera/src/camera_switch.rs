@@ -714,7 +714,7 @@ pub fn on_observe_avatar(_trigger: On<ObserveAvatar>, mut commands: Commands) {
 pub fn on_request_local_avatar_view(
     _trigger: On<lunco_camera_core::RequestLocalEmbodimentView>,
     local_avatar: Res<TheLocalEmbodiment>,
-    q_cameras: Query<(), With<SceneCamera>>,
+    q_cameras: Query<Option<&lunco_camera_core::CameraPoseMode>, With<SceneCamera>>,
     mut status: ResMut<CameraSelectionStatus>,
     mut commands: Commands,
 ) {
@@ -724,6 +724,15 @@ pub fn on_request_local_avatar_view(
         record_camera_error(&mut status, message, "camera-selection", &mut commands);
         return;
     };
+    // Returning the user to their avatar ends a one-off explicit pose (for
+    // example a scripted SetCameraLookAt): the interactive rig owns it again.
+    // Mounted followers and authored paths keep their owners.
+    if q_cameras.get(target).ok().flatten() == Some(&lunco_camera_core::CameraPoseMode::Explicit) {
+        commands
+            .entity(target)
+            .try_insert(lunco_camera_core::CameraPoseMode::Interactive)
+            .try_remove::<lunco_camera_core::CameraPoseLock>();
+    }
     commands.trigger(ActivateCamera::user(target));
 }
 
@@ -3309,6 +3318,34 @@ mod tests {
 
     /// When the viewport is not visible (workbench Design perspective), no
     /// window camera renders — but the binding is preserved for restore.
+    #[test]
+    fn returning_to_the_avatar_ends_an_explicit_pose() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<CameraSelectionStatus>()
+            .add_observer(on_request_local_avatar_view);
+        let avatar = app
+            .world_mut()
+            .spawn((
+                SceneCamera::default(),
+                lunco_camera_core::CameraPoseMode::Explicit,
+                lunco_camera_core::CameraPoseLock,
+            ))
+            .id();
+        app.insert_resource(TheLocalEmbodiment(Some(avatar)));
+        app.world_mut()
+            .trigger(lunco_camera_core::RequestLocalEmbodimentView);
+        app.update();
+        assert_eq!(
+            app.world().get::<lunco_camera_core::CameraPoseMode>(avatar),
+            Some(&lunco_camera_core::CameraPoseMode::Interactive)
+        );
+        assert!(app
+            .world()
+            .get::<lunco_camera_core::CameraPoseLock>(avatar)
+            .is_none());
+    }
+
     #[test]
     fn hidden_or_loading_viewport_renders_nothing_and_keeps_the_binding() {
         let mut app = App::new();

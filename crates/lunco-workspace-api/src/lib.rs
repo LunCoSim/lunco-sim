@@ -6,7 +6,7 @@
 //! simulation backend.
 
 use bevy::prelude::*;
-use lunco_api::api_param_u64;
+use lunco_api::{api_param_str, api_param_u64};
 use lunco_api::executor::{DeferredCommandAppExt, PendingApiRequest, finish_command_result};
 use lunco_api::{ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult};
 use lunco_api_core::api_value;
@@ -374,6 +374,19 @@ impl ApiQueryProvider for ListTwinProvider {
             })? as usize),
         };
 
+        // Twin-relative path prefix with `/` separators, e.g. `workflow/` or
+        // `workflow/Pipeline - `. Callers that own one folder list only it,
+        // so a growing Twin does not grow their result.
+        let prefix = match params.get("prefix") {
+            None => None,
+            Some(_) => Some(api_param_str(params, "prefix").ok_or_else(|| {
+                ApiQueryError::new(
+                    ApiErrorCode::DeserializationError,
+                    "ListTwin: `prefix` must be a string",
+                )
+            })?),
+        };
+
         let Some(ws) = world.get_resource::<WorkspaceResource>() else {
             return Err(ApiQueryError::new(
                 ApiErrorCode::InternalError,
@@ -390,7 +403,11 @@ impl ApiQueryProvider for ListTwinProvider {
             return Ok(Some(api_value!({ "open": false })));
         }
 
-        let all = twin.files();
+        let all: Vec<_> = twin
+            .files()
+            .iter()
+            .filter(|file| prefix.is_none_or(|prefix| twin_path_has_prefix(&file.relative_path, prefix)))
+            .collect();
         let total = all.len();
         let end = limit.map_or(total, |n| (offset + n).min(total));
         let slice = if offset >= total {
@@ -406,6 +423,7 @@ impl ApiQueryProvider for ListTwinProvider {
 
         Ok(Some(api_value!({
             "open": true,
+            "prefix": prefix.map(str::to_string),
             "root": root.as_ref().map(|p| p.to_string_lossy().into_owned()),
             "files": items,
             "total": total,
@@ -521,6 +539,12 @@ impl ApiQueryProvider for ReadActiveTwinContractProvider {
     }
 }
 
+/// Whether a Twin-relative file path starts with a `/`-separated prefix,
+/// independent of the host's path separator.
+fn twin_path_has_prefix(relative: &std::path::Path, prefix: &str) -> bool {
+    relative.to_string_lossy().replace('\\', "/").starts_with(prefix)
+}
+
 fn file_entry_to_api_value(file: &FileEntry, root: Option<&std::path::Path>) -> ApiValue {
     let abs = root.map(|r| r.join(&file.relative_path));
     api_value!({
@@ -575,5 +599,19 @@ fn runtime_owner_to_api_value(owner: &lunco_workspace::DocumentRuntimeOwner) -> 
                 api_value!({"kind": "replicated_twin", "connection": scene.connection.to_bits(), "host_twin": scene.host_twin.raw(), "authority": scene.authority.clone()})
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod twin_listing_tests {
+    use super::twin_path_has_prefix;
+    use std::path::Path;
+
+    #[test]
+    fn prefix_matches_twin_relative_paths_with_forward_slashes() {
+        assert!(twin_path_has_prefix(Path::new("workflow/Pipeline - A.mo"), "workflow/Pipeline - "));
+        assert!(twin_path_has_prefix(Path::new("workflow/InstalledLine.mo"), "workflow/"));
+        assert!(!twin_path_has_prefix(Path::new("models/recipes/A.mo"), "workflow/"));
+        assert!(!twin_path_has_prefix(Path::new("workflowx/A.mo"), "workflow/"));
     }
 }
