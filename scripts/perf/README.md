@@ -192,13 +192,16 @@ The Bevy 0.20 client uses Tracy 0.14.1. Use an unmodified matching tool checkout
 
 ```sh
 cmake -S ../tracy-0.14.1/csvexport -B ../tracy-0.14.1/csvexport/build \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=sccache \
-  -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+  -DCMAKE_BUILD_TYPE=Release
 cmake --build ../tracy-0.14.1/csvexport/build --target TracyServer -j4
 bash scripts/perf/build_tracy_samples.sh ../tracy-0.14.1
 target/perf/tracy-samples "$CAPTURE" "$OWNED_PID" 0 "$BEGIN_NS" "$END_NS" \
   > .cache/constructor-samples.csv
 ```
+
+To use a compiler cache, export `CMAKE_C_COMPILER_LAUNCHER` and
+`CMAKE_CXX_COMPILER_LAUNCHER` before configuring; `build_tracy_samples.sh`
+also honors `CMAKE_CXX_COMPILER_LAUNCHER`.
 
 Arguments require the recorded process PID, an OS thread ID (`0` selects all
 threads), and a half-open capture-relative nanosecond interval. The exporter
