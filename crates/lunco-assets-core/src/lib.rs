@@ -79,7 +79,8 @@ pub use lunco_source::{
 pub use scheme_registry::{SchemeRegistry, SchemeRegistryError};
 pub use twin_source::{
     TWIN_SCHEME, TwinAssetRoute, TwinAssetStorage, TwinReadScope, TwinRoots, TwinRootsError,
-    TwinRootsSnapshot, logical_twin_source_identity, parse_twin_root_uri, parse_twin_uri,
+    TwinRootsSnapshot, local_reference_file, logical_twin_source_identity, parse_twin_root_uri,
+    parse_twin_uri,
     redact_opaque_twin_authorities, split_twin_rel, stable_source_path, twin_uri,
 };
 

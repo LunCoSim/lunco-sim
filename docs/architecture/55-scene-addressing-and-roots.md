@@ -198,8 +198,9 @@ local root. These conversions belong to the asset owner.
 Load addresses and script import registry keys retain their mount lifetime
 instead of being normalized to a reusable logical identity.
 
-Composed USD asset facts can retain an authored stable source identity, such as
-`twin://astrobotic-griffin-1/models/controller.mo`. Scene dataset admission
+Composed USD asset facts can retain a stable source identity, such as
+`twin://astrobotic-griffin-1/models/controller.mo`; a Twin's own layers author
+that address as `twin:/models/controller.mo` or relative to the layer. Scene dataset admission
 resolves that logical source against the currently mounted Twin before reading
 its root or dataset declarations. A current opaque mount authority is also
 accepted internally; a retired authority is never reinterpreted as a source

@@ -233,36 +233,6 @@ pub(crate) fn retire_scene_file_view_on_twin_closed(
     }
 }
 
-/// Resolve a schemed reference to a file. `lunco://` re-roots on the shipped
-/// asset library, `twin://` on the named Twin's root; anything else (a leading
-/// `/`, an unknown scheme) is unreachable and counted by the caller.
-/// `twins` is optional for the same reason the system's `Res` is: a host with no
-/// Twin source mounted can still resolve the shipped library, and `twin://` there
-/// is simply unreachable (counted, not fatal).
-fn resolve_scheme(
-    reference: &str,
-    assets_root: Option<&Path>,
-    twins: Option<&TwinRootsSnapshot>,
-) -> Option<PathBuf> {
-    if let Some(rel) = lunco_assets_core::parse_lunco_uri(reference) {
-        if !lunco_assets_path::is_safe_relative_path(rel) {
-            return None;
-        }
-        return Some(assets_root?.join(rel));
-    }
-    if let Some((name, rel)) = lunco_assets_core::parse_twin_uri(reference) {
-        let relative = lunco_assets_path::relative_path(rel)?;
-        return match twins?.resolve_authored_file(name, &relative) {
-            Ok(path) => path,
-            Err(error) => {
-                error!("[scene-files] Twin asset lookup failed for `{reference}`: {error}");
-                None
-            }
-        };
-    }
-    None
-}
-
 /// The shipped asset root to resolve `lunco://` against: the `assets/` ancestor
 /// of a scene root when the scene lives inside a library tree, else the running
 /// project's own `assets/`. Both are what the `lunco://` asset SOURCE would use,
@@ -349,8 +319,19 @@ fn prepare_scene_file_view(
     let files = lunco_assets_core::transitive_file_closure_with(
         &roots,
         &inputs.limits,
-        |reference| {
-            let resolved = resolve_scheme(reference, assets_root.as_deref(), twins);
+        |reference, referencing_file| {
+            let resolved = match lunco_assets_core::local_reference_file(
+                reference,
+                referencing_file,
+                assets_root.as_deref(),
+                twins,
+            ) {
+                Ok(resolved) => resolved,
+                Err(error) => {
+                    error!("[scene-files] Twin asset lookup failed for `{reference}`: {error}");
+                    None
+                }
+            };
             if resolved.is_none() {
                 unresolved.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
@@ -1067,85 +1048,6 @@ mod tests {
         assert!(SceneFileKind::Shader.opens_in_source_view());
         assert!(!SceneFileKind::Layer.opens_in_source_view());
         assert!(!SceneFileKind::Modelica.opens_in_source_view());
-    }
-
-    #[test]
-    fn lunco_references_resolve_against_the_library_root() {
-        let twins = TwinRoots::default();
-        let assets = PathBuf::from("/proj/assets");
-        assert_eq!(
-            resolve_scheme(
-                "lunco://vessels/rover.usda",
-                Some(&assets),
-                Some(&twins.snapshot().unwrap())
-            ),
-            Some(assets.join("vessels/rover.usda"))
-        );
-        // The shipped library does not need a Twin source to be mounted.
-        assert_eq!(
-            resolve_scheme("lunco://vessels/rover.usda", Some(&assets), None),
-            Some(assets.join("vessels/rover.usda"))
-        );
-        assert_eq!(
-            resolve_scheme(
-                "twin://nope/scene.usda",
-                Some(&assets),
-                Some(&twins.snapshot().unwrap())
-            ),
-            None,
-            "an unmounted twin is unreachable, not silently mis-rooted"
-        );
-        assert_eq!(
-            resolve_scheme(
-                "/absolute/from/source/root.usda",
-                Some(&assets),
-                Some(&twins.snapshot().unwrap())
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn twin_references_resolve_against_the_mounted_root() {
-        let root = tempfile::tempdir().expect("temporary Twin root");
-        let scene = root.path().join("scenes/base.usda");
-        lunco_storage::FileStorage::new()
-            .write_sync(
-                &lunco_storage::StorageHandle::File(scene.clone()),
-                b"#usda 1.0\n",
-            )
-            .unwrap();
-        let twins = TwinRoots::default();
-        let authority = twins
-            .register_authority("moonbase", root.path())
-            .expect("register root");
-        let uri = format!("twin://{authority}/scenes/base.usda");
-        assert_eq!(
-            resolve_scheme(&uri, None, Some(&twins.snapshot().unwrap())),
-            Some(scene)
-        );
-    }
-
-    #[test]
-    fn scheme_references_cannot_escape_their_root() {
-        let twins = TwinRoots::default();
-        let assets = PathBuf::from("/proj/assets");
-        let root = tempfile::tempdir().expect("temporary Twin root");
-        let authority = twins
-            .register_authority("moonbase", root.path())
-            .expect("register root");
-        for reference in [
-            "lunco://../outside.usda",
-            "lunco://vessels/../../outside.usda",
-            &format!("twin://{authority}/../outside.usda"),
-            &format!("twin://{authority}/scenes/../../outside.usda"),
-        ] {
-            assert_eq!(
-                resolve_scheme(reference, Some(&assets), Some(&twins.snapshot().unwrap())),
-                None,
-                "unsafe reference must be rejected: {reference}"
-            );
-        }
     }
 
     #[test]

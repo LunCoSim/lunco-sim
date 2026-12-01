@@ -213,6 +213,18 @@ import "helpers" as helpers;                  // relative to this script
 
 The `RhaiSource` owner converts a resolved default Bevy `AssetPath` to its
 explicit `lunco://` identity before publishing source text or its prepared AST.
+A Twin's files address their own Twin in one of two forms and never name the
+Twin or its mount authority: a path relative to the referencing file
+(`./parts/arm.usda`, `../tools/geometry.rhai`) for files that belong together,
+or the Twin-root form `twin:/vehicles/griffin_1.usda` (RFC 3986 path-absolute;
+`twin:///…` is the same) for anything else in the Twin. `lunco_assets_path::canonicalize`
+binds `twin:/` to the mount that owns the referencing layer or script, so
+USD references, asset attributes such as `info:sourceAsset`, and Rhai imports
+share one rule. A script passing a Twin path to a command outside an authored
+layer uses `twin_address("twin:/…")`, which binds the same way to the calling
+script's Twin. `twin://<identity>/…` remains the form for outside callers and
+other Twins.
+
 Named sources keep their scheme, including `twin://`. Scenario roots, imports,
 the source registry, prepared AST cache, and unload events all use this same
 identity, so the text and AST for one file cannot be published under different
@@ -614,7 +626,7 @@ A scene overrides that default by authoring the map on the body prim:
 def Xform "Earth" ( prepend apiSchemas = ["LunCoCelestialBodyAPI"] )
 {
     uniform int lunco:body = 399
-    asset lunco:body:albedoMap = @twin://myschool/textures/earth_1970.png@
+    asset lunco:body:albedoMap = @twin:/textures/earth_1970.png@
 }
 ```
 

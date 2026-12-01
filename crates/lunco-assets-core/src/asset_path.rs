@@ -8,7 +8,7 @@ pub(crate) use lunco_assets_path::{
     split_scheme, uri,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use lunco_assets_path::{is_anchored, normalize};
+pub(crate) use lunco_assets_path::{is_layer_relative, normalize};
 
 /// Rebuild the canonical `scheme://path` spelling represented by a Bevy asset
 /// path. The default Bevy source is the engine `lunco://` library.
@@ -558,6 +558,12 @@ pub fn load_asset_path(
         {
             canonical = crate::twin_uri(authority, relative);
         }
+    }
+    if lunco_assets_path::twin_root_relative(&canonical).is_some() {
+        return Err(invalid_asset(format!(
+            "`{canonical}` addresses the root of the Twin that owns the referencing file; \
+             it is not authored in a Twin-owned file"
+        )));
     }
     let (source, path) = match split_scheme(&canonical) {
         Some((source, path)) => (AssetSourceId::Name(source.to_owned().into()), path),

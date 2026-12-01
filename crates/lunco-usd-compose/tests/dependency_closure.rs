@@ -50,7 +50,7 @@ fn delegates_schemed_reference_resolution_to_the_asset_caller() {
     let closure = transitive_file_closure_with(
         &[PathBuf::from(&scene)],
         &lunco_assets_core::FileClosureLimits::default(),
-        |arc| lunco_assets_core::parse_lunco_uri(arc).map(|relative| assets.join(relative)),
+        |arc, _| lunco_assets_core::parse_lunco_uri(arc).map(|relative| assets.join(relative)),
         is_usd_layer,
         |bytes| layer_dependency_arcs(bytes).map_err(|error| error.to_string()),
     )

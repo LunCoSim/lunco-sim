@@ -480,8 +480,9 @@ Selected language-neutral facts remain available through
 exact-identity accessor for a single source-backed `SysmlAttribute`;
 `sysml_value` is its typed-literal convenience view. These direct Rhai values
 retain native `SysmlType`, `SysmlTypeRef`, and f64 spatial/quantity values
-without serializing to JSON and rebuilding them. A filesystem path or
-`twin://name/relative` selects one source; `twin://name` loads the
+without serializing to JSON and rebuilding them. A filesystem path,
+`twin://name/relative`, or from a Twin's own script `twin:/relative` (bound to
+that script's Twin) selects one source; `twin://name` loads the
 manifest-declared, indexed Twin source set.
 
 `ReadActiveTwinContract` exposes the active Twin's component and verification

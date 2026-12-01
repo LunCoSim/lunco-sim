@@ -278,6 +278,20 @@ pub fn is_safe_relative_components(path: &Path) -> bool {
 /// is a guaranteed cache miss (R-canon).
 pub fn canonicalize(asset_path: &str, anchor: &str) -> String {
     let asset_path = slashed(asset_path);
+    if let Some(relative) = twin_root_relative(&asset_path) {
+        // `twin:/rel` names a path from the root of the Twin that owns the
+        // referencing file. It binds to that same mount; any other anchor
+        // leaves it unresolved for the loader to reject.
+        return match split_scheme(anchor) {
+            Some((scheme, rest)) if scheme.eq_ignore_ascii_case(TWIN_SCHEME) => {
+                let authority = slashed(rest);
+                let authority = authority.split('/').next().unwrap_or_default();
+                let resolved = slashed(normalize(Path::new(relative)));
+                uri(TWIN_SCHEME, &format!("{authority}/{resolved}"))
+            }
+            _ => asset_path,
+        };
+    }
     if is_anchored(&asset_path) {
         return canonicalize_root(&asset_path);
     }
@@ -319,6 +333,10 @@ pub fn canonicalize(asset_path: &str, anchor: &str) -> String {
 /// have a different owner and must arrive URI-encoded from `lunco-storage`.
 pub fn canonicalize_root(reference: &str) -> String {
     let reference = slashed(reference);
+    // A Twin-root path needs the Twin that owns its referencing file.
+    if twin_root_relative(&reference).is_some() {
+        return reference;
+    }
     if let Some((scheme, rest)) = split_scheme(&reference) {
         return uri(scheme, rest);
     }
@@ -341,6 +359,30 @@ pub fn uri(scheme: &str, rel: &str) -> String {
     format!("{}://{rel}", scheme.to_ascii_lowercase())
 }
 
+/// The Twin-root form `twin:/rel` (or `twin:///rel`, the same URI with an empty
+/// authority): `rel` from the root of the Twin that owns the referencing file.
+/// Authored files use it, or a relative path, to address their own Twin; they
+/// never name a Twin or its internal mount authority. Returns `rel`.
+pub fn twin_root_relative(reference: &str) -> Option<&str> {
+    let (scheme, rest) = reference.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case(TWIN_SCHEME) {
+        return None;
+    }
+    let relative = match rest.strip_prefix("///") {
+        Some(relative) => relative,
+        None if !rest.starts_with("//") => rest.strip_prefix('/')?,
+        None => return None,
+    };
+    (!relative.is_empty()).then_some(relative)
+}
+
+/// Whether a reference is joined onto its referencing layer's location: no
+/// scheme, no assets-root `/`, and not the Twin-root form. Every other
+/// reference is resolved by [`canonicalize`] alone, whatever its anchor.
+pub fn is_layer_relative(reference: &str) -> bool {
+    !is_anchored(reference) && twin_root_relative(reference).is_none()
+}
+
 /// Whether a reference resolves WITHOUT an anchor — either already addressable
 /// (`scheme://…`) or already rooted at the assets root (`/…`).
 ///
@@ -359,11 +401,44 @@ pub fn is_anchored(reference: &str) -> bool {
 pub fn is_search_path(reference: &str) -> bool {
     let reference = slashed(reference);
     !reference.is_empty()
-        && !is_anchored(&reference)
+        && is_layer_relative(&reference)
         && reference != "."
         && reference != ".."
         && !reference.starts_with("./")
         && !reference.starts_with("../")
+}
+
+#[cfg(test)]
+mod twin_root_tests {
+    use super::*;
+
+    #[test]
+    fn twin_root_paths_bind_to_the_referencing_files_mount() {
+        let anchor = "twin://a5184eea/scenes/sub/scene.usda";
+        for reference in ["twin:/vehicles/griffin_1.usda", "twin:///vehicles/griffin_1.usda"] {
+            assert_eq!(canonicalize(reference, anchor), "twin://a5184eea/vehicles/griffin_1.usda");
+        }
+        assert_eq!(
+            canonicalize("twin:/tools/../tools/x.rhai", anchor),
+            "twin://a5184eea/tools/x.rhai"
+        );
+    }
+
+    #[test]
+    fn twin_root_paths_are_not_search_paths_or_named_twins() {
+        assert_eq!(twin_root_relative("twin:/tools/x.rhai"), Some("tools/x.rhai"));
+        assert_eq!(twin_root_relative("twin:///tools/x.rhai"), Some("tools/x.rhai"));
+        assert_eq!(twin_root_relative("twin://mission/tools/x.rhai"), None);
+        assert_eq!(twin_root_relative("twin:/"), None);
+        assert!(!is_search_path("twin:/tools/x.rhai"));
+        assert!(!is_anchored("twin:/tools/x.rhai"));
+    }
+
+    #[test]
+    fn twin_root_paths_without_a_twin_anchor_stay_unresolved() {
+        assert_eq!(canonicalize("twin:/x.usda", "lunco://scenes/a.usda"), "twin:/x.usda");
+        assert_eq!(canonicalize_root("twin:/x.usda"), "twin:/x.usda");
+    }
 }
 
 #[cfg(test)]

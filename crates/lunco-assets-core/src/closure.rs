@@ -70,18 +70,19 @@ pub fn transitive_file_closure(
     is_document: impl Fn(&Path) -> bool,
     dependencies: impl Fn(&[u8]) -> Result<Vec<String>, String>,
 ) -> Result<BTreeSet<PathBuf>, FileClosureError> {
-    transitive_file_closure_with(roots, limits, |_| None, is_document, dependencies)
+    transitive_file_closure_with(roots, limits, |_, _| None, is_document, dependencies)
 }
 
 /// [`transitive_file_closure`] with resolution for anchored references.
 ///
-/// The resolver is given the unmodified reference and may return a local file
-/// for it. Returning `None` leaves that dependency out of the local closure.
+/// The resolver is given the unmodified reference and the file that authored
+/// it, and may return a local file for it. Returning `None` leaves that
+/// dependency out of the local closure.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn transitive_file_closure_with(
     roots: &[PathBuf],
     limits: &FileClosureLimits,
-    resolve_anchored: impl Fn(&str) -> Option<PathBuf>,
+    resolve_anchored: impl Fn(&str, &Path) -> Option<PathBuf>,
     is_document: impl Fn(&Path) -> bool,
     dependencies: impl Fn(&[u8]) -> Result<Vec<String>, String>,
 ) -> Result<BTreeSet<PathBuf>, FileClosureError> {
@@ -126,8 +127,8 @@ pub fn transitive_file_closure_with(
         })?;
         let base = path.parent().unwrap_or_else(|| Path::new(""));
         for arc in arcs {
-            if asset_path::is_anchored(&arc) {
-                if let Some(resolved) = resolve_anchored(&arc) {
+            if !asset_path::is_layer_relative(&arc) {
+                if let Some(resolved) = resolve_anchored(&arc, &path) {
                     admit(resolved, &mut admitted, &mut queue)?;
                 }
             } else {

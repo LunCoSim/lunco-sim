@@ -355,6 +355,64 @@ impl TwinRootsSnapshot {
             None => Ok(None),
         }
     }
+
+    /// Resolve a Twin-root path (`twin:/rel`) authored in `referencing_file`:
+    /// `rel` within the admitted Twin whose root contains that file. A file
+    /// outside every admitted Twin has no Twin root, so nothing resolves.
+    pub fn resolve_twin_root_file(
+        &self,
+        referencing_file: &Path,
+        relative: &Path,
+    ) -> Result<Option<PathBuf>, TwinRootsError> {
+        let owner = self
+            .logical_roots
+            .values()
+            .filter(|(root, _)| referencing_file.starts_with(root))
+            .max_by_key(|(root, _)| root.components().count());
+        match owner {
+            Some((root, Some(routes))) => resolve_twin_relative_file(root, relative, routes),
+            Some((_, None)) => Err(TwinRootsError::AssetRoutesUnavailable),
+            None => Ok(None),
+        }
+    }
+}
+
+/// The local file an authored reference names, for tools that inspect a file
+/// closure without the asset server. `lunco://` resolves in `assets_root`;
+/// `twin://<identity>/` through the admitted Twin snapshot; `twin:/rel` in the
+/// Twin that contains `referencing_file`. Layer-relative references are joined
+/// by the caller's closure; anything else has no local file.
+pub fn local_reference_file(
+    reference: &str,
+    referencing_file: &Path,
+    assets_root: Option<&Path>,
+    twins: Option<&TwinRootsSnapshot>,
+) -> Result<Option<PathBuf>, TwinRootsError> {
+    if let Some(rel) = crate::parse_lunco_uri(reference) {
+        if !lunco_assets_path::is_safe_relative_path(rel) {
+            return Ok(None);
+        }
+        return Ok(assets_root.map(|root| root.join(rel)));
+    }
+    if let Some(rel) = lunco_assets_path::twin_root_relative(reference) {
+        let Some(relative) = lunco_assets_path::relative_path(rel) else {
+            return Ok(None);
+        };
+        return match twins {
+            Some(twins) => twins.resolve_twin_root_file(referencing_file, &relative),
+            None => Ok(None),
+        };
+    }
+    if let Some((identity, rel)) = parse_twin_uri(reference) {
+        let Some(relative) = lunco_assets_path::relative_path(rel) else {
+            return Ok(None);
+        };
+        return match twins {
+            Some(twins) => twins.resolve_authored_file(identity, &relative),
+            None => Ok(None),
+        };
+    }
+    Ok(None)
 }
 
 struct TwinMount {
@@ -2211,6 +2269,83 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn local_references_resolve_through_the_shared_owner() {
+        let twins = TwinRoots::default();
+        let assets = PathBuf::from("/proj/assets");
+        let referencing = Path::new("/proj/scene.usda");
+        let snapshot = twins.snapshot().unwrap();
+        assert_eq!(
+            local_reference_file("lunco://vessels/rover.usda", referencing, Some(&assets), Some(&snapshot)).unwrap(),
+            Some(assets.join("vessels/rover.usda"))
+        );
+        // The shipped library does not need a Twin source to be mounted.
+        assert_eq!(
+            local_reference_file("lunco://vessels/rover.usda", referencing, Some(&assets), None).unwrap(),
+            Some(assets.join("vessels/rover.usda"))
+        );
+        assert_eq!(
+            local_reference_file("twin://nope/scene.usda", referencing, Some(&assets), Some(&snapshot)).unwrap(),
+            None,
+            "an unmounted twin is unreachable, not silently mis-rooted"
+        );
+        assert_eq!(
+            local_reference_file("/absolute/from/source/root.usda", referencing, Some(&assets), Some(&snapshot)).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn mounted_and_twin_root_references_resolve_inside_their_twin() {
+        let root = tempfile::tempdir().expect("temporary Twin root");
+        let scene = root.path().join("scenes/base.usda");
+        let part = root.path().join("parts/arm.usda");
+        let storage = lunco_storage::FileStorage::new();
+        for file in [&scene, &part] {
+            storage
+                .write_sync(&lunco_storage::StorageHandle::File(file.clone()), b"#usda 1.0\n")
+                .unwrap();
+        }
+        let twins = TwinRoots::default();
+        let authority = twins.register_authority("moonbase", root.path()).expect("register root");
+        let snapshot = twins.snapshot().unwrap();
+        let uri = format!("twin://{authority}/scenes/base.usda");
+        assert_eq!(local_reference_file(&uri, &part, None, Some(&snapshot)).unwrap(), Some(scene.clone()));
+        // `twin:/` is the root of the Twin that contains the referencing file.
+        assert_eq!(
+            local_reference_file("twin:/parts/arm.usda", &scene, None, Some(&snapshot)).unwrap(),
+            Some(part)
+        );
+        assert_eq!(
+            local_reference_file("twin:/parts/arm.usda", Path::new("/elsewhere/x.usda"), None, Some(&snapshot)).unwrap(),
+            None,
+            "a file outside every mounted Twin has no Twin root"
+        );
+    }
+
+    #[test]
+    fn local_references_cannot_escape_their_root() {
+        let twins = TwinRoots::default();
+        let assets = PathBuf::from("/proj/assets");
+        let root = tempfile::tempdir().expect("temporary Twin root");
+        let authority = twins.register_authority("moonbase", root.path()).expect("register root");
+        let inside = root.path().join("scenes/a.usda");
+        for reference in [
+            "lunco://../outside.usda".to_owned(),
+            "lunco://vessels/../../outside.usda".to_owned(),
+            format!("twin://{authority}/../outside.usda"),
+            format!("twin://{authority}/scenes/../../outside.usda"),
+            "twin:/../outside.usda".to_owned(),
+        ] {
+            assert_eq!(
+                local_reference_file(&reference, &inside, Some(&assets), Some(&twins.snapshot().unwrap()))
+                    .unwrap_or(None),
+                None,
+                "unsafe reference must be rejected: {reference}"
+            );
+        }
+    }
+
     #[test]
     fn reader_rejects_retired_alias_instead_of_reading_replacement_bytes() {
         futures_lite::future::block_on(async {

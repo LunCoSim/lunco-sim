@@ -81,8 +81,8 @@ def Xform "RoverTwin" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
-        # A Twin-owned source uses the registered twin:// authority.
-        uniform asset info:sourceAsset = @twin://my-rover-twin/models/Drive.mo@
+        # A Twin's own files use twin:/ (from the Twin root) or a relative path.
+        uniform asset info:sourceAsset = @twin:/models/Drive.mo@
     }
 }
 ```

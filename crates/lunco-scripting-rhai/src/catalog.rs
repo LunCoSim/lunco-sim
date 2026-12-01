@@ -688,6 +688,11 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
         "READ. Stable logical source identity of the active Twin, or an empty string when none is active. Asset operations resolve it to the current mount internally. Use twin_display_name() for UI text.",
     ),
     (
+        "twin_address",
+        "string",
+        "READ. twin_address(\"twin:/rel\") returns the calling script's own Twin address for rel, for commands that take a source address outside an authored layer. Scripts never name their Twin; other addresses pass through unchanged.",
+    ),
+    (
         "twin_display_name",
         "string",
         "READ. Human-readable active Twin name, or an empty string when none is active.",

@@ -89,8 +89,8 @@ pub fn canonicalize_at(asset_path: &str, anchor: Option<&ResolvedPath>) -> anyho
     let anchor = anchor
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("USD anchor is not UTF-8"))?;
-    if lunco_assets_path::is_anchored(&lunco_assets_path::slashed(asset_path)) {
-        return Ok(canonicalize_root(asset_path));
+    if !lunco_assets_path::is_layer_relative(&lunco_assets_path::slashed(asset_path)) {
+        return Ok(canonicalize(asset_path, anchor));
     }
     if let Some(path) = lunco_storage::file_uri_to_path(anchor)? {
         let mut url = url::Url::parse(&lunco_storage::file_path_to_uri(&path)?)?;

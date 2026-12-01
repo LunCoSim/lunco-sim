@@ -442,7 +442,7 @@ and needs no external control loop (see
 def Xform "Vehicle" ( prepend references = @lunco://vessels/rovers/six_wheel_rover.usda@</SixWheelRover> )
 {
     def Scope "Recorder" (prepend apiSchemas = ["LunCoProgramAPI"]) {
-        uniform asset info:sourceAsset = @twin://my_episode/my_episode.rhai@
+        uniform asset info:sourceAsset = @twin:/my_episode.rhai@
     }
 }
 ```

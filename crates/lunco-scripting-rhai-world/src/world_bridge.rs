@@ -425,6 +425,8 @@ fn sysml_analysis_value(path: &str) -> Dynamic {
 /// snapshot instead of rebuilding a dynamic report for every attribute.
 #[cfg(feature = "sysml")]
 fn sysml_model_from_world(path: &str) -> Result<lunco_sysml_rhai::SysmlModelValue, Dynamic> {
+    let anchored = script_twin_address(path).map_err(|error| sysml_value_error(path, "", error))?;
+    let path = anchored.as_str();
     let Some(analysis) = bridge_core::with_world(|world| {
         lunco_scene_validation::validate::sysml_model_analysis(world, path)
     }) else {
@@ -437,6 +439,24 @@ fn sysml_model_from_world(path: &str) -> Result<lunco_sysml_rhai::SysmlModelValu
     let analysis = analysis.map_err(|errors| sysml_value_error(path, "", errors.join("; ")))?;
     publish_sysml_warning(path, None, None);
     Ok(lunco_sysml_rhai::SysmlModelValue::new(path, analysis))
+}
+
+/// Bind a Twin-root path (`twin:/rel`) to the calling script's own Twin and
+/// return the Twin source address commands accept. Other addresses pass
+/// through unchanged. Scripts never name their Twin or its mount authority;
+/// binding uses the shared path algebra with the script's Twin as anchor.
+fn script_twin_address(path: &str) -> Result<String, String> {
+    if lunco_assets_path::twin_root_relative(path).is_none() {
+        return Ok(path.to_owned());
+    }
+    let identity = bridge_core::twin_source_identity();
+    if identity.is_empty() {
+        return Err("a `twin:/` path needs a script that belongs to a Twin".to_owned());
+    }
+    Ok(lunco_assets_path::canonicalize(
+        path,
+        &lunco_assets_core::twin_uri(&identity, ""),
+    ))
 }
 
 #[cfg(feature = "sysml")]
@@ -2736,6 +2756,16 @@ fn build_world_engine_base(
     engine.register_fn("twin_source_identity", || -> String {
         bridge_core::twin_source_identity()
     });
+    // twin_address("twin:/rel") -> the calling script's Twin address for `rel`,
+    // for commands that take a source address outside an authored layer.
+    engine.register_fn(
+        "twin_address",
+        |path: ImmutableString| -> Result<ImmutableString, Box<rhai::EvalAltResult>> {
+            script_twin_address(path.as_str())
+                .map(ImmutableString::from)
+                .map_err(|error| Box::<rhai::EvalAltResult>::from(bridge_core::project_script_text(error)))
+        },
+    );
     // twin_display_name() -> String — human-readable label for UI and messages.
     engine.register_fn("twin_display_name", || -> String {
         bridge_core::twin_display_name()
