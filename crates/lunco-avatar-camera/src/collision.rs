@@ -94,6 +94,9 @@ pub(crate) struct VesselCollisionFilterCache {
     adjacency: bevy::platform::collections::HashMap<Entity, Vec<Entity>>,
     joint_bodies: bevy::ecs::entity::EntityHashMap<[Entity; 2]>,
     filters: bevy::ecs::entity::EntityHashMap<SpatialQueryFilter>,
+    /// Entities that belonged to a followed vessel and separated from it while
+    /// they may still stand on its camera arm.
+    departing: bevy::ecs::entity::EntityHashMap<bevy::ecs::entity::EntityHashSet>,
     initialized: bool,
 }
 
@@ -159,7 +162,14 @@ impl VesselCollisionFilterCache {
             return;
         }
         self.adjacency = joints.adjacency();
-        self.filters.clear();
+        // Whatever each filter ignored is a departure candidate; `filter_for`
+        // keeps only what the new topology no longer owns.
+        for (target, filter) in self.filters.drain() {
+            self.departing
+                .entry(target)
+                .or_default()
+                .extend(filter.excluded_entities.iter().copied());
+        }
         self.initialized = true;
     }
 
@@ -169,8 +179,18 @@ impl VesselCollisionFilterCache {
         q_children: &Query<&Children>,
     ) -> &SpatialQueryFilter {
         if !self.filters.contains_key(&target) {
-            let excluded =
+            let mut excluded =
                 vessel_collision_exclusions_from_adjacency(target, q_children, &self.adjacency);
+            // A payload that just separated can stand at the arm's origin.
+            // Counting it as an obstacle at once would snap the view onto the
+            // vessel, so it stays ignored until `settle_departures` finds the
+            // arm clear of it.
+            if let Some(departing) = self.departing.get_mut(&target) {
+                for owned in &excluded {
+                    departing.remove(owned);
+                }
+                excluded.extend(departing.iter().copied());
+            }
             let mut filter = SpatialQueryFilter::from_excluded_entities(excluded);
             filter.mask = LayerMask(!lunco_core::NON_PHYSICAL_QUERY_LAYERS);
             self.filters.insert(target, filter);
@@ -178,6 +198,28 @@ impl VesselCollisionFilterCache {
         self.filters
             .get(&target)
             .expect("spring-arm filter inserted above")
+    }
+
+    /// Let `target`'s separated entities obstruct its camera again once
+    /// `on_arm` reports that none of them stands on the arm.
+    pub(crate) fn settle_departures<E>(
+        &mut self,
+        target: Entity,
+        on_arm: impl FnOnce(&bevy::ecs::entity::EntityHashSet) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        let Some(departing) = self.departing.get(&target) else {
+            return Ok(());
+        };
+        if departing.is_empty() || !on_arm(departing)? {
+            if let Some(separated) = self.departing.remove(&target)
+                && let Some(filter) = self.filters.get_mut(&target)
+            {
+                filter
+                    .excluded_entities
+                    .retain(|entity| !separated.contains(entity));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -321,5 +363,72 @@ mod tests {
             "another vessel is an obstacle, not part of this one"
         );
         assert!(!excluded.contains(&other_wheels[0]), "including its wheels");
+    }
+
+    /// Refresh `cache` against the world and return what `target`'s camera ignores.
+    fn ignored(
+        world: &mut World,
+        state: &mut bevy::ecs::system::SystemState<(
+            VesselJoints,
+            VesselCollisionTopology,
+            Query<&Children>,
+        )>,
+        cache: &mut VesselCollisionFilterCache,
+        target: Entity,
+    ) -> bevy::ecs::entity::EntityHashSet {
+        let (joints, mut topology, children) = state.get_mut(world).expect("read-only queries");
+        cache.refresh(&joints, &mut topology);
+        cache
+            .filter_for(target, &children)
+            .excluded_entities
+            .iter()
+            .copied()
+            .collect()
+    }
+
+    #[test]
+    fn a_separated_payload_obstructs_only_after_it_clears_the_arm() {
+        let mut app = App::new();
+        let world = app.world_mut();
+        let (lander, legs, _) = spawn_rover(world);
+        let (payload, payload_wheels, _) = spawn_rover(world);
+        let adapter = world.spawn(FixedJoint::new(lander, payload)).id();
+        let mut state = bevy::ecs::system::SystemState::new(world);
+        let mut cache = VesselCollisionFilterCache::default();
+        let parts = [payload, payload_wheels[5]];
+
+        let attached = ignored(world, &mut state, &mut cache, lander);
+        assert!(parts.iter().all(|part| attached.contains(part)));
+
+        world.despawn(adapter);
+        let separated = ignored(world, &mut state, &mut cache, lander);
+        assert!(
+            parts.iter().all(|part| separated.contains(part)),
+            "cutting the adapter must not turn the payload into an obstacle at once"
+        );
+        cache
+            .settle_departures(lander, |departing| {
+                assert!(parts.iter().all(|part| departing.contains(part)));
+                assert!(!departing.contains(&lander) && !departing.contains(&legs[0]));
+                Ok::<_, String>(true)
+            })
+            .unwrap();
+        assert!(ignored(world, &mut state, &mut cache, lander).contains(&payload));
+
+        // An unrelated topology change while it is still on the arm.
+        world.spawn(ChildOf(legs[0]));
+        assert!(ignored(world, &mut state, &mut cache, lander).contains(&payload));
+
+        cache
+            .settle_departures(lander, |_| Ok::<_, String>(false))
+            .unwrap();
+        let clear = ignored(world, &mut state, &mut cache, lander);
+        assert!(parts.iter().all(|part| !clear.contains(part)));
+        assert!(clear.contains(&legs[0]), "the vessel still ignores itself");
+        cache
+            .settle_departures(lander, |_| -> Result<bool, String> {
+                panic!("nothing is departing any more")
+            })
+            .unwrap();
     }
 }

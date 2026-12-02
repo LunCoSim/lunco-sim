@@ -1,3 +1,4 @@
+use avian3d::prelude::{LayerMask, SpatialQueryFilter};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
@@ -399,6 +400,37 @@ pub(crate) fn spring_arm_system(
             )
             .map(|point| to_source.transform_position(point))
         })();
+        // A separated payload obstructs again once the whole undamped arm, from
+        // the subject to the requested camera point, is clear of it.
+        let departures = collision_filters.settle_departures(arm.target, |departing| {
+            let mask = LayerMask(!lunco_core::NON_PHYSICAL_QUERY_LAYERS);
+            let everything = SpatialQueryFilter::from_mask(mask);
+            let focus = target_pos + vertical_offset;
+            for (origin, delta) in [(target_pos, vertical_offset), (focus, offset)] {
+                let Ok(direction) = Dir3::new(delta.as_vec3()) else {
+                    continue;
+                };
+                let hit = native.cast_shape_in_grid(
+                    child_of.0,
+                    &shape,
+                    GridPos(origin),
+                    Quat::IDENTITY,
+                    direction,
+                    delta.length(),
+                    policy.collision_settings.skin_m,
+                    &everything,
+                    &|entity| departing.contains(&entity),
+                )?;
+                if hit.is_some() {
+                    return Ok(true);
+                }
+            }
+            Ok::<bool, String>(false)
+        });
+        if let Err(error) = departures {
+            policy.report(Some(error));
+            continue;
+        }
         let final_pos = match resolved {
             Ok(position) => {
                 policy.report(None);
