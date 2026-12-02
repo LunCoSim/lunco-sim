@@ -1,7 +1,7 @@
 # Griffin frame, GPU and co-simulation profile
 
-Status: measured diagnosis, revised optimization plan, step 1 implemented
-and step 2 measured.
+Status: measured diagnosis, revised optimization plan, step 1 implemented,
+step 2 partly implemented (Rumoca branch), photometry redesign proposed.
 Engine `931ea3620` (`usd` = `main`), model repository `sight-lines`
 (`620156c` for the profile, `2fa4c40` for the step 1 and 2 replays). Rumoca
 `c2782fc8`. Supersedes the ranking proposed in conversation on 2026-12-01,
@@ -220,10 +220,53 @@ What sends batches to the input event:
   The geometry's arguments are connected from `NozzleDesign` and are constant
   in practice. `RCSJet` already computes the same geometry as a parameter.
 
-The diagnostics (spans, and a one-time debug line giving the reach or the
-reason it failed closed) are on Rumoca branch `perf/cheap-input-restart` in
-`../rumoca-input-restart` (uncommitted). Enable them with
-`RUST_LOG=info,rumoca_solver::fmi_me=debug,rumoca_eval_solve::input_event_reach=debug`.
+### Step 2, continued: certified causal schedules (Rumoca, done)
+
+Logging why each model failed the input reach showed that AttitudePropulsion,
+AttitudeActuation and the plume models have no algebraic loop at all: every
+block is a singleton. Their causal certificate was cleared by a *forward
+read*. `order_refresh_rows` orders rows by their value footprint, but the
+execution-order check proves every read a row's evaluated prefix performs,
+guards included. A tuple call such as `{…} = computePlumePhotometry(…,
+observation_length_m, …)` evaluates its whole call for each output. It was
+issued before `observation_length_m`'s producer because that argument feeds
+only an assertion, not `color_r`'s value. The check then refused the plan,
+which ran on the uncertified projection path and failed the reach closed.
+
+Rumoca now orders a causal refresh by execution reads first and falls back
+to the value footprint when they are cyclic; the checker still decides.
+Results are unchanged: all 9 Griffin replay cases are bit-identical to
+current `main`. Rumoca suites pass (eval-solve 634, ir-solve 1426, solver
+920, sim 488); the MSL corpus was not run, because no MSL checkout is
+available here.
+
+| µs per tick, LandingStability (two runs each) | Before | After |
+|---|---:|---:|
+| Descent, all participants | 15,844 / 16,122 | 13,867 / 14,283 |
+| Surface, all participants | 9,172 / 9,175 | 8,268 / 8,520 |
+| AttitudePropulsion, descent | 4,807 / 4,881 | 4,176 / 4,176 |
+| AttitudeActuation, descent | 648 / 622 | 388 / 468 |
+
+AttitudeActuation now has a precise reach and writes its inputs in
+Continuous-Time Mode. AttitudePropulsion's 14 inputs genuinely reach event
+owners: each feeds a relation (`if` clamps on valve commands, feed
+availability), and every relation has a discrete latch row as well as its
+indicator. MainPropulsion, ElectricalPower and both FLIP models have real
+coupled blocks.
+
+Indicator-gated admission (write in Continuous-Time Mode, keep it if no
+indicator leaves its frozen domain) was prototyped and passed Rumoca's
+bit-identity harness. It was not kept: with the current lowering no input
+reaches only an indicator, because each relation also has a latch row in
+`discrete.rhs`, so the gated path could never run. Making it useful needs a
+structural proof that a latch row's value is fixed by its root's indicator
+sign, so that latch rows can be grouped with the indicators.
+
+The Rumoca work is on branch `perf/continuous-input-admission` in
+`../rumoca-input-restart` (two commits, not pushed). LunCo still pins
+upstream `c2782fc8`, so using it needs the branch pushed to the fork and the
+pin moved. The diagnostics are enabled with
+`RUST_LOG=info,rumoca_solver::fmi_me=debug,rumoca_eval_solve::input_event_reach=debug,rumoca_eval_solve::refresh=debug`.
 
 ### Replay checks
 
@@ -286,28 +329,41 @@ configurations, because the frame is bound by the main thread.
 1. **Done: seat the main-engine valves** (above). Look for the same pattern
    elsewhere: a first-order lag driven to zero by an explicit integrator
    leaves a tolerance-level residue.
-2. **Admit more input batches to the continuous-time write (Rumoca).** This
-   is the general fix: an input event costs about 380 µs per changed batch,
-   against about 9 µs for a continuous write. Two routes, in order of safety:
-   - *Precise reach with projection blocks.* Settle the block on the
-     continuous path exactly as the event exit would, then extend
-     `derive_input_event_reach` past `ProjectionBlock` stages. This keeps the
-     bit-identity invariant that `continuous_input_writes` tests.
-   - *Indicator-gated admission.* For batches that reach only relation
-     indicators (no `when` bodies or `pre` reads), write in Continuous-Time
-     Mode and roll back to the input event if an indicator leaves its frozen
-     domain. This is cheaper but changes Rumoca's SPEC_0044 rule, so it needs
-     upstream agreement.
+2. **Partly done: input admission in Rumoca.** Done: causal schedules are
+   certified when their only obstacle was row order (above). Left: latch
+   rows grouped with their indicators, so relation inputs (AttitudePropulsion)
+   can be gated; and a bit-identical continuous write for models with real
+   coupled blocks, by settling the block as the event exit does.
+3. **Photometry as a similarity solution, not a per-tick Modelica model.**
+   `computeFreeJetProfile` factors exactly:
+   - station radii and Mach numbers depend only on the nozzle;
+   - station temperature is the stagnation temperature (∝ exit gas speed²)
+     times a constant;
+   - station gas speed is the exit gas speed times a constant;
+   - station density is mass flow ÷ exit gas speed times a constant;
+   - after normalisation, emission is radiant power (∝ flow × speed²) times
+     a constant shape, because the flow factor cancels.
 
-   Keeping the RK45 step and selective indicator refresh are dropped
-   (measured above).
-3. **Plume presentation models.** Remove the per-tick `sample`, either by
-   memoizing the pure geometry call in Rumoca or by computing the geometry
-   only from its connected nozzle inputs. Then move the seven models to the
-   interaction clock from the camera plan, or advance them only while their
-   engines are active. They feed no causal port, so the one-way rule allows
-   it. They still cost 3–4 ms of worker CPU per tick on the surface after
-   step 1.
+   So all 25 profile values are a nozzle-only shape table times two
+   operating-point scalars (mass flow, and exit gas speed from thrust, flow
+   and ambient pressure). Today the shape is recomputed, with logs, exps,
+   Gauss quadrature and Mach solves, in every right-hand-side evaluation of
+   seven plume participants, plus a `sample` time event on every tick.
+   Proposed split:
+   - the nozzle computes its free-jet shape once, as parameter outputs;
+   - the engine model publishes the operating point it already has (flow,
+     thrust, exhaust velocity, mixture ratio), plus momentum flux and radiant
+     power where a consumer needs them physically (dust, lighting);
+   - `plume.wesl` scales the shape by the interpolated operating point per
+     frame.
+
+   That removes the seven plume participants and the twelve per-evaluation
+   RCS photometry calls inside AttitudePropulsion. It keeps a single
+   simulation clock, and the plume stays a deterministic function of recorded
+   simulation state. The mass, energy and thrust residuals are checks of the
+   closed form and belong in `tests/plume_field_contract.wesl`, not in every
+   step. The nozzle wall's thermal model has real state and stays in
+   Modelica.
 4. **Observe only what is used.** Add a Rumoca observation scope that covers
    wired outputs and subscribed telemetry, and read it through value
    references. MainPropulsion and AttitudeActuation spend about 0.45 ms each
@@ -334,21 +390,22 @@ configurations, because the frame is bound by the main thread.
    MainPropulsion at 6.44 ms per step in flight. This cohort covers only the
    surface phase.
 
-Steps 4 and 6 leave results unchanged. The precise-reach route in step 2 is
-bit-identical by Rumoca's own invariant. Indicator-gated admission, step 3
-and step 7 need replay evidence before merging; the comparison harness used
-above can be reused.
+Steps 4 and 6 leave results unchanged. In step 2, the remaining coupled-block
+route must stay bit-identical under Rumoca's paths-agree harness. Latch
+gating, step 3 (rendered plume comparison) and step 7 need replay evidence
+before merging; the comparison harness used above can be reused.
 
 Binaries and receipts under `target/perf/`:
 
-- `luncosim-plain` and `luncosim-tracy`: the measured engine.
-- `luncosim-reach`: the engine with the Rumoca diagnostics.
-- `luncosim-restart` and `luncosim-restart-tracy2`: the reverted step-2
-  variant. Don't use them for anything else.
-- `replay-baseline`, `replay-restart`, `replay-seat`: replay logs.
+- `luncosim-plain` and `luncosim-tracy`: the profiled engine (`931ea3620`).
+- `luncosim-main`: current `main`, unpatched.
+- `luncosim-order2` and `luncosim-order2-tracy`: current `main` with the
+  Rumoca branch.
+- `replay-baseline`, `replay-seat`, `replay-main`, `replay-order`: replay
+  logs.
 - `tcase-*/worker.csv`: per-participant Tracy zones.
 
-`target/release/luncosim` currently links the diagnostics Rumoca through a
+`target/release/luncosim` currently links the Rumoca branch through a
 `--config` patch. Rebuild it without the patch before other use.
 
 The `fixed-rk4` solver is registered under that id, but `rumoca_options` and
