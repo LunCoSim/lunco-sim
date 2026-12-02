@@ -17,7 +17,7 @@ use crate::{SignalRef, SignalRegistry, VisualizationRegistry, VizId};
 
 pub(crate) const SIGNAL_GRID_KIND: PanelId = PanelId("signal_grid");
 
-#[derive(Clone, Debug, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
 pub struct SignalGridEntry {
     pub target_gid: GlobalEntityId,
     pub signal: String,

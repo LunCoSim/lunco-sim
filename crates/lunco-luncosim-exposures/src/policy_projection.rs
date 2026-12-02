@@ -85,6 +85,8 @@ pub(super) struct RuntimeExposurePreparation {
     failed: HashSet<String>,
     flight: Option<Flight>,
     refresh_camera: bool,
+    /// Display name of what the local avatar controls, empty in free flight.
+    pub(super) camera_driven: String,
 }
 impl Default for RuntimeExposurePreparation {
     fn default() -> Self {
@@ -98,6 +100,7 @@ impl Default for RuntimeExposurePreparation {
             failed: HashSet::new(),
             flight: None,
             refresh_camera: false,
+            camera_driven: String::new(),
         }
     }
 }
@@ -230,6 +233,13 @@ pub(super) fn begin_preparation(
     scene: Res<SceneMountState>,
     stage: Option<Res<lunco_usd_bevy_scene::UsdStageRevision>>,
     camera: Res<lunco_usd_bevy_camera::camera_switch::CameraSelectionStatus>,
+    local_avatar: Res<TheLocalEmbodiment>,
+    links: Query<&ControlLink, (With<Embodiment>, With<LocalEmbodiment>)>,
+    labels: Query<(
+        Option<&Name>,
+        Option<&lunco_core::markers::Callsign>,
+        Option<&lunco_core::CatalogEntryId>,
+    )>,
     mut owner: ResMut<RuntimeExposurePreparation>,
     mut admission: ResMut<AsyncWorkAdmission>,
     mut exposures: ResMut<EngineExposures>,
@@ -259,6 +269,16 @@ pub(super) fn begin_preparation(
         refresh.first_update = true;
     }
     owner.source = Some(stamp);
+    let driven = local_avatar
+        .0
+        .and_then(|avatar| links.get(avatar).ok())
+        .and_then(|link| labels.get(link.target).ok())
+        .map(|(name, callsign, catalog)| lunco_core::entity_display_name(name, callsign, catalog))
+        .unwrap_or_default();
+    if owner.camera_driven != driven {
+        owner.camera_driven = driven;
+        owner.refresh_camera = true;
+    }
     if owner.refresh_camera {
         owner.refresh_camera = false;
         queue_camera_exposure(
