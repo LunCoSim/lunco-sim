@@ -550,6 +550,20 @@ pub(super) fn render_layout(
                 }
                 crate::navigation::render_menu(ui, world);
                 ui.separator();
+                let shortcut =
+                    crate::render::configured_command_shortcut(world, "camera.move_avatar");
+                let has_camera = world
+                    .get_resource::<lunco_viewport_core::SceneViewport>()
+                    .is_some_and(|viewport| viewport.active_camera.is_some());
+                if crate::render::menu_item(
+                    ui, has_camera, "Move avatar to this camera", &shortcut, "No camera is active",
+                ).clicked() {
+                    lunco_workbench_core::trigger_or_defer(
+                        world, lunco_camera_core::MoveAvatarToCamera::default(),
+                    );
+                    ui.close();
+                }
+                ui.separator();
                 // Panels are grouped into workflow submenus using the category
                 // each one declares (`Panel::menu_group`). Each row is a
                 // checkbox showing whether the panel is currently in the dock;

@@ -40,6 +40,7 @@ use lunco_spatial::coords::grid_absolute_seeded;
 mod collision;
 pub(crate) mod handoff;
 mod locomotion;
+mod move_to_camera;
 mod scroll_transit;
 mod spring_arm;
 mod subject;
@@ -330,6 +331,7 @@ register_commands!(
     on_surface_teleport_command,
     on_leave_surface_command,
     subject::on_follow_command,
+    move_to_camera::on_move_avatar_to_camera,
     spring_arm::on_set_camera_follow,
     transactions::on_return_from_orbit,
     transactions::on_focus_command,

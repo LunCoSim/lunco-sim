@@ -8402,6 +8402,7 @@ dependencies = [
  "lunco-celestial",
  "lunco-celestial-spatial",
  "lunco-celestial-spatial-core",
+ "lunco-command-contracts",
  "lunco-control-core",
  "lunco-core",
  "lunco-core-session",
@@ -8416,6 +8417,7 @@ dependencies = [
  "lunco-spatial",
  "lunco-terrain-surface",
  "lunco-time",
+ "lunco-viewport-core",
  "lunco-workspace",
 ]
 
@@ -12257,6 +12259,7 @@ dependencies = [
  "lunco-api-core",
  "lunco-assets-core",
  "lunco-assets-runtime",
+ "lunco-camera-core",
  "lunco-capture",
  "lunco-command-contracts",
  "lunco-control-core",

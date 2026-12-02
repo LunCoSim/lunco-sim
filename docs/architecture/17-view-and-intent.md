@@ -108,6 +108,10 @@ committing authority, avatar emits `BindCameraTarget` when requested;
 `lunco-avatar-camera` realizes that presentation transaction.
 `ReleaseControlSource` emits `ClearCameraBinding`, so control release and
 camera restoration have separate owners.
+`MoveAvatarToCamera` moves the local avatar to a camera's pose (the current view
+when no camera is given), clears pending return poses, releases the controlled
+object and selects the embodiment view. `lunco-avatar-camera` owns it. The View
+menu offers it as **Move avatar to this camera** (`camera.move_avatar`).
 `lunco-scene-camera` resolves scene/API targets and queues `PendingFocus`, while
 `lunco-avatar-camera` consumes that request when its specialized camera
 authority is present. Surface/orbit
