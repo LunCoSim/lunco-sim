@@ -388,7 +388,7 @@ that consumer and its negative cases.
 ## Ownership review
 
 All Rumoca dependencies pin
-`6b524aad0855d4ccf5dbd842118d61c95862b316` on the
+`dc51ed32179a7a21674a0baa017a4d9f6f7a552d` on the
 [LunCoSim/rumoca](https://github.com/LunCoSim/rumoca) branch
 `perf/input-static-refresh`: upstream
 [CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main` at
@@ -400,7 +400,8 @@ All Rumoca dependencies pin
 - visible values read as a vector, with names fetched only when the order
   changes;
 - no root scan in a live session whose indicators are all fixed while its
-  inputs are held.
+  inputs are held;
+- current source-map entries for structural overrides set after resolution.
 
 See docs/reviews/2026-12-02-griffin-frame-gpu-and-cosim-profile.md.
 Rumoca orders algebraic projection stages by the values each output reads

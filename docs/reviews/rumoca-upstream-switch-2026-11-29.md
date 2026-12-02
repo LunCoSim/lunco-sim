@@ -34,6 +34,10 @@ was introduced by the switch:
 | `lunco-modelica-worker` test `sim_options_are_built_only_by_the_canonical_builders` | `SimOptions::default()` in `worker/cache/prepared.rs` unit test | LunCoSim test fixture |
 | `lunco-scene-validation` `composed_test_sources_use_prepared_asset_context` | fixture writes `assets/.cache/...`; shared cache is `~/.lunco/cache` | LunCoSim test fixture |
 
+The three "DAE provenance references an unknown source" failures were fixed on
+2026-12-02 in the LunCoSim Rumoca fork: a strict compile maps the session's
+current structural-override sources instead of the planning tree's old map.
+
 ## TBD — scene gates
 
 `luncosim test --list` (and therefore `scripts/run_scene_tests.sh`) fails:
