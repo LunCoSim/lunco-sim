@@ -10,7 +10,20 @@ use std::collections::HashMap;
 pub struct LiveStepper {
     session: SimulationSession,
     parameter_values: Vec<(String, f64)>,
-    observation_names: RefCell<Vec<VarName>>,
+    observation: RefCell<ObservationLayout>,
+}
+
+/// The canonical observation order for one Rumoca visible-value layout:
+/// Rumoca's visible names, then initialized parameters absent from them.
+#[derive(Default)]
+struct ObservationLayout {
+    /// Rumoca's layout stamp these names were derived for.
+    stamp: Option<u64>,
+    names: Vec<VarName>,
+    /// Where each initialized parameter lands in `names`, in declaration order.
+    parameter_positions: Vec<usize>,
+    /// Rumoca's visible values, refilled on each observation.
+    visible: Vec<f64>,
 }
 
 impl LiveStepper {
@@ -25,6 +38,12 @@ impl LiveStepper {
     }
 
     /// Collect the visible host observation with canonical variable names.
+    ///
+    /// The order is Rumoca's visible order with initialized parameter
+    /// coordinates merged in: an existing name keeps its position and takes
+    /// the parameter value; parameters absent from the solver state append in
+    /// declaration order. Names are derived and interned once per Rumoca
+    /// layout; each observation only refills values.
     pub fn observables(&self) -> Result<Vec<(VarName, f64)>, SimulationDiagnosticError> {
         let time = self.time();
         if !time.is_finite() {
@@ -32,36 +51,60 @@ impl LiveStepper {
                 "observation time is not finite: {time}"
             )));
         }
-        // Rumoca already returns the canonical, insertion-ordered value map.
-        // Merge initialized parameter coordinates into that map before turning
-        // it into the observation vector. Existing keys keep their position;
-        // parameters absent from the solver state append in declaration order.
-        let mut values = self.session.state()?.values;
-        for (name, value) in &self.parameter_values {
-            if let Some(current) = values.get_mut(name) {
-                *current = *value;
-            } else {
-                values.insert(name.clone(), *value);
+        let mut layout = self.observation.borrow_mut();
+        let layout = &mut *layout;
+        let stamp = self.session.visible_value_vector(&mut layout.visible)?;
+        if layout.stamp != Some(stamp) {
+            let visible_names = self.session.visible_value_names()?;
+            if visible_names.len() != layout.visible.len() {
+                return Err(SimulationDiagnosticError::Solver(format!(
+                    "visible observation has {} names for {} values",
+                    visible_names.len(),
+                    layout.visible.len()
+                )));
             }
+            let mut positions = visible_names
+                .iter()
+                .enumerate()
+                .map(|(position, name)| (name.as_str(), position))
+                .collect::<HashMap<_, _>>();
+            let mut names = visible_names
+                .iter()
+                .map(|name| VarName::intern(name))
+                .collect::<Vec<_>>();
+            let mut parameter_positions = Vec::with_capacity(self.parameter_values.len());
+            for (name, _) in &self.parameter_values {
+                let position = *positions.entry(name.as_str()).or_insert_with(|| {
+                    names.push(VarName::intern(name));
+                    names.len() - 1
+                });
+                parameter_positions.push(position);
+            }
+            layout.names = names;
+            layout.parameter_positions = parameter_positions;
+            layout.stamp = Some(stamp);
         }
-        if let Some((name, value)) = values.iter().find(|(_, value)| !value.is_finite()) {
+        let mut values = Vec::with_capacity(layout.names.len());
+        values.extend_from_slice(&layout.visible);
+        values.resize(layout.names.len(), 0.0);
+        for (position, (_, value)) in layout
+            .parameter_positions
+            .iter()
+            .zip(&self.parameter_values)
+        {
+            values[*position] = *value;
+        }
+        if let Some((name, value)) = layout
+            .names
+            .iter()
+            .zip(&values)
+            .find(|(_, value)| !value.is_finite())
+        {
             return Err(SimulationDiagnosticError::Solver(format!(
                 "observation '{name}' is not finite ({value}) at t={time}"
             )));
         }
-        // A session's ordered inventory normally stays fixed. Validate the
-        // exact name layout, then retain canonical handles instead of entering
-        // the process-wide VarName interner once per variable on every step.
-        let mut names = self.observation_names.borrow_mut();
-        if names.len() != values.len()
-            || !names
-                .iter()
-                .zip(values.keys())
-                .all(|(cached, live)| cached.as_str() == live.as_str())
-        {
-            *names = values.keys().map(|name| VarName::intern(name)).collect();
-        }
-        Ok(names.iter().cloned().zip(values.into_values()).collect())
+        Ok(layout.names.iter().cloned().zip(values).collect())
     }
 
     pub fn time(&self) -> f64 {
@@ -120,7 +163,7 @@ fn live_with_constructor(
     Ok(LiveStepper {
         session,
         parameter_values,
-        observation_names: RefCell::new(Vec::new()),
+        observation: RefCell::new(ObservationLayout::default()),
     })
 }
 

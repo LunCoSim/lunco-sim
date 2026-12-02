@@ -388,15 +388,21 @@ that consumer and its negative cases.
 ## Ownership review
 
 All Rumoca dependencies pin
-`62a3db1872bbea862038f75cf1989220d1442643` on the
+`6b524aad0855d4ccf5dbd842118d61c95862b316` on the
 [LunCoSim/rumoca](https://github.com/LunCoSim/rumoca) branch
-`perf/continuous-input-admission`: upstream
+`perf/input-static-refresh`: upstream
 [CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main` at
-`c2782fc85d42139b49af805b0996df9a57b3cd94` (Rumoca 0.11.0) plus two
-changes. One adds debug spans and a fail-closed reason to Model Exchange
-input admission. The other orders a causal refresh by what its rows execute,
-guards included, and falls back to the value footprint when those reads are
-cyclic (docs/reviews/2026-12-02-griffin-frame-gpu-and-cosim-profile.md).
+`c2782fc85d42139b49af805b0996df9a57b3cd94` (Rumoca 0.11.0) plus:
+
+- debug spans and diagnostics for Model Exchange input admission and roots;
+- a causal refresh ordered by what its rows execute, guards included;
+- value-keyed caching of refresh rows that read only parameters and inputs;
+- visible values read as a vector, with names fetched only when the order
+  changes;
+- no root scan in a live session whose indicators are all fixed while its
+  inputs are held.
+
+See docs/reviews/2026-12-02-griffin-frame-gpu-and-cosim-profile.md.
 Rumoca orders algebraic projection stages by the values each output reads
 and the checks its program executes. A compact declaration moves as one stage. An ambiguous owner
 retains its issued order, and the solver checks the resulting execution schedule

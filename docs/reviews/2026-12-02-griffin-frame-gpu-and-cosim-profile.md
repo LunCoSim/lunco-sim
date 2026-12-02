@@ -262,11 +262,47 @@ reaches only an indicator, because each relation also has a latch row in
 structural proof that a latch row's value is fixed by its root's indicator
 sign, so that latch rows can be grouped with the indicators.
 
-The Rumoca work is on branch `perf/continuous-input-admission` in
-`../rumoca-input-restart` (two commits, not pushed). LunCo still pins
-upstream `c2782fc8`, so using it needs the branch pushed to the fork and the
-pin moved. The diagnostics are enabled with
+The Rumoca work is pushed to the LunCoSim fork. The engine pins `6b524aad`
+on `perf/input-static-refresh`, which contains this change and the ones
+below. The diagnostics are enabled with
 `RUST_LOG=info,rumoca_solver::fmi_me=debug,rumoca_eval_solve::input_event_reach=debug,rumoca_eval_solve::refresh=debug`.
+
+### Root scans, observation and input-only rows (done)
+
+Spans inside Rumoca showed two costs that the earlier analysis missed:
+
+- **Root scans.** `scan_with_retained` samples every event indicator on a
+  grid of a 24th of a tick. AttitudePropulsion evaluated its indicators about
+  57 times per tick in descent and 42 on the surface. A live session holds
+  inputs within an accepted interval, so when every indicator of a component
+  is fixed under held inputs, the scan is now skipped. The skip is all or
+  nothing per component: a 324-root component (27 roots for each of 12 RCS
+  jets, so almost certainly AttitudePropulsion) goes from 168 searched roots
+  to 0, while each plume model still has 17 of 38 that can move. Model errors
+  that would surface only at an interior sample are no longer raised there.
+- **Observation.** Each step rebuilt every visible name and a map. The engine
+  now reads a value vector and keeps its interned names per layout stamp.
+
+Refresh rows that read only parameters and inputs are also cached by value.
+That change alone showed no measurable gain.
+
+All 9 Griffin replay cases are bit-identical to `8465bad21`: about 9,200
+logged numbers compared, none differing. `EngineCommands` fails the same way
+in both.
+
+LandingStability under Tracy, two interleaved pairs on a loaded machine (load
+average 7 to 10). Models these changes barely touch moved by up to half
+between runs, so read only the large changes as real:
+
+| µs per tick | Before | After |
+|---|---:|---:|
+| Descent, all participants | 24,107 / 21,376 | 18,952 / 15,115 |
+| Surface, all participants | 16,017 / 19,864 | 11,680 / 8,500 |
+| AttitudePropulsion, descent | 6,957 / 6,128 | 3,346 / 2,638 |
+| AttitudePropulsion, surface | 3,289 / 4,359 | 1,081 / 736 |
+
+Next for root scans: skip individual fixed indicators, which the plume models
+need.
 
 ### Replay checks
 
