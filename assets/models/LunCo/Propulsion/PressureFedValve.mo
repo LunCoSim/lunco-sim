@@ -14,6 +14,9 @@ model PressureFedValve
   parameter Real minimum_pressure_drop_pa = 1.0;
   parameter Real minimum_time_constant_s = 1.0e-6;
   parameter Real minimum_available_mass_kg = 1.0e-6;
+  parameter Real seated_opening = 1.0e-3
+    "Travel at or below which the poppet is seated and passes no flow, 0..0.5";
+  final parameter Real seat = min(0.5, max(0.0, seated_opening));
 
   input Real flow_fraction_command = 0.0 "Normalized requested liquid flow, 0..1";
   input Real enabled = 1.0 "Valve health, 0..1; zero closes through the opening response";
@@ -28,18 +31,26 @@ model PressureFedValve
   Real opening(start = 0.0, fixed = true);
   Real availability;
   Real flow_capacity_kgs;
+  Real demanded_activity "Opening above the seat that delivers the requested flow, 0..1";
   Real target_opening;
 
 equation
   // Guidance requests thrust/flow, not valve travel. Compensate the passive
   // restriction for current pressure head before applying valve dynamics.
   // Saturation preserves the physical supply limit; depletion gates flow.
-  target_opening = noEvent(max(0.0, min(1.0,
+  demanded_activity = noEvent(max(0.0, min(1.0,
     max(0.0, min(1.0, flow_fraction_command * max(0.0, min(1.0, enabled)))) * commanded_flow_kgs
       / max(1.0e-6, flow_capacity_kgs))));
+  // Flow is the travel above the seat. An open command maps onto that travel,
+  // so steady flow and the lag between open settings match an unseated valve.
+  // A close command drives the travel to zero: once it passes the seat the
+  // valve passes exactly no flow, instead of the closing exponential (and the
+  // integrator's tolerance-level residue) leaking propellant indefinitely.
+  target_opening = noEvent(if demanded_activity > 0.0
+    then seat + (1.0 - seat) * demanded_activity else 0.0);
   der(opening) = (target_opening - opening)
     / max(minimum_time_constant_s, opening_time_constant_s);
-  activity = noEvent(max(0.0, min(1.0, opening)));
+  activity = noEvent(max(0.0, min(1.0, (opening - seat) / (1.0 - seat))));
   availability = noEvent(max(0.0, min(1.0, available_mass_kg
     / max(minimum_available_mass_kg, availability_transition_mass_kg))));
   pressure_drop_pa = inlet.pressure_pa - outlet.pressure_pa;
