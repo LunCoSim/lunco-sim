@@ -10,6 +10,9 @@ name = "lunco_luncosim_runtime"
 path = "src/lib.rs"
 
 [dependencies]
+# Native dataset provisioning (download, verify, prepare). Opt-in through the
+# `datasets` feature: the GUI always has it; servers enable it explicitly.
+lunco-assets = { path = "../lunco-assets", features = ["shader-processing", "modelica-processing"], optional = true }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 openusd = { workspace = true }
@@ -56,7 +59,9 @@ networking = [
 ]
 net-diag = ["networking", "lunco-luncosim-services/net-diag"]
 experiments = ["lunco-luncosim-services/experiments"]
-server = ["api-transport", "transport-http", "networking", "experiments"]
+server = ["api-transport", "transport-http", "networking", "experiments", "datasets"]
+# Native dataset provisioning: `RequestDataset`, `ProcessDataset`, `CancelDataset`.
+datasets = ["dep:lunco-assets"]
 python = [
     "lunco-scripting/python",
     "lunco-luncosim-simulation/python",

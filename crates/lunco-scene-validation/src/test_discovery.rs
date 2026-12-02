@@ -207,7 +207,9 @@ fn discover_scene_test(
             Path::new(&authority).join(absolute.strip_prefix(&twin_root)?),
         )
         .with_source(lunco_assets_core::TWIN_SCHEME);
-        let assets_root = lunco_assets_core::shipped_asset_root(&absolute).map(Path::to_path_buf);
+        // This scene is Twin-owned: a Twin folder named `assets` is not the
+        // engine library, so `lunco://` arcs read the runtime library.
+        let assets_root: Option<std::path::PathBuf> = None;
         let root_id = lunco_assets_core::asset_path::anchor_of(&origin);
         let limits = lunco_usd_compose::recipe::StageClosureLimits::default();
         let bytes = lunco_assets_core::read_asset_bytes_in_scope(

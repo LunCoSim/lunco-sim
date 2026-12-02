@@ -1106,27 +1106,7 @@ fn startup_selection<'a>(
         .collect()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn bind_dataset_plan_policy(
-    policies: Res<ScriptedPolicyRegistry>,
-    mut policy: ResMut<lunco_assets::datasets::DatasetPlanPolicy>,
-) {
-    policy.set(
-        policies.application_hook_handle(lunco_assets::datasets::DATASET_PLAN_HOOK),
-        policies.application_hook_handle(lunco_assets::datasets::ASSET_DOWNLOAD_PREPARE_HOOK),
-    );
-}
-
 pub(crate) fn install(app: &mut App) {
-    #[cfg(not(target_arch = "wasm32"))]
-    app.add_systems(
-        Update,
-        bind_dataset_plan_policy
-            .run_if(
-                bevy::ecs::schedule::common_conditions::resource_changed::<ScriptedPolicyRegistry>,
-            )
-            .before(lunco_assets::datasets::DatasetPlanAdmission),
-    );
     app.init_resource::<DatasetProvisioningState>()
         .init_scene_resource::<EngineExposures>()
         .add_observer(on_dataset_scope_removed)

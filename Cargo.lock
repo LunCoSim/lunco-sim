@@ -9318,6 +9318,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "lunco-api-transport",
+ "lunco-assets",
  "lunco-assets-core",
  "lunco-assets-runtime",
  "lunco-celestial-spatial",
@@ -9469,7 +9470,6 @@ dependencies = [
  "lunco-api-contracts",
  "lunco-api-core",
  "lunco-api-transport",
- "lunco-assets",
  "lunco-assets-core",
  "lunco-assets-datasets",
  "lunco-assets-runtime",

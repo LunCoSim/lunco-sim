@@ -2603,9 +2603,12 @@ fn document_composition_context(
                 twin_root.display()
             )
         })?;
+        // A Twin's own folder named `assets` is not the engine library: a
+        // Twin-owned document's `lunco://` arcs read the runtime library, as
+        // they do when the scene loads.
         return Ok((
             lunco_assets_core::twin_uri(&name, relative),
-            assets_root,
+            None,
             Some(roots.read_scope(&name).map_err(|error| error.to_string())?),
         ));
     }

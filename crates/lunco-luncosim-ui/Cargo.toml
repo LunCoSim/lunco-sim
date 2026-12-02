@@ -95,7 +95,6 @@ lunco-api-transport = { path = "../lunco-api-transport", default-features = fals
 lunco-updater = { path = "../lunco-updater", optional = true }
 lunco-assets-datasets = { path = "../lunco-assets-datasets" }
 lunco-assets-core = { path = "../lunco-assets-core" }
-lunco-assets = { path = "../lunco-assets", features = ["shader-processing", "modelica-processing"] }
 lunco-capture = { path = "../lunco-capture", features = ["api"] }
 lunco-embodiment-core = { path = "../lunco-embodiment-core" }
 lunco-avatar-camera = { path = "../lunco-avatar-camera" }
@@ -120,7 +119,7 @@ lunco-luncosim-edit-ui = { path = "../lunco-luncosim-edit-ui" }
 lunco-luncosim-edit-inspector-ui = { path = "../lunco-luncosim-edit-inspector-ui" }
 lunco-luncosim-core = { path = "../lunco-luncosim-core", default-features = false }
 lunco-luncosim-simulation = { path = "../lunco-luncosim-simulation", default-features = false }
-lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false }
+lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false, features = ["datasets"] }
 lunco-luncosim-services = { path = "../lunco-luncosim-services", default-features = false }
 lunco-usd-prim-tree-ui = { path = "../lunco-usd-prim-tree-ui" }
 lunco-modelica-document = { path = "../lunco-modelica-document" }
