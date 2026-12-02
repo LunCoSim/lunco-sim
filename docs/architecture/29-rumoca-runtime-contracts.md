@@ -387,12 +387,18 @@ that consumer and its negative cases.
 
 ## Ownership review
 
-All Rumoca dependencies pin upstream commit
-`c2782fc85d42139b49af805b0996df9a57b3cd94` (Rumoca 0.11.0) from
-[CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main`, with no
-LunCoSim fork changes. Rumoca orders algebraic
-projection stages by the values each output reads and the checks its program
-executes. A compact declaration moves as one stage. An ambiguous owner
+All Rumoca dependencies pin
+`62a3db1872bbea862038f75cf1989220d1442643` on the
+[LunCoSim/rumoca](https://github.com/LunCoSim/rumoca) branch
+`perf/continuous-input-admission`: upstream
+[CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main` at
+`c2782fc85d42139b49af805b0996df9a57b3cd94` (Rumoca 0.11.0) plus two
+changes. One adds debug spans and a fail-closed reason to Model Exchange
+input admission. The other orders a causal refresh by what its rows execute,
+guards included, and falls back to the value footprint when those reads are
+cyclic (docs/reviews/2026-12-02-griffin-frame-gpu-and-cosim-profile.md).
+Rumoca orders algebraic projection stages by the values each output reads
+and the checks its program executes. A compact declaration moves as one stage. An ambiguous owner
 retains its issued order, and the solver checks the resulting execution schedule
 before using it. LunCoSim stores checked DAE artifacts. Each adaptive live
 or batch solver uses Rumoca's public
