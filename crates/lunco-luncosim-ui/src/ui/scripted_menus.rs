@@ -75,7 +75,7 @@ fn cached_action_endpoint_available(
 
 /// Inspect installed script menu and Settings trees, live action availability,
 /// and typed arguments. Application and Twin contributions retain their exact owner.
-#[Command(default)]
+#[Command(default, window)]
 pub(crate) struct InspectScriptedMenus {}
 
 #[on_command(InspectScriptedMenus)]

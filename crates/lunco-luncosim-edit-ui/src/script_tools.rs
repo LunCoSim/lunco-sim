@@ -210,7 +210,7 @@ pub fn clear_scene_pointer_dispatch(mut dispatch: ResMut<ScenePointerDispatch>) 
 }
 
 /// Move a keyed presentation object within its mounted document.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetSceneViewObjectPosition {
     /// Mounted USD document.
     pub doc_id: u64,
@@ -225,7 +225,7 @@ pub struct SetSceneViewObjectPosition {
 /// interaction is active. Only one interaction owns movement updates per
 /// document, and the scene-pointer adapter drops passive samples before scene
 /// or terrain resolution when no subscription matches.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetScenePointerMoveHook {
     /// USD document whose pointer movement should reach the hook.
     pub doc_id: u64,
@@ -240,7 +240,7 @@ pub struct SetScenePointerMoveHook {
 }
 
 /// End the active scene-pointer movement subscription for one document.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ClearScenePointerMoveHook {
     /// USD document whose pointer movement should stop reaching a hook.
     pub doc_id: u64,
@@ -473,7 +473,7 @@ pub enum UsdCurveViewProjection {
 /// Coalesced geometry update for a projected USD curve or keyed scene view.
 /// Spatial geometry is not projected onto terrain and does not move its anchor.
 /// No USD layer, document generation or physical geometry is changed.
-#[Command(default)]
+#[Command(default, window)]
 pub struct UpdateUsdCurveView {
     /// Mounted document owning the curve and anchor.
     pub doc_id: u64,
@@ -499,6 +499,10 @@ pub struct UpdateUsdCurveView {
 pub struct InspectUsdCurveViewProvider;
 
 impl ApiQueryProvider for InspectUsdCurveViewProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectUsdCurveView"
     }

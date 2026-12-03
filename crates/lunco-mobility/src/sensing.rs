@@ -32,6 +32,10 @@ fn parse_vec3(params: &ApiValue, key: &str) -> Option<DVec3> {
 /// returns: `{ hit, entity:gid|null, distance, point:[x,y,z], normal:[x,y,z] }`.
 pub(crate) struct RaycastProvider;
 impl ApiQueryProvider for RaycastProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "Raycast"
     }
@@ -90,6 +94,10 @@ impl ApiQueryProvider for RaycastProvider {
 /// returns: `{ hit, height, entity:gid|null, normal:[x,y,z] }`.
 pub(crate) struct GroundHeightProvider;
 impl ApiQueryProvider for GroundHeightProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GroundHeight"
     }
@@ -142,6 +150,10 @@ impl ApiQueryProvider for GroundHeightProvider {
 /// what occupancy means; Avian remains the sole owner of contact truth.
 pub(crate) struct SensorOccupantsProvider;
 impl ApiQueryProvider for SensorOccupantsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "SensorOccupants"
     }

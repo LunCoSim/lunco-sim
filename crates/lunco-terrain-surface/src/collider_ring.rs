@@ -2757,7 +2757,7 @@ pub(crate) fn validate_initial_physics_poses(
 /// Operates on avian's f64 `Position`/`Rotation` — under the big_space physics
 /// bridge a Dynamic body's `Transform` is a writeback TARGET (overwritten from
 /// `Position` next step), so poses must be written through `Position`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RecoverVessel {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
     /// vessel by `ApiEntityRegistry`.

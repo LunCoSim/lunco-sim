@@ -8,7 +8,7 @@ use lunco_modelica_ast::pretty::{ComponentDecl, Placement};
 use lunco_modelica_document::ModelicaOp;
 
 /// Add a sub-component to a class.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct AddModelicaComponent {
     pub doc_id: DocumentId,
     pub class: String,
@@ -105,7 +105,7 @@ pub fn on_add_modelica_component(trigger: On<AddModelicaComponent>, mut commands
 /// (orphan-edge removals precede the node removal, so rumoca can still resolve
 /// the connect spans). Batch both through `ApplyModelicaOps` to keep them in
 /// one undo group.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RemoveModelicaComponent {
     /// Document to edit; unassigned (`0` over the API) = active.
     pub doc_id: DocumentId,

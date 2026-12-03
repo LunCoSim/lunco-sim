@@ -25,13 +25,13 @@ impl Default for BrowserView {
 }
 
 /// Select one registered browser view. View changes clear the local filter.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetBrowserSection {
     pub id: String,
 }
 
 /// Open a file from the active Twin through the same route as its browser row.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct OpenBrowserFile {
     pub relative_path: String,
 }

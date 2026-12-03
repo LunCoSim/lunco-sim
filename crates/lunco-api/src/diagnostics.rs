@@ -16,6 +16,10 @@ use crate::queries::{
 pub struct GetDiagnosticsProvider;
 
 impl ApiQueryProvider for GetDiagnosticsProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetDiagnostics"
     }

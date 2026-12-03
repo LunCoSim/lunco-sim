@@ -30,7 +30,7 @@ pub use source_asset::{ModelicaSource, ModelicaSourceAssetPlugin, ModelicaSource
 /// Edit one mutable scalar parameter in the selected participant's source and
 /// install the checked replacement session. The headless Modelica core owns
 /// validation, authored mutation and terminal completion in every host.
-#[lunco_core::Command]
+#[lunco_core::Command(simulation)]
 pub struct SetModelicaParameter {
     /// Existing participant selected by its stable API identity over transports.
     #[authz_target]

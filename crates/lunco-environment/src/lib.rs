@@ -557,7 +557,7 @@ pub fn inject_local_gravity_into_cosim(
 ///   scene-wide fill; the per-camera `AmbientLight` component is only an
 ///   override). Lower it (~30–60) for deep, high-contrast lunar shadow cores;
 ///   the airless Moon has near-black shadows.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetEnvironmentLight {
     /// Sun azimuth in radians (`EulerRot::YXZ` yaw). `None` keeps current.
     pub sun_yaw: Option<f32>,

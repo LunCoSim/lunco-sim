@@ -631,7 +631,7 @@ Follows the `ControlAnimation` idiom (one command, all-`Option` fields), which i
 this from becoming five new verbs:
 
 ```rust
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ControlTelemetry {
     pub channel:   Option<String>,   // None ⇒ applies to the whole subsystem
     pub enabled:   Option<bool>,

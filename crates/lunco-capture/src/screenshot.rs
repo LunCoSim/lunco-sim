@@ -68,7 +68,7 @@ use lunco_viewport_core::SceneViewport;
 ///
 /// The reflected fields are the executable API contract used by the handler and generated
 /// command schema.
-#[Command(default)]
+#[Command(default, window)]
 pub struct CaptureScreenshot {
     /// Write the PNG to `path` instead of returning the bytes to the caller.
     pub save_to_file: bool,
@@ -194,7 +194,7 @@ struct FeedEvidence {
 /// Save the exact live camera-window image, including its image effects.
 /// The completion event `camera.image.saved` or `camera.image.failed` carries
 /// the source identity and caller request token. It never changes physical loads.
-#[Command(default)]
+#[Command(default, window)]
 pub struct CaptureCameraFeed {
     pub feed: u64,
     pub path: String,
@@ -699,7 +699,7 @@ fn cancel_pending_capture(
 /// `default`: `target` must have a reflect default or the executor's constructibility guard
 /// drops a no-param call — `photo()` in `control.rhai` sends `{}`. The default (`None`) means
 /// capture the explicitly resolved active scene camera.
-#[Command(default)]
+#[Command(default, window)]
 pub struct CaptureFromCamera {
     /// Vessel whose unique mounted camera to capture from. `None` → the explicitly resolved
     /// active scene camera.
@@ -1173,7 +1173,7 @@ pub struct OfflineVideoSettings {
 }
 
 /// Command to start frame-by-frame recording.
-#[Command(default)]
+#[Command(default, window)]
 pub struct StartOfflineRecording {
     /// Target folder. Empty => 'recorded_frames' in the current working dir.
     pub output_dir: String,
@@ -1196,7 +1196,7 @@ pub struct OfflineRecordingRequest {
 }
 
 /// Command to stop frame-by-frame recording.
-#[Command(default)]
+#[Command(default, window)]
 pub struct StopOfflineRecording {}
 
 /// Does this recording destination mean "encode a video file" rather than
@@ -2356,6 +2356,10 @@ fn exit_when_recording_drained(
 
 struct GetOfflineRecordingStatusProvider;
 impl lunco_api::queries::ApiQueryProvider for GetOfflineRecordingStatusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "GetOfflineRecordingStatus"
     }

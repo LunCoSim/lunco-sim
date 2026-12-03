@@ -1267,7 +1267,7 @@ mod tests {
 /// `ControlBinding` (intent→port map from the USD `Controls` scope), alongside
 /// the `SessionRegistry` owner and live `piloted` manual-input authority. Logs one
 /// `[inspect]` line per vessel at INFO. API-driven: `{"type":"ExecuteCommand","command":"InspectVessels"}`.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct InspectVessels {}
 
 #[on_command(InspectVessels)]

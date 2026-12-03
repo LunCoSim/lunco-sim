@@ -3550,7 +3550,7 @@ fn on_attach_program(
 /// dome rather than stacking duplicates. Every field is `Option` — `None`
 /// leaves the authored value alone, so a lighting tweak need not restate the
 /// texture.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetDomeLight {
     /// Document to author into. `None` uses the authoritative mounted scene's document.
     pub doc_id: Option<DocumentId>,

@@ -2,12 +2,12 @@
 //!
 //! # On a struct: `#[Command]`
 //!
-//! Marks a struct as a typed simulation command.
+//! Marks a struct as a typed command owned by the simulation or window World.
 //! Replaces `Event + Reflect + Clone + Debug` and marks the reflected type as
 //! an API command for discovery.
 //!
 //! ```ignore
-//! #[Command]
+//! #[Command(simulation)]
 //! pub struct SetPorts {
 //!     pub target: Entity,
 //!     pub writes: Vec<(String, f64)>,
@@ -51,7 +51,8 @@ use syn::{
 
 // ── #[Command] — struct attribute ─────────────────────────────────────────
 
-/// Attribute macro that marks a struct as a typed simulation command.
+/// Attribute macro that marks a struct as a typed command with a declared
+/// owner World.
 ///
 /// Always derives:
 /// - `bevy::Event` — dispatchable on the Bevy command bus.
@@ -65,12 +66,18 @@ use syn::{
 ///   workspace's bevy `serialize` feature so `Entity`, `Vec3`, `Handle`
 ///   etc. cooperate.
 ///
-/// Optional keyword:
+/// Required owner keyword, exactly one of:
+///
+/// - `simulation` — executed by the simulation World at a tick boundary.
+/// - `window` — executed by the window World (input, panels, cameras,
+///   viewports); it never mutates simulation state directly.
+///
+/// Optional keywords:
 ///
 /// - `default` — also derive `Default` and emit `#[serde(default)]` so
 ///   omitted wire fields use the Rust command's semantic defaults.
 ///   ```ignore
-///   #[Command(default)]
+///   #[Command(default, simulation)]
 ///   pub struct OpenFile { pub path: String, pub doc_id: DocumentId }
 ///   ```
 #[proc_macro_attribute]
@@ -112,11 +119,11 @@ pub fn Command(attr: TokenStream, item: TokenStream) -> TokenStream {
         .into();
     }
     for kw in &keywords {
-        if !matches!(*kw, "default" | "reflect_default") {
+        if !matches!(*kw, "default" | "reflect_default" | "simulation" | "window") {
             return syn::Error::new_spanned(
                 &input,
                 format!(
-                    "unknown #[Command] keyword: `{}` (expected `default` or `reflect_default`)",
+                    "unknown #[Command] keyword: `{}` (expected `simulation`, `window`, `default` or `reflect_default`)",
                     kw
                 ),
             )
@@ -124,6 +131,19 @@ pub fn Command(attr: TokenStream, item: TokenStream) -> TokenStream {
             .into();
         }
     }
+    // Every command declares the World that executes it.
+    let owner = match (keywords.contains("simulation"), keywords.contains("window")) {
+        (true, false) => quote!(::lunco_core::WorldOwner::Simulation),
+        (false, true) => quote!(::lunco_core::WorldOwner::Window),
+        _ => {
+            return syn::Error::new_spanned(
+                &input,
+                "#[Command] needs exactly one owner keyword: `simulation` or `window`",
+            )
+            .to_compile_error()
+            .into();
+        }
+    };
 
     let fields = match &input.data {
         Data::Struct(ds) => match &ds.fields {
@@ -190,7 +210,7 @@ pub fn Command(attr: TokenStream, item: TokenStream) -> TokenStream {
     } else {
         quote!(#[reflect(Event, bevy::reflect::ReflectDeserialize, bevy::reflect::ReflectSerialize)])
     };
-    let api_marker = quote!(#[reflect(@::lunco_core::ApiCommandMarker)]);
+    let api_marker = quote!(#[reflect(@::lunco_core::ApiCommandMarker { owner: #owner })]);
 
     // `#[serde(crate = "...")]` tells the serde derive where to find
     // the `serde` crate items it generates references to. Required

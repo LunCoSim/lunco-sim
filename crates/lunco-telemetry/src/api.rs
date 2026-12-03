@@ -103,6 +103,10 @@ fn parse_channel_key(key: &str) -> Option<(ChannelOwner, &str)> {
 pub(crate) struct ListTelemetryChannelsProvider;
 
 impl ApiQueryProvider for ListTelemetryChannelsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListTelemetryChannels"
     }
@@ -205,6 +209,10 @@ impl ApiQueryProvider for ListTelemetryChannelsProvider {
 pub(crate) struct QueryTelemetryHistoryProvider;
 
 impl ApiQueryProvider for QueryTelemetryHistoryProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "QueryTelemetryHistory"
     }
@@ -318,6 +326,10 @@ impl ApiQueryProvider for QueryTelemetryHistoryProvider {
 pub(crate) struct ExportTelemetryRecordingProvider;
 
 impl ApiQueryProvider for ExportTelemetryRecordingProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ExportTelemetryRecording"
     }
@@ -456,6 +468,10 @@ fn optional_limit(
 pub(crate) struct SimulationTimingProfileProvider;
 
 impl ApiQueryProvider for SimulationTimingProfileProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "SimulationTimingProfile"
     }

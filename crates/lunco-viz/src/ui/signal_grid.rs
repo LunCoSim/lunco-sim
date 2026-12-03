@@ -33,7 +33,7 @@ pub struct SignalGridEntry {
 /// An admitted channel with no samples yet renders its native waiting state.
 /// Prepare first, inspect the returned plot identities with InspectSignalGrid,
 /// then use ConfigureLinePlot for each plot's existing appearance settings.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ConfigureSignalGrid {
     pub grid: u64,
     pub title: String,
@@ -318,6 +318,10 @@ fn grid_time_span(
 pub(crate) struct InspectSignalGridProvider;
 
 impl lunco_api::queries::ApiQueryProvider for InspectSignalGridProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectSignalGrid"
     }

@@ -21,7 +21,7 @@ const PRIMARY_HUD: u64 = 1;
 
 /// Choose measured parameters and control their native viewport graphs.
 /// Omitted fields retain state; an empty signal list clears the selection.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetGraphHud {
     /// Omission selects the primary HUD, creating it on first use.
     pub hud: Option<u64>,
@@ -161,11 +161,11 @@ pub fn workspace_ids(world: &World) -> Vec<u64> {
 }
 
 /// Add an independent, initially empty telemetry HUD. Returns its instance id.
-#[Command(default)]
+#[Command(default, window)]
 pub struct CreateGraphHud {}
 
 /// Close one HUD and release only its native grid and plots.
-#[Command(default)]
+#[Command(default, window)]
 pub struct RemoveGraphHud {
     pub hud: u64,
 }
@@ -1053,6 +1053,10 @@ pub fn draw_graph_hud(world: &mut World, state: &mut SystemState<EguiContexts>) 
 pub(crate) struct InspectGraphHudProvider;
 
 impl lunco_api::queries::ApiQueryProvider for InspectGraphHudProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectGraphHud"
     }

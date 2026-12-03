@@ -1281,7 +1281,7 @@ pub fn render_appearance_menu(
 
 /// Configure a native plot through the same persisted style used by its UI.
 /// Omitted fields retain their values; an empty title restores automatic labels.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ConfigureLinePlot {
     pub plot: u64,
     pub x_label: Option<String>,
@@ -1445,7 +1445,7 @@ fn on_configure_line_plot(
 
 /// Edit an existing live signal binding's presentation. Source identity and
 /// samples stay unchanged; the ordinary binding persists the label and colour.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ConfigurePlotBinding {
     pub plot: u64,
     pub signal: String,

@@ -11,7 +11,7 @@ use lunco_workbench_file_dialog::{
 };
 
 /// Export an immutable UTF-8 snapshot. An empty path opens a save dialog.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ExportText {
     pub suggested_name: String,
     pub content: String,

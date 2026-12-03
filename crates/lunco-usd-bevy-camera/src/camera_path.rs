@@ -345,7 +345,7 @@ pub enum CameraPathAction {
 /// A scene can therefore author a separate short `BasisCurves` path per shot and
 /// drive each independently. Nothing in the campaign does that yet — noted so
 /// whoever authors shots next knows they are no longer stuck with one long curve.
-#[Command(default)]
+#[Command(default, window)]
 pub struct CameraPathTransport {
     /// The path prim's USD path (e.g. `/World/Shots/Shot01`), or just its leaf
     /// (`Shot01`).

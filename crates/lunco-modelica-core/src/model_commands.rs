@@ -30,7 +30,7 @@ use lunco_modelica_document::ModelicaDocument;
 /// live-session acknowledgement includes the target and admission stamp, and
 /// its live commit uses the co-simulation layered-input owner, including
 /// controller/program priority. Editor-only models retain their port writer.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetModelInput {
     /// Document id; zero selects the documented active-document default.
     pub doc_id: DocumentId,

@@ -553,7 +553,7 @@ fn publication_owner(
 
 /// Set the persistent one-line hint. Empty `text` clears it. Rhai: `hint(msg)`
 /// / `clear_hint()`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetHint {
     /// Scene card id. Omitted/empty uses the calling script's own card.
     #[serde(default)]
@@ -567,7 +567,7 @@ pub struct SetHint {
 /// (one objective per line). Empty clears it. Rhai: `objectives_hud(list)` —
 /// the prelude formats the list into this block and also auto-publishes it from
 /// declarative `mission(me, ctx)` state.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetObjectives {
     /// Scene card id. Omitted/empty uses the calling script's own card.
     #[serde(default)]
@@ -591,7 +591,7 @@ pub struct GuidedHudAction {
 /// Replace the HUD's authored action buttons. All buttons dispatch their id to
 /// one registered one-argument Rhai tool hook; an empty `actions` list clears
 /// the buttons.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetGuidedHudActions {
     /// Scene card id. Omitted/empty uses the calling script's own card.
     #[serde(default)]
@@ -608,7 +608,7 @@ pub struct SetGuidedHudActions {
 
 /// Set the whole card's perspective scope. Empty `perspectives` allows all.
 /// Unknown perspective ids reject without changing the card.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetGuidedHudPerspectives {
     /// Scene card id. Omitted/empty uses the calling script's own card.
     #[serde(default)]
@@ -620,11 +620,11 @@ pub struct SetGuidedHudPerspectives {
 
 /// Inspect authored cards and the same visibility/input decision used by rendering.
 /// Includes the active anchored tour's Twin owner, step and target.
-#[Command(default)]
+#[Command(default, window)]
 pub struct InspectGuidedHud {}
 
 /// Configure one named scene-owned card. Omitted fields retain their values.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetGuidedHudLayout {
     pub hud: String,
     /// Human-readable title shown in the card and HUD menu.

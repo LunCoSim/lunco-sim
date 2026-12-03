@@ -45,7 +45,7 @@ use super::{entity_for_doc, resolve_doc_or_active};
 /// an already-compiled model with the same current source closure and target skips the worker dispatch unless
 /// `force`. A dispatched compile leaves the model paused/ready unless the
 /// request carries explicit Run intent; failures use `DocumentDiagnostics`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct CompileModel {
     /// The document to compile. Unassigned (`0` over the API) means the
     /// **active** document, which is what a toolbar click and a headless
@@ -834,19 +834,19 @@ pub fn on_compile_model(
 /// A separate Step-one-frame command is intentionally deferred until
 /// #59 (named experiments / Runs panel) lands — the infrastructure
 /// for a "force one step" flag is better designed alongside that.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct PauseActiveModel {
     pub doc_id: DocumentId,
 }
 
 /// See [`PauseActiveModel`].
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ResumeActiveModel {
     pub doc_id: DocumentId,
 }
 
 /// See [`PauseActiveModel`].
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ResetActiveModel {
     pub doc_id: DocumentId,
 }
@@ -860,7 +860,7 @@ pub struct ResetActiveModel {
 /// a later Pause or Resume. [`CompileModel`] defaults to paused installation;
 /// [`ResumeActiveModel`] unpauses without compiling.
 /// Invalid document, parse or class selection rejects before changing run intent.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RunActiveModel {
     pub doc_id: DocumentId,
     /// Optional explicit target class, forwarded to the compile.
@@ -869,7 +869,7 @@ pub struct RunActiveModel {
 
 /// Reset the installed instance to `t=0` and resume after its exact checked
 /// initialization completes. A later Pause or Resume supersedes this run intent.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RestartActiveModel {
     pub doc_id: DocumentId,
 }
@@ -1127,7 +1127,7 @@ pub fn on_restart_active_model(
 /// wasm, std::thread on native). The result is stored as an Experiment
 /// in [`lunco_experiments::ExperimentRegistry`]. See
 /// `docs/architecture/25-experiments.md`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct FastRunActiveModel {
     pub doc_id: DocumentId,
     /// Target class. When `None`, resolves via drilled-in class or picker.
@@ -1660,7 +1660,7 @@ pub fn on_fast_run_active_model(trigger: On<FastRunActiveModel>, mut commands: C
 /// - `qualified` `None` → use the dialog's pre-selected candidate.
 /// - `qualified` set    → pick that class (must be one of the candidates).
 /// - `cancel` `true`    → just close the dialog without running.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ConfirmClassPicker {
     /// Class to pick. `None` = the dialog's pre-selected candidate.
     pub qualified: Option<String>,
@@ -1747,7 +1747,7 @@ pub fn on_confirm_class_picker(trigger: On<ConfirmClassPicker>, mut commands: Co
 /// `experiment_id` once the run has been registered. The numerical solve stays
 /// asynchronous; observe it through `RunStatus` and read it with
 /// `GetExperimentResult`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RunExperiment {
     /// Target document. Unassigned → the active document.
     pub doc_id: DocumentId,
@@ -1879,7 +1879,7 @@ pub fn on_run_experiment(trigger: On<RunExperiment>, mut commands: Commands) {
 /// Cancel in-flight batch run(s). Signals the runner's cancel flag, which is
 /// honored at compile boundaries and on every solver step; the run then ends
 /// `Cancelled`. Target a specific run by `experiment_id`, or set `all`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct CancelExperiment {
     /// Cancel one run by id (uuid string). Ignored when `all` is set.
     pub experiment_id: Option<String>,
@@ -1907,7 +1907,7 @@ pub fn on_cancel_experiment(trigger: On<CancelExperiment>, mut commands: Command
 /// Remove experiment record(s) from the registry. Terminal runs only —
 /// in-flight runs (via id / `all`) are skipped; cancel them first. Scope by
 /// `experiment_id`, `doc` (every run for that doc's twin), or `all`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct DeleteExperiment {
     pub experiment_id: Option<String>,
     pub doc_id: Option<DocumentId>,
@@ -1971,7 +1971,7 @@ pub fn on_delete_experiment(trigger: On<DeleteExperiment>, mut commands: Command
 /// Rename an experiment run in the [`ExperimentRegistry`]. Mirrors
 /// `DeleteExperiment`'s id-as-string addressing so the same value the UI
 /// holds (and API callers pass) resolves the run.
-#[Command(default)]
+#[Command(default, window)]
 pub struct RenameExperiment {
     /// Target run id (the `ExperimentId`'s inner value as a string).
     pub experiment_id: String,

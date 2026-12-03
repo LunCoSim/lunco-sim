@@ -40,6 +40,7 @@ pub mod participation;
 pub mod pose;
 pub mod raycast;
 pub mod readiness;
+pub mod snapshot;
 pub mod spatial;
 pub mod support;
 pub use assembly::{
@@ -1199,6 +1200,7 @@ pub struct PhysicsGatePlugin;
 impl Plugin for PhysicsGatePlugin {
     fn build(&self, app: &mut App) {
         avian_backend::install(app);
+        snapshot::install(app);
         joint_reaction::install(app);
         pose::register_spatial_query_providers(app);
         kinematics::install(app);

@@ -33,7 +33,7 @@ pub struct InteractiveExitHandler {
 /// on every binary — a windowless host cannot fall back to closing a window.
 /// Hosts with extra work to do on the way out (cancel in-flight compiles, prompt
 /// to save) observe the same command and do their part.
-#[Command(default)]
+#[Command(default, window)]
 pub struct Exit {
     /// Skip the interactive save prompt and exit immediately.
     pub force: bool,
@@ -60,7 +60,7 @@ pub fn on_exit(
 
 /// API readiness probe. Answers as soon as the command core is up, on every
 /// build — windowed, headless, or wasm.
-#[Command(default)]
+#[Command(default, window)]
 pub struct Ping {}
 
 #[on_command(Ping)]

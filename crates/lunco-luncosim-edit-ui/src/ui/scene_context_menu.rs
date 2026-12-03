@@ -38,6 +38,10 @@ impl SceneContextMenuState {
 /// Inspect the currently open menu and its painted button centers in window coordinates.
 pub(crate) struct InspectSceneContextMenu;
 impl lunco_api::queries::ApiQueryProvider for InspectSceneContextMenu {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectSceneContextMenu"
     }

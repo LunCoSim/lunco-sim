@@ -8,7 +8,7 @@ use lunco_doc::DocumentId;
 use lunco_modelica_document::ModelicaOp;
 
 /// Rename a top-level class within an open Modelica document.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RenameModelicaClass {
     pub doc_id: DocumentId,
     pub old_name: String,

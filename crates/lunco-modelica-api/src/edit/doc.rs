@@ -69,7 +69,7 @@ pub struct ToolScratchDocuments(HashSet<DocumentId>);
 /// Create an untitled Modelica document without requiring the workbench UI.
 /// UI hosts may additionally open a tab; headless/script hosts use the same
 /// document registry and lifecycle path for generated or scratch models.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct CreateScratchModelicaDocument {
     pub source: String,
     pub name: String,
@@ -78,7 +78,7 @@ pub struct CreateScratchModelicaDocument {
 /// Persist an API-owned scratch document as a Modelica file inside the active
 /// Twin. This keeps document persistence available to native HTML/Rhai tools
 /// in headless hosts that do not install the Modelica editor UI plugin.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SaveScratchModelicaDocument {
     pub doc_id: DocumentId,
     pub path: String,
@@ -191,7 +191,7 @@ pub fn on_create_scratch_modelica_document(
 /// the shared document lifecycle, including its linked execution entities.
 /// Completed results remain under the experiment history owner. Saved documents
 /// continue through the ordinary document close flow.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct CloseScratchModelicaDocument {
     pub doc_id: DocumentId,
 }
@@ -280,7 +280,7 @@ pub fn forget_tool_scratch_document(
 }
 
 /// Replace an open document's entire source text.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetDocumentSource {
     pub doc_id: DocumentId,
     pub source: String,

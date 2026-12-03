@@ -22,8 +22,7 @@
 use crate::diagnostic_visuals::{DiagnosticVisualKind, DiagnosticVisualStore};
 use avian3d::dynamics::joints::{DistanceJoint, SphericalJoint};
 use avian3d::prelude::{
-    FixedJoint, JointAnchor, JointForces, JointFrame, LinearVelocity, PrismaticJoint,
-    RevoluteJoint, RigidBody,
+    FixedJoint, JointAnchor, JointFrame, PrismaticJoint, RevoluteJoint, RigidBody,
 };
 use bevy::prelude::*;
 use lunco_mobility::{JointedWheelTire, WheelBodyMount, WheelRaycast};
@@ -195,20 +194,25 @@ pub fn draw_wheel_force_viz(
     mut gizmos: Gizmos,
     settings: Res<DiagnosticVisualStore>,
     q_physical: Query<
-        (&GlobalTransform, Option<&LinearVelocity>, &JointedWheelTire),
+        (
+            &GlobalTransform,
+            Option<&lunco_core::GlobalEntityId>,
+            &JointedWheelTire,
+        ),
         With<PhysicalWheel>,
     >,
     q_raycast: Query<
         (
             &GlobalTransform,
-            Option<&LinearVelocity>,
+            Option<&lunco_core::GlobalEntityId>,
             &WheelRaycast,
             &WheelBodyMount,
         ),
         With<WheelRaycast>,
     >,
     q_bodies: Query<&GlobalTransform, With<RigidBody>>,
-    q_joint_forces: Query<&JointForces>,
+    q_ids: Query<&lunco_core::GlobalEntityId>,
+    snapshots: Res<lunco_physics::snapshot::SimSnapshots>,
 ) {
     if !settings.builtin_enabled(DiagnosticVisualKind::WheelForces) {
         return;
@@ -225,23 +229,33 @@ pub fn draw_wheel_force_viz(
             BOX_COLOR,
         );
     };
-    let draw_velocity = |gizmos: &mut Gizmos, pos: Vec3, vel: Option<&LinearVelocity>| {
-        let Some(vel) = vel else { return };
-        let velocity = Vec3::new(vel.0.x as f32, vel.0.y as f32, vel.0.z as f32);
-        if let Some(dir) = arrow_vector(velocity, METERS_PER_MPS) {
-            gizmos.arrow(pos, pos + dir, VELOCITY_COLOR);
-        }
-    };
+    // Velocity comes from the completed-tick snapshot and narrows to f32 at
+    // the gizmo render boundary.
+    let draw_velocity =
+        |gizmos: &mut Gizmos, pos: Vec3, id: Option<&lunco_core::GlobalEntityId>| {
+            let Some(body) = id.and_then(|id| snapshots.body(*id)) else {
+                return;
+            };
+            let velocity = body.linear_velocity.as_vec3();
+            if let Some(dir) = arrow_vector(velocity, METERS_PER_MPS) {
+                gizmos.arrow(pos, pos + dir, VELOCITY_COLOR);
+            }
+        };
 
     for (tf, vel, tire) in q_physical.iter() {
         let pos = tf.translation();
         draw_box(&mut gizmos, pos);
         // Physical-wheel tire forces are applied through the wheel body, while
         // the revolute joint carries the solved reaction. Read that explicit
-        // Avian writeback instead of treating the body accumulator as a wheel
-        // force. The authored wheel joint owns this optional readback.
-        if let Ok(joint_forces) = q_joint_forces.get(tire.drive_joint) {
-            if let Some(dir) = arrow_vector(joint_forces.force(), 1.0 / NEWTONS_PER_METER) {
+        // reaction from the completed-tick snapshot instead of treating the body
+        // accumulator as a wheel force. The authored wheel joint owns this
+        // optional readback.
+        let reaction = q_ids
+            .get(tire.drive_joint)
+            .ok()
+            .and_then(|id| snapshots.joint(*id));
+        if let Some(reaction) = reaction {
+            if let Some(dir) = arrow_vector(reaction.force.as_vec3(), 1.0 / NEWTONS_PER_METER) {
                 gizmos.arrow(pos, pos + dir, JOINT_FORCE_COLOR);
             }
         }

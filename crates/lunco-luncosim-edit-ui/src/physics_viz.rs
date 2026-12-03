@@ -9,13 +9,11 @@
 //!
 //! ## Scope today
 //!
-//! - **Velocity arrow** — `LinearVelocity` * scale, drawn from the
+//! - **Velocity arrow** — snapshot linear velocity * scale, drawn from the
 //!   entity's GlobalTransform translation. Always-readable for every
 //!   dynamic body; the demo signal that motion is real.
-//! - **Force arrow** — `ConstantForce` * scale, same origin. Only
-//!   visible on bodies that have an applied constant force (balloon
-//!   lift, cosim-driven thrust). Bodies without one simply don't
-//!   draw a force arrow even when the flag is on.
+//! - **Force arrow** — snapshot integration increment * mass, same
+//!   origin: the force integrated during the completed tick.
 //!
 //! Both flags live in the per-entity [`PhysicsArrows`] component so a
 //! consumer can independently toggle each. Per-class / global
@@ -26,15 +24,14 @@
 //! ## Why not in `lunco-viz`?
 //!
 //! `lunco-viz` is intentionally physics-agnostic so the modelica
-//! workbench bin doesn't carry avian3d. This module *needs*
-//! avian3d's `LinearVelocity` / `ConstantForce`. Sandbox-edit
-//! already depends on avian3d and composes the transform-gizmo UI package,
-//! so it remains the natural home for this physics-specific visualization.
+//! workbench bin doesn't carry avian3d. This module reads body state from
+//! the `lunco-physics` completed-tick snapshot, so it stays beside the other
+//! physics-specific editor visuals.
 
 use crate::diagnostic_visuals::{DiagnosticVisualKind, DiagnosticVisualStore};
-use avian3d::dynamics::integrator::VelocityIntegrationData;
-use avian3d::prelude::{ComputedMass, LinearVelocity, RigidBody};
+use avian3d::prelude::RigidBody;
 use bevy::prelude::*;
+use lunco_physics::snapshot::SimSnapshots;
 
 /// Per-entity opt-in for physics-state visualization arrows.
 ///
@@ -45,7 +42,7 @@ use bevy::prelude::*;
 #[reflect(Component, Default)]
 pub struct PhysicsArrows {
     /// Draw a green arrow from the entity's COM in the direction of
-    /// `LinearVelocity`, length proportional to magnitude.
+    /// its linear velocity, length proportional to magnitude.
     pub velocity: bool,
     /// Draw an orange arrow from the entity's COM in the direction
     /// of `ConstantForce`, length proportional to magnitude. No-op
@@ -148,8 +145,8 @@ const MARKER_COLOR: Color = Color::srgb(1.0, 1.0, 0.3);
 /// gated by component presence so a 1000-entity scene with zero
 /// `PhysicsArrows` pays effectively nothing.
 ///
-/// **Force read source:** uses Avian's `VelocityIntegrationData::linear_increment`
-/// multiplied by `ComputedMass`. This is the integration accumulator exposed at
+/// **Force read source:** the snapshot's integration increment multiplied by
+/// its mass. This is the integration accumulator exposed at
 /// the render boundary, not a decomposition of contact or joint reactions. It
 /// is therefore shown as a bounded body-level diagnostic only; wheel-level
 /// diagnostics use their realization-specific solved force fields.
@@ -159,15 +156,15 @@ pub fn draw_physics_arrows(
     q: Query<(
         &PhysicsArrows,
         &GlobalTransform,
-        Option<&LinearVelocity>,
-        Option<&VelocityIntegrationData>,
-        Option<&ComputedMass>,
+        Option<&lunco_core::GlobalEntityId>,
     )>,
+    snapshots: Res<SimSnapshots>,
 ) {
     if !settings.builtin_enabled(DiagnosticVisualKind::PhysicsArrows) {
         return;
     }
-    for (flags, gtf, vel, integration, mass) in q.iter() {
+    for (flags, gtf, id) in q.iter() {
+        let body = id.and_then(|id| snapshots.body(*id));
         // Render arrows from a point ABOVE the body's COM so they're
         // visibly outside the mesh. Without this offset, arrows
         // shorter than the body's bounding box are buried inside.
@@ -190,20 +187,18 @@ pub fn draw_physics_arrows(
             MARKER_COLOR,
         );
         if flags.velocity {
-            if let Some(v) = vel {
-                let vector = Vec3::new(v.0.x as f32, v.0.y as f32, v.0.z as f32);
+            if let Some(body) = body {
+                let vector = body.linear_velocity.as_vec3();
                 if let Some(dir) = bounded_arrow(vector, METERS_PER_MPS) {
                     gizmos.arrow(origin, origin + dir, VELOCITY_COLOR);
                 }
             }
         }
         if flags.force {
-            if let (Some(integ), Some(m)) = (integration, mass) {
+            if let Some(body) = body {
                 // F = m * a where a is the world-space acceleration
                 // accumulated from forces this tick.
-                let a = integ.linear_increment;
-                let mass_scalar = m.value() as f32;
-                let force = Vec3::new(a.x as f32, a.y as f32, a.z as f32) * mass_scalar;
+                let force = (body.linear_increment * body.mass).as_vec3();
                 if let Some(dir) = bounded_arrow(force, METERS_PER_NEWTON) {
                     gizmos.arrow(origin, origin + dir, FORCE_COLOR);
                 }

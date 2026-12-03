@@ -41,7 +41,7 @@ impl Default for FmuLimits {
 /// External FMU admission. Initial values use FMU starts unless explicitly
 /// overridden. Communication is one physics tick by default, with intentional
 /// subrates expressed as positive integer tick counts rather than another Hz clock.
-#[Command]
+#[Command(simulation)]
 pub struct LoadFmu {
     pub source: String,
     pub name: String,
@@ -60,7 +60,7 @@ fn one_tick() -> u32 {
 }
 
 /// Pause one native participant's child clock without changing master transport.
-#[Command]
+#[Command(simulation)]
 pub struct SetFmuPaused {
     #[authz_target]
     pub target: Entity,

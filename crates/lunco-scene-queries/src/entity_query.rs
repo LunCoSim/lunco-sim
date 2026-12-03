@@ -23,6 +23,10 @@ use lunco_usd_bevy_scene::UsdPrimPath;
 pub struct QueryEntityProvider;
 
 impl ApiQueryProvider for QueryEntityProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "QueryEntity"
     }

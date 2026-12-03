@@ -145,7 +145,7 @@ impl TerrainOverlayParams {
 /// could not represent "omitted" for `enabled` — `#[Command(default)]` gave it
 /// `false`, so a re-tune like `{"cliff_deg":25}` silently turned the overlay OFF —
 /// and it made `opacity: 0` unsettable.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetTerrainOverlay {
     pub enabled: Option<bool>,
     pub safe_deg: Option<f32>,

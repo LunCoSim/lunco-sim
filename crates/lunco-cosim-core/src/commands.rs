@@ -24,7 +24,7 @@ pub struct ReleaseControlInputs {
 /// lander, or any other endpoint is controlled by writing the input names it
 /// declares. The receiver applies writes through its authoritative port
 /// backend. `seq` and `tick` carry prediction bookkeeping for networked input.
-#[Command]
+#[Command(simulation)]
 pub struct SetPorts {
     /// The entity whose input ports are written.
     #[authz_target]
@@ -63,7 +63,7 @@ pub struct PortInputBatch {
 /// Available on authoritative simulation hosts, or exclusively local embodiments.
 /// Shared client and authenticated network batches reject without mutation;
 /// ordered network controls use single-target SetPorts, ReleasePort and ReleaseControl.
-#[Command]
+#[Command(simulation)]
 pub struct SetPortsBatch {
     /// Every endpoint participating in the atomic transaction and local authority checks.
     pub batches: Vec<PortInputBatch>,
@@ -74,7 +74,7 @@ pub struct SetPortsBatch {
 }
 
 /// Release the named input-port holds and hand that port back to its wiring.
-#[Command]
+#[Command(simulation)]
 pub struct ReleasePort {
     /// The entity whose hold is released.
     #[authz_target]
@@ -100,7 +100,7 @@ pub struct ReleasePort {
 
 /// Release all local input holds for an endpoint and return its inputs to the
 /// authored wiring. This command does not write a replacement value.
-#[Command]
+#[Command(simulation)]
 pub struct ReleaseControl {
     /// The endpoint whose local input holds are released.
     #[authz_target]

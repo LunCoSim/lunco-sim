@@ -297,13 +297,13 @@ use lunco_core::{Command, on_command, register_commands};
 use lunco_doc::DocumentId;
 
 /// Open a Modelica file and create a tab for it.
-#[Command(default)]                         // ← expands to:
+#[Command(default, simulation)]             // ← expands to:
 pub struct OpenFile {                       //   Event, Reflect, Clone, Debug, Default + serde
     pub path: String,                       //   ReflectDeserialize + serde(default, deny_unknown_fields)
 }
 ```
 
-`#[Command]` (no `default`) when the struct can't sensibly default. Use `#[Command(default)]` (the common case) so the HTTP API can fill in omitted fields. Empty unit-style commands take an empty named-fields body: `pub struct Ping {}`.
+Every command names exactly one owner World: `simulation` (bodies, the editable USD stage, scripts, Modelica, co-simulation, time, sessions) or `window` (input capture, panels, cameras, viewports). A missing or doubled owner is a compile error; the reflected `ApiCommandMarker` carries the `WorldOwner`, and every `ApiQueryProvider` implements `owner()` the same way. Omit `default` when the struct can't sensibly default. Use `default` (the common case) so the HTTP API can fill in omitted fields. Empty unit-style commands take an empty named-fields body: `pub struct Ping {}`.
 
 When UI or other producer packages need to emit a command without depending on
 its runtime implementation, put the `#[Command]` payload in a focused contract

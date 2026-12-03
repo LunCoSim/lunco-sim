@@ -3602,25 +3602,25 @@ fn on_update_profile_rbac(
 }
 
 /// Set Teach Mode command.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetTeachMode {
     pub enabled: bool,
 }
 
 /// Set Follow Mode command.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetFollowMode {
     pub enabled: bool,
 }
 
 /// Set Target Client command.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetTargetClient {
     pub target: Option<u64>,
 }
 
 /// Set Observe Mode command.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetObserveMode {
     pub enabled: bool,
 }
@@ -3659,7 +3659,7 @@ fn on_set_observe_mode(trigger: On<SetObserveMode>, mut settings: ResMut<Tutoria
 }
 
 /// Set Allow Free Movement command.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct SetAllowFreeMovement {
     pub enabled: bool,
 }
@@ -3677,7 +3677,7 @@ fn on_set_allow_free_movement(
 }
 
 /// Set Follow Opt-In command: local consent to be locked by a broadcasting tutor.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetFollowOptIn {
     pub enabled: bool,
 }
@@ -3698,7 +3698,7 @@ fn on_set_follow_opt_in(trigger: On<SetFollowOptIn>, mut settings: ResMut<Tutori
 }
 
 /// Share Perspective command (Look-At).
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SharePerspective {}
 
 #[lunco_core::on_command(SharePerspective)]

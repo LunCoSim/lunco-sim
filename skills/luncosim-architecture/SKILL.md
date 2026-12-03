@@ -551,6 +551,16 @@ The celestial hierarchy must not wait on interactive input bindings: invalid
 bindings may withhold the optional observer camera, but must not suppress the
 finite targets consumed by physics and Modelica.
 
+### World owners and the tick snapshot
+
+Every `#[Command]` names its owner World, `simulation` or `window`, and every
+`ApiQueryProvider` implements `owner()`. Simulation owns bodies, the editable
+USD stage, scripts, Modelica, co-simulation, time and sessions; window owns
+input capture, panels, cameras and viewports. Presentation reads body motion
+from `lunco_physics::snapshot::SimSnapshots` (keyed by `GlobalEntityId`, f64,
+published after `FixedCycleVerificationSet`), not from Avian components. See
+[`63`](../../docs/architecture/63-simulation-thread-ownership.md) §6.
+
 ### Runtime scopes, cycles, and publication boundaries
 
 Use the shared `lunco_runtime_context::RuntimeScope` and

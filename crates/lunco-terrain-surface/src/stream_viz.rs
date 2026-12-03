@@ -2154,7 +2154,7 @@ fn snap_band(morph_end: f32, morph_ratio: f32) -> (f32, f32, u32) {
 /// command bus used by the Graphics settings menu. Omitted values remain
 /// unchanged; an invalid candidate is rejected as a whole instead of being
 /// clamped into an undocumented quality level.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetTerrainRenderingQuality {
     pub tile_resolution: Option<usize>,
     pub cinematic_resolution: Option<usize>,

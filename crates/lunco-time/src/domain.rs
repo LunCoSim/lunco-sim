@@ -701,7 +701,7 @@ fn spawn_animation_preview(mut commands: Commands) {
 /// [`Playback::start`] rather than a literal `0.0`: [`step_playhead`] clamps to
 /// `[start, end]`, so on a clip whose range starts late a hardcoded 0 lands
 /// outside the range and snaps forward on the next step.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ControlAnimation {
     /// Which driven domain to control. `None` = the shared [`AnimationPreview`].
     ///
@@ -796,7 +796,7 @@ pub fn apply_control_animation(pb: &mut Playback, cmd: &ControlAnimation) -> Res
 /// live simulation rate controlled by [`SetTimeTransport`]. `Realtime` keeps
 /// the normal wall-clock cadence; `MaxSpeed` lets headless, recording, and test
 /// hosts run the fixed lattice without an intentional wall-clock wait.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetSimulationExecutionMode {
     /// Host execution policy.
     pub mode: lunco_core_runtime::SimulationExecutionMode,
@@ -829,7 +829,7 @@ fn on_set_simulation_execution_mode(
 /// exposed on the API/MCP and wrapped by the rhai prelude verbs
 /// `pause()`/`play()`/`set_rate()`, so a cutscene or a "reload-then-pause"
 /// one-liner can freeze the world.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetTimeTransport {
     /// Play (`Some(true)`) / pause (`Some(false)`); `None` leaves it.
     #[serde(default)]
@@ -968,7 +968,7 @@ fn apply_time_transport(
 
 /// Rate-scale or seek the celestial child of [`WorldTime`]. The command cannot
 /// re-parent it to wall time or another domain.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetCelestialClock {
     /// Rate relative to the selected parent, bounded to ±100,000×.
     pub scale: Option<f64>,
@@ -1091,7 +1091,7 @@ fn on_set_celestial_clock(
 /// the mission origin and the calendar anchor at the CURRENT tick, so the sim
 /// jumps to that date without a tick discontinuity. Scene-time policy applies
 /// its selected epoch through [`crate::ApplySceneTimeSelection`].
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetMissionEpoch {
     /// Absolute epoch, Julian Date (TDB).
     pub epoch_jd: f64,

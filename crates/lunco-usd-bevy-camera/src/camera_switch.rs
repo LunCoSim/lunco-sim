@@ -386,7 +386,7 @@ impl ViewportCameraSelection {
 /// Works with no avatar present. `name` matches the full USD prim path *or*
 /// its leaf, so a cutscene can `set_camera("ChaseCam")` to reach
 /// `/World/Rover/ChaseCam`, or `set_camera("WideShot")` for a scene camera.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetActiveCamera {
     /// Camera name (full USD prim path or its leaf).
     pub name: String,
@@ -396,18 +396,18 @@ pub struct SetActiveCamera {
 ///
 /// Unlike [`SetActiveCamera`], this takes ownership from the authored director
 /// until [`ResumeCameraDirector`] is requested.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetUserCamera {
     /// Camera name (full USD prim path or its leaf).
     pub name: String,
 }
 
 /// Explicitly show the local avatar camera.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ObserveAvatar {}
 
 /// Return presentation ownership to the authored camera director.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ResumeCameraDirector {}
 
 /// Internal trigger: bind `.0` as the viewport's active camera. Both the

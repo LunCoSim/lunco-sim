@@ -668,6 +668,10 @@ fn parse(
 struct InspectWorkbench;
 #[cfg(feature = "api")]
 impl lunco_api::ApiQueryProvider for InspectWorkbench {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectWorkbench"
     }

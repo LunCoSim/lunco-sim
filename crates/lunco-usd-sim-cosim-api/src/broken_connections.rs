@@ -63,6 +63,10 @@ impl IntoApiValue for RejectedScalar {
 pub(crate) struct BrokenConnectionsProvider;
 
 impl ApiQueryProvider for BrokenConnectionsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetBrokenConnections"
     }

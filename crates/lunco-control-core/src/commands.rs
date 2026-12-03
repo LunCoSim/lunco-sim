@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use lunco_core::Command;
 
 /// Acquire an authored control endpoint for a control producer.
-#[Command]
+#[Command(simulation)]
 pub struct AcquireControl {
     /// The producer that receives the control relationship. `None` resolves to
     /// the local embodiment on the authoritative application.
@@ -25,7 +25,7 @@ fn default_true() -> bool {
 }
 
 /// Release the control relationship held by a producer.
-#[Command]
+#[Command(simulation)]
 pub struct ReleaseControlSource {
     /// The producer releasing its control relationship.
     pub source: Entity,

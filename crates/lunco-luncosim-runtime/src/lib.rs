@@ -396,7 +396,9 @@ pub fn install_dataset_provisioning(app: &mut App) {
     app.add_systems(
         Update,
         bind_dataset_plan_policy
-            .run_if(bevy::ecs::schedule::common_conditions::resource_changed::<ScriptedPolicyRegistry>)
+            .run_if(
+                bevy::ecs::schedule::common_conditions::resource_changed::<ScriptedPolicyRegistry>,
+            )
             .before(lunco_assets::datasets::DatasetPlanAdmission),
     );
 }
@@ -1118,7 +1120,7 @@ fn sync_policy_synthesizers(
 }
 
 /// Author or hot-replace a Rhai policy as a `LunCoPolicy` USD prim.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct SetRhaiPolicy {
     /// Prim name under the mounted scene's `Policies` scope.
     pub name: String,

@@ -65,7 +65,7 @@ use lunco_workspace::{WorkspaceResource, rename::RenameTwinEntry};
 /// Dispatches [`ShowOpenFilePicker`] which triggers the picker via
 /// [`lunco_workbench_file_dialog::request_pick`]. On success, the file dialog resolves to
 /// [`OpenFile`] with the chosen path.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ShowOpenFilePicker {}
 
 /// Request a system "Open Folder" dialog.
@@ -73,7 +73,7 @@ pub struct ShowOpenFilePicker {}
 /// Dispatches [`ShowOpenFolderPicker`] which triggers the picker via
 /// [`lunco_workbench_file_dialog::request_pick`]. On success, the file dialog resolves to
 /// [`OpenFolder`] with the chosen path.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ShowOpenFolderPicker {}
 
 // `NewDocument` and `OpenFile` are document-lifecycle verbs, not UI: their
@@ -92,7 +92,7 @@ use lunco_doc_bevy::{NewDocument, OpenFile};
 /// fragment). The headless HTTP API exposes the read-only `GetShareLink`
 /// query separately; it returns the URL in its `data` payload instead of
 /// touching a clipboard.
-#[Command(default)]
+#[Command(default, window)]
 pub struct CopyShareLink {}
 
 /// Save documents in the exact admitted active source scope.
@@ -102,7 +102,7 @@ pub struct CopyShareLink {}
 /// observer. Untitled documents in a local active Twin are written under that
 /// root using their workspace title. Other admitted drafts use their domain's
 /// Save-As action. Retired and different-scope documents are excluded.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SaveAll {}
 
 /// Promote the current session into a Twin at `folder`.
@@ -110,7 +110,7 @@ pub struct SaveAll {}
 /// Writes `twin.toml`, saves documents in the admitted active source scope, and
 /// declares the first open USD document as the default scene. Empty
 /// `folder` triggers a folder picker.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SaveAsTwin {
     /// Target folder for the new Twin's `twin.toml`. Empty triggers
     /// the picker.

@@ -33,7 +33,7 @@ use lunco_hooks::HookValue;
 /// path instead of duplicating it.
 /// Programmatic calls receive the allocated `doc_id` in the command result;
 /// opening the corresponding workbench tab remains queued on the UI thread.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct CreateNewScratchModel {
     /// Initial source. `None` → a minimal `model <name> end <name>;` stub.
     pub source: Option<String>,
@@ -46,19 +46,19 @@ pub struct CreateNewScratchModel {
 /// Duplicate a read-only (library) model into a new editable Untitled
 /// document. Unassigned `source_doc_id` (`0` over the API) means the active
 /// document.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct DuplicateModelFromReadOnly {
     pub source_doc_id: DocumentId,
 }
 
 /// Open the same document in a new tab (split / sibling view).
-#[Command(default)]
+#[Command(default, window)]
 pub struct OpenInNewView {
     pub doc_id: DocumentId,
 }
 
 /// Unified open command — dispatches on the URI scheme.
-#[Command(default)]
+#[Command(default, window)]
 pub struct Open {
     pub uri: String,
 }
@@ -1959,7 +1959,7 @@ pub fn on_new_modelica_document(
 /// `-- END --` markers. A diagnostic for API callers that cannot see the host
 /// filesystem. The admitted asynchronous read uses the same native/OPFS
 /// backend and exact runtime lifetime as document sources.
-#[Command(default)]
+#[Command(default, window)]
 pub struct GetFile {
     /// Path to read, resolved the same way document sources are.
     pub path: String,

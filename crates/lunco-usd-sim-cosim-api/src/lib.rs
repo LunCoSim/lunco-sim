@@ -233,6 +233,10 @@ fn resolve_param_entity(world: &World, params: &ApiValue) -> Result<Option<Entit
 pub struct ListPortsProvider;
 
 impl lunco_api::ApiQueryProvider for ListPortsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListPorts"
     }
@@ -306,6 +310,10 @@ impl lunco_api::ApiQueryProvider for ListPortsProvider {
 pub struct GetPortProvider;
 
 impl lunco_api::ApiQueryProvider for GetPortProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetPort"
     }
@@ -388,6 +396,10 @@ fn causal_endpoint_api_value(world: &World, entity: Entity) -> ApiValue {
 pub struct CausalTraceProvider;
 
 impl lunco_api::ApiQueryProvider for CausalTraceProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "CausalTrace"
     }
@@ -671,6 +683,10 @@ impl lunco_api::ApiQueryProvider for CausalTraceProvider {
 pub struct CosimStatusProvider;
 
 impl lunco_api::ApiQueryProvider for CosimStatusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "CosimStatus"
     }
@@ -998,6 +1014,10 @@ impl lunco_api::ApiQueryProvider for CosimStatusProvider {
 pub struct BindingStatusProvider;
 
 impl lunco_api::ApiQueryProvider for BindingStatusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "BindingStatus"
     }
@@ -1366,6 +1386,10 @@ impl lunco_api::ApiQueryProvider for BindingStatusProvider {
 pub struct SceneCameraAuditProvider;
 
 impl lunco_api::ApiQueryProvider for SceneCameraAuditProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "SceneCameraAudit"
     }

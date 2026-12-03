@@ -11,7 +11,7 @@ use lunco_modelica_ui_core::FocusDocumentByName;
 /// positions as one undo-able batch of `SetPlacement` ops — Dymola's
 /// **Edit → Auto Arrange**. The passive open-time fallback stacks components at
 /// the origin, so this is how an imported model gets a readable diagram.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct AutoArrangeDiagram {
     /// Document to arrange; unassigned (`0` over the API) = active.
     pub doc_id: DocumentId,
@@ -19,7 +19,7 @@ pub struct AutoArrangeDiagram {
 
 /// Switch how a document is rendered — source text, diagram canvas, icon, or
 /// documentation.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetViewMode {
     /// Document to switch; unassigned (`0` over the API) = active.
     pub doc_id: DocumentId,
@@ -30,7 +30,7 @@ pub struct SetViewMode {
 
 /// Set the diagram canvas zoom factor directly, bypassing scroll-wheel steps —
 /// for scripted captures that need a repeatable framing.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetZoom {
     /// Document whose canvas to zoom; unassigned (`0` over the API) = active.
     pub doc_id: DocumentId,
@@ -39,7 +39,7 @@ pub struct SetZoom {
 }
 
 /// Zoom and pan the canvas so the whole diagram fits the viewport.
-#[Command(default)]
+#[Command(default, window)]
 pub struct FitCanvas {
     /// Document to fit; unassigned (`0` over the API) = active.
     pub doc_id: DocumentId,
@@ -47,7 +47,7 @@ pub struct FitCanvas {
 
 /// Centre the canvas on one named component — how a screenshot or a review
 /// walkthrough targets a specific part of a large diagram.
-#[Command(default)]
+#[Command(default, window)]
 pub struct FocusComponent {
     /// Document to focus in; unassigned (`0` over the API) = active.
     pub doc_id: DocumentId,
@@ -60,7 +60,7 @@ pub struct FocusComponent {
 }
 
 /// Pan the diagram canvas by an offset, leaving zoom alone.
-#[Command(default)]
+#[Command(default, window)]
 pub struct PanCanvas {
     /// Document to pan; unassigned (`0` over the API) = active.
     pub doc_id: DocumentId,

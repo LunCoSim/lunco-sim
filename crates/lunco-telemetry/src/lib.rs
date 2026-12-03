@@ -151,7 +151,7 @@ fn default_max_sample_deliveries_per_update() -> usize {
 /// addresses every channel with that name — names are not unique across entities, and
 /// "turn off `motor_current` everywhere" is the useful operation. To address exactly one
 /// entity's channel, edit its `Parameter` component directly (the Inspector, a script).
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ControlTelemetry {
     /// Channel name, or `None` for the whole subsystem.
     pub channel: Option<String>,

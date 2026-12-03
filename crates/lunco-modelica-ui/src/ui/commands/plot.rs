@@ -8,7 +8,7 @@ use lunco_core::{Command, on_command};
 /// Open a new plot panel. With `source` set it duplicates that plot's signal
 /// bindings and picked series — "open another view of this, then diverge" —
 /// otherwise it starts from `signals`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct NewPlotPanel {
     /// Panel title. Empty = derived from `source` (`"<title> (copy)"`), or a
     /// default when there is no source.
@@ -24,7 +24,7 @@ pub struct NewPlotPanel {
 }
 
 /// Add one signal to an existing plot panel.
-#[Command(default)]
+#[Command(default, window)]
 pub struct AddSignalToPlot {
     /// `VizId` of the target plot panel.
     pub plot: u64,
@@ -36,7 +36,7 @@ pub struct AddSignalToPlot {
 /// Replace one plot's exact signal selection. Unlike the additive telemetry
 /// action, this also retires earlier live bindings and historical picks, so a
 /// presentation cannot silently mix quantities from a previous analysis.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetPlotSignals {
     pub plot: u64,
     pub signals: Vec<String>,
@@ -46,7 +46,7 @@ pub struct SetPlotSignals {
 
 /// Set the existing historical plot cursor, also consumed by DynamicSelect
 /// diagrams. This selects recorded samples; it never advances a simulation.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetPlotScrubTime {
     /// Zero selects the canonical Modelica graph.
     pub plot: u64,

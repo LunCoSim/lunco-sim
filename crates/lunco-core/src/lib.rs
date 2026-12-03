@@ -50,7 +50,7 @@ pub use assembly::{
 pub use build_identity::BuildIdentity;
 pub use commands::{
     ActiveCommandId, ApiCommandMarker, ClientCommandPolicy, CommandOrigin, CommandOutcome,
-    CommandResults, EditIntent, MarkClientLocalExt, SpawnEntity,
+    CommandResults, EditIntent, MarkClientLocalExt, SpawnEntity, WorldOwner,
 };
 pub use cycles::{
     RuntimeClock, RuntimeCycle, RuntimeCycleSet, RuntimeExecutionContext,

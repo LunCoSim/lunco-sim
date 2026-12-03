@@ -1438,7 +1438,7 @@ mod tests {
     // executor's own reflection dispatch — a hand-rolled stand-in would prove the
     // stand-in works, not the dispatcher. Confined to `#[cfg(test)]`, so it never
     // reaches a real App's registry.
-    #[Command(default)]
+    #[Command(default, window)]
     struct TestEcho {
         pub fail: bool,
     }
@@ -1452,7 +1452,7 @@ mod tests {
         },
     }
 
-    #[Command(default)]
+    #[Command(default, window)]
     struct TestNestedCommand {
         pub operations: Vec<NestedCommandOperation>,
     }
@@ -1470,7 +1470,7 @@ mod tests {
         value: f32,
     }
 
-    #[Command]
+    #[Command(window)]
     struct TestNumericCommand {
         pub x: f32,
         pub graphics: Vec<NumericGraphic>,
@@ -1581,12 +1581,12 @@ mod tests {
     #[derive(Resource, Default)]
     struct DeferredAdmissions(Vec<(u64, u64)>);
 
-    #[Command(default)]
+    #[Command(default, window)]
     struct TestDeferred {
         fail: bool,
     }
 
-    #[Command(default)]
+    #[Command(default, window)]
     struct TestImmediateDeferred {}
 
     #[on_command(TestImmediateDeferred)]

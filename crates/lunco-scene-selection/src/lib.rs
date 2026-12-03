@@ -11,6 +11,10 @@ use bevy::prelude::*;
 pub struct InspectSelectionProvider;
 
 impl lunco_api::queries::ApiQueryProvider for InspectSelectionProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectSelection"
     }

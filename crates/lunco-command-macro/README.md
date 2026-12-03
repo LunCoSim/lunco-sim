@@ -18,8 +18,8 @@ Three macros, all re-exported from `lunco_core`:
 
 | Macro | Target | What it does |
 |---|---|---|
-| `#[Command]` | struct | Adds `#[derive(Event, Reflect, Clone, Debug)] #[reflect(Event)]` |
-| `#[Command(default)]` | struct | …plus `Default` derive and `#[reflect(Default)]` (HTTP-API form) |
+| `#[Command(simulation)]` / `#[Command(window)]` | struct | Adds `#[derive(Event, Reflect, Clone, Debug)] #[reflect(Event)]` and the reflected `ApiCommandMarker { owner }`. Exactly one owner keyword is required. |
+| `#[Command(default, simulation)]` | struct | …plus `Default` derive and `#[reflect(Default)]` (HTTP-API form) |
 | `#[on_command(Type)]` | fn | Wraps with `On<T>`, generates `__register_<fn>(app)` (registers BOTH the type and the observer) |
 | `register_commands!(fn_a, fn_b)` | invocation | Generates `pub fn register_all_commands(app)` that calls every `__register_*` for the listed observers |
 
@@ -29,8 +29,8 @@ Three macros, all re-exported from `lunco_core`:
 use lunco_core::{Command, on_command, register_commands};
 use bevy::prelude::*;
 
-// 1. Define the command. `default` = HTTP-API-fillable.
-#[Command(default)]
+// 1. Define the command. `simulation` = owner World; `default` = HTTP-API-fillable.
+#[Command(default, simulation)]
 pub struct SetPorts {
     pub target: Entity,
     pub writes: Vec<(String, f64)>,

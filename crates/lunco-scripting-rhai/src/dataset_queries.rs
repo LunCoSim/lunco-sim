@@ -20,6 +20,10 @@ use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
 pub struct ListDatasetsProvider;
 
 impl ApiQueryProvider for ListDatasetsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListDatasets"
     }

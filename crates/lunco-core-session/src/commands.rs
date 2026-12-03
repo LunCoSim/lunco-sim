@@ -16,7 +16,7 @@ use crate::{
 /// The command only changes session authority. Embodiment camera binding and
 /// controller-specific composition remain with the higher-level command that
 /// needs them.
-#[Command]
+#[Command(simulation)]
 pub struct ClaimControl {
     /// Endpoint whose global identity becomes controlled.
     #[authz_target]
@@ -24,7 +24,7 @@ pub struct ClaimControl {
 }
 
 /// Release one stable control endpoint owned by the originating session.
-#[Command]
+#[Command(simulation)]
 pub struct ReleaseControlClaim {
     /// Endpoint whose global identity is released.
     #[authz_target]
@@ -32,22 +32,22 @@ pub struct ReleaseControlClaim {
 }
 
 /// Update the display name associated with the active user session.
-#[Command(default)]
+#[Command(default, window)]
 pub struct UpdateProfile {
     /// New session display name.
     pub name: String,
 }
 
 /// Begin a bounded in-memory capture of admitted simulation inputs.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct StartSessionInputCapture {}
 
 /// Stop the active session-input capture after admitted inputs have committed.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct StopSessionInputCapture {}
 
 /// Discard a stopped or failed in-memory session-input capture.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ClearSessionInputCapture {}
 
 fn session_input_capture_ack(stream: &SessionInputStream) -> Result<Ack, String> {

@@ -2591,10 +2591,10 @@ mod tests {
     fn scripted_cmd_gated_by_authority() {
         use std::sync::{Arc, Mutex};
 
-        #[lunco_core::Command(default)]
+        #[lunco_core::Command(default, simulation)]
         struct ScriptOpenCommand {}
 
-        #[lunco_core::Command(default)]
+        #[lunco_core::Command(default, simulation)]
         struct ScriptOwnedCommand {
             #[authz_target]
             target: u64,
@@ -2681,7 +2681,7 @@ mod tests {
 
     #[test]
     fn scripted_cmd_rejects_unknown_internal_and_hidden_events() {
-        #[lunco_core::Command(default)]
+        #[lunco_core::Command(default, simulation)]
         struct HiddenCommand {}
 
         #[derive(Event, Reflect, Clone, Debug)]

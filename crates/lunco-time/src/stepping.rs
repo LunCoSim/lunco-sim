@@ -89,7 +89,7 @@ pub fn fixed_cycle_integrated(control: Res<SimulationStepControl>) -> bool {
 
 /// Hold/release automatic simulation advancement or request exact fixed cycles.
 /// Each requested cycle uses the same physics, Modelica and scenario schedule.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct StepSimulation {
     /// Explicit manual hold. Releasing it also retires unspent step requests.
     pub hold: Option<bool>,

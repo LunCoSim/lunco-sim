@@ -44,7 +44,7 @@ pub enum SysmlApiOp {
 }
 
 /// Apply a validated SysML source edit group as one journal/undo unit.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ApplySysmlOps {
     /// Explicit SysML document id.
     pub doc_id: DocumentId,
@@ -624,6 +624,10 @@ fn on_save_as_sysml_document(
 struct InspectSysmlDocumentProvider;
 
 impl ApiQueryProvider for InspectSysmlDocumentProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "InspectSysmlDocument"
     }

@@ -750,7 +750,7 @@ rather than asking the user:
    ```rust
    use lunco_core::{Command, on_command};
 
-   #[Command(default)]              // or `#[Command]` if you impl Default
+   #[Command(default, simulation)]  // owner: `simulation` or `window`
    pub struct MyCommand { pub foo: String }
 
    #[on_command(MyCommand)]
@@ -759,6 +759,8 @@ rather than asking the user:
        commands.queue(move |world: &mut World| { /* ... */ });
    }
    ```
+   The owner keyword is required: `simulation` for causal state, `window`
+   for input, panels, cameras and viewports.
    `#[Command]` emits the `Event`/`Reflect`/`reflect(Event)` derives and
    `#[on_command]` generates the `register_type` + `add_observer` wiring —
    you don't write them by hand.

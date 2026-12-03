@@ -12,14 +12,33 @@ use lunco_command_contracts::{Ack, Reject};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
+/// The World that owns a command or query.
+///
+/// Every `#[Command]` and every API query provider declares one owner. The
+/// simulation World owns causal state: bodies, the editable USD stage, scripts,
+/// Modelica, co-simulation, time and sessions. The window World owns input
+/// capture, panels, cameras, viewports and other presentation. Transports route
+/// a call to its owner; the other World never executes it.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WorldOwner {
+    /// Runs at a simulation tick boundary in the simulation World.
+    Simulation,
+    /// Runs in the window World and never mutates simulation state directly.
+    Window,
+}
+
 /// Reflected type marker emitted by [`crate::Command`].
 ///
 /// The API discovery walk uses the same authoritative command abstraction as
 /// local observers and Rhai. Keeping this marker in reflected type metadata
 /// means commands defined by an external plugin are exposed without a crate
-/// name heuristic or per-command registration table.
-#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ApiCommandMarker;
+/// name heuristic or per-command registration table. `owner` is the declared
+/// [`WorldOwner`].
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApiCommandMarker {
+    /// The World that executes the command.
+    pub owner: WorldOwner,
+}
 /// Whether a mutation command is a **persistent authored edit** (journaled →
 /// synced → persisted) or a **transient interactive one** (live change only, not
 /// journaled).
@@ -322,7 +341,7 @@ impl MarkClientLocalExt for bevy::app::App {
 /// expressed in the current semantic physics frame; callers
 /// never pass a Bevy grid entity or perform BigSpace hierarchy conversion
 /// themselves.
-#[Command(reflect_default)]
+#[Command(reflect_default, simulation)]
 pub struct SpawnEntity {
     /// The independent catalog entry ID (e.g. "ball_dynamic", "skid_rover").
     pub entry_id: String,

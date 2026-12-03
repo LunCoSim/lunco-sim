@@ -71,7 +71,7 @@ impl PendingSysmlSources {
 /// Request one Twin-relative SysML source selected by the active Rhai loading
 /// policy. Rust validates the path and performs the asynchronous asset/document
 /// operation; source-set selection belongs to the Twin policy.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct LoadTwinSysmlSource {
     /// Workspace identity of the Twin that owns the source.
     pub twin_id: u64,

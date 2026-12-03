@@ -6,9 +6,9 @@
 //! simulation backend.
 
 use bevy::prelude::*;
-use lunco_api::{api_param_str, api_param_u64};
 use lunco_api::executor::{DeferredCommandAppExt, PendingApiRequest, finish_command_result};
 use lunco_api::{ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult};
+use lunco_api::{api_param_str, api_param_u64};
 use lunco_api_core::api_value;
 use lunco_api_core::{ApiErrorCode, ApiValue};
 use lunco_doc::DocumentOrigin;
@@ -110,6 +110,10 @@ impl Plugin for WorkspaceApiQueriesPlugin {
 struct PhysicsEscapeGuardSettingsProvider;
 
 impl ApiQueryProvider for PhysicsEscapeGuardSettingsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetPhysicsEscapeGuardSettings"
     }
@@ -155,6 +159,10 @@ impl ApiQueryProvider for PhysicsEscapeGuardSettingsProvider {
 struct TelemetryChannelLimitSettingsProvider;
 
 impl ApiQueryProvider for TelemetryChannelLimitSettingsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetTelemetryChannelLimitSettings"
     }
@@ -205,6 +213,10 @@ impl ApiQueryProvider for TelemetryChannelLimitSettingsProvider {
 struct SceneLoadingSettingsProvider;
 
 impl ApiQueryProvider for SceneLoadingSettingsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetSceneLoadingSettings"
     }
@@ -267,6 +279,10 @@ impl ApiQueryProvider for SceneLoadingSettingsProvider {
 struct ListOpenDocumentsProvider;
 
 impl ApiQueryProvider for ListOpenDocumentsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListOpenDocuments"
     }
@@ -307,6 +323,10 @@ impl ApiQueryProvider for ListOpenDocumentsProvider {
 struct ListRecentFilesProvider;
 
 impl ApiQueryProvider for ListRecentFilesProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "ListRecentFiles"
     }
@@ -350,6 +370,10 @@ impl ApiQueryProvider for ListRecentFilesProvider {
 struct ListTwinProvider;
 
 impl ApiQueryProvider for ListTwinProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListTwin"
     }
@@ -406,7 +430,9 @@ impl ApiQueryProvider for ListTwinProvider {
         let all: Vec<_> = twin
             .files()
             .iter()
-            .filter(|file| prefix.is_none_or(|prefix| twin_path_has_prefix(&file.relative_path, prefix)))
+            .filter(|file| {
+                prefix.is_none_or(|prefix| twin_path_has_prefix(&file.relative_path, prefix))
+            })
             .collect();
         let total = all.len();
         let end = limit.map_or(total, |n| (offset + n).min(total));
@@ -440,6 +466,10 @@ struct ReadActiveTwinContractProvider;
 struct ReadActiveWorkspaceProvider;
 
 impl ApiQueryProvider for ReadActiveWorkspaceProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadActiveWorkspace"
     }
@@ -469,6 +499,10 @@ impl ApiQueryProvider for ReadActiveWorkspaceProvider {
 }
 
 impl ApiQueryProvider for ReadActiveTwinContractProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadActiveTwinContract"
     }
@@ -542,7 +576,10 @@ impl ApiQueryProvider for ReadActiveTwinContractProvider {
 /// Whether a Twin-relative file path starts with a `/`-separated prefix,
 /// independent of the host's path separator.
 fn twin_path_has_prefix(relative: &std::path::Path, prefix: &str) -> bool {
-    relative.to_string_lossy().replace('\\', "/").starts_with(prefix)
+    relative
+        .to_string_lossy()
+        .replace('\\', "/")
+        .starts_with(prefix)
 }
 
 fn file_entry_to_api_value(file: &FileEntry, root: Option<&std::path::Path>) -> ApiValue {
@@ -609,9 +646,21 @@ mod twin_listing_tests {
 
     #[test]
     fn prefix_matches_twin_relative_paths_with_forward_slashes() {
-        assert!(twin_path_has_prefix(Path::new("workflow/Pipeline - A.mo"), "workflow/Pipeline - "));
-        assert!(twin_path_has_prefix(Path::new("workflow/InstalledLine.mo"), "workflow/"));
-        assert!(!twin_path_has_prefix(Path::new("models/recipes/A.mo"), "workflow/"));
-        assert!(!twin_path_has_prefix(Path::new("workflowx/A.mo"), "workflow/"));
+        assert!(twin_path_has_prefix(
+            Path::new("workflow/Pipeline - A.mo"),
+            "workflow/Pipeline - "
+        ));
+        assert!(twin_path_has_prefix(
+            Path::new("workflow/InstalledLine.mo"),
+            "workflow/"
+        ));
+        assert!(!twin_path_has_prefix(
+            Path::new("models/recipes/A.mo"),
+            "workflow/"
+        ));
+        assert!(!twin_path_has_prefix(
+            Path::new("workflowx/A.mo"),
+            "workflow/"
+        ));
     }
 }

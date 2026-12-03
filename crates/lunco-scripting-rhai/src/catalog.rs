@@ -867,6 +867,10 @@ fn hook_surface(hooks: &lunco_hooks::HookRegistry) -> Vec<ApiValue> {
 struct ScriptCompleteProvider;
 
 impl ApiQueryProvider for ScriptCompleteProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ScriptComplete"
     }
@@ -1102,6 +1106,10 @@ const HOOKS: &[(&str, &str)] = &[
 struct ScriptingCatalogProvider;
 
 impl ApiQueryProvider for ScriptingCatalogProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ScriptingCatalog"
     }

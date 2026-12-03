@@ -16,14 +16,14 @@ pub enum SourceDragPayload {
 }
 
 /// Open a registered asset as read-only text in the source viewer.
-#[Command(default)]
+#[Command(default, window)]
 pub struct OpenSourceView {
     /// Stable Twin source URI or engine-library path.
     pub asset_path: String,
 }
 
 /// Open an ephemeral generated document in the read-only source viewer.
-#[Command(default)]
+#[Command(default, window)]
 pub struct OpenEphemeralSource {
     /// URI shown as the document identity.
     pub uri: String,
@@ -32,7 +32,7 @@ pub struct OpenEphemeralSource {
 }
 
 /// Open one file belonging to an open Twin in the editable source panel.
-#[Command(default)]
+#[Command(default, window)]
 pub struct OpenTwinSource {
     /// Absolute root of the already-open Twin.
     pub twin_root: String,
@@ -46,7 +46,7 @@ pub struct OpenTwinSource {
 }
 
 /// Persist an editable source buffer, optionally refreshing its owning domain.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SaveSourceText {
     /// Absolute root of the already-open Twin.
     pub twin_root: String,

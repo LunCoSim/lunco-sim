@@ -133,14 +133,14 @@ impl TimelineStore {
 pub const TIMELINES_DIR: &str = "timelines";
 
 /// Replace the active Twin's addressable timeline scope before loading files.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct ActivateTwinTimelineScope {
     /// Workspace identity of the active Twin.
     pub twin_id: u64,
 }
 
 /// Load one indexed timeline file selected by the Twin loading policy.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct LoadTwinTimelineFile {
     /// Workspace identity of the active Twin.
     pub twin_id: u64,
@@ -476,6 +476,10 @@ pub fn active_owner(
 /// `ListTimelines` → `{ count, timelines: [name, ...] }`.
 struct ListTimelinesProvider;
 impl ApiQueryProvider for ListTimelinesProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListTimelines"
     }
@@ -502,6 +506,10 @@ impl ApiQueryProvider for ListTimelinesProvider {
 /// `GetTimeline { name }` → `{ name, timeline }` (the structured data), or not-found.
 struct GetTimelineProvider;
 impl ApiQueryProvider for GetTimelineProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetTimeline"
     }

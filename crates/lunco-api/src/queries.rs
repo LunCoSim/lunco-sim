@@ -8,6 +8,8 @@ use lunco_engineering_values::{Unit, UnitReference, UnitScaleExactness};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub use lunco_core::WorldOwner;
+
 pub mod ports;
 pub use ports::{ReadActuatorStatusProvider, ReadPortsBatchProvider};
 pub mod modelica;
@@ -88,6 +90,10 @@ pub enum SimulationQueryReadScope {
 pub trait ApiQueryProvider: Send + Sync + 'static {
     /// Stable name matched against the command field of `ExecuteCommand`.
     fn name(&self) -> &'static str;
+
+    /// The World that executes this query. Simulation queries read causal
+    /// state at a tick boundary; window queries read presentation state.
+    fn owner(&self) -> WorldOwner;
 
     /// Machine-readable input and response contract for API schema discovery.
     /// Providers that have not declared one remain discoverable by name, with
@@ -462,6 +468,10 @@ pub(crate) fn read_entity_ports(
 }
 
 impl ApiQueryProvider for ReadPortsProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadPorts"
     }
@@ -564,6 +574,10 @@ impl ApiQueryProvider for ReadPortsProvider {
 ///    readiness_tracked, pending_count, pending: [{kind, subject, label, elapsed_s, action}] }`
 pub struct ReadinessProvider;
 impl ApiQueryProvider for ReadinessProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetReadiness"
     }
@@ -659,6 +673,10 @@ impl ApiQueryProvider for ReadinessProvider {
 pub struct ReadSessionInputStreamProvider;
 
 impl ApiQueryProvider for ReadSessionInputStreamProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadSessionInputStream"
     }
@@ -718,6 +736,10 @@ impl ApiQueryProvider for ReadSessionInputStreamProvider {
 pub struct ReadSessionInputArchiveExportProvider;
 
 impl ApiQueryProvider for ReadSessionInputArchiveExportProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadSessionInputArchiveExport"
     }
@@ -787,6 +809,10 @@ impl ApiQueryProvider for ReadSessionInputArchiveExportProvider {
 /// narrow consumer while retaining one generic API contract.
 pub struct ReadExposuresProvider;
 impl ApiQueryProvider for ReadExposuresProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadExposures"
     }

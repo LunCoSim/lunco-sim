@@ -1134,6 +1134,10 @@ mod tests {
 /// This is presentation state, not a second wheel-contact or telemetry model.
 struct InspectVehicleTrailProvider;
 impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectVehicleTrail"
     }

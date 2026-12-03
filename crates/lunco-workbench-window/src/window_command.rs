@@ -19,18 +19,18 @@ use lunco_core::{Command, on_command, register_commands};
 pub struct WindowMaximized(pub bool);
 
 /// Minimize the primary OS window.
-#[Command(default)]
+#[Command(default, window)]
 pub struct MinimizeWindow {}
 
 /// Maximize / restore the primary OS window. `maximized = None`
 /// toggles based on [`WindowMaximized`].
-#[Command(default)]
+#[Command(default, window)]
 pub struct MaximizeWindow {
     pub maximized: Option<bool>,
 }
 
 /// Close the primary window (sends `AppExit::Success`).
-#[Command(default)]
+#[Command(default, window)]
 pub struct CloseWindow {}
 
 /// Whether the native maximize request needs a monitor-size fallback.

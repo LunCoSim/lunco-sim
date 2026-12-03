@@ -210,7 +210,7 @@ fn find_preview_prim(
 /// Selection is an editor concept (it targets the Inspector/gizmo), so this
 /// command lives in the `ui`-gated selection module — a headless server exposes
 /// no selection.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SelectEntity {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
     /// Bevy entity by `ApiEntityRegistry`. `0` clears the selection.
@@ -235,7 +235,7 @@ pub struct SelectEntity {
 /// authored path. Resolving only by path can therefore select an entity from
 /// the wrong document. The handler first validates the lease and then scopes
 /// the projection lookup to its stage handle and preview root.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SelectUsdPrim {
     /// The isolated USD preview that owns the selection.
     pub preview: UsdPreviewId,

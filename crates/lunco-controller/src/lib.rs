@@ -474,7 +474,7 @@ impl WindowPointerButton {
 /// `MouseMotion { delta_x, delta_y }` supplies raw mouse input for camera look.
 /// Hold the configured look button to rotate; cursor positioning alone does
 /// not rotate the camera. Input coordinates and deltas must be finite.
-#[Command]
+#[Command(window)]
 pub struct InjectWindowInput {
     pub event: WindowInputEvent,
 }
@@ -694,7 +694,7 @@ fn emit_pending_window_input(
 /// vocabulary (`forward`, `action`, `yaw_left`, …), parsed by
 /// [`lunco_control_core::parse_user_intent`], so it matches whatever a vessel's
 /// `Controls` profile binds.
-#[Command(reflect_default)]
+#[Command(reflect_default, window)]
 pub struct SimulateIntent {
     /// Intent name (`forward`, `backward`, `left`, `right`, `yaw_left`, `yaw_right`,
     /// `action`, `release`, …).
@@ -730,7 +730,7 @@ impl Default for SimulateIntent {
 /// This is the API/Rhai/network entry point. The handler validates the shared
 /// intent vocabulary and emits [`lunco_control_core::SemanticIntentEdge`]; it does not
 /// decide which port or mechanism the consuming Twin should actuate.
-#[Command(reflect_default)]
+#[Command(reflect_default, window)]
 pub struct SimulateIntentEdge {
     /// The entity whose semantic control surface receives the edge.
     #[authz_target]
@@ -1356,7 +1356,7 @@ mod simulated_intent_source_tests {
 /// expands to `lunco_core::…` paths, so a command cannot be declared inside that
 /// crate. Beside `drive_from_bindings` is the right second choice — this is the path
 /// it gates.
-#[Command]
+#[Command(simulation)]
 pub struct SetControlPath {
     /// The vessel commands cannot reach.
     #[authz_target]

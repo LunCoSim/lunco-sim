@@ -261,7 +261,7 @@ fn span_of(q_playback: &Query<&Playback>, path: &CameraPath) -> Option<(f64, f64
 /// Authored into [`LayerId::root`] — the authored scene, serialized on Save. A
 /// captured shot is a durable edit to the twin, unlike the gizmo/waypoint
 /// interactions that write the ephemeral `runtime` overlay and vanish.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct AddCameraHere {
     /// Prim name for the new camera. `None` picks the first free `View_N`.
     pub name: Option<String>,

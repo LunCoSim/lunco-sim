@@ -36,7 +36,7 @@ lunco_hooks::declare_hook! {
 }
 
 /// Reset scene-owned runtime state while keeping the mounted source and Twin open.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ResetSceneRuntime {}
 
 #[on_command(ResetSceneRuntime)]
@@ -593,7 +593,7 @@ pub(crate) fn install_scene_lifecycle(app: &mut App) {
 /// independent API/editor documents remain open until their explicit close.
 /// Without these ownership boundaries, repeated reloads accumulate stale
 /// workers or make an unrelated interactive document disappear.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct LoadScene {
     /// Root-qualified USD address (`lunco://…` or stable
     /// `twin://<source-identity>/…`). Internal mount authorities are rejected;
@@ -621,7 +621,7 @@ pub struct LoadScene {
 /// the current scene mounted. On success, the stage asset is force-reloaded and
 /// the same root prim is projected again. Use [`ResetSceneRuntime`] to restart
 /// scene-owned runtime state from the already mounted stage without reading disk.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RestartScene {
     /// Discard the active file document's authored and runtime layers before
     /// remounting. Callers must obtain explicit user consent first.
@@ -736,7 +736,7 @@ pub(crate) fn execute_admitted_runtime_reset(
 /// previously loaded scene. (`LoadScene` does this same clear *before*
 /// loading its new scene.) Also useful standalone over the API / MCP as
 /// a "clear the world" verb.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ClearScene {}
 
 #[on_command(ClearScene)]

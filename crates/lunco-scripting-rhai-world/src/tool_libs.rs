@@ -161,14 +161,14 @@ impl TwinToolLibraries {
 
 /// Replace the active Twin's tool-library scope before its policy requests
 /// selected source assets.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct ActivateTwinToolScope {
     /// Workspace identity of the active Twin.
     pub twin_id: u64,
 }
 
 /// Load and install one indexed tool library selected by Twin Rhai policy.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct LoadTwinToolLibrary {
     /// Workspace identity of the active Twin.
     pub twin_id: u64,
@@ -571,6 +571,10 @@ pub fn library_names(tools: &lunco_tools::ToolRegistry) -> Vec<String> {
 /// `ListToolLibraries` → `{ count, libraries: [{ name, backend, functions, scope }] }`.
 struct ListToolLibrariesProvider;
 impl ApiQueryProvider for ListToolLibrariesProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListToolLibraries"
     }
@@ -603,6 +607,10 @@ impl ApiQueryProvider for ListToolLibrariesProvider {
 /// source.)
 struct GetToolLibraryProvider;
 impl ApiQueryProvider for GetToolLibraryProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetToolLibrary"
     }

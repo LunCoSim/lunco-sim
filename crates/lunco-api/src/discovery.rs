@@ -216,7 +216,7 @@ impl Plugin for ApiDiscoveryPlugin {
 mod tests {
     use super::*;
 
-    #[lunco_core::Command(default)]
+    #[lunco_core::Command(default, window)]
     struct PluginCommand {
         value: u32,
     }
@@ -283,7 +283,7 @@ mod tests {
         mod left {
             use bevy::ecs::reflect::ReflectEvent;
 
-            #[lunco_core::Command]
+            #[lunco_core::Command(window)]
             pub struct Collision {
                 pub value: u32,
             }
@@ -291,7 +291,7 @@ mod tests {
         mod right {
             use bevy::ecs::reflect::ReflectEvent;
 
-            #[lunco_core::Command]
+            #[lunco_core::Command(window)]
             pub struct Collision {
                 pub value: u32,
             }

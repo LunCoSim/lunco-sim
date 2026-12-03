@@ -188,7 +188,7 @@ pub struct TourStep {
 
 /// Spotlight a workbench widget by its [`HelpAnchors`](lunco_workbench_core::presentation::HelpAnchors) key,
 /// dimming everything else. Rhai: `spotlight(anchor, caption)`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct Spotlight {
     /// The `HelpAnchors` key of the widget to highlight (e.g. `"twin_browser"`).
     pub anchor: String,
@@ -199,7 +199,7 @@ pub struct Spotlight {
 }
 
 /// Clear any active spotlight. Rhai: `clear_spotlight()`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ClearSpotlight {}
 
 /// Show a guided-tour coach step: spotlight `anchor`, and draw a coach card with
@@ -208,7 +208,7 @@ pub struct ClearSpotlight {}
 /// `cmd:GuidedNext` / `cmd:GuidedBack` / `cmd:GuidedSkip` on the event bus,
 /// which the tour script advances on (a script can simulate a click with
 /// `emit("cmd:GuidedNext", 0)`).
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetTourStep {
     /// 0-based step index (progress dots).
     pub index: i64,
@@ -229,12 +229,12 @@ pub struct SetTourStep {
 }
 
 /// End the guided tour (hide the coach card + scrim). Rhai: `end_tour()`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ClearTour {}
 
 /// Clear the calling script card and active coach presentation. Other HUD
 /// cards retain their own content, callback bindings, and perspective scope.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ClearGuidedOverlay {}
 
 /// Stop the active guided from the coach card itself. The guided crate
@@ -256,15 +256,15 @@ pub struct GuidedRecoveryRetryRequested;
 /// Advance a guided guided step through the shared typed-command bus.
 /// The command projector supplies the established `cmd:GuidedNext` event
 /// consumed by authored Rhai tours.
-#[Command(default)]
+#[Command(default, window)]
 pub struct GuidedNext {}
 
 /// Return to the previous guided guided step.
-#[Command(default)]
+#[Command(default, window)]
 pub struct GuidedBack {}
 
 /// Stop the current guided guided tour.
-#[Command(default)]
+#[Command(default, window)]
 pub struct GuidedSkip {}
 
 fn on_guided_next(_trigger: On<GuidedNext>, mut world: DeferredWorld) {

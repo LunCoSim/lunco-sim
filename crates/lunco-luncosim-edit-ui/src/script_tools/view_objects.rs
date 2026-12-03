@@ -42,7 +42,7 @@ pub enum SceneViewShape {
 }
 
 /// Set or clear a keyed presentation child of a mounted USD owner.
-#[Command]
+#[Command(window)]
 pub struct SetSceneViewObject {
     /// Mounted source document.
     pub doc_id: u64,
@@ -187,6 +187,10 @@ fn on_set_scene_view_object(
 struct InspectSceneViewObject;
 
 impl ApiQueryProvider for InspectSceneViewObject {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectSceneViewObject"
     }

@@ -49,7 +49,7 @@ use lunco_telemetry_core::TelemetryValue;
 /// one request per `Update`. `Update` is intentional because kinematic
 /// celestial warp freezes `FixedUpdate`.
 #[cfg(feature = "rhai")]
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RunRhai {
     /// rhai source to evaluate. The scripting prelude is in scope.
     pub code: String,
@@ -64,7 +64,7 @@ pub struct RunRhai {
 /// per-invocation operation ceiling with [`RunRhai`]. No source snippet or JSON
 /// literal is used to carry the payload.
 #[cfg(feature = "rhai")]
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RunRhaiTool {
     /// Registered tool namespace, for example `recover` or `waypoint_editor`.
     pub tool: String,
@@ -80,7 +80,7 @@ pub struct RunRhaiTool {
 /// remains a typed [`TelemetryValue`] until the Rhai adapter creates its native
 /// value.
 #[cfg(feature = "rhai")]
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RunRhaiToolHook {
     /// Explicit UI callback lease. Retired/replaced bindings reject at admission
     /// and again before queued execution. Omitted for ordinary tool calls.
@@ -124,7 +124,7 @@ pub enum ScriptApiOp {
 
 /// Apply one grouped source edit to an explicit script document.
 #[cfg(feature = "rhai")]
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ApplyScriptOps {
     /// Explicit script document id.
     pub doc_id: DocumentId,
@@ -378,7 +378,7 @@ fn on_run_rhai_tool_hook(
 // the reflect deserializer can construct commands with omitted optional fields.
 // `#[Command(default)]` is not used because these commands have an explicit
 // semantic default for their host and scenario lifecycle.
-#[Command(reflect_default)]
+#[Command(reflect_default, simulation)]
 pub struct RunScenario {
     #[authz_target]
     pub target: Entity,
@@ -403,7 +403,7 @@ pub struct RunScenario {
 /// launch seam for authored flows; no domain-specific catalog or host is
 /// required.
 #[cfg(feature = "rhai")]
-#[Command(reflect_default)]
+#[Command(reflect_default, simulation)]
 pub struct RunScenarioAsset {
     #[authz_target]
     /// Scenario host. Omitted requests use the active `WorldRoot`.
@@ -1490,7 +1490,7 @@ pub fn resolve_embedded_scenario_paths(
 /// + hot-reload — re-registering a name replaces it and the runtime picks it up
 /// on the next tick.
 #[cfg(feature = "rhai")]
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RegisterToolLibrary {
     pub name: String,
     pub source: String,
@@ -1614,7 +1614,7 @@ fn on_register_tool_library(
 /// contain exactly one operation field; the operation word is the timeline
 /// discriminator and common fields are validated separately below.
 #[cfg(feature = "rhai")]
-#[Command]
+#[Command(simulation)]
 pub struct RunTimeline {
     #[authz_target]
     pub target: Entity,
@@ -1801,7 +1801,7 @@ fn on_run_timeline(
 /// `ListTimelines`/`GetTimeline`, run with `RunStoredTimeline`. Idempotent
 /// (re-registering a name replaces it).
 #[cfg(feature = "rhai")]
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RegisterTimeline {
     pub name: String,
     /// Structured timeline object with required `steps` and optional `name`.
@@ -1855,7 +1855,7 @@ fn on_register_timeline(
 /// `RegisterTimeline`d / file-authored mission, sparing callers a
 /// `GetTimeline`→`RunTimeline` round-trip. Same execution path as `RunTimeline`.
 #[cfg(feature = "rhai")]
-#[Command]
+#[Command(simulation)]
 pub struct RunStoredTimeline {
     #[authz_target]
     pub target: Entity,

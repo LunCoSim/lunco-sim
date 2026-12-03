@@ -7,6 +7,10 @@ use super::*;
 pub struct ReadPortsBatchProvider;
 
 impl ApiQueryProvider for ReadPortsBatchProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadPortsBatch"
     }
@@ -160,6 +164,10 @@ impl ApiQueryProvider for ReadPortsBatchProvider {
 pub struct ReadActuatorStatusProvider;
 
 impl ApiQueryProvider for ReadActuatorStatusProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadActuatorStatus"
     }

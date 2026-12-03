@@ -42,7 +42,7 @@ fn analysis_dependency_status(
 }
 
 /// Request the semantic snapshot for the source set selected by Twin policy.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct PrepareTwinSysmlAnalysis {
     /// Workspace identity of the mounted Twin.
     pub twin_id: u64,

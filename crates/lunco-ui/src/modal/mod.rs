@@ -62,7 +62,7 @@ pub enum ModalBody {
 /// This is intentionally separate from CloseWindow: external API/Rhai
 /// callers must be able to release a UI consent dialog while the simulation,
 /// network API, and download tasks continue running.
-#[Command(default)]
+#[Command(default, window)]
 pub struct CloseModal {}
 
 #[on_command(CloseModal)]

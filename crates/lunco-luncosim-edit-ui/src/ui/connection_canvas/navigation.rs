@@ -44,7 +44,7 @@ impl super::UsdCanvasSessionState {
 }
 
 /// Navigate to a composed USD scope, or restore the previous view and viewport.
-#[Command(default)]
+#[Command(default, window)]
 pub struct NavigateConnectionDiagram {
     pub view_id: u64,
     pub scope: Option<String>,
@@ -81,7 +81,7 @@ fn navigate_diagram(
 }
 
 /// Select an exact card or authored port; reveal can navigate to a hidden prim's parent.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SelectConnectionElement {
     pub view_id: u64,
     pub key: String,
@@ -193,7 +193,7 @@ fn select_element(
 }
 
 /// Frame the complete Connections system, or center a card at its natural scale.
-#[Command(default)]
+#[Command(default, window)]
 pub struct FrameConnectionDiagram {
     pub view_id: u64,
     /// Exact current view key; omitted fits the complete system.
@@ -233,7 +233,7 @@ lunco_hooks::declare_hook! {
 }
 
 /// Open a diagram card's USD internals or attached source according to authored policy.
-#[Command(default)]
+#[Command(default, window)]
 pub struct OpenConnectionNode {
     pub view_id: u64,
     /// Stable node key returned by InspectConnectionDiagram.

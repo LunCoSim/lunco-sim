@@ -242,7 +242,7 @@ pub struct DocumentSaveFailed {
 /// [`crate::DocumentChanged`], and performs whatever view-state sync the
 /// domain requires (e.g. for Modelica, update the text buffer). Domains
 /// that don't own `doc` ignore the trigger.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct UndoDocument {
     /// The document whose most recent history group should be undone.
     pub doc_id: DocumentId,
@@ -251,7 +251,7 @@ pub struct UndoDocument {
 /// Request to redo the last undone history group on the document.
 ///
 /// Counterpart of [`UndoDocument`]. Same per-domain dispatch rules.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RedoDocument {
     /// The document whose most recent undone history group should be re-applied.
     pub doc_id: DocumentId,
@@ -272,7 +272,7 @@ pub struct RedoDocument {
 /// Dirty state (generation vs. last-saved generation) is a per-document
 /// concern; the owning domain updates its internal tracker in the
 /// observer.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SaveDocument {
     /// The document to persist.
     pub doc_id: DocumentId,
@@ -299,7 +299,7 @@ pub struct SaveDocument {
 /// This single shape covers UI dialogs, recents, drag-drop, HTTP
 /// automation, and the Untitled-promotion path (Ctrl+S on a draft
 /// routes to `SaveAsDocument { doc, path: "" }`).
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SaveAsDocument {
     /// The document to persist.
     pub doc_id: DocumentId,
@@ -314,7 +314,7 @@ pub struct SaveAsDocument {
 /// path, which fires [`DocumentClosed`]. Foreign domains ignore the
 /// trigger. Idempotent — closing a non-existent or already-closed
 /// document is a no-op.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct CloseDocument {
     /// The document to close.
     pub doc_id: DocumentId,
@@ -327,7 +327,7 @@ pub struct CloseDocument {
 /// [`lunco_doc::ForkableDocument`] implementation. The fork has no file
 /// identity until [`SaveAsDocument`] assigns one, so two open documents cannot
 /// save over the same path.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ForkDocument {
     /// Existing document to snapshot.
     pub source_doc_id: DocumentId,
@@ -341,7 +341,7 @@ pub struct ForkDocument {
 /// document and its undo history through its registry. Untitled documents are
 /// closed because they have no file source to restore; read-only origins are
 /// rejected by the owner.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct DiscardDocument {
     /// The document whose local edits should be discarded.
     pub doc_id: DocumentId,
@@ -365,7 +365,7 @@ pub struct DiscardDocument {
 /// binaries can dispatch document creation by `kind` without the UI
 /// shell — the picker-driven path is a workbench concern, the typed verb
 /// is a document-lifecycle concern.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct NewDocument {
     /// Registered document kind id, or empty for "default".
     pub kind: String,
@@ -386,7 +386,7 @@ pub struct NewDocument {
 /// Lives here (not in the egui workbench) so headless / sandbox / server
 /// binaries can open files by path; only the empty-path picker dispatch
 /// stays in the workbench.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct OpenFile {
     /// Filesystem path or registered asset URI, including `bundled://` and `mem://`. Empty triggers
     /// the picker (workbench only).
@@ -427,7 +427,7 @@ pub enum EditorIntent {
 }
 
 /// Invoke a document intent through the shared configurable command keymap.
-#[lunco_core::Command]
+#[lunco_core::Command(simulation)]
 pub struct InvokeEditorIntent {
     pub intent: EditorIntent,
 }

@@ -1504,7 +1504,7 @@ pub fn dataset_id(scope: &DatasetScope, group: &str, key: &str) -> String {
 }
 
 /// User intent to start one dataset operation.
-#[Command]
+#[Command(simulation)]
 pub struct RequestDataset {
     /// Globally unique dataset id.
     pub id: String,
@@ -1515,7 +1515,7 @@ pub struct RequestDataset {
 /// The manifest supplies both the source identity and processing configuration;
 /// this command only selects the declared dataset. The native processor checks
 /// the content bake key and skips work when the output is already current.
-#[Command]
+#[Command(simulation)]
 pub struct ProcessDataset {
     /// Globally unique dataset id.
     pub id: String,
@@ -1526,7 +1526,7 @@ pub struct ProcessDataset {
 }
 
 /// User intent to cancel one dataset operation.
-#[Command]
+#[Command(simulation)]
 pub struct CancelDataset {
     /// Globally unique dataset id.
     pub id: String,
@@ -2018,7 +2018,7 @@ impl lunco_core::SceneResource for RuntimeAssetRequirements {}
 
 /// Declare a concrete runtime asset dependency without initiating a network request.
 /// Missing declared data holds simulation and opens the shared preparation window.
-#[Command]
+#[Command(simulation)]
 pub struct RequireAsset {
     /// Logical asset URI consumed by the caller, normally twin:// or lunco://.
     pub uri: String,

@@ -275,7 +275,7 @@ impl DiagnosticVisualStore {
 }
 
 /// Acquire one explicit camera or collider diagnostic.
-#[Command]
+#[Command(window)]
 pub struct AcquireDiagnosticVisual {
     /// Stable entity address.  The API bridge accepts the entity's `api_id`.
     pub target: Entity,
@@ -288,7 +288,7 @@ pub struct AcquireDiagnosticVisual {
 }
 
 /// Replace the target/kind/policy of one lease without creating a second one.
-#[Command]
+#[Command(window)]
 pub struct UpdateDiagnosticVisual {
     /// Opaque handle returned by `AcquireDiagnosticVisual`.
     pub lease: u64,
@@ -307,7 +307,7 @@ pub struct UpdateDiagnosticVisual {
 }
 
 /// Release one opaque diagnostic lease.
-#[Command]
+#[Command(window)]
 pub struct ReleaseDiagnosticVisual {
     /// Opaque handle returned by `AcquireDiagnosticVisual`.
     pub lease: u64,
@@ -316,7 +316,7 @@ pub struct ReleaseDiagnosticVisual {
 /// Set a batch of reusable scene diagnostic layers. The layer names are
 /// generic presentation capabilities; authored Twin policy chooses when to
 /// request them through Rhai.
-#[Command]
+#[Command(window)]
 pub struct SetDiagnosticLayers {
     pub enabled: bool,
     pub layers: Vec<String>,
@@ -589,6 +589,10 @@ pub fn revoke_invalid_leases(
 pub struct DiagnosticVisualsQueryProvider;
 
 impl lunco_api::ApiQueryProvider for DiagnosticVisualsQueryProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "DiagnosticVisuals"
     }

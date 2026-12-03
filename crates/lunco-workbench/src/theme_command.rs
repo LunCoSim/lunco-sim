@@ -40,7 +40,7 @@ impl SettingsSection for ThemePreference {
 pub struct NonPersistedThemeOverride(pub Option<ThemeMode>);
 
 /// Set or toggle the active theme mode. Omit `mode` to toggle.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetTheme {
     /// `"dark"` / `"light"` (case-insensitive). When `None`, toggles.
     pub mode: Option<String>,
@@ -51,7 +51,7 @@ pub struct SetTheme {
 
 /// Configure native diagram presentation through the UI settings owner.
 /// Omitted fields retain their current preference.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ConfigureDiagramPresentation {
     pub show_controls: Option<bool>,
     pub semantic_zoom: Option<bool>,

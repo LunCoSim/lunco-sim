@@ -70,7 +70,7 @@ impl SceneResource for PerfStats {
 }
 
 /// Flip the perf HUD on/off. Persisted via `lunco-settings`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct TogglePerfHud {
     /// `true` enables the HUD; `false` hides it.
     pub enabled: bool,

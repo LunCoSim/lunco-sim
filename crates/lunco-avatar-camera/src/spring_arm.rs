@@ -38,11 +38,10 @@ pub(crate) struct FollowPolicyContext<'w, 's> {
             Option<&'static Name>,
             Option<&'static lunco_camera_core::CameraFollow>,
             Option<&'static lunco_core::GlobalEntityId>,
-            Option<&'static avian3d::prelude::Rotation>,
-            Option<&'static avian3d::prelude::LinearVelocity>,
-            Option<&'static avian3d::prelude::AngularVelocity>,
         ),
     >,
+    /// Subject motion comes from the completed-tick snapshot.
+    snapshots: Option<Res<'w, lunco_physics::snapshot::SimSnapshots>>,
     diagnostics: Option<ResMut<'w, lunco_core::RuntimeDiagnostics>>,
 }
 
@@ -221,20 +220,22 @@ pub(crate) fn spring_arm_system(
             position_alpha: camera_decay_alpha(defaults.position_rate, damping, dt),
         };
         let subject = policy.subjects.get(arm.target).ok();
+        let body = subject
+            .and_then(|s| s.2)
+            .zip(policy.snapshots.as_deref())
+            .and_then(|(id, snapshots)| snapshots.body(*id));
         let vector = |v: DVec3| F::Array(vec![F::Float(v.x), F::Float(v.y), F::Float(v.z)]);
         let facts = F::map([
             ("settings", base.facts()),
             ("frame", F::str("subject_grid")),
             (
                 "body_velocity",
-                subject
-                    .and_then(|s| Some(vector((s.3?.0.inverse() * s.4?.0).as_dvec3())))
+                body.map(|b| vector(b.rotation.inverse() * b.linear_velocity))
                     .unwrap_or(F::Unit),
             ),
             (
                 "body_angular_velocity",
-                subject
-                    .and_then(|s| Some(vector((s.3?.0.inverse() * s.5?.0).as_dvec3())))
+                body.map(|b| vector(b.rotation.inverse() * b.angular_velocity))
                     .unwrap_or(F::Unit),
             ),
             (

@@ -1649,7 +1649,7 @@ fn read_and_chunk(jobs: Vec<(Vec<u8>, PathBuf)>) -> Vec<AssetChunkMsg> {
 // ── Promote: downloaded (read-only) scenario → editable on-disk Twin ──────────
 
 /// Mount one exact cached scenario revision for a Rhai-authored scene action.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct MountCachedScenarioTwin {
     /// Stable scenario UUID from the cache catalog.
     pub scenario_id: String,
@@ -1695,7 +1695,7 @@ fn on_mount_cached_scenario_twin(
 /// System Access is a TODO); the wasm path logs and no-ops.
 ///
 /// Local action (not networked) — it promotes *this* peer's local download.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct PromoteScenario {
     /// Target folder that becomes the new Twin's root.
     pub folder: String,

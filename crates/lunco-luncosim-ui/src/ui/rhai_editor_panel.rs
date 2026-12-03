@@ -516,6 +516,10 @@ fn line_col_to_char_offset(text: &str, line: u32, column: u32) -> usize {
 /// Read-only projection for automation and accessibility diagnostics of editor state.
 struct InspectBehaviourEditor;
 impl lunco_api::ApiQueryProvider for InspectBehaviourEditor {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectBehaviourEditor"
     }

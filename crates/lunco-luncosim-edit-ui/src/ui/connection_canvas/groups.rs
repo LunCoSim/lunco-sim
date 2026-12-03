@@ -458,7 +458,7 @@ pub(super) fn project(state: &mut UsdCanvasSessionState) {
 }
 
 /// Author a manual view group; the document validates disjoint membership.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetConnectionGroup {
     pub view_id: u64,
     pub group_id: String,
@@ -466,20 +466,20 @@ pub struct SetConnectionGroup {
     pub members: Vec<String>,
 }
 /// Persist disclosure independently for this named view.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetConnectionGroupCollapsed {
     pub view_id: u64,
     pub group_id: String,
     pub collapsed: bool,
 }
 /// Remove a manual group, or suppress one policy-generated group in this view.
-#[Command(default)]
+#[Command(default, window)]
 pub struct RemoveConnectionGroup {
     pub view_id: u64,
     pub group_id: String,
 }
 /// Move all member placements in one reversible view-document transaction.
-#[Command(default)]
+#[Command(default, window)]
 pub struct MoveConnectionGroup {
     pub view_id: u64,
     pub group_id: String,
@@ -487,7 +487,7 @@ pub struct MoveConnectionGroup {
     pub dy: f64,
 }
 /// Enable or disable automatic and manual group presentation for one view.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetConnectionGrouping {
     pub view_id: u64,
     pub enabled: bool,

@@ -14,7 +14,7 @@ use lunco_doc::{DocumentId, OpenOutcome};
 use lunco_usd_document::document::UsdOp;
 
 /// Open an addressable USD source as an editable document without loading a scene.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct OpenUsdSourceDocument {
     /// Exact registered asset URI or native file path.
     pub source: String,
@@ -25,7 +25,7 @@ pub struct OpenUsdSourceDocument {
 /// The `lunco-usd-commands` runtime observes this command and routes it through the
 /// document registry so undo/redo, change notification, and read-only
 /// enforcement remain centralized there.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ApplyUsdOp {
     /// Target document.
     pub doc_id: DocumentId,
@@ -40,7 +40,7 @@ pub struct ApplyUsdOp {
 ///
 /// The `lunco-usd-commands` runtime journals this list as one undo unit and observes it
 /// only after the document reaches its complete shape.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ApplyUsdOps {
     /// Target document.
     pub doc_id: DocumentId,
@@ -57,7 +57,7 @@ pub struct ApplyUsdOps {
 /// authored history. The document and typed operation log still advance, so
 /// the live canonical stage receives the same ordered delta; the view layer is
 /// excluded from the runtime sidecar, source save, undo/redo, and journal.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ApplyUsdTransientOps {
     /// Target document.
     pub doc_id: DocumentId,
@@ -101,7 +101,7 @@ pub fn is_usd_path(path: &str) -> bool {
 }
 
 /// Prepare a typed USD edit plan for review without mutating the document.
-#[Command]
+#[Command(simulation)]
 pub struct CreateUsdProposal {
     /// Document that owns the authored target.
     pub doc_id: DocumentId,
@@ -127,7 +127,7 @@ pub enum UsdProposalReviewAction {
 }
 
 /// Change review state without applying any USD operation.
-#[Command]
+#[Command(simulation)]
 pub struct ReviewUsdProposal {
     /// Proposal allocated by [`CreateUsdProposal`].
     pub proposal: UsdProposalId,
@@ -136,14 +136,14 @@ pub struct ReviewUsdProposal {
 }
 
 /// Merge one accepted proposal through the ordinary grouped USD edit path.
-#[Command]
+#[Command(simulation)]
 pub struct CommitUsdProposal {
     /// Proposal to accept and merge into its explicit document target.
     pub proposal: UsdProposalId,
 }
 
 /// Attach one source-backed simulation program to an existing USD prim.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct AttachProgram {
     /// Target USD document.
     pub doc_id: DocumentId,
@@ -152,7 +152,7 @@ pub struct AttachProgram {
 }
 
 /// Attach one component asset to a host body as one journalled USD change set.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct AttachComponent {
     /// Target document.
     pub doc_id: DocumentId,
@@ -161,7 +161,7 @@ pub struct AttachComponent {
 }
 
 /// Remove one attached component as one atomic authored intent.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct DetachComponent {
     /// Target document.
     pub doc_id: DocumentId,

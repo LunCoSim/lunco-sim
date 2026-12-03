@@ -68,7 +68,7 @@ pub enum TwinSettingInput {
 }
 
 /// Persist one generic project-owned setting on the active Twin.
-#[Command]
+#[Command(simulation)]
 pub struct SetTwinSetting {
     /// Namespaced setting key, for example `ui.camera_status`.
     pub key: String,
@@ -77,7 +77,7 @@ pub struct SetTwinSetting {
 }
 
 /// Remove one generic project-owned setting from the active Twin.
-#[Command]
+#[Command(simulation)]
 pub struct ResetTwinSetting {
     /// Namespaced setting key to remove.
     pub key: String,
@@ -357,7 +357,7 @@ pub fn create_twin(path: &std::path::Path, name: &str) -> Result<TwinMode, TwinE
 /// Empty `path` means "ask the windowed workbench for a folder".
 /// Manifest creation failures return terminal errors and preserve the active
 /// Twin. Success admits the new folder to the asynchronous workspace scan.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct CreateTwin {
     /// Target Twin folder. The manifest is created here; missing ancestors are
     /// created by the storage-backed manifest writer.
@@ -400,7 +400,7 @@ fn on_create_twin(
 ///
 /// Empty `path` means "ask the user", which only a windowed host can honour —
 /// see the module docs.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct OpenTwin {
     /// Filesystem path of the Twin root (must contain `twin.toml`).
     /// Empty asks a windowed host to show a folder picker.
@@ -441,7 +441,7 @@ fn on_open_twin(
 ///
 /// Unlike [`OpenTwin`], an empty `path` is an ERROR rather than a picker
 /// request — a windowed host dispatches `ShowOpenFolderPicker` for that.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct OpenFolder {
     /// Filesystem path of the folder to open.
     pub path: String,
@@ -485,7 +485,7 @@ fn on_open_folder(
 /// [`AddTwin`].
 ///
 /// Empty `path` asks a windowed host for a picker (see the module docs).
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct AddFolderToWorkspace {
     /// Filesystem path of the folder to add. Empty asks for a picker.
     pub path: String,
@@ -525,7 +525,7 @@ fn on_add_folder_to_workspace(
 /// Strict variant of [`AddFolderToWorkspace`] — requires a `twin.toml`.
 ///
 /// Empty `path` asks a windowed host for a picker (see the module docs).
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct AddTwin {
     /// Filesystem path of the Twin root (must contain `twin.toml`).
     /// Empty asks for a picker.

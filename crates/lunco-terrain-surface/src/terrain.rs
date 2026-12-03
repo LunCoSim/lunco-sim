@@ -536,7 +536,7 @@ fn update_terrain_gen_status(
 /// full-5 m-resolution tile (mesh + collider). `0` = the whole DEM (heavy — a
 /// 16 km map is ~10 M verts; prefer tiled streaming). Detail is **never**
 /// decimated.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SpawnDemTerrain {
     pub uri: String,
     /// Fragment shader source for the terrain material. The path is resolved by
@@ -705,7 +705,7 @@ fn edit_id(explicit: &str, kind: &str, seq: &mut TerrainEditSeq) -> crate::terra
 /// Raise or lower terrain with a radial brush, recorded as a named edit layer
 /// so it can be removed later. Document-free terrains only — a doc-backed
 /// terrain's edits are authored to its USD layer instead.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct BrushTerrain {
     /// Brush centre, world X.
     pub x: f32,
@@ -746,7 +746,7 @@ fn on_brush_terrain(
 /// Flatten the terrain toward `target_y` within `radius`, blending back to the
 /// existing surface at the edge — the "level a landing pad" tool. `(x, z)` are
 /// terrain-local metres. Reachable as `cmd("FlattenTerrain", #{x, z, radius, target_y})`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct FlattenTerrain {
     pub x: f32,
     pub z: f32,
@@ -783,7 +783,7 @@ fn on_flatten_terrain(
 /// field, so it lands in mesh + collider + derived maps alike, and it is an
 /// addressable edit — remove it later via `RemoveTerrainLayer{id}`. Reachable
 /// as `cmd("PlaceCrater", #{x, z, radius})`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct PlaceCrater {
     pub x: f32,
     pub z: f32,
@@ -830,7 +830,7 @@ fn on_place_crater(
 /// its own addressable layer (removable via `RemoveTerrainLayer{id}`). Same
 /// mesh/collider derivation as the procedural rock field, so it looks and
 /// drives identically. Reachable as `cmd("PlaceRock", #{x, z, size})`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct PlaceRock {
     pub x: f32,
     pub z: f32,
@@ -886,7 +886,7 @@ fn on_place_rock(
 /// Remove a terrain layer by its [`LayerId`] — undo a specific dig/flatten (or any
 /// addressable layer). Re-bakes via `Changed<TerrainLayerStack>`. Reachable as
 /// `cmd("RemoveTerrainLayer", #{id})`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RemoveTerrainLayer {
     pub id: String,
 }

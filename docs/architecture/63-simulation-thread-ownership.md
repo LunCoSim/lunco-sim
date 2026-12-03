@@ -1,6 +1,6 @@
 # 63 — Simulation Thread Ownership
 
-> Status: Design · Stage 1 (§6) is implemented; later stages are not · Audience: contributors changing the application hosts, simulation composition, presentation, networking or real-time I/O
+> Status: Design · Stage 1 (§6) is implemented; stage 2 is in progress; later stages are not · Audience: contributors changing the application hosts, simulation composition, presentation, networking or real-time I/O
 
 [`62`](62-deterministic-runtime-and-async-boundaries.md) owns the determinism
 contract and requires the whole causal tick to have one owner. This document
@@ -188,6 +188,34 @@ the stage that moves it.
    `FixedLast`, move readers to it, convert the direct writers in §5, and
    declare an owner for every command and query. Gate: snapshot cost per tick is
    measured and no presentation crate queries a moved simulation type.
+
+   Done so far:
+
+   - Owners. `#[Command(simulation)]` or `#[Command(window)]` is required; the
+     reflected `ApiCommandMarker { owner }` carries `lunco_core::WorldOwner`.
+     `ApiQueryProvider::owner()` has no default. The 355 commands split 153
+     simulation and 202 window; the 113 query providers split 87 and 26.
+   - Snapshot. `lunco_physics::snapshot` publishes `SimSnapshot` in `FixedLast`
+     after `FixedCycleVerificationSet`, only for integrated cycles. It holds the
+     tick, physics time, pause state, holds, fault state and one f64 row per
+     rigid body with a `GlobalEntityId`: position, rotation, linear and
+     angular velocity, mass and the force-integrated velocity increment, plus
+     the solved reaction of every joint with an id.
+     `SimSnapshots` keeps the previous and latest `Arc` and reuses the retiring
+     row allocation when no reader holds it.
+   - Cost. `SimSnapshots::cost()` records last, mean and max publication time
+     and row count; `PhysicsPerformance` reports them as `snapshot_*` fields and
+     the `static_wheel_contact` scene test asserts them.
+   - Readers moved. The spring-arm camera, wheel-force and physics-arrow
+     gizmos and the Joint State panel read body motion and joint reactions
+     from the snapshot.
+
+   Still reading simulation state from presentation: the gizmo drag writer
+   (§5), vehicle trails (contacts and ray hits), and render easing, which
+   still raises `RuntimeFaults` (§5). Bodies without a `GlobalEntityId`
+   (`Provenance::Local`) are absent from the snapshot, so their debug views
+   show no motion.
+
 3. **Split composition.** Separate authority, projection and presentation
    plugins, and measure a second read-only stage. Gate: headless scene tests pass
    without visual plugins.

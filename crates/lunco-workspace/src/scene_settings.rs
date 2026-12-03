@@ -103,7 +103,7 @@ pub fn read_project_scene_settings(root: &Path) -> Result<ProjectSceneSettings, 
 }
 
 /// Request a local project override; `None` restores inheritance.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct SetProjectSceneLoading {
     /// Twin whose project settings are being edited.
     pub twin: u64,
@@ -112,7 +112,7 @@ pub struct SetProjectSceneLoading {
 }
 
 /// Request a local finite-world escape override; `None` restores inheritance.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct SetProjectPhysicsEscapeGuard {
     /// Twin whose project settings are being edited.
     pub twin: u64,
@@ -121,7 +121,7 @@ pub struct SetProjectPhysicsEscapeGuard {
 }
 
 /// Request a local project override for saving and restoring the View layout.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetProjectViewStateRestoration {
     /// Twin whose project settings are being edited.
     pub twin: u64,
@@ -130,7 +130,7 @@ pub struct SetProjectViewStateRestoration {
 }
 
 /// Request a local project telemetry channel limit; `None` restores inheritance.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct SetProjectTelemetryChannelLimit {
     /// Twin whose project settings are being edited.
     pub twin: u64,

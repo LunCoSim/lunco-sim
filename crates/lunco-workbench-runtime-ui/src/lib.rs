@@ -213,7 +213,7 @@ mod runtime_ui_scroll_axis_tests {
 
 /// Set or patch a Twin-authored HTML form's current values. Values are strings
 /// at the form boundary; Twin policy owns domain parsing and validation.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetRuntimeUiFormValues {
     pub form_id: String,
     pub values: BTreeMap<String, String>,
@@ -222,7 +222,7 @@ pub struct SetRuntimeUiFormValues {
 /// Publish keyed rows from the active Twin's presentation policy. A declared
 /// data source can feed a native dropdown without creating a hidden HUI list;
 /// collection sources use the same rows for their authored HUI host.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetRuntimeUiDataSource {
     pub namespace: String,
     pub source: String,
@@ -230,20 +230,20 @@ pub struct SetRuntimeUiDataSource {
 }
 
 /// Set the inline status text for a Twin-authored HTML form.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetRuntimeUiFormStatus {
     pub form_id: String,
     pub status: String,
 }
 
 /// Read Twin-scoped form values for runtime integration tests and diagnostics.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct InspectRuntimeUiForm {
     pub form_id: String,
 }
 
 /// Set whether a dismissible HUD in the current scene may be displayed.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetRuntimeHudVisibility {
     /// Surface id from InspectRuntimeHuds.
     pub id: String,
@@ -252,7 +252,7 @@ pub struct SetRuntimeHudVisibility {
 }
 
 /// Inspect user permission, current eligibility and actual retained HUD visibility.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct InspectRuntimeHuds {}
 
 /// Origin lifetime of semantic UI input. A deferred event cannot acquire the

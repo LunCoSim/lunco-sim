@@ -46,7 +46,7 @@ pub struct SceneViewBatch {
 ///
 /// The entire batch is validated before publication. Repeated writes to one
 /// property on one entity use the last value in the batch.
-#[Command]
+#[Command(window)]
 pub struct SetSceneView {
     /// Batches for distinct live entities, in submission order.
     pub batches: Vec<SceneViewBatch>,
@@ -57,7 +57,7 @@ pub struct SetSceneView {
 /// The runtime resolves the stable API entity id and applies this as an
 /// authoritative live update or explicit authored edit. Physics bodies use the scene handler's bounded
 /// kinematic move contract; the translation remains f64 across this boundary.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct MoveEntity {
     /// API-stable global entity ID from `ListEntities`.
     pub entity_id: u64,
@@ -73,7 +73,7 @@ pub struct MoveEntity {
 ///
 /// Translation and orientation share one live pose mechanism. Persistent intent
 /// additionally journals an authored edit; interactive intent never edits USD.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct TransformEntity {
     /// API-stable global entity ID from `ListEntities`.
     #[reflect(@lunco_core::AuthzTarget)]
@@ -90,7 +90,7 @@ pub struct TransformEntity {
 
 /// Set the live contact participation of an already admitted native collider.
 /// This changes runtime physics state only; the authored shape is unchanged.
-#[Command]
+#[Command(simulation)]
 pub struct SetColliderEnabled {
     /// Exact collider entity, not a source prim that has no native collider.
     #[reflect(@lunco_core::AuthzTarget)]
@@ -129,7 +129,7 @@ pub struct RuntimePose {
 
 /// Apply one live scene transition. All destinations and their owners are
 /// validated before publishing any pose, physics, radio or presentation changes.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetSceneParticipation {
     /// Complete live poses. Targets must not be ancestors of one another.
     #[serde(default)]
@@ -184,7 +184,7 @@ pub struct RuntimeObjectSpec {
 /// Atomically replace a named group of generated native runtime objects in an
 /// admitted scene. An empty group retires its existing objects. No USD layer is
 /// written. Physical groups are prepared between simulation runs.
-#[Command]
+#[Command(simulation)]
 pub struct ReplaceRuntimeObjects {
     pub doc_id: u64,
     pub group: String,
@@ -207,7 +207,7 @@ pub struct RuntimeMarkerSpec {
 }
 
 /// Create or update a single live marker, or retire it by supplying a null marker.
-#[Command]
+#[Command(simulation)]
 pub struct SetRuntimeMarker {
     /// Mounted USD prim owning this marker's lifetime.
     #[reflect(@lunco_core::AuthzTarget)]
@@ -223,7 +223,7 @@ pub struct SetRuntimeMarker {
 /// runtime-only prim is removed; a composed or referenced prim is deactivated
 /// in the runtime layer so its source layer remains intact. Interactive intent
 /// removes only the live entity and leaves the document unchanged.
-#[Command]
+#[Command(simulation)]
 pub struct DeleteEntity {
     /// Entity to remove.
     pub target: Entity,

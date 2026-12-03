@@ -245,7 +245,7 @@ lunco_hooks::declare_hook! {
 }
 
 /// Set the connectivity recompute cadence at runtime (any client / language).
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetLinkCadence {
     pub interval_s: f64,
 }

@@ -934,13 +934,13 @@ pub(crate) fn publish_dataset_provisioning_surface(
 
 /// Dismiss the current dataset provisioning notice for the named presentation
 /// scope. The provisioning owner retains the underlying work and status.
-#[Command(default)]
+#[Command(default, window)]
 pub(crate) struct DismissDatasetProvisioning {
     pub(crate) scope: String,
 }
 
 /// Expand or collapse the current dataset's source details.
-#[Command]
+#[Command(window)]
 pub(crate) struct ToggleDatasetDetails {
     pub(crate) id: String,
 }

@@ -57,6 +57,10 @@ pub struct SpawnCatalog {
 pub struct SpawnCatalogProvider;
 
 impl ApiQueryProvider for SpawnCatalogProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "ListSpawnCatalog"
     }
@@ -130,6 +134,10 @@ impl ApiQueryProvider for SpawnCatalogProvider {
 pub struct UsdAssetMetadataProvider;
 
 impl ApiQueryProvider for UsdAssetMetadataProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "ListUsdAssetMetadata"
     }
@@ -857,7 +865,7 @@ pub fn maintain_catalogs(
 }
 
 /// Force a re-scan of project USD files into the spawn catalog.
-#[Command(default)]
+#[Command(default, window)]
 pub struct RescanSpawnCatalog {}
 
 /// Observer for [`RescanSpawnCatalog`].
@@ -876,7 +884,7 @@ pub fn on_rescan_spawn_catalog(
 }
 
 /// Re-read shader file names from the open Twins and engine asset library.
-#[Command(default)]
+#[Command(default, window)]
 pub struct RescanShaders {}
 
 /// Observer for [`RescanShaders`].

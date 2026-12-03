@@ -25,7 +25,7 @@ impl SettingsSection for InputOverlaySettings {
 }
 
 /// Command to toggle the input overlay visibility.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ToggleInputOverlay {
     /// `true` to show the overlay, `false` to hide it.
     pub enabled: bool,

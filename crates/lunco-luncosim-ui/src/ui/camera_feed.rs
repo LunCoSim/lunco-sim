@@ -22,12 +22,12 @@ use lunco_workbench_state::{
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Open live image controls. Omitted source follows the selected main camera.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ShowCameraImageSettings {
     pub source: Option<GlobalEntityId>,
 }
 /// Inspect the camera HUD windows actually drawn during the last UI pass.
-#[Command(default)]
+#[Command(default, window)]
 pub struct InspectCameraHudWindows {}
 
 #[on_command(InspectCameraHudWindows)]

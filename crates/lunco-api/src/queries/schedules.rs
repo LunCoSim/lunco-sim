@@ -154,6 +154,10 @@ fn inventory_entry<'a>(
 pub struct ScheduleInventoryProvider;
 
 impl ApiQueryProvider for ScheduleInventoryProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ScheduleInventory"
     }

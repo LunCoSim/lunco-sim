@@ -9,7 +9,7 @@ use lunco_core::Command;
 /// optional UI adapters render active toasts. Fired from
 /// rhai via `notify(msg)` / `notify_kind(msg, kind)` (see the prelude) so a
 /// scenario can announce each phase without touching Rust.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ShowNotification {
     /// The message text.
     pub text: String,

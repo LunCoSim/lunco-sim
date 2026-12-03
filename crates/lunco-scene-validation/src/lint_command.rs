@@ -584,7 +584,7 @@ fn lint_stage_with_runtime(
 ///
 /// Findings land in [`lunco_lint::LintReport`] (readable via `GetDiagnostics`)
 /// and are logged — errors at `error!`, warnings at `warn!`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RunLint {
     /// Restrict to one lint domain (`"usd"` or `"physics"`). Empty = every domain this scene
     /// can produce facts for. Named rather than enumerated so a domain added
@@ -1258,6 +1258,10 @@ pub fn on_run_lint(
 pub struct RuntimeDiagnosticsQuery;
 
 impl ApiQueryProvider for RuntimeDiagnosticsQuery {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "RuntimeDiagnostics"
     }

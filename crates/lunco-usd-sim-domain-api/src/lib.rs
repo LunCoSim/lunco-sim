@@ -33,6 +33,10 @@ impl Plugin for UsdSimDomainApiPlugin {
 pub struct GeneratedSourceProvider;
 
 impl ApiQueryProvider for GeneratedSourceProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GeneratedModelicaSource"
     }

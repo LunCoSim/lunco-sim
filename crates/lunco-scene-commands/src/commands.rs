@@ -35,7 +35,7 @@ use lunco_usd_document::document::{LayerId, UsdOp};
 /// resource. Editor packages may add highlights or gizmos, but authored tools
 /// only need this canonical entity selection so a later pointer context can
 /// carry the selected USD path in both interactive and headless runs.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SelectSceneEntity {
     /// API-stable global entity ID from the live entity registry. `0` clears.
     pub entity_id: u64,
@@ -139,7 +139,7 @@ fn reconcile_stable_scene_selection(
 }
 
 /// Release an admitted physics joint through its solver-safe retirement owner.
-#[Command(reflect_default)]
+#[Command(reflect_default, simulation)]
 pub struct DetachJoint {
     /// The joint's stable entity identity.
     pub target: Entity,
@@ -920,7 +920,7 @@ pub(crate) fn on_move_entity_command(
 /// authoritative rather than fighting it. When `AngularVelocity` is present,
 /// the live handler also publishes a bounded one-tick angular pulse so jointed
 /// bodies receive the rotation; cleanup clears it after the physics step.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RotateEntity {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
     /// Bevy entity by `ApiEntityRegistry`.

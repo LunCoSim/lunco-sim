@@ -26,7 +26,7 @@ lunco_hooks::declare_hook! {
 }
 
 /// Add a referenced USD asset or source-backed program through the bound USD document.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct DropConnectionAsset {
     pub view_id: u64,
     pub source: String,

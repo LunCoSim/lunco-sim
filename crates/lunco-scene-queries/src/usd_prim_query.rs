@@ -1615,6 +1615,10 @@ fn read_prim_from_reader(
 pub struct QueryUsdPrimProvider;
 
 impl ApiQueryProvider for QueryUsdPrimProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "QueryUsdPrim"
     }
@@ -1664,6 +1668,10 @@ impl ApiQueryProvider for QueryUsdPrimProvider {
 pub struct QueryUsdPrimsProvider;
 
 impl ApiQueryProvider for QueryUsdPrimsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "QueryUsdPrims"
     }

@@ -1024,7 +1024,7 @@ pub const STATUS_BUS_SOURCE: &str = "source-roots";
 /// Load one Twin-selected Modelica directory through the shared worker root
 /// pipeline. Rhai owns which manifest/index paths to request; this command owns
 /// only path admission and registration of the generic disk source.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct LoadTwinModelicaSourceRoot {
     /// Workspace identity of the Twin that declared the source root.
     pub twin_id: u64,

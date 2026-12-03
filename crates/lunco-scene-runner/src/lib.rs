@@ -458,6 +458,10 @@ fn load_determinism_reference(path: &std::path::Path) -> Result<DeterminismRefer
 struct SceneTestParametersProvider;
 
 impl ApiQueryProvider for SceneTestParametersProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "SceneTestParameters"
     }
@@ -483,6 +487,10 @@ impl ApiQueryProvider for SceneTestParametersProvider {
 struct ReadDeterminismReferenceProvider;
 
 impl ApiQueryProvider for ReadDeterminismReferenceProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadDeterminismReference"
     }

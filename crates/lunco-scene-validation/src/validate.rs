@@ -770,6 +770,10 @@ pub fn run_cli(hooks: &lunco_hooks::HookRegistry, paths: &[String]) -> i32 {
 struct ValidateAssetProvider;
 
 impl ApiQueryProvider for ValidateAssetProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ValidateAsset"
     }
@@ -808,6 +812,10 @@ impl ApiQueryProvider for ValidateAssetProvider {
 struct ValidateSysmlProvider;
 
 impl ApiQueryProvider for ValidateSysmlProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ValidateSysml"
     }
@@ -1161,6 +1169,10 @@ fn validate_sysml_twin(
 struct ValidateTwinProvider;
 
 impl ApiQueryProvider for ValidateTwinProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ValidateTwin"
     }

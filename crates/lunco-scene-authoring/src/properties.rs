@@ -193,7 +193,7 @@ fn set_vehicle_property(
 /// - Suspension targets accept `rest_length`, `spring_k` and `damping_c`.
 /// - The composed Modelica motor prim owns `inputs:stall_torque` and
 ///   `inputs:no_load_speed`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetObjectProperty {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
     /// Bevy entity by `ApiEntityRegistry`.
@@ -783,7 +783,7 @@ pub fn apply_shader_source_live(
 /// A stable `twin://…` source is resolved to its current private load lease. An empty path
 /// reloads every currently loaded WESL asset. The command fails visibly when
 /// the requested source is not active instead of reporting a successful no-op.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ReloadShader {
     pub path: String,
 }
@@ -862,7 +862,7 @@ pub fn on_reload_shader(
 /// Compile/validation outcome surfaces in the render log (naga errors on a bad
 /// shader). Pairs with [`ReloadShader`] (disk) — this one is for pushing edits
 /// directly.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetShaderSource {
     /// Stable source URI or engine-library path, e.g. `"shaders/wheel.wesl"`.
     pub path: String,
@@ -1064,7 +1064,7 @@ fn install_shader(
 /// {"type":"ExecuteCommand","command":"CreateShader","params":{"name":"my_panel","template":"checker","target":42}}
 /// {"type":"ExecuteCommand","command":"CreateShader","params":{"name":"custom","source":"<wesl...>"}}
 /// ```
-#[Command(default)]
+#[Command(default, window)]
 pub struct CreateShader {
     /// Display name / file stem, e.g. `"my_panel"` (sanitised to `[a-z0-9_]`).
     pub name: String,
@@ -1125,7 +1125,7 @@ pub fn on_create_shader(
 /// ```json
 /// {"type":"ExecuteCommand","command":"ImportShader","params":{"source_path":"/home/me/cool.wesl","name":"cool","target":42}}
 /// ```
-#[Command(default)]
+#[Command(default, window)]
 pub struct ImportShader {
     /// Filesystem path of the `.wesl` to import (absolute or cwd-relative).
     pub source_path: String,
@@ -1199,7 +1199,7 @@ pub fn on_import_shader(
 /// ```json
 /// {"type":"ExecuteCommand","command":"DeleteShader","params":{"path":"twin://moonbase/shaders/old.wesl"}}
 /// ```
-#[Command(default)]
+#[Command(default, window)]
 pub struct DeleteShader {
     /// Asset path to remove (`twin://name/shaders/x.wesl` or `shaders/x.wesl`).
     pub path: String,

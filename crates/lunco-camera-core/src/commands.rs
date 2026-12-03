@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use lunco_core::Command;
 
 /// Focus a camera rig on a target without taking control of it.
-#[Command]
+#[Command(window)]
 pub struct FocusTarget {
     /// The camera rig, when the caller does not use the local presentation rig.
     #[sync_local]
@@ -16,7 +16,7 @@ pub struct FocusTarget {
 }
 
 /// Follow a target with a chase camera without taking control of it.
-#[Command]
+#[Command(window)]
 pub struct FollowTarget {
     /// The camera rig, when the caller does not use the local presentation rig.
     #[sync_local]
@@ -28,14 +28,14 @@ pub struct FollowTarget {
 }
 
 /// Return a camera rig from celestial orbit to its saved camera state.
-#[Command]
+#[Command(window)]
 pub struct ReturnFromOrbit {
     /// The camera rig returning from orbit view.
     pub camera: Entity,
 }
 
 /// Animate an existing celestial orbit camera to a new direction at its current radius.
-#[Command]
+#[Command(window)]
 pub struct AnimateOrbitCameraDirection {
     /// The camera rig, when the caller does not use the local presentation rig.
     #[sync_local]
@@ -51,7 +51,7 @@ pub struct AnimateOrbitCameraDirection {
 }
 
 /// Tune pointer-to-camera response while the application is running.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetCameraInput {
     /// Camera radians per pointer-motion unit.
     pub look_radians_per_pointer_unit: Option<f32>,
@@ -78,7 +78,7 @@ pub struct SetCameraInput {
 /// Camera adapters validate the addressed camera and realize the pose in their
 /// owning spatial frame. Keeping the command contract here lets authored,
 /// inspection, avatar, and cinematic camera adapters share one reflected API.
-#[Command]
+#[Command(window)]
 pub struct SetCameraLookAt {
     /// Camera entity to pose.
     pub camera: Entity,
@@ -89,7 +89,7 @@ pub struct SetCameraLookAt {
 }
 
 /// Atomically tune a live subject-follow rig without rebinding its subject.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetCameraFollow {
     #[sync_local]
     #[serde(default)]

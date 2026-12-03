@@ -421,6 +421,10 @@ lunco_core::register_commands!(on_set_runtime_marker);
 
 struct RuntimeMarkers;
 impl ApiQueryProvider for RuntimeMarkers {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "QueryRuntimeMarkers"
     }

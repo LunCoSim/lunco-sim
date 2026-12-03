@@ -456,6 +456,10 @@ lunco_core::register_commands!(on_replace_runtime_objects);
 
 struct RuntimeObjectsQuery;
 impl ApiQueryProvider for RuntimeObjectsQuery {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "QueryRuntimeObjects"
     }

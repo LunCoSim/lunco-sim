@@ -9,7 +9,7 @@ use lunco_core::Command;
 /// The document layer owns this payload because it addresses a document even
 /// when that document is an untitled draft. Windowed hosts may observe it and
 /// route filesystem-backed documents into their workspace rename flow.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RenameOpenDocument {
     /// The document to rename.
     pub doc_id: lunco_doc::DocumentId,

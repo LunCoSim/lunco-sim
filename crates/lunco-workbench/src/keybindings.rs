@@ -12,7 +12,7 @@ const PANEL: PanelId = PanelId("input_keybindings");
 
 /// Set an application input intent's physical key alternatives. Empty keys
 /// explicitly unbind the intent; restore defaults through the settings owner.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetInputIntentBinding {
     pub intent: String,
     /// Alternatives, each using a single physical key. Use command chords for commands.
@@ -21,7 +21,7 @@ pub struct SetInputIntentBinding {
 
 /// Set a named application command shortcut, including its typed arguments and
 /// text-editing eligibility. Empty keys explicitly unbind the shortcut.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetCommandKeyBinding {
     pub id: String,
     pub keys: Vec<KeyCode>,
@@ -528,6 +528,10 @@ pub(super) fn install(app: &mut App) {
 struct InspectBindings;
 #[cfg(feature = "api")]
 impl lunco_api::ApiQueryProvider for InspectBindings {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectInputBindings"
     }

@@ -13,32 +13,32 @@ use crate::ui::workbench_state::WorkbenchState;
 // ─── Command Structs ─────────────────────────────────────────────────────────
 
 /// Undo the most recent edit on the active document.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct Undo {
     pub doc_id: DocumentId,
 }
 
 /// Redo the most recently undone edit.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct Redo {
     pub doc_id: DocumentId,
 }
 
 /// Run rumoca-tool-fmt on the active document.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct FormatDocument {
     pub doc_id: DocumentId,
 }
 
 /// Save the document — the one save verb, in-process and over the API alike.
 /// Unassigned `doc_id` (`0` over the API) means the active document.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SaveActiveDocument {
     pub doc_id: DocumentId,
 }
 
 /// Save the document to `path`. Unassigned `doc_id` means the active document.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SaveActiveDocumentAs {
     pub doc_id: DocumentId,
     pub path: String,

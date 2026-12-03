@@ -8,7 +8,7 @@ use lunco_core::Command;
 ///
 /// The workspace owns this payload because it identifies an entry by its Twin
 /// root and relative path, independently of any window, dock, or renderer.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RenameTwinEntry {
     /// Absolute path of the Twin root containing the entry.
     pub twin_root: String,

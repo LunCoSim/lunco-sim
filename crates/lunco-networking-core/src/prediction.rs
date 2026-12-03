@@ -735,7 +735,7 @@ struct VisualLeadState(std::collections::HashMap<u64, (f32, f32)>);
 /// Live-tune [`VisualLeadSettings`] (all fields optional → set only what you pass):
 /// `SetVisualLead {enabled?, yaw_rate?, speed?, lead_secs?}`. Lets you A/B the
 /// render-lead strength while driving, no rebuild.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetVisualLead {
     #[serde(default)]
     #[reflect(default)]

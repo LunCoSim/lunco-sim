@@ -100,7 +100,7 @@ impl SpawnDiagnostics {
 }
 
 /// Enable or disable the Spawn Ghost pipeline trace.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetSpawnDiagnostics {
     pub enabled: bool,
 }
