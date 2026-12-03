@@ -203,6 +203,19 @@ fn dynamic_to_value<B: ValueBuilder>(b: &B, d: &Dynamic) -> Result<B::Value, Str
     }
 }
 
+/// The calling World's hook registry. Hook functions run inside that World's
+/// script scope; the handle is cloned out so a policy that re-enters the World
+/// is invoked after the World borrow ends.
+fn world_hook_registry() -> Result<lunco_hooks::HookRegistry, String> {
+    bridge_core::with_world(|world| world.get_resource::<lunco_hooks::HookRegistry>().cloned())
+        .ok_or_else(|| "hook access requires a live World".to_owned())?
+        .ok_or_else(|| "the World has no hook registry".to_owned())
+}
+
+fn hook_installed(id: &str) -> bool {
+    world_hook_registry().is_ok_and(|hooks| hooks.get(id).is_some())
+}
+
 fn hook_operation_result(
     id: &str,
     ok: bool,
@@ -1383,6 +1396,7 @@ fn compile_prelude_set(engine: &Engine, files: Vec<(String, String)>) -> Result<
 /// otherwise routes every asset through a scoped source. Installing ours closes it.
 ///
 fn build_world_engine_base(
+    tools: &lunco_tools::ToolRegistry,
     sources: lunco_assets_runtime::script_source::ScriptSources,
     prepared_modules: lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts,
 ) -> Engine {
@@ -1403,7 +1417,7 @@ fn build_world_engine_base(
     // Dependencies are loaded only when a tool executes an `import`, rather than
     // precomputed in a second dependency graph.
     let mut resolvers = rhai::module_resolvers::ModuleResolversCollection::new();
-    resolvers.push(lunco_tools_rhai::ToolModuleResolver::new());
+    resolvers.push(lunco_tools_rhai::ToolModuleResolver::new(tools.clone()));
     resolvers.push(
         lunco_scripting_rhai_core::module_resolver::AssetModuleResolver::with_prepared_modules(
             sources,
@@ -1436,13 +1450,20 @@ fn build_world_engine_base(
                 .map_err(script_runtime_error)?;
             let params =
                 dynamic_to_hook_value(&Dynamic::from_map(params)).map_err(value_boundary_error)?;
-            within_script_data_limits(&ctx, "cmd", &name, bridge_core::cmd(&RhaiBuilder, name.as_str(), params))
+            within_script_data_limits(
+                &ctx,
+                "cmd",
+                &name,
+                bridge_core::cmd(&RhaiBuilder, name.as_str(), params),
+            )
         },
     );
     // cmd(name) -> #{...} — convenience for unit/all-defaulted commands.
     engine.register_fn(
         "cmd",
-        |ctx: NativeCallContext, name: ImmutableString| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+        |ctx: NativeCallContext,
+         name: ImmutableString|
+         -> Result<Dynamic, Box<rhai::EvalAltResult>> {
             bridge_core::ensure_script_command_allowed(name.as_str())
                 .map_err(script_runtime_error)?;
             let result = bridge_core::cmd(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()));
@@ -1677,7 +1698,7 @@ fn build_world_engine_base(
                     id.as_str(),
                     false,
                     "denied",
-                    lunco_hooks::get(id.as_str()).is_some(),
+                    hook_installed(id.as_str()),
                     Dynamic::UNIT,
                     Some("policy mutation denied by script authority"),
                 );
@@ -1705,7 +1726,7 @@ fn build_world_engine_base(
                         id.as_str(),
                         false,
                         "rejected",
-                        lunco_hooks::get(id.as_str()).is_some(),
+                        hook_installed(id.as_str()),
                         Dynamic::UNIT,
                         Some(e.as_str()),
                     )
@@ -1734,7 +1755,7 @@ fn build_world_engine_base(
                 id.as_str(),
                 false,
                 "denied",
-                lunco_hooks::get(id.as_str()).is_some(),
+                hook_installed(id.as_str()),
                 Dynamic::UNIT,
                 Some("policy mutation denied by script authority"),
             );
@@ -1750,7 +1771,7 @@ fn build_world_engine_base(
                     id.as_str(),
                     false,
                     "rejected",
-                    lunco_hooks::get(id.as_str()).is_some(),
+                    hook_installed(id.as_str()),
                     Dynamic::UNIT,
                     Some(&error),
                 );
@@ -1768,7 +1789,21 @@ fn build_world_engine_base(
     engine.register_fn(
         "invoke_hook",
         |id: ImmutableString, args: rhai::Array| -> Dynamic {
+            let hooks = match world_hook_registry() {
+                Ok(hooks) => hooks,
+                Err(error) => {
+                    return hook_operation_result(
+                        id.as_str(),
+                        false,
+                        "unavailable",
+                        false,
+                        Dynamic::UNIT,
+                        Some(error.as_str()),
+                    );
+                }
+            };
             match lunco_hooks_rhai::invoke_rhai_hook(
+                &hooks,
                 id.as_str(),
                 args,
                 bridge_core::execution_context(),
@@ -1816,7 +1851,15 @@ fn build_world_engine_base(
     // implementation state. This includes declared-but-unimplemented seams so
     // an author can discover an available extension point before binding it.
     engine.register_fn("list_hooks", || -> Dynamic {
-        let rows: Vec<Dynamic> = lunco_hooks::catalog()
+        let hooks = match world_hook_registry() {
+            Ok(hooks) => hooks,
+            Err(error) => {
+                bevy::log::error!("[rhai] list_hooks: {error}");
+                return Dynamic::UNIT;
+            }
+        };
+        let rows: Vec<Dynamic> = hooks
+            .catalog()
             .into_iter()
             .map(|h| {
                 let mut m = rhai::Map::new();
@@ -2430,13 +2473,21 @@ fn build_world_engine_base(
          -> Result<Dynamic, Box<rhai::EvalAltResult>> {
             let params =
                 dynamic_to_hook_value(&Dynamic::from_map(params)).map_err(value_boundary_error)?;
-            within_script_data_limits(&ctx, "query", &name, bridge_core::query(&RhaiBuilder, name.as_str(), params))
+            within_script_data_limits(
+                &ctx,
+                "query",
+                &name,
+                bridge_core::query(&RhaiBuilder, name.as_str(), params),
+            )
         },
     );
     engine.register_fn(
         "query",
-        |ctx: NativeCallContext, name: ImmutableString| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
-            let result = bridge_core::query(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()));
+        |ctx: NativeCallContext,
+         name: ImmutableString|
+         -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+            let result =
+                bridge_core::query(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()));
             within_script_data_limits(&ctx, "query", &name, result)
         },
     );
@@ -2770,7 +2821,9 @@ fn build_world_engine_base(
         |path: ImmutableString| -> Result<ImmutableString, Box<rhai::EvalAltResult>> {
             script_twin_address(path.as_str())
                 .map(ImmutableString::from)
-                .map_err(|error| Box::<rhai::EvalAltResult>::from(bridge_core::project_script_text(error)))
+                .map_err(|error| {
+                    Box::<rhai::EvalAltResult>::from(bridge_core::project_script_text(error))
+                })
         },
     );
     // twin_display_name() -> String — human-readable label for UI and messages.
@@ -2848,7 +2901,7 @@ fn build_world_engine_base(
     // Register the importable tool libraries as static modules (callable as
     // `libname::fn`). The source-defined tools are populated by the runtime
     // asset pipeline; a later generation rebuilds this engine.
-    crate::tool_libs::bind_registered_tools(&mut engine);
+    crate::tool_libs::bind_registered_tools(tools, &mut engine);
 
     engine
 }
@@ -2860,6 +2913,7 @@ pub fn world_native_function_signatures() -> &'static [String] {
     static SIGNATURES: OnceLock<Vec<String>> = OnceLock::new();
     SIGNATURES.get_or_init(|| {
         let engine = build_world_engine_base(
+            &lunco_tools::ToolRegistry::default(),
             lunco_assets_runtime::script_source::ScriptSources::default(),
             lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts::default(),
         );
@@ -2871,6 +2925,7 @@ pub fn world_native_function_signatures() -> &'static [String] {
 }
 
 pub fn prelude_files_from_sources(
+    hooks: &lunco_hooks::HookRegistry,
     sources: &lunco_assets_runtime::script_source::ScriptSources,
 ) -> Result<Vec<(String, String)>, String> {
     let mut files = Vec::new();
@@ -2879,7 +2934,7 @@ pub fn prelude_files_from_sources(
             continue;
         }
         if !matches!(
-            crate::tool_libs::classify_source(&id)?,
+            crate::tool_libs::classify_source(hooks, &id)?,
             Some(crate::tool_libs::ScriptSourceRole::Prelude)
         ) {
             continue;
@@ -2917,6 +2972,8 @@ fn install_prepared_prelude_on_engine(engine: &mut Engine, prelude: AST) -> Resu
 /// not arrived yet this returns a diagnostic instead of evaluating a partial
 /// engine.
 pub fn build_world_engine(
+    hooks: &lunco_hooks::HookRegistry,
+    tools: &lunco_tools::ToolRegistry,
     sources: lunco_assets_runtime::script_source::ScriptSources,
 ) -> Result<Engine, String> {
     let files = {
@@ -2926,14 +2983,15 @@ pub fn build_world_engine(
             for (id, source) in &authored {
                 sources.insert(id.clone(), source.clone());
             }
-            prelude_files_from_sources(&sources)?
+            prelude_files_from_sources(hooks, &sources)?
         }
         #[cfg(target_arch = "wasm32")]
         {
-            prelude_files_from_sources(&sources)?
+            prelude_files_from_sources(hooks, &sources)?
         }
     };
     let mut engine = build_world_engine_base(
+        tools,
         sources,
         lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts::default(),
     );
@@ -2946,11 +3004,13 @@ pub fn build_world_engine(
 /// prelude, host verbs, asset imports, and current tool registry as runtime
 /// execution.
 pub fn validate_tool_library(
+    hooks: &lunco_hooks::HookRegistry,
+    tools: &lunco_tools::ToolRegistry,
     name: &str,
     source: &str,
     sources: lunco_assets_runtime::script_source::ScriptSources,
 ) -> Result<Vec<String>, String> {
-    let engine = build_world_engine(sources)?;
+    let engine = build_world_engine(hooks, tools, sources)?;
     lunco_tools_rhai::validate_rhai_tool_with_engine(name, source, &engine)
 }
 
@@ -3337,6 +3397,9 @@ pub struct RhaiScenarioRuntime {
     /// Tool-library generation the engine's static modules were built from; a
     /// mismatch rebuilds the engine so removed modules stop being callable too.
     tool_gen: u64,
+    /// The owning App's tool registry. Engines bind its visible tools and
+    /// its generation drives the rebuild above.
+    tools: lunco_tools::ToolRegistry,
     /// The script registry backing `import`. Shared (`Arc`) with the engine's
     /// module resolver and with the Bevy resource the asset side fills.
     sources: lunco_assets_runtime::script_source::ScriptSources,
@@ -3351,8 +3414,9 @@ pub struct RhaiScenarioRuntime {
     >,
 }
 
-impl Default for RhaiScenarioRuntime {
-    fn default() -> Self {
+impl RhaiScenarioRuntime {
+    /// Build the runtime around its App's tool registry.
+    pub fn new(tools: lunco_tools::ToolRegistry) -> Self {
         // The runtime OWNS the script registry and hands out clones. `ScriptSources`
         // is an `Arc` handle, so the copy inserted as a Bevy resource (which the
         // asset-loading side fills) and the copy captured by the engine's module
@@ -3361,10 +3425,10 @@ impl Default for RhaiScenarioRuntime {
         let sources = lunco_assets_runtime::script_source::ScriptSources::default();
         let prepared_modules =
             lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts::required();
-        let engine = build_world_engine_base(sources.clone(), prepared_modules.clone());
+        let engine = build_world_engine_base(&tools, sources.clone(), prepared_modules.clone());
         let one_shot_max_operations = WorldScriptExecutionLimits::default().max_operations();
         let mut one_shot_engine =
-            build_world_engine_base(sources.clone(), prepared_modules.clone());
+            build_world_engine_base(&tools, sources.clone(), prepared_modules.clone());
         one_shot_engine.set_max_operations(one_shot_max_operations);
         Self {
             engine: std::sync::Arc::new(engine),
@@ -3379,7 +3443,8 @@ impl Default for RhaiScenarioRuntime {
             prelude_ready: false,
             // The base engine is built before authored tools arrive. The first
             // asset generation refresh binds them into the complete engine.
-            tool_gen: crate::tool_libs::generation(),
+            tool_gen: tools.generation(),
+            tools,
             sources,
             prepared_modules,
             dependency_inputs: std::collections::HashMap::new(),
@@ -3388,6 +3453,11 @@ impl Default for RhaiScenarioRuntime {
 }
 
 impl RhaiScenarioRuntime {
+    /// The owning App's tool registry.
+    pub fn tools(&self) -> &lunco_tools::ToolRegistry {
+        &self.tools
+    }
+
     /// A handle to the registry backing `import`.
     ///
     /// Insert this as a Bevy resource so the asset side and the engine's module
@@ -3536,11 +3606,17 @@ impl RhaiScenarioRuntime {
         for ast in asts {
             prelude_ast = prelude_ast.merge(&ast);
         }
-        let mut rebuilt =
-            build_world_engine_base(self.sources.clone(), self.prepared_modules.clone());
+        let mut rebuilt = build_world_engine_base(
+            &self.tools,
+            self.sources.clone(),
+            self.prepared_modules.clone(),
+        );
         let prelude_ast = install_prepared_prelude_on_engine(&mut rebuilt, prelude_ast)?;
-        let mut one_shot_rebuilt =
-            build_world_engine_base(self.sources.clone(), self.prepared_modules.clone());
+        let mut one_shot_rebuilt = build_world_engine_base(
+            &self.tools,
+            self.sources.clone(),
+            self.prepared_modules.clone(),
+        );
         install_prepared_prelude_on_engine(&mut one_shot_rebuilt, prelude_ast.clone())?;
         one_shot_rebuilt.set_max_operations(self.one_shot_max_operations);
         self.commit_prelude_engine(rebuilt, one_shot_rebuilt, prelude_ast, files);
@@ -3560,7 +3636,7 @@ impl RhaiScenarioRuntime {
         self.prelude_ast = prelude_ast;
         self.prelude_files = files;
         self.prelude_ready = true;
-        self.tool_gen = crate::tool_libs::generation();
+        self.tool_gen = self.tools.generation();
     }
 
     fn set_one_shot_operation_limit(&mut self, max_operations: u64) -> Result<(), String> {
@@ -3568,8 +3644,11 @@ impl RhaiScenarioRuntime {
             return Ok(());
         }
 
-        let mut rebuilt =
-            build_world_engine_base(self.sources.clone(), self.prepared_modules.clone());
+        let mut rebuilt = build_world_engine_base(
+            &self.tools,
+            self.sources.clone(),
+            self.prepared_modules.clone(),
+        );
         if self.prelude_ready {
             install_prepared_prelude_on_engine(&mut rebuilt, self.prelude_ast.clone())?;
         }
@@ -3615,6 +3694,7 @@ pub fn prepare_builtin_rhai_assets(
     barrier_participants: Option<ResMut<lunco_core_runtime::SimulationBarrierParticipants>>,
     asset_revision: Option<Res<crate::source_asset::RhaiSourceAssetRevision>>,
     mut status: ResMut<RhaiRuntimeStatus>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let (
         Some(manifest),
@@ -3645,7 +3725,8 @@ pub fn prepare_builtin_rhai_assets(
     if !manifest.ready() {
         return;
     }
-    if lunco_hooks::get(crate::tool_libs::SOURCE_CLASSIFY_HOOK).is_none() {
+    let tools = driver.runtime.tools.clone();
+    if hooks.get(crate::tool_libs::SOURCE_CLASSIFY_HOOK).is_none() {
         let message = "required authored Rhai source-classification policy is unavailable";
         if status.ready || status.error.as_deref() != Some(message) {
             error!("[rhai] {message}");
@@ -3702,7 +3783,7 @@ pub fn prepare_builtin_rhai_assets(
                 Some(crate::tool_libs::ScriptSourceRole::Tool(ref next)) if next == name
             ) && !desired_tool_names.contains(name)
             {
-                crate::tool_libs::unregister_standard_tool_library(name);
+                crate::tool_libs::unregister_standard_tool_library(&tools, name);
             }
         }
     }
@@ -3777,6 +3858,7 @@ pub fn prepare_builtin_rhai_assets(
         match &role {
             Some(crate::tool_libs::ScriptSourceRole::Tool(name)) => {
                 crate::tool_libs::register_standard_tool_library(
+                    &tools,
                     &name,
                     &source.text,
                     source.ast.clone(),
@@ -4699,7 +4781,7 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
         // removed library callable indefinitely. Tool bindings resolve when an
         // AST runs; changing this module set does not invalidate compiled
         // scenario programs or their per-entity state.
-        let cur = crate::tool_libs::generation();
+        let cur = self.tools.generation();
         if self.tool_gen == cur {
             return;
         }
@@ -4716,10 +4798,16 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
             return;
         }
 
-        let mut rebuilt =
-            build_world_engine_base(self.sources.clone(), self.prepared_modules.clone());
-        let mut one_shot_rebuilt =
-            build_world_engine_base(self.sources.clone(), self.prepared_modules.clone());
+        let mut rebuilt = build_world_engine_base(
+            &self.tools,
+            self.sources.clone(),
+            self.prepared_modules.clone(),
+        );
+        let mut one_shot_rebuilt = build_world_engine_base(
+            &self.tools,
+            self.sources.clone(),
+            self.prepared_modules.clone(),
+        );
         // A runtime may receive tool changes before its asynchronous prelude
         // asset arrives. Keep both base engines gated until the real prelude is
         // installed.
@@ -4931,12 +5019,24 @@ fn data_size_detail(error: &rhai::EvalAltResult, this: &Dynamic) -> String {
         .iter()
         .map(|(path, bytes)| format!("{path}={bytes}B"))
         .collect();
-    format!(" (largest string data in script state: {})", listed.join(", "))
+    format!(
+        " (largest string data in script state: {})",
+        listed.join(", ")
+    )
 }
 
 /// Record the total string bytes of every map member up to three levels deep.
-fn collect_string_bytes(path: &str, value: &Dynamic, depth: usize, out: &mut Vec<(String, usize)>) -> usize {
-    let value = if value.is_shared() { value.flatten_clone() } else { value.clone() };
+fn collect_string_bytes(
+    path: &str,
+    value: &Dynamic,
+    depth: usize,
+    out: &mut Vec<(String, usize)>,
+) -> usize {
+    let value = if value.is_shared() {
+        value.flatten_clone()
+    } else {
+        value.clone()
+    };
     if let Some(text) = value.read_lock::<rhai::ImmutableString>() {
         return text.len();
     }
@@ -5521,6 +5621,7 @@ pub struct WorldToolOwner {
 
 impl WorldToolOwner {
     pub fn capture(
+        tools: &lunco_tools::ToolRegistry,
         tool: &str,
         hook: &str,
         requested_twin: Option<u64>,
@@ -5528,7 +5629,7 @@ impl WorldToolOwner {
         scene: Option<&lunco_core::SceneTransitionCoordinator>,
         binding: Option<(Entity, &bridge_core::ToolHookBinding)>,
     ) -> Result<Self, String> {
-        let scope = lunco_tools::resolve_hook(tool, hook)?;
+        let scope = tools.resolve_hook(tool, hook)?;
         let mut owner = Self::from_scope(scope, requested_twin, workspace)?;
         if let Some((entity, binding)) = binding {
             owner.bind_callback(entity, binding, tool, hook, scene)?;
@@ -5583,7 +5684,13 @@ impl WorldToolOwner {
 
     fn validate(&self, tool: &str, world: &World) -> Result<(), String> {
         self.validate_twin(world.get_resource::<lunco_workspace::WorkspaceResource>())?;
-        self.validate_scope(tool, lunco_tools::active_scope(tool).as_ref())?;
+        self.validate_scope(
+            tool,
+            world
+                .get_resource::<lunco_tools::ToolRegistry>()
+                .and_then(|tools| tools.active_scope(tool))
+                .as_ref(),
+        )?;
         self.validate_lifetime(world.get_resource::<lunco_core::SceneTransitionCoordinator>())?;
         self.validate_callback(world)
     }
@@ -5977,7 +6084,7 @@ fn world_script_engine(world: &mut World) -> Result<Option<std::sync::Arc<Engine
     if !driver.runtime.prelude_ready {
         return Err("Rhai runtime is ready without an installed prelude".to_owned());
     }
-    if driver.runtime.tool_gen != crate::tool_libs::generation() {
+    if driver.runtime.tool_gen != driver.runtime.tools.generation() {
         return Ok(None);
     }
     driver
@@ -6202,6 +6309,9 @@ pub fn eval_tool_with_world_as(
 ) -> Result<String, String> {
     let execution = WorldScriptExecution::with_host_authority(authority);
     let owner = WorldToolOwner::capture(
+        world
+            .get_resource::<lunco_tools::ToolRegistry>()
+            .ok_or("tool registry is unavailable")?,
         tool,
         hook,
         execution.twin_owner(None)?,
@@ -6234,7 +6344,10 @@ fn eval_tool_with_engine(
     cycle: lunco_core::RuntimeCycle,
     owner: &WorldToolOwner,
 ) -> Result<String, String> {
-    lunco_tools::resolve_hook(tool, hook)?;
+    world
+        .get_resource::<lunco_tools::ToolRegistry>()
+        .ok_or("tool registry is unavailable")?
+        .resolve_hook(tool, hook)?;
     owner.validate(tool, world)?;
     execution.validate_target(world.get_resource::<lunco_core::SceneTransitionCoordinator>())?;
 
@@ -6390,7 +6503,7 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
-        let mut runtime = super::RhaiScenarioRuntime::default();
+        let mut runtime = super::RhaiScenarioRuntime::new(lunco_tools::ToolRegistry::default());
         let mut assets = app.world_mut().resource_mut::<Assets<RhaiSource>>();
         // Native load state can lead main-world publication. Remove values
         // without advancing the asset schedule to reproduce that boundary.
@@ -6616,13 +6729,14 @@ mod tests {
 
     #[test]
     fn one_shot_eval_reuses_prepared_runtime_engine_and_captures_print() {
-        let _registry_guard = crate::tool_libs::registry_test_guard();
+        let tools = lunco_tools::ToolRegistry::default();
         let tool_name = "one_shot_cached_runtime_probe";
         crate::tool_libs::register_tool_library(
+            &tools,
             tool_name,
             "fn on_test(context) { print(context); context + \"!\" }",
         );
-        let mut runtime = super::RhaiScenarioRuntime::default();
+        let mut runtime = super::RhaiScenarioRuntime::new(tools.clone());
         let prelude_ast = runtime
             .engine
             .compile("fn cached_answer() { 40 + 2 }")
@@ -6639,6 +6753,7 @@ mod tests {
         let prepared_engine = runtime.one_shot_engine.clone();
 
         let mut world = bevy::prelude::World::new();
+        world.insert_resource(tools.clone());
         world.insert_resource(lunco_scripting::scenario::ScenarioDriver::with_runtime(
             runtime,
         ));
@@ -7217,9 +7332,10 @@ mod tests {
         use super::{
             RhaiScenarioRuntime, World, WorldScriptExecution, WorldToolOwner, eval_tool_with_engine,
         };
-        let _guard = crate::tool_libs::registry_test_guard();
+        let tools = lunco_tools::ToolRegistry::default();
         let name = "application_target_scope_probe";
         crate::tool_libs::register_tool_library(
+            &tools,
             name,
             "fn apply(ctx) { let c=execution_context(); c.scope+\":\"+c.cycle+\":\"+c.clock+\":\"+c.target_twin_id }",
         );
@@ -7229,6 +7345,7 @@ mod tests {
         let mut scene = lunco_core::SceneTransitionCoordinator::default();
         scene.start(lunco_core::SceneTransition::load("fixture.usda", ""));
         let owner = WorldToolOwner::capture(
+            &tools,
             name,
             "apply",
             Some(twin.raw()),
@@ -7241,7 +7358,8 @@ mod tests {
         world.insert_resource(workspace);
         world.insert_resource(scene);
         world.insert_resource(bevy::prelude::Time::<bevy::prelude::Real>::default());
-        let runtime = RhaiScenarioRuntime::default();
+        world.insert_resource(tools.clone());
+        let runtime = RhaiScenarioRuntime::new(tools.clone());
         let result = eval_tool_with_engine(
             &mut world,
             &runtime.one_shot_engine,
@@ -7254,7 +7372,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result, format!("application:ui:application:{}", twin.raw()));
-        lunco_tools::unregister(name);
+        tools.unregister(name);
     }
 
     #[test]
@@ -7335,7 +7453,7 @@ mod tests {
 
     #[test]
     fn scenario_compile_runs_as_immutable_prep_and_commits_before_initialization() {
-        let mut runtime = super::RhaiScenarioRuntime::default();
+        let mut runtime = super::RhaiScenarioRuntime::new(lunco_tools::ToolRegistry::default());
         let entity = bevy::prelude::World::new().spawn_empty().id();
         let source = "let seeded = 123;".to_owned();
         let CompilePreparation::Worker(job) = runtime.prepare_compile(source.clone(), None) else {
@@ -7384,7 +7502,7 @@ mod tests {
 
     #[test]
     fn scenario_dependency_hook_returns_typed_causal_and_readiness_inputs() {
-        let mut runtime = super::RhaiScenarioRuntime::default();
+        let mut runtime = super::RhaiScenarioRuntime::new(lunco_tools::ToolRegistry::default());
         let mut world = bevy::prelude::World::new();
         let entity = world.spawn_empty().id();
         let source = r#"
@@ -7428,7 +7546,7 @@ mod tests {
 
     #[test]
     fn scenario_worker_prepares_transitive_asset_modules_before_initialization() {
-        let mut runtime = super::RhaiScenarioRuntime::default();
+        let mut runtime = super::RhaiScenarioRuntime::new(lunco_tools::ToolRegistry::default());
         let sources = runtime.script_sources();
         sources.insert(
             "twin://mission/z.rhai",
@@ -7468,7 +7586,7 @@ mod tests {
 
     #[test]
     fn scenario_module_result_is_stale_when_an_import_changes_before_commit() {
-        let mut runtime = super::RhaiScenarioRuntime::default();
+        let mut runtime = super::RhaiScenarioRuntime::new(lunco_tools::ToolRegistry::default());
         let sources = runtime.script_sources();
         sources.insert("twin://mission/helper.rhai", "fn value() { 1 }");
         let CompilePreparation::Worker(job) = runtime.prepare_compile(
@@ -7493,7 +7611,7 @@ mod tests {
 
     #[test]
     fn scenario_import_revision_reprepares_only_when_a_dependency_changes() {
-        let mut runtime = super::RhaiScenarioRuntime::default();
+        let mut runtime = super::RhaiScenarioRuntime::new(lunco_tools::ToolRegistry::default());
         let sources = runtime.script_sources();
         sources.insert("twin://mission/helper.rhai", "fn value() { 1 }");
         let entity = bevy::prelude::World::new().spawn_empty().id();
@@ -7546,7 +7664,7 @@ mod tests {
 
     #[test]
     fn scenario_import_cycle_failure_retries_after_a_dependency_is_fixed() {
-        let mut runtime = super::RhaiScenarioRuntime::default();
+        let mut runtime = super::RhaiScenarioRuntime::new(lunco_tools::ToolRegistry::default());
         let sources = runtime.script_sources();
         sources.insert(
             "twin://mission/a.rhai",
@@ -7600,7 +7718,7 @@ mod tests {
 
     #[test]
     fn scenario_compile_concurrent_identical_misses_share_one_prepared_program() {
-        let mut runtime = super::RhaiScenarioRuntime::default();
+        let mut runtime = super::RhaiScenarioRuntime::new(lunco_tools::ToolRegistry::default());
         let source = "fn value() { 42 }".to_owned();
         let CompilePreparation::Worker(first_job) = runtime.prepare_compile(source.clone(), None)
         else {
@@ -7661,6 +7779,7 @@ mod tests {
     #[test]
     fn rhai_clock_api_rejects_repl_calls_and_exposes_owner_context() {
         let engine = super::build_world_engine_base(
+            &lunco_tools::ToolRegistry::default(),
             Default::default(),
             lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts::default(),
         );
@@ -7732,14 +7851,15 @@ mod tests {
     fn data_size_failures_name_the_heaviest_state_members() {
         use crate::world_bridge::data_size_detail;
         let mut state = Map::new();
-        state.insert("sources".into(), Dynamic::from_array(vec![Dynamic::from("x".repeat(900))]));
+        state.insert(
+            "sources".into(),
+            Dynamic::from_array(vec![Dynamic::from("x".repeat(900))]),
+        );
         state.insert("label".into(), Dynamic::from("ok"));
         let mut this = Map::new();
         this.insert("state".into(), Dynamic::from_map(state));
-        let error = rhai::EvalAltResult::ErrorDataTooLarge(
-            "Length of string".into(),
-            rhai::Position::NONE,
-        );
+        let error =
+            rhai::EvalAltResult::ErrorDataTooLarge("Length of string".into(), rhai::Position::NONE);
         let detail = data_size_detail(&error, &Dynamic::from_map(this));
         assert!(detail.contains("this.state=902B"), "{detail}");
         assert!(detail.contains("this.state.sources=900B"), "{detail}");
@@ -7757,14 +7877,18 @@ mod tests {
     fn reentrant_engine_borrow_defers_reload_instead_of_panicking() {
         use lunco_scripting::scenario::ScenarioRuntime;
 
-        let _registry_guard = crate::tool_libs::registry_test_guard();
-        let mut rt = super::RhaiScenarioRuntime::default();
+        let tools = lunco_tools::ToolRegistry::default();
+        let mut rt = super::RhaiScenarioRuntime::new(tools.clone());
 
         // Simulate the re-entrant call: something else (a task ctx, a nested
         // script call) is holding the engine while a tool library is (re)registered.
         let borrowed = rt.engine.clone();
-        crate::tool_libs::register_tool_library("h6_reentrancy_probe", "fn h6_probe() { 42 }");
-        let bumped = crate::tool_libs::generation();
+        crate::tool_libs::register_tool_library(
+            &tools,
+            "h6_reentrancy_probe",
+            "fn h6_probe() { 42 }",
+        );
+        let bumped = tools.generation();
         assert_ne!(
             rt.tool_gen, bumped,
             "registering a library must bump the generation"
@@ -7798,10 +7922,10 @@ mod tests {
     fn removed_tool_is_not_callable_after_engine_maintenance() {
         use lunco_scripting::scenario::ScenarioRuntime;
 
-        let _registry_guard = crate::tool_libs::registry_test_guard();
+        let tools = lunco_tools::ToolRegistry::default();
         let name = "h6_removed_tool_probe";
-        crate::tool_libs::register_tool_library(name, "fn ping() { 42 }");
-        let mut rt = super::RhaiScenarioRuntime::default();
+        crate::tool_libs::register_tool_library(&tools, name, "fn ping() { 42 }");
+        let mut rt = super::RhaiScenarioRuntime::new(tools.clone());
         let preparation_revision = rt.preparation_revision;
         let before: i64 = rt
             .engine
@@ -7809,8 +7933,8 @@ mod tests {
             .expect("registered tool must be callable");
         assert_eq!(before, 42);
 
-        assert!(lunco_tools::unregister(name).is_some());
-        let removed_generation = crate::tool_libs::generation();
+        assert!(tools.unregister(name).is_some());
+        let removed_generation = tools.generation();
         assert_ne!(rt.tool_gen, removed_generation);
         rt.maintain();
 
@@ -7826,7 +7950,7 @@ mod tests {
 
     #[test]
     fn retiring_a_source_asset_releases_only_its_prepared_module() {
-        let mut runtime = super::RhaiScenarioRuntime::default();
+        let mut runtime = super::RhaiScenarioRuntime::new(lunco_tools::ToolRegistry::default());
         let twin_id = "twin://17/scenario/helper.rhai";
         let app_id = "lunco://scripts/application_helper.rhai";
         let twin_source = "fn value() { 17 }";
@@ -8105,6 +8229,7 @@ mod tests {
         let sources = lunco_assets_runtime::script_source::ScriptSources::default();
         sources.insert(sibling_id, sibling_src);
         super::build_world_engine_base(
+            &lunco_tools::ToolRegistry::default(),
             sources,
             lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts::default(),
         )
@@ -8247,6 +8372,7 @@ mod tests {
     #[test]
     fn hook_evaluation_keeps_scope_bounded() {
         let engine = super::build_world_engine_base(
+            &lunco_tools::ToolRegistry::default(),
             Default::default(),
             lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts::default(),
         );
@@ -8328,6 +8454,7 @@ mod tests {
             }
         }
         let engine = super::build_world_engine_base(
+            &lunco_tools::ToolRegistry::default(),
             Default::default(),
             lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts::default(),
         );
@@ -8418,6 +8545,7 @@ mod tests {
     #[test]
     fn a_script_without_imports_builds_no_imports_ast() {
         let engine = super::build_world_engine_base(
+            &lunco_tools::ToolRegistry::default(),
             Default::default(),
             lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts::default(),
         );

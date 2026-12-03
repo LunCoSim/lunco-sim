@@ -1,6 +1,6 @@
 # 63 — Simulation Thread Ownership
 
-> Status: Design · Nothing in this document is implemented · Audience: contributors changing the application hosts, simulation composition, presentation, networking or real-time I/O
+> Status: Design · Stage 1 (§6) is implemented; later stages are not · Audience: contributors changing the application hosts, simulation composition, presentation, networking or real-time I/O
 
 [`62`](62-deterministic-runtime-and-async-boundaries.md) owns the determinism
 contract and requires the whole causal tick to have one owner. This document
@@ -78,6 +78,33 @@ Rules:
 - Only the sim `App` installs Modelica execution and FMI. A second installation
   duplicates their threads.
 
+### Work placement
+
+The tick thread runs only work that changes authoritative state inside the tick.
+Everything else reads snapshots or queues and runs elsewhere.
+
+| Work | Runs on | Reason |
+|---|---|---|
+| Avian step, command admission, co-simulation commit | Simulation | Causal state of the tick |
+| Simulation-clock Rhai (scenario `task`/`mission`, simulation hooks), behaviour trees | Simulation | They read and write tick state |
+| Modelica and FMI solver steps | Modelica lanes, FMI worker | Already off the tick; the tick only commits their receipts |
+| UI and presentation Rhai lanes, tool palette, egui | Main | They act on the window World and send commands |
+| Visual animation, interpolation, cameras | Main | Presentation time, not tick time |
+| Telemetry encoding, recording, plots, log formatting | Compute or a telemetry thread | Consume snapshots through bounded queues |
+| Network diff, encoding, sockets | Network | Peer count must not change tick time |
+
+A slow consumer drops or reports; it never blocks the tick. Logging on the tick
+records structured events into a queue, and formatting happens off the thread.
+
+### Throughput
+
+Paced runs hold the tick rate. Unpaced runs (batch, SIL) step ticks back to back
+on the simulation thread, so tick cost alone sets speed once presentation has
+left it. Parallelism comes from three levels: inside a tick (Avian parallel
+phases, Modelica lanes), across in-process worlds (one simulation thread each,
+sharing the Compute pool), and across processes for sweeps. Pick the width of
+each level from measured tick p99, not from core count.
+
 ## 4. Boundary
 
 ```text
@@ -132,9 +159,6 @@ stage 4 and by tests.
 
 | Blocker | Where | Resolution |
 |---|---|---|
-| Process-global hook registry and policy bindings | [`lunco-hooks`](../../crates/lunco-hooks/src/lib.rs) | Per-World handle. Two Apps overwrite each other's policies |
-| Process-global tool registry and active Twin | [`lunco-tools`](../../crates/lunco-tools/src/lib.rs) | Per-World handle |
-| `GLOBAL_ENGINE`, first App wins | [`engine_resource.rs`](../../crates/lunco-modelica-core/src/engine_resource.rs) | Pass the handle to off-thread readers |
 | `!Send` stage read by simulation and editor | [`canonical.rs`](../../crates/lunco-usd-bevy-stage/src/canonical.rs) | §4 USD |
 | One prim is one entity with body, transform and mesh | `lunco-usd-bevy`, `lunco-usd-avian` | Split the projector into structure, physics and visual plugins |
 | Gizmo drag swaps `RigidBody` and writes poses outside the tick | `lunco-luncosim-edit-gizmo-ui` | Sim-owned begin, update and end drag commands |
@@ -154,9 +178,12 @@ window. Its runner already waits on tick deadlines and participant receipts.
 Each stage keeps the application working. Delete the old path of a subsystem in
 the stage that moves it.
 
-1. **World-scoped globals.** Hooks, tools and the Modelica engine handle. Gate:
-   two headless Apps in one process load different Twins and keep their own
-   policies.
+1. **World-scoped registries (done).** `HookRegistry`, `ToolRegistry` and
+   `ModelicaEngineHandle` are per-App resources installed by
+   `LunCoCoreRuntimePlugin` and `ModelicaEnginePlugin`. Systems read them as
+   resources; workers, script engines and async tasks capture a clone at spawn.
+   Gate: `two_apps_in_one_process_keep_separate_policies_and_tools` in
+   `lunco-core-runtime`.
 2. **Snapshot and command ownership in one World.** Publish the snapshot after
    `FixedLast`, move readers to it, convert the direct writers in §5, and
    declare an owner for every command and query. Gate: snapshot cost per tick is
@@ -173,15 +200,14 @@ the stage that moves it.
    stage 4 states are unchanged.
 6. **More consumers.** Network thread, several in-process worlds and device I/O.
 
-The `!Send` stage, the prim projector and Rhai lanes carry the most risk. Stage 1
-is small, safe on its own and required by everything after it.
+The `!Send` stage, the prim projector and Rhai lanes carry the most risk.
 
 ## 7. Several worlds, networking, SIL and HIL
 
 - **Several worlds today: separate processes.** The headless host and its API
   already support this, with crash isolation and separate task pools. Use it for
-  batch runs and parameter sweeps. In-process worlds need stage 1 for correct
-  policies and stage 5 for threads. They suit a few live worlds sharing one
+  batch runs and parameter sweeps. Stage 1 gives each in-process world its own
+  policies and tools; such worlds still need stage 5 for threads. They suit a few live worlds sharing one
   window.
 - **Network connections.** One server already serves many peers with per-peer
   interest and diffing. Moving that work to a network thread that reads

@@ -3332,6 +3332,7 @@ impl LunarSurfaceContinuationAction {
 }
 
 fn continuation_policy_action(
+    hooks: &lunco_hooks::HookRegistry,
     surface: &ShaderLook,
     source: Option<&lunco_materials::ShaderLookSourceInterface>,
     context: lunco_core::RuntimeExecutionContext,
@@ -3367,10 +3368,10 @@ fn continuation_policy_action(
             lunco_hooks::HookValue::str(surface.shader.clone()),
         ),
     ]);
-    let value =
-        lunco_hooks::invoke_with_context(LUNAR_SURFACE_CONTINUATION_HOOK, &[facts], context)
-            .ok_or_else(|| "continuation decision policy is not installed".to_owned())?
-            .map_err(|error| format!("continuation decision policy failed: {error}"))?;
+    let value = hooks
+        .invoke_with_context(LUNAR_SURFACE_CONTINUATION_HOOK, &[facts], context)
+        .ok_or_else(|| "continuation decision policy is not installed".to_owned())?
+        .map_err(|error| format!("continuation decision policy failed: {error}"))?;
     let action = value
         .get("action")
         .and_then(lunco_hooks::HookValue::as_str)
@@ -3495,6 +3496,7 @@ pub(crate) fn sync_terrain_visual_continuations(
     changed_shader_ready: Query<Entity, Changed<ShaderLookReady>>,
     scene_transition: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let retired_terrain: HashSet<Entity> = removed_terrain.read().collect();
     let mut changed_terrain_entities: HashSet<Entity> = changed_terrain_sources.iter().collect();
@@ -3555,23 +3557,27 @@ pub(crate) fn sync_terrain_visual_continuations(
         }
         let surface_look = &continuation.surface_look;
         let reflected_interface = reflected_interface.as_ref();
-        let policy_action =
-            match continuation_policy_action(surface_look, reflected_interface, runtime_context) {
-                Ok(action) => action,
-                Err(reason) => {
-                    bind_continuation_look(
-                        &mut commands,
-                        target,
-                        current.as_ref(),
-                        &mut visibility,
-                        shader_ready,
-                        false,
-                        &continuation.surface_look,
-                    );
-                    raise_continuation_fault(&mut faults, target, surface_look, reason);
-                    continue;
-                }
-            };
+        let policy_action = match continuation_policy_action(
+            &hooks,
+            surface_look,
+            reflected_interface,
+            runtime_context,
+        ) {
+            Ok(action) => action,
+            Err(reason) => {
+                bind_continuation_look(
+                    &mut commands,
+                    target,
+                    current.as_ref(),
+                    &mut visibility,
+                    shader_ready,
+                    false,
+                    &continuation.surface_look,
+                );
+                raise_continuation_fault(&mut faults, target, surface_look, reason);
+                continue;
+            }
+        };
         let reflected =
             reflected_interface.is_some_and(|source| source.shader == surface_look.shader);
         let declared = surface_look.interface.as_deref();

@@ -8,6 +8,8 @@ description = "Bevy runtime schedules and scene-scoped engine resources for LunC
 [dependencies]
 bevy = { workspace = true }
 lunco-core = { path = "../lunco-core" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
+lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 serde = { workspace = true }
 crossbeam-channel.workspace = true
 

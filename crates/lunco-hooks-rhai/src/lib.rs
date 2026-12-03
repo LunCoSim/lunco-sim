@@ -5,7 +5,7 @@
 //! rhai: [`RhaiHook`] implements [`ScriptHook`] by calling a named function in a
 //! compiled rhai script, marshalling [`HookValue`] ↔ [`rhai::Dynamic`] at the
 //! boundary. [`register_rhai_hook`] compiles a snippet and drops the resulting
-//! hook into the global registry under a `HookId`.
+//! hook into the given App registry under a `HookId`.
 //!
 //! Mirrors the `lunco-tools` / `lunco-tools-rhai` split (mechanism vs binding)
 //! and stays wasm-clean — rhai only, no Bevy — so it can back hooks that fire deep
@@ -266,6 +266,7 @@ impl ScriptHook for RhaiHook {
 /// merge-ordering policy that every peer runs identically. Returns the compile
 /// error (unregistered) on failure.
 pub fn register_rhai_hook(
+    hooks: &lunco_hooks::HookRegistry,
     id: impl Into<String>,
     entry: impl Into<String>,
     source: &str,
@@ -283,7 +284,7 @@ pub fn register_rhai_hook(
             ));
         }
     }
-    Ok(lunco_hooks::register(RegisteredHook {
+    Ok(hooks.register(RegisteredHook {
         id,
         backend: "rhai".into(),
         deterministic,
@@ -297,6 +298,7 @@ pub fn register_rhai_hook(
 /// failure is an `Err`; callers can therefore distinguish an unconfigured
 /// optional seam from a configured policy that faulted.
 pub fn invoke_rhai_hook(
+    hooks: &lunco_hooks::HookRegistry,
     id: &str,
     args: Vec<Dynamic>,
     context: RuntimeExecutionContext,
@@ -306,7 +308,7 @@ pub fn invoke_rhai_hook(
         .map(dynamic_to_hook)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
-    match lunco_hooks::invoke_with_context(id, &values, context) {
+    match hooks.invoke_with_context(id, &values, context) {
         None => Ok(None),
         Some(Ok(value)) => Ok(Some(hook_to_dynamic(&value))),
         Some(Err(error)) => Err(error.to_string()),
@@ -520,20 +522,26 @@ mod tests {
 
     #[test]
     fn register_places_hook_in_registry() {
-        register_rhai_hook("test.rhai_id", "pick", "fn pick(a, b) { a + b }", true).unwrap();
-        let got = lunco_hooks::invoke_unclassified(
+        let hooks = lunco_hooks::HookRegistry::default();
+        register_rhai_hook(
+            &hooks,
             "test.rhai_id",
-            &[HookValue::Int(1), HookValue::Int(2)],
-        );
+            "pick",
+            "fn pick(a, b) { a + b }",
+            true,
+        )
+        .unwrap();
+        let got =
+            hooks.invoke_unclassified("test.rhai_id", &[HookValue::Int(1), HookValue::Int(2)]);
         assert_eq!(got.unwrap().unwrap(), HookValue::Int(3));
-        lunco_hooks::unregister("test.rhai_id");
     }
 
     #[test]
     fn compile_error_is_reported_not_registered() {
-        let err = register_rhai_hook("test.bad", "f", "fn f( { oops", false);
+        let hooks = lunco_hooks::HookRegistry::default();
+        let err = register_rhai_hook(&hooks, "test.bad", "f", "fn f( { oops", false);
         assert!(err.is_err());
-        assert!(lunco_hooks::get("test.bad").is_none());
+        assert!(hooks.get("test.bad").is_none());
     }
 
     #[test]
@@ -710,7 +718,9 @@ mod tests {
     #[test]
     fn registry_invocation_forwards_the_callers_context() {
         let hook_id = "test.rhai_context";
+        let hooks = lunco_hooks::HookRegistry::default();
         register_rhai_hook(
+            &hooks,
             hook_id,
             "inspect",
             "fn inspect() { runtime_context.cycle + \"/\" + runtime_context.sequence }",
@@ -727,13 +737,12 @@ mod tests {
             sequence: Some(125),
             producer: None,
         };
-        let result = invoke_rhai_hook(hook_id, Vec::new(), context)
+        let result = invoke_rhai_hook(&hooks, hook_id, Vec::new(), context)
             .unwrap()
             .expect("registered Rhai hook is available");
         assert_eq!(
             dynamic_to_hook(&result).unwrap(),
             HookValue::str("simulation/125")
         );
-        lunco_hooks::unregister(hook_id);
     }
 }

@@ -6,7 +6,7 @@ license.workspace = true
 description = "Bevy adapter for the lunco-tools registry: dispatches behaviour-tree `ToolFired` events to the registered tool's `execute()` handler, backed by real ECS access. Keeps lunco-tools itself bevy-free; this is the one crate that bridges the tool abstraction to the ECS world."
 
 [dependencies]
-lunco-tools = { path = "../lunco-tools" }
+lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 lunco-core = { path = "../lunco-core" }
 bevy = { workspace = true }
 

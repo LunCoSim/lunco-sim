@@ -13,6 +13,7 @@ bevy = { workspace = true }
 bevy_egui = { workspace = true, features = ["render"] }
 lunco-core = { path = "../lunco-core" }
 lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core" }
+lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 lunco-scripting = { path = "../lunco-scripting" }
 lunco-theme = { path = "../lunco-theme" }
 lunco-workspace = { path = "../lunco-workspace" }

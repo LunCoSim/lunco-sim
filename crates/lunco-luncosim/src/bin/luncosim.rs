@@ -58,8 +58,9 @@ fn main() -> lunco_luncosim_core::AppExit {
             // The app is intentionally not constructed for pre-flight. Resolve
             // the same authored application policy manifest used at startup,
             // but keep its derived registry local to this one-shot command.
+            let hooks = lunco_hooks::HookRegistry::default();
             let mut policy_registry =
-                lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry::default();
+                lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry::new(hooks.clone());
             let report = lunco_scripting_rhai_world::policy::load_application_policies(
                 &mut policy_registry,
                 None,
@@ -75,7 +76,7 @@ fn main() -> lunco_luncosim_core::AppExit {
                 );
                 std::process::exit(1);
             }
-            std::process::exit(lunco_scene_validation::validate::run_cli(&paths));
+            std::process::exit(lunco_scene_validation::validate::run_cli(&hooks, &paths));
         }
     }
     lunco_luncosim::run()

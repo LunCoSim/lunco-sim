@@ -96,6 +96,7 @@ pub(crate) struct AuthoredPerspectives {
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<lunco_workbench_core::ExplicitPerspectiveChoice>()
         .init_resource::<PerspectiveAdmission>()
+        .init_resource::<lunco_hooks::HookRegistry>()
         .init_resource::<AuthoredPerspectives>()
         .add_systems(
             Update,
@@ -200,10 +201,11 @@ fn compose(
     mut state: ResMut<AuthoredPerspectives>,
     mut status: ResMut<lunco_status_core::status_bus::StatusBus>,
     mut admission: ResMut<PerspectiveAdmission>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let revision = Revision {
         capabilities: layout.capability_revision,
-        policy: lunco_hooks::generation(),
+        policy: hooks.generation(),
         twin: workspace
             .as_ref()
             .and_then(|w| w.active_twin)
@@ -226,8 +228,8 @@ fn compose(
     // Retain the single worker until its synchronous hook evaluation finishes.
     // Dropping a task cannot interrupt an invocation already running on a pool.
     if state.observed.as_ref() != Some(&revision) && state.job.is_none() {
-        let defaults = lunco_hooks::get(DEFAULTS);
-        let twin = revision.twin.and_then(|_| lunco_hooks::get(TWIN));
+        let defaults = hooks.get(DEFAULTS);
+        let twin = revision.twin.and_then(|_| hooks.get(TWIN));
         let input = facts(&layout, &revision);
         let twin_id = revision.twin;
         let scene_generation = revision.scene;
@@ -679,7 +681,7 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
         let workspace = world.get_resource::<lunco_workspace::WorkspaceResource>();
         let revision = Revision {
             capabilities: layout.capability_revision,
-            policy: lunco_hooks::generation(),
+            policy: world.resource::<lunco_hooks::HookRegistry>().generation(),
             twin: workspace.and_then(|w| w.active_twin).map(|id| id.raw()),
             document: workspace.and_then(|w| w.active_document).map(|id| id.raw()),
             scene: world

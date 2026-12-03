@@ -867,11 +867,15 @@ const SMOKE_MERGE_SRC: &str =
 /// built-in key. Identical hook id + source on every peer ⇒ convergent (the
 /// [`MergeStrategy`] determinism contract). This is the "conflict resolution
 /// strategies but in rhai" path exercised over the real WebTransport wire.
-fn activate_smoke_merge_policy(journal: Option<Res<JournalResource>>) {
+fn activate_smoke_merge_policy(
+    journal: Option<Res<JournalResource>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
+) {
     let Some(j) = journal else {
         return;
     };
     match lunco_scripting_rhai_world::policy::activate_scripted_merge_policy(
+        &hooks,
         &j,
         SMOKE_MERGE_HOOK,
         "cmp",
@@ -1037,7 +1041,7 @@ fn exit_after_timeout(
             .as_ref()
             .map(|j| {
                 j.with_read(|jj| {
-                    let active = matches!(jj.merge_strategy(), MergeStrategy::Scripted(id) if id == SMOKE_MERGE_HOOK);
+                    let active = matches!(jj.merge_strategy(), MergeStrategy::Scripted(policy) if policy.hook_id == SMOKE_MERGE_HOOK);
                     let order = jj
                         .merged_order()
                         .iter()

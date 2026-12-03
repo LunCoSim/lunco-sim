@@ -1102,6 +1102,7 @@ fn reset_scene_physics_state(
 /// validator. Terrain installs the external-validator flag and owns the richer
 /// support/penetration check instead.
 fn validate_surface_independent_initialization(
+    hooks: Res<lunco_hooks::HookRegistry>,
     external_validator: Res<PhysicsInitializationExternalValidator>,
     coordinator: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     q_pending: Query<
@@ -1150,6 +1151,7 @@ fn validate_surface_independent_initialization(
                 support::PhysicsInitializationCheck::AuthoredPose,
             );
             evaluate_initialization_policy(
+                &hooks,
                 &policy,
                 facts,
                 physics_initialization_context(coordinator.as_deref()),

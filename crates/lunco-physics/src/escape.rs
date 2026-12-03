@@ -175,6 +175,7 @@ fn hook_vector(value: DVec3) -> HookValue {
 }
 
 fn escape_policy_action(
+    hooks: &lunco_hooks::HookRegistry,
     kind: EscapeKind,
     path: Option<&Name>,
     global_id: Option<u64>,
@@ -208,7 +209,7 @@ fn escape_policy_action(
         ("world_max_m", world_max),
     ]);
     let Some(result) =
-        lunco_hooks::invoke_with_context(BODY_ESCAPE_POLICY_HOOK, &[context], runtime_context)
+        hooks.invoke_with_context(BODY_ESCAPE_POLICY_HOOK, &[context], runtime_context)
     else {
         return Err(format!(
             "required `{BODY_ESCAPE_POLICY_HOOK}` policy is not installed"
@@ -433,6 +434,7 @@ fn update_world_bounds(
 /// in practice, the prim path itself.
 fn report_escaped_bodies(
     bounds: Res<WorldBounds>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     guard: Res<FiniteWorldEscapeGuard>,
     mut reported: ResMut<ReportedEscapes>,
     mut holds: ResMut<crate::PhysicsHolds>,
@@ -511,6 +513,7 @@ fn report_escaped_bodies(
         let action = escape_runtime_context(sim_tick.as_deref(), fixed_time.as_deref()).and_then(
             |context| {
                 escape_policy_action(
+                    &hooks,
                     escape_kind,
                     name,
                     global_id_value,

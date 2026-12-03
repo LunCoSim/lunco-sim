@@ -214,6 +214,8 @@ pub struct SynthContext<'a> {
     pub member_paths: Option<&'a [String]>,
     /// Twin lifecycle route that owns this generated-source revision.
     pub runtime_context: lunco_core::RuntimeExecutionContext,
+    /// The owning App's hooks, which supply the synthesis policies.
+    pub hooks: &'a lunco_hooks::HookRegistry,
 }
 
 /// Open registry of synthesizers, by name. No enum: a new domain is a
@@ -309,6 +311,7 @@ impl HookSynthesizer {
 
     fn finish_network(
         &self,
+        hooks: &lunco_hooks::HookRegistry,
         network: DomainNetwork,
         model_name: &str,
         classes: &MemberClasses,
@@ -330,7 +333,7 @@ impl HookSynthesizer {
         })?;
         let result = {
             let _span = bevy::log::info_span!("domain_rhai_synthesis").entered();
-            lunco_hooks::invoke_with_context(&self.hook_id, &[facts], runtime_context)
+            hooks.invoke_with_context(&self.hook_id, &[facts], runtime_context)
         }
         .ok_or_else(|| {
             vec![DomainProjectionError {
@@ -473,9 +476,13 @@ impl DomainSynthesizer for HookSynthesizer {
     ) -> Result<SynthOutcome, Vec<DomainProjectionError>> {
         match self.read_network(view, root, ctx)? {
             HookSynthesisInput::Immediate(outcome) => Ok(outcome),
-            HookSynthesisInput::Ready(network) => {
-                self.finish_network(network, model_name, ctx.classes, ctx.runtime_context)
-            }
+            HookSynthesisInput::Ready(network) => self.finish_network(
+                ctx.hooks,
+                network,
+                model_name,
+                ctx.classes,
+                ctx.runtime_context,
+            ),
         }
     }
 
@@ -496,8 +503,9 @@ impl DomainSynthesizer for HookSynthesizer {
                 let model_name = model_name.to_owned();
                 let classes = ctx.classes.synthesis_snapshot_for_network(&network);
                 let runtime_context = ctx.runtime_context;
+                let hooks = ctx.hooks.clone();
                 SynthesisWork::Background(Box::new(move || {
-                    self.finish_network(network, &model_name, &classes, runtime_context)
+                    self.finish_network(&hooks, network, &model_name, &classes, runtime_context)
                 }))
             }
         }
@@ -1857,6 +1865,7 @@ impl ActuatorWrenchSynthesizer {
 
     fn finish_network(
         &self,
+        hooks: &lunco_hooks::HookRegistry,
         network: ActuatorWrenchNetwork,
         runtime_context: lunco_core::RuntimeExecutionContext,
     ) -> Result<SynthOutcome, Vec<DomainProjectionError>> {
@@ -1955,22 +1964,22 @@ impl ActuatorWrenchSynthesizer {
                 lunco_hooks::HookValue::Int(wrench_matrix.len() as i64),
             ),
         ]);
-        let value =
-            lunco_hooks::invoke_with_context("synth.actuator-wrench", &[facts], runtime_context)
-                .ok_or_else(|| {
-                    vec![DomainProjectionError {
+        let value = hooks
+            .invoke_with_context("synth.actuator-wrench", &[facts], runtime_context)
+            .ok_or_else(|| {
+                vec![DomainProjectionError {
                 path: root_string.clone(),
                 message:
                     "actuator-wrench is selected but its Rhai synthesis policy is not registered"
                         .into(),
             }]
-                })?
-                .map_err(|error| {
-                    vec![DomainProjectionError {
-                        path: root_string.clone(),
-                        message: format!("actuator-wrench synthesis policy failed: {}", error.0),
-                    }]
-                })?;
+            })?
+            .map_err(|error| {
+                vec![DomainProjectionError {
+                    path: root_string.clone(),
+                    message: format!("actuator-wrench synthesis policy failed: {}", error.0),
+                }]
+            })?;
         let lunco_hooks::HookValue::Map(map) = value else {
             return Err(vec![DomainProjectionError {
                 path: root_string,
@@ -2076,7 +2085,7 @@ impl DomainSynthesizer for ActuatorWrenchSynthesizer {
         let Some(network) = self.read_network(view, root, model_name, ctx)? else {
             return Ok(SynthOutcome::NotMine);
         };
-        self.finish_network(network, ctx.runtime_context)
+        self.finish_network(ctx.hooks, network, ctx.runtime_context)
     }
 
     fn prepare_synthesis(
@@ -2092,8 +2101,9 @@ impl DomainSynthesizer for ActuatorWrenchSynthesizer {
             Err(errors) => return SynthesisWork::Immediate(Err(errors)),
         };
         let runtime_context = ctx.runtime_context;
+        let hooks = ctx.hooks.clone();
         SynthesisWork::Background(Box::new(move || {
-            self.finish_network(network, runtime_context)
+            self.finish_network(&hooks, network, runtime_context)
         }))
     }
 }

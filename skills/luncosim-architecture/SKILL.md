@@ -485,7 +485,7 @@ untrusted bundles require deployment-level signature and isolation controls.
 
 A provider may implement only an existing reflected, installable hook and must
 return typed data or a validated action plan. It must not mutate ECS/USD or add
-a second domain registry. The owner invokes it through `lunco_hooks::invoke`
+a second domain registry. The owner invokes it through its App's `HookRegistry::invoke`
 with a typed `HookInvocation`: cycle-owned callers supply their runtime
 context, while discrete boundaries explicitly use an unclassified context.
 The owner validates the result and reports a fault or unconfigured state

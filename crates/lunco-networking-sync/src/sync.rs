@@ -1047,6 +1047,7 @@ pub fn apply_sync_command(
     // Empty unless a mission declares a blackout, so the gate is unchanged for
     // every app that never uses it.
     control_paths: Res<lunco_core_session::ControlPathRegistry>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     channels: Res<SyncChannelRegistry>,
     role: Res<NetworkRole>,
     mut dedup: ResMut<SyncDedup>,
@@ -1093,6 +1094,7 @@ pub fn apply_sync_command(
         };
         let authorization = if target_gids.is_empty() {
             authorize(
+                &hooks,
                 &session_registry,
                 &rbac,
                 &command_policies,
@@ -1104,6 +1106,7 @@ pub fn apply_sync_command(
         } else {
             target_gids.iter().try_for_each(|target_gid| {
                 authorize(
+                    &hooks,
                     &session_registry,
                     &rbac,
                     &command_policies,

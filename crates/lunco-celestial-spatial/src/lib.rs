@@ -117,6 +117,7 @@ fn tag_existing_world_reference_frame(
 
 impl Plugin for CelestialPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<lunco_hooks::HookRegistry>();
         if app.world().contains_resource::<AssetServer>()
             && !app.is_plugin_added::<lunco_materials::LuncoImagePlugin>()
         {

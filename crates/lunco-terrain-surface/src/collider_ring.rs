@@ -1868,6 +1868,7 @@ fn exact_static_support_penetration(
 #[derive(SystemParam)]
 pub(crate) struct InitialPhysicsLifecycle<'w, 's> {
     active_frame: Res<'w, lunco_spatial::ActivePhysicsFrame>,
+    hooks: Res<'w, lunco_hooks::HookRegistry>,
     coordinator: Option<Res<'w, lunco_core::SceneTransitionCoordinator>>,
     scene_mount: Option<Res<'w, lunco_core::SceneMountState>>,
     scene_projection: Query<
@@ -1929,6 +1930,7 @@ fn pause_initialization_assembly(
 /// Apply one policy decision to a measured terrain penetration. Both the live
 /// terrain oracle and static-collider validation use this same owner path.
 fn resolve_initialization_penetration(
+    hooks: &lunco_hooks::HookRegistry,
     policy: &lunco_physics::PhysicsInitializationPolicy,
     subject: Option<&str>,
     subject_label: &str,
@@ -1970,6 +1972,7 @@ fn resolve_initialization_penetration(
         lunco_physics::PhysicsInitializationCheck::TerrainPenetration { penetration_m },
     );
     match lunco_physics::evaluate_initialization_policy(
+        hooks,
         policy,
         facts,
         lunco_physics::physics_initialization_context(coordinator),
@@ -2386,6 +2389,7 @@ pub(crate) fn validate_initial_physics_poses(
                 lunco_physics::PhysicsInitializationCheck::AuthoredPose,
             );
             let decision = lunco_physics::evaluate_initialization_policy(
+                &lifecycle.hooks,
                 &policy,
                 facts,
                 lunco_physics::physics_initialization_context(lifecycle.coordinator.as_deref()),
@@ -2458,6 +2462,7 @@ pub(crate) fn validate_initial_physics_poses(
             ) {
                 Ok(Some(penetration)) => {
                     resolve_initialization_penetration(
+                        &lifecycle.hooks,
                         &policy,
                         subject,
                         subject_label,
@@ -2714,6 +2719,7 @@ pub(crate) fn validate_initial_physics_poses(
             continue;
         }
         resolve_initialization_penetration(
+            &lifecycle.hooks,
             &policy,
             subject,
             subject_label,

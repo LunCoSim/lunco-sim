@@ -24,10 +24,12 @@
 //!   so the one extra conversion hop is irrelevant.
 //! - [`ScriptHook`] — the single interface a language backend implements once;
 //!   every hook receives typed arguments and the caller's runtime context.
-//! - The global [`register`]/[`invoke`] registry — dependency-light, headless-safe
-//!   (works deep inside a pure crate like the journal, with no Bevy ECS/world), keyed by
-//!   a `HookId` string. Owner-side declarations use [`declare_hook!`], whose
-//!   inventory submission is collected automatically across crates.
+//! - [`HookRegistry`] — one per application, keyed by a `HookId` string. The
+//!   handle is dependency-light and headless-safe (a pure crate like the journal
+//!   receives it from its owner); the optional `bevy` feature makes it a Bevy
+//!   resource. Two Apps in one process never share installed hooks.
+//!   Owner-side declarations use [`declare_hook!`], whose inventory submission
+//!   is collected automatically across crates.
 //! - [`wire`] — a bounded, versioned binary representation used only by native
 //!   dynamic providers. It keeps plugin calls typed without putting Rust,
 //!   Bevy, USD, or a serializer ABI across a shared-library boundary.
@@ -44,7 +46,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 
 pub use lunco_runtime_context::{
     RuntimeClock, RuntimeCycle, RuntimeExecutionContext, RuntimeExecutionContextError,
@@ -633,9 +635,9 @@ pub trait ScriptHook: Send + Sync + 'static {
 ///
 /// The macro is intentionally only for the Rust-owned seam contract. Policy
 /// source and entry-point metadata are loaded from authored manifests at
-/// runtime with [`bind_policy`]. The declaration is submitted to the global
-/// catalog at link time, so the owner writes it exactly where the hook id and
-/// ABI are defined; no application-composition list is required.
+/// runtime with [`HookRegistry::bind_policy`]. The declaration is submitted to
+/// the shared catalog at link time, so the owner writes it exactly where the
+/// hook id and ABI are defined; no application-composition list is required.
 #[macro_export]
 macro_rules! declare_hook {
     (
@@ -670,7 +672,7 @@ macro_rules! declare_hook {
     };
 }
 
-// ── Registry (global, generation-tracked; declarations are link-collected) ───
+// ── Registry (one per App, generation-tracked; declarations are link-collected)
 
 /// A registered hook: its id, which backend authored it, whether it is safe for
 /// convergent/replicated use (see the crate-level determinism contract), and the
@@ -779,7 +781,7 @@ pub struct HookParameter {
 /// runtime catalog converts these to owned records for API/Rhai consumers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HookDeclaration {
-    /// Stable hook id used by [`invoke`].
+    /// Stable hook id used by [`HookRegistry::invoke`].
     pub id: &'static str,
     /// Crate or subsystem that owns the decision point.
     pub owner: &'static str,
@@ -811,7 +813,7 @@ inventory::collect!(HookDeclaration);
 /// owner crate supplies these declarations next to the hook definition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HookDescriptor {
-    /// Stable hook id used by [`invoke`].
+    /// Stable hook id used by [`HookRegistry::invoke`].
     pub id: String,
     /// Crate or subsystem that owns the decision point.
     pub owner: String,
@@ -882,169 +884,319 @@ pub struct HookCatalogEntry {
     pub backend: Option<String>,
 }
 
-fn registry() -> &'static RwLock<HashMap<String, Arc<RegisteredHook>>> {
-    static R: OnceLock<RwLock<HashMap<String, Arc<RegisteredHook>>>> = OnceLock::new();
-    R.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-fn policy_bindings() -> &'static RwLock<HashMap<String, HookPolicyBinding>> {
-    static P: OnceLock<RwLock<HashMap<String, HookPolicyBinding>>> = OnceLock::new();
-    P.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-fn generation_cell() -> &'static AtomicU64 {
-    static G: AtomicU64 = AtomicU64::new(0);
-    &G
-}
-
-/// Register (or hot-replace) a hook by its [`RegisteredHook::id`]. Bumps the
-/// generation. Safe from anywhere (host, command, test, a language binding's
-/// refresh). Returns the id, for convenience.
-pub fn register(hook: RegisteredHook) -> String {
-    let id = hook.id.clone();
-    registry()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(id.clone(), Arc::new(hook));
-    generation_cell().fetch_add(1, Ordering::Relaxed);
-    id
-}
-
-/// Register a hook only when no implementation currently occupies its id.
+/// One application's installed hook implementations and policy bindings.
 ///
-/// The returned [`Arc`] is the registration identity that can later be passed
-/// to [`unregister_if`]. This is the atomic admission primitive for dynamic
-/// providers; a check followed by [`register`] would allow two providers to
-/// race and silently replace one another.
-pub fn register_if_vacant(hook: RegisteredHook) -> Result<Arc<RegisteredHook>, String> {
-    let id = hook.id.clone();
-    let hook = Arc::new(hook);
-    let mut hooks = registry()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if hooks.contains_key(&id) {
-        return Err(format!("hook `{id}` already has an active implementation"));
-    }
-    hooks.insert(id, Arc::clone(&hook));
-    drop(hooks);
-    generation_cell().fetch_add(1, Ordering::Relaxed);
-    Ok(hook)
+/// Each App owns exactly one registry, so two simulation worlds in one process
+/// cannot install, replace or remove each other's policies. The handle is an
+/// `Arc`: owners clone it into asynchronous jobs instead of reaching for process
+/// state. Declared contracts are link-time facts and stay shared through
+/// [`descriptor`]; only installed state lives here.
+#[derive(Clone, Default)]
+#[cfg_attr(feature = "bevy", derive(bevy_ecs::resource::Resource))]
+pub struct HookRegistry {
+    inner: Arc<HookRegistryState>,
 }
 
-/// Remove a hook, if present. Bumps the generation.
-pub fn unregister(id: &str) {
-    if registry()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(id)
-        .is_some()
-    {
-        generation_cell().fetch_add(1, Ordering::Relaxed);
+#[derive(Default)]
+struct HookRegistryState {
+    hooks: RwLock<HashMap<String, Arc<RegisteredHook>>>,
+    policies: RwLock<HashMap<String, HookPolicyBinding>>,
+    generation: AtomicU64,
+}
+
+impl std::fmt::Debug for HookRegistry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HookRegistry")
+            .field("generation", &self.generation())
+            .finish_non_exhaustive()
     }
 }
 
-/// Remove a hook only when the registry still contains the exact registration
-/// supplied by the caller.
-///
-/// Dynamic providers use this at Twin teardown. Comparing registration identity
-/// prevents an old provider from removing a newer implementation that replaced
-/// the same hook id while it was active.
-pub fn unregister_if(id: &str, expected: &Arc<RegisteredHook>) -> bool {
-    let removed = {
-        let mut hooks = registry()
+impl HookRegistry {
+    /// Whether two handles name the same registry.
+    pub fn same_registry(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
+    fn hooks_read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<String, Arc<RegisteredHook>>> {
+        self.inner
+            .hooks
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn hooks_write(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<String, Arc<RegisteredHook>>> {
+        self.inner
+            .hooks
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        hooks
-            .get(id)
-            .is_some_and(|current| Arc::ptr_eq(current, expected))
-            .then(|| hooks.remove(id))
-            .flatten()
-    };
-    let was_removed = removed.is_some();
-    drop(removed);
-    if was_removed {
-        generation_cell().fetch_add(1, Ordering::Relaxed);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-    was_removed
+
+    fn bump_generation(&self) {
+        self.inner.generation.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Register (or hot-replace) a hook by its [`RegisteredHook::id`]. Bumps the
+    /// generation. Returns the id, for convenience.
+    pub fn register(&self, hook: RegisteredHook) -> String {
+        let id = hook.id.clone();
+        self.hooks_write().insert(id.clone(), Arc::new(hook));
+        self.bump_generation();
+        id
+    }
+
+    /// Register a hook only when no implementation currently occupies its id.
+    ///
+    /// The returned [`Arc`] is the registration identity that can later be
+    /// passed to [`Self::unregister_if`]. This is the atomic admission primitive
+    /// for dynamic providers; a check followed by [`Self::register`] would allow
+    /// two providers to race and silently replace one another.
+    pub fn register_if_vacant(&self, hook: RegisteredHook) -> Result<Arc<RegisteredHook>, String> {
+        let id = hook.id.clone();
+        let hook = Arc::new(hook);
+        let mut hooks = self.hooks_write();
+        if hooks.contains_key(&id) {
+            return Err(format!("hook `{id}` already has an active implementation"));
+        }
+        hooks.insert(id, Arc::clone(&hook));
+        drop(hooks);
+        self.bump_generation();
+        Ok(hook)
+    }
+
+    /// Remove a hook, if present. Bumps the generation.
+    pub fn unregister(&self, id: &str) {
+        if self.hooks_write().remove(id).is_some() {
+            self.bump_generation();
+        }
+    }
+
+    /// Remove a hook only when the registry still contains the exact
+    /// registration supplied by the caller.
+    ///
+    /// Dynamic providers use this at Twin teardown. Comparing registration
+    /// identity prevents an old provider from removing a newer implementation
+    /// that replaced the same hook id while it was active.
+    pub fn unregister_if(&self, id: &str, expected: &Arc<RegisteredHook>) -> bool {
+        let removed = {
+            let mut hooks = self.hooks_write();
+            hooks
+                .get(id)
+                .is_some_and(|current| Arc::ptr_eq(current, expected))
+                .then(|| hooks.remove(id))
+                .flatten()
+        };
+        let was_removed = removed.is_some();
+        drop(removed);
+        if was_removed {
+            self.bump_generation();
+        }
+        was_removed
+    }
+
+    /// Associate the active authored policy source with a hook seam.
+    ///
+    /// Policy loading is dynamic and may replace this binding when a Twin opens
+    /// or a policy source is reloaded. It does not alter the hook implementation
+    /// or its generation; [`Self::register`] and [`Self::unregister`] own that
+    /// state transition.
+    pub fn bind_policy(&self, id: impl Into<String>, binding: HookPolicyBinding) {
+        self.inner
+            .policies
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.into(), binding);
+    }
+
+    /// Remove active policy metadata for a seam.
+    pub fn unbind_policy(&self, id: &str) {
+        self.inner
+            .policies
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
+    }
+
+    /// The registered hook under `id`, if any (clones the `Arc`; cheap).
+    pub fn get(&self, id: &str) -> Option<Arc<RegisteredHook>> {
+        self.hooks_read().get(id).cloned()
+    }
+
+    /// Invoke a hook at a discrete boundary with no classified runtime owner.
+    ///
+    /// The backend receives an explicit unclassified context; it must not infer
+    /// a clock from process state. Owners inside a runtime cycle use
+    /// [`Self::invoke_with_context`] instead.
+    pub fn invoke_unclassified(&self, id: &str, args: &[HookValue]) -> Option<HookResult> {
+        self.invoke_with_context(id, args, RuntimeExecutionContext::unclassified())
+    }
+
+    /// Invoke a hook with the cycle and clock facts supplied by its owner.
+    /// `None` means the implementation is unavailable; `Some(Err)` means the
+    /// installed hook faulted or returned an invalid contract value.
+    pub fn invoke_with_context(
+        &self,
+        id: &str,
+        args: &[HookValue],
+        context: RuntimeExecutionContext,
+    ) -> Option<HookResult> {
+        self.invoke(id, &HookInvocation { args, context })
+    }
+
+    /// Invoke a registered hook call after validating its declared argument and
+    /// result types.
+    pub fn invoke(&self, id: &str, invocation: &HookInvocation<'_>) -> Option<HookResult> {
+        self.get(id).map(|hook| hook.invoke(invocation))
+    }
+
+    /// Monotonic registry generation — changes on every register/unregister.
+    /// A consumer can compare it against a cached value to detect hot-reloads.
+    pub fn generation(&self) -> u64 {
+        self.inner.generation.load(Ordering::Relaxed)
+    }
+
+    /// Discovery index of every registered hook, sorted by id.
+    pub fn index(&self) -> Vec<HookInfo> {
+        let mut v: Vec<HookInfo> = self
+            .hooks_read()
+            .values()
+            .map(|h| HookInfo {
+                id: h.id.clone(),
+                backend: h.backend.clone(),
+                deterministic: h.deterministic,
+            })
+            .collect();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
+    }
+
+    /// Complete reflection catalog of declared seams and this registry's
+    /// installed extensions, sorted by id.
+    pub fn catalog(&self) -> Vec<HookCatalogEntry> {
+        let declared = inventory::iter::<HookDeclaration>
+            .into_iter()
+            .map(|declaration| (declaration.id.to_owned(), describe(declaration)))
+            .collect::<HashMap<_, _>>();
+        let policies = self
+            .inner
+            .policies
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let installed = self.hooks_read().clone();
+
+        let mut ids = declared.keys().cloned().collect::<Vec<_>>();
+        ids.extend(
+            policies
+                .keys()
+                .filter(|id| !declared.contains_key(*id))
+                .cloned(),
+        );
+        ids.extend(
+            installed
+                .keys()
+                .filter(|id| !declared.contains_key(*id))
+                .cloned(),
+        );
+        ids.sort_unstable();
+
+        ids.into_iter()
+            .map(|id| match (declared.get(&id), installed.get(&id)) {
+                (Some(descriptor), hook) => HookCatalogEntry {
+                    id: id.clone(),
+                    owner: descriptor.owner.clone(),
+                    description: descriptor.description.clone(),
+                    parameters: descriptor.parameters.clone(),
+                    output: descriptor.output,
+                    policy_file: policies.get(&id).map(|p| p.policy_file.clone()),
+                    policy_entry: policies.get(&id).map(|p| p.policy_entry.clone()),
+                    deterministic: hook
+                        .map(|hook| hook.deterministic)
+                        .unwrap_or(descriptor.deterministic),
+                    required: descriptor.required,
+                    installable: descriptor.installable,
+                    declared: true,
+                    installed: hook.is_some(),
+                    backend: hook.map(|hook| hook.backend.clone()),
+                },
+                (None, Some(hook)) => HookCatalogEntry {
+                    id: id.clone(),
+                    owner: if policies.contains_key(&id) {
+                        "policy"
+                    } else {
+                        "runtime"
+                    }
+                    .into(),
+                    description: if policies.contains_key(&id) {
+                        "Runtime policy has no declared hook contract"
+                    } else {
+                        "Undeclared runtime hook extension"
+                    }
+                    .into(),
+                    parameters: Vec::new(),
+                    output: HookValueType::Any,
+                    policy_file: policies.get(&id).map(|p| p.policy_file.clone()),
+                    policy_entry: policies.get(&id).map(|p| p.policy_entry.clone()),
+                    deterministic: hook.deterministic,
+                    required: false,
+                    installable: true,
+                    declared: false,
+                    installed: true,
+                    backend: Some(hook.backend.clone()),
+                },
+                (None, None) => {
+                    let policy = policies
+                        .get(&id)
+                        .expect("hook catalog id came from one registry");
+                    HookCatalogEntry {
+                        id,
+                        owner: "policy".into(),
+                        description: "Runtime policy has no declared hook contract".into(),
+                        parameters: Vec::new(),
+                        output: HookValueType::Any,
+                        policy_file: Some(policy.policy_file.clone()),
+                        policy_entry: Some(policy.policy_entry.clone()),
+                        deterministic: false,
+                        required: false,
+                        installable: true,
+                        declared: false,
+                        installed: false,
+                        backend: None,
+                    }
+                }
+            })
+            .collect()
+    }
 }
 
-/// The declared contract under `id`, if any.
+fn describe(declaration: &HookDeclaration) -> HookDescriptor {
+    HookDescriptor {
+        id: declaration.id.into(),
+        owner: declaration.owner.into(),
+        description: declaration.description.into(),
+        parameters: declaration
+            .parameters
+            .iter()
+            .map(|parameter| HookParameter {
+                name: parameter.name.into(),
+                value_type: parameter.value_type,
+            })
+            .collect(),
+        output: declaration.output,
+        deterministic: declaration.deterministic,
+        required: declaration.required,
+        installable: declaration.installable,
+    }
+}
+
+/// The declared contract under `id`, if any. Contracts are link-time owner
+/// declarations, identical for every registry in the process.
 pub fn descriptor(id: &str) -> Option<HookDescriptor> {
     inventory::iter::<HookDeclaration>
         .into_iter()
         .find(|declaration| declaration.id == id)
-        .map(|declaration| HookDescriptor {
-            id: declaration.id.into(),
-            owner: declaration.owner.into(),
-            description: declaration.description.into(),
-            parameters: declaration
-                .parameters
-                .iter()
-                .map(|parameter| HookParameter {
-                    name: parameter.name.into(),
-                    value_type: parameter.value_type,
-                })
-                .collect(),
-            output: declaration.output,
-            deterministic: declaration.deterministic,
-            required: declaration.required,
-            installable: declaration.installable,
-        })
-}
-
-/// Associate the active authored policy source with a hook seam.
-///
-/// Policy loading is dynamic and may replace this binding when a Twin opens or
-/// a policy source is reloaded. It does not alter the hook implementation or
-/// its generation; [`register`] and [`unregister`] own that state transition.
-pub fn bind_policy(id: impl Into<String>, binding: HookPolicyBinding) {
-    policy_bindings()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(id.into(), binding);
-}
-
-/// Remove active policy metadata for a seam.
-pub fn unbind_policy(id: &str) {
-    policy_bindings()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(id);
-}
-
-/// The registered hook under `id`, if any (clones the `Arc`; cheap).
-pub fn get(id: &str) -> Option<Arc<RegisteredHook>> {
-    registry()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(id)
-        .cloned()
-}
-
-/// Invoke a hook at a discrete boundary with no classified runtime owner.
-///
-/// The backend receives an explicit unclassified context; it must not infer a
-/// clock from process state. Owners inside a runtime cycle use
-/// [`invoke_with_context`] instead.
-pub fn invoke_unclassified(id: &str, args: &[HookValue]) -> Option<HookResult> {
-    invoke_with_context(id, args, RuntimeExecutionContext::unclassified())
-}
-
-/// Invoke a hook with the cycle and clock facts supplied by its owner.
-/// `None` means the implementation is unavailable; `Some(Err)` means the
-/// installed hook faulted or returned an invalid contract value.
-pub fn invoke_with_context(
-    id: &str,
-    args: &[HookValue],
-    context: RuntimeExecutionContext,
-) -> Option<HookResult> {
-    invoke(id, &HookInvocation { args, context })
-}
-
-/// Invoke a registered hook call after validating its declared argument and
-/// result types.
-pub fn invoke(id: &str, invocation: &HookInvocation<'_>) -> Option<HookResult> {
-    get(id).map(|hook| hook.invoke(invocation))
+        .map(describe)
 }
 
 impl RegisteredHook {
@@ -1058,7 +1210,8 @@ impl RegisteredHook {
                 "hook '{id}' received an invalid runtime execution context: {error}"
             )));
         }
-        if let Some(contract) = descriptor(id) {
+        let contract = descriptor(id);
+        if let Some(contract) = &contract {
             if invocation.args.len() != contract.parameters.len() {
                 return Err(HookError(format!(
                     "hook '{id}' expects {} argument(s), received {}",
@@ -1082,7 +1235,7 @@ impl RegisteredHook {
         }
         let result = self.hook.invoke(invocation);
         result.and_then(|value| {
-            let Some(contract) = descriptor(id) else {
+            let Some(contract) = &contract else {
                 return Ok(value);
             };
             if matches_value_type(contract.output, &value) {
@@ -1122,148 +1275,6 @@ fn matches_value_type(expected: HookValueType, value: &HookValue) -> bool {
     }
 }
 
-/// Monotonic registry generation — changes on every [`register`]/[`unregister`].
-/// A consumer can compare it against a cached value to detect hot-reloads.
-pub fn generation() -> u64 {
-    generation_cell().load(Ordering::Relaxed)
-}
-
-/// Discovery index of every registered hook, sorted by id.
-pub fn index() -> Vec<HookInfo> {
-    let mut v: Vec<HookInfo> = registry()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .values()
-        .map(|h| HookInfo {
-            id: h.id.clone(),
-            backend: h.backend.clone(),
-            deterministic: h.deterministic,
-        })
-        .collect();
-    v.sort_by(|a, b| a.id.cmp(&b.id));
-    v
-}
-
-/// Complete reflection catalog of declared seams and installed extensions,
-/// sorted by id.
-pub fn catalog() -> Vec<HookCatalogEntry> {
-    let declared = inventory::iter::<HookDeclaration>
-        .into_iter()
-        .map(|declaration| {
-            (
-                declaration.id.to_owned(),
-                HookDescriptor {
-                    id: declaration.id.into(),
-                    owner: declaration.owner.into(),
-                    description: declaration.description.into(),
-                    parameters: declaration
-                        .parameters
-                        .iter()
-                        .map(|parameter| HookParameter {
-                            name: parameter.name.into(),
-                            value_type: parameter.value_type,
-                        })
-                        .collect(),
-                    output: declaration.output,
-                    deterministic: declaration.deterministic,
-                    required: declaration.required,
-                    installable: declaration.installable,
-                },
-            )
-        })
-        .collect::<HashMap<_, _>>();
-    let policies = policy_bindings()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    let installed = registry()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-
-    let mut ids = declared.keys().cloned().collect::<Vec<_>>();
-    ids.extend(
-        policies
-            .keys()
-            .filter(|id| !declared.contains_key(*id))
-            .cloned(),
-    );
-    ids.extend(
-        installed
-            .keys()
-            .filter(|id| !declared.contains_key(*id))
-            .cloned(),
-    );
-    ids.sort_unstable();
-
-    ids.into_iter()
-        .map(|id| match (declared.get(&id), installed.get(&id)) {
-            (Some(descriptor), hook) => HookCatalogEntry {
-                id: id.clone(),
-                owner: descriptor.owner.clone(),
-                description: descriptor.description.clone(),
-                parameters: descriptor.parameters.clone(),
-                output: descriptor.output,
-                policy_file: policies.get(&id).map(|p| p.policy_file.clone()),
-                policy_entry: policies.get(&id).map(|p| p.policy_entry.clone()),
-                deterministic: hook
-                    .map(|hook| hook.deterministic)
-                    .unwrap_or(descriptor.deterministic),
-                required: descriptor.required,
-                installable: descriptor.installable,
-                declared: true,
-                installed: hook.is_some(),
-                backend: hook.map(|hook| hook.backend.clone()),
-            },
-            (None, Some(hook)) => HookCatalogEntry {
-                id: id.clone(),
-                owner: if policies.contains_key(&id) {
-                    "policy"
-                } else {
-                    "runtime"
-                }
-                .into(),
-                description: if policies.contains_key(&id) {
-                    "Runtime policy has no declared hook contract"
-                } else {
-                    "Undeclared runtime hook extension"
-                }
-                .into(),
-                parameters: Vec::new(),
-                output: HookValueType::Any,
-                policy_file: policies.get(&id).map(|p| p.policy_file.clone()),
-                policy_entry: policies.get(&id).map(|p| p.policy_entry.clone()),
-                deterministic: hook.deterministic,
-                required: false,
-                installable: true,
-                declared: false,
-                installed: true,
-                backend: Some(hook.backend.clone()),
-            },
-            (None, None) => {
-                let policy = policies
-                    .get(&id)
-                    .expect("hook catalog id came from one registry");
-                HookCatalogEntry {
-                    id,
-                    owner: "policy".into(),
-                    description: "Runtime policy has no declared hook contract".into(),
-                    parameters: Vec::new(),
-                    output: HookValueType::Any,
-                    policy_file: Some(policy.policy_file.clone()),
-                    policy_entry: Some(policy.policy_entry.clone()),
-                    deterministic: false,
-                    required: false,
-                    installable: true,
-                    declared: false,
-                    installed: false,
-                    backend: None,
-                }
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1271,15 +1282,16 @@ mod tests {
 
     #[test]
     fn captured_registration_keeps_implementation_and_context_validation() {
+        let hooks = HookRegistry::default();
         const ID: &str = "test.captured.registration";
-        register(RegisteredHook {
+        hooks.register(RegisteredHook {
             id: ID.into(),
             backend: "rust".into(),
             deterministic: true,
             hook: Arc::new(AddHook),
         });
-        let captured = get(ID).unwrap();
-        register(RegisteredHook {
+        let captured = hooks.get(ID).unwrap();
+        hooks.register(RegisteredHook {
             id: ID.into(),
             backend: "rust".into(),
             deterministic: true,
@@ -1299,7 +1311,7 @@ mod tests {
                 .invoke(&HookInvocation::with_context(&args, invalid))
                 .is_err()
         );
-        unregister(ID);
+        hooks.unregister(ID);
     }
 
     /// A native (Rust) hook that returns the sum of two int args — proves the
@@ -1332,37 +1344,46 @@ mod tests {
 
     #[test]
     fn register_invoke_and_discover() {
-        let gen0 = generation();
-        register(RegisteredHook {
+        let hooks = HookRegistry::default();
+        let gen0 = hooks.generation();
+        hooks.register(RegisteredHook {
             id: "test.add".into(),
             backend: "rust".into(),
             deterministic: true,
             hook: Arc::new(AddHook),
         });
-        assert!(generation() > gen0, "register must bump the generation");
+        assert!(
+            hooks.generation() > gen0,
+            "register must bump the generation"
+        );
 
         // An absent implementation is observable as None; the owning seam
         // decides whether that is valid.
-        assert!(invoke_unclassified("test.missing", &[]).is_none());
+        assert!(hooks.invoke_unclassified("test.missing", &[]).is_none());
 
         // Present hook runs.
-        let out = invoke_unclassified("test.add", &[HookValue::Int(2), HookValue::Int(40)]);
+        let out = hooks.invoke_unclassified("test.add", &[HookValue::Int(2), HookValue::Int(40)]);
         assert_eq!(out.unwrap().unwrap(), HookValue::Int(42));
 
         // Discovery reflects the determinism flag.
-        let info = index().into_iter().find(|i| i.id == "test.add").unwrap();
+        let info = hooks
+            .index()
+            .into_iter()
+            .find(|i| i.id == "test.add")
+            .unwrap();
         assert_eq!(info.backend, "rust");
         assert!(info.deterministic);
 
-        unregister("test.add");
-        assert!(get("test.add").is_none());
+        hooks.unregister("test.add");
+        assert!(hooks.get("test.add").is_none());
     }
 
     #[test]
     fn invalid_clock_context_is_rejected_before_hook_execution() {
+        let hooks = HookRegistry::default();
         const ID: &str = "test.invalid-runtime-context";
         let calls = Arc::new(AtomicUsize::new(0));
-        register(RegisteredHook {
+        hooks.register(RegisteredHook {
             id: ID.into(),
             backend: "rust".into(),
             deterministic: true,
@@ -1379,7 +1400,9 @@ mod tests {
             sequence: Some(1),
             producer: None,
         };
-        let result = invoke_with_context(ID, &[], invalid).expect("hook is installed");
+        let result = hooks
+            .invoke_with_context(ID, &[], invalid)
+            .expect("hook is installed");
         let error = result.expect_err("mismatched clock must fault the invocation");
         assert!(
             error
@@ -1388,7 +1411,7 @@ mod tests {
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-        unregister(ID);
+        hooks.unregister(ID);
     }
 
     #[test]
@@ -1410,21 +1433,68 @@ mod tests {
 
     #[test]
     fn exact_registration_teardown_does_not_remove_a_replacement() {
-        let registration = register_if_vacant(RegisteredHook {
-            id: "test.identity".into(),
-            backend: "native:test".into(),
-            deterministic: false,
-            hook: Arc::new(AddHook),
-        })
-        .expect("identity registration must be vacant");
-        register(RegisteredHook {
+        let hooks = HookRegistry::default();
+        let registration = hooks
+            .register_if_vacant(RegisteredHook {
+                id: "test.identity".into(),
+                backend: "native:test".into(),
+                deterministic: false,
+                hook: Arc::new(AddHook),
+            })
+            .expect("identity registration must be vacant");
+        hooks.register(RegisteredHook {
             id: "test.identity".into(),
             backend: "replacement".into(),
             deterministic: false,
             hook: Arc::new(AddHook),
         });
-        assert!(!unregister_if("test.identity", &registration));
-        assert_eq!(get("test.identity").unwrap().backend, "replacement");
-        unregister("test.identity");
+        assert!(!hooks.unregister_if("test.identity", &registration));
+        assert_eq!(hooks.get("test.identity").unwrap().backend, "replacement");
+        hooks.unregister("test.identity");
+    }
+
+    #[test]
+    fn registries_isolate_installed_hooks_and_policies() {
+        let first = HookRegistry::default();
+        let second = HookRegistry::default();
+        first.register(RegisteredHook {
+            id: "test.isolated".into(),
+            backend: "rust".into(),
+            deterministic: true,
+            hook: Arc::new(AddHook),
+        });
+        first.bind_policy(
+            "test.isolated",
+            HookPolicyBinding {
+                policy_file: "first.rhai".into(),
+                policy_entry: "decide".into(),
+            },
+        );
+
+        assert!(second.get("test.isolated").is_none());
+        assert_eq!(second.generation(), 0);
+        assert!(
+            second
+                .catalog()
+                .iter()
+                .all(|entry| entry.id != "test.isolated")
+        );
+        assert!(first.clone().same_registry(&first));
+        assert!(!first.same_registry(&second));
+
+        second.register(RegisteredHook {
+            id: "test.isolated".into(),
+            backend: "second".into(),
+            deterministic: false,
+            hook: Arc::new(AddHook),
+        });
+        second.unregister("test.isolated");
+        assert_eq!(first.get("test.isolated").unwrap().backend, "rust");
+        let row = first
+            .catalog()
+            .into_iter()
+            .find(|entry| entry.id == "test.isolated")
+            .unwrap();
+        assert_eq!(row.policy_file.as_deref(), Some("first.rhai"));
     }
 }

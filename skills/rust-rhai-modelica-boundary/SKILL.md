@@ -166,8 +166,8 @@ the first entity, a fabricated value, or an older behavior.
   thermal signals for variable losses. See
   [the physical coupling contract](../../docs/architecture/22-domain-cosim.md#physical-coupling-contracts).
 
-- `lunco-hooks` is the backend-neutral typed hook registry; `lunco-hooks-rhai`
-  is the one Rhai adapter.
+- `lunco-hooks` is the backend-neutral typed hook registry, one
+  `HookRegistry` resource per App; `lunco-hooks-rhai` is the one Rhai adapter.
 - `lunco-scripting-rhai-world` already registers authored policy files from
   `assets/scripting/policy/` and exposes the reusable world/policy surface;
   `lunco-scripting-rhai-runtime` composes it with application commands and

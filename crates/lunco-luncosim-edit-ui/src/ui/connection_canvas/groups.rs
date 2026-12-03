@@ -44,6 +44,7 @@ impl Group {
 
 /// Merge authored overrides with a validated disjoint policy partition on the worker.
 pub(super) fn evaluate(
+    hooks: &lunco_hooks::HookRegistry,
     facts: &HookValue,
     context: RuntimeExecutionContext,
 ) -> (Vec<Group>, Vec<String>) {
@@ -81,7 +82,7 @@ pub(super) fn evaluate(
         Some(HookValue::Array(values)) => values.clone(),
         _ => Vec::new(),
     };
-    let policy = lunco_hooks::invoke_with_context("diagram.group.plan", &[facts.clone()], context);
+    let policy = hooks.invoke_with_context("diagram.group.plan", &[facts.clone()], context);
     let automatic = match policy {
         Some(Ok(HookValue::Array(groups))) => groups,
         Some(Ok(_)) => {

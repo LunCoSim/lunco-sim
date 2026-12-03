@@ -99,6 +99,7 @@ impl CompilerActor {
         results: Sender<WorkerPreparationResult>,
         cache_capacity: NonZeroUsize,
         disk_limits: Option<super::ModelicaArtifactDiskLimits>,
+        hooks: lunco_hooks::HookRegistry,
     ) -> Result<Self, String> {
         if let Some(limits) = disk_limits {
             limits.validate()?;
@@ -107,7 +108,7 @@ impl CompilerActor {
         let thread = std::thread::Builder::new()
             .name("modelica-rumoca-owner".to_owned())
             .stack_size(16 * 1024 * 1024)
-            .spawn(move || compiler_actor_loop(rx, results, cache_capacity, disk_limits))
+            .spawn(move || compiler_actor_loop(rx, results, cache_capacity, disk_limits, hooks))
             .map_err(|error| format!("cannot start Modelica compiler actor: {error}"))?;
         Ok(Self {
             tx: Some(tx),
@@ -252,9 +253,10 @@ fn compiler_actor_loop(
     results: Sender<WorkerPreparationResult>,
     cache_capacity: NonZeroUsize,
     disk_limits: Option<super::ModelicaArtifactDiskLimits>,
+    hooks: lunco_hooks::HookRegistry,
 ) {
     let mut compiler: Option<ModelicaCompiler> = None;
-    let mut compiled_artifacts = CompiledArtifactCache::new(cache_capacity);
+    let mut compiled_artifacts = CompiledArtifactCache::new(cache_capacity, hooks);
     if let Some(limits) = disk_limits {
         compiled_artifacts.enable_disk(limits);
     }
@@ -624,8 +626,13 @@ mod tests {
     #[test]
     fn source_root_and_compile_share_one_fifo_owner() {
         let (results_tx, results_rx) = crossbeam_channel::unbounded();
-        let mut actor = CompilerActor::new(results_tx, NonZeroUsize::new(2).unwrap(), None)
-            .expect("test compiler actor");
+        let mut actor = CompilerActor::new(
+            results_tx,
+            NonZeroUsize::new(2).unwrap(),
+            None,
+            Default::default(),
+        )
+        .expect("test compiler actor");
         let root_id = actor
             .submit_source_root(
                 PreparedSourceRoot::prepare(

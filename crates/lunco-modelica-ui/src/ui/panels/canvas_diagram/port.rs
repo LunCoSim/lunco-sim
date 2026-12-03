@@ -289,17 +289,17 @@ pub(super) fn port_fallback_offset_for_size(
 }
 
 /// Read the icon for the exact Rumoca-resolved connector identity.
-/// Projection has already warmed these icons in the shared engine snapshot.
+/// Projection has already warmed these icons in the shared engine snapshot;
+/// without an engine the ports carry no icon.
 pub(super) fn resolve_port_icons(
+    mut engine: Option<&mut crate::engine::ModelicaEngine>,
     ports: &[lunco_modelica_index::visual_diagram::PortDef],
 ) -> Vec<Option<lunco_modelica_ast::annotations::Icon>> {
-    let handle = crate::engine_resource::global_engine_handle();
-    let mut engine = handle.as_ref().and_then(|handle| handle.try_lock());
     ports
         .iter()
         .map(|port| {
             engine
-                .as_mut()
+                .as_deref_mut()
                 .and_then(|engine| engine.cached_icon_for(&port.library_path).flatten())
         })
         .collect()

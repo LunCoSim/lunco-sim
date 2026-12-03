@@ -93,10 +93,10 @@ pub(crate) struct TwinInspectionInput {
 }
 
 impl TwinInspectionInput {
-    pub(crate) fn capture(twin: &lunco_workspace::Twin) -> Self {
+    pub(crate) fn capture(tools: &lunco_tools::ToolRegistry, twin: &lunco_workspace::Twin) -> Self {
         let mut engine_tools = Vec::new();
         let mut known_tools = HashSet::new();
-        for tool in lunco_tools::index() {
+        for tool in tools.index() {
             if tool.scope.starts_with("twin:") {
                 continue;
             }
@@ -107,7 +107,7 @@ impl TwinInspectionInput {
                 "engine scripting tool source".to_string(),
             ));
         }
-        for tool in lunco_tools::all() {
+        for tool in tools.all() {
             if known_tools.contains(tool.name()) {
                 continue;
             }
@@ -150,9 +150,12 @@ impl TwinInspectionInput {
 
 /// Native live-lint adapter. Runtime preflight uses the same pure inspector with
 /// asynchronously prepared source bytes and recipes.
-pub fn inspect_twin(twin: &lunco_workspace::Twin) -> TwinNamespaceSnapshot {
+pub fn inspect_twin(
+    tools: &lunco_tools::ToolRegistry,
+    twin: &lunco_workspace::Twin,
+) -> TwinNamespaceSnapshot {
     inspect_input(
-        &TwinInspectionInput::capture(twin),
+        &TwinInspectionInput::capture(tools, twin),
         |relative| read_twin_text(twin, relative),
         |relative, entries, errors| inspect_usd_file(twin, relative, entries, errors),
     )
@@ -603,7 +606,7 @@ mod tests {
             lunco_twin::TwinMode::Folder(twin) | lunco_twin::TwinMode::Twin(twin) => twin,
             lunco_twin::TwinMode::Orphan(_) => panic!("temporary path is a folder"),
         };
-        let snapshot = inspect_twin(&twin);
+        let snapshot = inspect_twin(&lunco_tools::ToolRegistry::default(), &twin);
         let collisions = snapshot
             .collisions
             .iter()

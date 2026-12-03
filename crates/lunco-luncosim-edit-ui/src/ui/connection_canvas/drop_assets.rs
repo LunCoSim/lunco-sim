@@ -43,6 +43,7 @@ fn drop_asset(
     mut views: ResMut<UsdCanvasState>,
     active: Res<ActiveCommandId>,
     mut results: ResMut<CommandResults>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) {
     let cmd = trigger.event();
@@ -95,7 +96,8 @@ fn drop_asset(
             sequence: None,
             producer: None,
         };
-        let plan = lunco_hooks::invoke_with_context(DROP_HOOK, &[facts], context)
+        let plan = hooks
+            .invoke_with_context(DROP_HOOK, &[facts], context)
             .ok_or("Diagram drop policy is unavailable")?
             .map_err(|error| error.to_string())?;
         if let Some(error) = plan.get("error").and_then(HookValue::as_str) {

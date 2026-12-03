@@ -3401,10 +3401,11 @@ fn update_runtime_ui_recording_contract(
     gates: Option<Res<RuntimeUiGates>>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     mut contract: ResMut<RuntimeUiRecordingContract>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let recording_active = recording.is_some_and(|state| state.active);
     let manifest_id = manifest_state.applied;
-    let hook_generation = lunco_hooks::generation();
+    let hook_generation = hooks.generation();
     if contract.manifest_id == manifest_id
         && contract.exposure_revision == exposures.revision
         && contract.hook_generation == hook_generation
@@ -3459,7 +3460,7 @@ fn update_runtime_ui_recording_contract(
         ("recording_active", HookValue::Bool(true)),
     ]);
 
-    let result = lunco_hooks::invoke_with_context(
+    let result = hooks.invoke_with_context(
         "runtime.ui.recording",
         &[facts],
         runtime_ui_recording_context(&time),
@@ -7238,7 +7239,6 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::picking::pointer::{Location, PointerId};
     use lunco_workbench_core::scene_pick::EguiPointerState;
-    use std::sync::Once;
 
     struct TestRuntimeUiRecordingPolicy;
 
@@ -7282,22 +7282,19 @@ mod tests {
         }
     }
 
-    fn install_runtime_ui_recording_test_policy() {
-        static INSTALLED: Once = Once::new();
-        INSTALLED.call_once(|| {
-            lunco_hooks::register(lunco_hooks::RegisteredHook {
+    fn install_runtime_ui_recording_test_policy(app: &mut App) {
+        app.world_mut()
+            .get_resource_or_init::<lunco_hooks::HookRegistry>()
+            .register(lunco_hooks::RegisteredHook {
                 id: "runtime.ui.recording".into(),
                 backend: "test".into(),
                 deterministic: false,
                 hook: std::sync::Arc::new(TestRuntimeUiRecordingPolicy),
             });
-        });
     }
 
     #[test]
     fn runtime_ui_recording_policy_receives_owner_ui_context() {
-        install_runtime_ui_recording_test_policy();
-
         let manifest: RuntimeUiManifest = serde_json::from_str(
             r#"{
                 "kind": "lunco.runtime-ui-manifest.v1",
@@ -7316,6 +7313,7 @@ mod tests {
         exposures.writer("capture-surface").visible(true);
 
         let mut app = App::new();
+        install_runtime_ui_recording_test_policy(&mut app);
         app.insert_resource(Time::<Real>::default())
             .insert_resource(exposures)
             .insert_resource(RuntimeUiManifestState {
@@ -7403,7 +7401,6 @@ mod tests {
 
     #[test]
     fn recording_candidates_follow_perspective_without_an_exposure_change() {
-        install_runtime_ui_recording_test_policy();
         let manifest: RuntimeUiManifest = serde_json::from_str(
             r#"{"surfaces":[{
                 "id":"capture", "namespace":"capture-surface",
@@ -7426,6 +7423,7 @@ mod tests {
             vec![],
         );
         let mut app = App::new();
+        install_runtime_ui_recording_test_policy(&mut app);
         app.insert_resource(Time::<Real>::default())
             .insert_resource(exposures)
             .insert_resource(layout)

@@ -423,9 +423,10 @@ Twin and keep the exact mount lease inside Rust.
 
 ### Tool layers and shutdown
 
-Tools use the same lifecycle distinction as policies. The runtime tool registry
-keeps four independent layers: `standard` for shared `lunco://` libraries,
-`core` for always-on native substrate tools, `application` for process-owned
+Tools use the same lifecycle distinction as policies. Each App owns one
+`lunco_tools::ToolRegistry` resource; script engines and workers capture a
+clone of it. The registry keeps four independent layers: `standard` for shared `lunco://` libraries,
+`core` for always-on native substrate tools, `application` for App-owned
 dynamic registrations, and `twin:<id>` for authored Twin libraries. Resolution
 is broad-to-narrow, with the active Twin winning over application, core, and
 standard definitions of the same short library name. Discovery reports the

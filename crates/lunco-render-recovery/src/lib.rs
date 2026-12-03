@@ -658,6 +658,7 @@ pub fn install_wgpu_error_handler(app: &mut App) {
             .chain()
             .after(lunco_render::RenderQualityPolicySet),
     );
+    app.init_resource::<lunco_hooks::HookRegistry>();
     app.init_resource::<ShadowAdmissionState>();
     // Shadow allocation happens during render extraction. The preflight must
     // observe the fully materialised scene in PostUpdate, after scene-load
@@ -1228,6 +1229,7 @@ fn publish_shadow_facts(
 }
 
 fn shadow_quality_policy_warning(
+    hooks: &lunco_hooks::HookRegistry,
     profile: lunco_render::RenderQualityProfile,
     directional_casters: usize,
     point_casters: usize,
@@ -1258,7 +1260,7 @@ fn shadow_quality_policy_warning(
         ("estimated_bytes", shadow_hook_int(required_bytes)),
         ("budget_bytes", shadow_hook_int(budget_bytes)),
     ]);
-    match lunco_hooks::invoke_with_context(RENDER_SHADOW_QUALITY_HOOK, &[facts], runtime_context) {
+    match hooks.invoke_with_context(RENDER_SHADOW_QUALITY_HOOK, &[facts], runtime_context) {
         None | Some(Ok(lunco_hooks::HookValue::Unit)) => None,
         Some(Ok(lunco_hooks::HookValue::Str(message))) if !message.is_empty() => Some(message),
         Some(Ok(lunco_hooks::HookValue::Str(_))) => None,
@@ -1300,6 +1302,7 @@ fn apply_shadow_caster_policy(
     )>,
     points: Query<&bevy::light::PointLight>,
     spots: Query<&bevy::light::SpotLight>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let mut exposures = exposures;
     let profile = match settings.validated_profile() {
@@ -1331,7 +1334,7 @@ fn apply_shadow_caster_policy(
     }
     let policy_signature = shadow_policy_signature(profile)
         .wrapping_mul(31)
-        .wrapping_add(lunco_hooks::generation());
+        .wrapping_add(hooks.generation());
 
     let light_count = directionals.iter().count() + points.iter().count() + spots.iter().count();
     let enabled_directional_casters = directionals
@@ -1395,6 +1398,7 @@ fn apply_shadow_caster_policy(
     }
 
     let policy_warning = shadow_quality_policy_warning(
+        &hooks,
         profile,
         enabled_directional_casters,
         enabled_point_casters,
@@ -1918,22 +1922,13 @@ mod tests {
         }
     }
 
-    struct ShadowQualityHookGuard;
-
-    impl Drop for ShadowQualityHookGuard {
-        fn drop(&mut self) {
-            lunco_hooks::unregister(RENDER_SHADOW_QUALITY_HOOK);
-        }
-    }
-
-    fn install_test_shadow_quality_policy() -> ShadowQualityHookGuard {
-        lunco_hooks::register(lunco_hooks::RegisteredHook {
+    fn install_test_shadow_quality_policy(hooks: &lunco_hooks::HookRegistry) {
+        hooks.register(lunco_hooks::RegisteredHook {
             id: RENDER_SHADOW_QUALITY_HOOK.into(),
             backend: "test".into(),
             deterministic: false,
             hook: Arc::new(TestShadowQualityPolicy),
         });
-        ShadowQualityHookGuard
     }
 
     fn capabilities(
@@ -2393,8 +2388,10 @@ mod tests {
 
     #[test]
     fn configured_shadow_caster_limits_preserve_authored_lights_and_deduplicate_warning() {
-        let _policy = install_test_shadow_quality_policy();
         let mut app = App::new();
+        let hooks = lunco_hooks::HookRegistry::default();
+        install_test_shadow_quality_policy(&hooks);
+        app.insert_resource(hooks);
         let mut settings = test_settings();
         settings.max_directional_shadow_casters = 0;
         settings.max_point_shadow_casters = 1;
@@ -2508,6 +2505,7 @@ mod tests {
         app.insert_resource(settings);
         app.init_resource::<Time<Real>>();
         app.init_resource::<ShadowAdmissionState>();
+        app.init_resource::<lunco_hooks::HookRegistry>();
         let health = Arc::new(RenderHealth::default());
         app.insert_resource(RenderHealthHandle(health.clone()));
         app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 1024 });
@@ -2537,6 +2535,7 @@ mod tests {
         app.insert_resource(test_settings());
         app.init_resource::<Time<Real>>();
         app.init_resource::<ShadowAdmissionState>();
+        app.init_resource::<lunco_hooks::HookRegistry>();
         let health = Arc::new(RenderHealth::default());
         app.insert_resource(RenderHealthHandle(health.clone()));
         app.insert_resource(lunco_exposure_core::EngineExposures::default());

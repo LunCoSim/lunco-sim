@@ -270,6 +270,7 @@ enum DefaultPresentationAction {
 /// an absent hook, a fault, or any other value is an explicit presentation
 /// error, never a request to use a guessed camera.
 fn default_presentation_action(
+    hooks: &lunco_hooks::HookRegistry,
     authored_camera_count: usize,
     camera_track_count: usize,
     local_avatar_camera_count: usize,
@@ -289,16 +290,13 @@ fn default_presentation_action(
             HookValue::Int(local_avatar_camera_count as i64),
         ),
     ]);
-    let result = lunco_hooks::invoke_with_context(
-        DEFAULT_PRESENTATION_HOOK,
-        &[context],
-        runtime_context,
-    )
-    .ok_or_else(|| {
-        format!(
-            "camera default-presentation policy '{DEFAULT_PRESENTATION_HOOK}' is not registered"
-        )
-    })?;
+    let result = hooks
+        .invoke_with_context(DEFAULT_PRESENTATION_HOOK, &[context], runtime_context)
+        .ok_or_else(|| {
+            format!(
+                "camera default-presentation policy '{DEFAULT_PRESENTATION_HOOK}' is not registered"
+            )
+        })?;
     let value = result.map_err(|error| {
         format!("camera default-presentation policy '{DEFAULT_PRESENTATION_HOOK}' faulted: {error}")
     })?;
@@ -1327,9 +1325,9 @@ pub(crate) fn scene_avatar_inputs_changed(
     mut removed_geometry: RemovedComponents<lunco_usd_bevy_scene::UsdSceneGeometryPending>,
     mut removed_roots: RemovedComponents<lunco_usd_bevy_scene::UsdSceneRoot>,
     mut generation: Local<Option<u64>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) -> bool {
-    let policy_changed =
-        generation.replace(lunco_hooks::generation()) != Some(lunco_hooks::generation());
+    let policy_changed = generation.replace(hooks.generation()) != Some(hooks.generation());
     let cameras = removed_cameras.read().next().is_some();
     let avatars = removed_avatars.read().next().is_some();
     let geometry = removed_geometry.read().next().is_some();
@@ -1357,6 +1355,7 @@ pub(crate) fn ensure_standalone_presentation(
     mut selection: ResMut<ViewportCameraSelection>,
     mut viewport: ResMut<SceneViewport>,
     queries: StandalonePresentationQueries,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) {
     let active_root = mount.active_root();
@@ -1507,7 +1506,7 @@ pub(crate) fn ensure_standalone_presentation(
         return;
     }
 
-    let policy_generation = lunco_hooks::generation();
+    let policy_generation = hooks.generation();
     if presentation.root == Some(root)
         && !presentation.pending
         && presentation.camera.is_none()
@@ -1569,17 +1568,18 @@ pub(crate) fn ensure_standalone_presentation(
         }
         return;
     }
-    let decision = lunco_hooks::invoke_with_context(
-        SCENE_AVATAR_HOOK,
-        &[HookValue::map([(
-            "local_avatar_camera_count",
-            HookValue::Int(0),
-        )])],
-        presentation_runtime_context(&time),
-    )
-    .ok_or_else(|| format!("avatar policy '{SCENE_AVATAR_HOOK}' is not registered"))
-    .and_then(|result| result.map_err(|error| error.to_string()))
-    .and_then(parse_scene_avatar_decision);
+    let decision = hooks
+        .invoke_with_context(
+            SCENE_AVATAR_HOOK,
+            &[HookValue::map([(
+                "local_avatar_camera_count",
+                HookValue::Int(0),
+            )])],
+            presentation_runtime_context(&time),
+        )
+        .ok_or_else(|| format!("avatar policy '{SCENE_AVATAR_HOOK}' is not registered"))
+        .and_then(|result| result.map_err(|error| error.to_string()))
+        .and_then(parse_scene_avatar_decision);
     let binding = match decision {
         Ok(Some(binding)) => binding,
         result => {
@@ -2001,6 +2001,7 @@ pub(crate) fn camera_contract_inputs_changed(
     mut last_active_root: Local<Option<Entity>>,
     mut last_selection: Local<Option<ViewportCameraSelection>>,
     mut last_policy_generation: Local<Option<u64>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) -> bool {
     let first_validation = required.is_none();
     let required_changed = required
@@ -2027,7 +2028,7 @@ pub(crate) fn camera_contract_inputs_changed(
     let selection_changed = last_selection
         .replace((*selection).clone())
         .is_some_and(|previous| previous != *selection);
-    let policy_generation = lunco_hooks::generation();
+    let policy_generation = hooks.generation();
     let policy_changed = last_policy_generation
         .replace(policy_generation)
         .is_some_and(|previous| previous != policy_generation);
@@ -2073,6 +2074,7 @@ pub(crate) struct AuthoredAvatarSelection<'w, 's> {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct AuthoredPresentationQueries<'w> {
     time: Res<'w, Time<Real>>,
+    hooks: Res<'w, lunco_hooks::HookRegistry>,
 }
 
 pub(crate) fn validate_authored_camera_contract(
@@ -2258,6 +2260,7 @@ pub(crate) fn validate_authored_camera_contract(
             ));
         } else {
             match default_presentation_action(
+                &presentation_queries.hooks,
                 camera_candidates
                     .iter()
                     .filter(|(_, _, path, _)| path.is_some())
@@ -2438,7 +2441,6 @@ pub fn reset_camera_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Once;
 
     #[derive(Resource, Default)]
     struct CameraContractGateRuns(u32);
@@ -2614,27 +2616,28 @@ mod tests {
         }
     }
 
-    fn install_test_presentation_policy() {
-        static INSTALLED: Once = Once::new();
-        INSTALLED.call_once(|| {
-            lunco_hooks::register(lunco_hooks::RegisteredHook {
-                id: DEFAULT_PRESENTATION_HOOK.into(),
-                backend: "test".into(),
-                deterministic: true,
-                hook: std::sync::Arc::new(TestPresentationPolicy),
-            });
-            lunco_hooks::register(lunco_hooks::RegisteredHook {
-                id: SCENE_AVATAR_HOOK.into(),
-                backend: "test".into(),
-                deterministic: false,
-                hook: std::sync::Arc::new(TestAvatarPresencePolicy),
-            });
+    fn install_test_presentation_policy(app: &mut App) {
+        let hooks = app
+            .world_mut()
+            .get_resource_or_init::<lunco_hooks::HookRegistry>()
+            .clone();
+        hooks.register(lunco_hooks::RegisteredHook {
+            id: DEFAULT_PRESENTATION_HOOK.into(),
+            backend: "test".into(),
+            deterministic: true,
+            hook: std::sync::Arc::new(TestPresentationPolicy),
+        });
+        hooks.register(lunco_hooks::RegisteredHook {
+            id: SCENE_AVATAR_HOOK.into(),
+            backend: "test".into(),
+            deterministic: false,
+            hook: std::sync::Arc::new(TestAvatarPresencePolicy),
         });
     }
 
     fn standalone_test_app() -> App {
-        install_test_presentation_policy();
         let mut app = App::new();
+        install_test_presentation_policy(&mut app);
         app.add_plugins(MinimalPlugins)
             .init_resource::<lunco_core::SceneMountState>()
             .init_resource::<SceneViewport>()
@@ -3340,10 +3343,11 @@ mod tests {
             app.world().get::<lunco_camera_core::CameraPoseMode>(avatar),
             Some(&lunco_camera_core::CameraPoseMode::Interactive)
         );
-        assert!(app
-            .world()
-            .get::<lunco_camera_core::CameraPoseLock>(avatar)
-            .is_none());
+        assert!(
+            app.world()
+                .get::<lunco_camera_core::CameraPoseLock>(avatar)
+                .is_none()
+        );
     }
 
     #[test]
@@ -3570,8 +3574,8 @@ mod tests {
 
     #[test]
     fn authored_initial_request_uses_the_role_slot_not_camera_query_order() {
-        install_test_presentation_policy();
         let mut app = App::new();
+        install_test_presentation_policy(&mut app);
         app.add_plugins(MinimalPlugins)
             .init_resource::<lunco_core::SceneMountState>()
             .init_resource::<CameraContractStatus>()

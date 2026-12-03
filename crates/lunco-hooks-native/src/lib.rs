@@ -1,10 +1,10 @@
-//! Native shared-library host for the existing LunCoSim hook registry.
+//! Native shared-library host for an App's LunCoSim hook registry.
 //!
 //! This crate is the only owner of dynamic loading and its small unsafe FFI
 //! boundary. A provider is admitted only when its descriptor matches an
 //! existing link-collected, installable hook contract. Each admitted callback
 //! is wrapped as a normal [`lunco_hooks::ScriptHook`] and is therefore invoked
-//! through [`lunco_hooks::invoke`] like a Rust or Rhai implementation.
+//! through [`lunco_hooks::HookRegistry::invoke`] like a Rust or Rhai implementation.
 //!
 //! The host is intentionally not part of `lunco-hooks`: callers that do not
 //! need native plugins do not compile `libloading`, platform loader code, or
@@ -62,6 +62,7 @@ pub struct NativePlugin {
     pub(crate) plugin_id: String,
     pub(crate) plugin_version: String,
     pub(crate) path: PathBuf,
+    hooks: lunco_hooks::HookRegistry,
     registrations: Vec<Arc<RegisteredHook>>,
 }
 
@@ -90,7 +91,7 @@ impl NativePlugin {
 impl Drop for NativePlugin {
     fn drop(&mut self) {
         for registration in &self.registrations {
-            lunco_hooks::unregister_if(&registration.id, registration);
+            self.hooks.unregister_if(&registration.id, registration);
         }
     }
 }
@@ -120,7 +121,11 @@ impl NativePluginHost {
     /// Admission is atomic from the registry's perspective: if any capability
     /// is invalid or already occupied, every registration made by this call is
     /// removed before the error is returned.
-    pub fn load(&self, path: impl AsRef<Path>) -> Result<NativePlugin, NativePluginError> {
+    pub fn load(
+        &self,
+        hooks: &lunco_hooks::HookRegistry,
+        path: impl AsRef<Path>,
+    ) -> Result<NativePlugin, NativePluginError> {
         let path = path.as_ref().to_path_buf();
         let library = unsafe { Library::new(&path) }
             .map_err(|error| NativePluginError(format!("load `{}`: {error}", path.display())))?;
@@ -194,7 +199,7 @@ impl NativePluginHost {
                     "provider `{plugin_id}` has no callback for `{hook_id}`"
                 ))
             })?;
-            if lunco_hooks::get(&hook_id).is_some() {
+            if hooks.get(&hook_id).is_some() {
                 return Err(NativePluginError(format!(
                     "hook `{hook_id}` already has an active implementation"
                 )));
@@ -214,11 +219,11 @@ impl NativePluginHost {
                     call_lock: Arc::clone(&call_lock),
                 }),
             };
-            match lunco_hooks::register_if_vacant(hook) {
+            match hooks.register_if_vacant(hook) {
                 Ok(registration) => registrations.push(registration),
                 Err(error) => {
                     for registration in &registrations {
-                        lunco_hooks::unregister_if(&registration.id, registration);
+                        hooks.unregister_if(&registration.id, registration);
                     }
                     return Err(NativePluginError(error));
                 }
@@ -229,6 +234,7 @@ impl NativePluginHost {
             plugin_id,
             plugin_version,
             path,
+            hooks: hooks.clone(),
             registrations,
         })
     }

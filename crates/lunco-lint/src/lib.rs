@@ -261,8 +261,9 @@ impl LintReport {
 /// no-scripting case. Policy faults and invalid result shapes become explicit
 /// error findings so validation cannot report a clean result when linting did
 /// not run. Findings remain diagnostic and do not prevent scene loading.
-pub fn run_lint(domain: &str, facts: H) -> Vec<Diagnostic> {
+pub fn run_lint(hooks: &lunco_hooks::HookRegistry, domain: &str, facts: H) -> Vec<Diagnostic> {
     run_lint_with_context(
+        hooks,
         domain,
         facts,
         lunco_hooks::RuntimeExecutionContext::unclassified(),
@@ -272,11 +273,12 @@ pub fn run_lint(domain: &str, facts: H) -> Vec<Diagnostic> {
 /// Evaluate policy with the runtime context captured by its admission owner.
 /// Asynchronous preparation never changes the caller's scope, clock, or sequence.
 pub fn run_lint_with_context(
+    hooks: &lunco_hooks::HookRegistry,
     domain: &str,
     facts: H,
     context: lunco_hooks::RuntimeExecutionContext,
 ) -> Vec<Diagnostic> {
-    let registration = lunco_hooks::get(&hook_id(domain));
+    let registration = hooks.get(&hook_id(domain));
     run_lint_with_registration(domain, facts, context, registration.as_deref())
 }
 
@@ -399,7 +401,7 @@ pub fn clear_report(mut report: ResMut<LintReport>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lunco_hooks::{RegisteredHook, ScriptHook, register};
+    use lunco_hooks::{HookRegistry, RegisteredHook, ScriptHook};
     use std::sync::Arc;
 
     #[test]
@@ -432,8 +434,9 @@ mod tests {
             sequence: Some(48),
             producer: None,
         };
+        let hooks = HookRegistry::default();
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        register(RegisteredHook {
+        hooks.register(RegisteredHook {
             id: hook_id("test_prepared_context"),
             backend: "test".into(),
             deterministic: true,
@@ -443,10 +446,11 @@ mod tests {
             }),
         });
         assert!(
-            run_lint_with_context("test_prepared_context", H::Map(Vec::new()), context).is_empty()
+            run_lint_with_context(&hooks, "test_prepared_context", H::Map(Vec::new()), context)
+                .is_empty()
         );
-        let admitted = lunco_hooks::get(&hook_id("test_prepared_context")).unwrap();
-        register(RegisteredHook {
+        let admitted = hooks.get(&hook_id("test_prepared_context")).unwrap();
+        hooks.register(RegisteredHook {
             id: hook_id("test_prepared_context"),
             backend: "test".into(),
             deterministic: true,
@@ -481,7 +485,6 @@ mod tests {
             Some("policy-execution-failed")
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
-        lunco_hooks::unregister(&hook_id("test_prepared_context"));
     }
 
     /// A stand-in for a rhai policy: whatever the test wants to "author".
@@ -508,8 +511,8 @@ mod tests {
         ])
     }
 
-    fn register_canned(domain: &str, items: Vec<H>) {
-        let _ = register(RegisteredHook {
+    fn register_canned(hooks: &HookRegistry, domain: &str, items: Vec<H>) {
+        let _ = hooks.register(RegisteredHook {
             id: hook_id(domain),
             backend: "test".into(),
             deterministic: false,
@@ -519,66 +522,68 @@ mod tests {
 
     #[test]
     fn policy_fault_is_reported_as_an_error_finding() {
-        let _ = register(RegisteredHook {
+        let hooks = HookRegistry::default();
+        let _ = hooks.register(RegisteredHook {
             id: hook_id("test_fault"),
             backend: "test".into(),
             deterministic: false,
             hook: Arc::new(Faulting),
         });
 
-        let findings = run_lint("test_fault", H::Unit);
+        let findings = run_lint(&hooks, "test_fault", H::Unit);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].code.as_deref(), Some("policy-execution-failed"));
         assert_eq!(findings[0].severity, DiagnosticSeverity::Error);
         assert_eq!(findings[0].subject.as_deref(), Some("lint.test_fault"));
         assert!(findings[0].message.contains("expected lint policy fault"));
-
-        lunco_hooks::unregister(&hook_id("test_fault"));
     }
 
     #[test]
     fn no_policy_means_no_findings() {
-        assert!(run_lint("domain_with_no_policy", H::Unit).is_empty());
+        let hooks = HookRegistry::default();
+        assert!(run_lint(&hooks, "domain_with_no_policy", H::Unit).is_empty());
     }
 
     #[test]
     fn policy_findings_are_parsed_with_severity() {
+        let hooks = HookRegistry::default();
         register_canned(
+            &hooks,
             "test_parse",
             vec![
                 finding_map("nested-body-no-joint", "error"),
                 finding_map("slow", "info"),
             ],
         );
-        let f = run_lint("test_parse", H::Unit);
+        let f = run_lint(&hooks, "test_parse", H::Unit);
         assert_eq!(f.len(), 2);
         assert_eq!(f[0].severity, DiagnosticSeverity::Error);
         assert_eq!(f[0].code.as_deref(), Some("nested-body-no-joint"));
         assert_eq!(f[0].domain.as_deref(), Some("test_parse"));
         assert_eq!(f[1].severity, DiagnosticSeverity::Info);
-        lunco_hooks::unregister(&hook_id("test_parse"));
     }
 
     /// A mistyped severity must still raise the finding — silence is the one
     /// failure mode a linter cannot afford.
     #[test]
     fn unknown_severity_becomes_warn() {
-        register_canned("test_sev", vec![finding_map("r", "CRITICAL!!")]);
-        let f = run_lint("test_sev", H::Unit);
+        let hooks = HookRegistry::default();
+        register_canned(&hooks, "test_sev", vec![finding_map("r", "CRITICAL!!")]);
+        let f = run_lint(&hooks, "test_sev", H::Unit);
         assert_eq!(f[0].severity, DiagnosticSeverity::Warning);
-        lunco_hooks::unregister(&hook_id("test_sev"));
     }
 
     /// A finding with no rule or no message names nothing and is dropped rather
     /// than logged as a mystery.
     #[test]
     fn incomplete_findings_are_skipped() {
+        let hooks = HookRegistry::default();
         register_canned(
+            &hooks,
             "test_incomplete",
             vec![H::map([("severity", H::str("error"))])],
         );
-        assert!(run_lint("test_incomplete", H::Unit).is_empty());
-        lunco_hooks::unregister(&hook_id("test_incomplete"));
+        assert!(run_lint(&hooks, "test_incomplete", H::Unit).is_empty());
     }
 
     #[test]

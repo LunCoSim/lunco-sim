@@ -30,6 +30,7 @@ pub struct UsdCameraPlugin;
 impl Plugin for UsdCameraPlugin {
     fn build(&self, app: &mut App) {
         use lunco_core::AppSceneExt;
+        app.init_resource::<lunco_hooks::HookRegistry>();
         if !app.is_plugin_added::<lunco_embodiment_core::roles::EmbodimentCorePlugin>() {
             app.add_plugins(lunco_embodiment_core::roles::EmbodimentCorePlugin);
         }

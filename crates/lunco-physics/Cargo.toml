@@ -45,7 +45,7 @@ lunco-time = { path = "../lunco-time" }
 lunco-api = { path = "../lunco-api" }
 lunco-api-core = { path = "../lunco-api-core" }
 # Language-neutral policy substrate for explicit initialization decisions.
-lunco-hooks = { path = "../lunco-hooks" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 
 # This was the ONE crate of 65 without this section, so the workspace
 # `disallowed_methods` ban list — std::fs, std::thread::spawn, Instant::now,

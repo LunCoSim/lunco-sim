@@ -8374,6 +8374,7 @@ dependencies = [
  "lunco-core-session",
  "lunco-cosim-core",
  "lunco-embodiment-core",
+ "lunco-hooks",
  "lunco-input-core",
  "lunco-interaction-core",
  "lunco-notifications-core",
@@ -8408,6 +8409,7 @@ dependencies = [
  "lunco-cosim-core",
  "lunco-embodiment-core",
  "lunco-environment",
+ "lunco-hooks",
  "lunco-input-core",
  "lunco-interaction-core",
  "lunco-physics",
@@ -8700,6 +8702,8 @@ dependencies = [
  "bevy",
  "crossbeam-channel",
  "lunco-core",
+ "lunco-hooks",
+ "lunco-tools",
  "serde",
 ]
 
@@ -8905,6 +8909,7 @@ dependencies = [
 name = "lunco-hooks"
 version = "0.1.0"
 dependencies = [
+ "bevy_ecs",
  "inventory",
  "lunco-runtime-context",
  "serde",
@@ -9013,6 +9018,7 @@ dependencies = [
  "lunco-cosim-core",
  "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-hooks",
  "lunco-luncosim-core",
  "lunco-luncosim-runtime",
  "lunco-luncosim-ui",
@@ -9530,6 +9536,7 @@ dependencies = [
  "lunco-terrain-surface",
  "lunco-theme",
  "lunco-time",
+ "lunco-tools",
  "lunco-twin",
  "lunco-ui",
  "lunco-updater",
@@ -9787,6 +9794,7 @@ dependencies = [
  "lunco-core-runtime",
  "lunco-doc",
  "lunco-experiments",
+ "lunco-hooks",
  "lunco-modelica-ast",
  "lunco-modelica-compiler",
  "lunco-modelica-core",
@@ -10079,6 +10087,7 @@ dependencies = [
  "lunco-doc-bevy",
  "lunco-experiments",
  "lunco-hash",
+ "lunco-hooks",
  "lunco-modelica-ast",
  "lunco-modelica-compiler",
  "lunco-modelica-core",
@@ -10793,6 +10802,7 @@ dependencies = [
  "lunco-core-session",
  "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-hooks",
  "lunco-scripting",
  "lunco-scripting-bridge-core",
  "lunco-scripting-rhai-core",
@@ -11161,6 +11171,9 @@ dependencies = [
 [[package]]
 name = "lunco-tools"
 version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+]
 
 [[package]]
 name = "lunco-tools-bevy"
@@ -12390,6 +12403,7 @@ dependencies = [
  "lunco-scripting-bridge-core",
  "lunco-telemetry-core",
  "lunco-theme",
+ "lunco-tools",
  "lunco-viewport-core",
  "lunco-workbench-core",
  "lunco-workbench-widgets",

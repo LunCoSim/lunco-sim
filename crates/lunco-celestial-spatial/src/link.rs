@@ -332,6 +332,7 @@ pub(crate) struct LinkOwnerInputs<'w> {
     world_time: Option<Res<'w, WorldTime>>,
     sim_tick: Option<Res<'w, lunco_core_runtime::SimTick>>,
     scene_transition: Option<Res<'w, SceneTransitionCoordinator>>,
+    hooks: Res<'w, lunco_hooks::HookRegistry>,
 }
 
 /// The cadence-gated pairwise connectivity sweep. A REGULAR system on purpose:
@@ -633,7 +634,10 @@ pub(crate) fn update_links(
                 // accidentally reopening an occluded or out-of-range pair.
                 ("builtin", HookValue::Bool(builtin)),
             ]);
-            let raw = match lunco_hooks::invoke_with_context(LINK_HOOK, &[ctx], runtime_context) {
+            let raw = match owner
+                .hooks
+                .invoke_with_context(LINK_HOOK, &[ctx], runtime_context)
+            {
                 None => builtin,
                 Some(Ok(HookValue::Bool(connected))) => connected,
                 Some(Ok(value)) => {
@@ -2027,25 +2031,6 @@ mod tests {
         assert!(!terrain_blocks(p, p, &terrains));
     }
 
-    /// Serialises every test in this module.
-    ///
-    /// `lunco_hooks` is a PROCESS-GLOBAL registry and `update_links` consults it on
-    /// every pair. Rust runs tests in parallel threads within one binary, so while a
-    /// hook test has `link.connected` registered, any other test's sweep sees it too
-    /// and gets that forced verdict instead of the builtin — a flaky failure in a
-    /// test that never mentions hooks. Guarding only the hook tests against each
-    /// other is not enough; the shared resource is the registry, and every reader
-    /// must take the lock.
-    ///
-    /// These tests are microseconds each, so serialising them costs nothing.
-    fn link_lock() -> std::sync::MutexGuard<'static, ()> {
-        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        // A panicking test poisons the mutex; the state it guards is the hook
-        // registry, which each test re-establishes, so recover rather than cascade
-        // one real failure into N spurious ones.
-        L.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     fn world_at_epoch(interval_s: f64) -> World {
         let mut app = App::new();
         app.add_plugins(lunco_telemetry_core::LunCoTelemetryCorePlugin);
@@ -2055,6 +2040,7 @@ mod tests {
             ..Default::default()
         });
         world.insert_resource(WorldTime::default());
+        world.init_resource::<lunco_hooks::HookRegistry>();
         // `drop_debounce: 1` = flip immediately, so every geometry test reads the raw
         // verdict on the sweep it runs. The debounce itself is exercised on its own.
         world.insert_resource(LinkConfig {
@@ -2069,7 +2055,6 @@ mod tests {
 
     #[test]
     fn kernel_pairs_nodes_and_writes_link_state() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         let a = node(&mut world, "rover", DVec3::ZERO, 1.0e12);
         node(&mut world, "relay", DVec3::new(10.0, 0.0, 0.0), 1.0e12);
@@ -2088,7 +2073,6 @@ mod tests {
 
     #[test]
     fn wifi_only_endpoints_publish_geometry_without_direct_link_state() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         let a = world
             .spawn((
@@ -2139,7 +2123,6 @@ mod tests {
     /// re-acquire in that window resets the count. Acquisition itself is never delayed.
     #[test]
     fn a_dropout_debounces_but_a_reacquire_resets_it() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         world.resource_mut::<LinkConfig>().drop_debounce = 3;
         let a = node(&mut world, "rover", DVec3::ZERO, 100.0);
@@ -2193,7 +2176,6 @@ mod tests {
     /// it. A link at the mean Earth–Moon distance must report ~1.28 s.
     #[test]
     fn kernel_publishes_light_time_at_lunar_range() {
-        let _g = link_lock();
         const EARTH_MOON_M: f64 = 384_400_000.0;
         let mut world = world_at_epoch(0.0);
         let a = node(&mut world, "earth_dsn", DVec3::ZERO, 1.0e12);
@@ -2226,7 +2208,6 @@ mod tests {
 
     #[test]
     fn kernel_breaks_link_beyond_range() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         let a = node(&mut world, "a", DVec3::ZERO, 5.0); // max range 5 m
         node(&mut world, "b", DVec3::new(10.0, 0.0, 0.0), 5.0); // 10 m away → out
@@ -2241,7 +2222,6 @@ mod tests {
 
     #[test]
     fn kernel_elevation_mask_severs_below_horizon() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         // `a` demands peers ≥ 30° above its local horizon (up = +Y).
         let a = world
@@ -2282,7 +2262,6 @@ mod tests {
     /// distinct and a rover reports a separate link to each complex.
     #[test]
     fn same_class_nodes_stay_distinct_by_gid() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         let rover = node_gid(&mut world, 7, "rover", DVec3::ZERO, 1.0e12);
         // Three stations, one shared role, three identities.
@@ -2321,7 +2300,6 @@ mod tests {
     /// a reload — worse than waiting a frame.
     #[test]
     fn node_without_gid_is_skipped_not_faked() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         let a = node_gid(&mut world, GID_A, "rover", DVec3::ZERO, 1.0e12);
         // Same shape, but identity not yet assigned (the PostUpdate window).
@@ -2391,7 +2369,6 @@ mod tests {
 
     #[test]
     fn occluder_box_severs_link() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         let a = node(&mut world, "rover", DVec3::ZERO, 1.0e12);
         node(&mut world, "station", DVec3::new(20.0, 0.0, 0.0), 1.0e12);
@@ -2422,7 +2399,6 @@ mod tests {
     /// like working occlusion.
     #[test]
     fn occluder_beside_the_segment_does_not_sever() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         let a = node(&mut world, "rover", DVec3::ZERO, 1.0e12);
         node(&mut world, "station", DVec3::new(20.0, 0.0, 0.0), 1.0e12);
@@ -2446,7 +2422,6 @@ mod tests {
     /// so tagging an existing prop is one line and no measurements.
     #[test]
     fn occluder_without_extent_derives_its_box_from_scale() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         let a = node(&mut world, "rover", DVec3::ZERO, 1.0e12);
         node(&mut world, "station", DVec3::new(20.0, 0.0, 0.0), 1.0e12);
@@ -2473,7 +2448,6 @@ mod tests {
     /// off to one side must occlude where the geometry IS — not where its origin is.
     #[test]
     fn occluder_honours_an_offset_extent_centre() {
-        let _g = link_lock();
         let (a_pos, b_pos) = (DVec3::ZERO, DVec3::new(20.0, 0.0, 0.0));
 
         // Extent centred 30 m up: the prim sits ON the segment, its geometry does not.
@@ -2518,7 +2492,6 @@ mod tests {
     /// through; the same wall turned across it does not.
     #[test]
     fn occluder_respects_rotation() {
-        let _g = link_lock();
         let thin = DVec3::new(0.5, 5.0, 8.0); // a wall: thin in X, wide in Z
         let (a_pos, b_pos) = (DVec3::ZERO, DVec3::new(20.0, 0.0, 0.0));
         let center = DVec3::new(10.0, 0.0, 0.0);
@@ -2605,36 +2578,34 @@ mod tests {
         }
     }
 
-    fn register_verdict(v: bool) {
-        lunco_hooks::register(lunco_hooks::RegisteredHook {
-            id: LINK_HOOK.to_string(),
-            backend: "rust".into(),
-            deterministic: true,
-            hook: Arc::new(ConstHook(v)),
-        });
+    fn register_verdict(world: &World, v: bool) {
+        world
+            .resource::<lunco_hooks::HookRegistry>()
+            .register(lunco_hooks::RegisteredHook {
+                id: LINK_HOOK.to_string(),
+                backend: "rust".into(),
+                deterministic: true,
+                hook: Arc::new(ConstHook(v)),
+            });
     }
 
     #[test]
     fn hook_verdict_overrides_builtin_in_both_directions() {
-        let _g = link_lock();
-
         // A geometrically PERFECT link, refused by policy.
-        register_verdict(false);
         let mut world = world_at_epoch(0.0);
+        register_verdict(&world, false);
         let a = node(&mut world, "rover", DVec3::ZERO, 1.0e12);
         node(&mut world, "station", DVec3::new(10.0, 0.0, 0.0), 1.0e12);
         world.run_system_once(update_links).unwrap();
         let down = world.get::<LinkState>(a).unwrap().peers[0].connected;
 
         // …and a link the builtin would REFUSE (out of range), allowed by policy.
-        register_verdict(true);
         let mut world = world_at_epoch(0.0);
+        register_verdict(&world, true);
         let a = node(&mut world, "rover", DVec3::ZERO, 5.0);
         node(&mut world, "station", DVec3::new(1000.0, 0.0, 0.0), 5.0);
         world.run_system_once(update_links).unwrap();
         let up = world.get::<LinkState>(a).unwrap().peers[0].connected;
-
-        lunco_hooks::unregister(LINK_HOOK);
 
         assert!(
             !down,
@@ -2651,8 +2622,6 @@ mod tests {
     /// builtin — the same silent-no-op class as the wrong hook id.
     #[test]
     fn hook_ctx_carries_the_documented_keys() {
-        let _g = link_lock();
-
         #[derive(Default)]
         struct Captor(std::sync::Mutex<Vec<String>>);
         impl lunco_hooks::ScriptHook for Captor {
@@ -2666,20 +2635,19 @@ mod tests {
                 Ok(HookValue::Bool(true))
             }
         }
-        let captor = Arc::new(Captor::default());
-        lunco_hooks::register(lunco_hooks::RegisteredHook {
-            id: LINK_HOOK.to_string(),
-            backend: "rust".into(),
-            deterministic: true,
-            hook: captor.clone(),
-        });
-
         let mut world = world_at_epoch(0.0);
+        let captor = Arc::new(Captor::default());
+        world
+            .resource::<lunco_hooks::HookRegistry>()
+            .register(lunco_hooks::RegisteredHook {
+                id: LINK_HOOK.to_string(),
+                backend: "rust".into(),
+                deterministic: true,
+                hook: captor.clone(),
+            });
         node(&mut world, "rover", DVec3::ZERO, 1.0e12);
         node(&mut world, "station", DVec3::new(10.0, 0.0, 0.0), 1.0e12);
         world.run_system_once(update_links).unwrap();
-
-        lunco_hooks::unregister(LINK_HOOK);
 
         let keys = captor.0.lock().unwrap().clone();
         for expected in [
@@ -2733,7 +2701,6 @@ mod tests {
     /// (4 Hz) if this regresses.
     #[test]
     fn aos_los_fire_once_per_transition() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         watch_events(&mut world);
         let a = node(&mut world, "rover", DVec3::ZERO, 1.0e12);
@@ -2785,7 +2752,6 @@ mod tests {
     /// `interval_s = 0.0`, so nothing proved the gate worked at all.
     #[test]
     fn cadence_gate_skips_recompute_within_the_interval() {
-        let _g = link_lock();
         // A 1 s interval with the clock held still ⇒ exactly one recompute.
         let mut world = world_at_epoch(1.0);
         let a = node(&mut world, "rover", DVec3::ZERO, 1.0e12);
@@ -2829,7 +2795,6 @@ mod tests {
     /// any step-locked consumer rely on.
     #[test]
     fn zero_cadence_recomputes_every_tick() {
-        let _g = link_lock();
         let mut world = world_at_epoch(0.0);
         let a = node(&mut world, "rover", DVec3::ZERO, 1.0e12);
         node(&mut world, "station", DVec3::new(10.0, 0.0, 0.0), 1.0e12);

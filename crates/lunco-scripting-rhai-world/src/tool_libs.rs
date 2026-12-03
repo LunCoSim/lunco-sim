@@ -17,9 +17,6 @@ use lunco_api_core::{ApiValue, api_value};
 use lunco_hooks::HookValue;
 use rhai::Engine;
 use std::collections::HashSet;
-#[cfg(test)]
-use std::sync::{Mutex, MutexGuard};
-
 /// Policy seam that classifies one loaded engine-library Rhai source.
 ///
 /// The Rust side supplies only the canonical asset id. The policy returns a
@@ -27,13 +24,6 @@ use std::sync::{Mutex, MutexGuard};
 /// or `#{ role: "ignore" }`. Source categorisation and naming stay authored,
 /// while loading and registration remain generic native operations.
 pub const SOURCE_CLASSIFY_HOOK: &str = "scripting.source.classify";
-
-#[cfg(test)]
-pub(crate) fn registry_test_guard() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 lunco_hooks::declare_hook! {
     id: SOURCE_CLASSIFY_HOOK,
@@ -48,14 +38,35 @@ lunco_hooks::declare_hook! {
 
 /// The active Twin's tool scope is an ECS lifecycle owner. The low-level tool
 /// registry keeps standard/core/application/Twin layers separately; this
-/// resource only selects the active Twin and retires its registrations.
-#[derive(Resource, Default)]
+/// resource only selects the active Twin and retires its registrations in its
+/// App's [`lunco_tools::ToolRegistry`].
+#[derive(Resource)]
 pub struct TwinToolLibraries {
+    tools: lunco_tools::ToolRegistry,
     owner: Option<lunco_workspace::TwinId>,
     loaded: HashSet<String>,
 }
 
+impl FromWorld for TwinToolLibraries {
+    fn from_world(world: &mut World) -> Self {
+        Self::new(
+            world
+                .get_resource_or_init::<lunco_tools::ToolRegistry>()
+                .clone(),
+        )
+    }
+}
+
 impl TwinToolLibraries {
+    /// An empty scope owner over `tools`.
+    pub fn new(tools: lunco_tools::ToolRegistry) -> Self {
+        Self {
+            tools,
+            owner: None,
+            loaded: HashSet::new(),
+        }
+    }
+
     /// The Twin whose libraries are currently installed.
     pub fn owner(&self) -> Option<lunco_workspace::TwinId> {
         self.owner
@@ -64,7 +75,7 @@ impl TwinToolLibraries {
     /// Replace the active Twin scope before admitting the new one.
     pub fn activate(&mut self, twin: lunco_workspace::TwinId) {
         self.wind_down();
-        lunco_tools::set_active_twin(Some(twin.raw().to_string()));
+        self.tools.set_active_twin(Some(twin.raw().to_string()));
         self.owner = Some(twin);
     }
 
@@ -91,6 +102,7 @@ impl TwinToolLibraries {
             ));
         }
         lunco_tools_rhai::register_rhai_tool_in_scope(
+            &self.tools,
             lunco_tools::ToolScope::Twin(twin.raw().to_string()),
             name,
             source,
@@ -116,6 +128,7 @@ impl TwinToolLibraries {
             ));
         }
         lunco_tools_rhai::register_prepared_rhai_tool_in_scope(
+            &self.tools,
             lunco_tools::ToolScope::Twin(twin.raw().to_string()),
             name,
             source,
@@ -137,8 +150,9 @@ impl TwinToolLibraries {
 
     fn wind_down(&mut self) {
         if let Some(twin) = self.owner {
-            lunco_tools::unregister_scope(&lunco_tools::ToolScope::Twin(twin.raw().to_string()));
-            lunco_tools::set_active_twin(None);
+            self.tools
+                .unregister_scope(&lunco_tools::ToolScope::Twin(twin.raw().to_string()));
+            self.tools.set_active_twin(None);
         }
         self.loaded.clear();
         self.owner = None;
@@ -411,8 +425,9 @@ pub fn register_twin_tool_loading(app: &mut App) {
 
 /// Register the small native tool that is part of the generic scripting
 /// substrate. Source-defined tools are installed by the Bevy asset pipeline.
-pub fn register_native_builtins() {
+pub fn register_native_builtins(tools: &lunco_tools::ToolRegistry) {
     lunco_tools_rhai::register_native_tool_in_scope(
+        tools,
         lunco_tools::ToolScope::Core,
         "mathx",
         vec!["lerp/3".into()],
@@ -427,14 +442,20 @@ pub fn register_native_builtins() {
 /// Register / hot-replace a rhai-source tool library (the `RegisterToolLibrary`
 /// command path). Native/other-backend tools are registered programmatically via
 /// [`lunco_tools_rhai`] from host code, not over this string command.
-pub fn register_tool_library(name: &str, source: &str) {
-    lunco_tools_rhai::register_rhai_tool(name, source);
+pub fn register_tool_library(tools: &lunco_tools::ToolRegistry, name: &str, source: &str) {
+    lunco_tools_rhai::register_rhai_tool(tools, name, source);
 }
 
 /// Register a source-defined standard library tool from the `lunco://` asset
 /// tree. Standard assets are lower precedence than application and Twin state.
-pub fn register_standard_tool_library(name: &str, source: &str, ast: rhai::AST) {
+pub fn register_standard_tool_library(
+    tools: &lunco_tools::ToolRegistry,
+    name: &str,
+    source: &str,
+    ast: rhai::AST,
+) {
     lunco_tools_rhai::register_prepared_rhai_tool_in_scope(
+        tools,
         lunco_tools::ToolScope::Standard,
         name,
         source,
@@ -443,8 +464,8 @@ pub fn register_standard_tool_library(name: &str, source: &str, ast: rhai::AST) 
 }
 
 /// Retire a standard library tool selected by the application source policy.
-pub fn unregister_standard_tool_library(name: &str) {
-    lunco_tools::unregister_scoped(&lunco_tools::ToolScope::Standard, name);
+pub fn unregister_standard_tool_library(tools: &lunco_tools::ToolRegistry, name: &str) {
+    tools.unregister_scoped(&lunco_tools::ToolScope::Standard, name);
 }
 
 /// Apply the authored source-classification policy to one loaded source.
@@ -460,11 +481,13 @@ pub enum ScriptSourceRole {
     Tool(String),
 }
 
-pub fn classify_source(asset_id: &str) -> Result<Option<ScriptSourceRole>, String> {
-    let Some(result) = lunco_hooks::invoke_unclassified(
-        SOURCE_CLASSIFY_HOOK,
-        &[HookValue::str(asset_id.to_owned())],
-    ) else {
+pub fn classify_source(
+    hooks: &lunco_hooks::HookRegistry,
+    asset_id: &str,
+) -> Result<Option<ScriptSourceRole>, String> {
+    let Some(result) =
+        hooks.invoke_unclassified(SOURCE_CLASSIFY_HOOK, &[HookValue::str(asset_id.to_owned())])
+    else {
         return Ok(None);
     };
     let value = result.map_err(|error| error.to_string())?;
@@ -521,21 +544,21 @@ pub fn save_tool_library_file(
 
 /// Registry generation (changes when a tool is registered, replaced, or
 /// unregistered) — drives hot-reload.
-pub fn generation() -> u64 {
-    lunco_tools::generation()
+pub fn generation(tools: &lunco_tools::ToolRegistry) -> u64 {
+    tools.generation()
 }
 
 /// Bind every registered tool into `engine` as a static module (`name::fn`),
 /// logging any that fail (one bad tool never blocks the rest).
-pub fn bind_registered_tools(engine: &mut Engine) {
-    for (name, err) in lunco_tools_rhai::bind_registered_tools(engine) {
+pub fn bind_registered_tools(tools: &lunco_tools::ToolRegistry, engine: &mut Engine) {
+    for (name, err) in lunco_tools_rhai::bind_registered_tools(tools, engine) {
         error!("[rhai] tool '{name}' failed to bind: {err}");
     }
 }
 
 /// Sorted names of every registered tool.
-pub fn library_names() -> Vec<String> {
-    lunco_tools::names()
+pub fn library_names(tools: &lunco_tools::ToolRegistry) -> Vec<String> {
+    tools.names()
 }
 
 // ── API discovery surface (tools as a first-class, inspectable concept) ──────
@@ -552,8 +575,14 @@ impl ApiQueryProvider for ListToolLibrariesProvider {
         "ListToolLibraries"
     }
 
-    fn execute(&self, _world: &World, _params: &ApiValue) -> ApiQueryResult {
-        let libs: Vec<ApiValue> = lunco_tools::index()
+    fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
+        let tools = world
+            .get_resource::<lunco_tools::ToolRegistry>()
+            .ok_or_else(|| {
+                ApiQueryError::new(ApiErrorCode::InternalError, "tool registry is unavailable")
+            })?;
+        let libs: Vec<ApiValue> = tools
+            .index()
             .into_iter()
             .map(|i| {
                 api_value!({
@@ -585,20 +614,30 @@ impl ApiQueryProvider for GetToolLibraryProvider {
                 "GetToolLibrary: `name` required",
             ));
         };
-        match lunco_tools::get(name) {
+        let tools = world
+            .get_resource::<lunco_tools::ToolRegistry>()
+            .ok_or_else(|| {
+                ApiQueryError::new(ApiErrorCode::InternalError, "tool registry is unavailable")
+            })?;
+        match tools.get(name) {
             Some(tool) => {
                 let sources = world
                     .get_resource::<lunco_assets_runtime::script_source::ScriptSources>()
                     .cloned()
                     .unwrap_or_default();
-                let engine = match crate::world_bridge::build_world_engine(sources) {
+                let engine = match crate::world_bridge::build_world_engine(
+                    world.resource::<lunco_hooks::HookRegistry>(),
+                    tools,
+                    sources,
+                ) {
                     Ok(engine) => engine,
                     Err(error) => {
                         return Err(ApiQueryError::new(ApiErrorCode::InternalError, error));
                     }
                 };
                 let binding = lunco_tools_rhai::inspect_tool_with_engine(&tool, &engine);
-                let scope = lunco_tools::active_scope(name)
+                let scope = tools
+                    .active_scope(name)
                     .map(|scope| {
                         api_value!({
                             "kind": scope.as_str(),
@@ -613,14 +652,14 @@ impl ApiQueryProvider for GetToolLibraryProvider {
                     "name": name,
                     "backend": tool.backend().to_string(),
                     "source": tool.source().map(str::to_string),
-                    "scope": lunco_tools::active_scope(name)
+                    "scope": tools.active_scope(name)
                         .map(|scope| scope.identity()),
                     "active_twin": world
                         .get_resource::<TwinToolLibraries>()
                         .and_then(TwinToolLibraries::owner)
                         .map(|twin| twin.raw()),
                     "scope": scope,
-                    "registry_generation": generation(),
+                    "registry_generation": tools.generation(),
                     "functions": functions,
                     "callable": binding.callable,
                     "diagnostics": diagnostics,
@@ -650,7 +689,7 @@ mod tests {
     /// Tool source persistence retains the exact authored source bytes.
     #[test]
     fn tool_library_file_save_load_roundtrip() {
-        let _registry_guard = registry_test_guard();
+        let tools = lunco_tools::ToolRegistry::default();
         let temp = tempfile::tempdir().expect("tool library test directory");
         let root = temp.path();
 
@@ -663,15 +702,15 @@ mod tests {
         let stored = String::from_utf8(stored).expect("UTF-8 Rhai source");
         assert_eq!(stored, src);
 
-        // The scoped owner installs the source into the global binding registry.
+        // The scoped owner installs the source into its App's binding registry.
         let twin = lunco_workspace::TwinId::new(1);
-        let mut scoped = TwinToolLibraries::default();
+        let mut scoped = TwinToolLibraries::new(tools.clone());
         scoped.activate(twin);
         scoped.register(twin, "persist_probe", &stored).unwrap();
-        let tool = lunco_tools::get("persist_probe").expect("registered");
+        let tool = tools.get("persist_probe").expect("registered");
         assert_eq!(tool.backend(), "rhai");
         assert_eq!(tool.source(), Some(src));
         assert!(scoped.wind_down_for(twin));
-        assert!(lunco_tools::get("persist_probe").is_none());
+        assert!(tools.get("persist_probe").is_none());
     }
 }

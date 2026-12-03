@@ -13,7 +13,7 @@ description = "Render intent, graphics budgets, and typed texture update contrac
 bevy = { workspace = true, features = ["bevy_light", "bevy_image", "zstd_rust"] }
 lunco-core = { path = "../lunco-core" }
 lunco-settings = { path = "../lunco-settings" }
-lunco-hooks = { path = "../lunco-hooks" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 serde = { workspace = true }
 
 [lints]

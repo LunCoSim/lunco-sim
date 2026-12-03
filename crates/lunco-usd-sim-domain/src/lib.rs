@@ -1176,6 +1176,7 @@ fn queue_domain_projection(
     telemetry_index: Option<Arc<OnceLock<Arc<AuthoredTelemetryIndex>>>>,
     member_paths: Option<Vec<String>>,
     runtime_context: lunco_core::RuntimeExecutionContext,
+    hooks: lunco_hooks::HookRegistry,
 ) -> Result<(), lunco_core_runtime::AsyncWorkRejection> {
     let classes = class_assets
         .map(|assets| classes.synthesis_snapshot(Some(assets)))
@@ -1189,6 +1190,7 @@ fn queue_domain_projection(
             classes: &classes,
             member_paths: member_paths.as_deref(),
             runtime_context,
+            hooks: &hooks,
         };
         let result = synthesizer.synthesize(view, &task_root, &task_model_name, &context);
         // Only publication consumes telemetry. Let all admitted Rhai synthesis
@@ -1532,10 +1534,14 @@ pub fn project_domain_islands(
     mut candidates: ResMut<PendingDomainProjectionCandidates>,
     mut admission: ResMut<lunco_core_runtime::AsyncWorkAdmission>,
     mut telemetry_indexes: ResMut<AuthoredTelemetryIndexes>,
-    class_catalog: (Res<DomainClassUsers>, Res<MemberClasses>),
+    class_catalog: (
+        Res<DomainClassUsers>,
+        Res<MemberClasses>,
+        Res<lunco_hooks::HookRegistry>,
+    ),
     domain_owner: DomainProjectionOwner,
 ) {
-    let (class_users, classes) = class_catalog;
+    let (class_users, classes, hooks) = class_catalog;
     if domain_owner.modelica_channels.is_none() {
         return;
     }
@@ -1701,6 +1707,7 @@ pub fn project_domain_islands(
                     .get(&entity)
                     .map(|paths| paths.member_paths.clone()),
                 runtime_context,
+                hooks.clone(),
             ) {
                 bevy::log::warn!(
                     "[domain-projection] background admission deferred `{}`: {error:?}",
@@ -1761,6 +1768,7 @@ pub fn project_domain_islands(
                     .get(&entity)
                     .map(|paths| paths.member_paths.clone()),
                 runtime_context,
+                hooks.clone(),
             ) {
                 bevy::log::warn!(
                     "[domain-projection] background admission deferred `{}`: {error:?}",
@@ -1821,6 +1829,7 @@ pub fn project_domain_islands(
                         .get(&entity)
                         .map(|paths| paths.member_paths.as_slice()),
                     runtime_context,
+                    hooks: &hooks,
                 },
             )
         };
@@ -3863,7 +3872,9 @@ mod tests {
             "lunco://models/LunCo/Electrical/SolarPanel.mo",
             "LunCo.Electrical.SolarPanel",
         );
+        let hooks = lunco_hooks::HookRegistry::default();
         lunco_hooks_rhai::register_rhai_hook(
+            &hooks,
             "synth.acausal-network",
             "synthesize",
             lunco_assets_runtime::scripting::active_policy_set()
@@ -3889,6 +3900,7 @@ mod tests {
                     classes: &classes,
                     member_paths: None,
                     runtime_context: synthesis_test_context(),
+                    hooks: &hooks,
                 },
             )
             .expect("fixture synthesis")

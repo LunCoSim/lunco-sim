@@ -32,6 +32,7 @@ fn contained_provider_path(root: &Path, path: &Path) -> Result<PathBuf, String> 
 #[derive(Resource)]
 pub struct NativeTwinPlugins {
     host: NativePluginHost,
+    hooks: lunco_hooks::HookRegistry,
     /// Providers currently owned by the active Twin.
     pub loaded: Vec<NativePlugin>,
     /// Provider ids that failed admission or loading during the last sync.
@@ -40,10 +41,13 @@ pub struct NativeTwinPlugins {
     pub active_twin: Option<TwinId>,
 }
 
-impl Default for NativeTwinPlugins {
-    fn default() -> Self {
+impl FromWorld for NativeTwinPlugins {
+    fn from_world(world: &mut World) -> Self {
         Self {
             host: NativePluginHost::default(),
+            hooks: world
+                .get_resource_or_init::<lunco_hooks::HookRegistry>()
+                .clone(),
             loaded: Vec::new(),
             failed: Vec::new(),
             active_twin: None,
@@ -97,7 +101,7 @@ impl NativeTwinPlugins {
                     continue;
                 }
             };
-            match self.host.load(&path) {
+            match self.host.load(&self.hooks, &path) {
                 Ok(plugin) if plugin.id() == entry.id => {
                     report.loaded.push(plugin.id().to_string());
                     self.loaded.push(plugin);

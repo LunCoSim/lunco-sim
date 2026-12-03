@@ -38,14 +38,21 @@ pub struct ProcessControl {
     progress: Option<Arc<dyn Fn(&str) + Send + Sync>>,
     force: bool,
     texture_decode_max_bytes: u64,
+    hooks: lunco_hooks::HookRegistry,
 }
 
 impl ProcessControl {
-    /// Create processing control owned by an application worker.
-    pub fn new(cancel: Arc<AtomicBool>, commit_gate: Arc<Mutex<()>>) -> Self {
+    /// Create processing control owned by an application worker. `hooks` is
+    /// the owning App's registry, which supplies the artifact cache policy.
+    pub fn new(
+        cancel: Arc<AtomicBool>,
+        commit_gate: Arc<Mutex<()>>,
+        hooks: lunco_hooks::HookRegistry,
+    ) -> Self {
         Self {
             cancel,
             commit_gate,
+            hooks,
             progress: None,
             force: false,
             texture_decode_max_bytes:
@@ -78,9 +85,13 @@ impl ProcessControl {
     }
 
     /// Control for an explicit CLI processing invocation, which has no
-    /// lifecycle owner to cancel it.
+    /// lifecycle owner to cancel it and no installed Twin policies.
     pub fn unrestricted() -> Self {
-        Self::new(Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(())))
+        Self::new(
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(())),
+            lunco_hooks::HookRegistry::default(),
+        )
     }
 
     pub(crate) fn check(&self) -> Result<(), std::io::Error> {
@@ -349,6 +360,7 @@ pub(crate) fn transaction(
         && prepared_cache_key(output_path, process).is_some_and(|s| s == key)
         && processed_output_present(output_path, process, None);
     let decision = lunco_assets_core::cache_policy::artifact_cache_decision(
+        &control.hooks,
         artifact_kind,
         cache_scope,
         logical_id,

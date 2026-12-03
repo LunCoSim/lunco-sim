@@ -29,6 +29,7 @@ pub(crate) struct FollowPolicyContext<'w, 's> {
     targets: ResMut<'w, lunco_terrain_surface::TerrainCameraTargets>,
     active_frame: Option<Res<'w, lunco_spatial::ActivePhysicsFrame>>,
     collision_settings: Res<'w, lunco_avatar_policy::AvatarCollisionSettings>,
+    hooks: Res<'w, lunco_hooks::HookRegistry>,
     terrain_budget: Option<Res<'w, lunco_terrain_surface::SurfaceOcclusionBudget>>,
     subjects: Query<
         'w,
@@ -284,7 +285,7 @@ pub(crate) fn spring_arm_system(
             sequence: None,
             producer: None,
         };
-        let plan = match resolve_follow_plan(facts, base, context) {
+        let plan = match resolve_follow_plan(&policy.hooks, facts, base, context) {
             Ok(plan) => plan,
             Err(error) => {
                 policy.report(Some(error));

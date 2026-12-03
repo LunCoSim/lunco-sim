@@ -564,6 +564,7 @@ impl ModelicaWorkerPools {
         limits: ModelicaWorkerLimits,
         disk_limits: ModelicaArtifactDiskLimits,
         native_bytes: std::num::NonZeroUsize,
+        hooks: lunco_hooks::HookRegistry,
     ) -> Result<Self, String> {
         let available = std::thread::available_parallelism()
             .map_err(|error| format!("cannot determine Modelica worker CPU capacity: {error}"))?;
@@ -619,7 +620,7 @@ impl ModelicaWorkerPools {
             tx,
             rx,
             next_id: 0,
-            component_cache: cache::prepared::Cache::new(disk_limits)?,
+            component_cache: cache::prepared::Cache::new(disk_limits, hooks)?,
             native_compilation: rumoca_sim::native_compilation::NativeCompilationCache::new(
                 native_bytes,
             ),
@@ -1862,7 +1863,7 @@ fn compile_shared(
             &artifact.authored_bindings.parameter_overrides,
         );
         let key = shared_compile_hash(model_name, unit, doc_uri, library_gen, &parameters);
-        if compiled_cache_allows_reuse(doc_uri, key)? {
+        if compiled_cache_allows_reuse(artifacts.hooks(), doc_uri, key)? {
             if unit.project_edit_interface && artifact.edit_interface.is_none() {
                 artifact.edit_interface = Some(Arc::new(compiler.interface_for_parameter_edits(
                     model_name,
@@ -1904,7 +1905,8 @@ fn compile_shared(
     } else {
         artifacts.compatible_variant(&binding_schema, &parameters)
     };
-    let use_compatible = compatible.is_some() && compiled_cache_allows_reuse(doc_uri, shared_key)?;
+    let use_compatible = compatible.is_some()
+        && compiled_cache_allows_reuse(artifacts.hooks(), doc_uri, shared_key)?;
     let (key, mut artifact) = match compatible {
         Some((key, artifact)) if use_compatible => (key, artifact),
         candidate => {
@@ -1949,8 +1951,13 @@ fn compile_shared(
     Ok(artifact)
 }
 
-fn compiled_cache_allows_reuse(doc_uri: &str, key: u64) -> Result<bool, String> {
+fn compiled_cache_allows_reuse(
+    hooks: &lunco_hooks::HookRegistry,
+    doc_uri: &str,
+    key: u64,
+) -> Result<bool, String> {
     Ok(lunco_assets_core::cache_policy::artifact_cache_decision(
+        hooks,
         "modelica_compiled",
         modelica_cache_scope(doc_uri),
         doc_uri,
@@ -2009,6 +2016,7 @@ fn compile_bound_variant(
             match artifacts.load_disk(disk_key, numeric, binding_schema) {
                 Ok(Some(artifact)) => {
                     let decision = lunco_assets_core::cache_policy::artifact_cache_decision(
+                        artifacts.hooks(),
                         "modelica_compiled",
                         modelica_cache_scope(doc_uri),
                         doc_uri,
@@ -2038,6 +2046,7 @@ fn compile_bound_variant(
         // This call also gives a Twin policy a chance to observe a genuine
         // cache miss; the Rust freshness fence below still forces compilation.
         let _ = lunco_assets_core::cache_policy::artifact_cache_decision(
+            artifacts.hooks(),
             "modelica_compiled",
             modelica_cache_scope(doc_uri),
             doc_uri,
@@ -2848,6 +2857,7 @@ pub fn modelica_worker(
     disk_limits: ModelicaArtifactDiskLimits,
     cache_limits: ModelicaCacheLimits,
     worker_limits: ModelicaWorkerLimits,
+    hooks: lunco_hooks::HookRegistry,
 ) {
     let capacities = match cache_limits.validate() {
         Ok(capacities) => capacities,
@@ -2873,6 +2883,7 @@ pub fn modelica_worker(
         worker_limits,
         disk_limits,
         cache_limits.native_compilation_bytes,
+        hooks.clone(),
     ) {
         Ok(pool) => pool,
         Err(error) => {
@@ -2884,6 +2895,7 @@ pub fn modelica_worker(
         solve_preparation_pool.tx.clone(),
         capacities.compiled_artifacts,
         Some(disk_limits),
+        hooks,
     ) {
         Ok(compiler) => compiler,
         Err(error) => {
@@ -4116,7 +4128,11 @@ impl ModelicaWorkerState {
             steppers: HashMap::new(),
             current_sessions: HashMap::new(),
             cached_models: HashMap::new(),
-            compiled_artifacts: CompiledArtifactCache::new(capacities.compiled_artifacts),
+            // The browser worker has no access to the App's installed policies.
+            compiled_artifacts: CompiledArtifactCache::new(
+                capacities.compiled_artifacts,
+                lunco_hooks::HookRegistry::default(),
+            ),
             compiler: None,
             realtime_models: Default::default(),
             library_gen: 0,
@@ -4929,6 +4945,7 @@ mod worker_budget_tests {
                     live_execution: one,
                     document_execution: one,
                 },
+                lunco_hooks::HookRegistry::default(),
             )
         });
         let entity = Entity::from_raw_u32(7).unwrap();
@@ -4978,6 +4995,7 @@ mod worker_budget_tests {
                     live_execution: one,
                     document_execution: one,
                 },
+                lunco_hooks::HookRegistry::default(),
             )
         });
         let entity = Entity::from_raw_u32(9).unwrap();
@@ -5082,6 +5100,7 @@ mod worker_budget_tests {
             custom,
             Default::default(),
             ModelicaCacheLimits::default().native_compilation_bytes,
+            Default::default(),
         )
         .unwrap();
         let count = pool.pool.worker_count();
@@ -5107,6 +5126,7 @@ mod worker_budget_tests {
                 ModelicaArtifactDiskLimits::default(),
                 ModelicaCacheLimits::default(),
                 limits,
+                lunco_hooks::HookRegistry::default(),
             );
             let result = result_rx.try_recv().unwrap();
             assert!(
@@ -5666,7 +5686,8 @@ mod artifact_cache_tests {
     #[test]
     fn precompile_rejection_cannot_reuse_prior_compiler_diagnostics() {
         let mut compiler = ModelicaCompiler::new();
-        let mut artifacts = CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap());
+        let mut artifacts =
+            CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap(), Default::default());
         let mut unit = assemble_compile_unit(
             "model Broken Real x; equation x=missing; end Broken;",
             Vec::new(),
@@ -5711,7 +5732,8 @@ mod artifact_cache_tests {
             ("gain".into(), 3.0),
         ]);
         let mut compiler = ModelicaCompiler::new();
-        let mut artifacts = CompiledArtifactCache::new(std::num::NonZeroUsize::new(8).unwrap());
+        let mut artifacts =
+            CompiledArtifactCache::new(std::num::NonZeroUsize::new(8).unwrap(), Default::default());
         let first =
             compile_shared(&mut artifacts, &mut compiler, "Probe", &unit, "probe.mo", 0).unwrap();
         let count = |artifact: &CompiledModelArtifact| {
@@ -5793,7 +5815,8 @@ model Probe
 end Probe;
 "#;
         let mut compiler = ModelicaCompiler::new();
-        let mut artifacts = CompiledArtifactCache::new(std::num::NonZeroUsize::new(4).unwrap());
+        let mut artifacts =
+            CompiledArtifactCache::new(std::num::NonZeroUsize::new(4).unwrap(), Default::default());
         let mut first_dae = None;
         for expected in [60.0, 1.0, 2.0, -4.0, 60.0] {
             let mut unit = assemble_compile_unit(source, Vec::new());
@@ -5863,7 +5886,8 @@ end CoupledArrays;
         unit.parameter_overrides =
             canonical_parameter_overrides(&[("p0.p[2]".into(), 3.0), ("p1.p[2]".into(), 5.0)]);
         let mut compiler = ModelicaCompiler::new();
-        let mut artifacts = CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap());
+        let mut artifacts =
+            CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap(), Default::default());
         let revision = compiler.library_revision();
         let artifact = compile_shared(
             &mut artifacts,
@@ -5926,7 +5950,8 @@ end CoupledArrays;
             Vec::new(),
         );
         let mut compiler = ModelicaCompiler::new();
-        let mut artifacts = CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap());
+        let mut artifacts =
+            CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap(), Default::default());
         unit.project_edit_interface = false;
         let numerical =
             compile_shared(&mut artifacts, &mut compiler, "Probe", &unit, "first.mo", 0)

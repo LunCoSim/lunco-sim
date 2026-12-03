@@ -147,7 +147,7 @@ fn enrich(
                     layout,
                 ) {
                     Ok(diagram) => {
-                        child = super::projection::project_scene(&diagram).0;
+                        child = super::projection::project_scene(&diagram, Some(&mut *engine)).0;
                         if child.node_count() > *remaining {
                             diagnostic = Some(
                                 "Preview node limit reached; open this component to inspect".into(),
@@ -399,7 +399,7 @@ end Parts;
             &layout,
         )
         .unwrap();
-        let mut scene = super::super::projection::project_scene(&diagram).0;
+        let mut scene = super::super::projection::project_scene(&diagram, None).0;
         let cancel = AtomicBool::new(false);
         let sources = [parts, root];
         prepare(&mut scene, &mut engine, 100, &layout, &cancel, &sources).unwrap();

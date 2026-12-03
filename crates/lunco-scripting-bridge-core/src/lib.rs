@@ -748,7 +748,8 @@ pub fn enforce_script_authority(
     let Some(session) = script_authority() else {
         return Ok(());
     };
-    let (Some(reg), Some(rbac), Some(pol)) = (
+    let (Some(hooks), Some(reg), Some(rbac), Some(pol)) = (
+        world.get_resource::<lunco_hooks::HookRegistry>(),
         world.get_resource::<SessionRegistry>(),
         world.get_resource::<SessionRbac>(),
         world.get_resource::<CommandPolicyRegistry>(),
@@ -763,7 +764,7 @@ pub fn enforce_script_authority(
         .get_resource::<lunco_core_session::ControlPathRegistry>()
         .cloned()
         .unwrap_or_default();
-    authorize(reg, rbac, pol, &paths, session, op, target_gid).map_err(|r| r.to_string())
+    authorize(hooks, reg, rbac, pol, &paths, session, op, target_gid).map_err(|r| r.to_string())
 }
 
 /// Distinct reflected authorization identities for this script command.

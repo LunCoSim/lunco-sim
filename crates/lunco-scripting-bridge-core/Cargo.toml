@@ -21,7 +21,7 @@ lunco-core = { path = "../lunco-core" }
 lunco-port-core = { path = "../lunco-port-core" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-exposure-core = { path = "../lunco-exposure-core" }
-lunco-hooks = { path = "../lunco-hooks" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-time = { path = "../lunco-time" }
 lunco-workspace = { path = "../lunco-workspace", optional = true }
 lunco-assets-core = { path = "../lunco-assets-core", optional = true }

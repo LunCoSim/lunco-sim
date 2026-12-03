@@ -250,6 +250,7 @@ fn open_node(
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
     stages: Res<Assets<UsdStageAsset>>,
     canonical: NonSend<CanonicalStages>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) -> Result<Ack, String> {
     let cmd = trigger.event();
@@ -338,7 +339,8 @@ fn open_node(
             sequence: None,
             producer: None,
         };
-        let plan = lunco_hooks::invoke_with_context(OPEN_HOOK, &[facts], context)
+        let plan = hooks
+            .invoke_with_context(OPEN_HOOK, &[facts], context)
             .ok_or("Diagram navigation policy is unavailable")?
             .map_err(|error| error.to_string())?;
         if let Some(error) = plan.get("error").and_then(HookValue::as_str) {

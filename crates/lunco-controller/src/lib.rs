@@ -1650,6 +1650,7 @@ fn drive_from_bindings(
     // substrate can still run an admitted controller input.
     rbac: Option<Res<lunco_core_session::SessionRbac>>,
     control_paths: Option<Res<lunco_core_session::ControlPathRegistry>>,
+    hooks: Option<Res<lunco_hooks::HookRegistry>>,
     q_ctrl: Query<(Entity, &ControlLink, &ActionState<UserIntent>)>,
     q_binding: Query<&ControlBinding>,
     q_vessel: Query<(
@@ -1855,13 +1856,15 @@ fn drive_from_bindings(
         // already claimed by this session; applying the ownership-gated floor here
         // would break ordinary local play. The policy is what must bind everywhere;
         // the floor stays where it belongs.
-        if let (Some(rbac), Some(paths), Some(local), Some((gid, _))) = (
+        if let (Some(hooks), Some(rbac), Some(paths), Some(local), Some((gid, _))) = (
+            hooks.as_ref(),
             rbac.as_ref(),
             control_paths.as_ref(),
             local_session.as_ref(),
             vessel_id,
         ) {
             if lunco_core_session::authorize_policy(
+                hooks,
                 rbac,
                 paths,
                 local.0,

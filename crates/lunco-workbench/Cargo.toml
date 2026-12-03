@@ -19,7 +19,7 @@ api = [
 [dependencies]
 url = { workspace = true }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
-lunco-hooks = { path = "../lunco-hooks" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-api = { path = "../lunco-api" }
 lunco-api-core = { path = "../lunco-api-core" }
 lunco-assets-core = { path = "../lunco-assets-core" }

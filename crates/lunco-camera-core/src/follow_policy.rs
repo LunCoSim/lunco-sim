@@ -92,7 +92,9 @@ impl FollowPlan {
                         "rotation_alpha" if (0.0..=1.0).contains(&n) => &mut self.rotation_alpha,
                         "position_alpha" if (0.0..=1.0).contains(&n) => &mut self.position_alpha,
                         _ => {
-                            return Err(format!("camera.follow unsupported field or range: {name}"));
+                            return Err(format!(
+                                "camera.follow unsupported field or range: {name}"
+                            ));
                         }
                     };
                     *slot = n;
@@ -105,11 +107,12 @@ impl FollowPlan {
 /// An absent policy preserves the authored rig. A registered policy's failure
 /// is an error; the adapter holds its pose and publishes a diagnostic.
 pub fn resolve_follow_plan(
+    hooks: &lunco_hooks::HookRegistry,
     facts: HookValue,
     mut plan: FollowPlan,
     context: RuntimeExecutionContext,
 ) -> Result<FollowPlan, String> {
-    if let Some(result) = lunco_hooks::invoke_with_context(FOLLOW_POLICY_HOOK, &[facts], context) {
+    if let Some(result) = hooks.invoke_with_context(FOLLOW_POLICY_HOOK, &[facts], context) {
         plan.apply(result.map_err(|e| format!("camera.follow failed: {e}"))?)?;
     }
     Ok(plan)

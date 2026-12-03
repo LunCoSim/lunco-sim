@@ -234,9 +234,10 @@ pub(super) fn begin_preparation(
     mut admission: ResMut<AsyncWorkAdmission>,
     mut exposures: ResMut<EngineExposures>,
     mut refresh: ResMut<ExposureRefresh>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let stamp = SourceStamp {
-        hooks: lunco_hooks::generation(),
+        hooks: hooks.generation(),
         stage: stage.map(|stage| stage.0),
         scene: scene.active_root(),
     };
@@ -277,6 +278,7 @@ pub(super) fn submit_preparation(
     mut owner: ResMut<RuntimeExposurePreparation>,
     mut admission: ResMut<AsyncWorkAdmission>,
     mut exposures: ResMut<EngineExposures>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     if owner.flight.is_some() || owner.pending.is_empty() {
         return;
@@ -303,7 +305,7 @@ pub(super) fn submit_preparation(
         AsyncWorkKind::VisualizationPreparation,
         owner.epoch,
         OWNER,
-        lunco_hooks::generation(),
+        hooks.generation(),
         owner.operation,
     );
     let identities = inputs
@@ -313,7 +315,7 @@ pub(super) fn submit_preparation(
     let admitted_inputs = inputs.clone();
     let payload = Arc::new(Mutex::new(Some(inputs)));
     let owned_payload = Arc::clone(&payload);
-    let policy = lunco_hooks::get(RUNTIME_UI_SURFACE_HOOK);
+    let policy = hooks.get(RUNTIME_UI_SURFACE_HOOK);
     let (sender, receiver) = mpsc::channel();
     let job = move || {
         let _span = bevy::log::info_span!("runtime_ui_policy_preparation").entered();
@@ -511,6 +513,7 @@ mod tests {
     #[test]
     fn ui_projection_equal_facts_skip_admission_but_retirement_releases_the_snapshot() {
         let mut world = World::new();
+        world.init_resource::<lunco_hooks::HookRegistry>();
         let mut owner = RuntimeExposurePreparation::default();
         let mut registry = EngineExposures::default();
         let initial = input(InputIdentity::Camera(1));
@@ -649,6 +652,7 @@ mod tests {
     #[test]
     fn ui_projection_queue_pressure_returns_owned_inputs_without_execution() {
         let mut world = World::new();
+        world.init_resource::<lunco_hooks::HookRegistry>();
         let mut admission = AsyncWorkAdmission::default();
         admission.set_limits(1, 1).unwrap();
         admission

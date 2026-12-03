@@ -597,7 +597,14 @@ fn evaluate_reference_composition_policy(
     let roots = world.get_resource::<lunco_assets_core::TwinRoots>();
     let stable_scene_path = crate::scene::stable_source_address(&scene_path, roots)
         .unwrap_or_else(|_| "scene source unavailable".to_owned());
-    evaluate_incomplete_composition_policy(&stable_scene_path, diagnostics, coordinator, roots)
+    let hooks = world.resource::<lunco_hooks::HookRegistry>();
+    evaluate_incomplete_composition_policy(
+        hooks,
+        &stable_scene_path,
+        diagnostics,
+        coordinator,
+        roots,
+    )
 }
 
 /// Validate a captured reference closure through its installed Rhai policy.
@@ -1799,7 +1806,8 @@ fn refresh_dependent_stage_assets(
     if candidates.is_empty() {
         return;
     }
-    let policy_context = if lunco_hooks::get(COMPONENT_REFRESH_POLICY_HOOK).is_some() {
+    let hooks = world.resource::<lunco_hooks::HookRegistry>().clone();
+    let policy_context = if hooks.get(COMPONENT_REFRESH_POLICY_HOOK).is_some() {
         let generation = world
             .get_resource::<lunco_core::SceneTransitionCoordinator>()
             .and_then(lunco_core::SceneTransitionCoordinator::lifecycle_generation);
@@ -1848,7 +1856,7 @@ fn refresh_dependent_stage_assets(
     };
 
     for (stage_id, _) in candidates {
-        match component_refresh_decision(changed_doc, layer_id, stage_id, policy_context) {
+        match component_refresh_decision(&hooks, changed_doc, layer_id, stage_id, policy_context) {
             ComponentRefreshDecision::Propagate => {}
             ComponentRefreshDecision::Defer => {
                 info!(
@@ -2969,6 +2977,7 @@ enum ComponentRefreshDecision {
 }
 
 fn component_refresh_decision(
+    hooks: &lunco_hooks::HookRegistry,
     changed_doc: DocumentId,
     layer_id: &str,
     dependent_stage: AssetId<UsdStageAsset>,
@@ -2989,7 +2998,7 @@ fn component_refresh_decision(
         return ComponentRefreshDecision::Propagate;
     };
     let Some(result) =
-        lunco_hooks::invoke_with_context(COMPONENT_REFRESH_POLICY_HOOK, &args, runtime_context)
+        hooks.invoke_with_context(COMPONENT_REFRESH_POLICY_HOOK, &args, runtime_context)
     else {
         return ComponentRefreshDecision::Propagate;
     };

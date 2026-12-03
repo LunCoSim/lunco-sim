@@ -458,6 +458,7 @@ enum ViewMode<'a> {
 }
 
 fn invoke_policy(
+    hooks: &lunco_hooks::HookRegistry,
     registry: &DatasetRegistry,
     requirements: Option<&SceneDatasetRequirements>,
     scope: &DatasetScope,
@@ -579,7 +580,7 @@ fn invoke_policy(
         ViewMode::Startup { policy, .. } => {
             policy.map(|policy| policy.invoke(&lunco_hooks::HookInvocation::unclassified(&args)))
         }
-        _ => lunco_hooks::invoke_unclassified(lunco_core_session::DATASET_PROVISION_HOOK, &args),
+        _ => hooks.invoke_unclassified(lunco_core_session::DATASET_PROVISION_HOOK, &args),
     };
     match result {
         Some(Ok(value)) => parse_view(value),
@@ -727,8 +728,9 @@ pub(crate) fn publish_dataset_provisioning_surface(
     terrain_stream: Option<Res<lunco_terrain_surface::TerrainStreamStatus>>,
     mut state: ResMut<DatasetProvisioningState>,
     mut exposures: ResMut<EngineExposures>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
-    let hook_generation = lunco_hooks::generation();
+    let hook_generation = hooks.generation();
     let interactive = !windows.is_empty();
     let simulation = HookValue::map([
         (
@@ -856,6 +858,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
             .into_iter()
             .map(|((scope_id, owner), (scope, group))| {
                 let rows = invoke_policy(
+                    &hooks,
                     &registry,
                     requirements.as_deref(),
                     &scope,
@@ -889,6 +892,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
             )
         });
         invoke_policy(
+            &hooks,
             &registry,
             requirements.as_deref(),
             scope,
@@ -904,6 +908,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
     publish_view(SURFACE_NAMESPACE, view.as_ref(), &mut exposures);
     let startup = state.startup_notice_open.then(|| {
         invoke_policy(
+            &hooks,
             &registry,
             None,
             &DatasetScope::Engine,

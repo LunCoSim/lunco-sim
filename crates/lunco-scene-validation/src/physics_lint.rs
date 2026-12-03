@@ -37,8 +37,8 @@ fn changed(
     state.dirty = true;
 }
 
-fn pending(state: Res<PhysicsLintState>) -> bool {
-    state.dirty || state.policy_generation != lunco_hooks::generation()
+fn pending(state: Res<PhysicsLintState>, hooks: Res<lunco_hooks::HookRegistry>) -> bool {
+    state.dirty || state.policy_generation != hooks.generation()
 }
 
 /// Shared consumer for native change events, policy replacement and explicit RunLint.
@@ -56,7 +56,8 @@ fn run(world: &mut World) {
 }
 
 pub(crate) fn run_with_context(world: &mut World, context: lunco_core::RuntimeExecutionContext) {
-    let generation = lunco_hooks::generation();
+    let hooks = world.resource::<lunco_hooks::HookRegistry>().clone();
+    let generation = hooks.generation();
     let Some(substeps) = lunco_physics::solver_substeps(world) else {
         let mut report = world.resource_mut::<lunco_lint::LintReport>();
         report.clear_domain(DOMAIN);
@@ -74,6 +75,7 @@ pub(crate) fn run_with_context(world: &mut World, context: lunco_core::RuntimeEx
     };
     let findings = {
         lunco_lint::run_lint_with_context(
+            &hooks,
             DOMAIN,
             HookValue::map([
                 ("substeps", HookValue::Int(i64::from(substeps))),

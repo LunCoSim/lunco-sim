@@ -247,9 +247,11 @@ impl PendingTwinPolicyLoad {
 #[derive(Resource, Default)]
 pub struct PendingTwinAssetMounted(Option<lunco_assets_runtime::TwinAssetMounted>);
 
-/// The derived set of active scripted policies on this process.
-#[derive(Resource, Default, Clone)]
+/// The derived set of active scripted policies of one App. It installs them
+/// into that App's [`lunco_hooks::HookRegistry`].
+#[derive(Resource, Clone)]
 pub struct ScriptedPolicyRegistry {
+    hooks: lunco_hooks::HookRegistry,
     /// The definitions currently active after the application/Twin layers are
     /// resolved. A Twin override shadows the application definition by id.
     pub policies: Vec<PolicyDef>,
@@ -273,7 +275,7 @@ pub struct ScriptedPolicyRegistry {
     active_twin: Option<lunco_workspace::TwinId>,
     /// Revision of the committed effective policy layer.
     ///
-    /// This is deliberately separate from `lunco_hooks::generation()`: hook
+    /// This is deliberately separate from `hooks.generation()`: hook
     /// compilation/replacement is an implementation detail while the source
     /// admission policy needs one stable transaction boundary. Consumers use
     /// this revision to react once to the resulting layer, not once per hook.
@@ -281,6 +283,35 @@ pub struct ScriptedPolicyRegistry {
 }
 
 impl ScriptedPolicyRegistry {
+    /// An empty policy layer that installs into `hooks`.
+    pub fn new(hooks: lunco_hooks::HookRegistry) -> Self {
+        Self {
+            hooks,
+            policies: Vec::new(),
+            status: PolicyLoadReport::default(),
+            lifecycle: LifecyclePolicyReport::default(),
+            application_status: PolicyLoadReport::default(),
+            application_policies: Vec::new(),
+            twin_policies: Vec::new(),
+            application_hooks: HashMap::new(),
+            application_bindings: HashMap::new(),
+            twin_scope_ids: HashSet::new(),
+            twin_hooks: HashMap::new(),
+            twin_bindings: HashMap::new(),
+            usd_policies: Vec::new(),
+            usd_scope_ids: HashSet::new(),
+            usd_hooks: HashMap::new(),
+            usd_bindings: HashMap::new(),
+            active_twin: None,
+            revision: 0,
+        }
+    }
+
+    /// The hook registry this policy layer installs into.
+    pub fn hooks(&self) -> &lunco_hooks::HookRegistry {
+        &self.hooks
+    }
+
     /// Access a policy owned by the application for an application-only operation.
     pub fn application_hook(&self, id: &str) -> Option<&lunco_hooks::RegisteredHook> {
         self.application_hooks.get(id).map(Arc::as_ref)
@@ -289,6 +320,16 @@ impl ScriptedPolicyRegistry {
     /// Capture the exact application-owned policy for an independent lifecycle operation.
     pub fn application_hook_handle(&self, id: &str) -> Option<Arc<lunco_hooks::RegisteredHook>> {
         self.application_hooks.get(id).cloned()
+    }
+}
+
+impl FromWorld for ScriptedPolicyRegistry {
+    fn from_world(world: &mut World) -> Self {
+        Self::new(
+            world
+                .get_resource_or_init::<lunco_hooks::HookRegistry>()
+                .clone(),
+        )
     }
 }
 
@@ -302,6 +343,7 @@ struct StartupInstallState {
 }
 
 fn install_startup_policy(
+    hooks: &lunco_hooks::HookRegistry,
     id: &str,
     definition: PolicyDef,
     policy_file: String,
@@ -322,8 +364,7 @@ fn install_startup_policy(
         state.failed.push(format!("{id}: {error}"));
         return Err(error);
     }
-    if reusable.get(&definition.seam) == Some(&definition)
-        && lunco_hooks::get(&definition.seam).is_some()
+    if reusable.get(&definition.seam) == Some(&definition) && hooks.get(&definition.seam).is_some()
     {
         state.installed.push(definition.seam.clone());
         state.reused.insert(definition.seam.clone());
@@ -332,13 +373,13 @@ fn install_startup_policy(
     }
     let result = match prepared_hook {
         Some(prepared_hook) => {
-            prepared_hook.and_then(|hook| apply_prepared_policy(&definition, journal, hook))
+            prepared_hook.and_then(|hook| apply_prepared_policy(hooks, &definition, journal, hook))
         }
-        None => apply_policy(&definition, journal),
+        None => apply_policy(hooks, &definition, journal),
     };
     match result {
         Ok(()) => {
-            lunco_hooks::bind_policy(
+            hooks.bind_policy(
                 definition.seam.clone(),
                 lunco_hooks::HookPolicyBinding {
                     policy_file,
@@ -471,12 +512,16 @@ fn startup_operation_result(id: &str, ok: bool, error: Option<&str>) -> Dynamic 
     Dynamic::from_map(result)
 }
 
-fn cleanup_startup_installations(state: &StartupInstallState, journal: Option<&JournalResource>) {
+fn cleanup_startup_installations(
+    hooks: &lunco_hooks::HookRegistry,
+    state: &StartupInstallState,
+    journal: Option<&JournalResource>,
+) {
     for definition in &state.definitions {
         if state.reused.contains(&definition.seam) {
             continue;
         }
-        retract_policy(&definition.seam, journal);
+        retract_policy(hooks, &definition.seam, journal);
     }
 }
 
@@ -566,6 +611,7 @@ fn copy_registered_hook(hook: &Arc<lunco_hooks::RegisteredHook>) -> lunco_hooks:
 }
 
 fn invoke_twin_lifecycle(
+    hooks: &lunco_hooks::HookRegistry,
     event: &str,
     twin_id: lunco_workspace::TwinId,
     report: &PolicyLoadReport,
@@ -594,10 +640,11 @@ fn invoke_twin_lifecycle(
             ),
         ),
     ]);
-    invoke_twin_lifecycle_context(event, twin_id, context, phase)
+    invoke_twin_lifecycle_context(hooks, event, twin_id, context, phase)
 }
 
 fn invoke_twin_lifecycle_context(
+    hooks: &lunco_hooks::HookRegistry,
     event: &str,
     twin_id: lunco_workspace::TwinId,
     context: HookValue,
@@ -626,7 +673,7 @@ fn invoke_twin_lifecycle_context(
         sequence: None,
         producer: None,
     };
-    match lunco_hooks::invoke_with_context(
+    match hooks.invoke_with_context(
         TWIN_LIFECYCLE_HOOK,
         &[HookValue::str(event), context],
         runtime_context,
@@ -675,6 +722,7 @@ fn invoke_twin_lifecycle_context(
 pub fn handle_application_json_scope_loading(
     trigger: On<lunco_assets_runtime::JsonAssetScopeLoading>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) {
     let scope = trigger.event();
@@ -693,6 +741,7 @@ pub fn handle_application_json_scope_loading(
         }
     };
     apply_application_asset_policy(
+        &hooks,
         "json_scope_loading",
         &provider,
         scope.twin_id,
@@ -708,6 +757,7 @@ pub fn handle_application_json_scope_loading(
 pub fn handle_application_json_scope_changed(
     trigger: On<lunco_assets_runtime::JsonAssetScopeChanged>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) {
     let scope = trigger.event();
@@ -759,6 +809,7 @@ pub fn handle_application_json_scope_changed(
         }
     };
     apply_application_asset_policy(
+        &hooks,
         "json_scope_changed",
         &provider,
         scope.twin_id,
@@ -774,6 +825,7 @@ pub fn handle_application_json_scope_changed(
 pub fn handle_application_scene_asset_lifecycle(
     trigger: On<lunco_core::SceneTransitionCompleted>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) {
     let (event, path, root_prim) = match &trigger.event().transition {
@@ -804,6 +856,7 @@ pub fn handle_application_scene_asset_lifecycle(
         ),
     ]);
     apply_application_asset_policy(
+        &hooks,
         event,
         "application:scene-assets",
         None,
@@ -837,6 +890,7 @@ fn sanitize_source_error(error: &str, redaction: Option<&(String, String)>) -> S
 /// Run the application Rhai policy whenever the admitted scene menu facts change.
 pub fn handle_application_scene_catalog_facts(
     trigger: On<lunco_scripting_rhai_core::ui_bridge::ApplicationSceneCatalogChanged>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) {
     use lunco_scripting_rhai_core::ui_bridge::{
@@ -962,7 +1016,7 @@ pub fn handle_application_scene_catalog_facts(
             HookValue::Array(facts.scenes.iter().map(scene_value).collect()),
         ),
     ]);
-    let result = lunco_hooks::invoke_unclassified(APPLICATION_SCENARIOS_MENU_HOOK, &[context]);
+    let result = hooks.invoke_unclassified(APPLICATION_SCENARIOS_MENU_HOOK, &[context]);
     let contribution = match result {
         Some(Ok(value @ HookValue::Map(_))) => parse_workbench_policy_output(&value),
         Some(Ok(value)) => Err(format!(
@@ -1092,6 +1146,7 @@ fn asset_menu_provider(
 }
 
 fn apply_application_asset_policy(
+    hooks: &lunco_hooks::HookRegistry,
     event: &str,
     provider: &str,
     twin_id: Option<lunco_workspace::TwinId>,
@@ -1127,7 +1182,7 @@ fn apply_application_asset_policy(
         ("asset_root_uri", HookValue::str(asset_root_uri)),
         ("payload", payload),
     ]);
-    let result = lunco_hooks::invoke_unclassified(
+    let result = hooks.invoke_unclassified(
         APPLICATION_ASSET_HOOK,
         &[HookValue::str(event.to_owned()), context],
     );
@@ -1730,6 +1785,7 @@ fn plan_twin_asset_loading_for(
         ("files", files),
     ]);
     let report = invoke_twin_lifecycle_context(
+        &registry.hooks.clone(),
         "assets_mounted",
         twin_id,
         context,
@@ -2000,6 +2056,7 @@ fn rebuild_active_policy_registry(
     registry: &mut ScriptedPolicyRegistry,
     journal: Option<&JournalResource>,
 ) {
+    let hooks = registry.hooks.clone();
     let ids = all_policy_ids(registry);
     let active = effective_policy_definitions(registry);
     registry.policies = active.values().cloned().collect();
@@ -2009,12 +2066,12 @@ fn rebuild_active_policy_registry(
     // lower layer wraps its same callable in a fresh registration.
     for id in ids {
         let Some(_definition) = active.get(&id) else {
-            lunco_hooks::unregister(&id);
-            lunco_hooks::unbind_policy(&id);
+            hooks.unregister(&id);
+            hooks.unbind_policy(&id);
             continue;
         };
         let desired = layer_hook(registry, &id);
-        let current = lunco_hooks::get(&id);
+        let current = hooks.get(&id);
         let same_registration =
             desired
                 .as_ref()
@@ -2026,28 +2083,30 @@ fn rebuild_active_policy_registry(
                 });
         if !same_registration {
             if let Some((hook, _)) = desired.as_ref() {
-                lunco_hooks::register(copy_registered_hook(hook));
+                hooks.register(copy_registered_hook(hook));
             }
         }
         if let Some((_, binding)) = desired {
             if let Some(binding) = binding {
-                lunco_hooks::bind_policy(id, binding);
+                hooks.bind_policy(id, binding);
             } else {
-                lunco_hooks::unbind_policy(&id);
+                hooks.unbind_policy(&id);
             }
         } else {
             // An installed definition without its layer registration is an
             // invalid internal state; do not retain a lower-layer hook under
             // a higher-layer policy name.
-            lunco_hooks::unregister(&id);
-            lunco_hooks::unbind_policy(&id);
+            hooks.unregister(&id);
+            hooks.unbind_policy(&id);
         }
     }
 
     if let Some(journal) = journal {
-        if lunco_hooks::get(MERGE_SEAM).is_some() {
+        if hooks.get(MERGE_SEAM).is_some() {
             journal.with_write(|journal| {
-                journal.set_merge_strategy(MergeStrategy::Scripted(MERGE_SEAM.into()))
+                journal.set_merge_strategy(MergeStrategy::Scripted(
+                    lunco_twin_journal::ScriptedMergePolicy::new(hooks.clone(), MERGE_SEAM),
+                ))
             });
         } else {
             use_default_merge_policy(journal);
@@ -2121,7 +2180,9 @@ pub(crate) fn bind_runtime_policy(world: &mut World, definition: PolicyDef) -> R
             definition.seam
         ));
     }
+    let hooks = world.resource::<ScriptedPolicyRegistry>().hooks.clone();
     let outcome = lunco_hooks_rhai::register_rhai_hook(
+        &hooks,
         &definition.seam,
         &definition.entry,
         &definition.source,
@@ -2131,7 +2192,7 @@ pub(crate) fn bind_runtime_policy(world: &mut World, definition: PolicyDef) -> R
     let installed = outcome
         .as_ref()
         .ok()
-        .and_then(|_| lunco_hooks::get(&definition.seam));
+        .and_then(|_| hooks.get(&definition.seam));
     let id = definition.seam.clone();
     replace_runtime_policy(world, layer, &id, installed.map(|hook| (definition, hook)));
     outcome
@@ -2216,6 +2277,7 @@ fn wind_down_twin_policies(
 }
 
 fn run_startup_policy(
+    hooks: &lunco_hooks::HookRegistry,
     startup: lunco_assets_runtime::scripting::LoadedStartup,
     loaded: &[lunco_assets_runtime::scripting::LoadedPolicy],
     journal: Option<&JournalResource>,
@@ -2225,6 +2287,7 @@ fn run_startup_policy(
     let callback_state = Arc::clone(&state);
     let callback_journal = journal.cloned();
     let reusable = reusable.clone();
+    let callback_hooks = hooks.clone();
     let startup_hook = lunco_hooks_rhai::RhaiHook::compile_with(
         &startup.source,
         startup.spec.entry.clone(),
@@ -2246,6 +2309,7 @@ fn run_startup_policy(
                         deterministic,
                     };
                     match install_startup_policy(
+                        &callback_hooks,
                         &policy_id,
                         definition,
                         policy_file.to_string(),
@@ -2275,7 +2339,7 @@ fn run_startup_policy(
     let output = match result {
         Ok(output) => output,
         Err(error) => {
-            cleanup_startup_installations(&state, journal);
+            cleanup_startup_installations(hooks, &state, journal);
             return Err(format!(
                 "startup policy '{}' failed ({}): {error}",
                 startup.policy_file, startup.spec.entry
@@ -2283,7 +2347,7 @@ fn run_startup_policy(
         }
     };
     let HookValue::Array(results) = output else {
-        cleanup_startup_installations(&state, journal);
+        cleanup_startup_installations(hooks, &state, journal);
         return Err(format!(
             "startup policy '{}' returned no policy result array",
             startup.policy_file
@@ -2293,14 +2357,14 @@ fn run_startup_policy(
         .iter()
         .all(|result| matches!(result, HookValue::Map(_)))
     {
-        cleanup_startup_installations(&state, journal);
+        cleanup_startup_installations(hooks, &state, journal);
         return Err(format!(
             "startup policy '{}' returned a non-map policy result",
             startup.policy_file
         ));
     }
     if let Err(error) = validate_startup_results(&results, loaded, &state) {
-        cleanup_startup_installations(&state, journal);
+        cleanup_startup_installations(hooks, &state, journal);
         return Err(format!("startup policy '{}': {error}", startup.policy_file));
     }
     Ok(state)
@@ -2308,18 +2372,24 @@ fn run_startup_policy(
 
 /// Compile and register a policy, activating the journal merge strategy when
 /// the reserved merge seam is used.
-pub fn apply_policy(def: &PolicyDef, journal: Option<&JournalResource>) -> Result<(), String> {
+pub fn apply_policy(
+    hooks: &lunco_hooks::HookRegistry,
+    def: &PolicyDef,
+    journal: Option<&JournalResource>,
+) -> Result<(), String> {
     let deterministic = validate_policy_definition(def)?.deterministic;
     if def.seam == MERGE_SEAM {
-        lunco_hooks_rhai::register_rhai_hook(&def.seam, &def.entry, &def.source, true)?;
+        lunco_hooks_rhai::register_rhai_hook(hooks, &def.seam, &def.entry, &def.source, true)?;
         if let Some(journal) = journal {
             journal.with_write(|journal| {
-                journal.set_merge_strategy(MergeStrategy::Scripted(def.seam.clone()))
+                journal.set_merge_strategy(MergeStrategy::Scripted(
+                    lunco_twin_journal::ScriptedMergePolicy::new(hooks.clone(), def.seam.clone()),
+                ))
             });
         }
         return Ok(());
     }
-    lunco_hooks_rhai::register_rhai_hook(&def.seam, &def.entry, &def.source, deterministic)
+    lunco_hooks_rhai::register_rhai_hook(hooks, &def.seam, &def.entry, &def.source, deterministic)
         .map(|_| ())
 }
 
@@ -2459,12 +2529,13 @@ fn validate_policy_definition(def: &PolicyDef) -> Result<ValidatedPolicyDefiniti
 }
 
 fn apply_prepared_policy(
+    hooks: &lunco_hooks::HookRegistry,
     def: &PolicyDef,
     journal: Option<&JournalResource>,
     prepared: PreparedApplicationPolicyCallable,
 ) -> Result<(), String> {
     let hook: Arc<dyn ScriptHook> = prepared.hook;
-    lunco_hooks::register(lunco_hooks::RegisteredHook {
+    hooks.register(lunco_hooks::RegisteredHook {
         id: def.seam.clone(),
         backend: "rhai".into(),
         deterministic: prepared.deterministic,
@@ -2473,7 +2544,9 @@ fn apply_prepared_policy(
     if def.seam == MERGE_SEAM {
         if let Some(journal) = journal {
             journal.with_write(|journal| {
-                journal.set_merge_strategy(MergeStrategy::Scripted(def.seam.clone()))
+                journal.set_merge_strategy(MergeStrategy::Scripted(
+                    lunco_twin_journal::ScriptedMergePolicy::new(hooks.clone(), def.seam.clone()),
+                ))
             });
         }
     }
@@ -2482,9 +2555,13 @@ fn apply_prepared_policy(
 
 /// Deactivate a policy whose definition vanished and restore the default
 /// journal order when it owned the merge seam.
-pub fn retract_policy(seam: &str, journal: Option<&JournalResource>) {
-    lunco_hooks::unregister(seam);
-    lunco_hooks::unbind_policy(seam);
+pub fn retract_policy(
+    hooks: &lunco_hooks::HookRegistry,
+    seam: &str,
+    journal: Option<&JournalResource>,
+) {
+    hooks.unregister(seam);
+    hooks.unbind_policy(seam);
     if seam == MERGE_SEAM {
         if let Some(journal) = journal {
             use_default_merge_policy(journal);
@@ -2501,6 +2578,7 @@ pub fn project_policies(
     registry: &mut ScriptedPolicyRegistry,
     journal: Option<&JournalResource>,
 ) -> Vec<String> {
+    let hooks = registry.hooks.clone();
     let previous = registry.policies.clone();
     let desired = desired
         .into_iter()
@@ -2511,9 +2589,9 @@ pub fn project_policies(
         .into_values()
         .collect::<Vec<_>>();
     // Keep unrelated active hooks registered while the USD layer changes. This
-    // projection runs on source-asset events as well as stage edits; clearing
-    // the global hook registry first made unchanged application policies
-    // briefly unavailable to concurrent source admission.
+    // projection runs on source-asset events as well as stage edits, so
+    // unchanged application policies stay available to concurrent source
+    // admission.
     registry.usd_policies.clear();
     registry.usd_hooks.clear();
     registry.usd_bindings.clear();
@@ -2523,9 +2601,9 @@ pub fn project_policies(
     let mut failures = Vec::new();
     let mut installed = Vec::new();
     for def in &desired {
-        if let Err(error) = apply_policy(def, journal) {
+        if let Err(error) = apply_policy(&hooks, def, journal) {
             warn!("[policy] failed to project seam '{}': {error}", def.seam);
-            lunco_hooks::unregister(&def.seam);
+            hooks.unregister(&def.seam);
             failures.push(format!("{}: {error}", def.seam));
         } else {
             installed.push(def.clone());
@@ -2535,7 +2613,11 @@ pub fn project_policies(
     registry.usd_hooks = registry
         .usd_policies
         .iter()
-        .filter_map(|policy| lunco_hooks::get(&policy.seam).map(|hook| (policy.seam.clone(), hook)))
+        .filter_map(|policy| {
+            hooks
+                .get(&policy.seam)
+                .map(|hook| (policy.seam.clone(), hook))
+        })
         .collect();
     rebuild_active_policy_registry(registry, journal);
     if registry.policies != previous {
@@ -2558,9 +2640,10 @@ fn coalesce_loaded_policies(
 }
 
 fn clear_active_policies(registry: &mut ScriptedPolicyRegistry, journal: Option<&JournalResource>) {
+    let hooks = registry.hooks.clone();
     for id in all_policy_ids(registry) {
-        lunco_hooks::unregister(&id);
-        lunco_hooks::unbind_policy(&id);
+        hooks.unregister(&id);
+        hooks.unbind_policy(&id);
     }
     registry.application_policies.clear();
     registry.application_hooks.clear();
@@ -2602,6 +2685,7 @@ fn runtime_policy_available(policy: &lunco_assets_runtime::scripting::LoadedPoli
 }
 
 fn activate_prepared_application_policy_order(
+    hooks: &lunco_hooks::HookRegistry,
     order: &[String],
     loaded: &[lunco_assets_runtime::scripting::LoadedPolicy],
     mut prepared_hooks: HashMap<String, PreparedApplicationPolicyHook>,
@@ -2646,6 +2730,7 @@ fn activate_prepared_application_policy_order(
                 .remove(id)
                 .ok_or_else(|| format!("application startup has no prepared hook for '{id}'"))?;
             let _ = install_startup_policy(
+                hooks,
                 id,
                 prepared.definition,
                 prepared.policy_file,
@@ -2670,6 +2755,7 @@ fn report_for_application_policies(
     startup_policy_order: Vec<String>,
     unavailable: Vec<String>,
 ) -> PolicyLoadReport {
+    let hooks = registry.hooks.clone();
     let scope = scope.into();
     {
         let _span = bevy::log::info_span!("application_policy_clear_registry").entered();
@@ -2692,6 +2778,7 @@ fn report_for_application_policies(
         .map(|policy| policy.spec.hook.clone())
         .collect::<HashSet<_>>();
     let application_run = match activate_prepared_application_policy_order(
+        &hooks,
         &startup_policy_order,
         &application_loaded,
         prepared_hooks,
@@ -2721,7 +2808,7 @@ fn report_for_application_policies(
         registry.application_policies = definitions;
         registry.application_hooks = installed
             .iter()
-            .filter_map(|id| lunco_hooks::get(id).map(|hook| (id.clone(), hook)))
+            .filter_map(|id| hooks.get(id).map(|hook| (id.clone(), hook)))
             .collect();
         registry.application_bindings = application_loaded
             .iter()
@@ -2775,6 +2862,7 @@ fn report_for_twin_policies(
     registry: &mut ScriptedPolicyRegistry,
     journal: Option<&JournalResource>,
 ) -> PolicyLoadReport {
+    let hooks = registry.hooks.clone();
     let scope = scope.into();
     wind_down_twin_policies(registry, journal);
     let Some(twin) = twin else {
@@ -2824,13 +2912,13 @@ fn report_for_twin_policies(
         .iter()
         .map(|definition| (definition.seam.clone(), definition.clone()))
         .collect::<HashMap<_, _>>();
-    let run = run_startup_policy(startup, &twin_policies, journal, &reusable);
+    let run = run_startup_policy(&hooks, startup, &twin_policies, journal, &reusable);
     let (installed, failed, error, definitions) = match run {
         Ok(run) => {
             registry.twin_hooks = run
                 .installed
                 .iter()
-                .filter_map(|id| lunco_hooks::get(id).map(|hook| (id.clone(), hook)))
+                .filter_map(|id| hooks.get(id).map(|hook| (id.clone(), hook)))
                 .collect();
             registry.twin_bindings = twin_policies
                 .iter()
@@ -3127,6 +3215,7 @@ fn start_twin_policy_load(
         if let Some(previous_id) = registry.active_twin {
             if workspace.twin(previous_id).is_some() {
                 registry.lifecycle = invoke_twin_lifecycle(
+                    &registry.hooks.clone(),
                     "close",
                     previous_id,
                     &registry.status,
@@ -3312,6 +3401,7 @@ fn complete_twin_policy_load(
     let report = activate_twin_policies(&twin.root, bundle, registry, journal);
     registry.active_twin = Some(twin_id);
     registry.lifecycle = invoke_twin_lifecycle(
+        &registry.hooks.clone(),
         event.as_str(),
         twin_id,
         &report,
@@ -3482,6 +3572,7 @@ pub fn wind_down_policies_on_twin_closed(
         return;
     }
     registry.lifecycle = invoke_twin_lifecycle(
+        &registry.hooks.clone(),
         "close",
         twin_id,
         &registry.status,
@@ -3533,14 +3624,17 @@ fn log_native_plugin_report(report: crate::native_plugins::NativePluginLoadRepor
 /// Activate a deterministic, convergent rhai merge policy and switch the
 /// journal to it only after compilation succeeds.
 pub fn activate_scripted_merge_policy(
+    hooks: &lunco_hooks::HookRegistry,
     journal: &JournalResource,
     hook_id: &str,
     entry: &str,
     source: &str,
 ) -> Result<(), String> {
-    lunco_hooks_rhai::register_rhai_hook(hook_id, entry, source, true)?;
+    lunco_hooks_rhai::register_rhai_hook(hooks, hook_id, entry, source, true)?;
     journal.with_write(|journal| {
-        journal.set_merge_strategy(MergeStrategy::Scripted(hook_id.to_string()))
+        journal.set_merge_strategy(MergeStrategy::Scripted(
+            lunco_twin_journal::ScriptedMergePolicy::new(hooks.clone(), hook_id),
+        ))
     });
     Ok(())
 }
@@ -3568,14 +3662,21 @@ mod tests {
     fn merge_policy_switches_and_reverts_the_journal() {
         use lunco_twin_journal::{AuthorId, TwinId};
         let journal = JournalResource::new(TwinId::new("policy"), AuthorId::new("me"));
-        apply_policy(&policy(MERGE_SEAM, "fn cmp(a,b){0}", true), Some(&journal)).unwrap();
+        let hooks = lunco_hooks::HookRegistry::default();
+        apply_policy(
+            &hooks,
+            &policy(MERGE_SEAM, "fn cmp(a,b){0}", true),
+            Some(&journal),
+        )
+        .unwrap();
         journal.with_read(|journal| {
-            assert_eq!(
-                *journal.merge_strategy(),
-                MergeStrategy::Scripted(MERGE_SEAM.into())
-            );
+            assert!(matches!(
+                journal.merge_strategy(),
+                MergeStrategy::Scripted(policy)
+                    if policy.hook_id == MERGE_SEAM && policy.hooks.same_registry(&hooks)
+            ));
         });
-        retract_policy(MERGE_SEAM, Some(&journal));
+        retract_policy(&hooks, MERGE_SEAM, Some(&journal));
         journal.with_read(|journal| assert_eq!(*journal.merge_strategy(), MergeStrategy::Default));
     }
 

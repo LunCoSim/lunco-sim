@@ -78,6 +78,10 @@ impl Plugin for ModelicaExecutionPlugin {
             let worker_limits = *app
                 .world()
                 .resource::<lunco_modelica_worker::worker::ModelicaWorkerLimits>();
+            let hooks = app
+                .world_mut()
+                .get_resource_or_init::<lunco_hooks::HookRegistry>()
+                .clone();
             let failure_sender = tx_res.clone();
             let spawn = thread::Builder::new()
                 .name("modelica-worker".into())
@@ -93,6 +97,7 @@ impl Plugin for ModelicaExecutionPlugin {
                                 disk_limits,
                                 cache_limits,
                                 worker_limits,
+                                hooks,
                             )
                         }))
                     {
@@ -125,6 +130,11 @@ impl Plugin for ModelicaExecutionPlugin {
 
         #[cfg(target_arch = "wasm32")]
         {
+            worker_transport::configure_engine(
+                app.world_mut()
+                    .get_resource_or_init::<lunco_modelica_core::engine_resource::ModelicaEngineHandle>()
+                    .clone(),
+            );
             if let Err(error) = worker_transport::configure_cache_limits(cache_limits) {
                 worker_transport::fail_worker_pipeline(error.clone());
                 let _ = tx_res.send(lunco_modelica_runtime::ModelicaResult::worker_failure(

@@ -9,6 +9,7 @@ description = "Modelica worker engine, live co-simulation bridge, and worker-loc
 lunco-hash = { path = "../lunco-hash" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-assets-core = { path = "../lunco-assets-core" }
+lunco-hooks = { path = "../lunco-hooks" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 bevy.workspace = true

@@ -1,7 +1,7 @@
 //! Bevy adapter for the [`lunco_tools`] registry — the **execution** half.
 //!
 //! [`lunco_tools`] is deliberately bevy-free (it owns the `Tool` trait, the
-//! global registry, and discovery; the rhai-binding adapter `lunco-tools-rhai`
+//! per-App registry, and discovery; the rhai-binding adapter `lunco-tools-rhai`
 //! needs it slim). The engine execution path is bevy-specific — a task/program
 //! action needs `&mut World`/`Commands` to act — so it lives
 //! HERE, behind the [`ExecutableTool`] supertrait.
@@ -26,6 +26,7 @@
 //!
 //! ```ignore
 //! lunco_tools_bevy::register_closure_tool(
+//!     app.world_mut(),
 //!     "science::take_photo",           // tool name
 //!     vec!["take_photo/0".into()],     // discovery signatures
 //!     |world, vessel, _gid, _args| {   // (&mut DeferredWorld, Entity, gid, args)
@@ -44,10 +45,11 @@ use lunco_core::tools::ToolFired;
 use lunco_tools::Tool;
 use std::any::Any;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::Arc;
 
-/// Side-table of the tools that are **executable** (not just discoverable),
-/// keyed by [`Tool::name`] — the dispatch index for [`on_tool_fired`].
+/// One App's side-table of the tools that are **executable** (not just
+/// discoverable), keyed by [`Tool::name`] — the dispatch index for
+/// [`on_tool_fired`].
 ///
 /// It exists because `Arc<dyn Tool>` cannot be cast to `Arc<dyn ExecutableTool>`:
 /// `Any` only ever gives back the *concrete* type, so recovering the supertrait
@@ -55,22 +57,22 @@ use std::sync::{Arc, OnceLock, RwLock};
 /// type here — and any type missed would be silently skipped as "script-only".
 /// Recording the trait object at REGISTRATION time instead keeps dispatch open to
 /// any `Tool + ExecutableTool` impl, from any crate.
-fn executables() -> &'static RwLock<HashMap<String, Arc<dyn ExecutableTool>>> {
-    static R: OnceLock<RwLock<HashMap<String, Arc<dyn ExecutableTool>>>> = OnceLock::new();
-    R.get_or_init(|| RwLock::new(HashMap::new()))
-}
+#[derive(Resource, Default)]
+pub struct ExecutableTools(HashMap<String, Arc<dyn ExecutableTool>>);
 
-/// Register a tool that is both discoverable (via [`lunco_tools`]) and executable
-/// by a task/program action. The general seam — any
+/// Register a tool in `world` that is both discoverable (via the App's
+/// [`lunco_tools::ToolRegistry`]) and executable by a task/program action. The general seam — any
 /// `Tool + ExecutableTool` impl, not just [`ClosureTool`]. Idempotent (re-register
 /// replaces).
-pub fn register_executable<T: ExecutableTool + 'static>(tool: Arc<T>) {
-    executables().write().unwrap().insert(
+pub fn register_executable<T: ExecutableTool + 'static>(world: &mut World, tool: Arc<T>) {
+    world.get_resource_or_init::<ExecutableTools>().0.insert(
         tool.name().to_string(),
         tool.clone() as Arc<dyn ExecutableTool>,
     );
     // Also into the bevy-free registry, so discovery / rhai binding see it.
-    lunco_tools::register(tool as Arc<dyn Tool>);
+    world
+        .get_resource_or_init::<lunco_tools::ToolRegistry>()
+        .register(tool as Arc<dyn Tool>);
 }
 
 /// Outcome of an [`ExecutableTool::execute`] call.
@@ -130,7 +132,7 @@ pub trait ExecutableTool: Tool {
 /// Plugin that observes [`ToolFired`] and dispatches each to the registered
 /// tool's [`ExecutableTool::execute`]. Add once in the host app. Tools
 /// themselves are registered (from any crate) via [`register_closure_tool`] or
-/// by implementing `Tool + ExecutableTool` and calling [`lunco_tools::register`].
+/// by implementing `Tool + ExecutableTool` and calling [`register_executable`].
 ///
 /// Headless-safe: it's an observer, no rendering.
 pub struct ToolDispatchPlugin;
@@ -151,9 +153,14 @@ impl Plugin for ToolDispatchPlugin {
 fn on_tool_fired(trigger: On<ToolFired>, world: DeferredWorld) {
     let ev = trigger.event();
     // Look the tool up in the executable side-table (populated at registration).
-    let executable = executables().read().unwrap().get(&ev.tool).cloned();
+    let executable = world
+        .get_resource::<ExecutableTools>()
+        .and_then(|tools| tools.0.get(&ev.tool).cloned());
     let Some(executable) = executable else {
-        if lunco_tools::get(&ev.tool).is_some() {
+        if world
+            .get_resource::<lunco_tools::ToolRegistry>()
+            .is_some_and(|tools| tools.get(&ev.tool).is_some())
+        {
             debug!(
                 "[lunco-tools-bevy] tool '{}' is registered but not executable \
                  (script-only); skipped",
@@ -255,8 +262,8 @@ impl ExecutableTool for ClosureTool {
     }
 }
 
-/// Register a closure-defined tool into the global [`lunco_tools`] registry —
-/// the declarative way to define an instrument. Safe from anywhere; idempotent
+/// Register a closure-defined tool into `world`'s tool registry —
+/// the declarative way to define an instrument. Idempotent
 /// (re-register replaces).
 ///
 /// The closure receives the world and firing vessel as **separate parts** so it
@@ -264,6 +271,7 @@ impl ExecutableTool for ClosureTool {
 ///
 /// ```ignore
 /// lunco_tools_bevy::register_closure_tool(
+///     app.world_mut(),
 ///     "science::take_photo",
 ///     vec!["take_photo/0".into()],
 ///     |world, vessel, _gid, _args| {
@@ -273,11 +281,12 @@ impl ExecutableTool for ClosureTool {
 /// );
 /// ```
 pub fn register_closure_tool(
+    world: &mut World,
     name: impl Into<String>,
     functions: Vec<String>,
     exec: impl Fn(&mut DeferredWorld, Entity, u64, &str) -> ToolResult + Send + Sync + 'static,
 ) {
-    register_executable(Arc::new(ClosureTool::new(name, functions, exec)));
+    register_executable(world, Arc::new(ClosureTool::new(name, functions, exec)));
 }
 
 #[cfg(test)]
@@ -325,9 +334,9 @@ mod tests {
             }
         }
 
-        register_executable(Arc::new(Bespoke));
         let mut app = App::new();
         app.add_plugins(ToolDispatchPlugin);
+        register_executable(app.world_mut(), Arc::new(Bespoke));
         let vessel = app.world_mut().spawn_empty().id();
         app.world_mut().trigger(ToolFired {
             vessel,
@@ -358,8 +367,11 @@ mod tests {
 
         // Register a closure tool that records what it was called with. It also
         // triggers a (marker) event on the world, proving it can act.
+        let mut app = App::new();
+        app.add_plugins(ToolDispatchPlugin);
         let captured_for_closure = captured.clone();
         register_closure_tool(
+            app.world_mut(),
             "test::capture",
             vec!["capture/0".into()],
             move |world, vessel, _gid, args| {
@@ -375,8 +387,6 @@ mod tests {
             },
         );
 
-        let mut app = App::new();
-        app.add_plugins(ToolDispatchPlugin);
         // An observer that also records (belt-and-suspenders: proves the
         // closure's world.trigger reached a real observer, not just that the
         // closure ran).

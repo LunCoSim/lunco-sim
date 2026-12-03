@@ -723,6 +723,7 @@ fn on_set_guided_hud_actions(
     mut hud: ResMut<GuidedHuds>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
+    tools: Res<lunco_tools::ToolRegistry>,
     mut commands: Commands,
 ) -> Result<Ack, String> {
     let clearing = cmd.actions.is_empty();
@@ -742,6 +743,7 @@ fn on_set_guided_hud_actions(
         }
         Some(
             ToolHookBinding::for_scene(
+                &tools,
                 cmd.tool.clone(),
                 cmd.hook.clone(),
                 twin.map(|id| id.raw()),

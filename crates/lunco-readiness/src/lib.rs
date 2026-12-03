@@ -354,6 +354,7 @@ pub struct HeldForReadiness;
 /// is registered, when it faults, or when it answers with something outside the
 /// closed action set.
 fn decide(
+    hooks: &lunco_hooks::HookRegistry,
     kind: &str,
     subject: Subject,
     label: &str,
@@ -404,8 +405,7 @@ fn decide(
     ]);
 
     let fallback = || default_action;
-    let Some(result) = lunco_hooks::invoke_with_context(READINESS_HOOK, &[ctx], runtime_context)
-    else {
+    let Some(result) = hooks.invoke_with_context(READINESS_HOOK, &[ctx], runtime_context) else {
         return fallback();
     };
     match result {
@@ -453,6 +453,7 @@ pub fn evaluate_readiness(
     mut state: ResMut<ReadinessState>,
     settings: Res<ReadinessSettings>,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     // Fixed-clock elapsed at the previous run. `Time<Fixed>::delta` is one step's
     // duration whatever happened this frame, so the number of steps has to come
     // from the difference in elapsed time.
@@ -512,6 +513,7 @@ pub fn evaluate_readiness(
             item.action = Action::HoldWorld;
         } else {
             item.action = decide(
+                &hooks,
                 item.kind,
                 item.subject,
                 &item.label,
@@ -585,6 +587,7 @@ impl Plugin for ReadinessPlugin {
         app.register_settings_section::<ReadinessSettings>()
             .init_resource::<ReadinessRegistry>()
             .init_resource::<ReadinessState>()
+            .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<lunco_core::RuntimeFaults>()
             .add_systems(
                 PreUpdate,
@@ -599,19 +602,18 @@ impl Plugin for ReadinessPlugin {
 mod tests {
     use super::*;
 
-    /// The hook registry is process-global, so tests that install a policy — and
-    /// tests that rely on there being none — must not run concurrently.
-    fn policy_lock() -> std::sync::MutexGuard<'static, ()> {
-        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        L.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(ReadinessPlugin);
         app.init_resource::<Time<Fixed>>();
         app.init_resource::<lunco_core_runtime::SimTick>();
         app
+    }
+
+    fn app_and_hooks() -> (App, lunco_hooks::HookRegistry) {
+        let app = app();
+        let hooks = app.world().resource::<lunco_hooks::HookRegistry>().clone();
+        (app, hooks)
     }
 
     /// The deadline is authored in ticks; the seconds figure the policy sees must
@@ -630,7 +632,6 @@ mod tests {
     /// the timestep — the property that makes the terminal verdict reproducible.
     #[test]
     fn a_waits_age_is_a_whole_number_of_fixed_ticks() {
-        let _guard = policy_lock();
         let mut app = app();
         app.world_mut().resource_mut::<ReadinessRegistry>().begin(
             Subject::World,
@@ -696,7 +697,6 @@ mod tests {
 
     #[test]
     fn overdue_wait_raises_a_terminal_fault_and_keeps_the_world_held() {
-        let _guard = policy_lock();
         let mut app = app();
         app.world_mut().resource_mut::<ReadinessRegistry>().begin(
             Subject::World,
@@ -733,7 +733,6 @@ mod tests {
     /// does. This is the whole per-object contract, end to end.
     #[test]
     fn a_waiting_entity_is_marked_and_unmarked() {
-        let _guard = policy_lock();
         let mut app = app();
         let e = app.world_mut().spawn_empty().id();
         let ticket = app.world_mut().resource_mut::<ReadinessRegistry>().begin(
@@ -759,7 +758,6 @@ mod tests {
     /// Two objects, one waiting: the other must not be frozen on its behalf.
     #[test]
     fn a_held_object_does_not_freeze_its_neighbour() {
-        let _guard = policy_lock();
         let mut app = app();
         let waiting = app.world_mut().spawn_empty().id();
         let ready = app.world_mut().spawn_empty().id();
@@ -777,7 +775,6 @@ mod tests {
     /// A scene load holds the world, not an object.
     #[test]
     fn scene_load_holds_the_world() {
-        let _guard = policy_lock();
         let mut app = app();
         app.world_mut().resource_mut::<ReadinessRegistry>().begin(
             Subject::World,
@@ -795,7 +792,6 @@ mod tests {
     /// mid-reload is exactly the producer least likely to be around to clean up.
     #[test]
     fn a_despawned_subject_takes_its_waits_with_it() {
-        let _guard = policy_lock();
         let mut app = app();
         let e = app.world_mut().spawn_empty().id();
         app.world_mut().resource_mut::<ReadinessRegistry>().begin(
@@ -821,7 +817,7 @@ mod tests {
     /// the next frame — the "customisable in realtime" requirement.
     #[test]
     fn policy_overrides_the_builtin_and_can_be_swapped_live() {
-        let _guard = policy_lock();
+        let (mut app, hooks) = app_and_hooks();
         use lunco_hooks::{HookResult, RegisteredHook, ScriptHook};
         use std::sync::Arc;
 
@@ -832,7 +828,7 @@ mod tests {
             }
         }
         let install = |answer: &'static str| {
-            lunco_hooks::register(RegisteredHook {
+            hooks.register(RegisteredHook {
                 id: READINESS_HOOK.into(),
                 backend: "rust".into(),
                 deterministic: false,
@@ -840,7 +836,6 @@ mod tests {
             });
         };
 
-        let mut app = app();
         let e = app.world_mut().spawn_empty().id();
         app.world_mut().resource_mut::<ReadinessRegistry>().begin(
             Subject::Entity(e),
@@ -857,15 +852,13 @@ mod tests {
         install("hold_world");
         app.update();
         assert!(app.world().resource::<ReadinessState>().world_hold);
-
-        lunco_hooks::unregister(READINESS_HOOK);
     }
 
     /// A policy that answers with nonsense must not be obeyed, and must not take
     /// the engine down either — the built-in rule stands in.
     #[test]
     fn an_unparseable_policy_answer_falls_back_to_the_builtin() {
-        let _guard = policy_lock();
+        let (mut app, hooks) = app_and_hooks();
         use lunco_hooks::{HookResult, RegisteredHook, ScriptHook};
         use std::sync::Arc;
 
@@ -875,14 +868,13 @@ mod tests {
                 Ok(H::str("melt_the_reactor"))
             }
         }
-        lunco_hooks::register(RegisteredHook {
+        hooks.register(RegisteredHook {
             id: READINESS_HOOK.into(),
             backend: "rust".into(),
             deterministic: false,
             hook: Arc::new(Nonsense),
         });
 
-        let mut app = app();
         app.world_mut().resource_mut::<ReadinessRegistry>().begin(
             Subject::World,
             kinds::SCENE_LOAD,
@@ -893,15 +885,13 @@ mod tests {
             app.world().resource::<ReadinessState>().world_hold,
             "unknown action ⇒ built-in rule, which holds the world for a scene load"
         );
-
-        lunco_hooks::unregister(READINESS_HOOK);
     }
 
     /// `Subject::World` has no object to freeze, so a `hold_entity` verdict on it
     /// escalates rather than quietly doing nothing.
     #[test]
     fn hold_entity_on_the_world_escalates_to_a_world_hold() {
-        let _guard = policy_lock();
+        let (mut app, hooks) = app_and_hooks();
         use lunco_hooks::{HookResult, RegisteredHook, ScriptHook};
         use std::sync::Arc;
 
@@ -911,14 +901,13 @@ mod tests {
                 Ok(H::str("hold_entity"))
             }
         }
-        lunco_hooks::register(RegisteredHook {
+        hooks.register(RegisteredHook {
             id: READINESS_HOOK.into(),
             backend: "rust".into(),
             deterministic: false,
             hook: Arc::new(HoldEntityAlways),
         });
 
-        let mut app = app();
         app.world_mut().resource_mut::<ReadinessRegistry>().begin(
             Subject::World,
             kinds::PARTICIPANT_INIT,
@@ -926,7 +915,5 @@ mod tests {
         );
         app.update();
         assert!(app.world().resource::<ReadinessState>().world_hold);
-
-        lunco_hooks::unregister(READINESS_HOOK);
     }
 }

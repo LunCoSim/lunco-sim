@@ -271,6 +271,7 @@ fn request_builtin_rhai_assets(
     asset_server: Option<Res<AssetServer>>,
     policy: Option<Res<crate::policy::ScriptedPolicyRegistry>>,
     mut builtins: ResMut<BuiltinRhaiAssets>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) {
     let Some(manifest) = manifest else {
@@ -283,7 +284,7 @@ fn request_builtin_rhai_assets(
         warn_once!("[rhai] built-in sources cannot load: AssetServer is not installed");
         return;
     };
-    if lunco_hooks::get(crate::tool_libs::SOURCE_CLASSIFY_HOOK).is_none() {
+    if hooks.get(crate::tool_libs::SOURCE_CLASSIFY_HOOK).is_none() {
         warn_once!(
             "[rhai] built-in source admission is waiting for the required authored classification policy"
         );
@@ -292,7 +293,7 @@ fn request_builtin_rhai_assets(
 
     let policy_revision = policy.as_deref().map_or(0, |policy| policy.revision);
     let manifest_revision = manifest.revision();
-    let classifier_present = lunco_hooks::get(crate::tool_libs::SOURCE_CLASSIFY_HOOK).is_some();
+    let classifier_present = hooks.get(crate::tool_libs::SOURCE_CLASSIFY_HOOK).is_some();
     if builtins.admission_revision != 0
         && builtins.manifest_revision == manifest_revision
         && builtins.policy_revision == policy_revision
@@ -312,7 +313,7 @@ fn request_builtin_rhai_assets(
     let mut admitted_ids = BTreeSet::new();
     for rel in manifest.rels() {
         let rel = rel.clone();
-        let admitted = match crate::tool_libs::classify_source(&rel) {
+        let admitted = match crate::tool_libs::classify_source(&hooks, &rel) {
             Ok(Some(role)) => {
                 builtins.classified_roles.insert(rel.clone(), Ok(role));
                 true

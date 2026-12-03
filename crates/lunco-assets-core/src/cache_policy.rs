@@ -37,6 +37,7 @@ pub enum ArtifactCacheDecision {
 /// names; native filesystem cache paths and source payloads are never exposed.
 /// A forced rebuild bypasses policy so an explicit rebuild action is final.
 pub fn artifact_cache_decision(
+    hooks: &lunco_hooks::HookRegistry,
     artifact_kind: &str,
     scope: &str,
     logical_id: &str,
@@ -55,8 +56,7 @@ pub fn artifact_cache_decision(
         ("cache_key", HookValue::str(cache_key)),
         ("cache_hit", HookValue::Bool(cache_hit)),
     ]);
-    let Some(result) = lunco_hooks::invoke_unclassified(ARTIFACT_CACHE_POLICY_HOOK, &[facts])
-    else {
+    let Some(result) = hooks.invoke_unclassified(ARTIFACT_CACHE_POLICY_HOOK, &[facts]) else {
         return Ok(default_decision(cache_hit));
     };
     let value = result.map_err(|error| format!("artifact cache policy failed: {error}"))?;

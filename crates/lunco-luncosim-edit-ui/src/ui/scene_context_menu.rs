@@ -81,6 +81,7 @@ pub fn on_script_ui_request(
     mut state: ResMut<SceneContextMenuState>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
+    tools: Res<lunco_tools::ToolRegistry>,
     mut commands: Commands,
 ) {
     match trigger.event() {
@@ -97,6 +98,7 @@ pub fn on_script_ui_request(
                 .iter()
                 .map(|item| {
                     ToolHookBinding::for_scene(
+                        &tools,
                         item.tool.clone(),
                         item.hook.clone(),
                         scope.owner_twin_id,

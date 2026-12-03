@@ -58,7 +58,7 @@ lunco-spatial = { path = "../lunco-spatial" }
 lunco-physics = { path = "../lunco-physics" }
 # API query registration uses only the transport-free command/query core.
 lunco-api = { path = "../lunco-api" }
-lunco-hooks = { path = "../lunco-hooks" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-settings = { path = "../lunco-settings" }
 lunco-time = { path = "../lunco-time" }
 # `LunarSunShadow` (the canonical cascade config) AND the appearance/camera INTENT

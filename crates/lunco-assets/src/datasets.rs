@@ -548,6 +548,7 @@ mod native {
         status: &StatusSlot,
         cancel: &Arc<AtomicBool>,
         gate: &Arc<Mutex<()>>,
+        hooks: &lunco_hooks::HookRegistry,
     ) -> Result<(), String> {
         let spec = &entry.spec;
         let process = spec
@@ -558,17 +559,20 @@ mod native {
             lunco_assets_datasets::source_cache_path(spec, &entry.scope.local_cache_root())
                 .map_err(|e| e.to_string())?;
         let progress = status.clone();
-        let control =
-            lunco_assets_processing::process::ProcessControl::new(cancel.clone(), gate.clone())
-                .with_force(force)
-                .with_texture_decode_budget(budget)
-                .with_progress(move |step| {
-                    if let Ok(mut slot) = progress.lock() {
-                        slot.state = Some(DatasetState::Processing {
-                            kind: step.to_owned(),
-                        });
-                    }
+        let control = lunco_assets_processing::process::ProcessControl::new(
+            cancel.clone(),
+            gate.clone(),
+            hooks.clone(),
+        )
+        .with_force(force)
+        .with_texture_decode_budget(budget)
+        .with_progress(move |step| {
+            if let Ok(mut slot) = progress.lock() {
+                slot.state = Some(DatasetState::Processing {
+                    kind: step.to_owned(),
                 });
+            }
+        });
         let twin = match &entry.scope {
             DatasetScope::Twin { root, .. } => Some(root.as_path()),
             DatasetScope::Engine => None,
@@ -596,6 +600,7 @@ mod native {
         status: StatusSlot,
         cancel: Arc<AtomicBool>,
         gate: Arc<Mutex<()>>,
+        hooks: lunco_hooks::HookRegistry,
     ) -> WorkerResult {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let result = match &step {
@@ -611,9 +616,16 @@ mod native {
                         .as_ref()
                         .ok_or("missing application transfer policy")?,
                 ),
-                Step::Prepare { force } => {
-                    prepare(&entry, *force, budget, &processors, &status, &cancel, &gate)
-                }
+                Step::Prepare { force } => prepare(
+                    &entry,
+                    *force,
+                    budget,
+                    &processors,
+                    &status,
+                    &cancel,
+                    &gate,
+                    &hooks,
+                ),
             };
             if result.is_ok() && final_step {
                 entry
@@ -771,6 +783,7 @@ mod native {
         workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
         requirements: Option<Res<SceneDatasetRequirements>>,
         policy: Res<DatasetPlanPolicy>,
+        hooks: Res<lunco_hooks::HookRegistry>,
         mut admission: ResMut<AsyncWorkAdmission>,
         mut runtime: ResMut<DatasetRuntime>,
         mut registry: ResMut<DatasetRegistry>,
@@ -914,6 +927,7 @@ mod native {
             let worker_status = status.clone();
             let worker_cancel = cancel.clone();
             let gate = runtime.commit_gate.clone();
+            let hooks = hooks.clone();
             let work = move || {
                 let _ = send.send(run_worker(
                     entry,
@@ -927,6 +941,7 @@ mod native {
                     worker_status,
                     worker_cancel,
                     gate,
+                    hooks,
                 ));
             };
             let key = if network {
@@ -1035,6 +1050,7 @@ mod native {
                 processors: self.processors.clone(),
                 ..Default::default()
             });
+            app.init_resource::<lunco_hooks::HookRegistry>();
             app.init_resource::<DatasetPlanPolicy>();
             app.init_resource::<lunco_assets_datasets::DatasetProvisioningActive>();
             if !app.is_plugin_added::<lunco_core_runtime::AsyncWorkAdmissionPlugin>() {

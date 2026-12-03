@@ -39,7 +39,7 @@ lunco-terrain-surface = { path = "../lunco-terrain-surface" }
 lunco-modelica-ast = { path = "../lunco-modelica-ast" }
 lunco-sysml-ast = { path = "../lunco-sysml-ast" }
 lunco-sysml = { path = "../lunco-sysml", optional = true }
-lunco-tools = { path = "../lunco-tools" }
+lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 lunco-twin = { path = "../lunco-twin" }
 lunco-usd-avian-lint = { path = "../lunco-usd-avian-lint" }
 lunco-usd-avian = { path = "../lunco-usd-avian" }

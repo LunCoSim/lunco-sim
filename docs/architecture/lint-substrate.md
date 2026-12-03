@@ -59,8 +59,8 @@ the authored audience contract (`is_unattended()`), so this rule is replaceable
 Rhai policy rather than a tutorial-specific Rust scan. The negative fixture and
 `rhai_lint_policy` scene test exercise it through `ValidateAsset`.
 
-A domain is just a name: `lunco_lint::run_lint(domain, facts)` invokes
-`lint.<domain>` and parses the findings. **No policy registered ⇒ no findings**,
+A domain is just a name: `lunco_lint::run_lint(hooks, domain, facts)` invokes
+`lint.<domain>` in the given App registry and parses the findings. **No policy registered ⇒ no findings**,
 so an app built without scripting behaves exactly as before. The USD domain is
 wired end to end; `modelica` facts come from the pure `lunco-modelica-ast`
 parse/extraction boundary, and `sysml` facts come from the pure

@@ -73,6 +73,7 @@ fn commit_possession_authority(
 
     let change = if let Some(gid) = target_gid {
         match lunco_core_session::claim_control(
+            &authority.hooks,
             &mut authority.registry,
             &authority.rbac,
             origin,
@@ -491,6 +492,7 @@ struct PossessionAuthority<'w, 's> {
     registry: ResMut<'w, lunco_core_session::SessionRegistry>,
     rbac: Res<'w, lunco_core_session::SessionRbac>,
     session: Res<'w, lunco_core_session::LocalSession>,
+    hooks: Res<'w, lunco_hooks::HookRegistry>,
     q_owned: Query<'w, 's, &'static lunco_core::GlobalEntityId>,
 }
 

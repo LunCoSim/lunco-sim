@@ -13,6 +13,7 @@ leafwing-input-manager = { workspace = true }
 lunco-avatar-camera-core = { path = "../lunco-avatar-camera-core" }
 lunco-embodiment-core = { path = "../lunco-embodiment-core" }
 lunco-avatar-policy = { path = "../lunco-avatar-policy" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-camera-core = { path = "../lunco-camera-core" }
 lunco-camera-runtime = { path = "../lunco-camera-runtime" }
 lunco-control-core = { path = "../lunco-control-core" }

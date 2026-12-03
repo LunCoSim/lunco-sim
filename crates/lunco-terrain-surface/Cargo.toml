@@ -78,7 +78,7 @@ lunco-settings = { path = "../lunco-settings" }
 # byte I/O for the DEM asset (FileStorage native / WebStorage web).
 avian3d = { workspace = true }
 lunco-physics = { workspace = true }
-lunco-hooks = { path = "../lunco-hooks" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 big_space = { workspace = true }
 lunco-storage = { path = "../lunco-storage" }
 # Physics readiness lever: hold Avian while a DEM terrain is still building so

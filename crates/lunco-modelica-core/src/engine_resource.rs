@@ -43,7 +43,7 @@
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::engine::ModelicaEngine;
 use lunco_doc::{Document, DocumentId};
@@ -64,21 +64,7 @@ impl DocumentSyntaxInput {
     }
 }
 
-/// Process-wide accessor for the workbench's engine handle. Set
-/// once during plugin init and read from non-Bevy contexts (static
-/// projection tasks) that can't take a
-/// `Res<ModelicaEngineHandle>` parameter.
-///
-/// Returns `None` before `ModelicaEnginePlugin::build` has run —
-/// callers should treat that as "no engine yet" (same as source library bundle
-/// loading: a query before boot returns empty).
-static GLOBAL_ENGINE: OnceLock<ModelicaEngineHandle> = OnceLock::new();
-
-pub fn global_engine_handle() -> Option<&'static ModelicaEngineHandle> {
-    GLOBAL_ENGINE.get()
-}
-
-/// Process-wide handle to the workbench's [`ModelicaEngine`].
+/// One App's handle to its [`ModelicaEngine`].
 ///
 /// `Clone` is cheap (Arc bumps) so callers needing to hand a handle
 /// to an async task can do so without holding a Bevy resource borrow.
@@ -1274,12 +1260,9 @@ impl Plugin for ModelicaEnginePlugin {
         if !app.is_plugin_added::<lunco_core_runtime::AsyncWorkAdmissionPlugin>() {
             app.add_plugins(lunco_core_runtime::AsyncWorkAdmissionPlugin);
         }
-        // Install the resource and mirror it into the process-wide
-        // `GLOBAL_ENGINE` slot so off-thread projection tasks read the same handle the
-        // resource exposes. The clone is `Arc`-cheap.
-        let handle = ModelicaEngineHandle::default();
-        let _ = GLOBAL_ENGINE.set(handle.clone());
-        app.insert_resource(handle)
+        // One engine per App. Off-thread work clones this resource's `Arc`
+        // handle at spawn time.
+        app.init_resource::<ModelicaEngineHandle>()
             .init_resource::<ModelicaWorkerBridge>()
             .init_resource::<EngineSyncCursor>()
             .init_resource::<ParsePacing>()

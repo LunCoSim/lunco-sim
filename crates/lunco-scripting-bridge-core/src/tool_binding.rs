@@ -32,6 +32,7 @@ pub struct ToolHookBinding {
 impl ToolHookBinding {
     /// Bind a registered endpoint to one Twin/scene lifetime.
     pub fn for_scene(
+        tools: &lunco_tools::ToolRegistry,
         tool: String,
         hook: String,
         owner_twin_id: Option<u64>,
@@ -39,6 +40,7 @@ impl ToolHookBinding {
         scene: Option<&lunco_core::SceneTransitionCoordinator>,
     ) -> Result<Self, String> {
         let binding = Self::create(
+            tools,
             tool,
             hook,
             owner_twin_id,
@@ -51,12 +53,14 @@ impl ToolHookBinding {
 
     /// Bind an owner-scoped endpoint independently of scene readiness.
     pub fn for_owner(
+        tools: &lunco_tools::ToolRegistry,
         tool: String,
         hook: String,
         owner_twin_id: Option<u64>,
         retention: ToolHookBindingRetention,
     ) -> Result<Self, String> {
         Self::create(
+            tools,
             tool,
             hook,
             owner_twin_id,
@@ -66,6 +70,7 @@ impl ToolHookBinding {
     }
 
     fn create(
+        tools: &lunco_tools::ToolRegistry,
         tool: String,
         hook: String,
         owner_twin_id: Option<u64>,
@@ -75,7 +80,7 @@ impl ToolHookBinding {
         if owner_twin_id == Some(0) {
             return Err("UI callback Twin owner must be non-zero".into());
         }
-        let tool_scope = lunco_tools::resolve_hook(&tool, &hook)?;
+        let tool_scope = tools.resolve_hook(&tool, &hook)?;
         if let lunco_tools::ToolScope::Twin(id) = &tool_scope {
             if id.parse::<u64>().ok() != owner_twin_id {
                 return Err("UI callback tool does not belong to the publishing Twin".into());

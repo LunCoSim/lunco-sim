@@ -146,7 +146,7 @@ impl Plugin for ScreenshotPlugin {
 
         // The `science::take_photo` tool fires `CaptureFromCamera`, so it is advertised only
         // where that command actually exists.
-        register_science_tools();
+        register_science_tools(app.world_mut());
         crate::presentation::install(app);
         // Registers the observers AND the reflected types for both commands. Internal Rhai and
         // behaviour-tree triggers use correlation id 0 and remain fire-and-forget; HTTP calls
@@ -970,14 +970,15 @@ fn camera_identity(
     Some(name.map_or_else(|| format!("{entity:?}"), |name| name.as_str().to_string()))
 }
 
-/// Register the science instrument tools into the global `lunco_tools` registry,
+/// Register the science instrument tools into the App's tool registry,
 /// so an engine task/program action can fire them.
 ///
 /// The closure IS the tool definition and triggers its typed command directly via
 /// `world.trigger(...)` — no JSON, no reflection. Registered from [`ScreenshotPlugin`]
 /// because the command it fires is implemented here.
-fn register_science_tools() {
+fn register_science_tools(world: &mut World) {
     register_closure_tool(
+        world,
         "science::take_photo",
         vec!["take_photo/0".into()],
         |world, vessel, _gid, _args| {

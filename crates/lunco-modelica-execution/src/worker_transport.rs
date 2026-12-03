@@ -261,6 +261,8 @@ pub enum WireResult {
 struct WorkerPool {
     /// Snapshot supplied by the execution host before any worker is spawned.
     cache_limits: Option<lunco_modelica_runtime::ModelicaCacheLimits>,
+    /// The host App's engine, whose pending markers a worker crash clears.
+    engine: Option<lunco_modelica_core::engine_resource::ModelicaEngineHandle>,
     /// The generic Web Worker pool (spawn / handshake / post / respawn). `None`
     /// until [`install_worker`] builds it; `Some` once the pool is up.
     inner: Option<WorkerTransport>,
@@ -341,6 +343,7 @@ fn pool() -> &'static Mutex<WorkerPool> {
     POOL.get_or_init(|| {
         Mutex::new(WorkerPool {
             cache_limits: None,
+            engine: None,
             inner: None,
             running: Vec::new(),
             run_to_worker: HashMap::new(),
@@ -432,6 +435,11 @@ fn fail_worker_startup(error: String) {
     if let Some(sender) = RESULT_TX.get() {
         let _ = sender.send(ModelicaResult::worker_failure(error));
     }
+}
+
+/// Attach the host App's Modelica engine. The browser runs one App per page.
+pub fn configure_engine(engine: lunco_modelica_core::engine_resource::ModelicaEngineHandle) {
+    pool().lock_or_recover().engine = Some(engine);
 }
 
 /// Admit one immutable host snapshot before initial spawn or any respawn.
@@ -953,8 +961,9 @@ fn handle_worker_error(idx: usize) {
         fail_artifact_requests("artifact worker disconnected");
         fail_preparation_requests("Modelica preparation worker disconnected");
     }
-    if let Some(handle) = lunco_modelica_core::engine_resource::global_engine_handle() {
-        handle.clear_all_pending();
+    let engine = pool().lock_or_recover().engine.clone();
+    if let Some(engine) = engine {
+        engine.clear_all_pending();
     }
     let crashed_run = {
         let p = pool().lock_or_recover();

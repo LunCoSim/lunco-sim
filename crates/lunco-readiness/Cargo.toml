@@ -13,7 +13,7 @@ lunco-core-runtime = { path = "../lunco-core-runtime" }
 # (Modelica, scripting, scene load) can report readiness without pulling physics.
 bevy = { workspace = true }
 lunco-core = { path = "../lunco-core" }
-lunco-hooks = { path = "../lunco-hooks" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-settings = { path = "../lunco-settings" }
 serde.workspace = true
 

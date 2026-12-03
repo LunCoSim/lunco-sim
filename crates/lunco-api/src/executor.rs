@@ -89,6 +89,7 @@ pub fn api_request_observer(
     registry: Res<ApiEntityRegistry>,
     query_registry: Res<ApiQueryRegistry>,
     visibility: Res<ApiVisibility>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     type_registry: Res<AppTypeRegistry>,
     mut subscriptions: ResMut<TelemetrySubscriptions>,
     q_meta: Query<(
@@ -112,6 +113,7 @@ pub fn api_request_observer(
             &registry,
             &query_registry,
             &visibility,
+            &hooks,
             &type_reg,
             &mut subscriptions,
             &q_meta,
@@ -1070,6 +1072,7 @@ fn execute_request(
     registry: &ApiEntityRegistry,
     query_registry: &ApiQueryRegistry,
     visibility: &ApiVisibility,
+    hooks: &lunco_hooks::HookRegistry,
     type_registry: &TypeRegistry,
     subscriptions: &mut TelemetrySubscriptions,
     q_meta: &Query<(
@@ -1213,11 +1216,10 @@ fn execute_request(
         ApiRequest::DiscoverSchema => {
             let cmds = discover_commands(type_registry, Some(visibility));
             let queries = discover_queries(Some(query_registry));
-            let hooks = discover_hooks();
             match api_value_from_serializable(&ApiSchema {
                 commands: cmds,
                 queries,
-                hooks,
+                hooks: discover_hooks(hooks),
             }) {
                 Ok(schema) => Some(ApiResponse::ok(schema)),
                 Err(error) => Some(ApiResponse::error(
@@ -1336,6 +1338,7 @@ pub struct ApiExecutorPlugin;
 
 impl Plugin for ApiExecutorPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<lunco_hooks::HookRegistry>();
         // Session commands (`Ping`) — registered with the command CORE, so any
         // host that can receive a command can answer a readiness probe.
         crate::session::register_all_commands(app);

@@ -20,6 +20,7 @@ pub struct RenderQualityPolicyPlugin;
 impl Plugin for RenderQualityPolicyPlugin {
     fn build(&self, app: &mut App) {
         app.register_settings_section::<RenderingQualitySettings>()
+            .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<RenderingQualityProfiles>()
             .add_systems(Startup, initialize_authored_render_quality_profiles)
             .add_systems(
@@ -54,8 +55,10 @@ fn initialize_authored_render_quality_profiles(
     time: Res<Time<Real>>,
     profiles: ResMut<RenderingQualityProfiles>,
     settings: ResMut<RenderingQualitySettings>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     load_authored_render_quality_profiles(
+        &hooks,
         profiles,
         settings,
         render_policy_context(&time, lunco_core::RuntimePhase::Initialization),
@@ -66,8 +69,10 @@ fn refresh_authored_render_quality_profiles(
     time: Res<Time<Real>>,
     profiles: ResMut<RenderingQualityProfiles>,
     settings: ResMut<RenderingQualitySettings>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     load_authored_render_quality_profiles(
+        &hooks,
         profiles,
         settings,
         render_policy_context(&time, lunco_core::RuntimePhase::Preparation),
@@ -78,12 +83,13 @@ fn refresh_authored_render_quality_profiles(
 /// project quality-dependent scene visuals. Fresh settings use the authored
 /// default; persisted user edits stay authoritative.
 fn load_authored_render_quality_profiles(
+    hooks: &lunco_hooks::HookRegistry,
     mut profiles: ResMut<RenderingQualityProfiles>,
     mut settings: ResMut<RenderingQualitySettings>,
     context: lunco_core::RuntimeExecutionContext,
 ) {
     let previous_preset = settings.preset(&profiles);
-    let default_quality = match lunco_hooks::invoke_with_context(
+    let default_quality = match hooks.invoke_with_context(
         crate::RENDER_DEFAULT_QUALITY_PROFILE_HOOK,
         &[],
         context,
@@ -94,20 +100,20 @@ fn load_authored_render_quality_profiles(
                 let reason = format!(
                     "authored default rendering-quality policy returned unknown profile id '{id}'"
                 );
-                profiles.mark_unavailable(&reason, lunco_hooks::generation());
+                profiles.mark_unavailable(&reason, hooks.generation());
                 warn!("[render] {reason}");
                 return;
             }
         },
         Some(Err(error)) => {
             let reason = format!("authored default rendering-quality policy failed: {error}");
-            profiles.mark_unavailable(&reason, lunco_hooks::generation());
+            profiles.mark_unavailable(&reason, hooks.generation());
             warn!("[render] {reason}");
             return;
         }
         None => {
             let reason = "authored default rendering-quality policy is unavailable".to_string();
-            profiles.mark_unavailable(&reason, lunco_hooks::generation());
+            profiles.mark_unavailable(&reason, hooks.generation());
             warn!("[render] {reason}");
             return;
         }
@@ -116,7 +122,7 @@ fn load_authored_render_quality_profiles(
                 "authored default rendering-quality policy returned {}, expected string",
                 value.type_name()
             );
-            profiles.mark_unavailable(&reason, lunco_hooks::generation());
+            profiles.mark_unavailable(&reason, hooks.generation());
             warn!("[render] {reason}");
             return;
         }
@@ -124,7 +130,7 @@ fn load_authored_render_quality_profiles(
 
     let mut loaded = Vec::with_capacity(RenderingQuality::all().len());
     for quality in RenderingQuality::all() {
-        let value = match lunco_hooks::invoke_with_context(
+        let value = match hooks.invoke_with_context(
             crate::RENDER_QUALITY_PROFILE_HOOK,
             &[lunco_hooks::HookValue::str(quality.id())],
             context,
@@ -135,7 +141,7 @@ fn load_authored_render_quality_profiles(
                     "authored rendering-quality policy '{}' failed: {error}",
                     quality.id()
                 );
-                profiles.mark_unavailable(&reason, lunco_hooks::generation());
+                profiles.mark_unavailable(&reason, hooks.generation());
                 warn!("[render] {reason}");
                 return;
             }
@@ -144,7 +150,7 @@ fn load_authored_render_quality_profiles(
                     "authored rendering-quality policy '{}' is unavailable",
                     quality.id()
                 );
-                profiles.mark_unavailable(&reason, lunco_hooks::generation());
+                profiles.mark_unavailable(&reason, hooks.generation());
                 warn!("[render] {reason}");
                 return;
             }
@@ -156,7 +162,7 @@ fn load_authored_render_quality_profiles(
                     "authored rendering-quality profile '{}' is invalid: {error}",
                     quality.id()
                 );
-                profiles.mark_unavailable(&reason, lunco_hooks::generation());
+                profiles.mark_unavailable(&reason, hooks.generation());
                 warn!("[render] {reason}");
                 return;
             }
@@ -168,14 +174,14 @@ fn load_authored_render_quality_profiles(
                 "authored rendering-quality profile '{}' violates the render contract: {error}",
                 quality.id()
             );
-            profiles.mark_unavailable(&reason, lunco_hooks::generation());
+            profiles.mark_unavailable(&reason, hooks.generation());
             warn!("[render] {reason}");
             return;
         }
         loaded.push((quality, profile));
     }
 
-    let generation = lunco_hooks::generation();
+    let generation = hooks.generation();
     if let Err(error) = profiles.install(loaded, default_quality, generation) {
         profiles.mark_unavailable(&error, generation);
         warn!("[render] {error}");
@@ -194,8 +200,11 @@ fn load_authored_render_quality_profiles(
     }
 }
 
-fn render_quality_profiles_stale(profiles: Res<RenderingQualityProfiles>) -> bool {
-    profiles.is_stale()
+fn render_quality_profiles_stale(
+    profiles: Res<RenderingQualityProfiles>,
+    hooks: Res<lunco_hooks::HookRegistry>,
+) -> bool {
+    profiles.is_stale(&hooks)
 }
 
 #[cfg(test)]

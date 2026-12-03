@@ -226,7 +226,7 @@ fn is_controls_scope(view: &impl UsdRead, prim: &openusd::sdf::Path) -> bool {
 /// facts come from `lunco-usd-avian-lint`, while `lunco-usd-sim-authoring` owns
 /// its gear and wheel facts and this module owns synthesizer aggregation. Callers must use this entry point rather than
 /// linting a partial producer's facts.
-pub fn lint_stage(view: &StageView<'_>) -> Vec<Diagnostic> {
+pub fn lint_stage(hooks: &lunco_hooks::HookRegistry, view: &StageView<'_>) -> Vec<Diagnostic> {
     let facts = match usd_physics_facts(view) {
         Ok(facts) => facts,
         Err(error) => {
@@ -238,7 +238,7 @@ pub fn lint_stage(view: &StageView<'_>) -> Vec<Diagnostic> {
             )];
         }
     };
-    lunco_lint::run_lint(lunco_usd_avian_lint::USD_LINT_DOMAIN, facts)
+    lunco_lint::run_lint(hooks, lunco_usd_avian_lint::USD_LINT_DOMAIN, facts)
 }
 
 /// Project already resolved runtime port-owner collisions into USD lint facts.
@@ -573,7 +573,11 @@ fn lint_stage_with_runtime(
             entries.push(("shader_interfaces".to_string(), shader_interfaces));
         }
     }
-    lunco_lint::run_lint(lunco_usd_avian_lint::USD_LINT_DOMAIN, facts)
+    lunco_lint::run_lint(
+        world.resource::<lunco_hooks::HookRegistry>(),
+        lunco_usd_avian_lint::USD_LINT_DOMAIN,
+        facts,
+    )
 }
 
 /// Lint what is loaded now.

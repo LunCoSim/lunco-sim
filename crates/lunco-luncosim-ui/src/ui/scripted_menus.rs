@@ -45,10 +45,12 @@ struct BoundMenuItem {
 }
 
 fn action_endpoint_available(
+    tools: &lunco_tools::ToolRegistry,
     action: &ScriptWorkbenchMenuAction,
     provider_twin_id: Option<u64>,
 ) -> bool {
     ToolHookBinding::for_owner(
+        tools,
         action.tool.clone(),
         action.hook.clone(),
         provider_twin_id,
@@ -60,6 +62,7 @@ fn action_endpoint_available(
 type ActionAvailabilityCache = HashMap<(Option<u64>, String, String), bool>;
 
 fn cached_action_endpoint_available(
+    tools: &lunco_tools::ToolRegistry,
     action: &ScriptWorkbenchMenuAction,
     provider_twin_id: Option<u64>,
     cache: &mut ActionAvailabilityCache,
@@ -67,7 +70,7 @@ fn cached_action_endpoint_available(
     let key = (provider_twin_id, action.tool.clone(), action.hook.clone());
     *cache
         .entry(key)
-        .or_insert_with(|| action_endpoint_available(action, provider_twin_id))
+        .or_insert_with(|| action_endpoint_available(tools, action, provider_twin_id))
 }
 
 /// Inspect installed script menu and Settings trees, live action availability,
@@ -80,6 +83,7 @@ fn on_inspect_scripted_menus(
     _trigger: On<InspectScriptedMenus>,
     providers: Res<ScriptedMenuBindings>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    tools: Res<lunco_tools::ToolRegistry>,
 ) -> Result<Ack, String> {
     let active_twin_id = workspace
         .as_deref()
@@ -100,7 +104,12 @@ fn on_inspect_scripted_menus(
                         ("separator_before", HookValue::Bool(*separator_before)),
                         (
                             "items",
-                            HookValue::Array(inspect_items(items, provider.twin_id, owner_active)),
+                            HookValue::Array(inspect_items(
+                                &tools,
+                                items,
+                                provider.twin_id,
+                                owner_active,
+                            )),
                         ),
                     ])
                 })
@@ -108,7 +117,9 @@ fn on_inspect_scripted_menus(
             let viewport_actions = provider
                 .viewport_actions
                 .iter()
-                .map(|action| inspect_viewport_action(action, provider.twin_id, owner_active))
+                .map(|action| {
+                    inspect_viewport_action(&tools, action, provider.twin_id, owner_active)
+                })
                 .collect::<Vec<_>>();
             let settings_submenus = provider
                 .settings_submenus
@@ -120,7 +131,12 @@ fn on_inspect_scripted_menus(
                         ("separator_before", HookValue::Bool(*separator_before)),
                         (
                             "items",
-                            HookValue::Array(inspect_items(items, provider.twin_id, owner_active)),
+                            HookValue::Array(inspect_items(
+                                &tools,
+                                items,
+                                provider.twin_id,
+                                owner_active,
+                            )),
                         ),
                     ])
                 })
@@ -145,11 +161,12 @@ fn on_inspect_scripted_menus(
 }
 
 fn inspect_viewport_action(
+    tools: &lunco_tools::ToolRegistry,
     action: &ScriptViewportAction,
     provider_twin_id: Option<u64>,
     owner_active: bool,
 ) -> HookValue {
-    let available = action_endpoint_available(&action.action, provider_twin_id);
+    let available = action_endpoint_available(tools, &action.action, provider_twin_id);
     HookValue::map([
         ("label", HookValue::str(&action.label)),
         ("description", HookValue::str(&action.description)),
@@ -183,6 +200,9 @@ fn scripted_navigation_entries(
     let providers = world
         .get_resource::<ScriptedMenuBindings>()
         .ok_or("scripted menu bindings are unavailable")?;
+    let tools = world
+        .get_resource::<lunco_tools::ToolRegistry>()
+        .ok_or("tool registry is unavailable")?;
     let active_twin_id = world
         .get_resource::<lunco_workspace::WorkspaceResource>()
         .and_then(|workspace| workspace.active_twin)
@@ -198,7 +218,7 @@ fn scripted_navigation_entries(
         let root = provider.root;
         let provider_twin_id = provider.twin_id;
         for entry in &provider.navigation_entries {
-            if !action_endpoint_available(&entry.action, provider_twin_id) {
+            if !action_endpoint_available(tools, &entry.action, provider_twin_id) {
                 continue;
             }
             let action = entry.action.clone();
@@ -231,6 +251,7 @@ fn scripted_navigation_entries(
 /// Convert currently applicable policy actions into empty-viewport callbacks.
 /// Twin contributions are visible only while that exact Twin is active.
 pub(crate) fn viewport_actions_for(
+    tools: &lunco_tools::ToolRegistry,
     providers: &ScriptedMenuBindings,
     active_twin_id: Option<u64>,
 ) -> Vec<ViewportPlaceholderAction> {
@@ -251,8 +272,9 @@ pub(crate) fn viewport_actions_for(
                 .map(move |action| {
                     let action = action.clone();
                     let action_for_availability = action.action.clone();
+                    let tools = tools.clone();
                     let is_available = Arc::new(move || {
-                        action_endpoint_available(&action_for_availability, twin_id)
+                        action_endpoint_available(&tools, &action_for_availability, twin_id)
                     });
                     ViewportPlaceholderAction {
                         label: action.label.clone(),
@@ -288,6 +310,7 @@ pub(crate) fn viewport_guidance_for(
 }
 
 fn inspect_items(
+    tools: &lunco_tools::ToolRegistry,
     items: &[BoundMenuItem],
     provider_twin_id: Option<u64>,
     owner_active: bool,
@@ -298,7 +321,7 @@ fn inspect_items(
             let available = item
                 .action
                 .as_ref()
-                .is_none_or(|action| action_endpoint_available(action, provider_twin_id));
+                .is_none_or(|action| action_endpoint_available(tools, action, provider_twin_id));
             let action = match &item.action {
                 None => HookValue::Unit,
                 Some(action) => HookValue::map([
@@ -344,6 +367,7 @@ fn inspect_items(
                 (
                     "children",
                     HookValue::Array(inspect_items(
+                        tools,
                         &item.children,
                         provider_twin_id,
                         owner_active,
@@ -369,6 +393,7 @@ pub(crate) fn invoke_scripted_menu(
     providers: Res<ScriptedMenuBindings>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
+    tools: Res<lunco_tools::ToolRegistry>,
     mut commands: Commands,
 ) {
     let invocation = trigger.event();
@@ -384,6 +409,7 @@ pub(crate) fn invoke_scripted_menu(
             .scope
             .validate(workspace.as_deref(), scene.as_deref())?;
         let binding = ToolHookBinding::for_owner(
+            &tools,
             invocation.action.tool.clone(),
             invocation.action.hook.clone(),
             invocation.provider_twin_id,
@@ -432,6 +458,7 @@ pub(crate) fn on_script_ui_request(
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     mut providers: ResMut<ScriptedMenuBindings>,
     mut placeholder: ResMut<ViewportPlaceholder>,
+    tools: Res<lunco_tools::ToolRegistry>,
     mut commands: Commands,
 ) {
     let ScriptUiRequest::WorkbenchMenus {
@@ -538,7 +565,7 @@ pub(crate) fn on_script_ui_request(
     menus.replace_scripted_menus(provider.clone(), *twin_id, callbacks);
     menus.replace_scripted_settings_submenus(provider.clone(), *twin_id, settings_callbacks);
     if let Some(workspace) = workspace.as_deref() {
-        super::refresh_viewport_placeholder(workspace, &providers, &mut placeholder);
+        super::refresh_viewport_placeholder(workspace, &tools, &providers, &mut placeholder);
     }
 }
 
@@ -577,6 +604,7 @@ pub(crate) fn clear_scripted_menus_on_twin_closed(
     mut providers: ResMut<ScriptedMenuBindings>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     mut placeholder: ResMut<ViewportPlaceholder>,
+    tools: Res<lunco_tools::ToolRegistry>,
     mut commands: Commands,
 ) {
     let twin = trigger.event().twin.raw();
@@ -590,7 +618,7 @@ pub(crate) fn clear_scripted_menus_on_twin_closed(
     });
     menus.clear_scripted_twin(twin);
     if let Some(workspace) = workspace.as_deref() {
-        super::refresh_viewport_placeholder(workspace, &providers, &mut placeholder);
+        super::refresh_viewport_placeholder(workspace, &tools, &providers, &mut placeholder);
     }
 }
 
@@ -638,13 +666,16 @@ fn draw_items_inner(
         ui.label(egui::RichText::new("No entries available").weak().italics());
         return;
     }
+    let tools = ctx.resource::<lunco_tools::ToolRegistry>().cloned();
     for item in items {
         if item.separator {
             ui.separator();
             continue;
         }
         let action_available = item.action.as_ref().is_none_or(|action| {
-            cached_action_endpoint_available(action, provider_twin_id, availability)
+            tools.as_ref().is_some_and(|tools| {
+                cached_action_endpoint_available(tools, action, provider_twin_id, availability)
+            })
         });
         let enabled = item.enabled && action_available;
         if item.children.is_empty() {

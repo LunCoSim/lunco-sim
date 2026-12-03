@@ -54,7 +54,11 @@ impl Plugin for LunCoScriptingRhaiRuntimePlugin {
         lunco_scripting_rhai_world::mission_progress::install(app);
         lunco_scripting_rhai_world::public_state::install(app);
         lunco_scripting_rhai_world::policy::prepare_application_policies_offthread(app);
-        lunco_scripting_rhai_world::tool_libs::register_native_builtins();
+        let tools = app
+            .world_mut()
+            .get_resource_or_init::<lunco_tools::ToolRegistry>()
+            .clone();
+        lunco_scripting_rhai_world::tool_libs::register_native_builtins(&tools);
         app.init_resource::<lunco_doc_bevy::DocumentDiagnostics>()
             .init_resource::<lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry>()
             .init_resource::<lunco_scripting_rhai_world::policy::PendingTwinPolicyLoad>()
@@ -84,9 +88,9 @@ impl Plugin for LunCoScriptingRhaiRuntimePlugin {
         .register_deferred_command::<commands::RunRhai>()
         .register_deferred_command::<commands::RunRhaiTool>()
         .register_deferred_command::<commands::RunRhaiToolHook>()
-        .init_resource::<lunco_scripting::scenario::ScenarioDriver<
-            lunco_scripting_rhai_world::world_bridge::RhaiScenarioRuntime,
-        >>()
+        .insert_resource(lunco_scripting::scenario::ScenarioDriver::with_runtime(
+            lunco_scripting_rhai_world::world_bridge::RhaiScenarioRuntime::new(tools),
+        ))
         .add_observer(
             lunco_scripting::scenario::ScenarioDriver::<
                 lunco_scripting_rhai_world::world_bridge::RhaiScenarioRuntime,

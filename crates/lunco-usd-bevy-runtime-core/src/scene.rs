@@ -123,6 +123,7 @@ fn incomplete_composition_runtime_context(
 }
 
 pub(crate) fn evaluate_incomplete_composition_policy(
+    hooks: &lunco_hooks::HookRegistry,
     path: &str,
     diagnostics: &[lunco_usd_compose::recipe::StageDependencyDiagnostic],
     coordinator: &SceneTransitionCoordinator,
@@ -160,10 +161,10 @@ pub(crate) fn evaluate_incomplete_composition_policy(
         ),
         ("missing_dependencies", missing_dependencies),
     ]);
-    let result =
-        lunco_hooks::invoke_with_context(INCOMPLETE_COMPOSITION_POLICY_HOOK, &[facts], context)
-            .ok_or_else(|| "required Rhai policy is unavailable".to_owned())?
-            .map_err(|error| stable_source_detail(&error.to_string(), roots))?;
+    let result = hooks
+        .invoke_with_context(INCOMPLETE_COMPOSITION_POLICY_HOOK, &[facts], context)
+        .ok_or_else(|| "required Rhai policy is unavailable".to_owned())?
+        .map_err(|error| stable_source_detail(&error.to_string(), roots))?;
     incomplete_composition_decision(&result)
         .map_err(|error| format!("malformed policy result: {error}"))
 }
@@ -313,6 +314,7 @@ fn publish_failed_scene_stage_outcomes(
 /// Close the scene transaction from one explicit stage outcome.
 fn record_scene_load_terminal_outcome(
     mut outcomes: MessageReader<SceneStageAssetOutcome>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     in_flight: Option<Res<SceneLoadInFlight>>,
     coordinator: Res<SceneTransitionCoordinator>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
@@ -479,6 +481,7 @@ fn record_scene_load_terminal_outcome(
         .unwrap_or_default();
     if !missing_dependencies.is_empty() {
         let admission_error = match evaluate_incomplete_composition_policy(
+            &hooks,
             &g.path,
             missing_dependencies,
             &coordinator,

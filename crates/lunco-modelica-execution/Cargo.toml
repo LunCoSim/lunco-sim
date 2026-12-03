@@ -20,6 +20,7 @@ path = "src/bin/modelica_tester.rs"
 [dependencies]
 rumoca-phase-parse.workspace = true
 lunco-assets-core = { path = "../lunco-assets-core" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 bevy.workspace = true
 crossbeam-channel.workspace = true
 lunco-core = { path = "../lunco-core" }

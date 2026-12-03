@@ -248,7 +248,10 @@ pub(super) fn request(state: &mut UsdCanvasSessionState) {
     ]));
 }
 
-fn evaluate(mut facts: HookValue) -> Result<LayoutResult, String> {
+fn evaluate(
+    hooks: &lunco_hooks::HookRegistry,
+    mut facts: HookValue,
+) -> Result<LayoutResult, String> {
     let context = RuntimeExecutionContext {
         target_twin_id: None,
         route: Some(RuntimeRoute::application(RuntimeCycle::Visualization)),
@@ -259,7 +262,7 @@ fn evaluate(mut facts: HookValue) -> Result<LayoutResult, String> {
         sequence: None,
         producer: None,
     };
-    let (mut groups, warnings) = super::groups::evaluate(&facts, context.clone());
+    let (mut groups, warnings) = super::groups::evaluate(hooks, &facts, context.clone());
     super::groups::size_summaries(&mut groups, &facts)?;
     if let HookValue::Map(map) = &mut facts {
         map.push((
@@ -290,7 +293,8 @@ fn evaluate(mut facts: HookValue) -> Result<LayoutResult, String> {
             ),
         ));
     }
-    let result = lunco_hooks::invoke_with_context(LAYOUT_HOOK, &[facts.clone()], context)
+    let result = hooks
+        .invoke_with_context(LAYOUT_HOOK, &[facts.clone()], context)
         .ok_or("Diagram layout policy is unavailable")?
         .map_err(|error| error.to_string())?;
     let HookValue::Array(nodes) = facts.get("nodes").ok_or("Layout facts lack nodes")? else {
@@ -419,9 +423,10 @@ pub fn update_layouts(
     mut views: ResMut<UsdCanvasState>,
     mut pending: ResMut<LayoutJobs>,
     mut status: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let views = &mut *views;
-    let hook_generation = lunco_hooks::generation();
+    let hook_generation = hooks.generation();
     let changed_policy = pending.hook_generation != hook_generation;
     pending.hook_generation = hook_generation;
     let mut live = std::collections::HashSet::new();
@@ -521,12 +526,13 @@ pub fn update_layouts(
         }
         if !pending.jobs.contains_key(&id) {
             if let Some(facts) = state.layout_request.take() {
+                let hooks = hooks.clone();
                 pending.jobs.insert(
                     id,
                     (
                         lease,
                         state.layout_revision,
-                        AsyncComputeTaskPool::get().spawn(async move { evaluate(facts) }),
+                        AsyncComputeTaskPool::get().spawn(async move { evaluate(&hooks, facts) }),
                     ),
                 );
             }

@@ -695,16 +695,16 @@ pub struct Journal {
 /// `main` re-pointing, [`merged_head`](Journal::merged_head)) at once.
 ///
 /// `Clone` (unlike a `Box<dyn MergePolicy>`) so the persistence layer can preserve
-/// it across a load swap. `Scripted` names a [`lunco_hooks`] hook id; resolving it
-/// needs the `hooks` feature (a build without it falls back to `Default`, since it
-/// can't invoke a hook anyway).
+/// it across a load swap. `Scripted` names a hook in the owning application's
+/// hook registry and exists only with the `hooks` feature.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum MergeStrategy {
     /// Built-in `(lamport, author)` order — [`DefaultMergePolicy`].
     #[default]
     Default,
-    /// A scripted [`ScriptedMergePolicy`] bound to this [`lunco_hooks`] hook id.
-    Scripted(String),
+    /// A scripted policy bound to one hook id in one registry.
+    #[cfg(feature = "hooks")]
+    Scripted(ScriptedMergePolicy),
 }
 
 /// Serializable snapshot of a [`Journal`] for persistence (B1).
@@ -1362,12 +1362,10 @@ impl Journal {
     /// appears exactly once.
     pub fn merged_order_ids(&self) -> Vec<EntryId> {
         // Dispatch on the configured strategy: the fast heap for the built-in
-        // order, the policy-driven variant for a scripted one. Resolving a
-        // scripted strategy needs the `hooks` feature (a build without it can't
-        // invoke a hook, so it transparently uses the default order).
+        // order, the policy-driven variant for a scripted one.
         #[cfg(feature = "hooks")]
-        if let MergeStrategy::Scripted(hook_id) = &self.merge_strategy {
-            return self.merged_order_ids_with(&ScriptedMergePolicy::new(hook_id));
+        if let MergeStrategy::Scripted(policy) = &self.merge_strategy {
+            return self.merged_order_ids_with(policy);
         }
         self.heap_order_ids()
     }
@@ -1573,7 +1571,7 @@ impl MergePolicy for DefaultMergePolicy {
 }
 
 /// A [`MergePolicy`] whose tie-break decision is delegated to a scripted hook
-/// (rhai/Python/…) registered in the [`lunco_hooks`] registry under `hook_id`.
+/// (rhai/Python/…) registered under `hook_id` in one application's hook registry.
 ///
 /// The hook receives two entry maps `{ author, lamport, domain }` and returns a
 /// number `< 0`, `0`, or `> 0` (the `a` vs `b` ordering, C-`memcmp` convention).
@@ -1586,26 +1584,40 @@ impl MergePolicy for DefaultMergePolicy {
 /// adapter lives here (with the trait it fills) behind the `hooks` feature so the
 /// default build of the pure journal stays scripting-free.
 #[cfg(feature = "hooks")]
+#[derive(Clone, Debug)]
 pub struct ScriptedMergePolicy {
-    /// The [`lunco_hooks`] id whose hook decides the ordering.
+    /// The registry of the application that owns this journal.
+    pub hooks: lunco_hooks::HookRegistry,
+    /// The hook id whose implementation decides the ordering.
     pub hook_id: String,
 }
 
 #[cfg(feature = "hooks")]
 impl ScriptedMergePolicy {
-    /// Bind to the hook registered under `hook_id`.
-    pub fn new(hook_id: impl Into<String>) -> Self {
+    /// Bind to the hook registered under `hook_id` in `hooks`.
+    pub fn new(hooks: lunco_hooks::HookRegistry, hook_id: impl Into<String>) -> Self {
         Self {
+            hooks,
             hook_id: hook_id.into(),
         }
     }
 }
 
 #[cfg(feature = "hooks")]
+impl PartialEq for ScriptedMergePolicy {
+    fn eq(&self, other: &Self) -> bool {
+        self.hook_id == other.hook_id && self.hooks.same_registry(&other.hooks)
+    }
+}
+
+#[cfg(feature = "hooks")]
+impl Eq for ScriptedMergePolicy {}
+
+#[cfg(feature = "hooks")]
 impl MergePolicy for ScriptedMergePolicy {
     fn concurrent_cmp(&self, a: &JournalEntry, b: &JournalEntry) -> std::cmp::Ordering {
         let args = [entry_to_hookvalue(a), entry_to_hookvalue(b)];
-        match lunco_hooks::invoke_unclassified(&self.hook_id, &args) {
+        match self.hooks.invoke_unclassified(&self.hook_id, &args) {
             Some(Ok(v)) => match v.as_i64() {
                 Some(n) => n.cmp(&0),
                 // Wrong-shaped return → fall back rather than pick arbitrarily.
@@ -2473,8 +2485,9 @@ mod tests {
             }
         }
 
+        let hooks = lunco_hooks::HookRegistry::default();
         let hook_id = "test.merge.author_desc";
-        lunco_hooks::register(RegisteredHook {
+        hooks.register(RegisteredHook {
             id: hook_id.into(),
             backend: "rust".into(),
             deterministic: true,
@@ -2490,7 +2503,7 @@ mod tests {
         for e in &entries {
             j.append_remote(e.clone());
         }
-        let order = j.merged_order_ids_with(&ScriptedMergePolicy::new(hook_id));
+        let order = j.merged_order_ids_with(&ScriptedMergePolicy::new(hooks.clone(), hook_id));
         let pos = |a: &str, l: u64| {
             order
                 .iter()
@@ -2503,14 +2516,15 @@ mod tests {
         );
 
         // Unregistered hook id → ScriptedMergePolicy falls back to the default.
-        let fallback = j.merged_order_ids_with(&ScriptedMergePolicy::new("test.merge.absent"));
+        let fallback = j.merged_order_ids_with(&ScriptedMergePolicy::new(
+            hooks.clone(),
+            "test.merge.absent",
+        ));
         assert_eq!(
             fallback,
             j.merged_order_ids(),
             "absent hook falls back to default order"
         );
-
-        lunco_hooks::unregister(hook_id);
     }
 
     /// A remote entry that does NOT build on the current head (a divergent

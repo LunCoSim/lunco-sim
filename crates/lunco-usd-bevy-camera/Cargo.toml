@@ -16,7 +16,7 @@ lunco-embodiment-core = { path = "../lunco-embodiment-core" }
 lunco-core = { path = "../lunco-core" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 lunco-camera-core = { path = "../lunco-camera-core" }
-lunco-hooks = { path = "../lunco-hooks" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-spatial = { path = "../lunco-spatial" }
 lunco-render = { path = "../lunco-render" }
 lunco-time = { path = "../lunco-time" }

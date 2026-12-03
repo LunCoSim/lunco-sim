@@ -19,7 +19,7 @@
 //!
 //! ```ignore
 //! // any adapter registers a tool (script-callable; optionally executable)…
-//! lunco_tools::register(Arc::new(MyTool));
+//! registry.register(Arc::new(MyTool));
 //! // …lunco-tools-rhai binds it into an engine as `name::fn(...)`,
 //! // …lunco-tools-bevy runs it when the action is also executable.
 //! ```
@@ -27,7 +27,7 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 
 /// Lifecycle layer that owns a registered tool.
 ///
@@ -113,12 +113,12 @@ pub struct ToolInfo {
 type ToolLayers = HashMap<ToolScope, Arc<dyn Tool>>;
 
 #[derive(Default)]
-struct ToolRegistry {
+struct ToolLayerState {
     tools: HashMap<String, ToolLayers>,
     active_twin: Option<ToolScope>,
 }
 
-impl ToolRegistry {
+impl ToolLayerState {
     fn resolve<'a>(&'a self, layers: &'a ToolLayers) -> Option<(&'a ToolScope, &'a Arc<dyn Tool>)> {
         self.active_twin
             .iter()
@@ -138,155 +138,214 @@ impl ToolRegistry {
     }
 }
 
-fn registry() -> &'static RwLock<ToolRegistry> {
-    static R: OnceLock<RwLock<ToolRegistry>> = OnceLock::new();
-    R.get_or_init(RwLock::default)
+/// One App's layered tool registry.
+///
+/// Each App (simulation World) owns its own registry, so two Worlds in one
+/// process keep separate tools and separate active Twin overlays. `Clone` is
+/// an `Arc` bump: workers and script engines capture a clone of the owning
+/// App's handle. With the `bevy` feature the handle is a Bevy `Resource`.
+#[derive(Clone, Default)]
+#[cfg_attr(feature = "bevy", derive(bevy_ecs::resource::Resource))]
+pub struct ToolRegistry {
+    state: Arc<RwLock<ToolLayerState>>,
+    generation: Arc<AtomicU64>,
 }
 
-fn generation_cell() -> &'static AtomicU64 {
-    static G: AtomicU64 = AtomicU64::new(0);
-    &G
-}
-
-/// Register (or hot-replace) a tool by its [`Tool::name`]. Bumps the generation
-/// so runtime adapters know to re-bind. Safe from anywhere (host, command, test).
-pub fn register(tool: Arc<dyn Tool>) {
-    register_scoped(ToolScope::Application, tool);
-}
-
-/// Register (or hot-replace) a tool in an explicit lifecycle layer.
-pub fn register_scoped(scope: ToolScope, tool: Arc<dyn Tool>) {
-    let name = tool.name().to_owned();
-    let mut registry = registry()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let replaced = registry.tools.entry(name).or_default().insert(scope, tool);
-    generation_cell().fetch_add(1, Ordering::Relaxed);
-    drop(registry);
-    drop(replaced);
-}
-
-/// Select the active Twin overlay. `None` removes every Twin layer from the
-/// visible registry without touching the stored standard/core/application
-/// registrations.
-pub fn set_active_twin(twin: Option<String>) {
-    let mut registry = registry()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let scope = twin.map(ToolScope::Twin);
-    if registry.active_twin == scope {
-        return;
+impl ToolRegistry {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, ToolLayerState> {
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-    registry.active_twin = scope;
-    generation_cell().fetch_add(1, Ordering::Relaxed);
-}
 
-/// Remove every registration owned by one scope.
-pub fn unregister_scope(scope: &ToolScope) -> usize {
-    let mut registry = registry()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut removed = Vec::new();
-    registry.tools.retain(|_, layers| {
-        removed.extend(layers.remove(scope));
-        !layers.is_empty()
-    });
-    if !removed.is_empty() {
-        generation_cell().fetch_add(1, Ordering::Relaxed);
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, ToolLayerState> {
+        self.state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-    drop(registry);
-    removed.len()
-}
 
-/// Remove an application-owned tool by name and bump the binding generation.
-/// Explicit lifecycle owners should use [`unregister_scoped`] instead.
-pub fn unregister(name: &str) -> Option<Arc<dyn Tool>> {
-    unregister_scoped(&ToolScope::Application, name)
-}
-
-/// Remove one tool from an explicit layer.
-pub fn unregister_scoped(scope: &ToolScope, name: &str) -> Option<Arc<dyn Tool>> {
-    let mut registry = registry()
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let layers = registry.tools.get_mut(name)?;
-    let removed = layers.remove(scope)?;
-    if layers.is_empty() {
-        registry.tools.remove(name);
+    fn bump(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
     }
-    generation_cell().fetch_add(1, Ordering::Relaxed);
-    Some(removed)
-}
 
-/// Monotonic registry generation. Runtime adapters compare this against their
-/// last binding to detect changes to tool registrations or the active overlay.
-pub fn generation() -> u64 {
-    generation_cell().load(Ordering::Relaxed)
-}
+    /// Whether two handles name the same registry.
+    pub fn same_registry(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.state, &other.state)
+    }
 
-/// Every visible tool after scope resolution (clones the `Arc`s). Order
-/// unspecified.
-pub fn all() -> Vec<Arc<dyn Tool>> {
-    registry()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .visible()
-        .map(|(_, _, tool)| Arc::clone(tool))
-        .collect()
-}
+    /// Register (or hot-replace) an application-owned tool by its
+    /// [`Tool::name`]. Bumps the generation so runtime adapters re-bind.
+    pub fn register(&self, tool: Arc<dyn Tool>) {
+        self.register_scoped(ToolScope::Application, tool);
+    }
 
-/// A registered tool by name, if any.
-pub fn get(name: &str) -> Option<Arc<dyn Tool>> {
-    get_with_scope(name).map(|(_, tool)| tool)
-}
+    /// Register (or hot-replace) a tool in an explicit lifecycle layer.
+    pub fn register_scoped(&self, scope: ToolScope, tool: Arc<dyn Tool>) {
+        let name = tool.name().to_owned();
+        let mut state = self.write();
+        let replaced = state.tools.entry(name).or_default().insert(scope, tool);
+        self.bump();
+        drop(state);
+        drop(replaced);
+    }
 
-/// Resolve a tool and its lifecycle owner from the same registry snapshot.
-/// Queued consumers retain the scope and revalidate it before dispatch.
-pub fn get_with_scope(name: &str) -> Option<(ToolScope, Arc<dyn Tool>)> {
-    let registry = registry()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (scope, tool) = registry.resolve(registry.tools.get(name)?)?;
-    Some((scope.clone(), Arc::clone(tool)))
-}
+    /// Select the active Twin overlay. `None` removes every Twin layer from the
+    /// visible registry without touching the stored standard/core/application
+    /// registrations.
+    pub fn set_active_twin(&self, twin: Option<String>) {
+        let mut state = self.write();
+        let scope = twin.map(ToolScope::Twin);
+        if state.active_twin == scope {
+            return;
+        }
+        state.active_twin = scope;
+        self.bump();
+    }
 
-/// The layer that currently owns the visible tool, if any.
-pub fn active_scope(name: &str) -> Option<ToolScope> {
-    get_with_scope(name).map(|(scope, _)| scope)
-}
+    /// Remove every registration owned by one scope.
+    pub fn unregister_scope(&self, scope: &ToolScope) -> usize {
+        let mut state = self.write();
+        let mut removed = Vec::new();
+        state.tools.retain(|_, layers| {
+            removed.extend(layers.remove(scope));
+            !layers.is_empty()
+        });
+        if !removed.is_empty() {
+            self.bump();
+        }
+        drop(state);
+        removed.len()
+    }
 
-/// Sorted names of every registered tool.
-pub fn names() -> Vec<String> {
-    let mut names: Vec<_> = registry()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .visible()
-        .map(|(name, _, _)| name.clone())
-        .collect();
-    names.sort();
-    names
-}
+    /// Remove an application-owned tool by name and bump the binding
+    /// generation. Explicit lifecycle owners use [`Self::unregister_scoped`].
+    pub fn unregister(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.unregister_scoped(&ToolScope::Application, name)
+    }
 
-/// Discovery index (name + backend + function sigs) for every tool, sorted by
-/// name — the data behind a `ListTools`/`ListToolLibraries` API query.
-pub fn index() -> Vec<ToolInfo> {
-    let tools: Vec<_> = registry()
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .visible()
-        .map(|(name, scope, tool)| (name.clone(), scope.clone(), Arc::clone(tool)))
-        .collect();
-    let mut tools: Vec<_> = tools
-        .into_iter()
-        .map(|(name, scope, tool)| ToolInfo {
-            name,
-            backend: tool.backend().to_string(),
-            functions: tool.functions(),
-            scope: scope.identity(),
-        })
-        .collect();
-    tools.sort_by(|a, b| a.name.cmp(&b.name));
-    tools
+    /// Remove one tool from an explicit layer.
+    pub fn unregister_scoped(&self, scope: &ToolScope, name: &str) -> Option<Arc<dyn Tool>> {
+        let mut state = self.write();
+        let layers = state.tools.get_mut(name)?;
+        let removed = layers.remove(scope)?;
+        if layers.is_empty() {
+            state.tools.remove(name);
+        }
+        self.bump();
+        Some(removed)
+    }
+
+    /// Monotonic registry generation. Runtime adapters compare this against
+    /// their last binding to detect changes to registrations or the overlay.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    /// Every visible tool after scope resolution (clones the `Arc`s). Order
+    /// unspecified.
+    pub fn all(&self) -> Vec<Arc<dyn Tool>> {
+        self.read()
+            .visible()
+            .map(|(_, _, tool)| Arc::clone(tool))
+            .collect()
+    }
+
+    /// A registered tool by name, if any.
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.get_with_scope(name).map(|(_, tool)| tool)
+    }
+
+    /// Resolve a tool and its lifecycle owner from the same registry snapshot.
+    /// Queued consumers retain the scope and revalidate it before dispatch.
+    pub fn get_with_scope(&self, name: &str) -> Option<(ToolScope, Arc<dyn Tool>)> {
+        let state = self.read();
+        let (scope, tool) = state.resolve(state.tools.get(name)?)?;
+        Some((scope.clone(), Arc::clone(tool)))
+    }
+
+    /// The layer that currently owns the visible tool, if any.
+    pub fn active_scope(&self, name: &str) -> Option<ToolScope> {
+        self.get_with_scope(name).map(|(scope, _)| scope)
+    }
+
+    /// Sorted names of every visible tool.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self
+            .read()
+            .visible()
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Discovery index (name + backend + function sigs) for every tool, sorted
+    /// by name — the data behind a `ListToolLibraries` API query.
+    pub fn index(&self) -> Vec<ToolInfo> {
+        let tools: Vec<_> = self
+            .read()
+            .visible()
+            .map(|(name, scope, tool)| (name.clone(), scope.clone(), Arc::clone(tool)))
+            .collect();
+        let mut tools: Vec<_> = tools
+            .into_iter()
+            .map(|(name, scope, tool)| ToolInfo {
+                name,
+                backend: tool.backend().to_string(),
+                functions: tool.functions(),
+                scope: scope.identity(),
+            })
+            .collect();
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
+        tools
+    }
+
+    /// Every visible tool that can be armed as a click tool — i.e. exposes
+    /// [`UI_CLICK_FN`] — sorted by name.
+    ///
+    /// This is the palette's whole source of truth. Dropping a `.rhai` into
+    /// `assets/scripting/tools/` with an `on_click(context)` puts a button in
+    /// the editor, with no Rust involved on either side.
+    pub fn ui_click_tools(&self) -> Vec<ToolInfo> {
+        self.index()
+            .into_iter()
+            .filter(|t| t.functions.iter().any(|f| f == UI_CLICK_FN))
+            .collect()
+    }
+
+    /// Does tool `name` expose function signature `sig` (e.g. `"ui_hint/0"`)?
+    pub fn has_function(&self, name: &str, sig: &str) -> bool {
+        self.get(name)
+            .is_some_and(|t| t.functions().iter().any(|f| f == sig))
+    }
+
+    /// Resolve a callable one-argument hook and its authoritative registration
+    /// owner.
+    pub fn resolve_hook(&self, tool: &str, hook: &str) -> Result<ToolScope, String> {
+        if [tool, hook]
+            .iter()
+            .any(|id| id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        {
+            return Err(format!("invalid script-tool hook '{tool}::{hook}'"));
+        }
+        let (scope, registered) = self
+            .get_with_scope(tool)
+            .ok_or_else(|| format!("script tool '{tool}' is not registered"))?;
+        if !registered
+            .functions()
+            .iter()
+            .any(|f| f == &format!("{hook}/1"))
+        {
+            return Err(format!("script tool '{tool}' has no {hook}/1 handler"));
+        }
+        Ok(scope)
+    }
+
+    /// The textual source of a registered tool, when it is source-defined.
+    pub fn source(&self, name: &str) -> Option<String> {
+        self.get(name)
+            .and_then(|tool| tool.source().map(str::to_string))
+    }
 }
 
 /// The function a tool must expose to become a CLICK TOOL in the editor's Tools
@@ -306,49 +365,6 @@ pub const UI_CLICK_FN: &str = "on_click/1";
 pub const UI_LABEL_FN: &str = "ui_label/0";
 /// Optional hover text, as `ui_hint/0`.
 pub const UI_HINT_FN: &str = "ui_hint/0";
-
-/// Every registered tool that can be armed as a click tool — i.e. exposes
-/// [`UI_CLICK_FN`] — sorted by name.
-///
-/// This is the palette's whole source of truth. Dropping a `.rhai` into
-/// `assets/scripting/tools/` with an `on_click(context)` puts a button in the editor,
-/// with no Rust involved on either side.
-pub fn ui_click_tools() -> Vec<ToolInfo> {
-    index()
-        .into_iter()
-        .filter(|t| t.functions.iter().any(|f| f == UI_CLICK_FN))
-        .collect()
-}
-
-/// Does tool `name` expose function signature `sig` (e.g. `"ui_hint/0"`)?
-pub fn has_function(name: &str, sig: &str) -> bool {
-    get(name).is_some_and(|t| t.functions().iter().any(|f| f == sig))
-}
-
-/// Resolve a callable one-argument hook and its authoritative registration owner.
-pub fn resolve_hook(tool: &str, hook: &str) -> Result<ToolScope, String> {
-    if [tool, hook]
-        .iter()
-        .any(|id| id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
-    {
-        return Err(format!("invalid script-tool hook '{tool}::{hook}'"));
-    }
-    let (scope, registered) =
-        get_with_scope(tool).ok_or_else(|| format!("script tool '{tool}' is not registered"))?;
-    if !registered
-        .functions()
-        .iter()
-        .any(|f| f == &format!("{hook}/1"))
-    {
-        return Err(format!("script tool '{tool}' has no {hook}/1 handler"));
-    }
-    Ok(scope)
-}
-
-/// The textual source of a registered tool, when it is source-defined.
-pub fn source(name: &str) -> Option<String> {
-    get(name).and_then(|tool| tool.source().map(str::to_string))
-}
 
 #[cfg(test)]
 mod tests {
@@ -388,39 +404,51 @@ mod tests {
 
     #[test]
     fn register_then_discover() {
-        let gen0 = generation();
-        register(Arc::new(Dummy));
-        assert!(generation() > gen0, "register must bump the generation");
-        assert!(names().contains(&"dummy".to_string()));
-        let info = index().into_iter().find(|i| i.name == "dummy").unwrap();
+        let tools = ToolRegistry::default();
+        let gen0 = tools.generation();
+        tools.register(Arc::new(Dummy));
+        assert!(
+            tools.generation() > gen0,
+            "register must bump the generation"
+        );
+        assert!(tools.names().contains(&"dummy".to_string()));
+        let info = tools
+            .index()
+            .into_iter()
+            .find(|i| i.name == "dummy")
+            .unwrap();
         assert_eq!(info.backend, "test");
         assert_eq!(info.functions, vec!["f/1".to_string()]);
         // native tool → no source
-        assert_eq!(source("dummy"), None);
+        assert_eq!(tools.source("dummy"), None);
         // downcast hook recovers the concrete type
-        assert!(get("dummy").unwrap().as_any().is::<Dummy>());
+        assert!(tools.get("dummy").unwrap().as_any().is::<Dummy>());
     }
 
     #[test]
     fn visible_tool_is_resolved_by_scope_and_twin_shutdown_is_isolated() {
+        let tools = ToolRegistry::default();
         let name = "scoped_registry_probe";
-        register_scoped(ToolScope::Standard, Arc::new(ScopedDummy(name)));
-        register_scoped(ToolScope::Core, Arc::new(ScopedDummy(name)));
-        register_scoped(ToolScope::Application, Arc::new(ScopedDummy(name)));
-        assert_eq!(active_scope(name), Some(ToolScope::Application));
+        tools.register_scoped(ToolScope::Standard, Arc::new(ScopedDummy(name)));
+        tools.register_scoped(ToolScope::Core, Arc::new(ScopedDummy(name)));
+        tools.register_scoped(ToolScope::Application, Arc::new(ScopedDummy(name)));
+        assert_eq!(tools.active_scope(name), Some(ToolScope::Application));
 
         let twin = ToolScope::Twin("probe".into());
         let other = ToolScope::Twin("other_probe".into());
         let twin_tool: Arc<dyn Tool> = Arc::new(ScopedDummy(name));
-        register_scoped(twin.clone(), Arc::clone(&twin_tool));
-        register_scoped(other.clone(), Arc::new(ScopedDummy(name)));
-        set_active_twin(Some("probe".into()));
-        assert_eq!(active_scope(name), Some(twin.clone()));
-        let (scope, tool) = get_with_scope(name).expect("resolved Twin tool snapshot");
+        tools.register_scoped(twin.clone(), Arc::clone(&twin_tool));
+        tools.register_scoped(other.clone(), Arc::new(ScopedDummy(name)));
+        tools.set_active_twin(Some("probe".into()));
+        assert_eq!(tools.active_scope(name), Some(twin.clone()));
+        let (scope, tool) = tools
+            .get_with_scope(name)
+            .expect("resolved Twin tool snapshot");
         assert_eq!(scope, twin);
         assert!(Arc::ptr_eq(&tool, &twin_tool));
         assert_eq!(
-            index()
+            tools
+                .index()
                 .into_iter()
                 .find(|info| info.name == name)
                 .unwrap()
@@ -428,23 +456,24 @@ mod tests {
             scope.identity()
         );
         assert_eq!(
-            names()
+            tools
+                .names()
                 .into_iter()
                 .filter(|visible| visible == name)
                 .count(),
             1
         );
 
-        assert_eq!(unregister_scope(&twin), 1);
-        assert_eq!(active_scope(name), Some(ToolScope::Application));
-        set_active_twin(Some("other_probe".into()));
-        assert_eq!(active_scope(name), Some(other.clone()));
-        assert_eq!(unregister_scope(&other), 1);
-        set_active_twin(None);
-        unregister_scoped(&ToolScope::Application, name);
-        assert_eq!(active_scope(name), Some(ToolScope::Core));
-        unregister_scoped(&ToolScope::Core, name);
-        unregister_scoped(&ToolScope::Standard, name);
-        assert!(get(name).is_none());
+        assert_eq!(tools.unregister_scope(&twin), 1);
+        assert_eq!(tools.active_scope(name), Some(ToolScope::Application));
+        tools.set_active_twin(Some("other_probe".into()));
+        assert_eq!(tools.active_scope(name), Some(other.clone()));
+        assert_eq!(tools.unregister_scope(&other), 1);
+        tools.set_active_twin(None);
+        tools.unregister_scoped(&ToolScope::Application, name);
+        assert_eq!(tools.active_scope(name), Some(ToolScope::Core));
+        tools.unregister_scoped(&ToolScope::Core, name);
+        tools.unregister_scoped(&ToolScope::Standard, name);
+        assert!(tools.get(name).is_none());
     }
 }

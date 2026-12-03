@@ -58,6 +58,7 @@ pub struct AvatarCelestialCameraPlugin;
 
 impl Plugin for AvatarCelestialCameraPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<lunco_hooks::HookRegistry>();
         if !app.is_plugin_added::<lunco_camera_runtime::CameraRuntimePlugin>() {
             app.add_plugins(lunco_camera_runtime::CameraRuntimePlugin);
         }

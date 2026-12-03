@@ -162,8 +162,9 @@ pub fn discover_queries(registry: Option<&ApiQueryRegistry>) -> Vec<ApiQuerySche
 }
 
 /// Discover every link-collected hook contract and its active policy state.
-pub fn discover_hooks() -> Vec<HookSchema> {
-    lunco_hooks::catalog()
+pub fn discover_hooks(hooks: &lunco_hooks::HookRegistry) -> Vec<HookSchema> {
+    hooks
+        .catalog()
         .into_iter()
         .map(|hook| HookSchema {
             id: hook.id,
@@ -197,7 +198,7 @@ pub fn discover_schema(world: &World) -> ApiSchema {
     let visibility = world.get_resource::<ApiVisibility>();
     let commands = discover_commands(&registry_read, visibility);
     let queries = discover_queries(world.get_resource::<ApiQueryRegistry>());
-    let hooks = discover_hooks();
+    let hooks = discover_hooks(world.resource::<lunco_hooks::HookRegistry>());
     ApiSchema {
         commands,
         queries,
@@ -232,6 +233,7 @@ mod tests {
             lunco_core_runtime::LunCoCoreRuntimePlugin,
             lunco_telemetry_core::LunCoTelemetryCorePlugin,
         ));
+        app.init_resource::<lunco_hooks::HookRegistry>();
         let schema = discover_schema(app.world());
         // Schema should not crash; may be empty
         let _ = schema;

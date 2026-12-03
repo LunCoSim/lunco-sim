@@ -700,9 +700,9 @@ impl RenderingQualityProfiles {
         self.error.as_deref()
     }
 
-    /// Whether the hook registry has changed since this catalog was resolved.
-    pub fn is_stale(&self) -> bool {
-        self.generation != Some(lunco_hooks::generation())
+    /// Whether `hooks` has changed since this catalog was resolved from it.
+    pub fn is_stale(&self, hooks: &lunco_hooks::HookRegistry) -> bool {
+        self.generation != Some(hooks.generation())
     }
 
     /// Replace the complete catalog after the owner has validated every entry.
@@ -1507,7 +1507,7 @@ mod tests {
                     (RenderingQuality::High, high),
                 ],
                 RenderingQuality::High,
-                lunco_hooks::generation(),
+                0,
             )
             .unwrap();
         assert!(profiles.is_available());
@@ -1540,7 +1540,7 @@ mod tests {
                         (RenderingQuality::High, valid_profile()),
                     ],
                     RenderingQuality::High,
-                    lunco_hooks::generation(),
+                    0,
                 )
                 .is_err()
         );

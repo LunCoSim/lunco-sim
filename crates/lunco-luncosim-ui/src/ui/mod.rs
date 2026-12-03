@@ -361,20 +361,23 @@ fn sync_viewport_placeholder(
     workspace: Res<lunco_workspace::WorkspaceResource>,
     scripted_menus: Res<scripted_menus::ScriptedMenuBindings>,
     mut placeholder: ResMut<ViewportPlaceholder>,
+    tools: Res<lunco_tools::ToolRegistry>,
 ) {
     if !workspace.is_changed() && !scripted_menus.is_changed() {
         return;
     }
-    refresh_viewport_placeholder(&workspace, &scripted_menus, &mut placeholder);
+    refresh_viewport_placeholder(&workspace, &tools, &scripted_menus, &mut placeholder);
 }
 
 pub(super) fn refresh_viewport_placeholder(
     workspace: &lunco_workspace::WorkspaceResource,
+    tools: &lunco_tools::ToolRegistry,
     scripted_menus: &scripted_menus::ScriptedMenuBindings,
     placeholder: &mut ViewportPlaceholder,
 ) {
     let active_twin_id = workspace.active_twin.map(lunco_workspace::TwinId::raw);
-    let policy_actions = scripted_menus::viewport_actions_for(scripted_menus, active_twin_id);
+    let policy_actions =
+        scripted_menus::viewport_actions_for(tools, scripted_menus, active_twin_id);
     let guidance = scripted_menus::viewport_guidance_for(scripted_menus, active_twin_id);
     if active_twin_id.is_none() {
         set_welcome_actions(placeholder, policy_actions, guidance);
@@ -796,6 +799,7 @@ fn on_runtime_ui_action(
     mut commands: Commands,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
+    tools: Res<lunco_tools::ToolRegistry>,
 ) {
     if let Err(error) = trigger
         .event()
@@ -876,6 +880,7 @@ fn on_runtime_ui_action(
             let binding = match trigger.event().scope.lifetime {
                 lunco_core::InteractionLifetime::Owner => {
                     lunco_scripting_bridge_core::ToolHookBinding::for_owner(
+                        &tools,
                         "runtime_ui".to_owned(),
                         "on_action".to_owned(),
                         trigger.event().scope.owner_twin_id,
@@ -884,6 +889,7 @@ fn on_runtime_ui_action(
                 }
                 lunco_core::InteractionLifetime::Scene(_) => {
                     lunco_scripting_bridge_core::ToolHookBinding::for_scene(
+                        &tools,
                         "runtime_ui".to_owned(),
                         "on_action".to_owned(),
                         trigger.event().scope.owner_twin_id,

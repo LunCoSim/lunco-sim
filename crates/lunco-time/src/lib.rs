@@ -338,6 +338,7 @@ pub struct ApplySceneTimeSelection {
 /// candidates in `facts`. The policy decides; this function enforces the typed
 /// result contract before a clock owner applies it.
 pub fn select_scene_time(
+    hooks: &lunco_hooks::HookRegistry,
     facts: &H,
     transition_id: lunco_core::SceneTransitionId,
     context: lunco_core::RuntimeExecutionContext,
@@ -362,13 +363,14 @@ pub fn select_scene_time(
         .get("computer_time_tdb_jd")
         .and_then(H::as_f64)
         .filter(|value| value.is_finite() && *value != 0.0);
-    let decision = lunco_hooks::invoke_with_context(
-        SCENE_TIME_SELECTION_HOOK,
-        std::slice::from_ref(facts),
-        context,
-    )
-    .ok_or_else(|| format!("required policy `{SCENE_TIME_SELECTION_HOOK}` is unavailable"))?
-    .map_err(|error| format!("scene time policy failed: {error}"))?;
+    let decision = hooks
+        .invoke_with_context(
+            SCENE_TIME_SELECTION_HOOK,
+            std::slice::from_ref(facts),
+            context,
+        )
+        .ok_or_else(|| format!("required policy `{SCENE_TIME_SELECTION_HOOK}` is unavailable"))?
+        .map_err(|error| format!("scene time policy failed: {error}"))?;
     let source = decision
         .get("source")
         .and_then(H::as_str)

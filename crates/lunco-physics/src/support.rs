@@ -307,6 +307,7 @@ pub fn physics_initialization_facts(
 /// capability. Policies return `"accept"`, `"pause"`, or `"reject"`;
 /// rejection and malformed or unavailable policy results remain held errors.
 pub fn evaluate_initialization_policy(
+    hooks: &lunco_hooks::HookRegistry,
     policy: &PhysicsInitializationPolicy,
     facts: lunco_hooks::HookValue,
     context: Result<lunco_core::RuntimeExecutionContext, String>,
@@ -334,7 +335,7 @@ pub fn evaluate_initialization_policy(
                 .to_string(),
         );
     }
-    let Some(hook) = lunco_hooks::get(&hook_id) else {
+    let Some(hook) = hooks.get(&hook_id) else {
         return Err(format!(
             "initialization policy `{}` is selected but hook `{hook_id}` is not registered",
             policy.0
@@ -346,7 +347,7 @@ pub fn evaluate_initialization_policy(
             policy.0
         ));
     }
-    let decision = match lunco_hooks::invoke_with_context(hook_id, &[facts], context) {
+    let decision = match hooks.invoke_with_context(hook_id, &[facts], context) {
         None => {
             return Err(format!(
                 "initialization policy `{}` became unavailable before invocation",
