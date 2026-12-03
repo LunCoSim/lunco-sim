@@ -4,10 +4,10 @@
 //! member selection. This module combines those public results with the source
 //! AST facts LunCo's authoring and diagram consumers need.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rumoca_compile::{Session, compile::WorkspaceSymbolKind};
-use rumoca_ir_ast::{ClassDef, Component};
+use rumoca_ir_ast::{ClassDef, Component, StoredDefinition};
 
 use crate::{Causality, ClassType, ModelicaDefinitionExt, PredefinedComponentType};
 
@@ -110,21 +110,64 @@ pub fn class_definition(session: &mut Session, class_name: &str) -> Option<Class
 }
 
 fn class_definition_ref<'a>(session: &'a mut Session, class_name: &str) -> Option<&'a ClassDef> {
-    let target = session.class_lookup_query(class_name)?;
-    let leaf = crate::modelica_path_parts(&target).pop()?;
-    for symbol in session.workspace_symbol_query(&leaf) {
-        if symbol.name != leaf || !matches!(symbol.kind, WorkspaceSymbolKind::Class(_)) {
-            continue;
-        }
-        if let Some(class) = session
-            .get_document(&symbol.uri)
-            .and_then(|document| document.parsed())
-            .and_then(|definition| definition.class_by_path(&target))
-        {
-            return Some(class);
-        }
+    let target = resolve_class_name(session, class_name)?;
+    let uri = declaring_uri(session, &target)?;
+    declared_class(session.get_document(&uri)?.parsed()?, &target)
+}
+
+/// Resolve a class name to its declared identity. An exact top-level class owns
+/// its name; otherwise an unqualified name must be a unique suffix in Rumoca's
+/// session index.
+pub fn resolve_class_name(session: &mut Session, class_name: &str) -> Option<String> {
+    session.class_lookup_query(class_name).or_else(|| {
+        (!rumoca_core::has_top_level_dot(class_name)
+            && declaring_uri(session, class_name).is_some())
+        .then(|| class_name.to_owned())
+    })
+}
+
+/// Document that declares exactly `target`, including its `within` prefix.
+pub fn declaring_uri(session: &mut Session, target: &str) -> Option<String> {
+    let uris = class_uris_by_leaf(session, target)?;
+    declaring_uri_among(session, &uris, target)
+}
+
+/// Documents that declare any class sharing `target`'s leaf name.
+fn class_uris_by_leaf(session: &mut Session, target: &str) -> Option<Vec<String>> {
+    let leaf = crate::modelica_path_parts(target).pop()?;
+    Some(
+        session
+            .workspace_symbol_query(&leaf)
+            .into_iter()
+            .filter(|symbol| {
+                symbol.name == leaf && matches!(symbol.kind, WorkspaceSymbolKind::Class(_))
+            })
+            .map(|symbol| symbol.uri)
+            .collect(),
+    )
+}
+
+fn declaring_uri_among(session: &Session, uris: &[String], target: &str) -> Option<String> {
+    uris.iter()
+        .find(|uri| {
+            session
+                .get_document(uri)
+                .and_then(|document| document.parsed())
+                .is_some_and(|definition| declared_class(definition, target).is_some())
+        })
+        .cloned()
+}
+
+fn declared_class<'a>(definition: &'a StoredDefinition, target: &str) -> Option<&'a ClassDef> {
+    if let Some(within) = definition.within.as_ref().map(ToString::to_string)
+        && !within.is_empty()
+        && !target
+            .strip_prefix(within.as_str())
+            .is_some_and(|relative| relative.starts_with('.'))
+    {
+        return None;
     }
-    None
+    definition.class_by_path(target)
 }
 
 /// Project Rumoca's inherited member selection into the source facts consumed
@@ -133,12 +176,70 @@ pub fn component_declarations(
     session: &mut Session,
     class_name: &str,
 ) -> Option<Vec<ResolvedComponentDeclaration>> {
-    let target = session.class_lookup_query(class_name)?;
+    component_declarations_inner(session, class_name, &mut HashSet::new())
+}
+
+fn component_declarations_inner(
+    session: &mut Session,
+    class_name: &str,
+    visiting: &mut HashSet<String>,
+) -> Option<Vec<ResolvedComponentDeclaration>> {
+    let Some(target) = session.class_lookup_query(class_name) else {
+        return top_level_component_declarations(session, class_name, visiting);
+    };
     let members = session.class_component_members_query(&target);
     let mut declarations = Vec::with_capacity(members.len());
+    // Inherited members share a few declaring classes; locate each document once.
+    let mut declaring_uris = HashMap::<String, String>::new();
     for (name, _) in members {
-        declarations.push(component_declaration(session, &target, &name)?);
+        let (declaring_class, _) = session.class_component_member_info_query(&target, &name)?;
+        let uri = match declaring_uris.get(&declaring_class) {
+            Some(uri) => uri.clone(),
+            None => {
+                let uri = declaring_uri(session, &declaring_class)?;
+                declaring_uris.insert(declaring_class.clone(), uri.clone());
+                uri
+            }
+        };
+        let component = declared_class(session.get_document(&uri)?.parsed()?, &declaring_class)?
+            .components
+            .get(&name)?
+            .clone();
+        declarations.push(project_component(session, declaring_class, component)?);
     }
+    Some(declarations)
+}
+
+/// Members of a top-level class whose short name is also declared inside a
+/// package. Rumoca's name-keyed member queries cannot address that class, so
+/// its own declarations are joined to the members selected for each base.
+fn top_level_component_declarations(
+    session: &mut Session,
+    class_name: &str,
+    visiting: &mut HashSet<String>,
+) -> Option<Vec<ResolvedComponentDeclaration>> {
+    let class = class_definition(session, class_name)?;
+    if !visiting.insert(class_name.to_owned()) {
+        return None;
+    }
+    let mut declarations = Vec::<ResolvedComponentDeclaration>::new();
+    for extend in &class.extends {
+        let base = resolve_class_in_scope(session, class_name, &extend.base_name.to_string())?;
+        for member in component_declarations_inner(session, &base, visiting)? {
+            declarations.retain(|known| known.component.name != member.component.name);
+            declarations.push(member);
+        }
+        declarations.retain(|member| !extend.break_names.contains(&member.component.name));
+    }
+    for component in class.components.values() {
+        declarations.retain(|known| known.component.name != component.name);
+        declarations.push(project_component(
+            session,
+            class_name.to_owned(),
+            component.clone(),
+        )?);
+    }
+    visiting.remove(class_name);
     Some(declarations)
 }
 
@@ -147,9 +248,22 @@ fn component_declaration(
     class_name: &str,
     name: &str,
 ) -> Option<ResolvedComponentDeclaration> {
+    if session.class_lookup_query(class_name).is_none() {
+        return component_declarations(session, class_name)?
+            .into_iter()
+            .find(|member| member.component.name == name);
+    }
     let (declaring_class, _) = session.class_component_member_info_query(class_name, name)?;
     let class = class_definition_ref(session, &declaring_class)?;
     let component = class.components.get(name)?.clone();
+    project_component(session, declaring_class, component)
+}
+
+fn project_component(
+    session: &mut Session,
+    declaring_class: String,
+    component: Component,
+) -> Option<ResolvedComponentDeclaration> {
     let prefixes =
         resolve_type_prefixes(session, &declaring_class, &component.type_name.to_string())?;
     let effective_causality = if matches!(component.causality, Causality::Empty) {
@@ -174,7 +288,7 @@ pub fn component_reference(
     class_name: &str,
     reference: &str,
 ) -> Option<ResolvedComponentReference> {
-    let mut current_class = session.class_lookup_query(class_name)?;
+    let mut current_class = resolve_class_name(session, class_name)?;
     let mut inherited_variability = None;
     let mut is_indexed = false;
     let mut is_protected = false;
@@ -238,14 +352,18 @@ fn resolve_type_prefixes_inner(
         });
     }
 
-    let qualified = scoped_type_resolution_candidates(session, scope, raw_name)
-        .into_iter()
-        .find_map(|candidate| session.class_lookup_query(&candidate))?;
+    let (uri, qualified) = match lexical_class(session, scope, raw_name) {
+        Some(found) => found,
+        None => {
+            let qualified = resolve_class_name(session, raw_name)?;
+            (declaring_uri(session, &qualified)?, qualified)
+        }
+    };
     if !visiting.insert(qualified.clone()) {
         return None;
     }
 
-    let class = class_definition(session, &qualified)?;
+    let class = declared_class(session.get_document(&uri)?.parsed()?, &qualified)?.clone();
     let primitive_alias = class.components.is_empty()
         && matches!(
             class.class_type,
@@ -288,39 +406,68 @@ fn resolve_type_prefixes_inner(
     Some(result)
 }
 
-/// Complete Rumoca's type candidates with the package scopes that contain the
-/// declaring class. Rumoca returns a bare candidate for sibling classes in a
-/// `within Package;` source file; the session lookup resolves that bare name
-/// only when it is globally unique. Trying enclosing packages first preserves
-/// Modelica lexical scope when another package declares the same leaf name.
-fn scoped_type_resolution_candidates(
+/// Resolve a class reference from the lexical scope of `scope`. A name without a
+/// lexical declaration may still be a unique suffix in the session index.
+pub fn resolve_class_in_scope(
     session: &mut Session,
     scope: &str,
     raw_name: &str,
-) -> Vec<String> {
-    let candidates = session.class_type_resolution_candidates_in_class_query(scope, raw_name);
-    let mut scoped = Vec::with_capacity(candidates.len() + 2);
-    let mut seen = HashSet::new();
+) -> Option<String> {
+    lexical_class(session, scope, raw_name)
+        .map(|(_, qualified)| qualified)
+        .or_else(|| resolve_class_name(session, raw_name))
+}
 
-    for candidate in candidates {
-        if candidate == raw_name
-            && !raw_name.starts_with('.')
-            && rumoca_core::parent_scope(raw_name).is_none()
+/// Find the document and identity a reference names by Modelica lexical scope:
+/// each enclosing class or package contributes its declarations, then its
+/// imports, and the global name comes last. Rumoca's candidate query reads the
+/// imports of one class only, while a package's imports also apply to members
+/// stored in separate `within` files. One symbol query on the leaf answers every
+/// scope.
+pub(crate) fn lexical_class(
+    session: &mut Session,
+    scope: &str,
+    raw_name: &str,
+) -> Option<(String, String)> {
+    let uris = class_uris_by_leaf(session, raw_name)?;
+    if let Some(global) = raw_name.strip_prefix('.') {
+        return declaring_uri_among(session, &uris, global).map(|uri| (uri, global.to_owned()));
+    }
+    let scopes: Vec<&str> =
+        std::iter::successors((!scope.is_empty()).then_some(scope), |enclosing| {
+            rumoca_core::parent_scope(enclosing)
+        })
+        .collect();
+    let declared: Vec<String> = scopes
+        .iter()
+        .map(|enclosing| format!("{enclosing}.{raw_name}"))
+        .collect();
+    for (enclosing, candidate) in scopes.iter().zip(&declared) {
+        if let Some(uri) = declaring_uri_among(session, &uris, candidate) {
+            return Some((uri, candidate.clone()));
+        }
+        let candidates = if rumoca_core::has_top_level_dot(enclosing)
+            || session.class_lookup_query(enclosing).is_some()
         {
-            let mut parent = rumoca_core::parent_scope(scope);
-            while let Some(parent_scope) = parent {
-                let candidate = format!("{parent_scope}.{raw_name}");
-                if seen.insert(candidate.clone()) {
-                    scoped.push(candidate);
-                }
-                parent = rumoca_core::parent_scope(parent_scope);
+            session.class_type_resolution_candidates_in_class_query(enclosing, raw_name)
+        } else if let Some(uri) = declaring_uri(session, enclosing) {
+            session.class_type_resolution_candidates_query(&uri, enclosing, raw_name)
+        } else {
+            continue;
+        };
+        for imported in candidates {
+            if imported == raw_name || declared.contains(&imported) {
+                continue;
+            }
+            // A renamed import changes the leaf the symbols were selected by.
+            if let Some(uri) = declaring_uri_among(session, &uris, &imported)
+                .or_else(|| declaring_uri(session, &imported))
+            {
+                return Some((uri, imported));
             }
         }
-        if seen.insert(candidate.clone()) {
-            scoped.push(candidate);
-        }
     }
-    scoped
+    declaring_uri_among(session, &uris, raw_name).map(|uri| (uri, raw_name.to_owned()))
 }
 
 #[cfg(test)]
@@ -440,5 +587,73 @@ mod tests {
                 .iter()
                 .any(|member| member.component.name == "bValue")
         );
+    }
+
+    #[test]
+    fn package_imports_apply_to_members_in_separate_files() {
+        let mut session = Session::default();
+        for (uri, source) in [
+            (
+                "Lib/package.mo",
+                "within; package Lib import Lib.Units.SI; end Lib;",
+            ),
+            (
+                "Lib/Units.mo",
+                "within Lib; package Units package SI type Voltage = Real; end SI; end Units;",
+            ),
+            (
+                "Lib/Parts/package.mo",
+                "within Lib; package Parts end Parts;",
+            ),
+            (
+                "Lib/Parts/Source.mo",
+                "within Lib.Parts; model Source parameter SI.Voltage V; end Source;",
+            ),
+            (
+                "Lib/Parts/Broken.mo",
+                "within Lib.Parts; model Broken parameter SI.Missing V; end Broken;",
+            ),
+        ] {
+            session
+                .add_document(uri, source)
+                .expect("fixture admission");
+        }
+        let members = component_declarations(&mut session, "Lib.Parts.Source")
+            .expect("enclosing package import resolves");
+        assert_eq!(members[0].type_name, "Lib.Units.SI.Voltage");
+        assert!(component_declarations(&mut session, "Lib.Parts.Broken").is_none());
+    }
+
+    #[test]
+    fn top_level_class_owns_a_name_reused_inside_a_library() {
+        let mut session = Session::default();
+        for (uri, source) in [
+            (
+                "Lib.mo",
+                "package Lib model Plant Real library; end Plant; model Base Real kept; Real dropped; end Base; end Lib;",
+            ),
+            (
+                "LibMember.mo",
+                "within Lib.Examples; model Plant Real other; end Plant;",
+            ),
+            (
+                "doc.mo",
+                "model Plant extends Lib.Base(break dropped); Lib.Plant child; end Plant;",
+            ),
+        ] {
+            session
+                .add_document(uri, source)
+                .expect("fixture admission");
+        }
+        let members =
+            component_declarations(&mut session, "Plant").expect("exact top-level class resolves");
+        let names: Vec<_> = members
+            .iter()
+            .map(|member| (member.component.name.as_str(), member.type_name.as_str()))
+            .collect();
+        assert_eq!(names, [("kept", "Real"), ("child", "Lib.Plant")]);
+
+        session.remove_document("doc.mo");
+        assert!(component_declarations(&mut session, "Plant").is_none());
     }
 }

@@ -10,7 +10,6 @@
 //! - **Connection Diagram**: Like block diagram but connector nodes expanded
 //! - **Package Hierarchy**: Packages as subsystem nodes with containment edges
 //!
-use lunco_modelica_ast::ModelicaDefinitionExt;
 use lunco_modelica_ast::diagram_model::{
     ComponentGraph, ComponentPort, EdgeKind, NodeId, NodeKind, PortDirection,
 };
@@ -53,26 +52,8 @@ pub struct DiagramClass {
 
 /// Resolve a class's source owner through the shared session symbol index.
 pub fn class_source_uri(session: &mut Session, target: &str) -> Result<String, String> {
-    let parts = lunco_modelica_ast::modelica_path_parts(target);
-    let leaf = parts.last().map(String::as_str).unwrap_or(target);
-    for symbol in session.workspace_symbol_query(leaf) {
-        if symbol.name != leaf
-            || !matches!(
-                symbol.kind,
-                rumoca_compile::compile::WorkspaceSymbolKind::Class(_)
-            )
-        {
-            continue;
-        }
-        let declares_target = session
-            .get_document(&symbol.uri)
-            .and_then(|document| document.parsed())
-            .is_some_and(|definition| definition.class_by_path(target).is_some());
-        if declares_target {
-            return Ok(symbol.uri);
-        }
-    }
-    Err(format!("Modelica source for `{target}` is unavailable"))
+    lunco_modelica_ast::rumoca_adapter::declaring_uri(session, target)
+        .ok_or_else(|| format!("Modelica source for `{target}` is unavailable"))
 }
 
 // Component declarations already include inherited members. Connections must
