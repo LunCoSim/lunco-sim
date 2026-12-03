@@ -1,0 +1,209 @@
+# 63 — Simulation Thread Ownership
+
+> Status: Design · Nothing in this document is implemented · Audience: contributors changing the application hosts, simulation composition, presentation, networking or real-time I/O
+
+[`62`](62-deterministic-runtime-and-async-boundaries.md) owns the determinism
+contract and requires the whole causal tick to have one owner. This document
+owns the thread topology, the boundary between the two Worlds, and the order in
+which the current code can move to it.
+
+## 1. Decision
+
+Run the complete authoritative tick in its own `App`/`World` on a dedicated
+simulation thread. The window `World` stays on the OS main thread, reads
+immutable tick-stamped snapshots and sends typed commands. Neither side waits
+for the other.
+
+Moving only Avian is rejected. Commands, Rhai, co-simulation and USD admission
+read and write the same `World` during the tick, so the window would have to
+wait for the solver. It would also leave about half the tick where it is (§2).
+
+## 2. What the split buys
+
+Crater Cup, High, 1600×1000, uncapped, GTX 1070 Ti, i7-8700K (6 cores,
+12 threads), uninstrumented release builds. Each row pools three 240-frame
+histories taken late in one run. Frames are divided at 6.8 ms.
+
+| Run | FPS | Short frames | Long frames | Long share | 60 Hz / FPS |
+|---|---:|---:|---:|---:|---:|
+| `bench_ab1_sched` | 148.6 | 5.27 ms | 8.87 ms | 40.6% | 40.4% |
+| `bench_ab2_sched` | 150.4 | 5.17 ms | 8.86 ms | 40.0% | 39.9% |
+| `bench_ab3_sched` | 148.4 | 5.24 ms | 8.94 ms | 40.6% | 40.4% |
+| `bench_wk4_wake2` | 157.8 | 5.20 ms | 8.19 ms | 38.1% | 38.0% |
+
+The long-frame share equals the tick rate divided by the frame rate, so a long
+frame is a frame that contains a fixed tick. In `wake2` the tick service p50 is
+2.85 ms and the gap between frame groups is 2.99 ms. One Avian step in that run
+takes about 1.46 ms.
+
+- **Expected ceiling from the split alone: about 190 FPS** (5.2 ms), from about
+  150. This is inferred from the short frames. It excludes snapshot cost and
+  extra CPU contention, and no prototype has measured it.
+- **The larger gain is frame consistency.** The 3–3.7 ms alternation disappears,
+  and a slow tick, catch-up burst or time-warp no longer delays input or drawing.
+- **Simulation rate stops depending on FPS.** The
+  [Griffin profile](../reviews/2026-12-02-griffin-frame-gpu-and-cosim-profile.md)
+  records 0.82× speed and a 21 s backlog at 55 FPS under Tracy.
+- **Frames beyond that need separate work.** In the Crater Cup Tracy capture
+  (instrumented, proportions only) the render thread takes 5.9 ms per frame and
+  the main thread's `PostUpdate`, `Update` and `PreUpdate` take 3.6, 2.0 and
+  1.6 ms. Simulation admission systems that leave those schedules reduce them
+  by an amount nobody has measured.
+
+## 3. Threads
+
+| Thread | Owns | Waits on |
+|---|---|---|
+| Main | OS events, egui, cameras, window `World`, extraction | Render handoff only |
+| Render | Bevy `RenderApp` and presentation (exists) | Extracted frame |
+| Simulation, one per live world | Sim `App`, fixed clock, Avian, co-simulation commit, simulation Rhai, USD stage, command admission | Next tick deadline or participant receipt |
+| Modelica lanes, FMI worker | Solver sessions (exist) | Work lanes |
+| Compute pool | Parallel queries, render preparation, Avian parallel phases | — |
+| AsyncCompute and IO pools | Parsing, baking, assets, terrain LOD (exist) | — |
+| Network | Transport, per-peer interest, diff and encoding | Snapshots, sockets |
+| Device I/O, one per HIL bus | Blocking device calls and timestamps | Device |
+
+Rules:
+
+- Build, run and drop the sim `App` on its own thread. `CanonicalStages` holds an
+  `Rc`-backed OpenUSD stage and `SoilModelicaCache` is also `NonSend`, so the
+  `App` cannot be built elsewhere and moved.
+- Bevy's task pools are process-global and the first initializer fixes their
+  size. Two Apps share Compute. A thread waiting in a pool scope can be given
+  unrelated pool tasks, which would put render work inside a tick. Measure tick
+  p99 with and without render load before choosing the sim thread's width.
+- On six cores the main, render and sim threads take three. Modelica sizes its
+  preparation and live lanes from `cores - 2` (maximum six each), so budget
+  lanes and pools together.
+- Only the sim `App` installs Modelica execution and FMI. A second installation
+  duplicates their threads.
+
+## 4. Boundary
+
+```text
+window World                                   simulation World
+  input, panels, tools --- commands ---------->  admission at a tick boundary
+  panels, interpolation <-- latest snapshot ---  published after FixedLast
+  acks, events, telemetry <-- bounded queue ---  ordered, never blocks the tick
+```
+
+**Snapshot.** One immutable `Arc` per completed tick. The window keeps the last
+two and interpolates between them, the same one-interval presentation delay as
+today. Contents:
+
+- `SimTick`, scene generation, clocks, transport, holds, readiness and faults;
+- f64 position, full-precision rotation and velocities for every moving body,
+  articulated link and wheel, keyed by `GlobalEntityId`;
+- engine exposures, link state and raycast observations;
+- visual properties written by the tick (shader parameters, lights, suspension
+  and wheel visuals);
+- port and Modelica values only for rows the window subscribed to.
+
+State is latest-wins. Acknowledgements, lifecycle edges and telemetry are
+ordered and travel separately. A full queue is reported and never stalls a tick.
+The network `SnapshotMsg` is not this type: it runs at 20 Hz by default, packs
+rotation into 32 bits and omits links, ports and co-simulation state.
+
+**Commands.** Reuse the owned `ApiCommandEvent` with global ids and
+`SessionInputRecord` for tick-targeted input. The sim side assigns the tick at
+admission, because a record that misses its tick is an error today. Each of the
+roughly 300 commands and 100 query providers gets one declared owner: simulation
+or window. Those counts come from text search.
+
+**Identity.** Authored content derives the same `GlobalEntityId` from its asset
+and prim path in both Worlds. Runtime spawns receive their id from the sim; the
+window never mints one. Raw `Entity` values never cross.
+
+**USD.** The sim owns the editable stage. The window composes its own read-only
+stage from the same admitted source and applies the sim's committed operations
+in order. It does not show a snapshot from a scene generation it has not
+projected. The memory and load-time cost of two stages is unmeasured and decides
+whether immutable projection plans must replace the second stage (§6, stage 3).
+
+**Spatial queries.** Camera arms and placement tools need synchronous casts. The
+window mirrors collider shapes and poses with no solver. The sim revalidates any
+placement before committing it.
+
+**Browser.** There is no simulation thread on the page host. The same boundary
+runs both Worlds in turn on one thread. This is an explicit driver, also used by
+stage 4 and by tests.
+
+## 5. Blockers found in the current code
+
+| Blocker | Where | Resolution |
+|---|---|---|
+| Process-global hook registry and policy bindings | [`lunco-hooks`](../../crates/lunco-hooks/src/lib.rs) | Per-World handle. Two Apps overwrite each other's policies |
+| Process-global tool registry and active Twin | [`lunco-tools`](../../crates/lunco-tools/src/lib.rs) | Per-World handle |
+| `GLOBAL_ENGINE`, first App wins | [`engine_resource.rs`](../../crates/lunco-modelica-core/src/engine_resource.rs) | Pass the handle to off-thread readers |
+| `!Send` stage read by simulation and editor | [`canonical.rs`](../../crates/lunco-usd-bevy-stage/src/canonical.rs) | §4 USD |
+| One prim is one entity with body, transform and mesh | `lunco-usd-bevy`, `lunco-usd-avian` | Split the projector into structure, physics and visual plugins |
+| Gizmo drag swaps `RigidBody` and writes poses outside the tick | `lunco-luncosim-edit-gizmo-ui` | Sim-owned begin, update and end drag commands |
+| USD animation samples presentation time, including bodies | `lunco-usd-bevy-animation` | Sample bodies on the tick and visuals in the window |
+| UI and presentation Rhai lanes receive the live `World` | `lunco-scripting-rhai-runtime` | Assign each lane a World; crossings become commands |
+| Presentation code raises `RuntimeFaults`, which stops ticks | render, camera and terrain visualization | Typed fault report |
+| Modelica run and compile handlers live in the UI crate | `lunco-modelica-ui` | Move them beside the execution owner |
+| Plugins read process arguments and bind ports | API transport, networking, simulation | Pass composition settings in |
+| A second `LogPlugin` cannot install its logger | Bevy | Only the process host installs it |
+
+What already fits: UI time control uses typed commands, `PanelCtx` mostly reads
+immutably, and the headless host already runs the simulation plugins without a
+window. Its runner already waits on tick deadlines and participant receipts.
+
+## 6. Migration
+
+Each stage keeps the application working. Delete the old path of a subsystem in
+the stage that moves it.
+
+1. **World-scoped globals.** Hooks, tools and the Modelica engine handle. Gate:
+   two headless Apps in one process load different Twins and keep their own
+   policies.
+2. **Snapshot and command ownership in one World.** Publish the snapshot after
+   `FixedLast`, move readers to it, convert the direct writers in §5, and
+   declare an owner for every command and query. Gate: snapshot cost per tick is
+   measured and no presentation crate queries a moved simulation type.
+3. **Split composition.** Separate authority, projection and presentation
+   plugins, and measure a second read-only stage. Gate: headless scene tests pass
+   without visual plugins.
+4. **Two Worlds, one thread.** Step them in turn. Gate: deterministic profiles
+   match the single-World states byte for byte, and scene load, reload and
+   teardown pass.
+5. **Simulation thread.** Give the sim App the headless runner, then remove
+   simulation service from `native_simulation_host.rs`. Gate: tick cadence holds
+   while the window is stalled, frame times lose the two-group pattern, and the
+   stage 4 states are unchanged.
+6. **More consumers.** Network thread, several in-process worlds and device I/O.
+
+The `!Send` stage, the prim projector and Rhai lanes carry the most risk. Stage 1
+is small, safe on its own and required by everything after it.
+
+## 7. Several worlds, networking, SIL and HIL
+
+- **Several worlds today: separate processes.** The headless host and its API
+  already support this, with crash isolation and separate task pools. Use it for
+  batch runs and parameter sweeps. In-process worlds need stage 1 for correct
+  policies and stage 5 for threads. They suit a few live worlds sharing one
+  window.
+- **Network connections.** One server already serves many peers with per-peer
+  interest and diffing. Moving that work to a network thread that reads
+  snapshots makes tick time independent of peer count. Joining clients keep the
+  existing protocol.
+- **SIL.** The unpaced driver advances the same ticks in lockstep with FMI or
+  controller processes. FMUs currently share one serial worker, and a hung
+  `fmi3DoStep` holds the simulation because the call has no timeout. Add both a
+  timeout policy and per-FMU lanes before relying on this.
+- **HIL.** No device I/O exists: `lunco-hardware` is one sensor-to-port system.
+  Each bus needs its own I/O thread that timestamps samples. The tick latches
+  inputs at its start and releases outputs after commit, giving fixed latency.
+  Late or missing samples follow an authored policy (hold, fault or stop) and are
+  counted. The pacer must accept an external master clock.
+- **Real-time limit.** Windows and ordinary Linux can give measured soft
+  real-time only. Loops needing microsecond guarantees stay on the device or an
+  RT host, with this simulator exchanging at tick boundaries.
+
+## 8. Evidence limits
+
+Source facts were read at `cc989dc93`. Frame figures come from saved runs under
+the performance clone's `target/perf/`; `wake2` includes the parked-vehicle sleep
+change that is not in that commit. No application was built or run for this
+design. Global state inside OpenUSD, Rumoca and Avian was not audited, nor was
+the availability of an in-process lightyear transport.

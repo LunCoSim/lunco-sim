@@ -1884,7 +1884,8 @@ These findings and their owner-specific file evidence are maintained in
    `on_start` at `SimTick=0` and the first `on_tick` at `SimTick=1`. Measure the
    serial and any deterministic parallel solver profile before selecting the
    production default.
-8. **Real-time owner isolation.** Route main-world command reads/writes through
+8. **Real-time owner isolation.** [63](63-simulation-thread-ownership.md) owns
+   the thread topology and staged order. Route main-world command reads/writes through
    typed tick-stamped requests and immutable snapshots, then move the whole
    authoritative tick to one paced simulation owner. Keep fixed `dt`, report
    deadline misses/backlog, and let realtime, unpaced capture, and test drivers
