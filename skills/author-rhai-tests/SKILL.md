@@ -212,7 +212,9 @@ contract. The Bash and PowerShell matrices in
 `scripts/test-deterministic-physics-profiles.sh` and
 `scripts/test-deterministic-physics-profiles.ps1` invoke the production test
 for each profile and stop on a nonzero exit; they do not parse logs or compare
-JSON. Rhai print/log lines remain diagnostics.
+JSON. The Windows matrix waits for the GUI-subsystem executable and reads its
+exit code from the process, because the PowerShell call operator does neither.
+Rhai print/log lines remain diagnostics.
 
 When refreshing that reference, capture an identified pre-change production
 artifact, then require its uninstrumented authored gate to replay every profile

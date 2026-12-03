@@ -121,10 +121,11 @@ fn modelica_clock_state(rovers, capture_values, profile, tick, kind) {
                         let fields = modelica_state_fields(variables);
                         emit("DETERMINISM_STATE_EVIDENCE", #{ profile: profile,
                             kind: kind, tick: tick.to_string(), identity: state_scalar(lane_x), value: fields });
-                        if profile != "" {
-                            let current = modelica_reference_failure(profile, kind,
+                        // Only the first mismatch is reported. Comparing every later
+                        // rover as well can exhaust the script operation budget.
+                        if profile != "" && failure == "" {
+                            failure = modelica_reference_failure(profile, kind,
                                 tick, state_scalar(lane_x), fields);
-                            if failure == "" && current != "" { failure = current; }
                         }
                     }
                 } else {

@@ -135,10 +135,12 @@ try {
             '--threads', $runProfile.Threads,
             '--jitter', $runProfile.Jitter,
             '--seed', $runProfile.Seed,
-            '--determinism-reference', $reference
+            '--determinism-reference', ('"{0}"' -f $reference)
         )
-        & $binary @arguments
-        $profileExitCode = $LASTEXITCODE
+        # luncosim.exe is a GUI-subsystem program on Windows, so the call operator
+        # neither waits for it nor sets its exit code. Wait for the process itself.
+        $process = Start-Process -FilePath $binary -ArgumentList $arguments -PassThru -Wait -NoNewWindow
+        $profileExitCode = $process.ExitCode
         if ($profileExitCode -ne 0) {
             [Console]::Error.WriteLine("Determinism profile $($runProfile.Name) failed with exit $profileExitCode")
             $failedExitCode = $profileExitCode
