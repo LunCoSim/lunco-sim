@@ -1984,6 +1984,17 @@ holds. Completion does not change requested transport state or accumulate wall
 waiting time into simulation catch-up ticks.
 
 
+## Frame schedule executors
+
+`lunco-luncosim-ui::frame_schedules` selects Bevy's native
+`SingleThreadedExecutor` for the windowed application's `First`, `PreUpdate`,
+`Update`, `PostUpdate` and `Last` schedules, the presentation-clock
+`InteractionSchedule` and the egui primary context pass. Their systems are
+numerous and short, so worker dispatch costs more than it returns. Declared
+system order, parallel queries, fixed-step schedules, the render world and
+Modelica workers are unchanged, and headless hosts keep their own executors. This is a generic
+execution mechanism with no authored decision, so it needs no Rhai hook.
+
 ## GPU application shutdown
 
 `lunco-luncosim-ui::render_shutdown` owns the GPU-backed process lifetime.

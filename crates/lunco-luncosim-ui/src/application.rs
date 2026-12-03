@@ -566,6 +566,7 @@ pub fn run_gui() -> AppExit {
 
     apply_render_quality_override(&mut app, render_quality);
     crate::render_shutdown::install(&mut app);
+    crate::frame_schedules::install(&mut app);
 
     // Return the AppExit so a non-zero exit (e.g. the startup-scene fail-loud
     // guard's `AppExit::error()`) propagates to the process exit code.

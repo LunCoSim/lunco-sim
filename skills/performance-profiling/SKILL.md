@@ -787,6 +787,12 @@ single-thread executor for the surrounding physical commit chain. Attribute
 that outer schedule separately from `PhysicsSchedule` and geometry preparation.
 Keep native parallel queries, Modelica worker pools and authored replay checks
 when comparing executor configurations.
+The windowed application runs `First`, `PreUpdate`, `Update`, `PostUpdate`,
+`Last`, `InteractionSchedule` and `EguiPrimaryContextPass` on the native
+single-thread executor (`lunco-luncosim-ui::frame_schedules`).
+Most of their systems are too short to repay worker dispatch. When a change adds
+a long system to one of them, measure its frame cost there and keep heavy work
+in parallel queries or the owning async pool.
 
 When attributing native GPU preprocessing, trace allocation identity rather
 than only buffer capacity. Bevy's `collect_buffers_for_phase` exchanges
