@@ -729,8 +729,8 @@ pub fn apply_jointed_tire_forces(
                                 + moment * (interval.speed + housing_speed));
                     }
                 }
-                // The axle owner wakes the island when the brake changes.
-                // A held brake supplies a passive contact reaction on both bodies.
+                // The axle owner wakes the island for drive effort and brake
+                // changes. The patch is a contact reaction on both bodies.
                 sample.rolling_moment_nm += rolling_moment;
                 sample.longitudinal_n += force.dot(contact.forward);
                 sample.lateral_n += force.dot(contact.right);
@@ -742,7 +742,7 @@ pub fn apply_jointed_tire_forces(
                     force,
                     point: Some(lunco_spatial::coords::GridPos(contact.point)),
                     torque: rolling_torque,
-                    wake: drive_torque != 0.0,
+                    wake: false,
                 });
                 // A dynamic support receives the opposite tangential force at
                 // the identical world point. Static, kinematic and disabled
@@ -759,7 +759,7 @@ pub fn apply_jointed_tire_forces(
                         force: -force,
                         point: Some(lunco_spatial::coords::GridPos(contact.point)),
                         torque: -rolling_torque,
-                        wake: drive_torque != 0.0,
+                        wake: false,
                     });
                 }
             }

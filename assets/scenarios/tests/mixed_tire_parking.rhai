@@ -2,6 +2,7 @@
 const TEST_KIND = "headless";
 const ROOT = "/AckermannParity";
 const ROVER = ROOT + "/RoverPhysical";
+const RESTART_DISTANCE_M = 0.25;
 
 fn simulation_dependencies(me, ctx) {
     let reads = [find_path(ROVER)];
@@ -17,6 +18,9 @@ fn on_start(me, ctx) {
     this.contacts = [false, false, false, false]; this.done = false;
     this.unpowered_tick = ();
     this.release_tick = ();
+    this.restart = (); this.restart_index = 0;
+    // Starts from sleep with live motors. Each direction must wake and move the rover.
+    this.restarts = [#{name: "forward", throttle: 0.4}, #{name: "reverse", throttle: -0.4}];
     let rover = find_path(ROVER);
     let result = brake(rover);
     if result == () || result.ok != true { throw "Parking command rejected"; }
@@ -40,6 +44,31 @@ fn on_tick(me, ctx) {
         let release = drive(rover, 0.0, 0.0);
         if release == () || release.ok != true { throw "Brake release rejected"; }
         this.release_tick = sim_tick();
+        return;
+    }
+    if this.restart != () {
+        let state = query("QueryPhysicsState", #{id: rover});
+        let leg = this.restarts[this.restart_index];
+        let elapsed = sim_tick() - this.restart.tick;
+        if this.restart.phase == "drive" {
+            this.restart.woke = this.restart.woke || !state.sleeping;
+            let travelled = vlen(vsub(world_pos(rover), this.restart.start));
+            if travelled < RESTART_DISTANCE_M && elapsed < 600 { return; }
+            this.checks.push(t_true(this.restart.woke, leg.name + " drive wakes the sleeping rover"));
+            this.checks.push(t_true(travelled >= RESTART_DISTANCE_M,
+                leg.name + " drive moves the rover from sleep; travelled " + travelled));
+            let held = brake(rover);
+            if held == () || held.ok != true { throw "Parking command rejected"; }
+            this.restart.phase = "park"; this.restart.tick = sim_tick();
+            return;
+        }
+        if !state.sleeping && elapsed < 1200 { return; }
+        this.checks.push(t_true(state.sleeping,
+            "rover sleeps again with live motors after the " + leg.name + " drive"));
+        this.restart_index += 1;
+        if this.restart_index < this.restarts.len() { this.begin_restart(rover); return; }
+        this.restart = ();
+        this.neutralize();
         return;
     }
     if this.start == () {
@@ -67,7 +96,18 @@ fn on_tick(me, ctx) {
             "all four wheels have carried normal load"),
         t_true(state.body_mode == "dynamic", "parked rover remains dynamic"),
         t_true(this.maximum_drift < 0.05, "mixed-support parking drift stays below five centimetres"),
+        t_true(state.sleeping, "held brake with live motor back-EMF permits island sleep"),
     ];
+    this.begin_restart(rover);
+}
+
+fn begin_restart(rover) {
+    let result = drive(rover, this.restarts[this.restart_index].throttle, 0.0);
+    if result == () || result.ok != true { throw "Drive command rejected"; }
+    this.restart = #{phase: "drive", tick: sim_tick(), start: world_pos(rover), woke: false};
+}
+
+fn neutralize() {
     let neutral = [];
     for side in ["FL", "FR", "RL", "RR"] {
         let wheel = find_path(ROVER + "/Suspension_" + side + "/Wheel_" + side);

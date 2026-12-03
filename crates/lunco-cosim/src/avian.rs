@@ -85,7 +85,7 @@ pub fn apply_joint_torque_actuators(
     q_contracts: Query<&lunco_port_core::ScalarPortContracts>,
     q_sleeping: Query<(), With<Sleeping>>,
     q_inputs: Query<&lunco_port_core::InputPorts>,
-    mut previous_axle_speed: Local<std::collections::HashMap<Entity, f64>>,
+    mut published_axle_speeds: Local<std::collections::HashMap<Entity, PublishedAxleSpeeds>>,
     mut bodies: ParamSet<(
         Query<(
             &Rotation,
@@ -126,7 +126,7 @@ pub fn apply_joint_torque_actuators(
     };
 
     pending.clear();
-    previous_axle_speed.retain(|entity, _| q_actuators.contains(*entity));
+    published_axle_speeds.retain(|entity, _| q_actuators.contains(*entity));
     for entity in ordered {
         let (entity, actuator, joint, joint_forces, disabled, _) = q_actuators
             .get_mut(entity)
@@ -223,13 +223,20 @@ pub fn apply_joint_torque_actuators(
                 );
                 return;
             };
-            let coordinate_speed = (body2_omega.0.as_dvec3() - body1_omega.0.as_dvec3()).dot(axis)
-                * actuator.coordinate_sign();
-            (
-                axis,
-                coordinate_speed,
-                [mode1.is_dynamic(), mode2.is_dynamic()],
-            )
+            let dynamic = [mode1.is_dynamic(), mode2.is_dynamic()];
+            // Avian keeps the last velocity of a sleeping body. The axle is at
+            // rest, so a motor model must not see that residue as shaft speed.
+            let asleep = [joint.body1, joint.body2]
+                .into_iter()
+                .zip(dynamic)
+                .all(|(body, dynamic)| !dynamic || q_sleeping.contains(body));
+            let coordinate_speed = if asleep {
+                0.0
+            } else {
+                (body2_omega.0.as_dvec3() - body1_omega.0.as_dvec3()).dot(axis)
+                    * actuator.coordinate_sign()
+            };
+            (axis, coordinate_speed, dynamic)
         };
         if let Err(detail) = speed_contracts
             .get(lunco_port_core::PORT_NAME)
@@ -286,7 +293,12 @@ pub fn apply_joint_torque_actuators(
             return;
         }
         let was_braking = actuator.brake_torque > 0.0 && joint.motor.enabled;
-        let previous = previous_axle_speed.insert(entity, coordinate_speed);
+        let published = published_axle_speeds.get(&entity).copied();
+        let previous = published.map(|speeds| speeds[0]);
+        let mut latest = published.unwrap_or([coordinate_speed; EFFORT_REPLY_TICKS]);
+        latest.rotate_right(1);
+        latest[0] = coordinate_speed;
+        published_axle_speeds.insert(entity, latest);
         let brake_heat = if was_braking {
             previous.map_or(0.0, |old| {
                 f64::from(joint_forces.motor_force()).abs()
@@ -399,9 +411,11 @@ pub fn apply_joint_torque_actuators(
         if coordinate_torque == 0.0 && !brake_changed {
             continue;
         }
-        // Bearing drag dissipates existing relative motion. Only an applied
-        // drive effort or a brake transition needs to wake a resting island.
-        let wake = torque != 0.0 || brake_changed;
+        // Only a drive effort or a brake transition wakes a resting island.
+        // Bearing drag and motor back-EMF oppose a recently published speed, so
+        // they cannot hold a settled vehicle awake.
+        let wake =
+            drives_axle(torque, published.unwrap_or([0.0; EFFORT_REPLY_TICKS])) || brake_changed;
         for (body, dynamic, sign) in receivers {
             if dynamic {
                 pending.push(lunco_physics::BodyForce {
@@ -432,6 +446,19 @@ pub fn apply_joint_torque_actuators(
             &q_names,
         );
     }
+}
+
+/// Ticks within which the effort owner answers a published axle speed: one for
+/// the speed to reach it, one for its step, and one for the reply to arrive.
+const EFFORT_REPLY_TICKS: usize = 3;
+
+/// Axle speeds published on the preceding ticks, newest first.
+type PublishedAxleSpeeds = [f64; EFFORT_REPLY_TICKS];
+
+/// Whether a solved axle effort drives the axle rather than resisting a speed its
+/// owner may be answering. Any effort on an axle reported at rest drives it.
+fn drives_axle(torque: f64, published: PublishedAxleSpeeds) -> bool {
+    torque != 0.0 && published.iter().all(|speed| torque * speed >= 0.0)
 }
 
 /// Read the same physical contract used by the native effort consumer.
@@ -2320,6 +2347,23 @@ mod tests {
                 .unwrap()
                 .contains("engineering contracts")
         );
+    }
+
+    #[test]
+    fn only_effort_that_drives_the_published_axle_speed_wakes_it() {
+        for speed in [-1.0e-9, 1.0e-9, 3.0] {
+            let steady = [speed; EFFORT_REPLY_TICKS];
+            assert!(
+                !drives_axle(-0.01 * speed, steady),
+                "back-EMF drag at {speed}"
+            );
+            assert!(drives_axle(0.01 * speed, steady), "drive effort at {speed}");
+            // The reply to an older speed stays passive after the sign flips.
+            assert!(!drives_axle(0.01 * speed, [speed, speed, -speed]));
+        }
+        let rest = [0.0; EFFORT_REPLY_TICKS];
+        assert!(!drives_axle(0.0, rest));
+        assert!(drives_axle(1.0e-9, rest) && drives_axle(-1.0e-9, rest));
     }
 
     #[test]
