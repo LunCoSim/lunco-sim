@@ -2276,48 +2276,106 @@ mod tests {
         let referencing = Path::new("/proj/scene.usda");
         let snapshot = twins.snapshot().unwrap();
         assert_eq!(
-            local_reference_file("lunco://vessels/rover.usda", referencing, Some(&assets), Some(&snapshot)).unwrap(),
+            local_reference_file(
+                "lunco://vessels/rover.usda",
+                referencing,
+                Some(&assets),
+                Some(&snapshot)
+            )
+            .unwrap(),
             Some(assets.join("vessels/rover.usda"))
         );
         // The shipped library does not need a Twin source to be mounted.
         assert_eq!(
-            local_reference_file("lunco://vessels/rover.usda", referencing, Some(&assets), None).unwrap(),
+            local_reference_file(
+                "lunco://vessels/rover.usda",
+                referencing,
+                Some(&assets),
+                None
+            )
+            .unwrap(),
             Some(assets.join("vessels/rover.usda"))
         );
         assert_eq!(
-            local_reference_file("twin://nope/scene.usda", referencing, Some(&assets), Some(&snapshot)).unwrap(),
+            local_reference_file(
+                "twin://nope/scene.usda",
+                referencing,
+                Some(&assets),
+                Some(&snapshot)
+            )
+            .unwrap(),
             None,
             "an unmounted twin is unreachable, not silently mis-rooted"
         );
         assert_eq!(
-            local_reference_file("/absolute/from/source/root.usda", referencing, Some(&assets), Some(&snapshot)).unwrap(),
+            local_reference_file(
+                "/absolute/from/source/root.usda",
+                referencing,
+                Some(&assets),
+                Some(&snapshot)
+            )
+            .unwrap(),
             None
         );
     }
 
     #[test]
     fn mounted_and_twin_root_references_resolve_inside_their_twin() {
-        let root = tempfile::tempdir().expect("temporary Twin root");
-        let scene = root.path().join("scenes/base.usda");
-        let part = root.path().join("parts/arm.usda");
+        use lunco_storage::Storage as _;
+
+        let directory = tempfile::tempdir().expect("temporary Twin root");
+        // Mounts store the canonical root, which can differ from the temp path.
+        let root = canonical_root(directory.path()).expect("canonical Twin root");
+        let scene = root.join("scenes/base.usda");
+        let part = root.join("parts/arm.usda");
         let storage = lunco_storage::FileStorage::new();
         for file in [&scene, &part] {
             storage
-                .write_sync(&lunco_storage::StorageHandle::File(file.clone()), b"#usda 1.0\n")
+                .write_sync(
+                    &lunco_storage::StorageHandle::File(file.clone()),
+                    b"#usda 1.0\n",
+                )
                 .unwrap();
         }
         let twins = TwinRoots::default();
-        let authority = twins.register_authority("moonbase", root.path()).expect("register root");
+        let authority = twins
+            .register_authority("moonbase", &root)
+            .expect("register root");
         let snapshot = twins.snapshot().unwrap();
-        let uri = format!("twin://{authority}/scenes/base.usda");
-        assert_eq!(local_reference_file(&uri, &part, None, Some(&snapshot)).unwrap(), Some(scene.clone()));
+        assert_eq!(
+            local_reference_file(
+                "twin://moonbase/scenes/base.usda",
+                &part,
+                None,
+                Some(&snapshot)
+            )
+            .unwrap(),
+            Some(scene.clone())
+        );
+        assert_eq!(
+            local_reference_file(
+                &format!("twin://{authority}/scenes/base.usda"),
+                &part,
+                None,
+                Some(&snapshot)
+            )
+            .unwrap(),
+            None,
+            "a mount authority is not an authored source identity"
+        );
         // `twin:/` is the root of the Twin that contains the referencing file.
         assert_eq!(
             local_reference_file("twin:/parts/arm.usda", &scene, None, Some(&snapshot)).unwrap(),
             Some(part)
         );
         assert_eq!(
-            local_reference_file("twin:/parts/arm.usda", Path::new("/elsewhere/x.usda"), None, Some(&snapshot)).unwrap(),
+            local_reference_file(
+                "twin:/parts/arm.usda",
+                Path::new("/elsewhere/x.usda"),
+                None,
+                Some(&snapshot)
+            )
+            .unwrap(),
             None,
             "a file outside every mounted Twin has no Twin root"
         );
@@ -2328,18 +2386,25 @@ mod tests {
         let twins = TwinRoots::default();
         let assets = PathBuf::from("/proj/assets");
         let root = tempfile::tempdir().expect("temporary Twin root");
-        let authority = twins.register_authority("moonbase", root.path()).expect("register root");
+        let _authority = twins
+            .register_authority("moonbase", root.path())
+            .expect("register root");
         let inside = root.path().join("scenes/a.usda");
         for reference in [
             "lunco://../outside.usda".to_owned(),
             "lunco://vessels/../../outside.usda".to_owned(),
-            format!("twin://{authority}/../outside.usda"),
-            format!("twin://{authority}/scenes/../../outside.usda"),
+            "twin://moonbase/../outside.usda".to_owned(),
+            "twin://moonbase/scenes/../../outside.usda".to_owned(),
             "twin:/../outside.usda".to_owned(),
         ] {
             assert_eq!(
-                local_reference_file(&reference, &inside, Some(&assets), Some(&twins.snapshot().unwrap()))
-                    .unwrap_or(None),
+                local_reference_file(
+                    &reference,
+                    &inside,
+                    Some(&assets),
+                    Some(&twins.snapshot().unwrap())
+                )
+                .unwrap_or(None),
                 None,
                 "unsafe reference must be rejected: {reference}"
             );

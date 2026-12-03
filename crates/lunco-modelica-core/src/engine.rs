@@ -568,14 +568,14 @@ impl ModelicaEngine {
     }
 
     /// Whether `qualified` resolves to a class currently in the
-    /// session. Cheap — uses rumoca's existing
-    /// `class_lookup_query`. Used as the first step in lazy source library
+    /// session. Used as the first step in lazy source library
     /// loading: if the class isn't here, the caller resolves a
     /// file path, reads it, and pushes via
     /// `session_mut().add_document(...)`. Subsequent calls then
     /// return `true` without touching the filesystem.
     pub fn has_class(&mut self, qualified: &str) -> bool {
-        self.session.class_lookup_query(qualified).is_some()
+        lunco_modelica_ast::rumoca_adapter::resolve_class_name(&mut self.session, qualified)
+            .is_some()
     }
 }
 

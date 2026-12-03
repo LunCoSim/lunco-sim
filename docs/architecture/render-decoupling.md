@@ -924,7 +924,7 @@ single missing `default-features = false` anywhere silently re-links wgpu into e
 already happened **twice in this repo**:
 
 1. `lunco-workspace` → `lunco-doc-bevy` (whose default `ui` feature pulls `bevy_egui`), putting egui +
-   winit + wgpu into the headless server. CI had even **rationalised the symptom** — `integration.yml`
+   winit + wgpu into the headless server. CI had even **rationalised the symptom** — a workflow
    carried a comment explaining why Linux windowing headers were needed *"even for the headless
    binary."* Nobody suspected the comma.
 2. `lunco-celestial` → the former render-enabled API package. The API is now

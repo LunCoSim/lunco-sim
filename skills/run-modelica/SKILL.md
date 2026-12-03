@@ -168,8 +168,11 @@ and telemetry without gaining connector icons. Author actual terminal positions
 and sizes with Modelica `Placement` annotations. Missing or cyclic types
 reject projection visibly; indexed classes retain their diagnostic state. Wait for source-root admission
 and inspect the projection diagnostic; a type's spelling cannot supply ports,
-causality or an `Interfaces` package. Inherited icon bases use Rumoca's
-lexical/import scope, including imports on enclosing packages. Routes decorate edges from the selected
+causality or an `Interfaces` package. Component types and inherited icon bases use
+the same lexical/import scope, including imports on enclosing packages stored in
+other files. A `within` document waits for its package root before its relative
+references are classified as missing source roots, and a terminal dependency
+error stays visible until the source, target, or source roots change. Routes decorate edges from the selected
 class's equations. Diagram placement defaults are configured presentation only.
 Dynamic icon values use the component's exact runtime path; only Modelica's
 built-in `time` reads the participant or selected experiment clock. A missing
@@ -703,8 +706,10 @@ boundary. An empty `within;` uses the document's top-level class names as its
 source-root identities.
 
 LunCo's `ModelicaDefinitionExt` selects exact source declarations from parsed
-name tokens and authored `within` scope. Use `Session::class_lookup_query` to
-select the current indexed declaration. Do not split qualified names on dots:
+name tokens and authored `within` scope. Use `rumoca_adapter::resolve_class_name`
+to select the current indexed declaration: an exact top-level class owns its name
+even when a library package declares the same leaf, and any other unqualified name
+must be unique. Resolve references with `resolve_class_in_scope`. Do not split qualified names on dots:
 quoted identifiers can contain them. Do not add a second class index, miss
 cache, first-leaf search, or guessed member classification.
 

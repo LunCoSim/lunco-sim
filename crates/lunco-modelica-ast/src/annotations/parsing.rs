@@ -128,7 +128,7 @@ pub fn project_session_icon(
     qualified: &str,
 ) -> Option<Icon> {
     use rumoca_core::Variability;
-    let target = session.class_lookup_query(qualified)?;
+    let target = crate::rumoca_adapter::resolve_class_name(session, qualified)?;
     let top = crate::rumoca_adapter::class_definition(session, &target)?;
     let mut falsy_params = HashSet::new();
     for declaration in crate::rumoca_adapter::component_declarations(session, &target)? {
@@ -155,15 +155,9 @@ pub fn project_session_icon(
         }
     }
     let mut resolver = |scope: &str, reference: &str| {
-        session
-            .class_type_resolution_candidates_in_class_query(scope, reference)
-            .into_iter()
-            .find_map(|candidate| {
-                let resolved = session.class_lookup_query(&candidate)?;
-                (resolved == candidate).then_some(())?;
-                let class = crate::rumoca_adapter::class_definition(session, &resolved)?;
-                Some((resolved, Arc::new(class)))
-            })
+        let (_, resolved) = crate::rumoca_adapter::lexical_class(session, scope, reference)?;
+        let class = crate::rumoca_adapter::class_definition(session, &resolved)?;
+        Some((resolved, Arc::new(class)))
     };
     project_inherited_icon(
         &target,

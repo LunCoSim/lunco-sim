@@ -65,7 +65,10 @@ pub(crate) fn poll_and_swap_projection(
                 t.deadline.as_secs_f32()
             ));
         }
-        docstate.projection_task = None;
+        if let Some(task) = docstate.projection_task.take() {
+            docstate.last_seen_target = task.target_at_spawn;
+            docstate.last_seen_source_hash = task.source_hash;
+        }
         if let Some(g) = current_gen_for_deadline {
             docstate.last_seen_gen = g;
         }
@@ -123,6 +126,11 @@ pub(crate) fn poll_and_swap_projection(
         let projected = match projected {
             Ok(ProjectionOutcome::Ready(projected)) => projected,
             Ok(ProjectionOutcome::WaitingForSourceRoots(roots)) => {
+                // Every outcome below belongs to this request. Recording it keeps
+                // a terminal dependency error from being respawned each frame.
+                docstate.last_seen_gen = r#gen;
+                docstate.last_seen_target = target.clone();
+                docstate.last_seen_source_hash = source_hash;
                 let Some(handle) = crate::engine_resource::global_engine_handle() else {
                     docstate.projection_error = Some(
                         "the shared Modelica engine is unavailable while resolving source dependencies"
@@ -166,6 +174,9 @@ pub(crate) fn poll_and_swap_projection(
                 let admitted_roots = match admission_result {
                     Ok(roots) => roots,
                     Err(error) => {
+                        bevy::log::error!(
+                            "[CanvasDiagram] source dependencies rejected for target {target:?}: {error}"
+                        );
                         docstate.projection_task = None;
                         docstate.projection_wait = None;
                         docstate.projection_error = Some(format!(
@@ -218,9 +229,6 @@ pub(crate) fn poll_and_swap_projection(
                     });
                 docstate.projection_task = None;
                 docstate.projection_error = None;
-                docstate.last_seen_gen = r#gen;
-                docstate.last_seen_target = target.clone();
-                docstate.last_seen_source_hash = source_hash;
                 docstate.projection_wait = busy.map(|busy| {
                     ProjectionDependencyWait::new(
                         task_doc,
@@ -494,6 +502,40 @@ pub(crate) fn trigger_projection_if_needed(
     }
 }
 
+/// Source roots the session still needs before `ast` can be projected. Names in
+/// a `within` file may be relative to the enclosing packages, so the package root
+/// must be resident before those references can be classified as external.
+fn missing_source_roots(
+    engine: &mut crate::engine::ModelicaEngine,
+    ast: &rumoca_compile::parsing::ast::StoredDefinition,
+) -> Vec<String> {
+    let within = ast
+        .within
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let package_root = lunco_modelica_ast::modelica_path_parts(&within)
+        .into_iter()
+        .next()
+        .filter(|root| !root.is_empty());
+    if let Some(root) = package_root
+        && !engine.has_class(&root)
+    {
+        return vec![root];
+    }
+    lunco_modelica_ast::source_dependencies::required_source_roots(ast)
+        .into_iter()
+        .filter(|root| {
+            lunco_modelica_ast::rumoca_adapter::resolve_class_in_scope(
+                engine.session_mut(),
+                &within,
+                root,
+            )
+            .is_none()
+        })
+        .collect()
+}
+
 fn spawn_projection_task(
     ctx: &mut PanelCtx,
     state: &mut CanvasDiagramState,
@@ -688,17 +730,9 @@ fn spawn_projection_task(
                 let (snapshot, unit_instance) = match snapshot_result {
                     Ok(snapshot) => snapshot,
                     Err(error) => {
-                        let roots = lunco_modelica_ast::source_dependencies::required_source_roots(
-                            &ast_arc,
-                        )
-                        .into_iter()
-                        .collect::<Vec<_>>();
                         let waiting = {
                             let mut engine = handle.lock();
-                            roots
-                                .into_iter()
-                                .filter(|root| !engine.has_class(root))
-                                .collect::<Vec<_>>()
+                            missing_source_roots(&mut engine, &ast_arc)
                         };
                         if !waiting.is_empty() {
                             return Ok(ProjectionOutcome::WaitingForSourceRoots(waiting));
