@@ -727,6 +727,7 @@ bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "4cea221a
 bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "a919cc58cd0241baf8bf187ef7a73d92da519f56" }
 # Orders the Flair style recalculation set after Bevy UI propagation.
 bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "554b2344ec5f5ade2dcc75199b56932a7718dd94" }
-# Native coupled contacts retain exact selected graph rows per substep.
-avian3d = { git = "https://github.com/LunCoSim/avian", rev = "ee50e6fc49be0a5f8a17567fa35fcbde6cd7f33c" }
+# Native coupled contacts retain exact selected graph rows per substep, and
+# joint velocity solves unroll by mobile rank with bit-identical results.
+avian3d = { git = "https://github.com/LunCoSim/avian", rev = "aa9403554dc13ab28c21b6586b995991212c2b70" }
 transform-gizmo-bevy = { git = "https://github.com/LunCoSim/mitchty-transform-gizmo", rev = "6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41" }
