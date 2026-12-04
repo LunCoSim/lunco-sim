@@ -16,17 +16,13 @@
 
 use std::collections::HashSet;
 
-use avian3d::prelude::{
-    AngularVelocity, CustomPositionIntegration, LinearVelocity, RigidBody, RotationInterpolation,
-    TranslationInterpolation,
-};
 use bevy::camera::RenderTarget;
 use bevy::math::{DVec3, Rect};
 use bevy::picking::{hover::HoverMap, pointer::PointerId};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use lunco_doc::DocumentId;
-use lunco_scene_command_contracts::TransformEntity;
+use lunco_scene_command_contracts::{BeginBodyDrag, EndBodyDrag, UpdateBodyDrag};
 use lunco_usd_bevy_scene::{UsdPrimPath, is_preview_entity};
 use lunco_usd_document::document::LayerId;
 use lunco_usd_viewport_core::{UsdPreviewId, UsdViewportState};
@@ -96,18 +92,17 @@ struct GizmoPointerCapture {
 
 /// The authoritative owner of a gizmo transaction.
 ///
-/// Live scene entities use the existing BigSpace/Avian pose and restoration
-/// contract. Isolated USD previews use their explicit document lease and
-/// parent-local Bevy transform; they never enter the live physics path.
+/// Live scene entities are dragged by the simulation through
+/// `BeginBodyDrag`/`UpdateBodyDrag`/`EndBodyDrag`; the editor never writes
+/// their body state. Isolated USD previews use their explicit document lease
+/// and parent-local Bevy transform; they never enter the live physics path.
 #[derive(Clone, Debug)]
 enum GizmoDragOwner {
     Live {
+        /// Active physics frame the proxy pose is converted into.
         active_frame: Entity,
-        original_body: Option<RigidBody>,
-        original_drive: Option<lunco_physics::KinematicDrive>,
-        had_custom_position_integration: bool,
-        had_translation_interpolation: bool,
-        had_rotation_interpolation: bool,
+        /// Global id addressed by the simulation drag commands.
+        entity_id: u64,
     },
     UsdPreview {
         preview: UsdPreviewId,
@@ -121,8 +116,9 @@ enum GizmoDragOwner {
 /// Captures the pre-drag pose and its authoritative owner.
 #[derive(Component)]
 struct GizmoDragState {
-    /// The pose before the drag. Live poses are in `owner`'s active frame;
-    /// preview poses are local to the selected USD prim's Bevy parent.
+    /// The pose before the drag. Live poses are the proxy pose in `owner`'s
+    /// active frame; preview poses are local to the selected USD prim's Bevy
+    /// parent.
     pub owner: GizmoDragOwner,
     pub original_position: DVec3,
     pub original_rotation: bevy::math::DQuat,
@@ -130,7 +126,8 @@ struct GizmoDragState {
     /// the live physics contract does not expose scale editing.
     pub original_scale: Option<DVec3>,
     /// The latest valid pose proposed by the gizmo in the same space as the
-    /// original pose.
+    /// original pose. For a live drag this is the last pose sent to the
+    /// simulation.
     pub current_position: DVec3,
     pub current_rotation: bevy::math::DQuat,
     /// Latest preview-local scale proposed by the gizmo, when scale editing is
@@ -332,128 +329,44 @@ fn local_transform_pose(tf: &Transform) -> Option<(DVec3, bevy::math::DQuat)> {
     Some((tf.translation.as_dvec3(), tf.rotation.as_dquat()))
 }
 
-/// Transfers the proxy's complete render pose into the real entity.
+/// Transfers a USD preview proxy's render pose into the preview prim.
 ///
-/// This is deliberately an absolute conversion, never a render-space delta:
-/// render → active-frame f64 → actual parent-local `(CellCoord, Transform)`.
-/// Live poses also drive Avian through `KinematicDrive`; the BigSpace physics
-/// bridge remains the sole live Position/Rotation adapter. Preview poses stay
-/// outside that path and update only their projected local `Transform`.
+/// Preview poses update only their projected parent-local `Transform`. Live
+/// entities are moved by the simulation from [`capture_final_gizmo_pose`].
 fn apply_gizmo_proxy_drag(
     q_proxies: Query<(&Transform, &GizmoProxy, &GizmoTarget)>,
     mut world: ParamSet<(
-        Query<(Option<&big_space::prelude::CellCoord>, &Transform), Without<GizmoProxy>>,
         Query<&mut Transform, Without<GizmoProxy>>,
-        Query<&mut lunco_physics::KinematicDrive, (With<GizmoDragState>, Without<GizmoProxy>)>,
         Query<&mut GizmoDragState, Without<GizmoProxy>>,
     )>,
-    active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
-    q_grids: Query<&big_space::prelude::Grid>,
     q_parents: Query<&ChildOf>,
     q_globals: Query<&GlobalTransform, Without<GizmoProxy>>,
-    mut commands: Commands,
 ) {
     for (tf, link, gizmo_target) in &q_proxies {
         if !gizmo_target.is_active() {
             continue;
         }
-        let Ok(owner) = world.p3().get(link.target).map(|state| state.owner.clone()) else {
-            continue;
-        };
-        if let GizmoDragOwner::UsdPreview { .. } = owner {
-            let Some(local) =
-                proxy_transform_to_preview_local(link.target, tf, &q_parents, &q_globals)
-            else {
-                continue;
-            };
-            if let Ok(mut target_tf) = world.p1().get_mut(link.target) {
-                *target_tf = local;
-            } else {
-                continue;
-            }
-            let Some((position, rotation)) = local_transform_pose(&local) else {
-                continue;
-            };
-            if let Ok(mut state) = world.p3().get_mut(link.target) {
-                state.current_position = position;
-                state.current_rotation = rotation;
-                state.current_scale = Some(local.scale.as_dvec3());
-            }
-            continue;
-        }
-        let GizmoDragOwner::Live {
-            active_frame: drag_frame,
-            ..
-        } = owner
+        let Ok(GizmoDragOwner::UsdPreview { .. }) =
+            world.p1().get(link.target).map(|state| state.owner.clone())
         else {
             continue;
         };
-        // A BigSpace handoff invalidates the transaction. Do not reinterpret a
-        // proxy pose captured in the old semantic frame through the new frame
-        // for even one interaction update; Last-stage cleanup will discard it.
-        if drag_frame != active_frame.0 {
-            continue;
-        }
-        let Ok(grid) = q_grids.get(drag_frame) else {
+        let Some(local) = proxy_transform_to_preview_local(link.target, tf, &q_parents, &q_globals)
+        else {
             continue;
         };
-        let Some((position, rotation)) = proxy_pose_to_active_frame(grid, tf) else {
-            continue;
-        };
-
-        let (old_cell, new_cell, new_translation, new_rotation) = {
-            let q_spatial = world.p0();
-            let Ok((old_cell, _)) = q_spatial.get(link.target) else {
-                continue;
-            };
-            let Some((new_cell, new_translation)) =
-                lunco_spatial::coords::position_in_grid_to_parent_local(
-                    link.target,
-                    position,
-                    drag_frame,
-                    &q_parents,
-                    &q_grids,
-                    &q_spatial,
-                )
-            else {
-                continue;
-            };
-            let Some(new_rotation) = lunco_spatial::coords::rotation_in_grid_to_parent_local(
-                link.target,
-                rotation,
-                drag_frame,
-                &q_parents,
-                &q_grids,
-                &q_spatial,
-            ) else {
-                continue;
-            };
-            (old_cell.copied(), new_cell, new_translation, new_rotation)
-        };
-
-        if let Ok(mut target_tf) = world.p1().get_mut(link.target) {
-            target_tf.translation = new_translation;
-            target_tf.rotation = new_rotation.as_quat();
+        if let Ok(mut target_tf) = world.p0().get_mut(link.target) {
+            *target_tf = local;
         } else {
             continue;
         }
-        match (new_cell, old_cell) {
-            (Some(cell), _) => {
-                commands.entity(link.target).try_insert(cell);
-            }
-            (None, Some(_)) => {
-                commands
-                    .entity(link.target)
-                    .try_remove::<big_space::prelude::CellCoord>();
-            }
-            (None, None) => {}
-        }
-        if let Ok(mut drive) = world.p2().get_mut(link.target) {
-            drive.set_pose(position, rotation);
-        }
-        if let Ok(mut state) = world.p3().get_mut(link.target) {
+        let Some((position, rotation)) = local_transform_pose(&local) else {
+            continue;
+        };
+        if let Ok(mut state) = world.p1().get_mut(link.target) {
             state.current_position = position;
             state.current_rotation = rotation;
+            state.current_scale = Some(local.scale.as_dvec3());
         }
     }
 }
@@ -463,8 +376,9 @@ fn apply_gizmo_proxy_drag(
 /// `transform-gizmo-bevy::update_gizmos` runs in `Last`, after the unpausable
 /// interaction schedule that normally transfers active drags. This snapshot
 /// keeps the transaction current with that later write and preserves the
-/// release-frame pose after the frontend clears its transient active flag. It
-/// does not write the real entity or compete with the proxy transform writer.
+/// release-frame pose after the frontend clears its transient active flag.
+/// A changed live pose is sent to the simulation as [`UpdateBodyDrag`]; the
+/// editor never writes the live entity itself.
 fn capture_final_gizmo_pose(
     q_proxies: Query<(&Transform, &GizmoProxy)>,
     mut q_drag: Query<&mut GizmoDragState, Without<GizmoProxy>>,
@@ -473,6 +387,7 @@ fn capture_final_gizmo_pose(
     q_parents: Query<&ChildOf>,
     q_globals: Query<&GlobalTransform, Without<GizmoProxy>>,
     session: Res<GizmoDragSession>,
+    mut commands: Commands,
 ) {
     for (proxy_tf, link) in &q_proxies {
         if !session.targets.contains(&link.target) {
@@ -508,6 +423,16 @@ fn capture_final_gizmo_pose(
         let Some(((position, rotation), preview_scale)) = resolved else {
             continue;
         };
+        if let GizmoDragOwner::Live { entity_id, .. } = drag.owner {
+            if position == drag.current_position && rotation == drag.current_rotation {
+                continue;
+            }
+            commands.trigger(UpdateBodyDrag {
+                entity_id,
+                translation: position.to_array(),
+                rotation: rotation.to_array(),
+            });
+        }
         drag.current_position = position;
         drag.current_rotation = rotation;
         if let Some(scale) = preview_scale {
@@ -580,9 +505,10 @@ fn preview_drag_owner(
     })
 }
 
-/// Makes the selected entity kinematic and freezes the coordinate system when gizmo drag starts.
+/// Opens a gizmo transaction when a drag starts. Live entities ask the
+/// simulation to begin a body drag; USD previews capture their local pose.
 fn capture_gizmo_start(
-    gizmo_targets: Query<(Entity, &GizmoProxy)>,
+    gizmo_targets: Query<(Entity, &GizmoProxy, &Transform)>,
     pointer_capture: Res<GizmoPointerCapture>,
     gizmo_options: Res<GizmoOptions>,
     viewport: Option<Res<UsdViewportState>>,
@@ -590,23 +516,16 @@ fn capture_gizmo_start(
     q_parents: Query<&ChildOf>,
     preview_roots: Query<(), With<lunco_usd_bevy_scene::UsdPreviewOnly>>,
     q_transforms: Query<&Transform, Without<GizmoProxy>>,
+    q_gid: Query<&lunco_core::GlobalEntityId>,
     active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
-    simulation_pose: lunco_physics::SimulationPoseQuery,
-    q_rigid_bodies: Query<&RigidBody>,
-    q_kinematic_state: Query<(
-        Has<CustomPositionIntegration>,
-        Option<&lunco_physics::KinematicDrive>,
-    )>,
-    q_interpolation: Query<(Has<TranslationInterpolation>, Has<RotationInterpolation>)>,
+    q_grids: Query<&big_space::prelude::Grid>,
     mut session: ResMut<GizmoDragSession>,
-    mut simulation_progress: ResMut<lunco_core_runtime::SimulationProgress>,
     mut commands: Commands,
 ) {
     let Some(captured_proxy) = pointer_capture.proxy else {
         return;
     };
-    let mut captured_live_any = false;
-    for (proxy, link) in gizmo_targets.iter() {
+    for (proxy, link, proxy_tf) in gizmo_targets.iter() {
         if !gizmo_options.group_targets && proxy != captured_proxy {
             continue;
         }
@@ -650,67 +569,38 @@ fn capture_gizmo_start(
             continue;
         }
 
-        let original_body = q_rigid_bodies.get(entity).copied().ok();
-        let (had_custom_position_integration, original_drive) = q_kinematic_state
-            .get(entity)
-            .map_or((false, None), |(had_custom, drive)| {
-                (had_custom, drive.copied())
-            });
-
-        // Physical entities come from Avian's exact f64 pose; nonphysical
-        // entities come from the active-frame BigSpace hierarchy.
-        let Some((position, rotation)) = simulation_pose.pose(entity) else {
+        // Live drags are addressed by global id; the simulation resolves it.
+        let Ok(gid) = q_gid.get(entity) else {
+            warn!("GIZMO: {entity:?} has no global id; live drag is unavailable");
             continue;
         };
-
-        // Disable interpolation only after the authoritative pose has been
-        // captured. A failed pose lookup leaves the entity untouched.
-        let (had_translation, had_rotation) = q_interpolation.get(entity).unwrap_or((false, false));
-        if had_translation {
-            commands.entity(entity).remove::<TranslationInterpolation>();
-        }
-        if had_rotation {
-            commands.entity(entity).remove::<RotationInterpolation>();
-        }
-
-        captured_live_any = true;
+        let Some((position, rotation)) = q_grids
+            .get(active_frame.0)
+            .ok()
+            .and_then(|grid| proxy_pose_to_active_frame(grid, proxy_tf))
+        else {
+            continue;
+        };
         session.targets.insert(entity);
-
         info!(
             "GIZMO: drag started for {:?}, global_pos={:?}",
-            entity, position.0
+            entity, position
         );
-
-        commands
-            .entity(entity)
-            .try_insert(RigidBody::Kinematic)
-            .try_insert((
-                CustomPositionIntegration,
-                lunco_physics::KinematicDrive::new(position.0, rotation.0),
-                GizmoDragState {
-                    owner: GizmoDragOwner::Live {
-                        active_frame: active_frame.0,
-                        original_body,
-                        original_drive,
-                        had_custom_position_integration,
-                        had_translation_interpolation: had_translation,
-                        had_rotation_interpolation: had_rotation,
-                    },
-                    original_position: position.0,
-                    original_rotation: rotation.0,
-                    original_scale: None,
-                    current_position: position.0,
-                    current_rotation: rotation.0,
-                    current_scale: None,
-                },
-            ));
-    }
-
-    if captured_live_any {
-        simulation_progress.acquire(
-            lunco_core_runtime::SimulationProgressKey::scene_interaction(),
-            "Scene editing owns an uncommitted physical pose",
-        );
+        commands.trigger(BeginBodyDrag {
+            entity_id: gid.get(),
+        });
+        commands.entity(entity).try_insert(GizmoDragState {
+            owner: GizmoDragOwner::Live {
+                active_frame: active_frame.0,
+                entity_id: gid.get(),
+            },
+            original_position: position,
+            original_rotation: rotation,
+            original_scale: None,
+            current_position: position,
+            current_rotation: rotation,
+            current_scale: None,
+        });
     }
 }
 
@@ -730,17 +620,9 @@ fn restore_gizmo_dynamic(
     targets: Query<(&UsdPrimPath, Option<&lunco_usd_bevy_scene::UsdAnimated>)>,
     active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
     q_drag: Query<(Entity, &GizmoDragState)>,
-    mut q_vel: Query<(Option<&mut LinearVelocity>, Option<&mut AngularVelocity>)>,
-    q_gid: Query<&lunco_core::GlobalEntityId>,
-    mut spatial: ParamSet<(
-        Query<(Option<&big_space::prelude::CellCoord>, &Transform)>,
-        Query<&mut Transform>,
-    )>,
-    q_parents: Query<&ChildOf>,
-    q_grids: Query<&big_space::prelude::Grid>,
+    mut q_transforms: Query<&mut Transform>,
     mut session: ResMut<GizmoDragSession>,
     pointer_capture: Option<Res<GizmoPointerCapture>>,
-    mut simulation_progress: ResMut<lunco_core_runtime::SimulationProgress>,
     mut commands: Commands,
 ) {
     let mut restored_entities = Vec::new();
@@ -799,7 +681,7 @@ fn restore_gizmo_dynamic(
             // write the stale snapshot back over it. Escape on an unchanged
             // preview is the ordinary local transaction rollback.
             if cancel_transaction && !stale_preview {
-                if let Ok(mut tf) = spatial.p1().get_mut(entity) {
+                if let Ok(mut tf) = q_transforms.get_mut(entity) {
                     tf.translation = drag.original_position.as_vec3();
                     tf.rotation = drag.original_rotation.as_quat();
                     if let Some(scale) = drag.original_scale {
@@ -873,7 +755,7 @@ fn restore_gizmo_dynamic(
                     let ops = match result {
                         Ok(ops) => ops,
                         Err(error) => {
-                            if let Ok(mut tf) = spatial.p1().get_mut(entity) {
+                            if let Ok(mut tf) = q_transforms.get_mut(entity) {
                                 tf.translation = drag.original_position.as_vec3();
                                 tf.rotation = drag.original_rotation.as_quat();
                                 if let Some(scale) = drag.original_scale {
@@ -902,166 +784,27 @@ fn restore_gizmo_dynamic(
             continue;
         }
 
-        if cancel_transaction && !frame_changed {
-            let rollback = {
-                let q_spatial = spatial.p0();
-                q_spatial.get(entity).ok().and_then(|(old_cell, _)| {
-                    let GizmoDragOwner::Live { active_frame, .. } = &drag.owner else {
-                        return None;
-                    };
-                    let (new_cell, new_translation) =
-                        lunco_spatial::coords::position_in_grid_to_parent_local(
-                            entity,
-                            drag.original_position,
-                            *active_frame,
-                            &q_parents,
-                            &q_grids,
-                            &q_spatial,
-                        )?;
-                    let new_rotation = lunco_spatial::coords::rotation_in_grid_to_parent_local(
-                        entity,
-                        drag.original_rotation,
-                        *active_frame,
-                        &q_parents,
-                        &q_grids,
-                        &q_spatial,
-                    )?;
-                    Some((old_cell.copied(), new_cell, new_translation, new_rotation))
-                })
-            };
-            if let Some((old_cell, new_cell, new_translation, new_rotation)) = rollback {
-                if let Ok(mut tf) = spatial.p1().get_mut(entity) {
-                    tf.translation = new_translation;
-                    tf.rotation = new_rotation.as_quat();
-                    match (new_cell, old_cell) {
-                        (Some(cell), _) => {
-                            commands.entity(entity).try_insert(cell);
-                        }
-                        (None, Some(_)) => {
-                            commands
-                                .entity(entity)
-                                .try_remove::<big_space::prelude::CellCoord>();
-                        }
-                        (None, None) => {}
-                    }
-                }
-            } else {
-                let GizmoDragOwner::Live { active_frame, .. } = &drag.owner else {
-                    unreachable!("USD preview gizmo transactions are handled above");
-                };
-                warn!(
-                    ?entity,
-                    active_frame = ?active_frame,
-                    "GIZMO: could not restore cancelled pose; completing physics cleanup without reinterpretation"
-                );
-            }
-        }
-
-        let GizmoDragOwner::Live {
-            original_body,
-            original_drive,
-            had_custom_position_integration,
-            had_translation_interpolation,
-            had_rotation_interpolation,
-            ..
-        } = &drag.owner
-        else {
+        // The simulation owns the live rollback, body restoration and commit.
+        let GizmoDragOwner::Live { entity_id, .. } = &drag.owner else {
             unreachable!("USD preview gizmo transactions are handled above");
         };
-
-        // 2. RESTORE INTERPOLATION
-        if *had_translation_interpolation {
-            commands.entity(entity).try_insert(TranslationInterpolation);
-        }
-        if *had_rotation_interpolation {
-            commands.entity(entity).try_insert(RotationInterpolation);
-        }
-
-        if let Ok((linear, angular)) = q_vel.get_mut(entity) {
-            if let Some(mut linear) = linear {
-                linear.0 = Vec3::ZERO;
-            }
-            if let Some(mut angular) = angular {
-                angular.0 = Vec3::ZERO;
-            }
-        }
-
-        // Hand the pre-drag body kind back. An entity that had NO `RigidBody`
-        // gets the drag's Kinematic taken away again rather than being handed a
-        // fabricated `Dynamic` — see `GizmoDragState::original_body`.
-        match *original_body {
-            Some(body) => {
-                commands.entity(entity).try_insert(body);
-            }
-            None => {
-                commands.entity(entity).try_remove::<RigidBody>();
-            }
-        }
-        match *original_drive {
-            Some(drive) => {
-                commands.entity(entity).try_insert(drive);
-            }
-            None => {
-                commands
-                    .entity(entity)
-                    .try_remove::<lunco_physics::KinematicDrive>();
-            }
-        }
-        if *had_custom_position_integration {
-            commands
-                .entity(entity)
-                .try_insert(CustomPositionIntegration);
-        } else {
-            commands
-                .entity(entity)
-                .try_remove::<CustomPositionIntegration>();
-        }
+        commands.trigger(EndBodyDrag {
+            entity_id: *entity_id,
+            commit: !cancel_transaction,
+        });
         commands.entity(entity).try_remove::<GizmoDragState>();
-
-        // The active frame can change during a scene handoff. The old pose is
-        // then intentionally not reinterpreted in the new frame; dropping the
-        // transaction is safer than inventing a cross-frame restore.
-        //
-        // Queue the commit after the original body/drive state above. When the
-        // deferred commands flush, TransformEntity must see the pre-drag body
-        // kind so its JustMovedKinematic marker preserves the same one-tick
-        // restoration contract as TransformEntity.
-        if !cancel_transaction {
-            if let Ok(gid) = q_gid.get(entity) {
-                commands.trigger(TransformEntity {
-                    entity_id: gid.get(),
-                    translation: drag.current_position.to_array(),
-                    rotation: drag.current_rotation.to_array(),
-                    intent: lunco_core::EditIntent::Interactive,
-                });
-            }
-        }
-
         restored_entities.push(entity);
     }
 
     for entity in restored_entities {
         session.targets.remove(&entity);
     }
-    // A scene reload can despawn a target before the deferred restore runs. Do
-    // not leave a dead entity holding the physics transaction open forever.
+    // A scene reload can despawn a target before the deferred restore runs.
     session.targets.retain(|entity| q_drag.get(*entity).is_ok());
-    let session_empty = session.targets.is_empty();
-
-    // Resume only after every released drag has seated its live pose and
-    // its velocity was zeroed. This keeps a jointed lander from taking one fixed
-    // step against a half-restored articulation.
-    if session_empty {
-        simulation_progress.release(lunco_core_runtime::SimulationProgressKey::scene_interaction());
-    }
 }
 
-fn retire_gizmo_admission(
-    mut session: ResMut<GizmoDragSession>,
-    mut progress: ResMut<lunco_core_runtime::SimulationProgress>,
-) {
+fn retire_gizmo_admission(mut session: ResMut<GizmoDragSession>) {
     session.targets.clear();
-    progress.release(lunco_core_runtime::SimulationProgressKey::scene_interaction());
 }
 
 /// App-owned replacement for transform-gizmo-bevy's default `mouse_interaction`
@@ -1328,7 +1071,6 @@ impl Plugin for SceneEditGizmoPlugin {
             .init_resource::<GizmoPointerCapture>()
             .init_resource::<GizmoVisibilityState>();
 
-        app.init_resource::<lunco_core_runtime::SimulationProgress>();
         app.add_systems(Startup, configure_gizmo_modes);
         app.add_systems(lunco_core::SceneTeardown, retire_gizmo_admission);
         app.add_systems(
@@ -1337,12 +1079,9 @@ impl Plugin for SceneEditGizmoPlugin {
         );
         app.add_systems(
             lunco_time::InteractionSchedule,
-            (
-                apply_gizmo_proxy_drag.after(lunco_time::InteractionRestoreSet),
-                lunco_physics::apply_kinematic_drives
-                    .after(apply_gizmo_proxy_drag)
-                    .before(lunco_time::InteractionRecordSet),
-            ),
+            apply_gizmo_proxy_drag
+                .after(lunco_time::InteractionRestoreSet)
+                .before(lunco_time::InteractionRecordSet),
         );
         app.add_systems(
             PostUpdate,
@@ -1377,7 +1116,6 @@ impl Plugin for SceneEditGizmoPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lunco_control_core::ControlLink;
     use lunco_render::SceneCamera;
 
     #[test]
@@ -1518,11 +1256,7 @@ mod tests {
             .spawn(GizmoDragState {
                 owner: GizmoDragOwner::Live {
                     active_frame,
-                    original_body: None,
-                    original_drive: None,
-                    had_custom_position_integration: false,
-                    had_translation_interpolation: false,
-                    had_rotation_interpolation: false,
+                    entity_id: 7,
                 },
                 original_position: DVec3::ZERO,
                 original_rotation: bevy::math::DQuat::IDENTITY,
@@ -1532,6 +1266,14 @@ mod tests {
                 current_scale: None,
             })
             .id();
+        #[derive(Resource, Default)]
+        struct SentUpdates(Vec<UpdateBodyDrag>);
+        app.init_resource::<SentUpdates>();
+        app.add_observer(
+            |update: On<UpdateBodyDrag>, mut sent: ResMut<SentUpdates>| {
+                sent.0.push(update.event().clone());
+            },
+        );
         app.world_mut()
             .resource_mut::<GizmoDragSession>()
             .targets
@@ -1549,6 +1291,13 @@ mod tests {
         let drag = app.world().get::<GizmoDragState>(target).unwrap();
         assert!((drag.current_position - wanted_position).length() < 1.0e-3);
         assert!(drag.current_rotation.dot(wanted_rotation).abs() > 1.0 - 1.0e-6);
+        // The changed live pose goes to the simulation once; an unchanged
+        // proxy sends nothing.
+        app.update();
+        let sent = &app.world().resource::<SentUpdates>().0;
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].entity_id, 7);
+        assert!((DVec3::from_array(sent[0].translation) - wanted_position).length() < 1.0e-3);
     }
 
     #[test]
@@ -1585,47 +1334,41 @@ mod tests {
         );
     }
 
+    /// Releasing a live drag hands the transaction to the simulation. The
+    /// editor removes its own state and never writes body components.
     #[test]
-    fn test_possessed_entity_gizmo_restoration() {
-        use lunco_scene_selection::SelectedEntities;
-
+    fn releasing_a_live_drag_sends_the_commit_to_the_simulation() {
         let mut app = App::new();
-        app.init_resource::<SelectedEntities>();
-        // The drag lifecycle releases its own shared admission key.
-        app.init_resource::<lunco_core_runtime::SimulationProgress>();
         app.init_resource::<GizmoDragSession>();
         let active_frame = app
             .world_mut()
             .spawn(big_space::prelude::Grid::new(2_000.0, 100.0))
             .id();
         app.insert_resource(lunco_spatial::ActivePhysicsFrame(active_frame));
+        #[derive(Resource, Default)]
+        struct SentEnds(Vec<EndBodyDrag>);
+        app.init_resource::<SentEnds>();
+        app.add_observer(|end: On<EndBodyDrag>, mut sent: ResMut<SentEnds>| {
+            sent.0.push(end.event().clone());
+        });
         app.add_systems(Update, restore_gizmo_dynamic);
 
         let vessel = app
             .world_mut()
             .spawn((
-                Transform::from_translation(Vec3::ZERO),
-                RigidBody::Kinematic,
-                CustomPositionIntegration,
-                lunco_physics::KinematicDrive::new(DVec3::ZERO, bevy::math::DQuat::IDENTITY),
-                GizmoTarget::default(),
+                Transform::default(),
                 GizmoDragState {
                     owner: GizmoDragOwner::Live {
                         active_frame,
-                        original_body: Some(RigidBody::Dynamic),
-                        original_drive: None,
-                        had_custom_position_integration: false,
-                        had_translation_interpolation: false,
-                        had_rotation_interpolation: false,
+                        entity_id: 42,
                     },
                     original_position: DVec3::ZERO,
                     original_rotation: bevy::math::DQuat::IDENTITY,
                     original_scale: None,
-                    current_position: DVec3::ZERO,
+                    current_position: DVec3::X,
                     current_rotation: bevy::math::DQuat::IDENTITY,
                     current_scale: None,
                 },
-                LinearVelocity(Vec3::new(4.0, 5.0, 6.0)),
             ))
             .id();
         app.world_mut()
@@ -1633,112 +1376,22 @@ mod tests {
             .targets
             .insert(vessel);
 
-        app.world_mut().spawn(ControlLink { target: vessel });
-        app.world_mut()
-            .resource_mut::<SelectedEntities>()
-            .entities
-            .push(vessel);
-
         app.update();
 
-        assert_eq!(
-            app.world().get::<RigidBody>(vessel),
-            Some(&RigidBody::Dynamic)
-        );
+        let sent = &app.world().resource::<SentEnds>().0;
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].entity_id, 42);
+        assert!(sent[0].commit);
         assert!(app.world().get::<GizmoDragState>(vessel).is_none());
         assert!(
             app.world()
-                .get::<lunco_physics::KinematicDrive>(vessel)
-                .is_none()
+                .resource::<GizmoDragSession>()
+                .targets
+                .is_empty()
         );
         assert_eq!(
-            app.world().get::<LinearVelocity>(vessel).unwrap().0,
-            Vec3::ZERO
+            app.world().get::<Transform>(vessel),
+            Some(&Transform::default())
         );
-        assert!(
-            app.world()
-                .get::<CustomPositionIntegration>(vessel)
-                .is_none()
-        );
-    }
-
-    /// Dragging a prop that was never a rigid body must not MAKE it one.
-    ///
-    /// The drag itself inserts `RigidBody::Kinematic` so the gizmo can move the
-    /// thing without avian fighting it. Restore then has to put back what was
-    /// there before — and for plain scene geometry that is *nothing*.
-    /// `original_body` used to be a bare `RigidBody`, so the capture had to
-    /// invent a value for the had-no-body case and restore fabricated a
-    /// `RigidBody::Dynamic` on a mass-less entity. Avian then logged
-    /// "Dynamic rigid body … has no mass or inertia" every frame for an entity
-    /// the user had merely nudged. Hence `Option`: `None` means remove.
-    #[test]
-    fn dragging_a_non_body_leaves_it_a_non_body() {
-        use lunco_scene_selection::SelectedEntities;
-
-        let mut app = App::new();
-        app.init_resource::<SelectedEntities>();
-        // The drag lifecycle releases its own shared admission key.
-        app.init_resource::<lunco_core_runtime::SimulationProgress>();
-        app.init_resource::<GizmoDragSession>();
-        let active_frame = app
-            .world_mut()
-            .spawn(big_space::prelude::Grid::new(2_000.0, 100.0))
-            .id();
-        app.insert_resource(lunco_spatial::ActivePhysicsFrame(active_frame));
-        app.add_systems(Update, restore_gizmo_dynamic);
-
-        let prop = app
-            .world_mut()
-            .spawn((
-                Transform::from_translation(Vec3::ZERO),
-                // What the drag put on it — not what it started with.
-                RigidBody::Kinematic,
-                CustomPositionIntegration,
-                lunco_physics::KinematicDrive::new(DVec3::ZERO, bevy::math::DQuat::IDENTITY),
-                GizmoTarget::default(),
-                GizmoDragState {
-                    owner: GizmoDragOwner::Live {
-                        active_frame,
-                        original_body: None,
-                        original_drive: None,
-                        had_custom_position_integration: false,
-                        had_translation_interpolation: false,
-                        had_rotation_interpolation: false,
-                    },
-                    original_position: DVec3::ZERO,
-                    original_rotation: bevy::math::DQuat::IDENTITY,
-                    original_scale: None,
-                    current_position: DVec3::ZERO,
-                    current_rotation: bevy::math::DQuat::IDENTITY,
-                    current_scale: None,
-                },
-                LinearVelocity::default(),
-            ))
-            .id();
-        app.world_mut()
-            .resource_mut::<GizmoDragSession>()
-            .targets
-            .insert(prop);
-        app.world_mut()
-            .resource_mut::<SelectedEntities>()
-            .entities
-            .push(prop);
-
-        app.update();
-
-        assert!(
-            app.world().get::<RigidBody>(prop).is_none(),
-            "restore must REMOVE the drag's kinematic body, not swap in a \
-             fabricated Dynamic one — a mass-less Dynamic body makes avian \
-             log 'has no mass or inertia' forever"
-        );
-        assert!(app.world().get::<GizmoDragState>(prop).is_none());
-        assert!(
-            app.world()
-                .get::<lunco_physics::KinematicDrive>(prop)
-                .is_none()
-        );
-        assert!(app.world().get::<CustomPositionIntegration>(prop).is_none());
     }
 }

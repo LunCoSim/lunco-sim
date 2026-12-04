@@ -447,6 +447,7 @@ pass for wheel trails; publication counters alone cannot verify that lighting.
 Inspect contact marks close up as well as from the route camera: the neutral grey
 should blend into the soil through the inward feather, with terrain texture and
 shadow response visible through it. A paint-like opaque ribbon is not acceptable.
-Physical-wheel trails read native solved contacts for every `PhysicalWheel`,
+Trails consume the simulation's per-tick `WheelSupportContacts` queue.
+Physical-wheel supports come from native solved contacts for every `PhysicalWheel`,
 including wheels bound to a `PhysicsMaterial`. They do not depend on the
 optional shared slip-force realization being present.

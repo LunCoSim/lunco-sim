@@ -387,9 +387,16 @@ owner.
 
 ## Motion trails are bounded physics history
 
-`lunco_luncosim_edit_ui::ui::trail::VehicleTrailPlugin` records one bounded
-lane per topology-derived wheel in `FixedPostUpdate`, after
-`WheelRaycastResultsSet`. Raycast wheels use the same first nondegenerate
+The simulation observes wheel supports and presentation records them.
+`lunco-luncosim-simulation`'s wheel-support producer runs in `FixedPostUpdate`
+after `WheelRaycastResultsSet` and appends one `WheelSupportTick` per
+integrated tick to `lunco_mobility::support_contacts::WheelSupportContacts`,
+a bounded queue keyed by `GlobalEntityId` that exists only when a consumer
+installs it (a full queue drops and counts its oldest tick).
+`lunco_luncosim_edit_ui::ui::trail::VehicleTrailPlugin` installs the queue and
+drains it in `Update`, recording one bounded lane per wheel tick by tick; it
+reads no ray hits, contact pairs or body poses. Wheels without a
+`GlobalEntityId` have no trail. Raycast wheels use the same first nondegenerate
 Avian hit, strut geometry and physics heading as the mobility solver; visual
 wheel roll is not a contact orientation. A hit must compress the suspension,
 carry a positive finite load, belong to a static body, and support an upright

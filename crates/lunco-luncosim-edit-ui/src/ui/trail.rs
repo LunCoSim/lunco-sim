@@ -1,20 +1,18 @@
 //! Contact-derived, bounded motion history. DEM tracks use the terrain's own
 //! fragments; ordinary static supports use solved contact-plane ribbons.
-//! Physics records wheel contacts, never chassis intent or render transforms.
+//! The simulation publishes per-tick wheel support contacts
+//! ([`WheelSupportContacts`]); trails record those, never chassis intent,
+//! render transforms or raw physics state.
 
-use avian3d::prelude::{ColliderOf, Collisions, Position, RayHits, RigidBody, Rotation};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use lunco_core::MobilityRoot;
-use lunco_mobility::wheel_kinematics::wheel_hub_pose;
-use lunco_mobility::{
-    Suspension, WheelBodyMount, WheelRaycast, WheelRaycastResultsSet, raycast_contact_point,
-};
+use lunco_mobility::WheelRaycast;
+use lunco_mobility::support_contacts::WheelSupportContacts;
 use lunco_render::{PbrLook, SurfaceAlpha};
 use lunco_spatial::ActivePhysicsFrame;
-use lunco_spatial::coords::{GridPos, GridRot};
+use lunco_spatial::coords::GridPos;
 use lunco_terrain_surface::annotations::SurfaceCurveAnnotation;
-use lunco_terrain_surface::{ColliderTileOf, DemHeightField};
 use lunco_usd_geometry::ribbon::{RibbonPoint, build_ribbon_mesh};
 use lunco_usd_sim_core::PhysicalWheel;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -41,7 +39,6 @@ const TRAIL_SURFACE_CLEARANCE_M: f32 = 0.02;
 /// recorded is never rebuilt, so per-update ribbon work is bounded by one
 /// chunk regardless of how much history is retained.
 const TRAIL_CHUNK_POINTS: u64 = 256;
-const TRAIL_MIN_SUPPORT_NORMAL_Y: f64 = 0.2;
 
 #[derive(Component, Clone, Debug, Default)]
 pub(crate) struct VehicleTrailHistory {
@@ -77,13 +74,14 @@ struct TrailContact {
 }
 
 impl TrailContact {
+    /// The producer validated the point and unit support normal.
     fn new(point: DVec3, normal: DVec3, support: Entity, terrain: Option<Entity>) -> Option<Self> {
-        if !point.is_finite() {
+        if !point.is_finite() || !normal.is_finite() {
             return None;
         }
         Some(Self {
             point,
-            normal: support_normal(normal)?,
+            normal,
             support,
             terrain,
             stroke: 0,
@@ -241,158 +239,6 @@ struct TrailLane {
     points: Vec<RibbonPoint>,
 }
 
-fn mobility_root(
-    entity: Entity,
-    roots: &Query<(), With<MobilityRoot>>,
-    parents: &Query<&ChildOf>,
-) -> Option<Entity> {
-    let mut current = entity;
-    let mut visited = HashSet::new();
-    loop {
-        if roots.contains(current) {
-            return Some(current);
-        }
-        if !visited.insert(current) {
-            return None;
-        }
-        current = parents.get(current).ok()?.parent();
-    }
-}
-
-fn support_normal(normal: DVec3) -> Option<DVec3> {
-    let normal = normal.normalize_or_zero();
-    (normal.is_finite()
-        && normal.length_squared() > 1.0e-12
-        && normal.y >= TRAIL_MIN_SUPPORT_NORMAL_Y)
-        .then_some(normal)
-}
-
-fn static_body_for_collider(
-    collider: Entity,
-    bodies: &Query<&RigidBody>,
-    collider_of: &Query<&ColliderOf>,
-) -> Option<Entity> {
-    let body = collider_of.get(collider).map_or(collider, |c| c.body);
-    bodies
-        .get(body)
-        .is_ok_and(RigidBody::is_static)
-        .then_some(body)
-}
-
-fn support_owner(
-    collider: Entity,
-    body: Entity,
-    tiles: &Query<&ColliderTileOf>,
-    terrains: &Query<(), With<DemHeightField>>,
-) -> (Entity, Option<Entity>) {
-    let terrain = tiles
-        .get(collider)
-        .or_else(|_| tiles.get(body))
-        .map(|tile| tile.0)
-        .ok()
-        .or_else(|| terrains.contains(body).then_some(body));
-    (terrain.unwrap_or(body), terrain)
-}
-
-fn valid_raycast_contact(
-    wheel: &WheelRaycast,
-    suspension: &Suspension,
-    hits: &RayHits,
-    mount: &WheelBodyMount,
-    bodies: &Query<(&Position, &Rotation)>,
-    rigid_bodies: &Query<&RigidBody>,
-    collider_of: &Query<&ColliderOf>,
-    tiles: &Query<&ColliderTileOf>,
-    terrains: &Query<(), With<DemHeightField>>,
-) -> Option<TrailContact> {
-    if !wheel.last_normal_force.is_finite() || wheel.last_normal_force < 1.0 {
-        return None;
-    }
-    // Select the same first nondegenerate hit as the suspension solver. A
-    // rejected foreground hit never gives a farther surface contact authority.
-    let hit = hits
-        .iter_sorted()
-        .find(|h| h.normal.is_finite() && h.normal.length_squared() > 1.0e-12)?;
-    if !hit.distance.is_finite() || f64::from(hit.distance) >= suspension.rest_length {
-        return None;
-    }
-    let support_body = static_body_for_collider(hit.entity, rigid_bodies, collider_of)?;
-    let normal = support_normal(hit.normal.as_dvec3())?;
-    let (position, rotation) = bodies.get(mount.body).ok()?;
-    let (hub, heading) = wheel_hub_pose(
-        GridPos(position.0),
-        GridRot(rotation.0.as_dquat()),
-        mount.local.translation,
-        mount.local.rotation * wheel.heading_rotation,
-    );
-    if (heading.0 * DVec3::Y).dot(normal) <= TRAIL_MIN_SUPPORT_NORMAL_Y {
-        return None;
-    }
-    let point = raycast_contact_point(
-        hub.0,
-        heading.0,
-        suspension.rest_length,
-        wheel.wheel_radius,
-        f64::from(hit.distance),
-    );
-    let (support, terrain) = support_owner(hit.entity, support_body, tiles, terrains);
-    TrailContact::new(point, normal, support, terrain)
-}
-
-fn physical_wheel_contact_point(
-    collisions: &Collisions,
-    wheel: Entity,
-    bodies: &Query<&RigidBody>,
-    collider_of: &Query<&ColliderOf>,
-    tiles: &Query<&ColliderTileOf>,
-    terrains: &Query<(), With<DemHeightField>>,
-) -> Option<TrailContact> {
-    let mut supports: HashMap<Entity, (DVec3, DVec3, f64, Option<Entity>)> = HashMap::new();
-    for pair in collisions.collisions_with(wheel) {
-        if !pair.is_touching() {
-            continue;
-        }
-        let first = pair.body1 == Some(wheel);
-        if !first && pair.body2 != Some(wheel) {
-            continue;
-        }
-        let collider = if first {
-            pair.collider2
-        } else {
-            pair.collider1
-        };
-        let Some(body) = static_body_for_collider(collider, bodies, collider_of) else {
-            continue;
-        };
-        let (support, terrain) = support_owner(collider, body, tiles, terrains);
-        for manifold in &pair.manifolds {
-            let Some(normal) = lunco_mobility::contact_normal_for_body(pair, manifold, wheel)
-                .and_then(support_normal)
-            else {
-                continue;
-            };
-            for point in &manifold.points {
-                let impulse = f64::from(point.normal_impulse);
-                if impulse.is_finite() && impulse > 0.0 && point.point.is_finite() {
-                    let sum =
-                        supports
-                            .entry(support)
-                            .or_insert((DVec3::ZERO, DVec3::ZERO, 0.0, terrain));
-                    sum.0 += point.point * impulse;
-                    sum.1 += normal * impulse;
-                    sum.2 += impulse;
-                }
-            }
-        }
-    }
-    let (support, (point, normal, impulse, terrain)) =
-        supports.into_iter().max_by(|(a, x), (b, y)| {
-            x.2.total_cmp(&y.2)
-                .then_with(|| a.to_bits().cmp(&b.to_bits()))
-        })?;
-    TrailContact::new(point / impulse, normal / impulse, support, terrain)
-}
-
 #[derive(Resource, Default)]
 pub(crate) struct TrailProjectionRebuildRequested {
     pending: bool,
@@ -408,15 +254,13 @@ impl Plugin for VehicleTrailPlugin {
         app.init_resource::<VehicleTrailSettings>()
             .init_resource::<TrailVisualProjection>()
             .init_resource::<TrailProjectionRebuildRequested>()
+            .init_resource::<WheelSupportContacts>()
             .add_systems(lunco_core::SceneTeardown, clear_vehicle_trails)
-            .add_systems(
-                FixedPostUpdate,
-                sample_vehicle_trails.after(WheelRaycastResultsSet),
-            )
             .add_systems(
                 Update,
                 (
                     ensure_vehicle_trail_history,
+                    record_vehicle_trails,
                     refresh_vehicle_trail_widths,
                     sync_ground_trail_annotations,
                     arm_trail_projection_rebuild,
@@ -441,32 +285,20 @@ pub(crate) fn ensure_vehicle_trail_history(
     }
 }
 
-pub(crate) fn sample_vehicle_trails(
+/// Record every queued tick of simulation wheel support contacts in order.
+pub(crate) fn record_vehicle_trails(
     active_frame: Res<ActivePhysicsFrame>,
     settings: Res<VehicleTrailSettings>,
+    mut contacts: ResMut<WheelSupportContacts>,
+    registry: Res<lunco_api::registry::ApiEntityRegistry>,
     mut histories: Query<&mut VehicleTrailHistory, With<MobilityRoot>>,
     mut request: ResMut<TrailProjectionRebuildRequested>,
-    roots: Query<(), With<MobilityRoot>>,
-    parents: Query<&ChildOf>,
-    bodies: Query<(&Position, &Rotation)>,
-    rigid_bodies: Query<&RigidBody>,
-    collider_of: Query<&ColliderOf>,
-    raycast_wheels: Query<(
-        Entity,
-        &WheelRaycast,
-        &Suspension,
-        &RayHits,
-        &WheelBodyMount,
-    )>,
-    physical_wheels: Query<(&PhysicalWheel, Entity)>,
-    collisions: Collisions,
-    tiles: Query<&ColliderTileOf>,
-    terrains: Query<(), With<DemHeightField>>,
 ) {
     if !(2..=32768).contains(&settings.max_points_per_wheel) {
         if settings.is_changed() {
             warn!("vehicle trail point budget must be between 2 and 32768; recording stopped");
         }
+        contacts.clear();
         for mut history in &mut histories {
             if history.frame.is_some() {
                 history.clear();
@@ -475,90 +307,56 @@ pub(crate) fn sample_vehicle_trails(
         }
         return;
     }
-    let mut active_wheels = HashSet::new();
-    let mut contacting = HashSet::new();
-    let mut samples = Vec::new();
-    for (entity, wheel, suspension, hits, mount) in &raycast_wheels {
-        active_wheels.insert(entity);
-        let Some(vehicle) = mobility_root(entity, &roots, &parents) else {
-            continue;
-        };
-        if let Some(contact) = valid_raycast_contact(
-            wheel,
-            suspension,
-            hits,
-            mount,
-            &bodies,
-            &rigid_bodies,
-            &collider_of,
-            &tiles,
-            &terrains,
-        ) {
-            samples.push((vehicle, entity, wheel.wheel_width, contact));
-        }
-    }
-    for (wheel, entity) in &physical_wheels {
-        active_wheels.insert(entity);
-        let Some(vehicle) = mobility_root(entity, &roots, &parents) else {
-            continue;
-        };
-        // The carrier attitude has no wheel-spin term. Reject roof/side contact
-        // even when a wheel collider happens to retain an upward manifold.
-        let mut parent = parents.get(entity).ok().map(ChildOf::parent);
-        let mut upright = false;
-        while let Some(entity) = parent {
-            if let Ok((_, rotation)) = bodies.get(entity) {
-                upright = (rotation.0.as_dquat() * DVec3::Y).y > TRAIL_MIN_SUPPORT_NORMAL_Y;
-                break;
+    let ticks: Vec<_> = contacts.drain().collect();
+    for tick in ticks {
+        let active_wheels: HashSet<Entity> = tick
+            .wheels
+            .iter()
+            .filter_map(|id| registry.resolve(id))
+            .collect();
+        let mut contacting = HashSet::new();
+        for sample in tick.samples {
+            let (Some(vehicle), Some(wheel), Some(support)) = (
+                registry.resolve(&sample.vehicle),
+                registry.resolve(&sample.wheel),
+                registry.resolve(&sample.support),
+            ) else {
+                continue;
+            };
+            let terrain = sample.terrain.then_some(support);
+            let Some(contact) = TrailContact::new(sample.point, sample.normal, support, terrain)
+            else {
+                continue;
+            };
+            contacting.insert(wheel);
+            if let Ok(mut history) = histories.get_mut(vehicle) {
+                if history.bypass_change_detection().record(
+                    active_frame.0,
+                    wheel,
+                    sample.width,
+                    contact,
+                    settings.max_points_per_wheel,
+                ) {
+                    history.set_changed();
+                    request.pending = true;
+                }
             }
-            parent = parents.get(entity).ok().map(ChildOf::parent);
         }
-        if !upright {
-            continue;
-        }
-        if let Some(contact) = physical_wheel_contact_point(
-            &collisions,
-            entity,
-            &rigid_bodies,
-            &collider_of,
-            &tiles,
-            &terrains,
-        ) {
-            samples.push((vehicle, entity, f64::from(wheel.wheel_width), contact));
-        }
-    }
-    for (vehicle, wheel, width, contact) in samples {
-        if !width.is_finite() || width <= 0.0 {
-            continue;
-        }
-        contacting.insert(wheel);
-        if let Ok(mut history) = histories.get_mut(vehicle) {
-            if history.bypass_change_detection().record(
-                active_frame.0,
-                wheel,
-                width,
-                contact,
-                settings.max_points_per_wheel,
-            ) {
-                history.set_changed();
+        for mut history in &mut histories {
+            let data = history.bypass_change_detection();
+            if data.frame.is_some_and(|frame| frame != active_frame.0) {
+                data.clear();
                 request.pending = true;
             }
-        }
-    }
-    for mut history in &mut histories {
-        let data = history.bypass_change_detection();
-        if data.frame.is_some_and(|frame| frame != active_frame.0) {
-            data.clear();
-            request.pending = true;
-        }
-        let old_count = data.lanes.len();
-        data.lanes.retain(|wheel, _| active_wheels.contains(wheel));
-        if data.lanes.len() != old_count {
-            request.pending = true;
-        }
-        for (&wheel, lane) in &mut data.lanes {
-            if !contacting.contains(&wheel) {
-                lane.connected = false;
+            let old_count = data.lanes.len();
+            data.lanes.retain(|wheel, _| active_wheels.contains(wheel));
+            if data.lanes.len() != old_count {
+                request.pending = true;
+            }
+            for (&wheel, lane) in &mut data.lanes {
+                if !contacting.contains(&wheel) {
+                    lane.connected = false;
+                }
             }
         }
     }

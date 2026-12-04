@@ -1,4 +1,8 @@
 //! Physical presentation uses the simulation clock's completed-state interval.
+//!
+//! The simulation tick owns endpoint validity: `FixedLast` validates the
+//! completed easing endpoints and raises the physics fault there. Presentation
+//! only eases endpoints the tick has validated and never raises a fault.
 
 #[cfg(test)]
 mod bridge_tests;
@@ -20,6 +24,11 @@ impl Plugin for PhysicsPresentationPlugin {
         // responsible for the interpolation state lifecycle.
         app.register_required_components::<RigidBody, NonlinearTranslationEasing>()
             .register_required_components::<RigidBody, NonlinearRotationEasing>()
+            .add_systems(
+                FixedLast,
+                validate_physics_presentation_endpoints
+                    .after(bevy_transform_interpolation::TransformEasingSystems::UpdateEnd),
+            )
             .add_systems(
                 RunFixedMainLoop,
                 ease_physics_presentation
@@ -78,6 +87,12 @@ mod tests {
                 fixture_endpoints
                     .after(bevy_transform_interpolation::reset_easing_states_on_transform_change)
                     .before(ease_physics_presentation),
+            )
+            .add_systems(
+                FixedLast,
+                fixture_endpoints
+                    .after(bevy_transform_interpolation::TransformEasingSystems::UpdateEnd)
+                    .before(validate_physics_presentation_endpoints),
             );
         let body = app
             .world_mut()
@@ -147,9 +162,10 @@ mod tests {
     }
 
     #[test]
-    fn malformed_endpoint_faults_without_calling_asserting_quaternion_math() {
+    fn malformed_endpoint_faults_at_the_tick_and_presentation_does_not_ease_it() {
         let (mut app, body) = fixture();
         app.world_mut().resource_mut::<InvalidEndpoint>().0 = true;
+        app.world_mut().run_schedule(FixedLast);
         app.world_mut().run_schedule(RunFixedMainLoop);
         assert!(app.world().resource::<lunco_core::RuntimeFaults>().active());
         assert!(
@@ -165,81 +181,121 @@ mod tests {
     }
 }
 
-fn ease_physics_presentation(
-    presentation: Res<lunco_time::SimulationPresentationTime>,
-    mut bodies: ParamSet<(
-        Query<
-            (Entity, &mut Transform, &TranslationEasingState),
-            (
-                With<RigidBody>,
-                With<TranslationInterpolation>,
-                Without<NoTranslationEasing>,
-                Without<TranslationHermiteEasing>,
-            ),
-        >,
-        Query<
-            (Entity, &mut Transform, &RotationEasingState),
-            (
-                With<RigidBody>,
-                With<RotationInterpolation>,
-                Without<NoRotationEasing>,
-                Without<RotationHermiteEasing>,
-            ),
-        >,
-    )>,
+type TranslationEndpoints<'w, 's, T> = Query<
+    'w,
+    's,
+    (Entity, T, &'static TranslationEasingState),
+    (
+        With<RigidBody>,
+        With<TranslationInterpolation>,
+        Without<NoTranslationEasing>,
+        Without<TranslationHermiteEasing>,
+    ),
+>;
+
+type RotationEndpoints<'w, 's, T> = Query<
+    'w,
+    's,
+    (Entity, T, &'static RotationEasingState),
+    (
+        With<RigidBody>,
+        With<RotationInterpolation>,
+        Without<NoRotationEasing>,
+        Without<RotationHermiteEasing>,
+    ),
+>;
+
+fn translation_endpoints_valid(easing: &TranslationEasingState) -> bool {
+    [easing.start, easing.end]
+        .into_iter()
+        .flatten()
+        .all(|value| value.is_finite())
+}
+
+fn rotation_endpoints_valid(easing: &RotationEasingState) -> bool {
+    [easing.start, easing.end]
+        .into_iter()
+        .flatten()
+        .all(|value| value.is_finite() && value.is_normalized())
+}
+
+/// Validate the completed tick's easing endpoints at the simulation owner.
+///
+/// An invalid endpoint is a solved-pose writeback failure: the tick raises the
+/// physics fault, holds integration and pauses the physics clock before any
+/// presentation reads it.
+fn validate_physics_presentation_endpoints(
+    translations: TranslationEndpoints<()>,
+    rotations: RotationEndpoints<()>,
     mut holds: ResMut<lunco_physics::PhysicsHolds>,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
     mut physics_time: ResMut<Time<Physics>>,
 ) {
+    let invalid = translations
+        .iter()
+        .find(|(_, _, easing)| !translation_endpoints_valid(easing))
+        .map(|(entity, _, _)| (entity, "translation"))
+        .or_else(|| {
+            rotations
+                .iter()
+                .find(|(_, _, easing)| !rotation_endpoints_valid(easing))
+                .map(|(entity, _, _)| (entity, "rotation"))
+        });
+    let Some((entity, channel)) = invalid else {
+        return;
+    };
+    holds.set(lunco_physics::PhysicsHolds::SAFETY_FAILURE, true);
+    physics_time.pause();
+    physics_time.advance_by(std::time::Duration::ZERO);
+    let detail = format!("physical render {channel} endpoints are invalid");
+    if faults.raise(
+        "physics-presentation-state-invalid",
+        Some(entity),
+        "physics presentation",
+        &detail,
+    ) {
+        error!("[physics] {detail}");
+    }
+}
+
+/// Ease validated endpoints into the render `Transform`.
+fn ease_physics_presentation(
+    presentation: Res<lunco_time::SimulationPresentationTime>,
+    faults: Res<lunco_core::RuntimeFaults>,
+    mut bodies: ParamSet<(
+        TranslationEndpoints<&'static mut Transform>,
+        RotationEndpoints<&'static mut Transform>,
+    )>,
+) {
+    // A faulted tick holds its last presented pose.
     if faults.active() {
         return;
     }
     // Transform is the explicit f32 render boundary. The clock owner provides
     // a finite [0, 1] interval, so this conversion cannot change its range.
     let render_fraction = presentation.interpolation as f32;
-    let mut invalid = None;
-    for (entity, mut transform, easing) in &mut bodies.p0() {
-        if let (Some(start), Some(end)) = (easing.start, easing.end) {
-            if !start.is_finite() || !end.is_finite() {
-                invalid = Some((entity, "translation"));
-                break;
-            }
+    for (_, mut transform, easing) in &mut bodies.p0() {
+        // `FixedLast` faulted any invalid endpoint, so only validated
+        // endpoints reach this point; the check keeps the math total.
+        if let (Some(start), Some(end), true) = (
+            easing.start,
+            easing.end,
+            translation_endpoints_valid(easing),
+        ) {
             let next = start.lerp(end, render_fraction);
             if transform.translation != next {
                 transform.translation = next;
             }
         }
     }
-    if invalid.is_none() {
-        for (entity, mut transform, easing) in &mut bodies.p1() {
-            if let (Some(start), Some(end)) = (easing.start, easing.end) {
-                if !start.is_finite()
-                    || !end.is_finite()
-                    || !start.is_normalized()
-                    || !end.is_normalized()
-                {
-                    invalid = Some((entity, "rotation"));
-                    break;
-                }
-                let next = start.slerp(end, render_fraction);
-                if transform.rotation != next {
-                    transform.rotation = next;
-                }
+    for (_, mut transform, easing) in &mut bodies.p1() {
+        if let (Some(start), Some(end), true) =
+            (easing.start, easing.end, rotation_endpoints_valid(easing))
+        {
+            let next = start.slerp(end, render_fraction);
+            if transform.rotation != next {
+                transform.rotation = next;
             }
-        }
-    }
-    if let Some((entity, channel)) = invalid {
-        holds.set(lunco_physics::PhysicsHolds::SAFETY_FAILURE, true);
-        physics_time.pause();
-        physics_time.advance_by(std::time::Duration::ZERO);
-        let detail = format!("physical render {channel} endpoints are invalid");
-        if faults.raise(
-            "physics-presentation-state-invalid",
-            Some(entity),
-            "physics presentation",
-            &detail,
-        ) {
-            error!("[physics] {detail}");
         }
     }
 }

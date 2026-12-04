@@ -1724,6 +1724,7 @@ impl Plugin for SpawnCommandPlugin {
             .register_deferred_command::<SetColliderEnabled>()
             .register_deferred_command::<lunco_scene_command_contracts::SetSceneView>();
         crate::scene_view::install(app);
+        crate::body_drag::install(app);
         app.add_observer(commit_runtime_spawn);
         app.add_systems(Update, reconcile_stable_scene_selection);
         // The read-only scene surface is a separate production package, so query

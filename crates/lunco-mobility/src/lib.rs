@@ -44,6 +44,7 @@ mod raycast_travel;
 mod sensing;
 mod soil_modelica;
 mod soil_tire;
+pub mod support_contacts;
 mod wheel_spin;
 pub use jointed_tire::{JointedWheelTire, apply_jointed_tire_forces};
 pub use soil_tire::{SoilSideForceCurve, SoilSurfaces, WheelForceSample};

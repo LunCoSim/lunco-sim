@@ -232,3 +232,41 @@ pub struct DeleteEntity {
     #[reflect(default)]
     pub intent: EditIntent,
 }
+
+/// Begin an interactive pose drag of a live scene entity.
+///
+/// The simulation captures the entity's authoritative pose and body state,
+/// holds it kinematic and holds simulation progress until the drag ends.
+/// Producers send poses with [`UpdateBodyDrag`] and finish with
+/// [`EndBodyDrag`]; they never write the body directly.
+#[Command(default, simulation)]
+pub struct BeginBodyDrag {
+    /// API-stable global entity ID from `ListEntities`.
+    #[reflect(@lunco_core::AuthzTarget)]
+    pub entity_id: u64,
+}
+
+/// Move a dragged entity to a pose in the active physics frame.
+#[Command(default, simulation)]
+pub struct UpdateBodyDrag {
+    /// API-stable global entity ID of an entity in an active drag.
+    #[reflect(@lunco_core::AuthzTarget)]
+    pub entity_id: u64,
+    /// Target translation in the active physics frame.
+    pub translation: [f64; 3],
+    /// Target orientation in the active physics frame, `[x, y, z, w]`.
+    pub rotation: [f64; 4],
+}
+
+/// Finish an interactive pose drag.
+///
+/// `commit` keeps the last dragged pose through [`TransformEntity`]; otherwise
+/// the pre-drag pose is restored. Either way the pre-drag body state returns.
+#[Command(default, simulation)]
+pub struct EndBodyDrag {
+    /// API-stable global entity ID of an entity in an active drag.
+    #[reflect(@lunco_core::AuthzTarget)]
+    pub entity_id: u64,
+    /// Keep the dragged pose (`true`) or roll back (`false`).
+    pub commit: bool,
+}

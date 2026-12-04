@@ -1,6 +1,6 @@
 # 63 — Simulation Thread Ownership
 
-> Status: Design · Stage 1 (§6) is implemented; stage 2 is in progress; later stages are not · Audience: contributors changing the application hosts, simulation composition, presentation, networking or real-time I/O
+> Status: Design · Stages 1 and 2 (§6) are implemented; later stages are not · Audience: contributors changing the application hosts, simulation composition, presentation, networking or real-time I/O
 
 [`62`](62-deterministic-runtime-and-async-boundaries.md) owns the determinism
 contract and requires the whole causal tick to have one owner. This document
@@ -161,10 +161,11 @@ stage 4 and by tests.
 |---|---|---|
 | `!Send` stage read by simulation and editor | [`canonical.rs`](../../crates/lunco-usd-bevy-stage/src/canonical.rs) | §4 USD |
 | One prim is one entity with body, transform and mesh | `lunco-usd-bevy`, `lunco-usd-avian` | Split the projector into structure, physics and visual plugins |
-| Gizmo drag swaps `RigidBody` and writes poses outside the tick | `lunco-luncosim-edit-gizmo-ui` | Sim-owned begin, update and end drag commands |
 | USD animation samples presentation time, including bodies | `lunco-usd-bevy-animation` | Sample bodies on the tick and visuals in the window |
 | UI and presentation Rhai lanes receive the live `World` | `lunco-scripting-rhai-runtime` | Assign each lane a World; crossings become commands |
 | Presentation code raises `RuntimeFaults`, which stops ticks | render, camera and terrain visualization | Typed fault report |
+| The inspector writes mass, damping, geodetic anchor, orbit and joint setpoint directly | `lunco-luncosim-edit-inspector-ui` | Simulation-owned commands |
+| Diagnostics read authored joint, collider and mass-property components and `WheelRaycast` loads | `lunco-luncosim-edit-ui` | Projection plugin publishes them to the window World |
 | Modelica run and compile handlers live in the UI crate | `lunco-modelica-ui` | Move them beside the execution owner |
 | Plugins read process arguments and bind ports | API transport, networking, simulation | Pass composition settings in |
 | A second `LogPlugin` cannot install its logger | Bevy | Only the process host installs it |
@@ -189,7 +190,7 @@ the stage that moves it.
    declare an owner for every command and query. Gate: snapshot cost per tick is
    measured and no presentation crate queries a moved simulation type.
 
-   Done so far:
+   Done:
 
    - Owners. `#[Command(simulation)]` or `#[Command(window)]` is required; the
      reflected `ApiCommandMarker { owner }` carries `lunco_core::WorldOwner`.
@@ -206,15 +207,29 @@ the stage that moves it.
    - Cost. `SimSnapshots::cost()` records last, mean and max publication time
      and row count; `PhysicsPerformance` reports them as `snapshot_*` fields and
      the `static_wheel_contact` scene test asserts them.
-   - Readers moved. The spring-arm camera, wheel-force and physics-arrow
-     gizmos and the Joint State panel read body motion and joint reactions
-     from the snapshot.
+   - Readers moved. The spring-arm camera, wheel-force, physics-arrow and
+     rigid-body force gizmos and the Joint State panel read body motion,
+     integrated force and joint reactions from the snapshot. No presentation
+     crate queries Avian per-tick state (`Position`, `Rotation`, velocities,
+     `VelocityIntegrationData`, `JointForces`, `Collisions`, `RayHits`); the
+     remaining reads are authored structure listed in §5.
 
-   Still reading simulation state from presentation: the gizmo drag writer
-   (§5), vehicle trails (contacts and ray hits), and render easing, which
-   still raises `RuntimeFaults` (§5). Bodies without a `GlobalEntityId`
-   (`Provenance::Local`) are absent from the snapshot, so their debug views
-   show no motion.
+   - Drag commands. `BeginBodyDrag`, `UpdateBodyDrag` and `EndBodyDrag`
+     (simulation owner, `lunco-scene-commands`) capture the body state, hold
+     it kinematic, seat active-frame poses, and restore or commit through
+     `TransformEntity`. The gizmo only converts its proxy pose and sends them;
+     USD preview drags stay in the window.
+   - Wheel supports. `lunco-luncosim-simulation` observes each wheel's static
+     support per tick and appends a `WheelSupportTick` to the bounded
+     `WheelSupportContacts` queue (`lunco-mobility`), only when a consumer
+     installed it. Vehicle trails drain that queue instead of reading ray
+     hits, contact pairs and body poses.
+   - Render easing. `FixedLast` validates the completed easing endpoints and
+     raises `physics-presentation-state-invalid` at the tick; presentation
+     only eases validated endpoints and raises no fault.
+
+   Bodies without a `GlobalEntityId` (`Provenance::Local`) are absent from the
+   snapshot and the support queue and cannot be dragged.
 
 3. **Split composition.** Separate authority, projection and presentation
    plugins, and measure a second read-only stage. Gate: headless scene tests pass

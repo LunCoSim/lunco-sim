@@ -6,6 +6,7 @@
 //! the application/UI packages.
 
 mod physics_presentation;
+mod wheel_support;
 
 use avian3d::prelude::PhysicsPlugins;
 use bevy::ecs::schedule::{ScheduleLabel, SingleThreadedExecutor};
@@ -294,6 +295,7 @@ impl Plugin for LunCoSimSimulationPlugin {
                 schedule.set_executor(SingleThreadedExecutor::new());
             });
         }
+        wheel_support::install(app);
         // Publish the observed Compute width for clock_snapshot diagnostics.
         // This describes the pool profile; it is not a determinism verdict.
         if !app

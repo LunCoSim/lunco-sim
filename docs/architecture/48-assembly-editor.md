@@ -807,8 +807,13 @@ pose planner preserves the ordered stack and commits one generation-checked
 `ApplyUsdOps` change set. Escape restores the local snapshot, while a changed
 preview generation or closed session discards the transaction without restoring
 stale state. Preview drags never create `RigidBody`, `KinematicDrive`, or a
-physics hold. Live targets keep the existing BigSpace/Avian capture, rebranch,
-restore, and interactive `TransformEntity` path; live scale remains unavailable until a
+physics hold. Live targets are dragged by the simulation: the gizmo sends
+`BeginBodyDrag`, `UpdateBodyDrag` on pose change, and `EndBodyDrag` (commit on
+release, cancel on Escape) for the target's `GlobalEntityId`. The simulation
+makes the body kinematic and holds physics during the drag, then restores the
+body, zeroes its velocity and commits through interactive `TransformEntity`;
+the gizmo never mutates physics state, and a live entity without an id cannot
+be dragged; live scale remains unavailable until a
 separate authored physics contract defines its topology and solver consequences.
 
 The presentation binding is shared with the standard workbench contracts. A
