@@ -529,8 +529,8 @@ diagnostics; when no successful sample exists, the message says so explicitly.
 
 ## 4. Execution pipeline
 
-Co-simulation exchange and stepping use a shared fixed timestep (60 Hz by
-default). Worker completion admission precedes clock
+Co-simulation exchange and stepping use the shared simulation tick (60 Hz by
+default; `SetSimulationRate` changes it live). Worker completion admission precedes clock
 projection and can release pending work between complete fixed cycles.
 Ordering uses these system sets:
 

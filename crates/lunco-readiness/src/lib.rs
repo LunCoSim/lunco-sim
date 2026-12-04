@@ -204,18 +204,14 @@ impl Action {
     }
 
     /// How long any single item may remain pending before the engine raises a
-    /// terminal readiness fault, **in fixed ticks**: 3600 ticks ≈ 60 s at the
-    /// default 60 Hz fixed rate (`lunco_core_runtime::FIXED_HZ`).
+    /// terminal readiness fault, **in fixed ticks**: 3600 ticks, 60 s at the
+    /// default simulation rate (`lunco_core_runtime::DEFAULT_SIMULATION_HZ`). Policy
+    /// also receives the bound in seconds at the current tick duration.
     ///
     /// Counted in ticks rather than wall-clock seconds so the terminal verdict is
     /// *reproducible*: a slow machine and a fast one both fault at the same tick,
     /// hence at the same simulation state, and a recorded run replays.
     pub const DEADLINE_TICKS: u64 = 3_600;
-
-    /// [`Self::DEADLINE_TICKS`] expressed in seconds of fixed-clock time, for
-    /// policy and for reporting. Equal to wall-clock seconds only when the fixed
-    /// clock is keeping up; the tick count is the authority.
-    pub const DEADLINE_S: f64 = Self::DEADLINE_TICKS as f64 / lunco_core_runtime::FIXED_HZ;
 }
 
 /// Handle to one declared wait. Returned by [`ReadinessRegistry::begin`] and
@@ -360,6 +356,7 @@ fn decide(
     label: &str,
     elapsed_ticks: u64,
     elapsed_s: f64,
+    deadline_s: f64,
     settings: &ReadinessSettings,
     runtime_context: RuntimeExecutionContext,
 ) -> Action {
@@ -392,7 +389,7 @@ fn decide(
         ("entity", H::Int(entity_bits)),
         ("label", H::str(label)),
         ("elapsed_s", H::Float(elapsed_s)),
-        ("deadline_s", H::Float(Action::DEADLINE_S)),
+        ("deadline_s", H::Float(deadline_s)),
         // The same two bounds in the unit the engine actually counts in. Policy
         // may branch on either; seconds are derived from ticks, so they agree.
         ("elapsed_ticks", H::Int(elapsed_ticks as i64)),
@@ -519,6 +516,7 @@ pub fn evaluate_readiness(
                 &item.label,
                 item.elapsed_ticks,
                 item.elapsed_s,
+                Action::DEADLINE_TICKS as f64 * timestep,
                 &settings,
                 runtime_context,
             );
@@ -616,18 +614,6 @@ mod tests {
         (app, hooks)
     }
 
-    /// The deadline is authored in ticks; the seconds figure the policy sees must
-    /// be the same bound, not a second opinion.
-    #[test]
-    fn the_deadline_states_one_bound_in_two_units() {
-        assert_eq!(Action::DEADLINE_TICKS, 3_600);
-        assert!(
-            (Action::DEADLINE_S - Action::DEADLINE_TICKS as f64 / lunco_core_runtime::FIXED_HZ)
-                .abs()
-                < 1e-9
-        );
-    }
-
     /// Ages come from fixed ticks, so a wait's reported seconds are a multiple of
     /// the timestep — the property that makes the terminal verdict reproducible.
     #[test]
@@ -682,14 +668,18 @@ mod tests {
     fn builtin_never_releases_an_unresolved_wait() {
         let e = Entity::from_raw_u32(1).unwrap();
         assert_eq!(
-            Action::builtin(kinds::SCENE_LOAD, Subject::World, Action::DEADLINE_S + 0.1),
+            Action::builtin(
+                kinds::SCENE_LOAD,
+                Subject::World,
+                Action::DEADLINE_TICKS as f64
+            ),
             Action::HoldWorld
         );
         assert_eq!(
             Action::builtin(
                 kinds::PROGRAM_COMPILE,
                 Subject::Entity(e),
-                Action::DEADLINE_S + 0.1
+                Action::DEADLINE_TICKS as f64
             ),
             Action::HoldEntity
         );
@@ -703,9 +693,11 @@ mod tests {
             kinds::PARTICIPANT_INIT,
             "USD physics admission",
         );
-        app.world_mut()
-            .resource_mut::<Time<Fixed>>()
-            .advance_by(std::time::Duration::from_secs_f64(Action::DEADLINE_S));
+        app.world_mut().resource_mut::<Time<Fixed>>().advance_by(
+            std::time::Duration::from_secs_f64(
+                Action::DEADLINE_TICKS as f64 / lunco_core_runtime::DEFAULT_SIMULATION_HZ,
+            ),
+        );
 
         app.update();
 

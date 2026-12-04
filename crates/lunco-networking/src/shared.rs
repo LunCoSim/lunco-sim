@@ -143,7 +143,16 @@ pub(crate) fn build_networking(app: &mut App, mode: &Option<NetworkMode>) {
     #[cfg(feature = "net-diag")]
     app.add_plugins(crate::diagnostics::NetDiagnosticsPlugin);
 
-    let tick = Duration::from_secs_f64(lunco_core_runtime::SECS_PER_TICK);
+    // Lightyear fixes its tick duration when the application is built, so a
+    // networking-capable app holds the simulation at its default rate.
+    let tick = Duration::from_secs_f64(1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ);
+    app.init_resource::<lunco_core_runtime::SimulationTimeline>();
+    app.world_mut()
+        .resource_mut::<lunco_core_runtime::SimulationTimeline>()
+        .lock(
+            "networking",
+            "lightyear's tick duration is fixed when the application is built",
+        );
     let mut startup_error = None;
     if let Some(NetworkMode::Host { port }) = mode {
         #[cfg(not(target_family = "wasm"))]

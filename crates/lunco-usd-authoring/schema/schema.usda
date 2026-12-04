@@ -395,8 +395,8 @@ class "LunCoProgramAPI" (
     uniform bool lunco:program:realtimeSafe = false (
         doc = "Whether this program steps fast enough to be trusted with a FORCE:\n        only a realtime-safe program may drive a `force_*` / `torque_*` port on a body\n        the client PREDICTS.\n\n        A model that takes 40ms to step, wired into a predicted body, diverges from\n        the server every frame it is late — so driving physics is a promise the author\n        makes, not a property the engine can read off the source. `false` (the default,\n        and what an unauthored program gets) means the wiring pass refuses it a force\n        port and says why.\n\n        Programs that never touch physics — a supervisory script, a battery model —\n        leave this alone. It is not a quality rating."
     )
-    uniform double lunco:program:communicationPeriod = 0.016666666666666666 (
-        doc = "Simulation seconds between Modelica co-simulation communication\n        points. Inputs are sampled and outputs are published at each point; the\n        last output is held between points. This is a simulation-time period, not\n        a wall-clock sleep and not a render-frame rate. The default is one\n        master physics tick (1/60 second). Longer integer multiples of the\n        master tick explicitly select multirate, zero-order-held exchange."
+    uniform double lunco:program:communicationPeriod (
+        doc = "Simulation seconds between Modelica co-simulation communication\n        points. Inputs are sampled and outputs are published at each point; the\n        last output is held between points. This is a simulation-time period, not\n        a wall-clock sleep and not a render-frame rate. When omitted, values are\n        exchanged on every simulation tick at the live simulation rate. An\n        authored period must be a whole number of ticks at that rate; longer\n        multiples select multirate, zero-order-held exchange."
     )
 }
 

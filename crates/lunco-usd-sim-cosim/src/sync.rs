@@ -334,6 +334,7 @@ pub fn fire_connected_events(
     fixed_time: Res<Time<Fixed>>,
     sim_tick: Option<Res<lunco_core_runtime::SimTick>>,
     mission_clock: Option<Res<lunco_time::MissionClock>>,
+    timeline: Option<Res<lunco_core_runtime::SimulationTimeline>>,
     mut commands: Commands,
 ) {
     // Nothing is listening: don't index the scene. This runs on each admitted
@@ -343,7 +344,8 @@ pub fn fire_connected_events(
     if bindings.is_empty() {
         return;
     }
-    let (Some(sim_tick), Some(mission_clock)) = (sim_tick, mission_clock) else {
+    let (Some(sim_tick), Some(mission_clock), Some(timeline)) = (sim_tick, mission_clock, timeline)
+    else {
         warn!("[usd-cosim] cannot publish a connected event without SimTick and MissionClock");
         return;
     };
@@ -391,8 +393,8 @@ pub fn fire_connected_events(
                 source,
                 severity: binding.severity,
                 data: lunco_telemetry_core::TelemetryValue::F64(value),
-                timestamp: mission_clock.epoch_jd(sim_tick.0),
-                sim_secs: mission_clock.sim_secs(sim_tick.0),
+                timestamp: mission_clock.epoch_jd(sim_tick.0, &timeline),
+                sim_secs: mission_clock.sim_secs(sim_tick.0, &timeline),
                 sim_tick: sim_tick.0,
             };
             // Events are observed by more than the script inbox. Sort before

@@ -130,10 +130,10 @@ pub struct InterpBuffers(HashMap<u64, VecDeque<InterpSample>>);
 /// fast-moving proxy reliably bracketed by two real samples so it lerps instead
 /// of extrapolate-then-snapping (~1 m jumps under the old 0.12).
 const INTERP_DELAY: f64 = 0.18;
-// Seconds per host `SimTick` — the shared fixed-step period (every app's
-// `Time::<Fixed>` is built from `lunco_core_runtime::FIXED_HZ`). Snapshot ticks are
-// multiplied by this to place each sample on the interpolation timebase.
-use lunco_core_runtime::SECS_PER_TICK;
+/// Seconds per host `SimTick`. Networked apps hold the default simulation rate
+/// (the networking plugin locks it), so snapshot ticks are multiplied by this to
+/// place each sample on the interpolation timebase.
+const SECS_PER_TICK: f64 = 1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ;
 /// Per-frame easing of the playback clock toward its target (`newest_gen −
 /// INTERP_DELAY`). The clock advances at real time between snapshots and is gently
 /// nudged so it tracks the host's tick stream without stepping. ~0.1 ⇒ smooth

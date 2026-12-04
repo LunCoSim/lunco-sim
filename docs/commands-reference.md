@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**342 commands** across **62** crates. All documented.
+**343 commands** across **62** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -67,7 +67,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Time & clock**
 
-- [`lunco-time`](#lunco-time) (6 commands)
+- [`lunco-time`](#lunco-time) (7 commands)
 
 **Celestial, environment & comms**
 
@@ -1690,7 +1690,7 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `SetSimulationExecutionMode`
 
  Select how the host advances the application loop, independently of the
- live simulation rate controlled by [`SetTimeTransport`]. `Realtime` keeps
+ transport rate controlled by [`SetTimeTransport`]. `Realtime` keeps
  the normal wall-clock cadence; `MaxSpeed` lets headless, recording, and test
  hosts run the fixed lattice without an intentional wall-clock wait.
 
@@ -1699,6 +1699,22 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `mode` | `lunco_core_runtime :: SimulationExecutionMode` |  Host execution policy. |
+
+#### `SetSimulationRate`
+
+ Change the simulation rate: the number of fixed ticks per simulated
+ second. The change applies from the next tick boundary; simulated time stays
+ continuous and only later ticks use the new step. A rate outside
+ `MIN_SIMULATION_HZ..=MAX_SIMULATION_HZ`, or any change while an owner such as
+ networking holds the rate, is rejected. Each scene starts at
+ `DEFAULT_SIMULATION_HZ`. Distinct from [`SetTimeTransport`], which scales
+ simulated time against the wall clock.
+
+- *defined in:* `crates/lunco-time/src/domain.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `hz` | `f64` |  Fixed ticks per simulated second. |
 
 #### `SetTimeTransport`
 

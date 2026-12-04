@@ -87,7 +87,9 @@ the fixed-step clock; declarations grant access independently of membership. Unr
 diagnostic.
 `SimTick` is the integer authority. Modelica's `TickClock` derives demand and
 communication endpoints from admitted intervals; simulation Rhai and timers use
-the same seconds projection. Compare logical intervals with
+the same seconds projection, `SimulationTimeline`. `SetSimulationRate { hz }`
+changes the tick step live at the current boundary (10–240 Hz, 60 by default,
+reset per scene; networking builds hold it); time stays continuous across it. Compare logical intervals with
 `clock_snapshot().simulation_dt_s`; native `fixed_*` and `physics_*` samples
 retain their rounded duration values for diagnostics. See architecture 19 for
 pause, reset and speed semantics.
@@ -125,7 +127,7 @@ world, or emit events. Invalid or unresolved ids fail that source revision
 with a diagnostic. Shared Rhai value operations preserve unsigned API values
 and compare signed integer literals exactly; never coerce document ids or
 revisions through floats or use negative identity sentinels. At tick-zero
-initialization, `dt()` is the configured fixed timestep.
+initialization, `dt()` is the current simulation step.
 Unbarriered port access and Modelica event delivery
 fail visibly. Connected Modelica event edges are sampled only while the
 simulation clock advances, after `SimTickSet` and before Rhai; this gives an

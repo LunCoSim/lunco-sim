@@ -14,10 +14,10 @@ fn activity_prepare(doc) {
 fn activity_enabled(doc) {
     let child = find(activity_child());
     if child < 0 { print("ACTIVITY_PENDING"); return; }
-    if get(child, "Mesh3d") == () { print("ACTIVITY_PENDING"); return; }
-    let prim = query("QueryUsdPrim", #{doc_id: doc, path: activity_child()});
+    let prim = query("QueryUsdPrim", #{doc_id: doc, path: activity_child(), topology: true});
+    if prim.topology.binding.state != "projected" { print("ACTIVITY_PENDING"); return; }
     report_verdict([
-        t_true(prim.ok != false && prim.active == true, "native active child projects its mesh"),
+        t_true(prim.ok != false && prim.active == true, "native active child is projected"),
         t_true(query("GetReadiness").faulted == false, "active subtree admission remains non-faulted")
     ], "NATIVE ACTIVITY", "NATIVE_ACTIVITY");
 }

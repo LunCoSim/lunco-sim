@@ -817,7 +817,7 @@ fn parse_args() -> Result<Cli, String> {
     let mut twin: Option<String> = None;
     let mut component: Option<String> = None;
     let mut max_ticks = DEFAULT_MAX_TICKS;
-    let mut tick_hz = lunco_core_runtime::FIXED_HZ;
+    let mut tick_hz = lunco_core_runtime::DEFAULT_SIMULATION_HZ;
     let mut verdict_channel: Option<String> = None;
     let mut verification: Option<String> = None;
     let mut expected_source_revision: Option<u64> = None;
@@ -1057,7 +1057,7 @@ USAGE:
     --max-ticks N            Safety bound on cumulative running fixed steps across scene
                              transitions (default {DEFAULT_MAX_TICKS}).
                              Exhausting it with no verdict exits 2.
-    --tick-hz HZ             Manual update rate (default {hz}, = lunco_core_runtime::FIXED_HZ).
+    --tick-hz HZ             Manual update rate (default {hz}, the default simulation rate).
                              Selects the clock input duration per update;
                              the shared runtime retains its physics timestep.
     --verdict-channel NAME   Only accept a recognized verdict from this channel.
@@ -1099,7 +1099,7 @@ EXIT CODES:
     0  scenario emitted PASS
     1  scenario emitted FAIL
     2  no verdict (max ticks exhausted, early app exit, or bad arguments)",
-        hz = lunco_core_runtime::FIXED_HZ,
+        hz = lunco_core_runtime::DEFAULT_SIMULATION_HZ,
         seed = DEFAULT_SEED,
         readiness_timeout = DEFAULT_READINESS_TIMEOUT_SECS,
     )
@@ -2477,7 +2477,12 @@ pub fn run() -> u8 {
         }
         ticks = sim_tick;
         let fixed = app.world().resource::<Time<Fixed>>();
-        let expected_fixed_elapsed = fixed.timestep().as_nanos().saturating_mul(sim_tick as u128);
+        let expected_fixed_elapsed = app
+            .world()
+            .resource::<lunco_core_runtime::SimulationTimeline>()
+            .rates()
+            .fixed_elapsed(sim_tick)
+            .as_nanos();
         if fixed.elapsed().as_nanos() != expected_fixed_elapsed {
             let world = app.world();
             let virtual_time = world.resource::<Time<Virtual>>();

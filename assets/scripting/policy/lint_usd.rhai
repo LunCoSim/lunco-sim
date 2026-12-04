@@ -102,9 +102,10 @@
 //       scopes applying CollectionAPI:components, including codeless-schema
 //       runtimes whose applied-schema enumeration is incomplete.
 //
-//   facts.stage  #{ meters_per_unit_authored, fixed_hz, physics_substeps,
-//                   substep_dt }
-//       the authoritative fixed-step contract used by the physics owner.
+//   facts.stage  #{ meters_per_unit_authored, default_simulation_hz,
+//                   physics_substeps, default_substep_dt }
+//       the default simulation rate and solver substeps; the live rate is
+//       a runtime command, not an authored stage fact.
 //
 //   facts.site_gravity_anchors[] #{ path, body_id, body_valid }
 //       explicit root site anchors; an omitted body ID uses the runtime Moon

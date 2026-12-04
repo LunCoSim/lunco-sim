@@ -23,7 +23,7 @@ fn main() {
     app.init_asset::<Mesh>();
     app.init_asset::<Image>();
     // The avian/sim extractors read the LIVE canonical stage; without
-    // `UsdVisualPlugin` this harness must provide the resource itself.
+    // `UsdProjectionPlugin` this harness must provide the resource itself.
     app.init_non_send::<CanonicalStages>();
 
     app.add_plugins((UsdAvianPlugin, UsdSimPlugin));

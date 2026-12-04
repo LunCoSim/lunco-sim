@@ -11,19 +11,20 @@ const COMMUNICATION_PERIOD_ATTR: &str = "lunco:program:communicationPeriod";
 
 /// Aggregate member communication periods for one generated Modelica solver.
 ///
-/// Periods are compared by their validated master-tick lattice index rather
-/// than raw floating-point spelling, so `0.1` and an authored six-tick value
-/// describe the same schedule. A generated wrapper has one scheduler; silently
+/// Periods are compared within the communication tolerance rather than by raw
+/// floating-point spelling, so `0.1` and six default ticks describe the same
+/// schedule. An omitted period (every tick) differs from every authored one.
+/// A generated wrapper has one scheduler; silently
 /// selecting one member's period would make the other member's authored policy
 /// false, so mixed periods are a terminal projection error.
 pub(super) fn aggregate_communication_periods<I>(
     periods: I,
-) -> Result<f64, Vec<DomainProjectionError>>
+) -> Result<Option<f64>, Vec<DomainProjectionError>>
 where
-    I: IntoIterator<Item = Result<(String, f64), DomainProjectionError>>,
+    I: IntoIterator<Item = Result<(String, Option<f64>), DomainProjectionError>>,
 {
     let mut errors = Vec::new();
-    let mut selected: Option<(String, u64, f64)> = None;
+    let mut selected: Option<(String, Option<f64>)> = None;
     for period in periods {
         let (path, period) = match period {
             Ok(period) => period,
@@ -32,32 +33,38 @@ where
                 continue;
             }
         };
-        let ticks = (period / lunco_core_runtime::SECS_PER_TICK).round() as u64;
-        if let Some((selected_path, selected_ticks, selected_period)) = &selected {
-            if *selected_ticks != ticks {
+        if let Some((selected_path, selected_period)) = &selected {
+            if !lunco_modelica_runtime::same_communication_period(*selected_period, period) {
                 errors.push(DomainProjectionError {
                     path: format!("{path}.{COMMUNICATION_PERIOD_ATTR}"),
                     message: format!(
-                        "communication period {period:.9}s conflicts with {selected_period:.9}s authored at {selected_path}.{COMMUNICATION_PERIOD_ATTR}; one generated Modelica solver cannot honor mixed member schedules"
+                        "communication period {} conflicts with {} at {selected_path}.{COMMUNICATION_PERIOD_ATTR}; one generated Modelica solver cannot honor mixed member schedules",
+                        describe_period(period),
+                        describe_period(*selected_period),
                     ),
                 });
             }
         } else {
-            selected = Some((path, ticks, period));
+            selected = Some((path, period));
         }
     }
     if !errors.is_empty() {
         return Err(errors);
     }
-    Ok(selected
-        .map(|(_, _, period)| period)
-        .unwrap_or(lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS))
+    Ok(selected.and_then(|(_, period)| period))
+}
+
+fn describe_period(period: Option<f64>) -> String {
+    period.map_or_else(
+        || "every tick (omitted)".to_owned(),
+        |secs| format!("{secs:.9}s"),
+    )
 }
 
 fn network_communication_period(
     view: &dyn ComposedReader,
     components: &[DomainComponent],
-) -> Result<f64, Vec<DomainProjectionError>> {
+) -> Result<Option<f64>, Vec<DomainProjectionError>> {
     aggregate_communication_periods(components.iter().map(|component| {
         let path = SdfPath::new(&component.path).map_err(|error| DomainProjectionError {
             path: component.path.clone(),
@@ -353,7 +360,7 @@ pub(super) fn read_network_with_members(
             inputs: BTreeSet::new(),
             input_sources: BTreeMap::new(),
             outputs: BTreeMap::new(),
-            communication_period_secs: lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS,
+            communication_period_secs: None,
             pending_sources: true,
         }));
     }

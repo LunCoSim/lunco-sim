@@ -26,8 +26,6 @@ fn on_tick(me,ctx) {
             this.checks.push(t_true(target==this.target && find_path("/World/ProbeEnabled")==this.unrelated &&
                 edited.collider_present && edited.body_mode=="static",
                 "localized dimension edit preserves the changed and unrelated entities"));
-            this.checks.push(t_true(get(target,"Mesh3d").to_string()!=this.mesh,
-                "localized dimension edit replaces only the primitive mesh"));
         }
         this.done=true;
         report_verdict(this.checks,"COLLISION ENABLED","COLLISION_ENABLED");
@@ -108,7 +106,6 @@ fn on_tick(me,ctx) {
         t_true(world_pos(find_path("/World/ProbeEnabled"))[1]>0.65 && world_pos(find_path("/World/ProbeEnabled"))[1]<0.75 && abs(stopped.linear_velocity_mps[1])<0.01,"enabled static geometry stops the control probe")
     ];
     this.target=target;this.unrelated=find_path("/World/ProbeEnabled");
-    this.mesh=get(target,"Mesh3d").to_string();
     let result=cmd("ApplyUsdOp",#{doc_id:authored.doc_id,parent_gen:authored.document_generation,
         op:#{SetAttribute:#{edit_target:"@runtime@",path:"/World/Enabled",name:"size",type_name:"double",value:"0.8"}}});
     if result.ok!=true || result.id==() {

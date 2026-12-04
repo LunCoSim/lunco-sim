@@ -148,6 +148,7 @@ mod tests {
     fn missing_solver_cannot_report_a_clean_physics_scope() {
         let mut world = World::new();
         world.init_resource::<PhysicsLintState>();
+        world.init_resource::<lunco_hooks::HookRegistry>();
         world.init_resource::<lunco_lint::LintReport>();
         run(&mut world);
         let report = world.resource::<lunco_lint::LintReport>();

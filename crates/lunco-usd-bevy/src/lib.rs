@@ -82,13 +82,74 @@ use lunco_usd_bevy_stage::{
     UsdRead, UsdReadObject, canonical::CanonicalStages, grid_translation_d_at, local_transform_at,
     parent_prim_path, read_transform_from_usd, resolve_stage_prim_path, stage_convention,
 };
-/// Bevy plugin for USD visual synchronization.
+/// Structural USD projection installed by every host.
 ///
-/// Registers the `UsdStageAsset` type, the USD asset loader, and the `sync_usd_visuals`
-/// system that processes USD prims into Bevy entities with meshes and transforms.
+/// Registers the `UsdStageAsset` type and the USD asset loader, and projects
+/// composed prims into Bevy entities with identities, transforms, visibility,
+/// appearance intent, editable surface definitions, cameras and lights. It
+/// builds no render geometry: [`UsdVisualPlugin`] adds meshes in presentation
+/// hosts.
+pub struct UsdProjectionPlugin;
+
+/// Presentation-host capability: projected geometry prims receive meshes.
+/// Its presence is the projector's only geometry switch.
+#[derive(Resource)]
+struct UsdGeometryPresentation;
+
+/// Render geometry for projected USD prims, installed only by presentation
+/// hosts after [`UsdProjectionPlugin`].
+///
+/// Owns CPU mesh builds (`UsdGeomMesh`, gprims, NURBS patches, curves, point
+/// instances), quality retessellation and live primitive-dimension refresh.
+/// Headless and server hosts omit it; their scenes carry the same structure,
+/// appearance intent, colliders and simulation state without meshes.
 pub struct UsdVisualPlugin;
 
 impl Plugin for UsdVisualPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(UsdGeometryPresentation)
+            .add_systems(PostUpdate, prune_primitive_mesh_requests)
+            .add_systems(
+                Update,
+                lathe::regenerate_patch_meshes
+                    .after(lathe::relathe_changed)
+                    .after(poll_pending_usd_meshes),
+            )
+            .add_systems(
+                Update,
+                (
+                    lathe::retessellate_patch_meshes_on_quality_change
+                        .after(lathe::regenerate_patch_meshes),
+                    retessellate_primitive_meshes_on_quality_change
+                        .after(lathe::retessellate_patch_meshes_on_quality_change),
+                    refresh_curve_meshes_on_stage_or_quality_change
+                        .after(retessellate_primitive_meshes_on_quality_change),
+                ),
+            )
+            .add_systems(
+                Update,
+                (
+                    refresh_primitive_dimensions
+                        .run_if(bevy::ecs::schedule::common_conditions::on_message::<UsdSceneChangeBatch>)
+                        .after(drain_usd_projection)
+                        .before(poll_pending_usd_meshes),
+                    poll_pending_usd_meshes
+                        .run_if(any_pending_usd_meshes)
+                        .after(drain_usd_projection),
+                    resolve_point_instancer_meshes
+                        .run_if(point_instance_render_inputs_changed)
+                        .after(poll_pending_usd_meshes)
+                        .after(retessellate_primitive_meshes_on_quality_change),
+                    hide_point_instancer_prototypes
+                        .run_if(point_instancer_visibility_inputs_changed)
+                        .after(drain_usd_projection),
+                )
+                    .in_set(UsdVisualProjectionSet),
+            );
+    }
+}
+
+impl Plugin for UsdProjectionPlugin {
     fn build(&self, app: &mut App) {
         // USD mesh and light projection consumes the authoritative graphics
         // settings. Initialise the documented default at this boundary so
@@ -106,8 +167,7 @@ impl Plugin for UsdVisualPlugin {
             ));
         app.init_resource::<PrimitiveMeshAssets>()
             .register_type::<SharedMeshAsset>()
-            .add_message::<AssetEvent<Mesh>>()
-            .add_systems(PostUpdate, prune_primitive_mesh_requests);
+            .add_message::<AssetEvent<Mesh>>();
         app.add_plugins((
             UsdScenePlugin,
             lunco_usd_bevy_camera::UsdCameraPlugin,
@@ -217,37 +277,12 @@ impl Plugin for UsdVisualPlugin {
             // Rover/vehicle-mounted cameras: a nested `def Camera` is realised
             // as a grid-direct follower. `resolve` rigs it once during load; `follow`
             // tracks the mount each frame, before transform propagation.
-            // Parametric lathes. BOTH are `Changed`-filtered, so on a scene nobody is
-            // editing they iterate NOTHING — a nozzle's shape does not change while
-            // the engine burns, and re-lathing it per frame is the exact mistake the
-            // deleted rhai actuator made.
-            //
-            // `.chain()` matters: a parameter edit must reach the mesh in the SAME
-            // frame. Unchained, `relathe_changed`'s write to `NurbsSurface` would be
-            // seen by `regenerate_patch_meshes` only on the next run, so every
-            // parameter change would render one frame stale — invisible when dragging
-            // a slider, and a real off-by-one-frame artefact in a recorded take.
-            .add_systems(
-                Update,
-                (lathe::relathe_changed, lathe::regenerate_patch_meshes)
-                    .chain()
-                    .after(poll_pending_usd_meshes),
-            )
-            .add_systems(
-                Update,
-                lathe::retessellate_patch_meshes_on_quality_change
-                    .after(lathe::regenerate_patch_meshes),
-            )
-            .add_systems(
-                Update,
-                retessellate_primitive_meshes_on_quality_change
-                    .after(lathe::retessellate_patch_meshes_on_quality_change),
-            )
-            .add_systems(
-                Update,
-                refresh_curve_meshes_on_stage_or_quality_change
-                    .after(retessellate_primitive_meshes_on_quality_change),
-            )
+            // Parametric lathes: a `UsdLathe` edit rewrites its editable
+            // `NurbsSurface` definition. The filter is `Changed`, so a scene
+            // nobody edits iterates nothing. `UsdVisualPlugin` orders its mesh
+            // rebuild after this system, so an edit reaches the mesh in the
+            // same frame.
+            .add_systems(Update, lathe::relathe_changed)
             // `sync_usd_visuals` runs only on frames where a stage's
             // `LoadedWithDependencies` event was emitted. Idle frames
             // skip it entirely (run-condition short-circuits).
@@ -279,24 +314,6 @@ impl Plugin for UsdVisualPlugin {
                         )
                         .after(sync_usd_visuals)
                         .in_set(lunco_usd_bevy_scene::UsdPrimProjectionSet),
-                    refresh_primitive_dimensions
-                        .run_if(bevy::ecs::schedule::common_conditions::on_message::<UsdSceneChangeBatch>)
-                        .after(drain_usd_projection)
-                        .before(poll_pending_usd_meshes)
-                        .in_set(UsdVisualProjectionSet),
-                    poll_pending_usd_meshes
-                        .run_if(any_pending_usd_meshes)
-                        .after(drain_usd_projection)
-                        .in_set(UsdVisualProjectionSet),
-                    resolve_point_instancer_meshes
-                        .run_if(point_instance_render_inputs_changed)
-                        .after(poll_pending_usd_meshes)
-                        .after(retessellate_primitive_meshes_on_quality_change)
-                        .in_set(UsdVisualProjectionSet),
-                    hide_point_instancer_prototypes
-                        .run_if(point_instancer_visibility_inputs_changed)
-                        .after(drain_usd_projection)
-                        .in_set(UsdVisualProjectionSet),
                     ensure_point_instancer_prototypes
                         .run_if(point_instancer_structure_changed)
                         .after(drain_usd_projection)
@@ -665,6 +682,7 @@ fn instantiate_usd_prim(
     primitives: &mut PrimitiveMeshAssets,
     quality: lunco_render::RenderQualityProfile,
     presents_scene_assets: bool,
+    presents_geometry: bool,
     live_child_keys: &mut std::collections::HashSet<(Entity, AssetId<UsdStageAsset>, String)>,
     pending_children: &mut UsdPendingChildAdmissions,
 ) {
@@ -693,6 +711,7 @@ fn instantiate_usd_prim(
         primitives,
         quality,
         presents_scene_assets,
+        presents_geometry,
         stage_generation,
         live_child_keys,
         pending_children,
@@ -725,6 +744,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
     // (hierarchy, materials, lights), so it keeps its placeholder there.
     // Mesh-mode assets, which colliders use, load in every runtime.
     presents_scene_assets: bool,
+    presents_geometry: bool,
     stage_generation: u64,
     live_child_keys: &mut std::collections::HashSet<(Entity, AssetId<UsdStageAsset>, String)>,
     pending_children: &mut UsdPendingChildAdmissions,
@@ -1145,6 +1165,20 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
         let mut mesh_pending = false;
         let mesh_handle: Option<Handle<Mesh>> = if procedural_skybox {
             None
+        } else if !presents_geometry {
+            // A host without `UsdVisualPlugin` builds no meshes. A patch keeps
+            // its editable definition, which scripts read and write through
+            // reflection in every host.
+            if prim_type.as_deref() == Some("NurbsPatch")
+                && let Some((surface, lathe_params)) = read_nurbs_patch_surface(reader, &sdf_path)
+            {
+                let mut e = commands.entity(entity);
+                e.try_insert(surface);
+                if let Some(l) = lathe_params {
+                    e.try_insert(l);
+                }
+            }
+            None
         } else if prim_type.as_deref() == Some("Mesh") {
             // Native UsdGeomMesh: decode points/faceVertexIndices/normals/st
             // into a Bevy mesh. (Falls through to `None` — no fallback
@@ -1249,9 +1283,14 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
         }
 
         // Author the PBR appearance intent (`PbrLook`) with the USD
-        // colour/textures. The intent is independent of mesh readiness, so a
-        // worker-built mesh receives its authored appearance before the task
-        // completes.
+        // colour/textures. The intent is render-free scene state, independent
+        // of mesh readiness: a worker-built mesh receives its authored
+        // appearance before the task completes, and a host without
+        // `UsdVisualPlugin` still projects it so simulation-clock policy can
+        // read and write appearance it does not render.
+        let appearance_without_mesh = !presents_geometry
+            && (primitive_shape.is_some()
+                || matches!(prim_type.as_deref(), Some("Mesh") | Some("NurbsPatch")));
         let material_result = if let Some(ref m) = mesh_handle {
             commands.entity(entity).try_remove::<SharedMeshAsset>();
             apply_standard_material(
@@ -1263,7 +1302,10 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
                 prim_path.stage_handle.id(),
                 twin_roots,
             )
-        } else if mesh_pending || is_procedural_terrain_visual_owner(reader, &sdf_path) {
+        } else if mesh_pending
+            || appearance_without_mesh
+            || is_procedural_terrain_visual_owner(reader, &sdf_path)
+        {
             // DEM terrain is projected as an Xform and receives its mesh later from
             // lunco-terrain-surface. Preserve the authored USD appearance contract
             // across that asynchronous geometry boundary; the terrain assembler is
@@ -2253,11 +2295,15 @@ fn process_queued_usd_visuals(
     mut meshes: ResMut<Assets<Mesh>>,
     mut primitives: ResMut<PrimitiveMeshAssets>,
     quality: Res<lunco_render::RenderingQualitySettings>,
-    scene_assets: Option<Res<Assets<WorldAsset>>>,
+    presentation: (
+        Option<Res<Assets<WorldAsset>>>,
+        Option<Res<UsdGeometryPresentation>>,
+    ),
     mut commands: Commands,
 ) {
     let _span = bevy::log::info_span!("usd_visual_projection_batch").entered();
-    let presents_scene_assets = scene_assets.is_some();
+    let presents_scene_assets = presentation.0.is_some();
+    let presents_geometry = presentation.1.is_some();
     let active_root = mount_state.active_root();
     if *visual_state.last_active_root != active_root {
         visual_state.queued.clear();
@@ -2379,6 +2425,7 @@ fn process_queued_usd_visuals(
             &mut primitives,
             requested_profile,
             presents_scene_assets,
+            presents_geometry,
             &mut visual_state.child_keys,
             &mut visual_state.pending_children,
         );

@@ -842,9 +842,7 @@ impl lunco_api::ApiQueryProvider for CosimStatusProvider {
                     "modelica_paused": model.map(|m| m.paused).unwrap_or(false),
                     "modelica_current_time": model.map(|m| m.current_time).unwrap_or(0.0),
                     "modelica_target_time": model.map(|m| m.target_time).unwrap_or(0.0),
-                    "modelica_communication_period_secs": model.and_then(|m| {
-                        m.communication_period_secs.is_finite().then_some(m.communication_period_secs)
-                    }),
+                    "modelica_communication_period_secs": model.and_then(|m| m.communication_period_secs.filter(|period| period.is_finite())),
                     "modelica_schedule_error": model.and_then(|m| {
                         m.validated_communication_period_secs().err()
                     }),
@@ -882,9 +880,7 @@ impl lunco_api::ApiQueryProvider for CosimStatusProvider {
                         "modelica_paused": model.map(|m| m.paused).unwrap_or(false),
                         "modelica_current_time": model.map(|m| m.current_time).unwrap_or(0.0),
                         "modelica_target_time": model.map(|m| m.target_time).unwrap_or(0.0),
-                        "modelica_communication_period_secs": model.and_then(|m| {
-                            m.communication_period_secs.is_finite().then_some(m.communication_period_secs)
-                        }),
+                        "modelica_communication_period_secs": model.and_then(|m| m.communication_period_secs.filter(|period| period.is_finite())),
                         "modelica_next_communication_time": model
                             .map(|m| m.next_communication_time)
                             .unwrap_or(0.0),

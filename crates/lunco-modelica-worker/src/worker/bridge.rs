@@ -550,6 +550,7 @@ fn scalar_sample_fingerprint<'a>(values: impl ExactSizeIterator<Item = (&'a str,
 pub fn spawn_modelica_requests(
     channels: Res<ModelicaChannels>,
     master_tick: Res<lunco_core_runtime::SimTick>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
     mut q_models: Query<(
         Entity,
         &mut ModelicaModel,
@@ -634,7 +635,7 @@ pub fn spawn_modelica_requests(
         // The shared barrier prevents another master interval while a step is
         // pending; participant pause/preparation alone freezes its child clock.
         let active = !model.paused && model.is_compiled && !model.is_compiling;
-        if let Err(error) = model.observe_master_tick(*master_tick, active) {
+        if let Err(error) = model.observe_master_tick(*master_tick, active, &timeline) {
             model.paused = true;
             model.last_error = Some(error.clone());
             if let Some(faults) = faults.as_deref_mut() {
@@ -702,7 +703,7 @@ pub fn spawn_modelica_requests(
         }
 
         // ── Macro step to the next declared communication point ─────────────
-        let stop_tick = match model.next_communication_tick() {
+        let stop_tick = match model.next_communication_tick(&timeline) {
             Ok(tick) => tick,
             Err(error) => {
                 model.paused = true;
@@ -721,8 +722,8 @@ pub fn spawn_modelica_requests(
         if model.master_clock.elapsed_ticks() < stop_tick {
             continue;
         }
-        let start_time = lunco_core_runtime::SimTick(model.communication_tick).seconds();
-        let stop_time = lunco_core_runtime::SimTick(stop_tick).seconds();
+        let start_time = model.master_clock.seconds_at(model.communication_tick);
+        let stop_time = model.master_clock.seconds_at(stop_tick);
         let dt = stop_time - start_time;
 
         let sampled_inputs = model
@@ -879,7 +880,10 @@ fn include_compile_explanation(diagnostics: &mut [lunco_doc::Diagnostic], error:
 /// session fencing to ignore stale results. On `is_new_model`, clears old data
 /// and unpauses the simulation.
 pub fn handle_modelica_responses(
-    channels: Res<ModelicaChannels>,
+    (channels, timeline): (
+        Res<ModelicaChannels>,
+        Res<lunco_core_runtime::SimulationTimeline>,
+    ),
     inactive: Query<
         (),
         Or<(
@@ -1675,7 +1679,8 @@ pub fn handle_modelica_responses(
             // in-flight flag or touching the model clock. This is the local
             // equivalent of an FMI master's `doStep` transaction fence.
             let _admission = (!lifecycle_result).then(|| {
-                bevy::log::info_span!("modelica_admit_step_result", entity = ?result.entity).entered()
+                bevy::log::info_span!("modelica_admit_step_result", entity = ?result.entity)
+                    .entered()
             });
             let accepted_step = if !lifecycle_result {
                 let Some(in_flight) = model.in_flight_step.as_ref() else {
@@ -2118,7 +2123,7 @@ pub fn handle_modelica_responses(
                 }
                 model.current_time = result.new_time;
                 model.last_step_time = result.new_time;
-                if let Err(error) = model.reset_communication_schedule() {
+                if let Err(error) = model.reset_communication_schedule(&timeline) {
                     model.paused = true;
                     model.is_compiled = false;
                     model.live_solver_snapshot = None;

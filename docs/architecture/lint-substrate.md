@@ -93,8 +93,8 @@ facts.vehicle_parts[] #{ path, type, vehicle, body, purpose, collision_api,
                          rigid_body_api, collision_attribute_authored,
                          render_excluded_by_proxy, visual_only, shape_valid,
                          contract }
-facts.stage     #{ meters_per_unit_authored, fixed_hz, physics_substeps,
-                   substep_dt }
+facts.stage     #{ meters_per_unit_authored, default_simulation_hz,
+                   physics_substeps, default_substep_dt }
 facts.drives[]  #{ path, joint_type, body0, body1, valid, realization,
                    stiffness, damping, max_force }
 facts.gear_drives[] #{ path, valid, realization, ratio, rest_offset,

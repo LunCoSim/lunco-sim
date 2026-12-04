@@ -80,7 +80,7 @@ pub use support::{
 
 /// Number of Avian solver substeps in one authoritative fixed physics tick.
 ///
-/// The fixed tick remains owned by `lunco-core::FIXED_HZ`; this value controls
+/// The tick duration is the live simulation rate; this value controls
 /// only the solver resolution inside that tick. It is deliberately one
 /// cross-platform contract: changing solver resolution by target architecture
 /// changes the physical result and cannot be a hidden application fallback.
@@ -726,16 +726,18 @@ pub fn contact_force_from_impulse(normal_impulse: f64, physics_dt: f64) -> f64 {
 ///
 /// `contact_pairs_with` includes pairs whose AABBs overlap without touching;
 /// only pairs for which Avian reports `is_touching()` contribute to the result.
-/// The force conversion uses the native representation of the master physics
-/// interval and the physical impulse contract in [`contact_force_from_impulse`].
+/// The force conversion uses the native representation of `solved_interval_secs`,
+/// the duration of the interval that produced the graph, and the physical impulse
+/// contract in [`contact_force_from_impulse`].
 /// The graph retains the last solved interval. Admission can zero Avian's
 /// current delta while awaiting a participant or pausing; that scheduling
 /// permission must not change the physical meaning of an already solved impulse.
 pub fn contact_of(
     graph: &ContactGraph,
     colliders: impl IntoIterator<Item = Entity>,
+    solved_interval_secs: f64,
 ) -> (bool, f64) {
-    contact_of_filtered(graph, colliders, |_| false)
+    contact_of_filtered(graph, colliders, |_| false, solved_interval_secs)
 }
 
 /// Read contact while excluding explicitly authored overlap-only colliders.
@@ -745,6 +747,7 @@ fn contact_of_filtered(
     graph: &ContactGraph,
     colliders: impl IntoIterator<Item = Entity>,
     is_sensor: impl Fn(Entity) -> bool,
+    solved_interval_secs: f64,
 ) -> (bool, f64) {
     let mut normal_impulse = 0.0;
     let mut touching = false;
@@ -766,7 +769,7 @@ fn contact_of_filtered(
         touching,
         contact_force_from_impulse(
             normal_impulse,
-            Duration::from_secs_f64(lunco_core_runtime::SECS_PER_TICK).as_secs_f64(),
+            Duration::from_secs_f64(solved_interval_secs).as_secs_f64(),
         ),
     )
 }
@@ -779,11 +782,24 @@ pub fn contact_from_world(world: &World, entity: Entity) -> (bool, f64) {
     let Some(graph) = world.get_resource::<ContactGraph>() else {
         return (false, 0.0);
     };
-    let (touching, force) =
-        contact_of_filtered(graph, collider_entities(world, entity), |candidate| {
-            world.get::<Sensor>(candidate).is_some()
-        });
+    let Some(solved_interval_secs) = solved_interval_secs(world) else {
+        return (false, 0.0);
+    };
+    let (touching, force) = contact_of_filtered(
+        graph,
+        collider_entities(world, entity),
+        |candidate| world.get::<Sensor>(candidate).is_some(),
+        solved_interval_secs,
+    );
     (touching, force)
+}
+
+/// Duration of the last completed simulation interval, which produced the
+/// current contact graph. Absent before the simulation clock is installed.
+pub fn solved_interval_secs(world: &World) -> Option<f64> {
+    let tick = world.get_resource::<lunco_core_runtime::SimTick>()?;
+    let timeline = world.get_resource::<lunco_core_runtime::SimulationTimeline>()?;
+    Some(timeline.rates().interval_secs_per_tick(tick.0))
 }
 
 /// Maximum closing normal speed from the native pre-solver contact samples.
@@ -1055,9 +1071,10 @@ pub fn apply_physics_holds(
 pub fn validate_physics_clock(
     physics_time: &Time<Physics>,
     fixed_time: &Time<Fixed>,
+    timeline: &lunco_core_runtime::SimulationTimeline,
     cycle_in_progress: bool,
 ) -> Result<(), String> {
-    lunco_core_runtime::simulation_timestep_seconds(fixed_time)?;
+    lunco_core_runtime::simulation_timestep_seconds(fixed_time, timeline)?;
     let upper = fixed_time.elapsed();
     let lower = if cycle_in_progress {
         upper.saturating_sub(fixed_time.timestep())
@@ -1296,6 +1313,7 @@ mod tests {
     fn terrain_free_scene_admits_finite_authored_pose_without_rewriting_it() {
         let mut app = App::new();
         app.init_resource::<PhysicsInitializationExternalValidator>()
+            .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<lunco_core::RuntimeDiagnostics>()
             .add_systems(Update, validate_surface_independent_initialization);
         let authored = DVec3::new(3.0, 42.0, -7.0);
@@ -1324,6 +1342,7 @@ mod tests {
     fn non_finite_authored_pose_is_reported_and_remains_pending() {
         let mut app = App::new();
         app.init_resource::<PhysicsInitializationExternalValidator>()
+            .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<lunco_core::RuntimeDiagnostics>()
             .add_systems(Update, validate_surface_independent_initialization);
         let authored = DVec3::new(f64::NAN, 42.0, -7.0);
@@ -1631,7 +1650,7 @@ mod tests {
             app.cleanup();
             app.update();
             let world = app.world_mut();
-            let step = Duration::from_secs_f64(lunco_core_runtime::SECS_PER_TICK);
+            let step = Duration::from_secs_f64(1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ);
             world.resource_mut::<Time<Fixed>>().set_timestep(step);
             world.resource_mut::<Time<Virtual>>().advance_by(step * 2);
             world.run_schedule(bevy::app::RunFixedMainLoop);
@@ -1654,16 +1673,17 @@ mod tests {
 
     #[test]
     fn shared_clock_validation_distinguishes_active_and_completed_cycles() {
+        let timeline = lunco_core_runtime::SimulationTimeline::default();
         let mut fixed = Time::<Fixed>::from_hz(60.0);
         let mut physical = Time::<Physics>::default();
         let quantum = fixed.timestep();
         fixed.advance_by(quantum);
-        assert!(validate_physics_clock(&physical, &fixed, true).is_ok());
-        assert!(validate_physics_clock(&physical, &fixed, false).is_err());
+        assert!(validate_physics_clock(&physical, &fixed, &timeline, true).is_ok());
+        assert!(validate_physics_clock(&physical, &fixed, &timeline, false).is_err());
         physical.advance_by(quantum);
-        assert!(validate_physics_clock(&physical, &fixed, false).is_ok());
+        assert!(validate_physics_clock(&physical, &fixed, &timeline, false).is_ok());
         physical.advance_by(Duration::from_nanos(1));
-        assert!(validate_physics_clock(&physical, &fixed, true).is_err());
+        assert!(validate_physics_clock(&physical, &fixed, &timeline, true).is_err());
     }
 
     #[test]

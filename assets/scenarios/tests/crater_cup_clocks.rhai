@@ -43,7 +43,7 @@ fn check_endpoint(steps, phase) {
     let names = [];
     let models = #{};
     for row in report.entities {
-        if row.modelica_communication_period_secs != () || row.modelica_var_count > 0 || row.modelica_error_present {
+        if row.modelica_var_count > 0 || row.modelica_error_present {
             names.push(row.name);
             models[row.name] = row;
         }
@@ -55,8 +55,7 @@ fn check_endpoint(steps, phase) {
         let row = models[path];
         this.checks.push(t_true(row != () && row.status == "Running" && !row.modelica_paused
             && !row.modelica_is_stepping && !row.modelica_error_present
-            && row.modelica_communication_period_secs != ()
-            && abs(row.modelica_communication_period_secs - clock.simulation_dt_s) < 1.0e-12
+            && row.modelica_communication_period_secs == ()
             && abs(row.modelica_current_time - scene_time) < 1.0e-12
             && abs(row.modelica_target_time - scene_time) < 1.0e-12
             && abs(row.modelica_next_communication_time - (scene_time + clock.simulation_dt_s)) < 1.0e-12,

@@ -35,18 +35,8 @@ pub fn sim_tick() -> Result<i64, String> {
 /// spine is mandatory; absence is a terminal contract fault, never a default.
 pub fn dt() -> Result<f64, String> {
     require_simulation_context("dt()")?;
-    with_world(|world| {
-        let Some(time) = world.get_resource::<Time<bevy::time::Fixed>>() else {
-            report_runtime_contract_fault(world, "fixed-clock-missing", "Time<Fixed> is absent");
-            return Err("deterministic simulation clock is missing Time<Fixed>".to_owned());
-        };
-        let result = lunco_core_runtime::simulation_timestep_seconds(time);
-        if let Err(error) = &result {
-            report_runtime_contract_fault(world, "fixed-clock-invalid", error.clone());
-        }
-        result
-    })
-    .ok_or_else(|| "dt() requires an active script WorldScope".to_owned())?
+    with_world(simulation_step)
+        .ok_or_else(|| "dt() requires an active script WorldScope".to_owned())?
 }
 
 /// `elapsed_seconds()` — deterministic simulation seconds derived from the
@@ -63,15 +53,10 @@ pub fn elapsed_seconds() -> Result<f64, String> {
             report_runtime_contract_fault(world, "sim-tick-missing", "SimTick is absent");
             return Err("deterministic simulation clock is missing SimTick".to_owned());
         };
-        let Some(time) = world.get_resource::<Time<bevy::time::Fixed>>() else {
-            report_runtime_contract_fault(world, "fixed-clock-missing", "Time<Fixed> is absent");
-            return Err("deterministic simulation clock is missing Time<Fixed>".to_owned());
-        };
-        if let Err(error) = lunco_core_runtime::simulation_timestep_seconds(time) {
-            report_runtime_contract_fault(world, "fixed-clock-invalid", error.clone());
-            return Err(error);
-        }
-        Ok(lunco_core_runtime::SimTick(tick).seconds())
+        simulation_step(world)?;
+        Ok(world
+            .resource::<lunco_core_runtime::SimulationTimeline>()
+            .seconds_at(lunco_core_runtime::SimTick(tick)))
     })
     .ok_or_else(|| "elapsed_seconds() requires an active script WorldScope".to_owned())?
 }
@@ -216,6 +201,32 @@ fn optional_float<B: ValueBuilder>(b: &B, value: Option<f64>) -> B::Value {
 /// Surface a missing/invalid mandatory clock as a terminal simulation fault.
 /// The scripting bridge never substitutes wall time or a nominal tick: a
 /// production host that omitted the core time spine must stop loudly.
+/// The current simulation step, checked against the fixed schedule. A missing
+/// or inconsistent clock spine is a terminal contract fault.
+fn simulation_step(world: &mut World) -> Result<f64, String> {
+    let checked = match (
+        world.get_resource::<Time<bevy::time::Fixed>>(),
+        world.get_resource::<lunco_core_runtime::SimulationTimeline>(),
+    ) {
+        (None, _) => Err((
+            "fixed-clock-missing",
+            "deterministic simulation clock is missing Time<Fixed>".to_owned(),
+        )),
+        (_, None) => Err((
+            "simulation-timeline-missing",
+            "deterministic simulation clock is missing SimulationTimeline".to_owned(),
+        )),
+        (Some(time), Some(timeline)) => {
+            lunco_core_runtime::simulation_timestep_seconds(time, timeline)
+                .map_err(|error| ("fixed-clock-invalid", error))
+        }
+    };
+    checked.map_err(|(kind, error)| {
+        report_runtime_contract_fault(world, kind, error.clone());
+        error
+    })
+}
+
 fn report_runtime_contract_fault(world: &mut World, kind: &'static str, detail: impl Into<String>) {
     let detail = detail.into();
     if let Some(mut faults) = world.get_resource_mut::<lunco_core::RuntimeFaults>() {
@@ -261,12 +272,23 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
                 time.is_paused(),
             )
         });
+        let timeline_snapshot = world
+            .get_resource::<lunco_core_runtime::SimulationTimeline>()
+            .map(|timeline| {
+                (
+                    timeline.seconds_at(lunco_core_runtime::SimTick(tick.unwrap_or(0))),
+                    timeline.secs_per_tick(),
+                )
+            });
         let mut clock_contract_error = String::new();
         if tick.is_none() {
             clock_contract_error.push_str("SimTick is absent; ");
         }
         if fixed_snapshot.is_none() {
             clock_contract_error.push_str("Time<Fixed> is absent; ");
+        }
+        if timeline_snapshot.is_none() {
+            clock_contract_error.push_str("SimulationTimeline is absent; ");
         }
         if virtual_snapshot.is_none() {
             clock_contract_error.push_str("Time<Virtual> is absent; ");
@@ -280,7 +302,7 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
         }
         let tick = tick.unwrap_or(0);
         let fixed_dt = fixed_snapshot.map_or(f64::NAN, |(_, _, timestep)| timestep);
-        let admitted_sim_elapsed = lunco_core_runtime::SimTick(tick).seconds();
+        let admitted_sim_elapsed = timeline_snapshot.map_or(f64::NAN, |(elapsed, _)| elapsed);
         let real_snapshot = world
             .get_resource::<Time<Real>>()
             .map(|time| (time.delta_secs_f64(), time.elapsed_secs_f64()));
@@ -301,8 +323,9 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
         let physics_clock_error = world
             .get_resource::<Time<lunco_physics::Physics>>()
             .zip(world.get_resource::<Time<bevy::time::Fixed>>())
-            .and_then(|(physics, fixed)| {
-                lunco_physics::validate_physics_clock(physics, fixed, cycle_active).err()
+            .zip(world.get_resource::<lunco_core_runtime::SimulationTimeline>())
+            .and_then(|((physics, fixed), timeline)| {
+                lunco_physics::validate_physics_clock(physics, fixed, timeline, cycle_active).err()
             });
         if let Some(error) = physics_clock_error {
             clock_contract_error.push_str(&error);
@@ -416,11 +439,11 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
                 "admitted_sim_elapsed_s".to_owned(),
                 b.float(admitted_sim_elapsed),
             ),
-            // Logical seconds share SimTick's lattice. Native Duration fields
-            // below retain their actual rounded values for solver diagnostics.
+            // Logical seconds come from the simulation timeline. Native Duration
+            // fields below retain their actual rounded values for solver diagnostics.
             (
                 "simulation_dt_s".to_owned(),
-                b.float(fixed_snapshot.map_or(f64::NAN, |_| lunco_core_runtime::SECS_PER_TICK)),
+                b.float(timeline_snapshot.map_or(f64::NAN, |(_, step)| step)),
             ),
             ("fixed_dt_s".to_owned(), b.float(fixed_dt)),
             (
@@ -622,6 +645,7 @@ mod tests {
     fn clock_snapshot_reports_unknown_compute_profile_and_faults_without_panicking() {
         let mut world = World::new();
         world.insert_resource(lunco_core_runtime::SimTick(0));
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.insert_resource(Time::<bevy::time::Fixed>::default());
         world.insert_resource(Time::<bevy::time::Virtual>::default());
         world.insert_resource(lunco_physics::PhysicsComputeProfile::from_compute_threads(
@@ -693,27 +717,29 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(lunco_core_runtime::SimTick(12));
         let mut fixed = Time::<bevy::time::Fixed>::default();
-        fixed.set_timestep_seconds(lunco_core_runtime::SECS_PER_TICK);
+        let timeline = lunco_core_runtime::SimulationTimeline::default();
+        fixed.set_timestep_seconds(timeline.secs_per_tick());
         fixed.advance_by(fixed.timestep());
         world.insert_resource(fixed);
+        world.insert_resource(timeline.clone());
         world.init_resource::<lunco_core::RuntimeFaults>();
         let context = RuntimeExecutionContext {
             target_twin_id: None,
             route: Some(RuntimeRoute::twin(RuntimeCycle::Simulation, 3)),
             phase: RuntimePhase::Behavior,
             clock: RuntimeClock::Simulation,
-            time_seconds: Some(lunco_core_runtime::SimTick(12).seconds()),
-            delta_seconds: Some(lunco_core_runtime::SECS_PER_TICK),
+            time_seconds: Some(timeline.seconds_at(lunco_core_runtime::SimTick(12))),
+            delta_seconds: Some(timeline.secs_per_tick()),
             sequence: Some(12),
             producer: None,
         };
         let _scope = WorldScope::enter(&mut world, context);
 
         assert_eq!(sim_tick().unwrap(), 12);
-        assert_eq!(dt().unwrap(), lunco_core_runtime::SECS_PER_TICK);
+        assert_eq!(dt().unwrap(), timeline.secs_per_tick());
         assert_eq!(
             elapsed_seconds().unwrap(),
-            lunco_core_runtime::SimTick(12).seconds()
+            timeline.seconds_at(lunco_core_runtime::SimTick(12))
         );
     }
 

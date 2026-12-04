@@ -737,19 +737,19 @@ completed transactions admit the next fixed tick.
 
 **1. Communication points follow the fixed master clock.** Every model carries a
 `communication_period_secs` and `next_communication_time`. The world still
-advances on the fixed 60 Hz clock, but a Modelica participant is not a 60 Hz
-render callback. Each interval retains the ordered input vector sampled at its
+advances on the simulation tick (60 Hz by default), but a Modelica participant is
+not a per-tick render callback. Each interval retains the ordered input vector sampled at its
 start coordinate; outputs are published at its declared endpoint. Intervening
 master ticks cannot overwrite that interval's inputs. The last validated output
 is held between endpoints. The USD
 `LunCoProgramAPI` property `lunco:program:communicationPeriod` is the source of
-truth. When the property is omitted, the schema and runtime use one master physics
-tick (1/60 second). Longer authored periods explicitly select multirate
-exchange with held outputs. An authored non-finite, sub-tick, over-sized, or non-lattice
-value is a terminal model-configuration error and is never replaced by that
-semantic default. The live Rumoca participant accepts communication periods
-from one master fixed tick through `MAX_MACRO_STEP_DT`, in integer master-tick
-units. This master admits at most one asynchronous participant transaction per
+truth. When the property is omitted (`communication_period_secs: None`), values
+are exchanged on every tick at the live simulation rate. Longer authored periods
+explicitly select multirate exchange with held outputs. An authored non-finite,
+non-positive or over-sized value is a terminal model-configuration error and is
+never replaced by that semantic default. At each communication point the period
+must be a whole number of ticks at the rate in force, from one tick through
+`MAX_MACRO_STEP_DT`; otherwise the participant faults. This master admits at most one asynchronous participant transaction per
 fixed tick, so a sub-tick period is rejected instead of being silently
 undersampled. The default exchanges state on every physics tick.
 

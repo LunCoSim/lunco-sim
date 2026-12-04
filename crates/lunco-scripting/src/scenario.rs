@@ -1106,16 +1106,13 @@ fn scenario_execution_context(
             world
                 .get_resource::<lunco_core_runtime::SimTick>()
                 .map(|tick| tick.0),
-            world.get_resource::<Time<Fixed>>().map(|time| {
-                (
-                    lunco_core_runtime::SECS_PER_TICK,
-                    if time.delta().is_zero() {
-                        0.0
-                    } else {
-                        lunco_core_runtime::SECS_PER_TICK
-                    },
-                )
-            }),
+            world
+                .get_resource::<Time<Fixed>>()
+                .zip(world.get_resource::<lunco_core_runtime::SimulationTimeline>())
+                .map(|(time, timeline)| {
+                    let step = timeline.secs_per_tick();
+                    (step, if time.delta().is_zero() { 0.0 } else { step })
+                }),
         )
     } else {
         (None, None)
@@ -1130,9 +1127,11 @@ fn scenario_execution_context(
         let delta = fixed_sample.map(|(_, delta)| delta);
         (
             lunco_core::RuntimeClock::Simulation,
-            sequence
-                .zip(timestep)
-                .map(|(tick, _)| lunco_core_runtime::SimTick(tick).seconds()),
+            sequence.zip(timestep).and_then(|(tick, _)| {
+                world
+                    .get_resource::<lunco_core_runtime::SimulationTimeline>()
+                    .map(|timeline| timeline.seconds_at(lunco_core_runtime::SimTick(tick)))
+            }),
             delta,
         )
     } else {

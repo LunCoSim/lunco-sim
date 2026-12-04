@@ -8,9 +8,9 @@ use lunco_core::{
 };
 use lunco_core_runtime::async_work::ExternalWorkPermit;
 use lunco_core_runtime::{
-    AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority, SECS_PER_TICK, SimTick,
+    AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority, SimTick,
     SimulationCompletions, SimulationProgress, SimulationProgressKey, SimulationProgressOwner,
-    TickClock,
+    SimulationTimeline, TickClock,
 };
 use lunco_cosim_core::{SimComponent, SimStatus};
 use std::{
@@ -132,15 +132,17 @@ enum Work {
         server: AssetServer,
         inputs: Values,
         parameters: Values,
-        ticks: u32,
+        /// First communication interval at the admitting simulation rate.
+        communication_step: f64,
         limits: FmuLimits,
         lease: Arc<AtomicBool>,
         permit: ExternalWorkPermit,
     },
     Step {
         entity: Entity,
-        start_tick: u64,
         stop_tick: u64,
+        start_secs: f64,
+        stop_secs: f64,
         inputs: Values,
     },
 }
@@ -175,6 +177,7 @@ fn key(entity: Entity) -> SimulationProgressKey {
 #[on_command(LoadFmu)]
 fn on_load_fmu(
     trigger: On<LoadFmu>,
+    timeline: Res<SimulationTimeline>,
     mut commands: Commands,
     channels: Res<Channels>,
     server: Res<AssetServer>,
@@ -248,7 +251,7 @@ fn on_load_fmu(
         server: server.clone(),
         inputs: request.initial_inputs.clone(),
         parameters: request.parameters.clone(),
-        ticks: request.communication_ticks,
+        communication_step: f64::from(request.communication_ticks) * timeline.secs_per_tick(),
         limits: *limits,
         lease: lease.clone(),
         permit,
@@ -319,7 +322,7 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
                 server,
                 inputs,
                 parameters,
-                ticks,
+                communication_step,
                 limits,
                 lease,
                 permit,
@@ -332,7 +335,7 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
                         &name,
                         &inputs,
                         &parameters,
-                        ticks as f64 * SECS_PER_TICK,
+                        communication_step,
                         limits.max_unpacked_bytes,
                         &mut fatal_registry,
                     )?;
@@ -349,8 +352,9 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
             }
             Work::Step {
                 entity,
-                start_tick,
                 stop_tick,
+                start_secs,
+                stop_secs,
                 inputs,
             } => {
                 let result = sessions
@@ -359,11 +363,7 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
                     .and_then(|owned| {
                         owned
                             .session
-                            .step(
-                                SimTick(start_tick).seconds(),
-                                SimTick(stop_tick).seconds(),
-                                &inputs,
-                            )
+                            .step(start_secs, stop_secs, &inputs)
                             .and_then(|outputs| {
                                 owned.session.time().map(|time| ResultData::Stepped {
                                     tick: stop_tick,
@@ -515,6 +515,7 @@ fn receive(
 
 fn dispatch(
     master: Res<SimTick>,
+    timeline: Res<SimulationTimeline>,
     channels: Res<Channels>,
     mut models: Query<(Entity, &mut FmuParticipant, &mut SimComponent)>,
     suspended: Query<(), With<lunco_core::SimulationObjectPaused>>,
@@ -530,7 +531,7 @@ fn dispatch(
         let active = !suspended.contains(entity)
             && !model.paused
             && matches!(component.status, SimStatus::Running);
-        if let Err(detail) = model.clock.observe(*master, active) {
+        if let Err(detail) = model.clock.observe(*master, active, &timeline) {
             fault(
                 entity,
                 &mut model,
@@ -580,8 +581,9 @@ fn dispatch(
         }
         let work = Work::Step {
             entity,
-            start_tick: model.accepted_tick,
             stop_tick,
+            start_secs: model.clock.seconds_at(model.accepted_tick),
+            stop_secs: model.clock.seconds_at(stop_tick),
             inputs: model
                 .interval_inputs
                 .take()

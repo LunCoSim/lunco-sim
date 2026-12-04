@@ -24,10 +24,11 @@
 //! The simulation still runs in `FixedUpdate`, rate-scaled via `Time<Virtual>`, and it
 //! must:
 //!
-//! * **Rate is sub-stepping.** `sim_secs = tick × SECS_PER_TICK` — a tick is a *fixed
-//!   size*. So 8× means "eight ticks per wall-frame", never "one tick of 8× the `dt`"
-//!   (avian's `Time<Physics>::relative_speed` would do the latter: it multiplies the
-//!   step size — a 133 ms solver step at 8× — and breaks the tick↔seconds invariant).
+//! * **Transport rate is sub-stepping.** A tick's duration is the simulation rate,
+//!   which only `SetSimulationRate` changes, at a tick boundary. So 8× transport means
+//!   "eight ticks per wall-frame", never "one tick of 8× the `dt`" (avian's
+//!   `Time<Physics>::relative_speed` would do the latter: it multiplies the step size —
+//!   a 133 ms solver step at 8× — and breaks the tick↔seconds mapping).
 //!   More fixed runs per frame IS the mechanism, and that is what `Time<Virtual>`'s
 //!   `relative_speed` buys.
 //! * **Netcode is keyed to it.** `SimTick` is defined as one tick per fixed step

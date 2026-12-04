@@ -2937,6 +2937,7 @@ mod tests {
     fn camera_contract_gate_is_quiet_until_an_input_changes() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
+            .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<lunco_core::SceneMountState>()
             .init_resource::<lunco_usd_bevy_scene::UsdStageRevision>()
             .init_resource::<CameraContractStatus>()
@@ -2988,6 +2989,7 @@ mod tests {
     fn pending_projection_does_not_disable_required_camera_admission() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
+            .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<lunco_core::SceneMountState>()
             .init_resource::<CameraContractStatus>()
             .init_resource::<StandalonePresentationState>()
@@ -3023,6 +3025,7 @@ mod tests {
     fn mutable_camera_track_cursor_does_not_reopen_contract_scan() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
+            .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<lunco_core::SceneMountState>()
             .init_resource::<lunco_usd_bevy_scene::UsdStageRevision>()
             .init_resource::<CameraContractStatus>()

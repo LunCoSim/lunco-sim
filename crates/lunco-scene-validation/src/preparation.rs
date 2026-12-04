@@ -1569,6 +1569,7 @@ mod tests {
             .unwrap();
         let mut world = World::new();
         world.insert_resource(roots.clone());
+        world.init_resource::<lunco_hooks::HookRegistry>();
         let reference = "twin://preparation/source.usda";
         let mut fence = capture_fence(&world, reference, QueryKind::Asset).unwrap();
         let source = admit_source(&world, reference, QueryKind::Asset, &mut fence).unwrap();

@@ -1374,6 +1374,7 @@ mod tests {
             let stage_id = stage_handle.id();
             let mut app = App::new();
             app.init_resource::<SceneTransitionCoordinator>()
+                .init_resource::<lunco_hooks::HookRegistry>()
                 .init_resource::<lunco_core::RuntimeFaults>()
                 .init_resource::<lunco_core::SceneMountState>()
                 .init_resource::<CompletedTransitions>()
@@ -1494,7 +1495,8 @@ mod tests {
         let transition = SceneTransition::load("scene.usda", "/World");
         let stage_id = Handle::<UsdStageAsset>::default().id();
         let mut app = App::new();
-        app.init_resource::<SceneTransitionCoordinator>();
+        app.init_resource::<SceneTransitionCoordinator>()
+            .init_resource::<lunco_hooks::HookRegistry>();
         install_scene_lifecycle(&mut app);
         app.init_resource::<CompletedTransitions>()
             .add_observer(on_scene_transition_completed)
@@ -1547,7 +1549,8 @@ mod tests {
         let transition = SceneTransition::load("scene.usda", "/World");
         let stage_id = Handle::<UsdStageAsset>::default().id();
         let mut app = App::new();
-        app.init_resource::<SceneTransitionCoordinator>();
+        app.init_resource::<SceneTransitionCoordinator>()
+            .init_resource::<lunco_hooks::HookRegistry>();
         install_scene_lifecycle(&mut app);
         app.init_resource::<CompletedTransitions>()
             .add_observer(on_scene_transition_completed)
@@ -1721,7 +1724,8 @@ mod tests {
         let first_id = SceneTransitionCoordinator::default().start(first.clone());
         let second = SceneTransitionRequest::load("second.usda", "/World");
         let mut app = App::new();
-        app.init_resource::<SceneTransitionCoordinator>();
+        app.init_resource::<SceneTransitionCoordinator>()
+            .init_resource::<lunco_hooks::HookRegistry>();
         install_scene_lifecycle(&mut app);
         app.init_resource::<ProjectionFrameQueued>()
             .init_resource::<AdmittedRequests>()

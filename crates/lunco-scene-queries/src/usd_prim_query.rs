@@ -631,21 +631,21 @@ fn runtime_binding_api_value(world: &World, entity: Option<Entity>) -> ApiValue 
     let Some(entity) = entity else {
         return api_value!({ "state": "not_projected" });
     };
-    let visual_synced = world
+    let projected = world
         .get::<lunco_usd_bevy_scene::UsdSceneProjected>(entity)
         .is_some();
-    let visual_sync_failed = world.get::<lunco_usd_bevy_scene::UsdSceneProjectionFailed>(entity);
+    let projection_failed = world.get::<lunco_usd_bevy_scene::UsdSceneProjectionFailed>(entity);
     let awaiting_stage = world
         .get::<lunco_usd_bevy_scene::UsdSceneAwaitingStage>(entity)
         .is_some();
-    let state = if visual_sync_failed.is_some() {
-        "visual_sync_failed"
+    let state = if projection_failed.is_some() {
+        "projection_failed"
     } else if awaiting_stage {
         "awaiting_stage"
-    } else if visual_synced {
-        "visual_synced"
+    } else if projected {
+        "projected"
     } else {
-        "projected_without_visual_sync"
+        "queued"
     };
     let joint_link = world
         .get::<lunco_physics::PhysicsJointLink>(entity)
@@ -658,11 +658,11 @@ fn runtime_binding_api_value(world: &World, entity: Option<Entity>) -> ApiValue 
     api_value!({
         "state": state,
         "entity": entity.to_bits(),
-        "visual_synced": visual_synced,
-        "visual_mesh_pending": world
+        "projected": projected,
+        "mesh_pending": world
             .get::<lunco_usd_bevy_scene::UsdSceneGeometryPending>(entity)
             .is_some(),
-        "visual_sync_error": visual_sync_failed.map(|error| error.0.clone()),
+        "projection_error": projection_failed.map(|error| error.0.clone()),
         "awaiting_stage": awaiting_stage,
         "rigid_body": world.get::<avian3d::prelude::RigidBody>(entity).is_some(),
         "collider": lunco_physics::collider_entities(world, entity).next().is_some(),

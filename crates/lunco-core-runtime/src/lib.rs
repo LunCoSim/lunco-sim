@@ -17,10 +17,15 @@ pub mod pacing;
 pub mod subsystems;
 pub mod sync;
 pub mod tick_clock;
+pub mod timeline;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use completion_readiness::SimulationCompletionSources;
 pub use tick_clock::{TickClock, simulation_timestep_seconds};
+pub use timeline::{
+    DEFAULT_SIMULATION_HZ, MAX_SIMULATION_HZ, MIN_SIMULATION_HZ, RateSegment, RateTimeline,
+    SimulationTimeline, set_simulation_rate, validate_simulation_hz,
+};
 
 pub use async_work::{
     AsyncWorkAdmission, AsyncWorkAdmissionPlugin, AsyncWorkKey, AsyncWorkKind, AsyncWorkLimitError,
@@ -40,12 +45,6 @@ pub use sync::LockExt;
 
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
-
-/// Fixed simulation rate used by the shared Bevy and network clock.
-pub const FIXED_HZ: f64 = 60.0;
-
-/// Seconds represented by one fixed simulation tick.
-pub const SECS_PER_TICK: f64 = 1.0 / FIXED_HZ;
 
 /// Monotonic discrete simulation tick.
 #[derive(
@@ -109,16 +108,6 @@ impl Plugin for SimulationCompletionPlugin {
 }
 
 impl SimTick {
-    /// Seconds at this integer boundary on the canonical simulation lattice.
-    pub fn seconds(self) -> f64 {
-        self.0 as f64 * SECS_PER_TICK
-    }
-
-    /// Signed seconds from another boundary, preserving wrapping tick semantics.
-    pub fn seconds_since(self, origin: SimTick) -> f64 {
-        self.wrapping_diff(origin) as f64 * SECS_PER_TICK
-    }
-
     /// Signed tick distance `self - other`, wrapping-safe.
     pub fn wrapping_diff(self, other: SimTick) -> i64 {
         self.0.wrapping_sub(other.0) as i64
@@ -235,6 +224,7 @@ impl Plugin for LunCoCoreRuntimePlugin {
 
 fn register_core_resources(app: &mut App) {
     app.init_resource::<SimTick>()
+        .init_resource::<SimulationTimeline>()
         .init_resource::<lunco_core::SceneMountState>()
         .init_resource::<lunco_core::CommandResults>()
         .init_resource::<lunco_core::ActiveCommandId>()

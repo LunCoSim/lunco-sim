@@ -962,7 +962,7 @@ section.
 
 ### Pipeline Phases
 
-1. **UsdVisualPlugin** — Spawns child entities and attaches visual meshes, transforms, and appearance intent. It does not install authored runtime behavior.
+1. **UsdProjectionPlugin** — Spawns child entities and projects identities, transforms, visibility, appearance intent, editable surface definitions, cameras and lights in every host. **UsdVisualPlugin**, installed only by presentation hosts, adds CPU meshes, quality retessellation and live primitive-dimension refresh; headless and server hosts omit it. Neither installs authored runtime behavior.
 2. **UsdAnimationPlugin** — Binds projected animated prims to the shared time domains and samples authored `timeSamples` into transform and material intent.
 3. **UsdDiagnosticsPlugin** — Handles visual glTF placeholder hiding and failure-stub diagnostics; render-free stage failure state belongs to the `UsdScenePlugin`.
 4. **UsdAvianPlugin** — Maps USD physics to Avian3D: rigid bodies (`PhysicsRigidBodyAPI`, with its `physics:rigidBodyEnabled`), mass-properties (`physics:mass`, `physics:diagonalInertia`, `physics:centerOfMass`), colliders (`physics:collisionEnabled`, all `UsdGeom` shapes), and **all joints** (see [Physics joints](#physics-joints)). It translates authored joint facts to the reusable `lunco-usd-avian-joints` boundary, which owns native construction and lifecycle. The separate `lunco-usd-avian-core` plugin owns the USD-independent Avian/BigSpace frame bridge and is installed directly by application composition.

@@ -509,10 +509,10 @@ fn dispatch_one(
     });
     let communication_period = existing
         .as_ref()
-        .map(|(_, _, period, _, _, _)| *period)
-        .unwrap_or(lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS);
-    if let Err(error) =
-        lunco_modelica_runtime::validate_communication_period_secs(communication_period)
+        .and_then(|(_, _, period, _, _, _)| *period);
+    if let Err(error) = communication_period
+        .map(lunco_modelica_runtime::validate_communication_period_secs)
+        .transpose()
     {
         fail_request(
             &request.completions,
@@ -884,7 +884,7 @@ fn dispatch_one(
         communication_period_secs: communication_period,
         master_clock: Default::default(),
         communication_tick: 0,
-        next_communication_time: communication_period,
+        next_communication_time: 0.0,
         last_step_time: 0.0,
         session_id,
         paused: true,
@@ -1112,7 +1112,11 @@ mod tests {
         };
         for tick in 1..=3 {
             model
-                .observe_master_tick(lunco_core_runtime::SimTick(tick), true)
+                .observe_master_tick(
+                    lunco_core_runtime::SimTick(tick),
+                    true,
+                    &lunco_core_runtime::SimulationTimeline::default(),
+                )
                 .unwrap();
         }
         let mut variables = ModelicaVariables::default();

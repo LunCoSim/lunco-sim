@@ -159,10 +159,10 @@ fn sim_focus_pace(
         // Unfocused simulation, preparation and animation need a host cadence,
         // but `Continuous` turns them into an unbounded max-speed loop as soon
         // as the compositor stops pacing the window. Keep them at the fixed
-        // realtime cadence so one Twin cannot starve the desktop or other
+        // realtime cadence of the default simulation rate so one Twin cannot starve the desktop or other
         // Twin windows. Focused rendering follows the focused presentation mode.
         bevy::winit::UpdateMode::reactive(std::time::Duration::from_secs_f64(
-            1.0 / lunco_core_runtime::FIXED_HZ,
+            1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ,
         ))
     } else {
         idle_mode

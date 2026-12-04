@@ -28,7 +28,7 @@ use lunco_core::{AppSceneExt, SceneResource};
 use lunco_hooks::HookValue as H;
 use std::time::Duration;
 
-use lunco_core_runtime::{SECS_PER_TICK, SimTick};
+use lunco_core_runtime::{SimTick, SimulationTimeline};
 
 mod lifecycle;
 pub use lifecycle::{SimulationLifecycleChanged, SimulationLifecycleTransition};
@@ -496,7 +496,13 @@ impl TransportThroughput {
             .and(self.achieved)
     }
 
-    fn observe(&mut self, now: Instant, tick: u64, target: Option<f64>) {
+    fn observe(
+        &mut self,
+        now: Instant,
+        tick: u64,
+        target: Option<f64>,
+        timeline: &SimulationTimeline,
+    ) {
         let Some(target) = target else {
             *self = Self::default();
             return;
@@ -505,8 +511,10 @@ impl TransportThroughput {
             if previous_target == target && tick >= previous_tick {
                 let elapsed = now.saturating_duration_since(start);
                 if elapsed >= Duration::from_secs(1) {
-                    self.achieved =
-                        Some((tick - previous_tick) as f64 * SECS_PER_TICK / elapsed.as_secs_f64());
+                    self.achieved = Some(
+                        timeline.rates().seconds_between(previous_tick, tick)
+                            / elapsed.as_secs_f64(),
+                    );
                     self.window = Some((now, tick, target));
                 }
                 return;
@@ -821,6 +829,7 @@ fn finish_fixed_loop_timing(
     strategy: Res<bevy::time::TimeUpdateStrategy>,
     execution: Res<lunco_core_runtime::SimulationExecutionMode>,
     mut throughput: ResMut<TransportThroughput>,
+    timeline: Res<SimulationTimeline>,
 ) {
     let automatic = matches!(*strategy, bevy::time::TimeUpdateStrategy::Automatic)
         && *execution == lunco_core_runtime::SimulationExecutionMode::Realtime;
@@ -828,6 +837,7 @@ fn finish_fixed_loop_timing(
         Instant::now(),
         tick.0,
         (automatic && input.running && transport.is_running()).then_some(transport.rate),
+        &timeline,
     );
     let max_delta_limited_simulation_secs = if input.running {
         input.raw_real_delta_secs.map(|raw_delta_secs| {
@@ -932,19 +942,19 @@ impl Default for TimeAnchor {
 }
 
 impl TimeAnchor {
-    /// Continuous seconds since this anchor: `(tick − tick0)·SECS_PER_TICK`.
+    /// Continuous seconds since this anchor on the simulation timeline.
     /// Wrapping-safe. (For the *integrator* clock / MET use
     /// [`MissionClock::sim_secs`]; this is the calendar mapping's own offset.)
     #[inline]
-    pub fn secs_since(&self, tick: u64) -> f64 {
-        SimTick(tick).seconds_since(SimTick(self.tick0))
+    pub fn secs_since(&self, tick: u64, timeline: &SimulationTimeline) -> f64 {
+        timeline.rates().seconds_between(self.tick0, tick)
     }
 
     /// Derived epoch (Julian Date, TDB): `epoch0 + secs_since/86400`. **Pure** —
     /// no accumulation, seekable, frame-rate independent.
     #[inline]
-    pub fn epoch_jd(&self, tick: u64) -> f64 {
-        self.epoch0_jd + self.secs_since(tick) / SECS_PER_DAY
+    pub fn epoch_jd(&self, tick: u64, timeline: &SimulationTimeline) -> f64 {
+        self.epoch0_jd + self.secs_since(tick, timeline) / SECS_PER_DAY
     }
 }
 
@@ -984,24 +994,24 @@ impl MissionClock {
     }
 
     /// The integrator clock: continuous sim seconds since mission start.
-    /// `(tick − mission_tick0)·SECS_PER_TICK`. This is the time the USD
+    /// Seconds from `mission_tick0` on the simulation timeline. This is the time the USD
     /// animation sampler keys on.
     #[inline]
-    pub fn sim_secs(&self, tick: u64) -> f64 {
-        SimTick(tick).seconds_since(SimTick(self.mission_tick0))
+    pub fn sim_secs(&self, tick: u64, timeline: &SimulationTimeline) -> f64 {
+        timeline.rates().seconds_between(self.mission_tick0, tick)
     }
 
     /// The current derived epoch for the authoritative simulation tick.
     #[inline]
-    pub fn epoch_jd(&self, tick: u64) -> f64 {
-        self.anchor.epoch_jd(tick)
+    pub fn epoch_jd(&self, tick: u64, timeline: &SimulationTimeline) -> f64 {
+        self.anchor.epoch_jd(tick, timeline)
     }
 
     /// Mission Elapsed Time, in seconds: calendar elapsed since mission start
     /// (`(epoch − mission_epoch0)·86400`).
     #[inline]
-    pub fn met_secs(&self, tick: u64) -> f64 {
-        (self.epoch_jd(tick) - self.mission_epoch0_jd) * SECS_PER_DAY
+    pub fn met_secs(&self, tick: u64, timeline: &SimulationTimeline) -> f64 {
+        (self.epoch_jd(tick, timeline) - self.mission_epoch0_jd) * SECS_PER_DAY
     }
 }
 
@@ -1076,6 +1086,7 @@ fn interpolated_sim_tick(completed_tick: u64, mission_tick0: u64, alpha: f64) ->
 pub fn update_simulation_presentation_time(
     tick: Res<SimTick>,
     mission: Res<MissionClock>,
+    timeline: Res<SimulationTimeline>,
     fixed: Res<Time<Fixed>>,
     virtual_time: Res<Time<Virtual>>,
     mut presentation: ResMut<SimulationPresentationTime>,
@@ -1099,9 +1110,10 @@ pub fn update_simulation_presentation_time(
     } else {
         sim_tick - interval_start
     };
-    let sim_secs = (sim_tick - mission.mission_tick0 as f64) * SECS_PER_TICK;
+    let rates = timeline.rates();
+    let sim_secs = rates.seconds_between_fractional(mission.mission_tick0, sim_tick);
     let epoch_jd = mission.anchor.epoch0_jd
-        + (sim_tick - mission.anchor.tick0 as f64) * SECS_PER_TICK / SECS_PER_DAY;
+        + rates.seconds_between_fractional(mission.anchor.tick0, sim_tick) / SECS_PER_DAY;
     let met_secs = (epoch_jd - mission.mission_epoch0_jd) * SECS_PER_DAY;
     let delta_secs = if reset {
         0.0
@@ -1146,11 +1158,12 @@ pub struct WorldTimeSet;
 pub fn advance_world_clock(
     tick: Res<SimTick>,
     clock: Res<MissionClock>,
+    timeline: Res<SimulationTimeline>,
     mut world: ResMut<WorldTime>,
 ) {
-    world.epoch_jd = clock.epoch_jd(tick.0);
-    world.sim_secs = clock.sim_secs(tick.0);
-    world.met_secs = clock.met_secs(tick.0);
+    world.epoch_jd = clock.epoch_jd(tick.0, &timeline);
+    world.sim_secs = clock.sim_secs(tick.0, &timeline);
+    world.met_secs = clock.met_secs(tick.0, &timeline);
 }
 
 /// Project transport and scene preparation onto the pacing clock. Coupling
@@ -1298,6 +1311,7 @@ impl Plugin for TimePlugin {
             .init_scene_resource::<TransportThroughput>()
             .init_resource::<lunco_core_runtime::SimulationExecutionMode>()
             .init_resource::<MissionClock>()
+            .init_resource::<SimulationTimeline>()
             .init_scene_resource::<TimeTransport>()
             .init_resource::<lunco_core::RuntimeFaults>()
             .init_resource::<PendingScenePause>()
@@ -1371,7 +1385,7 @@ impl Plugin for TimePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lunco_core_runtime::FIXED_HZ;
+    use lunco_core_runtime::DEFAULT_SIMULATION_HZ;
 
     const EPS: f64 = 1e-9;
 
@@ -1394,6 +1408,7 @@ mod tests {
         fixed.set_timestep(Duration::from_secs(1));
         app.insert_resource(SimTick(0))
             .insert_resource(MissionClock::anchored(J2000_JD, 0))
+            .init_resource::<SimulationTimeline>()
             .insert_resource(Time::<Virtual>::default())
             .insert_resource(fixed)
             .init_resource::<SimulationPresentationTime>()
@@ -1407,7 +1422,7 @@ mod tests {
         app.update();
         let presentation = *app.world().resource::<SimulationPresentationTime>();
         assert_eq!(presentation.sim_tick, 9.5);
-        assert_eq!(presentation.sim_secs, 9.5 * SECS_PER_TICK);
+        assert_eq!(presentation.sim_secs, 9.5 * (1.0 / DEFAULT_SIMULATION_HZ));
 
         app.world_mut().resource_mut::<SimTick>().0 = 64;
         app.update();
@@ -1444,6 +1459,7 @@ mod tests {
         fixed.accumulate_overstep(Duration::from_millis(250));
         app.insert_resource(SimTick(0))
             .insert_resource(MissionClock::anchored(J2000_JD, 0))
+            .init_resource::<SimulationTimeline>()
             .insert_resource(Time::<Virtual>::default())
             .insert_resource(fixed)
             .init_resource::<lunco_core_runtime::SimulationBarrier>()
@@ -1503,26 +1519,28 @@ mod tests {
 
     #[test]
     fn epoch_derives_from_tick_no_accumulation() {
+        let timeline = SimulationTimeline::default();
         let a = TimeAnchor {
             epoch0_jd: J2000_JD,
             tick0: 0,
         };
         // 60 ticks = 1 second = 1/86400 day.
-        assert!((a.epoch_jd(60) - (J2000_JD + 1.0 / SECS_PER_DAY)).abs() < EPS);
+        assert!((a.epoch_jd(60, &timeline) - (J2000_JD + 1.0 / SECS_PER_DAY)).abs() < EPS);
         // One full day later.
-        let day_ticks = (SECS_PER_DAY * FIXED_HZ) as u64;
-        assert!((a.epoch_jd(day_ticks) - (J2000_JD + 1.0)).abs() < EPS);
+        let day_ticks = (SECS_PER_DAY * DEFAULT_SIMULATION_HZ) as u64;
+        assert!((a.epoch_jd(day_ticks, &timeline) - (J2000_JD + 1.0)).abs() < EPS);
         // Deriving twice gives the identical value (no drift).
-        assert_eq!(a.epoch_jd(12_345), a.epoch_jd(12_345));
+        assert_eq!(a.epoch_jd(12_345, &timeline), a.epoch_jd(12_345, &timeline));
     }
 
     #[test]
     fn sim_secs_round_trips_from_mission_origin() {
         let c = MissionClock::anchored(J2000_JD, 1_000);
-        assert!(c.sim_secs(1_000).abs() < EPS);
-        assert!((c.sim_secs(1_060) - 1.0).abs() < EPS);
+        let timeline = SimulationTimeline::default();
+        assert!(c.sim_secs(1_000, &timeline).abs() < EPS);
+        assert!((c.sim_secs(1_060, &timeline) - 1.0).abs() < EPS);
         // Before the origin → negative (wrapping-safe).
-        assert!((c.sim_secs(940) + 1.0).abs() < EPS);
+        assert!((c.sim_secs(940, &timeline) + 1.0).abs() < EPS);
     }
 
     #[test]
@@ -2070,23 +2088,39 @@ mod tests {
     #[test]
     fn transport_throughput_reports_completed_ticks_and_retires_old_windows() {
         let mut throughput = TransportThroughput::default();
+        let timeline = SimulationTimeline::default();
         let mut transport = TimeTransport {
             mode: TransportMode::Playing,
             rate: 8.0,
         };
         let start = Instant::now();
-        throughput.observe(start, 0, Some(transport.rate));
+        throughput.observe(start, 0, Some(transport.rate), &timeline);
         assert_eq!(throughput.achieved_rate(&transport), None);
-        throughput.observe(start + Duration::from_secs(1), 180, Some(transport.rate));
+        throughput.observe(
+            start + Duration::from_secs(1),
+            180,
+            Some(transport.rate),
+            &timeline,
+        );
         assert_eq!(throughput.achieved_rate(&transport), Some(3.0));
         transport.rate = 2.0;
         assert_eq!(throughput.achieved_rate(&transport), None);
-        throughput.observe(start + Duration::from_secs(2), 240, Some(transport.rate));
-        throughput.observe(start + Duration::from_secs(3), 360, Some(transport.rate));
+        throughput.observe(
+            start + Duration::from_secs(2),
+            240,
+            Some(transport.rate),
+            &timeline,
+        );
+        throughput.observe(
+            start + Duration::from_secs(3),
+            360,
+            Some(transport.rate),
+            &timeline,
+        );
         assert_eq!(throughput.achieved_rate(&transport), Some(2.0));
         transport.mode = TransportMode::Paused;
         assert_eq!(throughput.achieved_rate(&transport), None);
-        throughput.observe(start + Duration::from_secs(4), 360, None);
+        throughput.observe(start + Duration::from_secs(4), 360, None, &timeline);
         transport.mode = TransportMode::Playing;
         assert_eq!(throughput.achieved_rate(&transport), None);
         throughput.clear_scene();
@@ -2384,6 +2418,7 @@ mod tests {
             world.insert_resource(lunco_core_runtime::SimTick(0));
             world.insert_resource(TimeTransport { mode, rate });
             world.insert_resource(MissionClock::default());
+            world.init_resource::<SimulationTimeline>();
             world.insert_resource(WorldTime::default());
             world.insert_resource(Time::<Virtual>::default());
 
@@ -2467,6 +2502,7 @@ mod tests {
             rate: 2.0,
         });
         world.insert_resource(MissionClock::default());
+        world.init_resource::<SimulationTimeline>();
         world.insert_resource(WorldTime::default());
         let mut vt = Time::<Virtual>::default();
         vt.pause(); // start frozen, so we prove the transition back

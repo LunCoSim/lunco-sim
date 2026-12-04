@@ -36,26 +36,39 @@ requiring a Rhai hook. The retained application scenario
 duplicate/rejection, hold and teardown behavior in the production app; the
 private presentation bridge test checks exact history messages across reset.
 
-`lunco-core-runtime::SimTick` owns the integer lattice and its canonical seconds
-projection. `TickClock` admits participant intervals from that master exactly
-once, with checked tick arithmetic. Modelica demand and communication endpoints
-are integer ticks; floating seconds are derived at dispatch, never accumulated.
+`lunco-core-runtime::SimTick` is the integer master. `SimulationTimeline` owns the
+live simulation rate and maps every tick boundary to seconds. Its rate segments
+are retained, so a boundary keeps its seconds after a rate change.
+`SetSimulationRate { hz }` (bounds `MIN_SIMULATION_HZ..=MAX_SIMULATION_HZ`,
+10–240 Hz) changes the step for intervals that start at the current boundary and
+moves `Time<Fixed>` onto it; an interval already in progress keeps its step. A
+request outside the bounds, or any change while an owner holds the rate (a
+networking build: lightyear fixes its tick duration), is a terminal command
+rejection. Each scene starts at `DEFAULT_SIMULATION_HZ` (60 Hz): retiring a scene
+resets the rate. `TickClock` admits participant intervals from the master exactly
+once, with checked tick arithmetic, and records each admitted interval's rate.
+Modelica demand and communication endpoints are integer ticks; floating seconds
+are derived from the participant clock at dispatch, never accumulated. An omitted
+Modelica communication period exchanges on every tick; an authored period must
+be a whole number of ticks at the rate in force, or the participant faults at
+its next communication point. An FMU steps each admitted interval and checks it
+against a declared fixed internal step.
 A participant pause reanchors its child without accruing intervals; reset or
 recompilation resets that child's origin. Global pause admits no master ticks,
 and speed changes alter tick demand without changing the interval.
 
 Simulation Rhai `dt()`, `elapsed_seconds()`, execution contexts and their timers
-use the same lattice. `clock_snapshot().simulation_dt_s` is its logical quantum;
-`admitted_sim_elapsed_s` is the integer master's seconds projection. The native
+use the same timeline. `dt()` and `clock_snapshot().simulation_dt_s` are the
+current step; `admitted_sim_elapsed_s` is the integer master's seconds projection. The native
 `fixed_*` and `physics_*` duration fields retain nanosecond-representable values
 for scheduler and solver diagnostics. They must not be accumulated as a second
 Modelica or timer clock. `simulation_timestep_seconds` rejects a native timestep
-that does not represent the canonical quantum.
+that does not represent the current step.
 
 The live transport exposes one bounded ladder: `0.1x, 0.25x, 0.5x, 1x, 2x,
 4x, 8x, 16x, 32x, 64x`. Every accepted positive rate advances the fixed-step
-world. The fixed timestep does not change, so a higher rate performs more
-completed physics ticks per rendered frame.
+world. The transport rate never changes the tick step, so a higher rate performs
+more completed physics ticks per rendered frame.
 
 Pause, scene preparation and manual holds use the native pacing clock's paused
 flag while retaining its configured positive rate. Transport commands validate
@@ -64,8 +77,9 @@ projection: invalid resource state raises `simulation-transport-invalid` and
 holds the existing clock rather than clamping or substituting a rate. Projection
 runs before frame time sampling. A command issued inside a fixed tick updates
 the transport authority immediately; the pacing clock projects it at its next
-frame boundary. Several admitted fixed ticks can run before that boundary. Rate
-changes preserve the fixed quantum and all previously admitted elapsed demand.
+frame boundary. Several admitted fixed ticks can run before that boundary.
+Transport rate changes preserve the tick step and all previously admitted
+elapsed demand.
 
 The time owner holds one `FramePacingDemand` realtime request while automatic
 transport or queued manual cycles need service. Native background pacing therefore
@@ -207,7 +221,7 @@ accumulator.
 
 Native contact impulses describe the last solved master interval. The physics
 owner normalizes that graph through `contact_of`, using the native Duration
-representation of `SECS_PER_TICK`. Port and telemetry readers share this path.
+representation of the solved interval's step from `SimulationTimeline`. Port and telemetry readers share this path.
 The live `Time<Physics>` delta is admission state: it becomes zero during holds
 and cannot reinterpret a retained physical sample. Pause, worker latency and
 presentation cadence therefore preserve the reported contact load.
@@ -497,7 +511,7 @@ or AsyncCompute. The snapshot also reports fixed and physics clock deltas, the n
 `physics_substep_dt_s` (unit when unavailable), and elapsed time, pause state, and the active `PhysicsHolds` reasons so an authored
 test can check whether physics advanced at the expected fixed boundary. A
 scenario's `FixedUpdate` callback runs before that tick's Avian
-`FixedPostUpdate` step, so `physics_elapsed_s` must equal
+`FixedPostUpdate` step, so at a constant rate `physics_elapsed_s` must equal
 `(sim_tick - 1) * fixed_dt_s` there. A hold or coupling barrier can clear
 `physics_dt_s` when it pauses the clock; that sampled delta is not a
 physics-cycle counter. Use elapsed-time conservation to validate completed
@@ -575,7 +589,8 @@ contract. Coordinate projection and time authority are separate boundaries.
 | physics stepping | Avian and the fixed simulation schedule |
 | avatar/camera/UI presentation cadence | `InteractionSchedule` |
 
-`SetTimeTransport` controls the physical simulation. `SetMissionEpoch` changes
+`SetTimeTransport` controls the physical simulation. `SetSimulationRate` changes
+the tick step at the current boundary. `SetMissionEpoch` changes
 the calendar anchor at the current tick. `SetCelestialClock` rate-scales or
 seeks the `WorldTime` child without changing its parent or the physical cadence.
 `ControlAnimation` controls explicitly bound preview or driven domains.

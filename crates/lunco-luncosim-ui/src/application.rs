@@ -622,6 +622,13 @@ fn build_gui_app_with_profile(
         app.add_plugins(lunco_render_api::RenderApiQueriesPlugin);
     }
     app.add_plugins(LunCoSimSimulationPlugin);
+    // Render geometry is presentation: headless hosts project the same USD
+    // structure and appearance intent without meshes.
+    app.add_plugins(lunco_usd_bevy_runtime::UsdVisualPlugin);
+    // Match the workbench theme's backdrop so the window's first-frame clear
+    // lines up with egui's panel fill (no hairline at panel boundaries under
+    // non-integer DPRs).
+    app.insert_resource(ClearColor(Color::srgb_u8(0x1a, 0x1a, 0x1a)));
     app.add_plugins(LunCoSimRuntimePlugin {
         headless: false,
         startup_scene,

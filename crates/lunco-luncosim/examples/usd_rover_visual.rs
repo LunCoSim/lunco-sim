@@ -29,6 +29,7 @@ fn main() -> std::io::Result<()> {
             lunco_telemetry_core::LunCoTelemetryCorePlugin,
             lunco_mobility::LunCoMobilityPlugin,
             UsdPlugins,
+            lunco_usd_bevy_runtime::UsdVisualPlugin,
         ))
         .insert_resource(RoverAsset(rover_asset))
         .add_systems(Startup, (setup_scene, setup_rover))

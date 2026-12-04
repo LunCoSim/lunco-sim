@@ -1,7 +1,7 @@
 //! # LunCoSim USD → Avian3D Physics Mapping
 //!
 //! Maps USD physics attributes to Avian3D components. This is the **second** plugin in
-//! the USD processing pipeline, running after `UsdVisualPlugin` and alongside `UsdSimPlugin`.
+//! the USD processing pipeline, running after `UsdProjectionPlugin` and alongside `UsdSimPlugin`.
 //!
 //! ## USD Standard: Compound Rigid Bodies
 //!

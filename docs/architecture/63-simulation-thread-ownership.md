@@ -144,8 +144,20 @@ window never mints one. Raw `Entity` values never cross.
 **USD.** The sim owns the editable stage. The window composes its own read-only
 stage from the same admitted source and applies the sim's committed operations
 in order. It does not show a snapshot from a scene generation it has not
-projected. The memory and load-time cost of two stages is unmeasured and decides
-whether immutable projection plans must replace the second stage (§6, stage 3).
+projected. A second stage is affordable, so the window keeps one instead of
+replaying immutable projection plans. The `lunco-usd-bevy-stage` example
+`stage_cost` builds the plan and two canonical stages from one layer closure
+and counts retained heap:
+
+| Scene | Layers | Projection plan | Each canonical stage |
+|---|---|---|---|
+| `terrain_only` | 4 | 2.0 MiB, 16 ms | 0.14 MiB, 0.5 ms |
+| `solar_rover_demo` | 36 | 3.6 MiB, 129 ms | 2.0 MiB, 10 ms |
+| `tutorial_lander_mission` | 43 | 5.9 MiB, 294 ms | 5.7 MiB, 22 ms |
+| `multi_rover_stress_20` | 30 | 30.0 MiB, 2.7 s | 11.8 MiB, 126 ms |
+
+The figures cover composition and a full prim traversal; reads that pull
+property values later can grow a stage.
 
 **Spatial queries.** Camera arms and placement tools need synchronous casts. The
 window mirrors collider shapes and poses with no solver. The sim revalidates any
@@ -153,14 +165,14 @@ placement before committing it.
 
 **Browser.** There is no simulation thread on the page host. The same boundary
 runs both Worlds in turn on one thread. This is an explicit driver, also used by
-stage 4 and by tests.
+stage 5 and by tests.
 
 ## 5. Blockers found in the current code
 
 | Blocker | Where | Resolution |
 |---|---|---|
 | `!Send` stage read by simulation and editor | [`canonical.rs`](../../crates/lunco-usd-bevy-stage/src/canonical.rs) | §4 USD |
-| One prim is one entity with body, transform and mesh | `lunco-usd-bevy`, `lunco-usd-avian` | Split the projector into structure, physics and visual plugins |
+| One prim is one entity with body and transform; presentation hosts add its mesh | `lunco-usd-bevy`, `lunco-usd-avian` | Run `UsdVisualPlugin` in the window World over the projected structure |
 | USD animation samples presentation time, including bodies | `lunco-usd-bevy-animation` | Sample bodies on the tick and visuals in the window |
 | UI and presentation Rhai lanes receive the live `World` | `lunco-scripting-rhai-runtime` | Assign each lane a World; crossings become commands |
 | Diagnostics read authored joint, collider and mass-property components and `WheelRaycast` loads | `lunco-luncosim-edit-ui` | Projection plugin publishes them to the window World |
@@ -246,14 +258,57 @@ the stage that moves it.
      `angular_damping` and the joint's `angle` ports;
      anchor and orbit edits author USD only, and the prim's live re-projection
      updates the celestial components.
-4. **Two Worlds, one thread.** Step them in turn. Gate: deterministic profiles
+   - Projector split. `UsdProjectionPlugin` (every host, via `UsdPlugins`)
+     binds identities, transforms, visibility, appearance intent, editable
+     NURBS definitions, cameras and lights. `UsdVisualPlugin` adds CPU meshes,
+     quality retessellation and live primitive-dimension refresh; only the
+     windowed application installs it, together with the render backend and
+     `ClearColor`. Its `UsdGeometryPresentation` resource is the projector's
+     only geometry switch, so headless and server hosts carry the same
+     structure, appearance intent, colliders and simulation state with no
+     meshes. Appearance intent stays structural because simulation-clock
+     policy writes it (route markers), as §4 lists for snapshot rows.
+   - Second stage measured. The `lunco-usd-bevy-stage` `stage_cost` example
+     builds the projection plan and two canonical stages from one layer
+     closure; the §4 table records the results, and the window keeps its own
+     read-only stage.
+4. **Live simulation rate.** A simulation-owned rate that a typed command
+   changes at a tick boundary, carried by every tick-to-time conversion. Render
+   easing already interpolates between completed ticks, so a lower rate trades
+   fidelity for frame time without visible stepping. Gate: a Rhai scene test
+   changes the rate live, sees time and motion stay continuous, and gets an
+   invalid rate rejected; deterministic profiles at the default rate are
+   unchanged.
+
+   Done:
+
+   - Rate owner. `lunco_core_runtime::SimulationTimeline` keeps the rate as
+     segments, so each boundary keeps its seconds after a change and the
+     mission clock needs no re-anchor. `SetSimulationRate { hz }` (10–240 Hz)
+     changes the step for intervals that start at the current boundary and moves
+     `Time<Fixed>`; each scene starts at 60 Hz. Owners that cannot follow a
+     change hold a lock: a networking build does, because lightyear fixes its
+     tick duration when the app is built.
+   - Conversions. Mission, world and presentation time, telemetry stamps and
+     the sampling ceiling, script `dt()`/`elapsed_seconds()`, readiness
+     deadline seconds, contact force, the headless host cadence and the scene
+     runner's fixed-clock check (`RateTimeline::fixed_elapsed`) read the
+     timeline. `TickClock` records each admitted interval's rate, so Modelica
+     and FMI derive interval seconds from their own clocks. An omitted Modelica
+     communication period means every tick; an authored one must be a whole
+     number of ticks at the rate in force. FMUs check each interval against a
+     declared fixed internal step.
+   - Gate. `scenarios/tests/simulation_rate.rhai` lifts a box at constant net
+     acceleration, drops the rate from 60 to 30 Hz in flight, and checks the
+     tick steps, the velocity line and the rejection of 0 and 1000 Hz.
+5. **Two Worlds, one thread.** Step them in turn. Gate: deterministic profiles
    match the single-World states byte for byte, and scene load, reload and
    teardown pass.
-5. **Simulation thread.** Give the sim App the headless runner, then remove
+6. **Simulation thread.** Give the sim App the headless runner, then remove
    simulation service from `native_simulation_host.rs`. Gate: tick cadence holds
    while the window is stalled, frame times lose the two-group pattern, and the
-   stage 4 states are unchanged.
-6. **More consumers.** Network thread, several in-process worlds and device I/O.
+   stage 5 states are unchanged.
+7. **More consumers.** Network thread, several in-process worlds and device I/O.
 
 The `!Send` stage, the prim projector and Rhai lanes carry the most risk.
 
@@ -262,7 +317,7 @@ The `!Send` stage, the prim projector and Rhai lanes carry the most risk.
 - **Several worlds today: separate processes.** The headless host and its API
   already support this, with crash isolation and separate task pools. Use it for
   batch runs and parameter sweeps. Stage 1 gives each in-process world its own
-  policies and tools; such worlds still need stage 5 for threads. They suit a few live worlds sharing one
+  policies and tools; such worlds still need stage 6 for threads. They suit a few live worlds sharing one
   window.
 - **Network connections.** One server already serves many peers with per-peer
   interest and diffing. Moving that work to a network thread that reads

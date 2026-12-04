@@ -1353,15 +1353,18 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                             }),
                     ),
                 ),
-                ("fixed_hz", H::Float(lunco_core_runtime::FIXED_HZ)),
+                (
+                    "default_simulation_hz",
+                    H::Float(lunco_core_runtime::DEFAULT_SIMULATION_HZ),
+                ),
                 (
                     "physics_substeps",
                     H::Int(lunco_physics::DEFAULT_SUBSTEP_COUNT as i64),
                 ),
                 (
-                    "substep_dt",
+                    "default_substep_dt",
                     H::Float(
-                        1.0 / (lunco_core_runtime::FIXED_HZ
+                        1.0 / (lunco_core_runtime::DEFAULT_SIMULATION_HZ
                             * lunco_physics::DEFAULT_SUBSTEP_COUNT as f64),
                     ),
                 ),

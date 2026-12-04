@@ -72,6 +72,7 @@ fn retain_physics_telemetry(
     mut state: ResMut<PhysicsTelemetryState>,
     tick: Res<SimTick>,
     mission_clock: Res<MissionClock>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
     contact_graph: Option<Res<ContactGraph>>,
     mut removed_bodies: RemovedComponents<RigidBody>,
     mut removed_wheels: RemovedComponents<WheelRaycast>,
@@ -136,7 +137,7 @@ fn retain_physics_telemetry(
     // per integrated fixed step and `MissionClock` owns its seconds mapping;
     // together they give every post-step sample the exact mission time of the
     // state that was just integrated.
-    let time = mission_clock.sim_secs(tick.0);
+    let time = mission_clock.sim_secs(tick.0, &timeline);
     if !time.is_finite() {
         return;
     }
@@ -320,6 +321,7 @@ fn retain_physics_telemetry(
             let (contact, contact_force) = lunco_physics::contact_of(
                 graph,
                 colliders.into_iter().flat_map(|colliders| colliders.iter()),
+                timeline.rates().interval_secs_per_tick(tick.0),
             );
             samples.extend([
                 PhysicsSample::new(PhysicsChannel::Contact, contact as u8 as f64),
@@ -912,6 +914,7 @@ mod tests {
         .insert_resource(SignalRegistry::default())
         .insert_resource(SimTick(0))
         .insert_resource(MissionClock::default())
+        .init_resource::<lunco_core_runtime::SimulationTimeline>()
         .init_resource::<PhysicsTelemetryState>()
         .add_systems(Update, retain_physics_telemetry);
         let body = app
@@ -997,6 +1000,7 @@ mod tests {
             .insert_resource(SignalRegistry::default())
             .insert_resource(SimTick(0))
             .insert_resource(MissionClock::default())
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .init_resource::<PhysicsTelemetryState>()
             .add_systems(Update, retain_physics_telemetry);
         let body = app

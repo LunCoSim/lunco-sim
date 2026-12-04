@@ -110,7 +110,8 @@ wiring nor runtime physics.
 
 Live Modelica demand and communication endpoints derive from the integer physics
 `SimTick` through `TickClock`. Global pause and speed affect master admission;
-participant pause/reset affect only its child origin. Check timing against
+participant pause/reset affect only its child origin. A `SetSimulationRate` change
+applies to later intervals; the child clock keeps each interval's step. Check timing against
 `clock_snapshot().simulation_dt_s`, not the rounded native `fixed_dt_s` diagnostic.
 Use the authored `modelica_initialization_network` and `shared_simulation_step`
 production gates to verify mixed rates, pause, speed and explicit stepping.
@@ -1339,9 +1340,9 @@ port, using the already-built production binary:
 
 The first requires a real Rhai verdict and solved participant outputs. The second
 requires the exact terminal `modelica-initialization-failed` fault and a surviving
-process. Omitted `lunco:program:communicationPeriod` exchanges on each fixed
-physics tick. Author a longer integer multiple only for intentional multirate
-exchange; outputs are held between those declared points. The worker applies
+process. Omitted `lunco:program:communicationPeriod` exchanges on each simulation
+tick at the live rate. Author a longer period, a whole number of ticks at the
+rate in force, only for intentional multirate exchange; outputs are held between those declared points. The worker applies
 the complete ordered input vector as one atomic solver transaction. Each interval
 retains the inputs sampled at its start coordinate, including across intervening
 physics ticks for slower participants. `ReadModelicaStepSamples` reports those

@@ -159,7 +159,7 @@ already hit `BDF step too small` and worker OOM on `RoverThermalSystem` / `Abdul
    The live master now uses the authored
    `lunco:program:communicationPeriod` as the co-simulation boundary (one physics
    tick by default). It samples inputs and holds the last validated output between
-   points, while the 60 Hz `SimTick`, Avian, and Rhai continue. Longer periods must be authored explicitly for intentional multirate
+   points, while `SimTick`, Avian, and Rhai continue at the simulation rate. Longer periods must be authored explicitly for intentional multirate
    exchange; the default keeps Modelica and physics at the same fixed cadence.
 3. **Step budget.** Cap solver substeps per communication step; on exceed,
    report the participant failure and hold the shared simulation rather than

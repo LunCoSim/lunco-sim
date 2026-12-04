@@ -143,6 +143,7 @@ fn record_native_integration(mut step: ResMut<NativeStep>) {
 fn settle_native_step(
     control: Option<ResMut<SimulationStepControl>>,
     fixed: Res<Time<Fixed>>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
     mut physics: ResMut<Time<Physics>>,
     mut substeps: ResMut<Time<Substeps>>,
     mut step: ResMut<NativeStep>,
@@ -153,7 +154,7 @@ fn settle_native_step(
     };
     let result = std::mem::take(&mut *step);
     if matches!(result, NativeStep::Integrated) {
-        if let Err(error) = crate::validate_physics_clock(&physics, &fixed, false) {
+        if let Err(error) = crate::validate_physics_clock(&physics, &fixed, &timeline, false) {
             control.reject_cycle();
             error!("[physics] {error}");
             faults.raise(
