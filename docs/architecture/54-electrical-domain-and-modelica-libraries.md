@@ -141,7 +141,7 @@ def Xform "Motor_FL" (
     prepend references = @lunco://components/mobility/motor.usda@</Motor>
 )
 {
-    float inputs:demand.connect = </Rover.inputs:drive_left>
+    double inputs:demand.connect = </Rover.inputs:drive_left>
     custom token connectors:p.connect = </Rover/Battery.connectors:p>
 }
 
@@ -149,8 +149,8 @@ def Xform "Rover" (
     prepend apiSchemas = ["CollectionAPI:components"]
 )
 {
-    float inputs:drive_left
-    float outputs:soc.connect = </Rover/Battery.outputs:soc_out>
+    double inputs:drive_left
+    double outputs:soc.connect = </Rover/Battery.outputs:soc_out>
 
     uniform token collection:components:expansionRule = "explicitOnly"
     prepend rel collection:components:includes = [
@@ -354,7 +354,7 @@ connection records that the value comes from the battery. It is not a second
 battery state. A solver that needs SOC must connect directly to the battery:
 
 ```usd
-float inputs:engine_enable.connect = </Rover/Battery.outputs:soc_out>
+double inputs:engine_enable.connect = </Rover/Battery.outputs:soc_out>
 ```
 
 The direct member path is the required form for solver-to-solver wiring. It keeps

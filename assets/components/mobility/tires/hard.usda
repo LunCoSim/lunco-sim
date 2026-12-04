@@ -8,11 +8,12 @@
 over "Tire" (
     prepend apiSchemas = ["PhysxVehicleTireAPI", "PhysicsMaterialAPI", "LunCoTireAPI", "MaterialBindingAPI"]
     kind = "component"
+    doc = "Hard compound tire. Coulomb traction coefficient 0.55: slip limit atan(0.55) = 28.8 deg."
 )
 {
     float physxVehicleTire:longitudinalStiffness = 14000.0
-    float physics:dynamicFriction = 1.100000023841858
-    float physics:staticFriction = 1.100000023841858
+    float physics:dynamicFriction = 0.550000011920929
+    float physics:staticFriction = 0.550000011920929
     float2 physxVehicleTire:lateralStiffnessGraph = (1.0, 5600.0)
     float physxVehicleTire:restLoad = 400.0
     float lunco:tire:minValidatedSpeed = 0.0

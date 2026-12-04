@@ -2,47 +2,52 @@
 (
     defaultPrim = "BatteryMountsNegative"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
-
-# Negative composition fixture: an explicit host override lifts the pack out
-# of the chassis and into the solar-panel envelope. The authored test must
-# reject this composed result; the production rover asset is not modified.
 
 def Xform "BatteryMountsNegative" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
     kind = "assembly"
+    doc = "Negative composition fixture for the battery envelope check. SixWheel: a host override lifts the pack out of the chassis into the solar-panel envelope. Skid: a host xformOpOrder drops the case scale, leaving a 1 m cube. The production rover assets are not modified."
 )
 {
     uniform bool lunco:spawnable = false
-
     def Xform "SixWheel" (
         prepend references = @lunco://vessels/rovers/six_wheel_rover.usda@</SixWheelRover>
-        variants = {
-            string power = "battery"
-            string generation = "solar"
-        }
+        variants = { string "generation" = "solar"; string "power" = "battery" }
     )
     {
         double3 xformOp:translate = (0.0, 1.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-
         over "Battery"
         {
             double3 xformOp:translate = (0.0, 0.4, 0.0)
         }
     }
-
     def Scope "Scenario"
     {
         custom string lunco:scenario = "battery-mounts-negative"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"
             uniform asset info:sourceAsset = @lunco://scenarios/tests/battery_mounts_negative.rhai@
+        }
+    }
+    def Xform "Skid" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = { string "generation" = "solar"; string "power" = "battery" }
+    )
+    {
+        custom double3 xformOp:translate = (8.0, 1.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Battery"
+        {
+            over "Body"
+            {
+                uniform token[] xformOpOrder = []
+            }
         }
     }
 }

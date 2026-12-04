@@ -504,7 +504,7 @@ def Xform "Balloon" (prepend apiSchemas = ["LunCoProgramAPI"]) {
 
 - **Role is derived, never declared.** A program with `inputs:`/`outputs:` ports
   is a node in the port graph and is stepped; one without them runs for effects
-  only. **Parameters are ports** — a gain is `float inputs:kv = 1.2`.
+  only. **Parameters are ports** — a gain is `double inputs:kv = 1.2`.
 - **A Modelica class output is not an external USD port by itself.** Declare
   each value consumed outside the program as a typed `outputs:<name>` property
   on its `LunCoProgramAPI` prim. Connections must target that declared endpoint;

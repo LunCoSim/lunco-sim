@@ -18,7 +18,7 @@ fn port_value(target, name, direction) {
 }
 
 fn authored_asset_contract(rover) {
-    vessel_wheels_match(rover, 6, 0, 0.4, 0.7, 15000.0, 3000.0, 1.5)
+    vessel_wheels_match(rover, 6, 0, 0.4, 0.7, 6000.0, 1200.0, 0.6)
 }
 
 fn on_start(me, ctx) {

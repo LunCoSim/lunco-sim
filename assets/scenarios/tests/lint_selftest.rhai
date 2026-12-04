@@ -324,7 +324,7 @@ fn on_tick(me, ctx) {
     // MEASURED reading the other way: keyed on the DECLARATION it reported 314
     // errors across the shipped tree — every motor of every rover — since
     // `components/mobility/motor.usda` declares its pin unconditionally and only
-    // the `power = "battery"` variant wires it. None of those was fixable.
+    // a composing rover's selected `power` variant wires it. None of those was fixable.
     let stranded = by_code(findings, "connector-requires-network-root");
     f.push(t_true(mentions(stranded, "/LintSelftest/StrandedMotor"),
         "connector-requires-network-root never named /LintSelftest/StrandedMotor, " +

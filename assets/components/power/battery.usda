@@ -2,15 +2,9 @@
 (
     defaultPrim = "Battery"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
 
-# A physical battery pack — mass, collision, and visible case.
-#
-# Its electrical behaviour belongs to the vessel's ONE synthesized electrical
-# domain model. The domain compiler instantiates `LunCo.Electrical.Battery`
-# together with every load and source, then emits the `connect()` equations so
-# Kirchhoff balance is solved inside one DAE.
 def Xform "Battery" (
     doc = "Reusable battery pack with mass, collision, electrical state, capacity, and state-of-charge telemetry."
     kind = "component"
@@ -21,39 +15,32 @@ def Xform "Battery" (
     uniform bool lunco:spawnable = true
     uniform token info:implementationSource = "sourceAsset"
     uniform asset info:sourceAsset = @lunco://models/LunCo/Electrical/Battery.mo@
-
-    # Model parameters consumed when an enclosing CollectionAPI:components
-    # includes this part in a runtime-projected network.
-    # The rover EPS is a 28 V bus; this must agree with the motor nameplate
-    # voltage and the PDU contract instead of forcing the motor drive to run
-    # below its authored operating point.
-    float inputs:voltage_nom = 28.0
-    float inputs:capacity = 83.33
-    # Pack-level equivalent series resistance. 50 mOhm made the authored
-    # eight-motor full-load current drive the Thevenin source through zero
-    # volts, which is not a valid DC bus operating point. 10 mOhm is the
-    # explicit high-current pack value used by this 83 Ah rover battery.
-    float inputs:R_internal = 0.01
-    float inputs:soc_init = 1.0
-    float outputs:soc_out
-    float outputs:drained
-    float outputs:soc_percent
-    float outputs:capacity_ah
-    float outputs:charge_remaining_ah
-    float outputs:terminal_voltage_v
-    float outputs:terminal_current_a
-    float outputs:net_power_w
-    float outputs:charge_power_w
-    float outputs:discharge_power_w
-    float outputs:charge_current_a
-    float outputs:discharge_current_a
+    double inputs:voltage_nom = 28.0
+    double inputs:capacity = 83.33
+    double inputs:R_internal = 0.01
+    double inputs:soc_init = 1.0
+    double outputs:soc_out
+    double outputs:drained
+    double outputs:soc_percent
+    double outputs:capacity_ah
+    double outputs:charge_remaining_ah
+    double outputs:terminal_voltage_v
+    double outputs:terminal_current_a
+    double outputs:net_power_w
+    double outputs:charge_power_w
+    double outputs:discharge_power_w
+    double outputs:charge_current_a
+    double outputs:discharge_current_a
+    double outputs:heat_w (
+        doc = "Dissipated power, W: series-resistance loss plus charge power rejected at full charge. A vessel thermal network consumes it through a HeatLoad."
+    )
     custom token connectors:p
-
-    # Every battery exposes the complete solved electrical state from the same
-    # reusable component. Declaration prims are used because one prim may carry
-    # only one LunCoTelemetryAPI channel; each declaration targets this battery
-    # explicitly so the runtime parameter contract stays independent of the
-    # enclosing vessel's domain wrapper.
+    double3 xformOp:translate = (0.0, 0.0, 0.0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+    float physics:mass = 50.0
+    custom double inputs:ocv_span_fraction = 0.25 (
+        doc = "Open-circuit voltage rise from the empty reserve to full charge as a fraction of voltage_nom: 0.25 spans about 24.5 V to 31.5 V on the 28 V bus, a typical Li-ion pack plateau. Stored energy stays capacity x voltage_nom."
+    )
     def Scope "SocTelemetry" (
         prepend apiSchemas = ["LunCoTelemetryAPI"]
     )
@@ -64,7 +51,7 @@ def Xform "Battery" (
         token lunco:telemetry:name = "power.battery_soc"
         token lunco:telemetry:unit = "%"
         string lunco:telemetry:description = "Live battery state of charge in percent."
-        rel lunco:telemetry:target = <..>
+        rel lunco:telemetry:target = </Battery>
     }
     def Scope "NetPowerTelemetry" (
         prepend apiSchemas = ["LunCoTelemetryAPI"]
@@ -76,7 +63,7 @@ def Xform "Battery" (
         token lunco:telemetry:name = "power.battery_net"
         token lunco:telemetry:unit = "W"
         string lunco:telemetry:description = "Solved net power into the battery; positive charges and negative discharges."
-        rel lunco:telemetry:target = <..>
+        rel lunco:telemetry:target = </Battery>
     }
     def Scope "ChargePowerTelemetry" (
         prepend apiSchemas = ["LunCoTelemetryAPI"]
@@ -88,7 +75,7 @@ def Xform "Battery" (
         token lunco:telemetry:name = "power.battery_charge"
         token lunco:telemetry:unit = "W"
         string lunco:telemetry:description = "Solved power currently stored in the battery."
-        rel lunco:telemetry:target = <..>
+        rel lunco:telemetry:target = </Battery>
     }
     def Scope "DischargePowerTelemetry" (
         prepend apiSchemas = ["LunCoTelemetryAPI"]
@@ -100,35 +87,34 @@ def Xform "Battery" (
         token lunco:telemetry:name = "power.battery_discharge"
         token lunco:telemetry:unit = "W"
         string lunco:telemetry:description = "Solved power currently supplied by the battery to the vehicle."
-        rel lunco:telemetry:target = <..>
+        rel lunco:telemetry:target = </Battery>
     }
-
-    # --- Telemetry ---
-    # State of charge as a RETAINED channel. Authored on the component so every
-    # vessel that references a battery can plot its charge without touching the
-    # vessel file — the same rule the motor follows.
-    #
-    # The enclosing generated electrical domain admits the authored output ports
-    # below and presents them back on this physical Battery prim. Solver-only
-    # connector values and wrapper aliases are not operator telemetry.
-    # Nominal pack envelope for compact rover assemblies. The host assembly owns
-    # the mount translation and may override this size for a different body
-    # class; keeping the dimensions here makes a standalone reference usable
-    # without making the battery larger than a standard rover chassis.
-    double3 xformOp:translate = (0, 0, 0)
-    double3 xformOp:scale = (1.2, 0.2, 2.0)
-    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-
-    # A mounted pack is part of its parent's body. A detachable pack must gain
-    # a rigid body and joint together at the mount, never a free nested body.
-    float physics:mass = 50.0
-
     def Cube "Body" (
-        prepend apiSchemas = ["PhysicsCollisionAPI"]
+        prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+        doc = "Battery case: visual and collision envelope of the pack. The case owns its nominal 1.2 m x 0.2 m x 2.0 m size through its own scale; a host assembly sizes a different pack by overriding this prim, never the component root."
     )
     {
         double size = 1.0
-        color3f[] primvars:displayColor = [(0.8, 0.2, 0.2)]
+        color3f[] primvars:displayColor = [(0.1599999964237213, 0.17000000178813934, 0.1899999976158142)]
         bool physics:collisionEnabled = true
+        custom double3 xformOp:scale = (1.2, 0.2, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+        custom rel material:binding = </Battery/Looks/BatteryCase>
+    }
+    def Scope "Looks"
+    {
+        def Material "BatteryCase"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </Battery/Looks/BatteryCase/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                custom color3f inputs:diffuseColor = (0.1599999964237213, 0.17000000178813934, 0.1899999976158142)
+                custom float inputs:metallic = 0.550000011920929
+                custom float inputs:roughness = 0.44999998807907104
+                custom token outputs:surface = ""
+            }
+        }
     }
 }

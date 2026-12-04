@@ -1612,8 +1612,7 @@ fn extract_avian_prim(
                 return;
             }
         };
-        let mut prepared_colliders = Vec::with_capacity(body_colliders.len());
-        let mut geometry_mass = Vec::with_capacity(body_colliders.len());
+        let mut staged = Vec::with_capacity(body_colliders.len());
         for part in body_colliders {
             let source_path = SdfPath::new(&part.source_path)
                 .expect("collider source was validated by the composed reader");
@@ -1635,6 +1634,21 @@ fn extract_avian_prim(
                             detail,
                         },
                     );
+                    return;
+                }
+            };
+            let owner = match mass::part_mass_owner(reader, &source_path, sdf_path) {
+                Ok(owner) => owner,
+                Err(detail) => {
+                    report_physics_runtime_fault(
+                        faults,
+                        holds,
+                        entity,
+                        source_path.to_string(),
+                        "usd-rigid-body-mass-invalid",
+                        detail,
+                    );
+                    commands.entity(entity).try_insert(UsdPhysicsProjected);
                     return;
                 }
             };
@@ -1680,15 +1694,14 @@ fn extract_avian_prim(
                             .to_owned(),
                     );
                 }
-                let geometry = world_collider
-                    .shape_scaled()
-                    .mass_properties(f64::from(density.0));
-                overrides
-                    .apply(geometry)
-                    .map(|properties| (overrides, properties))
-                    .map_err(str::to_owned)
+                Ok((
+                    overrides,
+                    world_collider
+                        .shape_scaled()
+                        .mass_properties(f64::from(density.0)),
+                ))
             });
-            let (overrides, properties) = match properties {
+            let (overrides, geometry) = match properties {
                 Ok(properties) => properties,
                 Err(detail) => {
                     report_physics_runtime_fault(
@@ -1698,6 +1711,68 @@ fn extract_avian_prim(
                         source_path.to_string(),
                         "usd-rigid-body-mass-invalid",
                         detail,
+                    );
+                    commands.entity(entity).try_insert(UsdPhysicsProjected);
+                    return;
+                }
+            };
+            staged.push((
+                part,
+                source_path,
+                material,
+                density,
+                owner,
+                overrides,
+                geometry,
+            ));
+        }
+        // A mass-owning part spreads its authored mass over its colliders in
+        // proportion to their geometric mass: one uniform rescale of the part.
+        // Each collider carries its share as its own mass fact, so projection
+        // and the automatic body-mass owner reduce the same inputs.
+        let mut part_geometry: Vec<(SdfPath, f64)> = Vec::new();
+        for (_, _, _, _, owner, _, geometry) in &staged {
+            let Some((path, _)) = owner else { continue };
+            match part_geometry.iter_mut().find(|(owned, _)| owned == path) {
+                Some((_, total)) => *total += geometry.mass(),
+                None => part_geometry.push((path.clone(), geometry.mass())),
+            }
+        }
+        if let Some((path, _)) = part_geometry.iter().find(|(_, total)| !(*total > 0.0)) {
+            report_physics_runtime_fault(
+                faults,
+                holds,
+                entity,
+                path.to_string(),
+                "usd-rigid-body-mass-invalid",
+                "a mass-owning part has no collider volume to carry its mass".to_owned(),
+            );
+            commands.entity(entity).try_insert(UsdPhysicsProjected);
+            return;
+        }
+        let mut prepared_colliders = Vec::with_capacity(staged.len());
+        let mut geometry_mass = Vec::with_capacity(staged.len());
+        for (part, source_path, material, density, owner, mut overrides, geometry) in staged {
+            if let Some((path, mass)) = owner
+                && geometry.mass() > 0.0
+            {
+                let total = part_geometry
+                    .iter()
+                    .find(|(owned, _)| *owned == path)
+                    .map(|(_, total)| *total)
+                    .expect("every owned collider contributed to its part total");
+                overrides.mass = Some(mass * geometry.mass() / total);
+            }
+            let properties = match overrides.apply(geometry) {
+                Ok(properties) => properties,
+                Err(detail) => {
+                    report_physics_runtime_fault(
+                        faults,
+                        holds,
+                        entity,
+                        source_path.to_string(),
+                        "usd-rigid-body-mass-invalid",
+                        detail.to_owned(),
                     );
                     commands.entity(entity).try_insert(UsdPhysicsProjected);
                     return;

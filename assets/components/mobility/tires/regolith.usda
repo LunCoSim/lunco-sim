@@ -8,11 +8,12 @@
 over "Tire" (
     prepend apiSchemas = ["PhysxVehicleTireAPI", "PhysicsMaterialAPI", "LunCoTireAPI", "MaterialBindingAPI"]
     kind = "component"
+    doc = "Standard regolith tire. Coulomb traction coefficient 0.6: slip limit atan(0.6) = 31.0 deg, within measured lunar wheel drawbar-pull ratios of 0.3 to 0.65."
 )
 {
     float physxVehicleTire:longitudinalStiffness = 8000.0
-    float physics:dynamicFriction = 1.5
-    float physics:staticFriction = 1.5
+    float physics:dynamicFriction = 0.6000000238418579
+    float physics:staticFriction = 0.6000000238418579
     float2 physxVehicleTire:lateralStiffnessGraph = (1.0, 1160.0)
     float physxVehicleTire:restLoad = 400.0
     float lunco:tire:minValidatedSpeed = 1.0700000524520874

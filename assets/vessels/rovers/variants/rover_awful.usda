@@ -2,85 +2,90 @@
 (
     defaultPrim = "RoverAwful"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
 
-# ── Rover variant: AWFUL ("Overloaded Hauler") ───────────────────────────────
-# The deliberately punishing tier-3 rover the brief explicitly asks for (task §5:
-# "ровер «высокой сложности» можно сделать намеренно очень неудобным"). It keeps
-# the shared chassis and becomes difficult through weak motors and poor grip alone.
-#
-# See `rover_easy.usda` for the tier ladder, and for why grip and torque are authored
-# per wheel rather than on this prim.
 def Xform "RoverAwful" (
-    doc = "Hauler rover profile. Bald tires (μ=0.8) and the same 0.4 N·m motor stall torque as Standard. The chassis, mass, centre of mass, inertia, and suspension are shared."
+    doc = "Hauler rover profile. Bald tires (traction 0.4, slip limit 21.8 deg) and the same 36 A drive current limit as Standard. The chassis, mass, centre of mass, inertia, and suspension are shared."
     prepend apiSchemas = ["LunCoCatalogAPI"]
     prepend references = @lunco://vessels/rovers/rocker_bogie.usda@</RockerBogie>
 )
 {
     uniform bool lunco:spawnable = true
-
-    # Handling, per wheel. `bald` tires: μ=0.8 ⇒ idealized slip limit atan(0.8)=38.7°.
-    # The surveyed NNW wall is 39.9°, slightly steeper than that estimate, so grip can
-    # matter there. At 0.4 N·m shaft stall torque, the shared reduction gives 68 N·m
-    # at the axle; the weaker drive makes launches and climbs slower than Explorer LT.
-    # ⚠ The wheels, motors and gearboxes are CHILDREN OF THE SUSPENSION, not of the
-    # chassis: a rocker-bogie's front wheel hangs off the rocker arm and its middle
-    # and rear wheels off the bogie, so each tier's opinions are nested one level
-    # deeper than they were on the flat six-wheel chassis. Same six wheels, same
-    # ladder — the arm they hang from is what changed.
     over "RockerL"
     {
-        over "Wheel_FL" (variants = { string tire = "bald" }) { }
-        over "Motor_FL" { float inputs:stall_torque = 0.4 }
-        over "Gearbox_FL" { float inputs:max_output_torque = 1000.0 }
+        over "Wheel_FL" (
+            variants = { string "tire" = "bald" }
+        )
+        {
+        }
+        over "Gearbox_FL"
+        {
+            double inputs:max_output_torque = 1000.0
+        }
     }
     over "RockerR"
     {
-        over "Wheel_FR" (variants = { string tire = "bald" }) { }
-        over "Motor_FR" { float inputs:stall_torque = 0.4 }
-        over "Gearbox_FR" { float inputs:max_output_torque = 1000.0 }
+        over "Wheel_FR" (
+            variants = { string "tire" = "bald" }
+        )
+        {
+        }
+        over "Gearbox_FR"
+        {
+            double inputs:max_output_torque = 1000.0
+        }
     }
     over "BogieL"
     {
-        over "Wheel_ML" (variants = { string tire = "bald" }) { }
-        over "Wheel_RL" (variants = { string tire = "bald" }) { }
-        over "Motor_ML" { float inputs:stall_torque = 0.4 }
-        over "Motor_RL" { float inputs:stall_torque = 0.4 }
-        over "Gearbox_ML" { float inputs:max_output_torque = 1000.0 }
-        over "Gearbox_RL" { float inputs:max_output_torque = 1000.0 }
+        over "Wheel_ML" (
+            variants = { string "tire" = "bald" }
+        )
+        {
+        }
+        over "Wheel_RL" (
+            variants = { string "tire" = "bald" }
+        )
+        {
+        }
+        over "Gearbox_ML"
+        {
+            double inputs:max_output_torque = 1000.0
+        }
+        over "Gearbox_RL"
+        {
+            double inputs:max_output_torque = 1000.0
+        }
     }
     over "BogieR"
     {
-        over "Wheel_MR" (variants = { string tire = "bald" }) { }
-        over "Wheel_RR" (variants = { string tire = "bald" }) { }
-        over "Motor_MR" { float inputs:stall_torque = 0.4 }
-        over "Motor_RR" { float inputs:stall_torque = 0.4 }
-        over "Gearbox_MR" { float inputs:max_output_torque = 1000.0 }
-        over "Gearbox_RR" { float inputs:max_output_torque = 1000.0 }
+        over "Wheel_MR" (
+            variants = { string "tire" = "bald" }
+        )
+        {
+        }
+        over "Wheel_RR" (
+            variants = { string "tire" = "bald" }
+        )
+        {
+        }
+        over "Gearbox_MR"
+        {
+            double inputs:max_output_torque = 1000.0
+        }
+        over "Gearbox_RR"
+        {
+            double inputs:max_output_torque = 1000.0
+        }
     }
-
-    # TORQUE COMES FROM THE MOTOR — the bottom rung, and the one that makes this
-    # rover feel gutless on a grade. The axle torque is derived as stallTorque ·
-    # ratio · efficiency = stallTorque · 200 · 0.85, so 0.4 N·m of shaft stall
-    # torque lands 68 N·m at the axle. Explorer LT reaches 153 N·m; Standard and
-    # Hauler each reach 68 N·m, so their comparison isolates tire friction.
-
-    # Rated above the motor for the same reason as the other two tiers: the shipped
-    # 400 N·m shaft rating must never be what decides a tier. This rung sits under
-    # it anyway (377 N·m), and it is authored so the ladder is set in ONE place.
-
-    # Livery — hazard-red hull (hard), heavier wear to match. Tiers restyle the
-    # ONE authored colour, `primvars:displayColor`, which the hull shader
-    # consumes as its base paint; `wear` stays a genuine shader-only param.
     over "Body"
     {
-        color3f[] primvars:displayColor = [(0.85, 0.2, 0.15)]
+        color3f[] primvars:displayColor = [(0.8500000238418579, 0.20000000298023224, 0.15000000596046448)]
         over "HullLook"
         {
             over "Shader"
             {
-                float inputs:wear = 0.45
+                float inputs:wear = 0.44999998807907104
             }
         }
     }

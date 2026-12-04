@@ -9,10 +9,10 @@ model DCMotor
   // Fleet default: the reusable USD motor component authors the same 0.9 N.m,
   // 2400 rad/s nameplate. Individual vehicle variants override these parameters
   // in USD; this source default remains physically consistent when used alone.
-  parameter Real stall_torque = 0.9 "Motor-shaft stall torque, N.m";
-  parameter Real no_load_speed = 2400.0 "Motor-shaft no-load speed, rad/s";
-  parameter Real rated_power = 500.0 "Continuous electrical nameplate rating, W; not stall power";
-  parameter Real v_rated = 28.0 "Bus voltage the drive is rated at, V";
+  parameter Real stall_torque(unit="N.m") = 0.9 "Motor-shaft stall torque, N.m";
+  parameter Real no_load_speed(unit="rad/s") = 2400.0 "Motor-shaft no-load speed, rad/s";
+  parameter Real rated_power(unit="W") = 500.0 "Continuous electrical nameplate rating, W; not stall power";
+  parameter Real v_rated(unit="V") = 28.0 "Bus voltage the drive is rated at, V";
   parameter Real winding_current_limit(unit="A") = 0.0
     "Bidirectional drive current limit; zero specifies a voltage drive without current regulation";
 
@@ -37,6 +37,7 @@ model DCMotor
   Real winding_voltage(unit="V");
   Real requested_winding_voltage(unit="V");
   Real requested_winding_current(unit="A");
+  Real limited_winding_current(unit="A") "Regulator current before the bus-voltage bound";
   Real winding_current(unit="A");
   Real back_emf(unit="V");
   Real resistance(unit="Ohm");
@@ -63,9 +64,16 @@ equation
     then back_emf else demand * p.v;
   back_emf = back_emf_constant * shaft_speed;
   requested_winding_current = (requested_winding_voltage - back_emf) / resistance;
+  // The regulator clamps current to the authored limit, but a bridge cannot
+  // apply more than the bus voltage. When back-EMF exceeds the bus (overspeed),
+  // the limited current would need a duty cycle above one; the winding then
+  // sees the bus voltage and the resulting current follows from Ohm's law.
+  limited_winding_current = noEvent(max(-winding_current_limit,
+    min(winding_current_limit, requested_winding_current)));
   winding_current = if winding_current_limit > 0.0 then
     (if noEvent(abs(p.v) > 0.0) then
-      noEvent(max(-winding_current_limit, min(winding_current_limit, requested_winding_current)))
+      (noEvent(max(-abs(p.v), min(abs(p.v),
+        back_emf + resistance * limited_winding_current))) - back_emf) / resistance
     else 0.0) else requested_winding_current;
   winding_voltage = if winding_current_limit > 0.0 then
     back_emf + resistance * winding_current else requested_winding_voltage;

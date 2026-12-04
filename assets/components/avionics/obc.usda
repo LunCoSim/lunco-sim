@@ -2,47 +2,12 @@
 (
     defaultPrim = "OBC"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
 
-# On-board computer — the vessel's COMMAND SURFACE, as a part.
-#
-# A scene or a vessel composes it as a second reference arc, exactly like the
-# lander composes its guidance:
-#
-#   def "Rover" (
-#       prepend references = [
-#           @lunco://vessels/rovers/skid_rover.usda@</SkidRover>,
-#           @lunco://components/avionics/obc.usda@</OBC>,
-#       ]
-#   )
-#   {
-#   }
-#
-# Leave it off and the rover has wheels, motors, power — and accepts no commands,
-# because there is no surface to write to. That is the whole point of this file
-# existing apart from the chassis.
-#
-# HOW THE WIRING TRAVELS. `OBC` is a neutral stand-in for the vessel root, the same
-# trick `components/gnc/descent_guidance.usda` and `components/mobility/
-# physical_drivetrain.usda` use: every path below is asset-local (`</OBC/...>`) and
-# the reference arc path-translates it onto whatever prim composed it. Opened on its
-# own this file's connections dangle; composed onto a vessel they resolve.
-#
-#   session (human / autopilot / script / API)
-#            │  writes ports by name
-#            ▼
-#   OBC  inputs:throttle ─┐
-#        inputs:steer  ───┼──► authored drive program ──► wheel drive ports
-#        inputs:brake  ───┘
-#
-# THE VOCABULARY IS THESE PORTS. The set of `inputs:` names authored here IS the set
-# of commands this vessel accepts — there is no per-vehicle-class list in engine
-# code. A vehicle that needs a fourth command authors a fourth port. A write to a
-# name that is not here is rejected and reported as a dangling wire, so a typo is
-# loud rather than silently ignored.
-
-over "OBC"
+over "OBC" (
+    doc = "On-board computer: the vessel's command surface as a part. A vessel composes it as a second reference arc; without it the vessel has wheels, motors and power but accepts no commands. Every path below is asset-local and the reference arc translates it onto the composing prim, so its connections resolve only when composed. The authored inputs are the complete command vocabulary: a write to any other name is rejected and reported as a dangling wire. A drive-law LunCoProgramAPI child turns these commands into wheel drive. Avionics electrical draw, when modelled, is an outputs: port consumed by the power network."
+)
 {
     def Xform "Avionics" (
         doc = "The physical box. Real mass and a real power draw, so a mass budget and a power budget both see it."
@@ -51,40 +16,22 @@ over "OBC"
     {
         float physics:mass = 4.5 (
             customData = {
-                double min = 0.5
-                double max = 40
-                string unit = "kg"
-            }
+    double max = 40.0
+    double min = 0.5
+    string unit = "kg"
+}
         )
-
-        # Avionics load belongs to the vessel's electrical NETWORK, not to a constant on
-        # this part — a circuit is one Modelica model, not one scalar per part (see
-        # `components/mobility/motor.usda`). When this OBC's draw needs to matter it
-        # publishes an `outputs:` port the power program consumes, exactly as the motor
-        # publishes `outputs:heat`.
-
-        # --- The command surface itself ---
-        #
-        # EVERY `inputs:` below is a command this vessel accepts, and nothing else is.
-        # Rover vocabulary here; a lander's OBC authors `throttle`/`pitch`/`roll`/`yaw`
-        # instead, an avatar's `forward`/`side`/`up`. Same part, different ports, zero
-        # engine branches.
-        #
-        # What TURNS these into wheel torque is a `LunCoProgramAPI` child — the drive law
-        # (`components/mobility/drive_laws/*.usda`, builtin or Modelica). The OBC says
-        # what the vessel accepts; the law says what it does about it.
-        float inputs:throttle = 0.0
-        float inputs:steer = 0.0
-        float inputs:brake = 0.0
-        # Waypoint guidance is still a command-surface input. The active
-        # Modelica drive law consumes these mission values together with its
-        # live pose; an ordinary direct controller leaves them disabled.
-        float inputs:program_active = 0.0
-        float inputs:autopilot_enable = 0.0
-        float inputs:autopilot_target_x = 0.0
-        float inputs:autopilot_target_z = 0.0
-        float inputs:autopilot_speed = 0.0
-        float inputs:autopilot_radius = 2.0
-        float inputs:autopilot_turn_only = 0.0
+        double inputs:throttle = 0.0
+        double inputs:steer = 0.0
+        double inputs:brake = 0.0
+        double inputs:program_active = 0.0 (
+            doc = "Waypoint guidance is a command-surface input. The active Modelica drive law consumes these mission values with its live pose; a direct controller leaves them disabled."
+        )
+        double inputs:autopilot_enable = 0.0
+        double inputs:autopilot_target_x = 0.0
+        double inputs:autopilot_target_z = 0.0
+        double inputs:autopilot_speed = 0.0
+        double inputs:autopilot_radius = 2.0
+        double inputs:autopilot_turn_only = 0.0
     }
 }

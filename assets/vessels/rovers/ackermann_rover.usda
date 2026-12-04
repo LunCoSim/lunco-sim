@@ -16,16 +16,13 @@ def Xform "AckermannRover" (
 {
     uniform bool lunco:spawnable = true
     uniform token lunco:steeringGeometry = "ackermann"
-    float physics:mass = 1000.0
-    float3 physics:diagonalInertia = (1028.0, 1354.0, 341.0)
-    float3 physics:centerOfMass = (0.0, 0.0, 0.0)
-    float outputs:drive_left = 0.0
-    float outputs:drive_right = 0.0
-    float outputs:heading_fl = 0.0
-    float outputs:heading_fr = 0.0
-    float outputs:brake = 0.0
-    float physxRigidBody:linearDamping = 0.5
-    float physxRigidBody:angularDamping = 2.0
+    double outputs:drive_left = 0.0
+    double outputs:drive_right = 0.0
+    double outputs:heading_fl = 0.0
+    double outputs:heading_fr = 0.0
+    double outputs:brake = 0.0
+    float physxRigidBody:linearDamping = 0.0
+    float physxRigidBody:angularDamping = 0.05000000074505806
     variantSet "drivetrain" = {
         "raycast" {
         }
@@ -53,8 +50,8 @@ def Xform "AckermannRover" (
                 uniform token physics:axis = "Y"
                 float physics:lowerLimit = -30.0
                 float physics:upperLimit = 30.0
-                float inputs:angle
-                float inputs:angle.connect = </AckermannRover.outputs:heading_fl>
+                double inputs:angle
+                double inputs:angle.connect = </AckermannRover.outputs:heading_fl>
                 point3f physics:localPos0 = (-1.0, -0.6499999761581421, -1.225000023841858)
             }
             def PhysicsRevoluteJoint "Steering_FR_Hinge"
@@ -64,8 +61,8 @@ def Xform "AckermannRover" (
                 uniform token physics:axis = "Y"
                 float physics:lowerLimit = -30.0
                 float physics:upperLimit = 30.0
-                float inputs:angle
-                float inputs:angle.connect = </AckermannRover.outputs:heading_fr>
+                double inputs:angle
+                double inputs:angle.connect = </AckermannRover.outputs:heading_fr>
                 point3f physics:localPos0 = (1.0, -0.6499999761581421, -1.225000023841858)
             }
             over "Suspension_FL_Slider"
@@ -145,24 +142,24 @@ def Xform "AckermannRover" (
             uniform token collection:components:expansionRule = "explicitOnly"
             rel collection:components:includes
             prepend rel collection:components:includes = [</AckermannRover/PowerSource>, </AckermannRover/Motor_FL>, </AckermannRover/TorqueSource_FL>, </AckermannRover/Motor_FR>, </AckermannRover/TorqueSource_FR>, </AckermannRover/Motor_RL>, </AckermannRover/TorqueSource_RL>, </AckermannRover/Motor_RR>, </AckermannRover/TorqueSource_RR>, </AckermannRover/Gearbox_FL>, </AckermannRover/Gearbox_FR>, </AckermannRover/Gearbox_RL>, </AckermannRover/Gearbox_RR>, </AckermannRover/Shaft_FL>, </AckermannRover/Shaft_FR>, </AckermannRover/Shaft_RL>, </AckermannRover/Shaft_RR>]
-            float inputs:drive_left
-            float inputs:drive_left.connect = </AckermannRover.outputs:drive_left>
-            float inputs:drive_right
-            float inputs:drive_right.connect = </AckermannRover.outputs:drive_right>
-            float inputs:shaft_speed_FL
-            float inputs:shaft_speed_FL.connect = </AckermannRover/Suspension_FL/Wheel_FL.outputs:shaft_speed>
-            float inputs:shaft_speed_FR
-            float inputs:shaft_speed_FR.connect = </AckermannRover/Suspension_FR/Wheel_FR.outputs:shaft_speed>
-            float inputs:shaft_speed_RL
-            float inputs:shaft_speed_RL.connect = </AckermannRover/Suspension_RL/Wheel_RL.outputs:shaft_speed>
-            float inputs:shaft_speed_RR
-            float inputs:shaft_speed_RR.connect = </AckermannRover/Suspension_RR/Wheel_RR.outputs:shaft_speed>
-            float outputs:bus_voltage
-            float outputs:bus_voltage.connect = </AckermannRover/PowerSource.outputs:terminal_voltage_v>
-            float outputs:bus_current
-            float outputs:bus_current.connect = </AckermannRover/PowerSource.outputs:terminal_current_a>
-            float outputs:bus_power
-            float outputs:bus_power.connect = </AckermannRover/PowerSource.outputs:terminal_power_w>
+            double inputs:drive_left
+            double inputs:drive_left.connect = </AckermannRover.outputs:drive_left>
+            double inputs:drive_right
+            double inputs:drive_right.connect = </AckermannRover.outputs:drive_right>
+            double inputs:shaft_speed_FL
+            double inputs:shaft_speed_FL.connect = </AckermannRover/Suspension_FL/Wheel_FL.outputs:shaft_speed>
+            double inputs:shaft_speed_FR
+            double inputs:shaft_speed_FR.connect = </AckermannRover/Suspension_FR/Wheel_FR.outputs:shaft_speed>
+            double inputs:shaft_speed_RL
+            double inputs:shaft_speed_RL.connect = </AckermannRover/Suspension_RL/Wheel_RL.outputs:shaft_speed>
+            double inputs:shaft_speed_RR
+            double inputs:shaft_speed_RR.connect = </AckermannRover/Suspension_RR/Wheel_RR.outputs:shaft_speed>
+            double outputs:bus_voltage
+            double outputs:bus_voltage.connect = </AckermannRover/PowerSource.outputs:terminal_voltage_v>
+            double outputs:bus_current
+            double outputs:bus_current.connect = </AckermannRover/PowerSource.outputs:terminal_current_a>
+            double outputs:bus_power
+            double outputs:bus_power.connect = </AckermannRover/PowerSource.outputs:terminal_power_w>
             def Xform "PowerSource" (
                 prepend references = @lunco://components/power/ideal_voltage_source.usda@</IdealVoltageSource>
             )
@@ -170,29 +167,29 @@ def Xform "AckermannRover" (
             }
             over "Motor_FL"
             {
-                float inputs:demand
-                float inputs:demand.connect = </AckermannRover.inputs:drive_left>
+                double inputs:demand
+                double inputs:demand.connect = </AckermannRover.inputs:drive_left>
                 custom token connectors:p
                 token connectors:p.connect = </AckermannRover/PowerSource.connectors:p>
             }
             over "Motor_FR"
             {
-                float inputs:demand
-                float inputs:demand.connect = </AckermannRover.inputs:drive_right>
+                double inputs:demand
+                double inputs:demand.connect = </AckermannRover.inputs:drive_right>
                 custom token connectors:p
                 token connectors:p.connect = </AckermannRover/PowerSource.connectors:p>
             }
             over "Motor_RL"
             {
-                float inputs:demand
-                float inputs:demand.connect = </AckermannRover.inputs:drive_left>
+                double inputs:demand
+                double inputs:demand.connect = </AckermannRover.inputs:drive_left>
                 custom token connectors:p
                 token connectors:p.connect = </AckermannRover/PowerSource.connectors:p>
             }
             over "Motor_RR"
             {
-                float inputs:demand
-                float inputs:demand.connect = </AckermannRover.inputs:drive_right>
+                double inputs:demand
+                double inputs:demand.connect = </AckermannRover.inputs:drive_right>
                 custom token connectors:p
                 token connectors:p.connect = </AckermannRover/PowerSource.connectors:p>
             }
@@ -210,9 +207,13 @@ def Xform "AckermannRover" (
     }
     def Cube "Chassis" (
         prepend references = @lunco://components/mobility/chassis/box_chassis.usda@</Chassis>
+        prepend apiSchemas = ["PhysicsMassAPI"]
     )
     {
         color3f[] primvars:displayColor = [(0.18000000715255737, 0.3199999928474426, 0.6200000047683716)]
+        float physics:mass = 952.0 (
+            doc = "Structure mass, kg. The rover body takes its mass, centre and inertia from its parts: this structure plus the motors and gearboxes, 1000 kg."
+        )
     }
     def Xform "Headlight_L" (
         prepend references = @lunco://components/lights/headlight.usda@</Headlight>
@@ -245,10 +246,10 @@ def Xform "AckermannRover" (
             uniform token[] xformOpOrder = ["xformOp:translate"]
             int physxVehicleWheelAttachment:index = 0
             float physxVehicleWheel:moi = 6.800000190734863
-            float inputs:drive
-            float inputs:drive.connect = </AckermannRover/Shaft_FL.outputs:torque>
-            float inputs:heading
-            float inputs:heading.connect = </AckermannRover.outputs:heading_fl>
+            double inputs:drive
+            double inputs:drive.connect = </AckermannRover/Shaft_FL.outputs:torque>
+            double inputs:heading
+            double inputs:heading.connect = </AckermannRover.outputs:heading_fl>
         }
     }
     def Xform "Suspension_FR" (
@@ -266,10 +267,10 @@ def Xform "AckermannRover" (
             uniform token[] xformOpOrder = ["xformOp:translate"]
             int physxVehicleWheelAttachment:index = 1
             float physxVehicleWheel:moi = 6.800000190734863
-            float inputs:drive
-            float inputs:drive.connect = </AckermannRover/Shaft_FR.outputs:torque>
-            float inputs:heading
-            float inputs:heading.connect = </AckermannRover.outputs:heading_fr>
+            double inputs:drive
+            double inputs:drive.connect = </AckermannRover/Shaft_FR.outputs:torque>
+            double inputs:heading
+            double inputs:heading.connect = </AckermannRover.outputs:heading_fr>
         }
     }
     def Xform "Suspension_RL" (
@@ -287,8 +288,8 @@ def Xform "AckermannRover" (
             uniform token[] xformOpOrder = ["xformOp:translate"]
             int physxVehicleWheelAttachment:index = 2
             float physxVehicleWheel:moi = 6.800000190734863
-            float inputs:drive
-            float inputs:drive.connect = </AckermannRover/Shaft_RL.outputs:torque>
+            double inputs:drive
+            double inputs:drive.connect = </AckermannRover/Shaft_RL.outputs:torque>
         }
     }
     def Xform "Suspension_RR" (
@@ -306,8 +307,8 @@ def Xform "AckermannRover" (
             uniform token[] xformOpOrder = ["xformOp:translate"]
             int physxVehicleWheelAttachment:index = 3
             float physxVehicleWheel:moi = 6.800000190734863
-            float inputs:drive
-            float inputs:drive.connect = </AckermannRover/Shaft_RR.outputs:torque>
+            double inputs:drive
+            double inputs:drive.connect = </AckermannRover/Shaft_RR.outputs:torque>
         }
     }
     def Xform "Motor_FL" (
@@ -316,17 +317,17 @@ def Xform "AckermannRover" (
     {
         double3 xformOp:translate = (-0.3, -0.35, -1.225)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:demand
-        float inputs:demand.connect = </AckermannRover.outputs:drive_left>
-        float inputs:speed
-        float inputs:speed.connect = </AckermannRover/Gearbox_FL.outputs:speed_a>
+        double inputs:demand
+        double inputs:demand.connect = </AckermannRover.outputs:drive_left>
+        double inputs:speed
+        double inputs:speed.connect = </AckermannRover/Gearbox_FL.outputs:speed_a>
     }
     def Xform "TorqueSource_FL" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
     )
     {
-        float inputs:tau_ref
-        float inputs:tau_ref.connect = </AckermannRover/Motor_FL.outputs:shaft_torque>
+        double inputs:tau_ref
+        double inputs:tau_ref.connect = </AckermannRover/Motor_FL.outputs:shaft_torque>
         custom token connectors:flange
         token connectors:flange.connect = </AckermannRover/Gearbox_FL.connectors:flange_a>
     }
@@ -336,9 +337,9 @@ def Xform "AckermannRover" (
     {
         double3 xformOp:translate = (-0.52, -0.35, -1.225)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:ratio = 200.0
-        float inputs:eta = 0.8500000238418579
-        float inputs:max_output_torque = 400.0
+        double inputs:ratio = 200.0
+        double inputs:eta = 0.85
+        double inputs:max_output_torque = 400.0
         custom token connectors:flange_a
         token connectors:flange_a.connect = </AckermannRover/TorqueSource_FL.connectors:flange>
         custom token connectors:flange_b
@@ -350,17 +351,17 @@ def Xform "AckermannRover" (
     {
         double3 xformOp:translate = (0.3, -0.35, -1.225)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:demand
-        float inputs:demand.connect = </AckermannRover.outputs:drive_right>
-        float inputs:speed
-        float inputs:speed.connect = </AckermannRover/Gearbox_FR.outputs:speed_a>
+        double inputs:demand
+        double inputs:demand.connect = </AckermannRover.outputs:drive_right>
+        double inputs:speed
+        double inputs:speed.connect = </AckermannRover/Gearbox_FR.outputs:speed_a>
     }
     def Xform "TorqueSource_FR" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
     )
     {
-        float inputs:tau_ref
-        float inputs:tau_ref.connect = </AckermannRover/Motor_FR.outputs:shaft_torque>
+        double inputs:tau_ref
+        double inputs:tau_ref.connect = </AckermannRover/Motor_FR.outputs:shaft_torque>
         custom token connectors:flange
         token connectors:flange.connect = </AckermannRover/Gearbox_FR.connectors:flange_a>
     }
@@ -370,9 +371,9 @@ def Xform "AckermannRover" (
     {
         double3 xformOp:translate = (0.52, -0.35, -1.225)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:ratio = 200.0
-        float inputs:eta = 0.8500000238418579
-        float inputs:max_output_torque = 400.0
+        double inputs:ratio = 200.0
+        double inputs:eta = 0.85
+        double inputs:max_output_torque = 400.0
         custom token connectors:flange_a
         token connectors:flange_a.connect = </AckermannRover/TorqueSource_FR.connectors:flange>
         custom token connectors:flange_b
@@ -384,17 +385,17 @@ def Xform "AckermannRover" (
     {
         double3 xformOp:translate = (-0.3, -0.35, 1.225)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:demand
-        float inputs:demand.connect = </AckermannRover.outputs:drive_left>
-        float inputs:speed
-        float inputs:speed.connect = </AckermannRover/Gearbox_RL.outputs:speed_a>
+        double inputs:demand
+        double inputs:demand.connect = </AckermannRover.outputs:drive_left>
+        double inputs:speed
+        double inputs:speed.connect = </AckermannRover/Gearbox_RL.outputs:speed_a>
     }
     def Xform "TorqueSource_RL" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
     )
     {
-        float inputs:tau_ref
-        float inputs:tau_ref.connect = </AckermannRover/Motor_RL.outputs:shaft_torque>
+        double inputs:tau_ref
+        double inputs:tau_ref.connect = </AckermannRover/Motor_RL.outputs:shaft_torque>
         custom token connectors:flange
         token connectors:flange.connect = </AckermannRover/Gearbox_RL.connectors:flange_a>
     }
@@ -404,9 +405,9 @@ def Xform "AckermannRover" (
     {
         double3 xformOp:translate = (-0.52, -0.35, 1.225)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:ratio = 200.0
-        float inputs:eta = 0.8500000238418579
-        float inputs:max_output_torque = 400.0
+        double inputs:ratio = 200.0
+        double inputs:eta = 0.85
+        double inputs:max_output_torque = 400.0
         custom token connectors:flange_a
         token connectors:flange_a.connect = </AckermannRover/TorqueSource_RL.connectors:flange>
         custom token connectors:flange_b
@@ -418,17 +419,17 @@ def Xform "AckermannRover" (
     {
         double3 xformOp:translate = (0.3, -0.35, 1.225)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:demand
-        float inputs:demand.connect = </AckermannRover.outputs:drive_right>
-        float inputs:speed
-        float inputs:speed.connect = </AckermannRover/Gearbox_RR.outputs:speed_a>
+        double inputs:demand
+        double inputs:demand.connect = </AckermannRover.outputs:drive_right>
+        double inputs:speed
+        double inputs:speed.connect = </AckermannRover/Gearbox_RR.outputs:speed_a>
     }
     def Xform "TorqueSource_RR" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
     )
     {
-        float inputs:tau_ref
-        float inputs:tau_ref.connect = </AckermannRover/Motor_RR.outputs:shaft_torque>
+        double inputs:tau_ref
+        double inputs:tau_ref.connect = </AckermannRover/Motor_RR.outputs:shaft_torque>
         custom token connectors:flange
         token connectors:flange.connect = </AckermannRover/Gearbox_RR.connectors:flange_a>
     }
@@ -438,9 +439,9 @@ def Xform "AckermannRover" (
     {
         double3 xformOp:translate = (0.52, -0.35, 1.225)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:ratio = 200.0
-        float inputs:eta = 0.8500000238418579
-        float inputs:max_output_torque = 400.0
+        double inputs:ratio = 200.0
+        double inputs:eta = 0.85
+        double inputs:max_output_torque = 400.0
         custom token connectors:flange_a
         token connectors:flange_a.connect = </AckermannRover/TorqueSource_RR.connectors:flange>
         custom token connectors:flange_b
@@ -450,29 +451,29 @@ def Xform "AckermannRover" (
         prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
     )
     {
-        float inputs:speed
-        float inputs:speed.connect = </AckermannRover.inputs:shaft_speed_FL>
+        double inputs:speed
+        double inputs:speed.connect = </AckermannRover.inputs:shaft_speed_FL>
     }
     def Xform "Shaft_FR" (
         prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
     )
     {
-        float inputs:speed
-        float inputs:speed.connect = </AckermannRover.inputs:shaft_speed_FR>
+        double inputs:speed
+        double inputs:speed.connect = </AckermannRover.inputs:shaft_speed_FR>
     }
     def Xform "Shaft_RL" (
         prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
     )
     {
-        float inputs:speed
-        float inputs:speed.connect = </AckermannRover.inputs:shaft_speed_RL>
+        double inputs:speed
+        double inputs:speed.connect = </AckermannRover.inputs:shaft_speed_RL>
     }
     def Xform "Shaft_RR" (
         prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
     )
     {
-        float inputs:speed
-        float inputs:speed.connect = </AckermannRover.inputs:shaft_speed_RR>
+        double inputs:speed
+        double inputs:speed.connect = </AckermannRover.inputs:shaft_speed_RR>
     }
     def Xform "Comms" (
         prepend references = @lunco://components/comms/antenna.usda@</CommsAntenna>

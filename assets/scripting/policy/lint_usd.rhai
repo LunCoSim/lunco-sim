@@ -405,6 +405,7 @@ fn lint_usd(facts) {
     for f in connector_requires_modelica(facts) { out.push(f); }
     for f in connector_requires_network_root(facts) { out.push(f); }
     for f in nested_body_no_joint(facts) { out.push(f); }
+    for f in mass_without_collider(facts) { out.push(f); }
     for f in nested_link_node(facts) { out.push(f); }
     for f in joint_target_not_a_body(facts) { out.push(f); }
     for j in facts.joints {
@@ -1151,14 +1152,13 @@ fn sight_prim_has_schema(facts, path, schema) {
 /// DECLARING a connector is not wiring one. `custom token connectors:p` with no
 /// `.connect` is an INTERFACE — the USD spelling of Modelica's `Pin p` — and a
 /// catalogue part cannot know whether the vehicle composing it will wire that pin.
-/// `components/mobility/motor.usda` declares its pin unconditionally and
-/// `rocker_bogie.usda` wires it only in the `power = "battery"` variant; every
-/// rover ships defaulting to `power = "infinite"`, which wires nothing at all and
-/// authors no network collection to be a member of.
+/// `components/mobility/motor.usda` declares its pin unconditionally, and a
+/// composing rover wires it only inside its selected `power` variant; the
+/// catalogue part alone wires nothing and belongs to no network collection.
 ///
 /// MEASURED: reading the declaration as the fault reported 314 errors across the
-/// shipped tree — every motor of every rover, plus the tutorials — none of which
-/// was fixable without either wiring a battery the scene deliberately omits or
+/// shipped tree — every catalogue motor, plus the tutorials — none of which
+/// was fixable without either wiring a power source the part cannot know or
 /// stripping the pin from the catalogue part that owns it.
 fn connector_requires_network_root(facts) {
     let out = [];
@@ -1411,6 +1411,25 @@ fn nested_body_no_joint(facts) {
         m += " and its colliders fold into the host body)";
         m += " or author a joint fixing it to <" + b.host_body + ">.";
         out.push(finding("nested-body-no-joint", "error", b.path, m));
+    }
+    out
+}
+
+/// A part under a body that authors mass but carries no enabled collider.
+///
+/// UsdPhysics counts only enabled colliders toward a body's implicit mass, so
+/// this mass is silently absent from the vehicle.
+fn mass_without_collider(facts) {
+    let out = [];
+    for part in facts.mass_parts {
+        if part.enabled_colliders > 0 { continue; }
+        let m = "authors physics:mass = " + part.mass + " inside the body <" + part.body + ">";
+        m += " but has no enabled collider beneath it. UsdPhysics counts only enabled";
+        m += " colliders toward a body's mass, so this mass is absent from the body.";
+        m += " Apply PhysicsCollisionAPI to the part's geometry, or make it an explicit";
+        m += " point mass with LunCoMassContributionAPI, physics:diagonalInertia and";
+        m += " physics:centerOfMass.";
+        out.push(finding("mass-without-collider", "error", part.path, m));
     }
     out
 }

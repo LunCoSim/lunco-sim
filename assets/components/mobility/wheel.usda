@@ -6,7 +6,7 @@
 )
 
 def Cylinder "Wheel" (
-    documentation = "Reusable motorized rover wheel hub with authored radius, traction, braking, and spin parameters."
+    doc = "Reusable motorized rover wheel hub with authored radius, traction, braking, and spin parameters."
     kind = "component"
     prepend apiSchemas = ["LunCoCatalogAPI", "LunCoWheelAPI"]
     prepend variantSets = "tire"
@@ -31,9 +31,9 @@ def Cylinder "Wheel" (
     float physxVehicleWheel:dampingRate = 0.44999998807907104
     float physxVehicleWheel:maxBrakeTorque = 1500.0
     double3 lunco:wheel:headingAxis = (0.0, 1.0, 0.0)
-    float inputs:drive
-    float inputs:heading
-    float outputs:shaft_speed
+    double inputs:drive
+    double inputs:heading
+    double outputs:shaft_speed
     custom double outputs:bearing_heat = 0.0
     custom double outputs:brake_heat = 0.0
     custom double outputs:tire_heat = 0.0

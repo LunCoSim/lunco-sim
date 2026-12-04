@@ -10,15 +10,15 @@ def Xform "SolarRoverTest" (
 )
 {
     over "SolarRover" (
-        documentation = "Energy-cycle fixture starts facing its first route waypoint so the bounded load phase measures forward travel as well as electrical discharge."
+        doc = "Energy-cycle fixture starts facing its first route waypoint so the bounded load phase measures forward travel as well as electrical discharge."
     )
     {
         custom double3 xformOp:rotateXYZ = (0.0, -119.05460409907714, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
         over "Battery"
         {
-            float inputs:capacity = 0.10000000149011612
-            float inputs:soc_init = 0.550000011920929
+            double inputs:capacity = 0.1
+            double inputs:soc_init = 0.55
         }
         over "YawHead"
         {

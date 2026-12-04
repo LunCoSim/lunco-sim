@@ -169,10 +169,10 @@ def Xform "DescentLander" (
         float outputs:propellant_fraction.connect = </DescentLander/MainPropulsion/PropellantStatus.outputs:propellant_fraction>
         float outputs:propellant_used
         float outputs:propellant_used.connect = </DescentLander/MainPropulsion/PropellantStatus.outputs:propellant_used_kg>
-        float outputs:low_fuel
-        float outputs:low_fuel.connect = </DescentLander/MainPropulsion/PropellantStatus.outputs:low_fuel>
-        float outputs:depleted
-        float outputs:depleted.connect = </DescentLander/MainPropulsion/PropellantStatus.outputs:depleted>
+        double outputs:low_fuel
+        double outputs:low_fuel.connect = </DescentLander/MainPropulsion/PropellantStatus.outputs:low_fuel>
+        double outputs:depleted
+        double outputs:depleted.connect = </DescentLander/MainPropulsion/PropellantStatus.outputs:depleted>
         float outputs:vehicle_mass_kg
         float outputs:vehicle_mass_kg.connect = </DescentLander/MainPropulsion/PropellantStatus.outputs:vehicle_mass_kg>
         float outputs:vehicle_inertia_xx_kg_m2
@@ -383,8 +383,8 @@ def Xform "DescentLander" (
             float outputs:propellant_mass_kg
             float outputs:propellant_used_kg
             float outputs:propellant_fraction
-            float outputs:low_fuel
-            float outputs:depleted
+            double outputs:low_fuel
+            double outputs:depleted
             float outputs:vehicle_mass_kg
             float outputs:vehicle_inertia_xx_kg_m2
             float outputs:vehicle_inertia_yy_kg_m2
@@ -1662,16 +1662,16 @@ def Xform "DescentLander" (
         uniform token lunco:event:name = "lander_low_fuel"
         uniform token lunco:event:severity = "warning"
         uniform double lunco:event:qualificationTime = 0.0
-        float inputs:trigger
-        float inputs:trigger.connect = </DescentLander/MainPropulsion.outputs:low_fuel>
+        double inputs:trigger
+        double inputs:trigger.connect = </DescentLander/MainPropulsion.outputs:low_fuel>
     }
     def LunCoEvent "Depleted"
     {
         uniform token lunco:event:name = "lander_depleted"
         uniform token lunco:event:severity = "warning"
         uniform double lunco:event:qualificationTime = 0.0
-        float inputs:trigger
-        float inputs:trigger.connect = </DescentLander/MainPropulsion.outputs:depleted>
+        double inputs:trigger
+        double inputs:trigger.connect = </DescentLander/MainPropulsion.outputs:depleted>
     }
     def LunCoEvent "Touchdown"
     {
@@ -1679,8 +1679,8 @@ def Xform "DescentLander" (
         uniform token lunco:event:severity = "info"
         uniform bool lunco:event:latched = true
         uniform double lunco:event:qualificationTime = 0.0
-        float inputs:trigger
-        float inputs:trigger.connect = </DescentLander.outputs:touchdown>
+        double inputs:trigger
+        double inputs:trigger.connect = </DescentLander.outputs:touchdown>
     }
     def Scope "Subsystems" (
         prepend apiSchemas = ["LunCoProgramAPI"]

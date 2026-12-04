@@ -131,7 +131,7 @@ The wheel→actuator **wiring topology** was hardcoded in two Rust spots: the po
 *set* (4 fixed names) and `try_wire_wheel`'s `index%2`/`index<2` parity. Both are
 now USD-authorable:
 - **Per-wheel binding** — a USD **connection** on the wheel prim,
-  `float inputs:drive.connect = </Rover.outputs:drive_left>` (and
+  `double inputs:drive.connect = </Rover.outputs:drive_left>` (and
   `inputs:steer.connect`), names the FSW port it wires to. The reader resolves
   the connection and takes the target property name
   minus its `outputs:` prefix as the port name. Because a connection is
@@ -143,7 +143,7 @@ now USD-authorable:
   connection is rejected as incomplete; there is no parity or front-wheel
   fallback.
 - **Extensible port set** — each port is a real numeric attribute on the rover
-  root, e.g. `float outputs:drive_w0 = 0.0`. The reader discovers the complete
+  root, e.g. `double outputs:drive_w0 = 0.0`. The reader discovers the complete
   authored set and exposes imperative producer values through the generic
   `OutputPorts` surface. Generated Modelica boundary outputs are kept on
   `SimComponent.outputs`; they are never copied into that runtime surface.

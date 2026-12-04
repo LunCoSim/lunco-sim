@@ -50,7 +50,7 @@ float inputs:q_w.connect     = </DescentLander.outputs:quat_w>
 
 # 3. Modelica owns the condition; USD connects its 0/1 output to the event bus.
 def LunCoEvent "LowFuel" {
-    float inputs:trigger.connect = </DescentLander/MainPropulsion.outputs:low_fuel>
+    double inputs:trigger.connect = </DescentLander/MainPropulsion.outputs:low_fuel>
     uniform token lunco:event:name = "lander_low_fuel"
     uniform token lunco:event:severity = "warning"
 }
@@ -140,13 +140,13 @@ does. That is the whole reason the electrical domain is acausal (see
 
 To cosim it onto a rover:
 
-1. **Attach** — place the battery, PDU, and loads in the rover's explicit
+1. **Attach** — place the battery, sources, and loads in the rover's explicit
    `CollectionAPI:components` collection. The rover root owns this network when
    the parts are part of the same assembly; no domain-named child prim is needed.
    Each Modelica component still names its source with
    `uniform asset info:sourceAsset = @lunco://models/LunCo/Electrical/Battery.mo@`.
    A shipped asset is addressed `@lunco://…@`, never by a bare relative path.
-2. **Wire the circuit, not a number** — the battery, the PDU and each load are
+2. **Wire the circuit, not a number** — the battery, each source and each load are
    `connect()`-ed pin to pin inside one Modelica model. A rover motor pulling
    current is a load on that bus; adding a second load changes the first one's
    share without editing either.

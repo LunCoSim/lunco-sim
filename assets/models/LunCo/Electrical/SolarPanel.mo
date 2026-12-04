@@ -4,8 +4,8 @@ within LunCo.Electrical;
 // `p.i` is negative because current leaves the panel into the electrical node.
 model SolarPanel
   extends LunCo.Icons.SolarPanel;
-  parameter Real area = 6.0 "Collecting area, m2";
-  parameter Real efficiency = 0.30 "Irradiance-to-electrical conversion, 0..1";
+  parameter Real area(unit="m2") = 6.0 "Collecting area, m2";
+  parameter Real efficiency(unit="1") = 0.30 "Irradiance-to-electrical conversion, 0..1";
   parameter Real reference_temperature_k(unit="K") = 298.15
     "Cell temperature at the reference efficiency and power rating";
   parameter Real temperature_curve_min_k(unit="K") = 0.0
@@ -16,8 +16,10 @@ model SolarPanel
     "Relative power change per kelvin; generic PVWatts standard-silicon study value, not flight-cell calibration";
   parameter Real solar_absorptivity = 1.0
     "Absorbed fraction of incident radiation; default ideal opaque absorber";
-  parameter Real peak_power_rating_w = area * efficiency * 1000.0
-    "Peak output at standard test irradiance, W";
+  parameter Real reference_irradiance_w_m2(unit="W/m2") = 1361.0
+    "Rating irradiance: AM0 solar constant at 1 au, the space-array rating condition";
+  parameter Real peak_power_rating_w(unit="W") = area * efficiency * reference_irradiance_w_m2
+    "Peak output at the rating irradiance and reference cell temperature, W";
   // Module voltage at the maximum-power point. A PV module's photocurrent is set
   // by the light; this is the operating voltage that current is rated at, and it
   // is a property of the module, not of the bus it is bolted to.
@@ -57,7 +59,7 @@ model SolarPanel
   Real alignment "Signed alignment of the unit target direction and panel normal";
   Real unconstrained_available_power_w "Incident electrical power before a nameplate limit";
 equation
-  assert(area > 0.0 and v_mp > 0.0 and reference_temperature_k > 0.0
+  assert(area > 0.0 and v_mp > 0.0 and reference_irradiance_w_m2 > 0.0 and reference_temperature_k > 0.0
     and efficiency >= 0.0 and efficiency <= solar_absorptivity
     and solar_absorptivity <= 1.0 and peak_power_rating_w >= 0.0,
     "SolarPanel requires positive area, voltage and reference temperature, and 0 <= efficiency <= absorptivity <= 1");
