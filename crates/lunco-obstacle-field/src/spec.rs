@@ -7,17 +7,26 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// A log-normal size distribution in metres (rock radius / crater rim radius).
+/// A size distribution in metres (rock radius / crater rim radius).
 ///
-/// Log-normal because real rock/crater size-frequency is heavy-tailed: many
-/// small, few large. `mode` is the most-likely value; `sigma` is the spread in
-/// log-space (0 → always `mode`). Samples are clamped to `[min, max]`.
+/// By default sizes are log-normal: `mode` is the most-likely value and `sigma`
+/// the spread in log-space (0 → always `mode`), clamped to `[min, max]`.
+///
+/// With a positive `exponent` the sizes instead follow a truncated cumulative
+/// power law, N(>D) ∝ D^-exponent on `[min, max]`, and `mode`/`sigma` are
+/// unused. Measured lunar rock and small-crater populations keep rising toward
+/// small sizes, which a log-normal cannot reproduce below its mode; cumulative
+/// exponents of roughly 2–3 are typical for rocks and should be calibrated
+/// against counts from the site's own imagery.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Reflect)]
 pub struct SizeDist {
     pub min: f32,
     pub max: f32,
     pub mode: f32,
     pub sigma: f32,
+    /// Cumulative power-law exponent; zero selects the log-normal.
+    #[serde(default)]
+    pub exponent: f32,
 }
 
 impl SizeDist {
@@ -27,7 +36,26 @@ impl SizeDist {
             max,
             mode,
             sigma,
+            exponent: 0.0,
         }
+    }
+
+    /// A truncated cumulative power law N(>D) ∝ D^-exponent on `[min, max]`.
+    pub const fn power_law(min: f32, max: f32, exponent: f32) -> Self {
+        Self {
+            min,
+            max,
+            mode: min,
+            sigma: 0.0,
+            exponent,
+        }
+    }
+
+    /// The same distribution with a cumulative power-law exponent; zero keeps
+    /// the log-normal.
+    pub const fn with_exponent(mut self, exponent: f32) -> Self {
+        self.exponent = exponent;
+        self
     }
 }
 

@@ -46,8 +46,19 @@ fn gaussian(rng: &mut ChaCha8Rng) -> f32 {
 }
 
 impl SizeDist {
-    /// Draw a size, log-normally distributed around `mode`, clamped to `[min, max]`.
+    /// Draw a size: from the truncated cumulative power law when `exponent` is
+    /// positive, otherwise log-normally around `mode`, clamped to `[min, max]`.
     pub fn sample(&self, rng: &mut ChaCha8Rng) -> f32 {
+        if self.exponent > 0.0 && self.min > 0.0 && self.max > self.min {
+            // Inverse CDF of P(D > d) = (d^-b - max^-b) / (min^-b - max^-b).
+            // Evaluated in f64 so a steep exponent over a wide band keeps its tail.
+            let b = f64::from(self.exponent);
+            let (lo, hi) = (f64::from(self.min), f64::from(self.max));
+            let q = (lo / hi).powf(b);
+            let u = f64::from(rng.random::<f32>());
+            let d = lo * (1.0 - u * (1.0 - q)).powf(-1.0 / b);
+            return (d as f32).clamp(self.min, self.max);
+        }
         if self.sigma <= 0.0 || self.mode <= 0.0 {
             return self.mode.clamp(self.min, self.max);
         }
@@ -201,6 +212,37 @@ mod tests {
 
     fn spec_size() -> SizeDist {
         SizeDist::new(0.5, 1.0, 4.0, 0.5)
+    }
+
+    #[test]
+    fn power_law_sizes_follow_the_cumulative_exponent() {
+        let size = SizeDist::power_law(0.1, 10.0, 2.5);
+        let mut rng = rng_for(7, salt::ROCKS);
+        let draws: Vec<f32> = (0..200_000).map(|_| size.sample(&mut rng)).collect();
+        assert!(draws.iter().all(|d| (0.1..=10.0).contains(d)));
+        // For a power law the fraction larger than d scales as d^-b, so the
+        // fraction above 0.2 m is 2^-2.5 of the whole (the truncation at
+        // 10 m removes a negligible 1e-5 tail).
+        let above = |d: f32| draws.iter().filter(|&&x| x > d).count() as f64 / draws.len() as f64;
+        let expected = 2_f64.powf(-2.5);
+        assert!(
+            (above(0.2) - expected).abs() < 0.01,
+            "P(>0.2) = {}",
+            above(0.2)
+        );
+        assert!((above(0.4) / above(0.2) - expected).abs() < 0.02);
+        // Unlike the log-normal, the smallest size class is the most populous.
+        assert!(above(0.1) - above(0.15) > above(0.15) - above(0.2));
+    }
+
+    #[test]
+    fn zero_exponent_keeps_the_log_normal() {
+        let mut a = rng_for(3, salt::ROCKS);
+        let mut b = rng_for(3, salt::ROCKS);
+        let base = spec_size();
+        for _ in 0..1000 {
+            assert_eq!(base.sample(&mut a), base.with_exponent(0.0).sample(&mut b));
+        }
     }
 
     #[test]
