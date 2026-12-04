@@ -227,7 +227,7 @@ def Xform "RoverBattery" (prepend apiSchemas = ["LuncoReplicationAPI"])
 
     def Scope "Battery" (prepend apiSchemas = ["LunCoProgramAPI"]) {
         uniform asset info:sourceAsset = @models/RoverBattery.mo@
-        float inputs:load_w.connect = </Rover/Motor.outputs:power>
+        double inputs:load_w.connect = </Rover/Motor.outputs:power>
     }
 }
 ```

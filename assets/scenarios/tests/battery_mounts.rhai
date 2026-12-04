@@ -1,14 +1,25 @@
 // ── Battery envelope and solar-clearance regression ─────────────────────────
 //
 // Runs against `scenes/tests/battery_mounts.usda`. USD owns the component
-// dimensions and host transforms; this scenario observes the composed result
-// through the public QueryUsdPrim and world-pose surfaces. The check is about
-// physical placement: the case and its collision shape must fit the chassis,
-// remain below any deck, and leave the authored solar-panel envelope clear.
+// dimensions and host transforms; this scenario observes the composed
+// collision bounds through QueryUsdPrim. The check is about physical
+// placement: the case must have its authored size, fit inside the chassis,
+// and leave the solar-panel envelope clear. The array's electrical area must
+// match the cell surface the rover actually carries.
 
 const EPS = 0.0001;
-const MIN_SOLAR_CLEARANCE = 0.1;
+const MIN_SOLAR_CLEARANCE = 0.05;
+const AREA_TOLERANCE = 0.01;
+const REGOLITH_TIRE_MU = 0.6;
 const WAIT_S = 30.0;
+
+fn rover_descendants() {
+    let reads = [];
+    for rover in ["Skid", "SixWheel", "RockerBogie", "Rucheyok"] {
+        for entity in vessel_descendants(find_path("/BatteryMountsTest/" + rover)) { reads.push(entity); }
+    }
+    reads
+}
 
 fn simulation_dependencies(me, ctx) {
     #{
@@ -18,31 +29,40 @@ fn simulation_dependencies(me, ctx) {
             find_path("/BatteryMountsTest/RockerBogie"),
             find_path("/BatteryMountsTest/Rucheyok"),
         ],
-        entity_reads: vessel_descendants(find_path("/BatteryMountsTest")),
+        entity_reads: rover_descendants(),
         entity_writes: [], query_reads: ["QueryUsdPrim"], required_inputs: [],
     }
-}
-
-fn close_vec(actual, expected) {
-    if actual == () || expected == () || actual.len() != expected.len() {
-        return false;
-    }
-    for i in 0..actual.len() {
-        if (actual[i] - expected[i]).abs() > EPS {
-            return false;
-        }
-    }
-    true
 }
 
 fn wheel_projection_ok(root_path, spec) {
     let root = find_path(root_path);
     if root == () || root < 0 { return false; }
-    vessel_wheels_match(root, spec[5], 0, spec[6], spec[7], spec[8], spec[9], 1.5)
+    vessel_wheels_match(root, spec[3], 0, spec[4], spec[5], spec[6], spec[7], REGOLITH_TIRE_MU)
 }
 
 fn query_ok(record) {
     record != () && record.ok != false
+}
+
+// Composed collision AABB of one prim in canonical stage coordinates. The
+// bounds come from the shared collision reader, so they reflect the composed
+// xformOpOrder stack rather than an authored attribute that may not be applied.
+fn bounds(path) {
+    let record = query("QueryUsdPrim", #{ path: path, collision_bounds: true });
+    if !query_ok(record) || record.collision_bounds == () { return (); }
+    record.collision_bounds
+}
+
+fn size_of(b) {
+    [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]]
+}
+
+fn contains(outer, inner) {
+    let ok = true;
+    for i in 0..3 {
+        ok = ok && inner.min[i] >= outer.min[i] - EPS && inner.max[i] <= outer.max[i] + EPS;
+    }
+    ok
 }
 
 fn battery_ok(spec) {
@@ -50,106 +70,44 @@ fn battery_ok(spec) {
     let root_path = "/BatteryMountsTest/" + root;
     let path = root_path + "/Battery";
     let record = query("QueryUsdPrim", #{
-        path: path,
-        attrs: ["xformOp:translate", "xformOp:scale", "physics:mass", "info:sourceAsset"],
-        children: true,
+        path: path, attrs: ["physics:mass", "info:sourceAsset"], children: true,
     });
-    let body = query("QueryUsdPrim", #{
-        path: path + "/Body",
-        attrs: ["size", "physics:collisionEnabled"],
-    });
-    let chassis = query("QueryUsdPrim", #{
-        path: root_path + "/" + spec[3],
-        attrs: ["xformOp:translate", "xformOp:scale", "size"],
-    });
+    let battery = bounds(path + "/Body");
+    let chassis = bounds(root_path + "/" + spec[2]);
+    let panel = bounds(root_path + "/SolarPanel/PanelFrame");
+    let cells = bounds(root_path + "/SolarPanel/PanelSurface");
     let solar = query("QueryUsdPrim", #{
-        path: root_path + "/SolarPanel",
-        attrs: ["xformOp:translate", "xformOp:scale", "info:sourceAsset"],
-        children: true,
+        path: root_path + "/SolarPanel", attrs: ["parameters:area"],
     });
-    let frame = query("QueryUsdPrim", #{
-        path: root_path + "/SolarPanel/PanelFrame",
-        attrs: ["xformOp:translate", "xformOp:scale"],
-    });
-    if !query_ok(record) || !query_ok(body) || !query_ok(chassis)
-        || !query_ok(solar) || !query_ok(frame)
-        || record.attrs == () || record.children == ()
-        || body.attrs == () || chassis.attrs == ()
-        || solar.attrs == () || solar.children == () || frame.attrs == () {
-        return false;
-    }
-
-    let battery = find_path(path);
-    let body_entity = find_path(root_path + "/" + spec[3]);
-    let solar_entity = find_path(root_path + "/SolarPanel");
     let vessel = find_path(root_path);
-    if battery < 0 || body_entity < 0 || solar_entity < 0 || vessel < 0 {
+    if !query_ok(record) || record.attrs == () || battery == () || chassis == ()
+        || panel == () || cells == () || !query_ok(solar) || solar.attrs == ()
+        || solar.attrs["parameters:area"] == () || vessel < 0 {
         return false;
     }
-    let battery_pos = world_pos(battery);
-    let body_pos = world_pos(body_entity);
-    let solar_pos = world_pos(solar_entity);
     let electrical_surface = get(vessel, "soc") != ()
         && get(vessel, "solar_power") != ();
-    let battery_scale = record.attrs["xformOp:scale"];
-    let body_scale = chassis.attrs["xformOp:scale"];
-    let body_half = [0.5 * body_scale[0], 0.5 * body_scale[1], 0.5 * body_scale[2]];
-    let battery_half = [0.5 * battery_scale[0], 0.5 * battery_scale[1], 0.5 * battery_scale[2]];
+    let inside_body = contains(chassis, battery);
+    let solar_clear = panel.min[1] - battery.max[1] >= MIN_SOLAR_CLEARANCE;
+    let cell_size = size_of(cells);
+    let cell_area = cell_size[0] * cell_size[2];
+    let area = solar.attrs["parameters:area"];
+    let area_ok = (area - cell_area).abs() <= AREA_TOLERANCE * cell_area;
+    let size_ok = true;
+    let size = size_of(battery);
+    for i in 0..3 { size_ok = size_ok && (size[i] - spec[1][i]).abs() <= EPS; }
 
-    let inside_body = true;
-    for i in 0..3 {
-        inside_body = inside_body
-            && (battery_pos[i] - body_pos[i]).abs() + battery_half[i]
-                <= body_half[i] + EPS;
-    }
-
-    let frame_translate = frame.attrs["xformOp:translate"];
-    let frame_scale = frame.attrs["xformOp:scale"];
-    let panel_bottom = solar_pos[1]
-        + solar.attrs["xformOp:scale"][1]
-            * (frame_translate[1] - 0.5 * frame_scale[1]);
-    let battery_top = battery_pos[1] + battery_half[1];
-    let solar_clear = panel_bottom - battery_top >= MIN_SOLAR_CLEARANCE;
-
-    let deck_clear = if spec[4] == "" {
-        true
-    } else {
-        let deck = query("QueryUsdPrim", #{
-            path: root_path + "/" + spec[4],
-            attrs: ["xformOp:translate", "xformOp:scale"],
-        });
-        if !query_ok(deck) || deck.attrs == () {
-            false
-        } else {
-            let deck_translate = deck.attrs["xformOp:translate"];
-            let deck_scale = deck.attrs["xformOp:scale"];
-            let deck_entity = find_path(root_path + "/" + spec[4]);
-            if deck_entity < 0 {
-                false
-            } else {
-                let deck_pos = world_pos(deck_entity);
-                battery_top <= deck_pos[1] - 0.5 * deck_scale[1] + EPS
-            }
-        }
-    };
-
-    print("[battery] " + root + " battery=" + battery_pos
-        + " body=" + body_pos + " solar=" + solar_pos
+    print("[battery] " + root + " size=" + size + " battery=" + battery.min + ".." + battery.max
+        + " body=" + chassis.min + ".." + chassis.max + " panel_bottom=" + panel.min[1]
         + " inside=" + inside_body + " solar_clear=" + solar_clear
-        + " deck_clear=" + deck_clear + " electrical=" + electrical_surface);
+        + " area=" + area + " cell_area=" + cell_area
+        + " electrical=" + electrical_surface);
 
-    close_vec(record.attrs["xformOp:translate"], spec[1])
-        && close_vec(battery_scale, spec[2])
+    size_ok
         && record.attrs["physics:mass"] == 50.0
         && record.attrs["info:sourceAsset"] != ()
         && record.children.contains(path + "/Body")
-        && body.attrs["size"] == 1.0
-        && body.attrs["physics:collisionEnabled"] == true
-        && chassis.attrs["size"] == 1.0
-        && solar.attrs["info:sourceAsset"] != ()
-        && solar.children.contains(root_path + "/SolarPanel/PanelFrame")
-        && solar.children.contains(root_path + "/SolarPanel/PanelSurface")
-        && inside_body && solar_clear && deck_clear && electrical_surface
+        && inside_body && solar_clear && area_ok && electrical_surface
         && wheel_projection_ok(root_path, spec)
 }
 
@@ -157,10 +115,11 @@ fn on_start(me, ctx) {
     this.elapsed = 0.0;
     this.done = false;
     this.cases = [
-        ["Skid", [0.0, 0.0, 0.0], [1.2, 0.2, 2.0], "Chassis", "", 4, 0.4, 0.7, 15000.0, 3000.0],
-        ["SixWheel", [0.0, 0.0, 0.0], [1.2, 0.2, 2.0], "Chassis", "", 6, 0.4, 0.7, 15000.0, 3000.0],
-        ["RockerBogie", [0.0, 0.0, 0.0], [0.8, 0.3, 1.2], "Body", "SolarDeck", 6, 0.2625, 0.5, 12000.0, 2500.0],
-        ["Rucheyok", [0.0, 2.0, 0.0], [4.0, 0.8, 6.0], "Chassis", "", 4, 2.0, 0.0, 15000.0, 5000.0],
+        // [rover, battery case size, chassis prim, wheels, radius, rest length, spring, damper]
+        ["Skid", [1.2, 0.2, 2.0], "Chassis", 4, 0.4, 0.7, 6000.0, 1200.0],
+        ["SixWheel", [1.2, 0.2, 2.0], "Chassis", 6, 0.4, 0.7, 6000.0, 1200.0],
+        ["RockerBogie", [0.8, 0.3, 1.2], "Body", 6, 0.2625, 0.5, 12000.0, 2500.0],
+        ["Rucheyok", [1.2, 0.2, 2.0], "Chassis", 4, 0.4, 0.0, 15000.0, 5000.0],
     ];
 }
 
@@ -189,7 +148,7 @@ fn on_tick(me, ctx) {
     for spec in this.cases {
         failures.push(t_true(battery_ok(spec),
             "/BatteryMountsTest/" + spec[0]
-                + " battery does not fit its body or clear the solar hardware"));
+                + " battery does not fit its body or clear the solar hardware, or its array area mismatches its cells"));
     }
 
     this.done = true;

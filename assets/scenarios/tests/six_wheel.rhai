@@ -48,7 +48,7 @@ fn set_headlights(target, value) {
 }
 
 fn authored_asset_contract(rover) {
-    if !vessel_wheels_match(rover, 6, 0, 0.4, 0.7, 15000.0, 3000.0, 1.5) {
+    if !vessel_wheels_match(rover, 6, 0, 0.4, 0.7, 6000.0, 1200.0, 0.6) {
         return false;
     }
     let camera = query("QueryUsdPrim", #{

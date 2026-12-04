@@ -14,7 +14,8 @@ within LunCo.Mobility;
 
 model RoverAckermannDrivetrain
   extends LunCo.Icons.Mobility;
-  parameter Real tau_m = 0.15 "Motor electrical + inertia lag (s)";
+  parameter Real tau_m(unit="s") = 0.15
+    "Command slew time constant; motor current and wheel inertia are solved downstream by DCMotor and the physics engine";
   parameter Real wheelbase = 2.45 "Front/rear axle spacing (m)";
   parameter Real track = 2.0 "Front wheel centre spacing (m)";
   parameter Real max_heading = 0.5 "Maximum front-wheel heading (rad)";
@@ -74,8 +75,8 @@ equation
   selected_steer = authority.direct_gate * steer
     + authority.guidance_gate * guidance.steer_cmd;
 
-  // First-order lag toward the clamped throttle; heading is geometry, not
-  // torque, so it bypasses the motor lag entirely.
+  // First-order command slew toward the clamped throttle; heading is
+  // geometry, not drive demand, so it bypasses the slew.
   der(t) = (max(-1.0, min(1.0, selected_throttle)) - t) / tau_m;
   drive_left = t;
   drive_right = t;

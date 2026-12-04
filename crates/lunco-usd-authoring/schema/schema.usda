@@ -107,16 +107,26 @@ class LunCoPolicy "LunCoPolicy" (
 class "LunCoSoilAPI" (
     inherits = </APISchemaBase>
     customData = {
-        token apiSchemaType = "singleApply"
-    }
+    token apiSchemaType = "singleApply"
+}
     doc = "Homogeneous deformable soil for wheel contact on this terrain."
 )
 {
-    double lunco:soil:pressureGradient (doc = "Effective pressure per unit sinkage, Pa/m.")
-    double lunco:soil:cohesion (doc = "Cohesion, Pa.")
-    double lunco:soil:frictionAngleDeg (doc = "Internal friction angle, degrees.")
-    double lunco:soil:unitWeight (doc = "Bulk density times local gravity, N/m³.")
-    double lunco:soil:shearLength (doc = "Shear displacement scale, m.")
+    double lunco:soil:pressureGradient (
+        doc = "Effective pressure per unit sinkage, Pa/m."
+    )
+    double lunco:soil:cohesion (
+        doc = "Cohesion, Pa."
+    )
+    double lunco:soil:frictionAngleDeg (
+        doc = "Internal friction angle, degrees."
+    )
+    double lunco:soil:unitWeight (
+        doc = "Bulk density times local gravity, N/m³."
+    )
+    double lunco:soil:shearLength (
+        doc = "Shear displacement scale, m."
+    )
 }
 
 class "LunCoTerrainAPI" (
@@ -373,7 +383,7 @@ class "LunCoProgramAPI" (
     customData = {
     token apiSchemaType = "singleApply"
 }
-    doc = "ONE program capability applied to a prim — a Modelica plant, a Rhai\n    controller, or a Python model. Apply it directly to a physical\n    prim when the program is intrinsic. For separable behaviour, apply it to an\n    ordinary `Scope` child; the scope supplies namespace and composition identity\n    while this API supplies the program contract. No custom concrete prim type is\n    needed.\n\n    ROLE IS NEVER DECLARED, because it cannot be. The same `.py` is a plant on one prim\n    and a script on the next; a rhai program can integrate state as readily as it can\n    answer an event; one program can do both at once. What a program DOES is derived\n    from what it declares — a program with `inputs:`/`outputs:` ports is a node in the\n    port graph and is stepped; a program without them runs for its effects alone. Once\n    `info:implementationSource` selects `info:sourceAsset`, the engine that runs it\n    comes from that asset's extension, exactly as USD chooses a file format plugin by\n    `.usda` / `.usdc` / `.usdz`.\n\n    PARAMETERS ARE PORTS. A gain is `float inputs:kv = 1.2` — an input with a constant\n    instead of a connection. Wire it later and nothing about the program changes.\n\n    INTERFACES HAVE THREE KINDS. `inputs:` / `outputs:` are causal scalar signals and\n    travel through the runtime port registry. `connectors:` are acausal physical\n    interfaces: they are valid only for Modelica programs collected into one compiler\n    network, where generated `connect()` equations enforce conservation laws. A\n    connector is never a runtime scalar port. Discrete conditions project through\n    `LunCoEvent`, not either port kind.\n\n    Which placement to use is not a style question, it is whether the program is separable\n    from the thing. A vessel's flight-control system is its airframe: it is what the\n    stick talks to, its `inputs:` ARE the vessel's control surface, and a lander\n    without it is not a lander with no engine. A guidance law or supervisory script\n    is bolted on as a `Scope` child applying `LunCoProgramAPI` and arriving on its own\n    `references` arc: delete the prim and the policy is gone, while the physical\n    model remains intact."
+    doc = "ONE program capability applied to a prim — a Modelica plant, a Rhai\n    controller, or a Python model. Apply it directly to a physical\n    prim when the program is intrinsic. For separable behaviour, apply it to an\n    ordinary `Scope` child; the scope supplies namespace and composition identity\n    while this API supplies the program contract. No custom concrete prim type is\n    needed.\n\n    ROLE IS NEVER DECLARED, because it cannot be. The same `.py` is a plant on one prim\n    and a script on the next; a rhai program can integrate state as readily as it can\n    answer an event; one program can do both at once. What a program DOES is derived\n    from what it declares — a program with `inputs:`/`outputs:` ports is a node in the\n    port graph and is stepped; a program without them runs for its effects alone. Once\n    `info:implementationSource` selects `info:sourceAsset`, the engine that runs it\n    comes from that asset's extension, exactly as USD chooses a file format plugin by\n    `.usda` / `.usdc` / `.usdz`.\n\n    PARAMETERS ARE PORTS. A gain is `double inputs:kv = 1.2` — an input with a constant\n    instead of a connection. Wire it later and nothing about the program changes.\n\n    INTERFACES HAVE THREE KINDS. `inputs:` / `outputs:` are causal scalar signals and\n    travel through the runtime port registry. `connectors:` are acausal physical\n    interfaces: they are valid only for Modelica programs collected into one compiler\n    network, where generated `connect()` equations enforce conservation laws. A\n    connector is never a runtime scalar port. Discrete conditions project through\n    `LunCoEvent`, not either port kind.\n\n    Which placement to use is not a style question, it is whether the program is separable\n    from the thing. A vessel's flight-control system is its airframe: it is what the\n    stick talks to, its `inputs:` ARE the vessel's control surface, and a lander\n    without it is not a lander with no engine. A guidance law or supervisory script\n    is bolted on as a `Scope` child applying `LunCoProgramAPI` and arriving on its own\n    `references` arc: delete the prim and the policy is gone, while the physical\n    model remains intact."
 )
 {
     uniform token info:implementationSource (
@@ -487,7 +497,7 @@ class LunCoEvent "LunCoEvent" (
     doc = "A connected discrete signal projected onto the engine's TelemetryEvent\n    bus. The physical condition belongs to the producing model; this prim only binds\n    that output to an engine event name. One prim per event."
 )
 {
-    float inputs:trigger = 0.0 (
+    double inputs:trigger = 0.0 (
         doc = "A 0/1 discrete signal connected from the producing model output."
     )
     uniform token lunco:event:name = "" (

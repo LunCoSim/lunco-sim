@@ -769,7 +769,7 @@ def Xform "World" (
     def Xform "Scout" (
         prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
         doc = "Explore the base, steer the mast camera or push a sample through the gate."
-        variants = { string "drivetrain" = "physical" }
+        variants = { string "drivetrain" = "physical"; string "power" = "infinite" }
     )
     {
         custom double3 xformOp:translate = (-5.0, 1.05, 8.0)
@@ -1142,38 +1142,38 @@ def Xform "World" (
         }
         over "Gearbox_FL"
         {
-            float inputs:ratio = 72.0
+            double inputs:ratio = 72.0
         }
         over "Motor_FL"
         {
-            float inputs:stall_torque = 5.800000190734863
+            double inputs:stall_torque = 5.8
             custom double inputs:winding_current_limit = 400.0
         }
         over "Gearbox_FR"
         {
-            float inputs:ratio = 72.0
+            double inputs:ratio = 72.0
         }
         over "Motor_FR"
         {
-            float inputs:stall_torque = 5.800000190734863
+            double inputs:stall_torque = 5.8
             custom double inputs:winding_current_limit = 400.0
         }
         over "Gearbox_RL"
         {
-            float inputs:ratio = 72.0
+            double inputs:ratio = 72.0
         }
         over "Motor_RL"
         {
-            float inputs:stall_torque = 5.800000190734863
+            double inputs:stall_torque = 5.8
             custom double inputs:winding_current_limit = 400.0
         }
         over "Gearbox_RR"
         {
-            float inputs:ratio = 72.0
+            double inputs:ratio = 72.0
         }
         over "Motor_RR"
         {
-            float inputs:stall_torque = 5.800000190734863
+            double inputs:stall_torque = 5.8
             custom double inputs:winding_current_limit = 400.0
         }
         over "Comms" (

@@ -50,10 +50,10 @@ fn authored_contract() {
     query_ok(attachment) && query_ok(tire) && query_ok(suspension)
         && attachment.relationships["physxVehicleWheelAttachment:tire"] == [TIRE]
         && attachment.relationships["physxVehicleWheelAttachment:suspension"] == [SUSPENSION]
-        && near(tire.attrs["physics:dynamicFriction"], 1.1, 0.001)
+        && near(tire.attrs["physics:dynamicFriction"], 0.55, 0.001)
         && near(suspension.attrs["lunco:suspension:restLength"], 0.7, 0.001)
-        && near(suspension.attrs["physxVehicleSuspension:springStrength"], 15000.0, 0.1)
-        && near(suspension.attrs["physxVehicleSuspension:springDamperRate"], 3000.0, 0.1)
+        && near(suspension.attrs["physxVehicleSuspension:springStrength"], 6000.0, 0.1)
+        && near(suspension.attrs["physxVehicleSuspension:springDamperRate"], 1200.0, 0.1)
 }
 
 fn on_start(me, ctx) {
@@ -78,10 +78,10 @@ fn on_tick(me, ctx) {
         let damping = get(this.wheel, "Suspension.damping_c");
         this.runtime_ok = summary.raycast == 4
             && summary.physical == 0
-            && near(friction, 1.1, 0.001)
+            && near(friction, 0.55, 0.001)
             && near(rest, 0.7, 0.001)
-            && near(spring, 15000.0, 0.1)
-            && near(damping, 3000.0, 0.1);
+            && near(spring, 6000.0, 0.1)
+            && near(damping, 1200.0, 0.1);
     }
 
     if this.authored_ok && this.runtime_ok {

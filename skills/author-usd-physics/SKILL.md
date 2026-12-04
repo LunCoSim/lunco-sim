@@ -265,7 +265,15 @@ reuse an occupied standard joint identity, while its placement and cube
 edge-alignment plans reject ambiguous parent/frame assumptions before the
 proposal reaches the USD owner. Keep the generated plan in one reviewed
 change set. A component bundle may author `PhysicsMassAPI` on its root and
-collision APIs on its geometry, but it does not infer a rigid body or joint;
+collision APIs on its geometry. Under a rigid body, the outermost part prim with
+an authored `physics:mass` owns the total mass of the colliders below it
+(UsdPhysics "parent overrides child"); the mass is spread by their geometry,
+and an authored inertia, principal frame or centre on that part prim is
+rejected. A massed part therefore needs at least one enabled collider: UsdPhysics
+counts only enabled colliders toward a body's mass, so a massed part without one
+contributes nothing, and the `mass-without-collider` lint reports it. A
+vehicle whose root omits `physics:mass` gets its mass, centre and inertia from
+its parts. The bundle does not infer a rigid body or joint;
 use the explicit body/joint/mount planners when the part is movable. A
 successful Rhai plan is not permission to omit the frame, collider, mass, or
 generation contract.

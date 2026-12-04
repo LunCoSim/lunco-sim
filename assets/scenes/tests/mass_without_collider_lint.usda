@@ -1,0 +1,112 @@
+#usda 1.0
+(
+    defaultPrim = "MassWithoutColliderLint"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "MassWithoutColliderLint" (
+    doc = "Lint fixture: mass authored on a part with no enabled collider beneath it is absent from its body (UsdPhysics counts only enabled colliders)."
+)
+{
+    def Xform "Body" (
+        doc = "Kinematic rigid body whose mass comes from its parts' enabled colliders."
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        bool physics:kinematicEnabled = true
+        def Cube "Hull" (
+            doc = "Enabled collider with no authored mass: density gives its mass."
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 1.0
+            bool physics:collisionEnabled = true
+        }
+        def Xform "Housed" (
+            doc = "Control: a massed part with an enabled collider beneath it. Its mass counts."
+            prepend apiSchemas = ["PhysicsMassAPI"]
+        )
+        {
+            float physics:mass = 8.0
+            double3 xformOp:translate = (0.0, 1.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            def Cylinder "Shell" (
+                prepend apiSchemas = ["PhysicsCollisionAPI"]
+            )
+            {
+                double radius = 0.1
+                double height = 0.2
+                bool physics:collisionEnabled = true
+            }
+        }
+        def Xform "Unhoused" (
+            doc = "Fault: a massed part with no collider beneath it. UsdPhysics does not count its mass."
+            prepend apiSchemas = ["PhysicsMassAPI"]
+        )
+        {
+            float physics:mass = 20.0
+            double3 xformOp:translate = (1.0, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            def Cube "Visual" (
+                doc = "Render geometry only."
+            )
+            {
+                double size = 0.2
+            }
+        }
+        def Cube "Disabled" (
+            doc = "Fault: a massed collider whose collision is disabled. UsdPhysics ignores its mass."
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMassAPI"]
+        )
+        {
+            double size = 0.2
+            float physics:mass = 5.0
+            bool physics:collisionEnabled = false
+            double3 xformOp:translate = (-1.0, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def Xform "PointMass" (
+            doc = "Control: an explicit point mass. Its body folds it in without a collider."
+            prepend apiSchemas = ["PhysicsMassAPI", "LunCoMassContributionAPI"]
+        )
+        {
+            float physics:mass = 3.0
+            float3 physics:diagonalInertia = (0.10000000149011612, 0.10000000149011612, 0.10000000149011612)
+            point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+            double3 xformOp:translate = (0.0, 0.0, 1.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Xform "Overridden" (
+        doc = "Control: a body with its own authored total mass, which overrides every mass in its subtree."
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float physics:mass = 100.0
+        bool physics:kinematicEnabled = true
+        double3 xformOp:translate = (0.0, 0.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "Hull" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 1.0
+            bool physics:collisionEnabled = true
+        }
+        def Xform "Budgeted" (
+            doc = "A budget mass with no collider; the body's total supersedes it."
+            prepend apiSchemas = ["PhysicsMassAPI"]
+        )
+        {
+            float physics:mass = 10.0
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/mass_without_collider_lint.rhai@
+    }
+}

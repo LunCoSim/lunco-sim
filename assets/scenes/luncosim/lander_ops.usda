@@ -2,37 +2,9 @@
 (
     defaultPrim = "LanderTest"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
+    doc = "Powered-descent lander to rover surface-operations mission. The scene is a cast list: the lander (vessels/landers/descent_lander.usda), the skid rover and the route points arrive by reference; this layer authors only the mission, which is the joint holding the two vehicles together, the gates, and the Scenario prim that sequences them. The lander's own cosim chain travels with its asset. Gravity comes from this scene's PhysicsScene (1.62 m/s², -Y); models must not re-apply it. Controls: Space full thrust, W/S/A/D pitch/roll (lander) or drive/steer (rover), Q/E yaw, G request rover release after the lander settles, P pause, Backspace release possession."
 )
-
-# Powered-descent lander → rover surface-ops scene.
-#
-# The scene is a CAST list, not a vehicle definition. Every vehicle here arrives by
-# `references` from `assets/vessels/`, and the scene only says where each one starts
-# and how they are bolted together:
-#
-#   Lander      → vessels/landers/descent_lander.usda   (GNC model + sensors + flame)
-#   SkidRover   → vessels/rovers/skid_rover.usda
-#   Route point → markers/route_point.usda              (×3, the course)
-#
-# What's left in this file is the MISSION: the joint that holds the two together,
-# where the gates are, and the `Scenario` prim that sequences the whole thing.
-#
-# The lander's own cosim chain (altimeter → GNC → force/torque, `piloted` authority
-# gate) travels with its asset — see `descent_lander.usda` for the wiring diagram.
-#
-# Gravity is applied by lunco-environment from this scene's `PhysicsScene`
-# (1.62 m/s², NEG_Y); the model must NOT re-apply it.
-#
-# Controls:
-#   Space       — full thrust        (lander, once possessed)
-#   W/S/A/D     — pitch/roll torque  (lander) · drive/steer (rover)
-#   Q/E         — yaw torque         (lander)
-#   G           — request rover release after the lander settles
-#   P           — pause/unpause simulation
-#   Backspace   — release possession
-#
-#   target/debug/luncosim --scene scenes/luncosim/lander_ops.usda
 
 def Xform "LanderTest" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
@@ -41,26 +13,21 @@ def Xform "LanderTest" (
     prepend apiSchemas = ["LunCoCatalogAPI", "LunCoEpochAPI"]
 )
 {
-
     uniform bool lunco:spawnable = false
-
-    # This mission authors its lunar site, epoch, and celestial lighting. The
-    # shared antenna remains passive because no ground station is selected.
-    double lunco:anchor:lat = 26.13
+    double lunco:anchor:lat = 26.13 (
+        doc = "Mission lunar site latitude, degrees. The mission authors its site, epoch and celestial lighting; the shared antenna stays passive because no ground station is selected."
+    )
     double lunco:anchor:lon = 3.63
     double lunco:anchor:height = 0.0
     int lunco:anchor:body = 301
-    # Keep this interactive mission reproducible and visibly sunlit on load.
-    # The runtime time controls can advance the authored mission epoch after
-    # startup; this is only the deterministic initial condition.
-    double lunco:time:epochJd = 2461395.5
-
+    double lunco:time:epochJd = 2461395.5 (
+        doc = "Deterministic initial mission epoch (TDB Julian date), chosen so the scene is reproducible and sunlit on load; runtime time controls may advance it after startup."
+    )
     def "SolarSystem" (
         prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
     )
     {
     }
-
     def Plane "Ground" (
         prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
     )
@@ -69,176 +36,148 @@ def Xform "LanderTest" (
         double width = 1.0
         double length = 1.0
         token axis = "Y"
-        double3 xformOp:translate = (0, 0, 0)
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
         double3 xformOp:scale = (200.0, 1.0, 200.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-        # Bond albedo of mature mare regolith, ~0.12 (Apollo returned-sample
-        # photometry; the Moon's geometric albedo is ~0.12). Very slightly warm —
-        # mare fines are a neutral-to-faintly-brown grey.
-        #
-        # WAS `(0.35, 0.33, 0.38)`, and that was wrong on both axes rather than
-        # merely stylised: ~3x too bright for ANY lunar surface, and tinted VIOLET
-        # (blue > red), which under a white sun reads as an alien world. MEASURED:
-        # episode 01's ground came out at mean luma 135/255 against episode 02's
-        # 63/255 at the identical photographic camera grade — a near-white slab where
-        # Apollo surface photography is mid-grey.
-        #
-        # Corrected HERE, in the base scene, rather than only as an episode-level
-        # `over`, because this is not a look preference — it is a wrong physical
-        # constant, and every consumer of this scene inherits it. The scene also
-        # doubles as the interactive driving tutorial, which wants flat, legible
-        # lighting; that is a property of its SUN and ambient (unchanged), not of
-        # the ground's albedo. A correctly dark regolith is no less legible.
-        color3f[] primvars:displayColor = [(0.13, 0.125, 0.12)]
+        color3f[] primvars:displayColor = [(0.12999999523162842, 0.125, 0.11999999731779099)]
         bool physics:collisionEnabled = true
         rel material:binding:physics = </LanderTest/PhysicsMaterials/Friction_1_0>
     }
-
     def Camera "Avatar" (
         prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"]
         prepend references = @lunco://components/cameras/lunar_surface_camera.usda@</LunarSurfaceCamera>
     )
     {
+        uniform bool lunco:avatar = true
+        double3 lunco:cameraLookAt = (0.0, 30.0, 0.0)
+        double3 xformOp:translate = (18.0, 12.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
         def "Controls" (
             prepend references = @lunco://vessels/control_profiles.usda@</AvatarControls>
         )
         {
         }
-        uniform bool lunco:avatar = true
-        double3 lunco:cameraLookAt = (0.0, 30.0, 0.0)
-        double3 xformOp:translate = (18.0, 12.0, 20.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
     }
-
-    # The initial presentation is authored explicitly. Avatar presence alone
-    # must never choose the window camera.
     def Scope "CameraTrack" (
         prepend apiSchemas = ["LunCoCameraTrackAPI"]
+        doc = "Explicit initial presentation. Avatar presence alone never chooses the window camera."
     )
     {
+        token lunco:activeCamera
         token lunco:activeCamera.timeSamples = {
-            0: "Avatar",
+            0.0: "Avatar",
         }
     }
-
-    # ── The powered-descent lander ────────────────────────────────────────────
-    # TWO arcs, and the second one is the mission. The airframe — engine, altimeter,
-    # flame, legs, avionics — arrives on the first; on its own it flies nowhere,
-    # because an airframe has no reason to want to land. The position-PID AUTOPILOT
-    # is a component this scene bolts on, wiring included: it reads the airframe's
-    # sensor ports and commands the throttle and attitude guidance (see the
-    # Modelica component for the diagram).
-    #
-    # Drop the second arc and you have a lander you must fly yourself. That is the
-    # only difference between a vehicle and a mission.
-    #
-    # The scene overrides only its initial CONDITIONS: where it starts and the
-    # cross-range velocity it carries in. No type on the `def` — the lander's own
-    # `Xform` composes in through the arc.
     def "Lander" (
-        prepend references = [
-            @lunco://vessels/landers/descent_lander.usda@</DescentLander>,
-            @lunco://components/gnc/position_pid_guidance.usda@</PositionPIDGuidance>,
-        ]
+        prepend references = [@lunco://vessels/landers/descent_lander.usda@</DescentLander>, @lunco://components/gnc/position_pid_guidance.usda@</PositionPIDGuidance>]
+        doc = "The powered-descent lander, composed from two arcs: the airframe (engine, altimeter, flame, legs, avionics) and the position-PID autopilot component that this mission bolts on with its wiring. Without the second arc the lander must be flown by hand."
     )
     {
-        double3 xformOp:translate = (0, 60.0, 0)
+        double3 xformOp:translate = (0.0, 60.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         double3 physics:velocity = (-5.0, 0.0, -5.0)
-
-        # The mission owns the command boundary. The reusable GNC publishes
-        # commands; this composed lander chooses to consume them.
+        float inputs:guidance_throttle (
+            doc = "The mission owns the command boundary: the reusable GNC publishes commands and this composed lander chooses to consume them."
+        )
         float inputs:guidance_throttle.connect = </LanderTest/Lander/GNC.outputs:throttle_cmd>
+        float inputs:guidance_pitch
         float inputs:guidance_pitch.connect = </LanderTest/Lander/GNC.outputs:pitch_cmd>
+        float inputs:guidance_roll
         float inputs:guidance_roll.connect = </LanderTest/Lander/GNC.outputs:roll_cmd>
+        float inputs:guidance_yaw
         float inputs:guidance_yaw.connect = </LanderTest/Lander/GNC.outputs:yaw_cmd>
-        # Accepted GNC modes are fed back to the airframe's typed control
-        # boundary. Without these authored wires the event bus could report a
-        # transition while the physical plant continued in flight mode.
+        float inputs:landing_engine_cutoff (
+            doc = "Accepted GNC modes feed back into the airframe's typed control boundary, so the physical plant leaves flight mode when the event bus reports the transition."
+        )
         float inputs:landing_engine_cutoff.connect = </LanderTest/Lander/GNC.outputs:landing_engine_cutoff>
+        float inputs:landing_handoff
         float inputs:landing_handoff.connect = </LanderTest/Lander/GNC.outputs:landing_handoff>
-
-        # The guidance component exposes its Modelica inputs below this child.
-        # The scene owns the initial estimator state and live target wiring.
-        over "GNC"
+        over "GNC" (
+            doc = "Guidance component inputs. The mission owns the initial estimator state and the live target wiring."
+        )
         {
-            # The airframe's touchdown output feeds the actual guidance model
-            # boundary. The reusable guidance component keeps this input on its
-            # Modelica `GNC` prim; the composed root is a visual/component
-            # namespace, not a runtime scalar owner.
-            float inputs:touchdown.connect = </LanderTest/Lander.outputs:touchdown>
-            # The GNC consumes the native low-speed contact predicate that
-            # qualifies the explicit engine-cutoff transition. This wire is the
-            # only bridge from the airframe contact sensor to guidance.
-            float inputs:engine_cutoff_contact.connect = </LanderTest/Lander.outputs:engine_cutoff_contact>
-            # Contact is an earlier physical authority boundary than settled
-            # touchdown: once all upright pads carry load, the GNC must stop
-            # steering against the legs while its low-speed touchdown filter
-            # finishes and emits the mission event.
-            float inputs:landing_contact.connect = </LanderTest/Lander.outputs:landing_contact>
-            # A missed-target recovery starts at the first native leg contact;
-            # waiting for quiet four-pad contact would leave a landed vehicle
-            # stuck against the surface before the qualified handoff can occur.
-            float inputs:any_leg_contact.connect = </LanderTest/Lander.outputs:any_leg_contact>
-
-            # The estimator starts from these mission-authored initial conditions;
-            # after initialization it propagates from IMU and altimeter telemetry.
-            # They intentionally mirror the authored spawn velocity above. Keeping
-            # initialization as constants avoids making an initial-equation value a
-            # live ground-truth feedback edge.
-            float inputs:initial_pos_x = 0.0
-            # The estimator state is the lander's authored initial condition,
-            # not the touchdown datum.  Starting it at zero while the airframe
-            # is spawned at Y=60 m makes the descent law think it is already
-            # below the landing plane and removes the braking phase.
-            float inputs:initial_pos_y = 60.0
+            float inputs:initial_pos_x = 0.0 (
+                doc = "Estimator initial condition, m. It mirrors the authored spawn state; after initialization the estimator propagates from IMU and altimeter telemetry, so these constants are not a live ground-truth feedback edge."
+            )
+            float inputs:initial_pos_y = 60.0 (
+                doc = "Estimator initial altitude, m: the lander's authored spawn height, not the touchdown datum, so the descent law starts above the landing plane and runs its braking phase."
+            )
             float inputs:initial_pos_z = 0.0
             float inputs:initial_vel_x = -5.0
             float inputs:initial_vel_y = 0.0
             float inputs:initial_vel_z = -5.0
-            # Guidance must normalize thrust with the same live mass that the
-            # propulsion network publishes to the Avian body.  A second fixed
-            # mass here silently overcommands a fueled lander (the authored
-            # startup mass is 4000 kg) and lets the guidance/vehicle equations
-            # disagree as propellant burns.
+            float inputs:engage = 1.0 (
+                doc = "Engages the guidance loop at load in this focused scene; mission scenes engage it after their authored preflight."
+            )
+            float inputs:touchdown (
+                doc = "The airframe touchdown output feeds the guidance model boundary on its Modelica GNC prim; the composed root is a component namespace, not a runtime scalar owner."
+            )
+            float inputs:touchdown.connect = </LanderTest/Lander.outputs:touchdown>
+            float inputs:engine_cutoff_contact (
+                doc = "Native low-speed contact predicate that qualifies the explicit engine-cutoff transition; the only bridge from the airframe contact sensor to guidance."
+            )
+            float inputs:engine_cutoff_contact.connect = </LanderTest/Lander.outputs:engine_cutoff_contact>
+            float inputs:landing_contact (
+                doc = "Contact once all upright pads carry load: guidance stops steering against the legs while its low-speed touchdown filter finishes and emits the mission event."
+            )
+            float inputs:landing_contact.connect = </LanderTest/Lander.outputs:landing_contact>
+            float inputs:any_leg_contact (
+                doc = "First native leg contact starts a missed-target recovery, so a landed vehicle does not wait for four quiet pads before the qualified handoff."
+            )
+            float inputs:any_leg_contact.connect = </LanderTest/Lander.outputs:any_leg_contact>
+            double inputs:vehicle_mass (
+                doc = "Live mass published by the propulsion network to the Avian body. Guidance normalizes thrust with it, so guidance and vehicle equations agree as propellant burns."
+            )
             double inputs:vehicle_mass.connect = </LanderTest/Lander.outputs:dynamic_joint_island_mass_kg>
+            double inputs:mass_properties_valid
             double inputs:mass_properties_valid.connect = </LanderTest/Lander.outputs:dynamic_joint_island_mass_valid>
-            # This focused modelica scene exercises the guidance loop; Griffin
-            # mission scenes enable it only after their authored preflight.
-            float inputs:engage = 1.0
+            float inputs:max_thrust
             float inputs:max_thrust.connect = </LanderTest/Lander/MainPropulsion.outputs:maximum_thrust_n>
-
-            # Mission-owned sensor topology. The reusable guidance component
-            # does not assume sibling names or invent a sensor provider.
+            float inputs:altimeter_range (
+                doc = "Mission-owned sensor topology: the reusable guidance component assumes no sibling names and invents no sensor provider."
+            )
             float inputs:altimeter_range.connect = </LanderTest/Lander/Altimeter/Model.outputs:range_m>
+            float inputs:altimeter_position_valid
             float inputs:altimeter_position_valid.connect = </LanderTest/Lander/Altimeter/Model.outputs:range_valid>
+            float inputs:altimeter_altitude_confidence
             float inputs:altimeter_altitude_confidence.connect = </LanderTest/Lander/Altimeter/Model.outputs:range_confidence>
+            float inputs:altimeter_vehicle_position_x
             float inputs:altimeter_vehicle_position_x.connect = </LanderTest/Lander/Altimeter/Model.outputs:vehicle_position_x>
+            float inputs:altimeter_vehicle_position_y
             float inputs:altimeter_vehicle_position_y.connect = </LanderTest/Lander/Altimeter/Model.outputs:vehicle_position_y>
+            float inputs:altimeter_vehicle_position_z
             float inputs:altimeter_vehicle_position_z.connect = </LanderTest/Lander/Altimeter/Model.outputs:vehicle_position_z>
+            float inputs:imu_coordinate_accel_local_x
             float inputs:imu_coordinate_accel_local_x.connect = </LanderTest/Lander/IMU.outputs:coordinate_accel_local_x>
+            float inputs:imu_coordinate_accel_local_y
             float inputs:imu_coordinate_accel_local_y.connect = </LanderTest/Lander/IMU.outputs:coordinate_accel_local_y>
+            float inputs:imu_coordinate_accel_local_z
             float inputs:imu_coordinate_accel_local_z.connect = </LanderTest/Lander/IMU.outputs:coordinate_accel_local_z>
+            float inputs:imu_attitude_quat_w
             float inputs:imu_attitude_quat_w.connect = </LanderTest/Lander/IMU.outputs:attitude_quat_w>
+            float inputs:imu_attitude_quat_x
             float inputs:imu_attitude_quat_x.connect = </LanderTest/Lander/IMU.outputs:attitude_quat_x>
+            float inputs:imu_attitude_quat_y
             float inputs:imu_attitude_quat_y.connect = </LanderTest/Lander/IMU.outputs:attitude_quat_y>
+            float inputs:imu_attitude_quat_z
             float inputs:imu_attitude_quat_z.connect = </LanderTest/Lander/IMU.outputs:attitude_quat_z>
-
-            # The mission target is a live kinematic USD body. Moving it in the
-            # Inspector changes the guidance setpoint through the normal USD graph.
+            float inputs:target_x (
+                doc = "Live kinematic landing target. Moving it in the Inspector changes the guidance setpoint through the USD graph."
+            )
             float inputs:target_x.connect = </LanderTest/LandingTarget.outputs:position_x>
+            float inputs:target_y
             float inputs:target_y.connect = </LanderTest/LandingTarget.outputs:position_y>
+            float inputs:target_z
             float inputs:target_z.connect = </LanderTest/LandingTarget.outputs:position_z>
+            float inputs:command_tilt_limit_rad
             float inputs:command_tilt_limit_rad.connect = </LanderTest/Lander.inputs:command_tilt_limit_rad>
         }
-
-        # These event projections belong to the mission because this layer is
-        # the owner that composes the optional GNC component. The reusable
-        # airframe only owns touchdown; placing GNC-dependent events there
-        # would leave a standalone descent_lander with dangling source paths.
-        def LunCoEvent "EngineCutoff"
+        def LunCoEvent "EngineCutoff" (
+            doc = "Mission-owned event projection. This layer composes the optional GNC component, so GNC-dependent events live here; the reusable airframe owns only touchdown."
+        )
         {
-            float inputs:trigger.connect = </LanderTest/Lander/GNC.outputs:landing_engine_cutoff_request>
+            double inputs:trigger
+            double inputs:trigger.connect = </LanderTest/Lander/GNC.outputs:landing_engine_cutoff_request>
             uniform token lunco:event:name = "lander_engine_cutoff"
             uniform token lunco:event:severity = "info"
             uniform bool lunco:event:latched = true
@@ -246,39 +185,35 @@ def Xform "LanderTest" (
         }
         def LunCoEvent "FlightHandoff"
         {
-            float inputs:trigger.connect = </LanderTest/Lander/GNC.outputs:landing_handoff_request>
+            double inputs:trigger
+            double inputs:trigger.connect = </LanderTest/Lander/GNC.outputs:landing_handoff_request>
             uniform token lunco:event:name = "lander_flight_handoff"
             uniform token lunco:event:severity = "info"
             uniform bool lunco:event:latched = true
             uniform double lunco:event:qualificationTime = 0.0
         }
-
     }
-
-    # ── The rover attached to the lander ──
     def Xform "SkidRover" (
         prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        doc = "The rover carried by the lander until release."
     )
     {
-        double3 xformOp:translate = (0, 58.35, 0)
+        double3 xformOp:translate = (0.0, 58.35, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         double3 physics:velocity = (-5.0, 0.0, -5.0)
-
     }
-
-    # ── The fixed joint holding the rover and lander together ──
-    def PhysicsFixedJoint "LanderRoverJoint"
+    def PhysicsFixedJoint "LanderRoverJoint" (
+        doc = "Fixed joint holding the rover to the lander until the mission releases it."
+    )
     {
         rel physics:body0 = </LanderTest/Lander>
         rel physics:body1 = </LanderTest/SkidRover>
-        point3f physics:localPos0 = (0, -1.5, 0)
-        point3f physics:localPos1 = (0, 0.15, 0)
+        point3f physics:localPos0 = (0.0, -1.5, 0.0)
+        point3f physics:localPos1 = (0.0, 0.15000000596046448, 0.0)
     }
-
-    # ── Scene-level rover route ─────────────────────────────────────────────
-    # Route data and execution are owned by the mission scene. The rover asset
-    # is only the subject relationship of this program.
-    def Scope "Route"
+    def Scope "Route" (
+        doc = "Scene-level rover route. Route data and execution belong to the mission; the rover asset is only the subject of this program."
+    )
     {
         def Scope "Program" (
             prepend apiSchemas = ["LunCoProgramAPI"]
@@ -289,14 +224,16 @@ def Xform "LanderTest" (
             float inputs:enabled = 0.0
             rel inputs:subject = </LanderTest/SkidRover>
         }
-
         def Xform "P0" (
             prepend references = @lunco://markers/route_point.usda@</RoutePoint>
         )
         {
             double3 xformOp:translate = (14.0, 0.0, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
-            over "Trigger" { token lunco:triggerZone = "route_P0" }
+            over "Trigger"
+            {
+                token lunco:triggerZone = "route_P0"
+            }
         }
         def Xform "P1" (
             prepend references = @lunco://markers/route_point.usda@</RoutePoint>
@@ -304,7 +241,10 @@ def Xform "LanderTest" (
         {
             double3 xformOp:translate = (-11.0, 0.0, 16.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
-            over "Trigger" { token lunco:triggerZone = "route_P1" }
+            over "Trigger"
+            {
+                token lunco:triggerZone = "route_P1"
+            }
         }
         def Xform "P2" (
             prepend references = @lunco://markers/route_point.usda@</RoutePoint>
@@ -312,42 +252,28 @@ def Xform "LanderTest" (
         {
             double3 xformOp:translate = (5.0, 0.0, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
-            over "Trigger" { token lunco:triggerZone = "route_P2" }
+            over "Trigger"
+            {
+                token lunco:triggerZone = "route_P2"
+            }
         }
     }
-
-    # Kinematic touchdown target. The child dome is visual-only and pass-through;
-    # the root body is the live navigation source consumed by the GNC component.
     def Xform "LandingTarget" (
         prepend references = @lunco://components/gnc/landing_target.usda@</LandingTarget>
+        doc = "Kinematic touchdown target. The child dome is visual-only and pass-through; the root body is the live navigation source for the GNC component."
     )
     {
         double3 xformOp:translate = (0.0, 5.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
-
-    # ── Mission scenario (doc 34, Decision 3) ───────────────────────────────
-    # A first-class *scenario*: a non-physical prim that owns the MISSION state
-    # machine. It references the vehicles by path with `find(...)` (never `me`),
-    # so the orchestration is decoupled from any one entity and a scene can host
-    # several scenarios / several vehicle scripts independently. The phases:
-    #   descending → explicit engine-cutoff + flight-handoff + touchdown join
-    #   (the GNC and airframe publish these independently) → deployed (joint
-    #   detached, rover falls clear) → the 3-gate course, driven by the rover's
-    #   autopilot until the player takes over.
-    # Player-task objectives (drive-to-rock, photo, thermal/energy budgets) plug
-    # in as a `fn mission(me)` returning prelude `objective(...)`s — see the
-    # objectives/mission engine in `assets/scripting/prelude/mission.rhai`.
-    def Scope "Scenario"
+    def Scope "Scenario" (
+        doc = "Mission scenario: a non-physical prim that owns the mission state machine and finds vehicles by path, so orchestration is decoupled from any one entity. Phases: descent, then the joined engine-cutoff, flight-handoff and touchdown events, then deployment (joint detached, rover clear), then the three-gate course driven by the rover autopilot."
+    )
     {
         custom string lunco:scenario = "rover-surface-ops"
-
-        # Orchestration lives in a dedicated, hot-reloadable .rhai file (loaded via
-        # the AssetServer → RhaiSource → EmbeddedScenarioSource). It's a declarative
-        # prelude `task` — timing from internal sim time (`wait`), advancement from
-        # state predicates (`wait_until`); no tick-counting / dt integration in rhai.
         def Scope "Mission" (
             prepend apiSchemas = ["LunCoProgramAPI"]
+            doc = "Hot-reloadable Rhai orchestration: a declarative prelude task that times phases from simulation time (wait) and advances on state predicates (wait_until), without tick counting."
         )
         {
             uniform token info:implementationSource = "sourceAsset"

@@ -1107,7 +1107,7 @@ A program is a PRIM, with typed ports that CONNECT — the same shape
 | `uniform asset info:sourceAsset = @models/Balloon.mo@` | Names the program's file. The ENGINE follows from the extension, never from a second attribute: `.mo` opens the source, publishes `ModelicaModel` + `SimComponent` from the PARSE and dispatches `ModelicaCommand::Compile`; `.py` registers a `ScriptDocument` and attaches `ScriptedModel` + `SimComponent`, stepped by `lunco-scripting::run_scripted_models` each `FixedUpdate`. |
 | `uniform string info:sourceCode` | The same, for a program authored in place rather than in a file. |
 | `uniform bool lunco:program:realtimeSafe` | The author's promise that the program may drive a force on a client-predicted body (see [`28-modelica-realtime-physics.md`](28-modelica-realtime-physics.md)). |
-| `float inputs:<port>` / `float outputs:<port>` | The program's ports. A `.connect` makes one a wire; a constant makes it a parameter. A prim is stepped iff it BOTH binds a program AND declares ports. |
+| `double inputs:<port>` / `double outputs:<port>` | The program's ports. A `.connect` makes one a wire; a constant makes it a parameter. A prim is stepped iff it BOTH binds a program AND declares ports. |
 
 A program that is bolted onto a thing — a guidance law, a battery, a supervisory script
 — is a a `Scope` applying `LunCoProgramAPI` CHILD prim, so deleting the prim removes the behaviour. A prim
@@ -1128,7 +1128,7 @@ same form serves within one prim (a model's output driving the body's force inpu
 ```usda
 def Scope "Amplifier" (prepend apiSchemas = ["LunCoProgramAPI"]) {
     uniform asset info:sourceAsset = @models/Amplifier.py@
-    float inputs:signal.connect = </Scene/Oscillator.outputs:signal>
+    double inputs:signal.connect = </Scene/Oscillator.outputs:signal>
 }
 ```
 

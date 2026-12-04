@@ -752,7 +752,7 @@ the SysML-v2→USD and USD→FMI projections become near-mechanical.
 |---|---|---|
 | a port: `inputs:<name>` / `outputs:<name>` attribute | USD connectable | typed, composable, connectable |
 | a wire: an attribute **connection** (`connectionPaths`), authored on the consuming input | USD / SSP Connection | the source path and both port names live in the connection itself |
-| a parameter: an `inputs:` attribute with a constant instead of a connection (`float inputs:kv = 1.2`) | FMI parameter / SysML `attribute` | wire it later and nothing about the model changes |
+| a parameter: an `inputs:` attribute with a constant instead of a connection (`double inputs:kv = 1.2`) | FMI parameter / SysML `attribute` | wire it later and nothing about the model changes |
 | `lunco:factor` | **SSP LinearTransformation `factor`** | matches SSP exactly (not "gain") |
 | `lunco:offset` | SSP LinearTransformation `offset` | |
 | a model event: `LunCoEvent.inputs:trigger.connect` plus event name/severity | USD connection + engine event projection | physical condition is a Modelica output; USD only wires and names it |

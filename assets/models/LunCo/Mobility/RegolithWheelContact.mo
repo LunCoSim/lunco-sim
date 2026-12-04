@@ -65,11 +65,11 @@ equation
   passiveSide = share*length*sinkage*rootKp*
     (0.5*unitWeight*sinkage*rootKp + 2*cohesion)*mobilizedLateral;
   measuredSide = patchLoad*sideForceRatio;
-  longitudinalDemand = sign(longitudinalSlip)*treadLimit*mobilizedLongitudinal;
-  lateralDemand = sign(sideSlip)*((1-blend)*soilSide + blend*min(treadLimit,measuredSide));
+  longitudinalDemand = noEvent(sign(longitudinalSlip))*treadLimit*mobilizedLongitudinal;
+  lateralDemand = noEvent(sign(sideSlip))*((1-blend)*soilSide + blend*min(treadLimit,measuredSide));
   // The measured force is total resistance. Only its part beyond admissible tread
   // shear is assigned to soil displacement, so it is never added twice.
-  extraSide = sign(sideSlip)*((1-blend)*passiveSide + blend*max(0,measuredSide-treadLimit));
+  extraSide = noEvent(sign(sideSlip))*((1-blend)*passiveSide + blend*max(0,measuredSide-treadLimit));
   projection = if noEvent(longitudinalDemand^2+lateralDemand^2 > treadLimit^2) then
     treadLimit/sqrt(longitudinalDemand^2+lateralDemand^2) else 1;
   longitudinalForce = longitudinalDemand*projection;

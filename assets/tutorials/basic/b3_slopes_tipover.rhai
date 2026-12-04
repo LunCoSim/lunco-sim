@@ -21,7 +21,7 @@ fn on_start(me, ctx) {
     focus_panel("sandbox_inspector");
     spotlight("panel.sandbox_inspector", "Select Rover at the base of the slope, then expand RockerL in Entities.");
     notify_kind("Tutorial: Slopes & Tip-Over", "info");
-    hint("In Entities, select Rover at the base of the slope; it uses the Hauler profile. Expand RockerL and inspect Wheel_FL's tire selection and Motor_FL's stall torque. Reselect the Rover, then click Possess. The rover profiles share a chassis and centre of mass; Hauler has lower-grip tires than Standard.");
+    hint("In Entities, select Rover at the base of the slope; it uses the Hauler profile. Expand RockerL and inspect Wheel_FL's tire selection and Motor_FL's current limit. Reselect the Rover, then click Possess. The rover profiles share a chassis and centre of mass; Hauler has lower-grip tires than Standard.");
 }
 
 fn b3_possessed(me) {

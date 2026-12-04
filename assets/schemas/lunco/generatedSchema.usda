@@ -188,7 +188,7 @@ class LunCoSightLine "LunCoSightLine"
 
 class LunCoEvent "LunCoEvent"
 {
-    float inputs:trigger = 0.0
+    double inputs:trigger = 0.0
     uniform token lunco:event:name = ""
     uniform token lunco:event:severity = "info" (
         allowedTokens = ["debug", "info", "warning", "error", "critical"]

@@ -2,33 +2,23 @@
 (
     defaultPrim = "Tire"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
-
-# A BALD regolith tire — the cleats are gone. μ=0.8 ⇒ a slip limit of atan(0.8) = 38.7°,
-# which clears the steepest SECTOR of the surveyed site (31.1° N) with margin; only the
-# single steepest line (39.9° NNW) is close. Grip is therefore NOT what punishes this
-# tier — its weak motor (68 N·m at the axle, ~1.5× its cone) is. Every metre is still a
-# traction decision: at that torque, any wheel that goes light stays light. That is the point.
-#
-# A `regolith` tire with almost no bite and nothing else changed — see `cleated.usda`
-# for why this file is three lines long.
 
 over "Tire" (
     prepend references = @lunco://components/mobility/tires/regolith.usda@</Tire>
     kind = "component"
+    doc = "Bald tire with no tread relief. Coulomb traction coefficient 0.4: slip limit atan(0.4) = 21.8 deg."
 )
 {
-    float physics:dynamicFriction = 0.8
-    float physics:staticFriction = 0.8
-
-    # The look states the grip: tread gone — a smooth drum.
+    float physics:dynamicFriction = 0.4000000059604645
+    float physics:staticFriction = 0.4000000059604645
     over "TireLook"
     {
         over "Shader"
         {
-            float inputs:lug_depth = 0.05
-            float inputs:wear = 0.95
+            float inputs:lug_depth = 0.05000000074505806
+            float inputs:wear = 0.949999988079071
         }
     }
 }

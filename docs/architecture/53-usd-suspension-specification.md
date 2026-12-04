@@ -274,7 +274,7 @@ def Cylinder "Wheel_FL" (
 {
     int physxVehicleWheelAttachment:index = 0
     float physxVehicleWheel:radius = 0.4
-    float inputs:drive.connect = </Rover.outputs:drive_left>
+    double inputs:drive.connect = </Rover.outputs:drive_left>
 }
 ```
 

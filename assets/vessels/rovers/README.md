@@ -40,30 +40,53 @@ The differential is a standard `PhysxPhysicsGearJoint` (`Differential`) over the
 
 ### 3. Suspension Parameters (Authored per Wheel)
 Even for joint-based physical rovers, the suspension settings are read from standard PhysX/Omniverse schema fields on each `Cylinder` wheel:
-*   `float physxVehicleSuspension:springStrength`: Suspension spring constant (default `12000.0` N/m). Lower values make the suspension softer.
-*   `float physxVehicleSuspension:springDamperRate`: Suspension damper coefficient (default `2500.0` N·s/m). Prevents the vehicle from bouncing excessively.
-*   `float lunco:suspension:restLength`: Uncompressed suspension length (default `0.5` m).
+*   `float physxVehicleSuspension:springStrength`: Suspension spring constant, N/m. Lower values make the suspension softer.
+*   `float physxVehicleSuspension:springDamperRate`: Suspension damper coefficient, N·s/m. Prevents the vehicle from bouncing excessively.
+*   `float lunco:suspension:restLength`: Uncompressed suspension length, m.
+
+The values come from the referenced suspension component. `suspensions/standard.usda`
+is sized for a 1000–1400 kg rover in lunar gravity (6000 N/m, 1200 N·s/m, 0.7 m):
+about 6–7 cm of static sag, a ride frequency near 0.7 Hz and roughly half of
+critical damping. `rocker.usda` and `rigid.usda` carry their own values.
+Rover bodies author no artificial linear damping and only 0.05 angular damping;
+the suspension and tyres, not body drag, settle the vehicle.
 
 ### 5. Mounted Battery Geometry
 
-The reusable battery owns the nominal 1.2 m × 0.2 m × 2.0 m case, collision
-facet, and 50 kg mass. Each rover owns the mount translation; a body with a
-different envelope may override the case scale on its `Battery` instance. A
-mounted battery is a child of the rover's single rigid body, so do not add a
-second `PhysicsRigidBodyAPI` or a joint for it.
+The reusable battery owns the nominal 1.2 m × 0.2 m × 2.0 m case on its `Body`
+child, the collision facet, the dark anodised `BatteryCase` material and the
+50 kg mass. Each rover owns the mount translation on its `Battery` instance; a
+body with a different envelope overrides the scale of `Battery/Body`, never the
+instance's `xformOpOrder` (a translate-only order on the instance is harmless,
+but an order on `Body` that omits the scale leaves a 1 m cube). A mounted
+battery is a child of the rover's single rigid body, so do not add a second
+`PhysicsRigidBodyAPI` or a joint for it.
 
-The compact skid and six-wheel rovers center the nominal pack inside their
-chassis at `(0, 0, 0)`, below the solar-panel plane. Rocker-bogie uses a
-`0.8 × 0.3 × 1.2 m` case centred in its composed `0.95 × 0.5 × 1.5 m` body,
-below the solar deck, while Rucheyok uses a `4.0 × 0.8 × 6.0 m` case centred
-in its `15.0 × 4.0 × 20.0 m` body. The authored
-`scenes/tests/battery_mounts.usda` fixture checks the composed envelope and
-solar clearance for all four battery-bearing rover assets.
+Rovers with a `power` variant select `battery` by default; the ideal bus
+(`power = "infinite"`) is an explicit choice for scenes that study traction
+without an energy budget. The skid and six-wheel rovers centre the nominal pack
+in their chassis. Rocker-bogie uses a `0.8 × 0.3 × 1.2 m` case in its
+`1.9 × 0.5 × 1.5 m` body, and the compact Rucheyok (2 × 0.6 × 3 m body on
+0.4 m wheels) mounts the nominal pack at `(0, 0.15, 0)`.
+
+A solar rover sizes the shared `solar_panel.usda` to its deck: it overrides
+`PanelFrame`/`PanelSurface` scale, the `Environment` probe points and
+`parameters:area`, and keeps the panel a few centimetres above the chassis top.
+The arrays are strung for direct energy transfer onto the 28 V bus
+(`parameters:v_mp = 32`). `scenes/tests/battery_mounts.usda` checks, from
+composed collision bounds, the case size, chassis containment, solar clearance
+and that the array area matches its cell surface for all four battery-bearing
+rovers; `battery_mounts_negative.usda` proves a moved pack and a dropped case
+scale are rejected.
 
 ### 6. Drivetrain & Motor Network (Authored in USD)
 Controlling traction and speed:
 *   `inputs:stall_torque`, `inputs:no_load_speed`, `inputs:rated_power`, and
-    `inputs:v_rated` are authored on the Modelica motor. Its measured
+    `inputs:v_rated` are authored on the Modelica motor.
+    `inputs:winding_current_limit` (36 A by default, twice the rated current)
+    is the drive controller's current limit; the winding voltage never exceeds
+    the bus voltage, so a sagging battery also limits torque. The tier
+    variants under `variants/` tune this limit (Explorer 60 A) and the tyre. Its measured
     `inputs:speed` comes from the solved wheel speed and `outputs:shaft_torque`
     drives the generic authored `Torque` boundary;
     `inputs:ratio`, `inputs:eta`, and `inputs:max_output_torque` are authored on
@@ -73,7 +96,7 @@ Controlling traction and speed:
     realizations consume the solved boundary. See
     `assets/scenarios/tests/drivetrain_parity.rhai`.
 *   `float physxVehicleWheel:maxBrakeTorque`: Braking authority (default `1500.0` N·m) to decelerate or lock the wheels.
-*   `float physics:dynamicFriction`: standard `UsdPhysicsMaterialAPI` Coulomb coefficient ($\mu$) — authored on the TIRE (`components/mobility/tires/*.usda`), composed onto the wheel by its `tire` variant, and consumed by both wheel realizations.
+*   `float physics:dynamicFriction`: standard `UsdPhysicsMaterialAPI` Coulomb coefficient ($\mu$) — authored on the TIRE (`components/mobility/tires/*.usda`), composed onto the wheel by its `tire` variant, and consumed by both wheel realizations. The tyres span measured lunar drawbar-pull ratios: cleated 0.65, regolith (default) 0.6, hard 0.55, worn 0.5, bald 0.4; `atan(μ)` is the slip-limited climb angle.
 *   `float physxVehicleTire:longitudinalStiffness`: Longitudinal tire grip stiffness (default `8000.0` N per unit slip).
 *   `float2 physxVehicleTire:lateralStiffnessGraph`: Standard PhysX load graph `(minimum normalized load, maximum stiffness)` in `(ratio, N/rad)`.
 *   `float physxVehicleTire:restLoad`: Standard PhysX tire reference load in newtons; required by LunCoSim's shared tire projection.

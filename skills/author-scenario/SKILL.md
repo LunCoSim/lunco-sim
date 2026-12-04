@@ -665,7 +665,7 @@ the very authoring the test exists to check.
   geometry or downstream behavior.
 - **Keep the producer in the connection path.** A battery's `soc_out` belongs to
   the Battery prim. When another solver consumes it, author
-  `float inputs:engine_enable.connect = </Rover/Battery.outputs:soc_out>` on the
+  `double inputs:engine_enable.connect = </Rover/Battery.outputs:soc_out>` on the
   consumer. The generated network projection resolves that member output to its
   solver wrapper; do not invent a vessel-level SOC port or use a fallback value.
   A script may read an intentionally published network boundary, but that
