@@ -34,6 +34,12 @@ scene/scenario tests.
 | Rust | Generic engine mechanisms, lifecycle and ownership seams, parsers/schema/composition/serialization, strict validation, and genuinely hot-path calculations such as pose or collision math. Expose typed facts, commands, and queries. | Model, Twin, tutorial, library-name, or product-specific policy that authored layers can express. |
 | Rhai | High-level orchestration, use-case glue, tunable policy, sequencing, tutorial behavior, lints, verdicts, and selection among generic Rust capabilities. | Continuous dynamics, safety-critical admission, and hidden engine state. |
 
+Discrete equipment logic is Modelica when its result belongs to the model:
+what a machine, vehicle or crew member does next in a plant that is swept and
+compared in batch runs. Write it with `LunCo.Process.StateMachine` and keep
+live goals from users, AI planners and missions in Rhai, as scalar inputs to
+that model. See [`author-modelica-system`](../author-modelica-system/SKILL.md).
+
 Math means domain equations in Modelica; Rust still owns numerical operations
 that are part of a real-time engine invariant or a generic projection.
 

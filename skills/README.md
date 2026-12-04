@@ -90,6 +90,7 @@ parse check into runtime evidence.
 | [**author-scenario**](author-scenario/SKILL.md) | Write rhai behaviour — missions, waypoints, reactions, multi-entity coordination |
 | [**authoring-vessel-controllers**](authoring-vessel-controllers/SKILL.md) | Give a vessel a self-driving GNC / autopilot with manual handoff |
 | [**compose-multidomain-twin**](compose-multidomain-twin/SKILL.md) | Assemble a full mission — USD + SysML + Modelica + cosim + rhai — into a Twin |
+| [**author-modelica-system**](author-modelica-system/SKILL.md) | Write a whole-plant Modelica model — a lunar factory, ISRU line or base logistics — from stepped machines, vehicles, stores and people that agree with OpenModelica |
 | [**author-tutorial**](author-tutorial/SKILL.md) | Build a guided interactive lesson / onboarding flow (rhai + teaching HUD) |
 
 ## Run, observe & verify
@@ -236,6 +237,7 @@ only when its contract is needed:
 | Add or diagnose a controller | `authoring-vessel-controllers` | `run-modelica` for standalone Modelica execution |
 | Add or diagnose USD-to-ECS machinery | `usd-projection` | `luncosim-architecture` for cross-domain ownership |
 | Add or locate an asset | `use-asset-library` | `validate-assets` for file checks |
+| Write a plant, factory, ISRU or logistics model in Modelica | `author-modelica-system` | `run-modelica` to run and sweep it; `compose-multidomain-twin` to attach it to a scene |
 | Run a Modelica model | `run-modelica` | `test-via-api` for generic end-to-end evidence; `inspect-simulation` for read-only observation |
 | Observe live state | `inspect-simulation` | `test-via-api` only when commands or verdicts are required |
 | Prove or diagnose FPS and periodic stalls | `performance-profiling` | `inspect-simulation` for runtime state; `deep-audit` for cross-domain ownership |

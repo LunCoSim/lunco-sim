@@ -58,6 +58,8 @@ already implemented from what is merely not yet composed for this mission.
    target checkout.
 2. Inventory `assets/vessels/`, `assets/components/`, `assets/models/`,
    `assets/scenes/`, and `assets/scenarios/` with `rg --files`.
+   For a plant, factory or ISRU process, start from `assets/models/LunCo/Process/`
+   and [`author-modelica-system`](../author-modelica-system/SKILL.md).
 3. Select the closest **production** exemplar: read its reusable asset, its
    composing scene, and its authored test. A tutorial or demo may explain an
    idea but is not automatically the production contract.

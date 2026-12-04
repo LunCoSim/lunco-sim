@@ -21,6 +21,11 @@ providers over `POST /api/commands`. **Drive everything with curl.** The
 is the primary surface because it is available in every build and exposes the
 exact wire response.
 
+To write or restructure a large stepped model (a plant, factory, ISRU line or
+logistics loop) before running it, use
+[`author-modelica-system`](../author-modelica-system/SKILL.md). It also covers
+discrete models that Rumoca rejects and OpenModelica accepts.
+
 ## Find Modelica sources in the native browser
 
 In the Twin Browser, select **Modelica** to browse installed package roots,

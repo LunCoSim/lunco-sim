@@ -15,3 +15,9 @@ name such as `LunCo.Electrical.Pin` across packages.
 Do not copy assembly topology into a rover-level model. Reference component
 models from component USD assets, then collect and connect those parts in the
 vehicle's USD `CollectionAPI:components`.
+
+`LunCo/Process/` holds units that work in steps: the shared state machine
+engine, a batch machine, a bounded buffer, an electric load ledger and a
+sampled sensor, with `Examples/RegolithOxygenPlant.mo`. Plant, factory and
+logistics models build on it; see
+[`author-modelica-system`](../../skills/author-modelica-system/SKILL.md).
