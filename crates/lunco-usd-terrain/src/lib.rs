@@ -65,6 +65,7 @@ const TERRAIN_SCHEMA_PROPERTIES: &[&str] = &[
     "lunco:layer:sizeMin",
     "lunco:layer:sizeMax",
     "lunco:layer:sizeMode",
+    "lunco:layer:sizeExponent",
     "lunco:layer:enabled",
     "lunco:layer:amplitude",
     "lunco:layer:depthRatio",
@@ -1572,6 +1573,13 @@ fn author_rock_layer_attrs(
     push_layer_attr(
         ops,
         path,
+        "sizeExponent",
+        "float",
+        spec.rocks.size.exponent.to_string(),
+    );
+    push_layer_attr(
+        ops,
+        path,
         "dynamicFrac",
         "float",
         spec.rocks.dynamic_fraction.to_string(),
@@ -1928,19 +1936,43 @@ fn project_wheel_soil<R: UsdRead>(
 ) -> bool {
     if reader.has_api_schema(sdf, "LunCoSoilAPI") {
         let read = |name| reader.real(sdf, name).filter(|x| x.is_finite());
+        // The depth profile is optional, but an authored value must be valid:
+        // a typo must not silently fall back to a uniform soil. The schema
+        // gives these attributes no fallback, so an absent one reads as None.
+        let optional = |name| match reader.real(sdf, name) {
+            Some(value) if value.is_finite() => Some(Some(value)),
+            Some(_) => None,
+            None if reader.has_authored_attribute(sdf, name) => None,
+            None => Some(None),
+        };
         let soil = (|| {
+            let unit_weight = read("lunco:soil:unitWeight")?;
+            let surface_unit_weight = optional("lunco:soil:surfaceUnitWeight")?;
+            let transition_depth = optional("lunco:soil:densityTransitionDepth")?;
+            let (surface_unit_weight, density_transition_depth) =
+                match (surface_unit_weight, transition_depth) {
+                    (None, None) => (unit_weight, 0.0),
+                    (Some(surface), Some(depth)) => (surface, depth),
+                    // A profile needs both ends; half of one is an authoring error.
+                    _ => return None,
+                };
             let soil = lunco_terrain_surface::collider_ring::WheelSoil {
                 pressure_gradient: read("lunco:soil:pressureGradient")?,
                 cohesion: read("lunco:soil:cohesion")?,
                 friction_angle: read("lunco:soil:frictionAngleDeg")?.to_radians(),
-                unit_weight: read("lunco:soil:unitWeight")?,
+                unit_weight,
                 shear_length: read("lunco:soil:shearLength")?,
+                surface_unit_weight,
+                density_transition_depth,
             };
             (soil.pressure_gradient > 0.0
                 && soil.cohesion >= 0.0
                 && (0.0..std::f64::consts::FRAC_PI_2).contains(&soil.friction_angle)
                 && soil.unit_weight > 0.0
-                && soil.shear_length > 0.0)
+                && soil.shear_length > 0.0
+                && soil.surface_unit_weight > 0.0
+                && soil.surface_unit_weight <= soil.unit_weight
+                && soil.density_transition_depth >= 0.0)
                 .then_some(soil)
         })();
         let Some(soil) = soil else {
@@ -1957,6 +1989,44 @@ fn project_wheel_soil<R: UsdRead>(
             .entity(entity)
             .try_remove::<lunco_terrain_surface::collider_ring::WheelSoil>();
     }
+    project_far_horizon(reader, sdf, entity, prim_path, commands)
+}
+
+/// The surface's far-field skyline, read with its soil on every admission and
+/// edit: `lunco:terrain:farHorizonElevationDeg`, elevations in degrees at equal
+/// azimuth steps from terrain-local +X toward +Z.
+fn project_far_horizon<R: UsdRead>(
+    reader: &R,
+    sdf: &openusd::sdf::Path,
+    entity: Entity,
+    prim_path: &lunco_usd_bevy_scene::UsdPrimPath,
+    commands: &mut Commands,
+) -> bool {
+    const NAME: &str = "lunco:terrain:farHorizonElevationDeg";
+    let samples = reader.reals(sdf, NAME);
+    if samples.is_empty() {
+        if reader.has_authored_attribute(sdf, NAME) {
+            reject_local_surface(
+                commands,
+                prim_path,
+                "farHorizonElevationDeg is not a real array",
+            );
+            return false;
+        }
+        commands
+            .entity(entity)
+            .try_remove::<lunco_terrain_surface::FarHorizonProfile>();
+        return true;
+    }
+    let Some(profile) = lunco_terrain_surface::FarHorizonProfile::from_degrees(&samples) else {
+        reject_local_surface(
+            commands,
+            prim_path,
+            "farHorizonElevationDeg needs at least four finite elevations within ±90°",
+        );
+        return false;
+    };
+    commands.entity(entity).try_insert(profile);
     true
 }
 

@@ -82,7 +82,7 @@ pub(crate) struct PatchResponse<'a> {
 }
 struct SoilTrial<'a> {
     evaluator: Option<&'a SoilModelica>,
-    inputs: [f64; 15],
+    inputs: [f64; 17],
 }
 
 impl<'a> PatchResponse<'a> {
@@ -128,6 +128,8 @@ impl<'a> PatchResponse<'a> {
                 mu,
                 curve.ratio(angle),
                 validated_speed,
+                soil.surface_unit_weight,
+                soil.density_transition_depth,
             ];
             let trial = SoilTrial { evaluator, inputs };
             let sample = trial.evaluate(longitudinal_speed);
@@ -321,6 +323,8 @@ mod tests {
             friction_angle: 38.5f64.to_radians(),
             unit_weight: 2468.88,
             shear_length: 0.025,
+            surface_unit_weight: 2468.88,
+            density_transition_depth: 0.,
         }
     }
     fn graph() -> TireLateralStiffnessGraph {

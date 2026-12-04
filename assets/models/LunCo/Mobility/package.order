@@ -3,3 +3,4 @@ RoverAutopilotGuidance
 RoverDrivetrain
 RoverAckermannDrivetrain
 RegolithWheelContact
+RegolithFootpadContact

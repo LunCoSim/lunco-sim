@@ -46,6 +46,8 @@ class "LunCoSoilAPI"
     double lunco:soil:frictionAngleDeg
     double lunco:soil:unitWeight
     double lunco:soil:shearLength
+    double lunco:soil:surfaceUnitWeight
+    double lunco:soil:densityTransitionDepth
 }
 
 class "LunCoTerrainAPI"
@@ -53,6 +55,7 @@ class "LunCoTerrainAPI"
     uniform token lunco:terrain:surfaceRole
     bool lunco:terrain:horizonShadows = false
     int lunco:terrain:horizonMapResolution = 0
+    float[] lunco:terrain:farHorizonElevationDeg
     bool lunco:terrain:lodFrozen = false
 }
 
@@ -76,6 +79,7 @@ class "LunCoTerrainLayerAPI"
     float lunco:layer:sizeMin = 0.0
     float lunco:layer:sizeMax = 0.0
     float lunco:layer:sizeMode = 0.0
+    float lunco:layer:sizeExponent = 0.0
     bool lunco:layer:enabled = true
     float lunco:layer:amplitude = 0.0
     float lunco:layer:depthRatio = 0.0
