@@ -4306,6 +4306,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `hud` | `Option < u64 >` |  Omission selects the primary HUD, creating it on first use. |
 | `visible` | `Option < bool >` |   |
 | `signals` | `Option < Vec < SignalGridEntry > >` |   |
+| `choices` | `Option < Vec < SignalGridEntry > >` |  Limit the Parameters picker to these channels, such as one selected object's. An empty list restores the full catalog. |
 | `columns` | `Option < u32 >` |  One or two columns, at most the selected parameter count. |
 | `width` | `Option < f32 >` |  Card dimensions in logical pixels, including its frame. |
 | `height` | `Option < f32 >` |   |

@@ -8402,6 +8402,7 @@ dependencies = [
  "lunco-celestial",
  "lunco-celestial-spatial",
  "lunco-celestial-spatial-core",
+ "lunco-command-contracts",
  "lunco-control-core",
  "lunco-core",
  "lunco-core-session",
@@ -8416,6 +8417,7 @@ dependencies = [
  "lunco-spatial",
  "lunco-terrain-surface",
  "lunco-time",
+ "lunco-viewport-core",
  "lunco-workspace",
 ]
 
@@ -12257,6 +12259,7 @@ dependencies = [
  "lunco-api-core",
  "lunco-assets-core",
  "lunco-assets-runtime",
+ "lunco-camera-core",
  "lunco-capture",
  "lunco-command-contracts",
  "lunco-control-core",
@@ -15637,7 +15640,7 @@ dependencies = [
 [[package]]
 name = "rumoca-compile"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "anyhow",
  "bincode 1.3.3",
@@ -15668,7 +15671,7 @@ dependencies = [
 [[package]]
 name = "rumoca-core"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "indexmap",
  "miette",
@@ -15679,7 +15682,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-ast"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
@@ -15689,7 +15692,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-dae"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-dae",
@@ -15700,7 +15703,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-flat"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "flate2",
  "indexmap",
@@ -15713,7 +15716,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-galec"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-galec",
@@ -15723,7 +15726,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-solve"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "faer",
  "indexmap",
@@ -15737,7 +15740,7 @@ dependencies = [
 [[package]]
 name = "rumoca-exec-cranelift"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -15754,7 +15757,7 @@ dependencies = [
 [[package]]
 name = "rumoca-exec-wasm"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "js-sys",
  "libm",
@@ -15768,7 +15771,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-ast"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -15779,7 +15782,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-dae"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-core",
  "rustc-hash 2.1.3",
@@ -15790,7 +15793,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-flat"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -15802,7 +15805,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-galec"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-core",
  "rustc-hash 2.1.3",
@@ -15813,7 +15816,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-solve"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -15828,7 +15831,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-autodiff"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
@@ -15838,7 +15841,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-codegen"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "indexmap",
  "miette",
@@ -15859,7 +15862,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-dae"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "miette",
  "rumoca-core",
@@ -15873,7 +15876,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-flatten"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "indexmap",
  "miette",
@@ -15889,7 +15892,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-instantiate"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "indexmap",
  "miette",
@@ -15904,7 +15907,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-parse"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "anyhow",
  "indexmap",
@@ -15919,7 +15922,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-resolve"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "indexmap",
  "miette",
@@ -15931,7 +15934,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-solve"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -15949,7 +15952,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-structural"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -15962,7 +15965,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-typecheck"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-core",
  "rumoca-eval-ast",
@@ -15975,7 +15978,7 @@ dependencies = [
 [[package]]
 name = "rumoca-sim"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "indexmap",
  "libc",
@@ -16002,7 +16005,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "faer",
  "indexmap",
@@ -16022,7 +16025,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver-diffsol"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "diffsol",
  "rumoca-solver",
@@ -16032,7 +16035,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver-rk45"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-solver",
 ]
@@ -16040,7 +16043,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver-velimplicit"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-solver",
 ]
@@ -16048,12 +16051,12 @@ dependencies = [
 [[package]]
 name = "rumoca-tool-build-info"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 
 [[package]]
 name = "rumoca-tool-fmt"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-compile",
  "rumoca-core",
@@ -16064,7 +16067,7 @@ dependencies = [
 [[package]]
 name = "rumoca-tool-lint"
 version = "0.11.0"
-source = "git+https://github.com/LunCoSim/rumoca?rev=dc51ed32179a7a21674a0baa017a4d9f6f7a552d#dc51ed32179a7a21674a0baa017a4d9f6f7a552d"
+source = "git+https://github.com/LunCoSim/rumoca?rev=88b70ba6736dcee68e95b9e64a1874e98483310a#88b70ba6736dcee68e95b9e64a1874e98483310a"
 dependencies = [
  "rumoca-compile",
  "rumoca-core",

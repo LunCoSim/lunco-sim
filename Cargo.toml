@@ -385,21 +385,21 @@ lunco-readiness = { path = "crates/lunco-readiness" }
 lunco-web = { path = "crates/lunco-web" }
 
 # The Modelica compiler, editor, and runtime share one upstream Rumoca revision.
-rumoca-core = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-ir-ast = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-ir-dae = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-eval-dae = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-ir-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-phase-parse = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-compile = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-sim = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-solver-rk45 = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
+rumoca-core = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-ir-ast = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-ir-dae = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-eval-dae = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-ir-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-phase-parse = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-compile = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-sim = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-solver-rk45 = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
 # Structural diagnostics need rumoca-sim's analysis API but not its native solver backends.
-rumoca-solver = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-eval-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-tool-build-info = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-tool-fmt = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
-rumoca-tool-lint = { git = "https://github.com/LunCoSim/rumoca", rev = "dc51ed32179a7a21674a0baa017a4d9f6f7a552d" }
+rumoca-solver = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-eval-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-tool-build-info = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-tool-fmt = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
+rumoca-tool-lint = { git = "https://github.com/LunCoSim/rumoca", rev = "88b70ba6736dcee68e95b9e64a1874e98483310a" }
 
 # Centralised here so version drift across crates is visible in one
 # place. Each crate opts in via `dep = { workspace = true }`.
