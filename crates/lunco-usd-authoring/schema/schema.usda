@@ -107,26 +107,18 @@ class LunCoPolicy "LunCoPolicy" (
 class "LunCoSoilAPI" (
     inherits = </APISchemaBase>
     customData = {
-    token apiSchemaType = "singleApply"
-}
-    doc = "Homogeneous deformable soil for wheel contact on this terrain."
+        token apiSchemaType = "singleApply"
+    }
+    doc = "Deformable soil for wheel and footpad contact on this terrain. Strength is homogeneous; density may increase with depth."
 )
 {
-    double lunco:soil:pressureGradient (
-        doc = "Effective pressure per unit sinkage, Pa/m."
-    )
-    double lunco:soil:cohesion (
-        doc = "Cohesion, Pa."
-    )
-    double lunco:soil:frictionAngleDeg (
-        doc = "Internal friction angle, degrees."
-    )
-    double lunco:soil:unitWeight (
-        doc = "Bulk density times local gravity, N/m³."
-    )
-    double lunco:soil:shearLength (
-        doc = "Shear displacement scale, m."
-    )
+    double lunco:soil:pressureGradient (doc = "Effective pressure per unit sinkage, Pa/m.")
+    double lunco:soil:cohesion (doc = "Cohesion, Pa.")
+    double lunco:soil:frictionAngleDeg (doc = "Internal friction angle, degrees.")
+    double lunco:soil:unitWeight (doc = "Bulk density times local gravity, N/m³. The deep value when a density profile is authored.")
+    double lunco:soil:shearLength (doc = "Shear displacement scale, m.")
+    double lunco:soil:surfaceUnitWeight (doc = "Optional. Unit weight at the surface, N/m³, no greater than unitWeight. Author together with densityTransitionDepth.")
+    double lunco:soil:densityTransitionDepth (doc = "Optional. Depth scale b of Carrier's hyperbolic profile gamma(z) = unitWeight*(z+a)/(z+b), a = b*surfaceUnitWeight/unitWeight, m. Measured lunar regolith fits b = 0.18 m.")
 }
 
 class "LunCoTerrainAPI" (
@@ -145,6 +137,9 @@ class "LunCoTerrainAPI" (
     )
     int lunco:terrain:horizonMapResolution = 0 (
         doc = "Terrain self-shadow heightfield bake resolution (side length; 0 = the runtime default of 512; positive values must be in [2, 4096])."
+    )
+    float[] lunco:terrain:farHorizonElevationDeg (
+        doc = "Skyline beyond the composed terrain, as horizon elevation in degrees at equal azimuth steps from terrain-local +X toward +Z, curvature removed. Physical sight lines treat rays below it as blocked. Generate it with lunco-terrain-bake's far_horizon example."
     )
     bool lunco:terrain:lodFrozen = false (
         doc = "Freeze CDLOD selection after first load — the cinematic-LOD hold:\n        the terrain keeps the tile set it first built instead of re-selecting per\n        camera move."
@@ -207,6 +202,9 @@ class "LunCoTerrainLayerAPI" (
     )
     float lunco:layer:sizeMode = 0.0 (
         doc = "Mode of the scattered size distribution."
+    )
+    float lunco:layer:sizeExponent = 0.0 (
+        doc = "Rocks: cumulative power-law exponent b, N(>D) proportional to D^-b between sizeMin and sizeMax. Zero keeps the log-normal around sizeMode."
     )
     bool lunco:layer:enabled = true (
         doc = "Whether this authored terrain layer contributes to the composed surface."

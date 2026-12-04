@@ -15,6 +15,7 @@
 //! keys fence reuse between fixed ticks. Samples are computed only for wired
 //! outputs.
 
+use crate::far_horizon::FarHorizonProfile;
 use crate::oracle::DemHeightField;
 use avian3d::prelude::{Collider, Position, RigidBodyColliders, Rotation, Sensor};
 use bevy::math::{DQuat, DVec3};
@@ -43,6 +44,8 @@ const DISC_EDGE_BISECTIONS: usize = 7;
 struct SampleKey {
     terrain: Entity,
     surface: u64,
+    /// Content key of the terrain's far-field skyline; zero when it has none.
+    horizon: u64,
     origin: DVec3,
     direction: DVec3,
     point: usize,
@@ -348,7 +351,7 @@ pub(crate) fn publish_probe_visibility(
     budget: Res<crate::SurfaceOcclusionBudget>,
     poses: lunco_physics::SimulationPoseQuery,
     identities: Query<&lunco_usd_bevy_scene::UsdPrimPath>,
-    terrains: Query<(Entity, &DemHeightField)>,
+    terrains: Query<(Entity, &DemHeightField, Option<&FarHorizonProfile>)>,
     preparing_terrain: Query<
         Entity,
         (
@@ -624,7 +627,7 @@ pub(crate) fn publish_probe_visibility(
                 .components();
                 let mut keys = Vec::with_capacity(terrains.iter().len() * sampling.0.len());
                 let mut terrain_inverse: HashMap<Entity, DQuat> = HashMap::new();
-                for (terrain, field) in &terrains {
+                for (terrain, field, horizon) in &terrains {
                     let (terrain_origin, terrain_rotation) =
                         poses.pose(terrain).ok_or_else(|| {
                             format!("terrain physical pose unavailable for {terrain:?}")
@@ -642,6 +645,7 @@ pub(crate) fn publish_probe_visibility(
                         keys.push(SampleKey {
                             terrain,
                             surface: field.0.surface_key(),
+                            horizon: horizon.map_or(0, FarHorizonProfile::key),
                             origin: origin + rotation * *offset,
                             direction,
                             point,
@@ -685,7 +689,8 @@ pub(crate) fn publish_probe_visibility(
                         return Ok(false);
                     }
                     for key in keys.iter().filter(|key| key.point == point) {
-                        let (_, field) = terrains.get(key.terrain).map_err(|e| e.to_string())?;
+                        let (_, field, horizon) =
+                            terrains.get(key.terrain).map_err(|e| e.to_string())?;
                         let inverse = terrain_inverse.get(&key.terrain).ok_or_else(|| {
                             format!("terrain frame unavailable for {:?}", key.terrain)
                         })?;
@@ -698,6 +703,10 @@ pub(crate) fn publish_probe_visibility(
                                     )
                                 })?
                                 .components();
+                        // The far skyline is a cheap lookup; test it before the march.
+                        if horizon.is_some_and(|profile| profile.blocks(local)) {
+                            return Ok(false);
+                        }
                         if field
                             .0
                             .occludes_ray(

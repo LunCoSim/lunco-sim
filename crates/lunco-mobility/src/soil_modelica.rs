@@ -4,7 +4,7 @@ use rumoca_ir_solve::ScalarSlot;
 use rumoca_solver::SolveRuntime;
 use std::cell::{OnceCell, RefCell};
 
-const INPUTS: [&str; 15] = [
+const INPUTS: [&str; 17] = [
     "normalLoad",
     "patchLoad",
     "radius",
@@ -20,6 +20,8 @@ const INPUTS: [&str; 15] = [
     "treadFriction",
     "sideForceRatio",
     "measuredSpeed",
+    "surfaceUnitWeight",
+    "densityTransitionDepth",
 ];
 const OUTPUTS: [&str; 7] = [
     "longitudinalForce",
@@ -159,6 +161,8 @@ mod tests {
             0.60,
             1.266,
             1.07,
+            2468.88,
+            0.,
         ];
         let loaded = evaluator.evaluate(values).unwrap();
         assert!(
@@ -175,5 +179,52 @@ mod tests {
         values[1] = 0.;
         let unloaded = evaluator.evaluate(values).unwrap();
         assert_eq!((unloaded[0], unloaded[1], unloaded[3]), (0., 0., 0.));
+    }
+
+    #[test]
+    fn front_arc_sinkage_and_density_profile() {
+        let evaluator = SoilModelica::compile().unwrap();
+        // A slow sideways crawl, below the measured envelope, so the passive
+        // soil reaction carries the lateral force.
+        let deep = 1920. * 1.62;
+        let mut values = [
+            277.,
+            277.,
+            0.465,
+            0.28,
+            0.05,
+            0.05,
+            0.05,
+            980000.,
+            760.,
+            38.5_f64.to_radians(),
+            deep,
+            0.025,
+            0.60,
+            0.3,
+            1.07,
+            deep,
+            0.,
+        ];
+        let uniform = evaluator.evaluate(values).unwrap();
+        // Bekker front-arc closed form for a linear pressure law.
+        let expected =
+            (3. * 277. / (2. * 2_f64.sqrt() * 980000. * 0.28 * 0.465_f64.sqrt())).powf(2. / 3.);
+        assert!(
+            (uniform[2] - expected).abs() < 1e-9,
+            "sinkage = {}",
+            uniform[2]
+        );
+        assert!((uniform[5] - 0.465 * 0.28 * 980000. * expected * expected / 2.).abs() < 1e-6);
+        // Carrier's profile: the same strength, a looser surface layer.
+        values[15] = 1300. * 1.62;
+        values[16] = 0.18;
+        let layered = evaluator.evaluate(values).unwrap();
+        assert_eq!(layered[2], uniform[2]);
+        assert!(layered[1].abs() < uniform[1].abs() && layered[1] < 0.);
+        // A vanishing transition depth recovers the uniform deep soil.
+        values[16] = 1e-9;
+        let thin = evaluator.evaluate(values).unwrap();
+        assert!((thin[1] - uniform[1]).abs() < 1e-6 * uniform[1].abs());
     }
 }

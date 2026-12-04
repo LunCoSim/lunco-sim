@@ -6,3 +6,4 @@ LunarRadiativeSink
 LimitedCoolingSink
 ThermalConductor
 ThermostatHeater
+RegolithThermalColumn

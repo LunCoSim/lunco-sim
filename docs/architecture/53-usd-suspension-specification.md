@@ -585,7 +585,30 @@ response without this soil moment.
 
 Normal force remains the native contact constraint. Sinkage is estimated
 from wheel load for the force calculation, so this model does not deform
-the terrain or represent cumulative rut development. The calibration
+the terrain or represent cumulative rut development.
+
+Sinkage follows Bekker's rigid-wheel result for a linear pressure law with
+front-arc contact, W = (2√2/3)·k·b·√r·z^1.5, and the shear and passive
+terms use the front-arc length √(2rz). The earlier closed form applied the
+peak pressure k·z over the whole chord, which carried three times the load
+at a given sinkage, so the same `pressureGradient` now yields about 2.1×
+the sinkage and 4.3× the compaction moment b·k·z²/2. Lateral forces above
+`minValidatedSpeed` remain set by the measured curve.
+
+`LunCoSoilAPI` may also author `surfaceUnitWeight` and
+`densityTransitionDepth`, together. Unit weight then follows Carrier's
+hyperbolic profile γ(z) = γd·(z+a)/(z+b), a = b·γs/γd, where γd is
+`unitWeight`. Measured lunar regolith fits 1.30 g/cm³ at the surface,
+1.92 g/cm³ at depth and b = 0.18 m. The passive side pressure uses the
+depth integral of this profile. Authoring only one of the two attributes is
+rejected.
+
+`LunCo.Mobility.RegolithFootpadContact` is the matching constitutive law for
+a circular landing footpad: linear plate sinkage, capped by the Terzaghi
+bearing capacity of a circular footing on the same profile, with a stiff
+unloading branch that leaves the imprint. It is a Modelica component only;
+a lander must still route its pad penetration and velocity to it and apply
+its `normal_force_n` through a compliant pad joint. The calibration
 curves and quasi-steady soil parameters bound physical predictive validity.
 
 Jointed wheels publish `WheelForceSample` for the last master step,
