@@ -2274,6 +2274,7 @@ fn abort_recording_on_terminal_failure(
     state: Res<OfflineRecordingState>,
     pending: Option<Res<PendingShotStart>>,
     faults: Option<Res<lunco_core::RuntimeFaults>>,
+    presentation_faults: Option<Res<lunco_core::PresentationFaults>>,
     diagnostics: Option<Res<lunco_core::RuntimeDiagnostics>>,
     renderer: Option<Res<lunco_render::RendererStatus>>,
     sampling: Res<lunco_render::OfflineImageSampling>,
@@ -2285,6 +2286,7 @@ fn abort_recording_on_terminal_failure(
     }
     let runtime_failure = faults
         .and_then(|faults| faults.first.clone())
+        .or_else(|| presentation_faults.and_then(|faults| faults.first.clone()))
         .map(|fault| format!("{}: {} ({})", fault.kind, fault.subject, fault.detail));
     let visual_failure = diagnostics
         .as_ref()

@@ -3409,7 +3409,7 @@ fn continuation_runtime_context(
 }
 
 fn raise_continuation_fault(
-    faults: &mut lunco_core::RuntimeFaults,
+    faults: &mut lunco_core::PresentationFaults,
     target: Entity,
     surface: &ShaderLook,
     detail: impl Into<String>,
@@ -3495,7 +3495,7 @@ pub(crate) fn sync_terrain_visual_continuations(
     >,
     changed_shader_ready: Query<Entity, Changed<ShaderLookReady>>,
     scene_transition: Option<Res<lunco_core::SceneTransitionCoordinator>>,
-    mut faults: ResMut<lunco_core::RuntimeFaults>,
+    mut faults: ResMut<lunco_core::PresentationFaults>,
     hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let retired_terrain: HashSet<Entity> = removed_terrain.read().collect();
@@ -7321,7 +7321,7 @@ pub(crate) fn bind_terrain_maps_to_materials(
     >,
     tile_looks: Query<(&ShaderLook, Option<&TerrainDiagnosticTile>), Without<DemTerrainSurface>>,
     mut commands: Commands,
-    mut faults: ResMut<lunco_core::RuntimeFaults>,
+    mut faults: ResMut<lunco_core::PresentationFaults>,
 ) {
     for (terrain, tiles, maps, authored, heightfield, look) in changed {
         // The generic USD shader projection already put the material network into
@@ -9715,7 +9715,7 @@ mod draw_partition_tests {
         let mut app = App::new();
         app.add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<Image>()
-            .init_resource::<lunco_core::RuntimeFaults>()
+            .init_resource::<lunco_core::PresentationFaults>()
             .add_systems(Update, bind_terrain_maps_to_materials);
         let image = app
             .world_mut()
@@ -9730,7 +9730,11 @@ mod draw_partition_tests {
             ))
             .id();
         app.update();
-        assert!(!app.world().resource::<lunco_core::RuntimeFaults>().active());
+        assert!(
+            !app.world()
+                .resource::<lunco_core::PresentationFaults>()
+                .active()
+        );
         let grid = Arc::new(lunco_obstacle_field::field::HeightGrid::new_flat(3, 10.0));
         let oracle = crate::oracle::SurfaceOracle::bare(grid);
         app.world_mut()
@@ -9739,7 +9743,7 @@ mod draw_partition_tests {
         app.update();
         let fault = app
             .world()
-            .resource::<lunco_core::RuntimeFaults>()
+            .resource::<lunco_core::PresentationFaults>()
             .first
             .as_ref()
             .unwrap();
@@ -9752,7 +9756,7 @@ mod draw_partition_tests {
         let mut app = App::new();
         app.add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<Image>()
-            .init_resource::<lunco_core::RuntimeFaults>()
+            .init_resource::<lunco_core::PresentationFaults>()
             .add_systems(Update, bind_terrain_maps_to_materials);
         let first = app
             .world_mut()

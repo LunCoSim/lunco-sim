@@ -19,7 +19,6 @@ use lunco_core::EditIntent;
 use lunco_doc::Document;
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment};
 use lunco_modelica_runtime::SetModelicaParameter;
-use lunco_port_core::ports::PortRegistry;
 use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
 // Appearance INTENT. The Material (PBR) section edits this component, not the
 // material asset — see `material_pbr_section`.
@@ -76,22 +75,6 @@ fn apply_shader_parameter_edits(world: &mut World, entity: Entity, edits: &[(Str
 
 #[derive(Event, Clone, Copy, Debug)]
 pub(crate) enum InspectorComponentEdit {
-    Mass {
-        entity: Entity,
-        value: f32,
-    },
-    LinearDamping {
-        entity: Entity,
-        value: f64,
-    },
-    AngularDamping {
-        entity: Entity,
-        value: f64,
-    },
-    JointSetpoint {
-        holder: Entity,
-        value: f64,
-    },
     Anchor {
         entity: Entity,
         value: lunco_celestial::GeodeticAnchor,
@@ -196,57 +179,16 @@ pub(crate) struct PbrMaterialRequested {
     edits: Vec<(&'static str, String)>,
 }
 
+/// Author celestial placement edits. The live re-projection of the edited prim
+/// updates the simulation's `GeodeticAnchor`/`KeplerOrbit`; the inspector does
+/// not write those components.
 pub(crate) fn on_inspector_component_edit(
     trigger: On<InspectorComponentEdit>,
     mut commands: Commands,
-    mut masses: Query<&mut avian3d::prelude::Mass>,
-    mut linear: Query<&mut avian3d::prelude::LinearDamping>,
-    mut angular: Query<&mut avian3d::prelude::AngularDamping>,
 ) {
     match *trigger.event() {
-        InspectorComponentEdit::Mass { entity, value } => {
-            if let Ok(mut mass) = masses.get_mut(entity) {
-                mass.0 = value;
-            }
-        }
-        InspectorComponentEdit::LinearDamping { entity, value } => {
-            if !value.is_finite() || value < 0.0 || value > f64::from(f32::MAX) {
-                warn!(
-                    ?entity,
-                    "damping edit rejected: value exceeds the native solver range"
-                );
-                return;
-            }
-            if let Ok(mut damping) = linear.get_mut(entity) {
-                damping.0 = value as f32;
-            }
-        }
-        InspectorComponentEdit::AngularDamping { entity, value } => {
-            if !value.is_finite() || value < 0.0 || value > f64::from(f32::MAX) {
-                warn!(
-                    ?entity,
-                    "damping edit rejected: value exceeds the native solver range"
-                );
-                return;
-            }
-            if let Ok(mut damping) = angular.get_mut(entity) {
-                damping.0 = value as f32;
-            }
-        }
-        InspectorComponentEdit::JointSetpoint { holder, value } => {
-            commands.queue(move |world: &mut World| {
-                let registry = world.resource::<PortRegistry>().clone();
-                if let Err(error) = registry.write_port(world, holder, JOINT_ANGLE_PORT, value) {
-                    warn!("joint setpoint write rejected: {error}");
-                }
-            });
-        }
         InspectorComponentEdit::Anchor { entity, value } => {
             commands.queue(move |world: &mut World| {
-                if let Some(mut current) = world.get_mut::<lunco_celestial::GeodeticAnchor>(entity)
-                {
-                    *current = value;
-                }
                 for (name, value) in [
                     ("lunco:anchor:lat", format!("{}", value.geodetic.lat_deg)),
                     ("lunco:anchor:lon", format!("{}", value.geodetic.lon_deg)),
@@ -268,9 +210,6 @@ pub(crate) fn on_inspector_component_edit(
         }
         InspectorComponentEdit::Orbit { entity, value } => {
             commands.queue(move |world: &mut World| {
-                if let Some(mut current) = world.get_mut::<lunco_celestial::KeplerOrbit>(entity) {
-                    *current = value;
-                }
                 for (name, value) in [
                     (
                         "lunco:orbit:semiMajorAxisM",
@@ -1299,7 +1238,7 @@ fn inspector_content(panel: &mut Inspector, ui: &mut egui::Ui, ctx: &mut PanelCt
                         )
                         .changed()
                     {
-                        ctx.trigger(InspectorComponentEdit::Mass { entity, value: m });
+                        send_port_write(ctx, entity, "mass", f64::from(m));
                     }
                 }
                 if let Some(cur) = ctx
@@ -1311,10 +1250,7 @@ fn inspector_content(panel: &mut Inspector, ui: &mut egui::Ui, ctx: &mut PanelCt
                         .add(egui::Slider::new(&mut d, 0.0..=10.0).text("Linear Damping"))
                         .changed()
                     {
-                        ctx.trigger(InspectorComponentEdit::LinearDamping {
-                            entity,
-                            value: d as f64,
-                        });
+                        send_port_write(ctx, entity, "linear_damping", f64::from(d));
                     }
                 }
                 if let Some(cur) = ctx
@@ -1326,10 +1262,7 @@ fn inspector_content(panel: &mut Inspector, ui: &mut egui::Ui, ctx: &mut PanelCt
                         .add(egui::Slider::new(&mut d, 0.0..=10.0).text("Angular Damping"))
                         .changed()
                     {
-                        ctx.trigger(InspectorComponentEdit::AngularDamping {
-                            entity,
-                            value: d as f64,
-                        });
+                        send_port_write(ctx, entity, "angular_damping", f64::from(d));
                     }
                 }
             });
@@ -2781,8 +2714,32 @@ fn subtree(ctx: &PanelCtx, root: Entity) -> Vec<Entity> {
 }
 
 /// Joint control over a revolute joint's `angle` port. Reads the
-/// [`InspectorView`] snapshot; the setpoint write is emitted through
-/// [`lunco_port_core::ports::PortRegistry::write_port`].
+/// [`InspectorView`] snapshot; the setpoint is sent to the simulation as a
+/// local-user `SetPorts` write.
+/// Send one port write to the simulation as the local user. The port owner
+/// validates the value against its engineering range and applies it at the
+/// next input boundary.
+fn send_port_write(ctx: &mut PanelCtx, target: Entity, port: &str, value: f64) {
+    let Some(origin) = ctx
+        .resource::<lunco_core_session::LocalSession>()
+        .map(|session| lunco_core::CommandOrigin::LocalUser {
+            session_id: session.0,
+        })
+    else {
+        return;
+    };
+    ctx.trigger_command(
+        lunco_cosim_core::commands::SetPorts {
+            target,
+            writes: vec![(port.to_owned(), value)],
+            seq: 0,
+            tick: 0,
+            producer_id: None,
+        },
+        origin,
+    );
+}
+
 fn joint_control_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, j: JointReadout) {
     let measured = j.measured;
     let mut commanded = j.commanded;
@@ -2800,10 +2757,7 @@ fn joint_control_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, j: JointReadout)
     );
     ui.label(format!("{:.1}°", commanded.to_degrees()));
     if r.changed() {
-        ctx.trigger(InspectorComponentEdit::JointSetpoint {
-            holder,
-            value: commanded,
-        });
+        send_port_write(ctx, holder, JOINT_ANGLE_PORT, commanded);
     }
     if j.wired {
         ui.label(egui::RichText::new("Driven by a wire — setpoint is transient").weak());

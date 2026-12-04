@@ -569,7 +569,10 @@ impl ApiQueryProvider for ReadPortsProvider {
 /// params: none · returns:
 /// `application_available` is true when this request reaches the application
 /// command/query loop, including while simulation is waiting or faulted.
+/// `presentation_fault` is the first presentation-owned fault; it never holds
+/// readiness or simulation.
 /// `{ application_available, ready, world_hold, faulted, fault: {kind, subject, detail} | null,
+///    presentation_fault: {kind, subject, detail} | null,
 ///    preparation_held, preparation: [reason],
 ///    readiness_tracked, pending_count, pending: [{kind, subject, label, elapsed_s, action}] }`
 pub struct ReadinessProvider;
@@ -587,6 +590,9 @@ impl ApiQueryProvider for ReadinessProvider {
         let registry = world.get_resource::<ReadinessRegistry>();
         let fault = world
             .get_resource::<lunco_core::RuntimeFaults>()
+            .and_then(|faults| faults.first.as_ref());
+        let presentation_fault = world
+            .get_resource::<lunco_core::PresentationFaults>()
             .and_then(|faults| faults.first.as_ref());
         let world_hold = world
             .get_resource::<ReadinessState>()
@@ -646,19 +652,22 @@ impl ApiQueryProvider for ReadinessProvider {
             && !world_hold
             && preparation.is_empty()
             && fault.is_none();
-        let fault = fault.map(|fault| {
+        let fault_value = |fault: &lunco_core::RuntimeFault| {
             ApiValue::map([
                 ("kind", ApiValue::str(fault.kind)),
                 ("subject", ApiValue::str(fault.subject.clone())),
                 ("detail", ApiValue::str(fault.detail.clone())),
             ])
-        });
+        };
+        let fault = fault.map(fault_value);
+        let presentation_fault = presentation_fault.map(fault_value);
         Ok(Some(ApiValue::map([
             ("application_available", ApiValue::Bool(true)),
             ("ready", ApiValue::Bool(ready)),
             ("world_hold", ApiValue::Bool(world_hold)),
             ("faulted", ApiValue::Bool(fault.is_some())),
             ("fault", fault.into_api_value()),
+            ("presentation_fault", presentation_fault.into_api_value()),
             ("preparation_held", ApiValue::Bool(!preparation.is_empty())),
             ("preparation", ApiValue::Array(preparation)),
             ("readiness_tracked", ApiValue::Bool(registry.is_some())),

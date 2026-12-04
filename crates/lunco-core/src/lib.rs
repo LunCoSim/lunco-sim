@@ -59,7 +59,8 @@ pub use cycles::{
 pub use derived::RebuildOnChange;
 pub use events::{CommandOccurred, RuntimeError, SubsystemStateChanged, trigger_runtime_error};
 pub use faults::{
-    DiagnosticSeverity, RuntimeDiagnostic, RuntimeDiagnostics, RuntimeFault, RuntimeFaults,
+    DiagnosticSeverity, PresentationFaults, RuntimeDiagnostic, RuntimeDiagnostics, RuntimeFault,
+    RuntimeFaults,
 };
 pub use identity::Provenance;
 pub use labels::{entity_display_name, humanize_identifier};

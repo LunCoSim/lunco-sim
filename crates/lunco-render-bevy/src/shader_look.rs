@@ -95,7 +95,7 @@ fn sync_displacement_padding(
 fn update_displaced_mesh_bounds(
     mut commands: Commands,
     meshes: Res<Assets<Mesh>>,
-    mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
+    mut faults: Option<ResMut<lunco_core::PresentationFaults>>,
     query: Query<
         (Entity, &Mesh3d, &DisplacementPadding),
         Or<(
@@ -1546,7 +1546,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
-            .init_resource::<lunco_core::RuntimeFaults>()
+            .init_resource::<lunco_core::PresentationFaults>()
             .add_systems(
                 PostUpdate,
                 (
@@ -1605,7 +1605,11 @@ mod tests {
         invalid.set_value("displacement_bound_m", ParamValue::F32(-0.5));
         app.world_mut().entity_mut(displaced).insert(invalid);
         app.update();
-        assert!(app.world().resource::<lunco_core::RuntimeFaults>().active());
+        assert!(
+            app.world()
+                .resource::<lunco_core::PresentationFaults>()
+                .active()
+        );
         assert_eq!(extent(&app), Vec3A::splat(3.0));
     }
 

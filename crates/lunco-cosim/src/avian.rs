@@ -19,10 +19,11 @@
 //! same adapter; this module does not maintain a second derivative history.
 
 use avian3d::prelude::{
-    AngularInertia, AngularVelocity, CenterOfMass, Collider, ColliderMassProperties, ColliderOf,
-    ComputedAngularInertia, ComputedCenterOfMass, ComputedMass, Forces, JointDisabled,
-    LinearVelocity, Mass, NoAutoAngularInertia, NoAutoCenterOfMass, NoAutoMass, Physics, Position,
-    RevoluteJoint, RigidBody, RigidBodyDisabled, Rotation, Sleeping,
+    AngularDamping, AngularInertia, AngularVelocity, CenterOfMass, Collider,
+    ColliderMassProperties, ColliderOf, ComputedAngularInertia, ComputedCenterOfMass, ComputedMass,
+    Forces, JointDisabled, LinearDamping, LinearVelocity, Mass, NoAutoAngularInertia,
+    NoAutoCenterOfMass, NoAutoMass, Physics, Position, RevoluteJoint, RigidBody, RigidBodyDisabled,
+    Rotation, Sleeping,
 };
 use bevy::math::DVec3;
 use bevy::prelude::*;
@@ -1276,6 +1277,26 @@ pub const RIGID_BODY_GROUP: AvianGroup = AvianGroup {
             dir: PortDirection::InOut,
             read: Some(read_mass),
             write: Some(write_mass),
+        },
+        // Damping coefficients. An absent native component is Avian's
+        // documented zero damping.
+        AvianPort {
+            name: "linear_damping",
+            contract: AvianPortContract::DAMPING,
+            dir: PortDirection::InOut,
+            read: Some(|w, e| Some(w.get::<LinearDamping>(e).map_or(0.0, |d| f64::from(d.0)))),
+            write: Some(|w, e, v| {
+                w.entity_mut(e).insert(LinearDamping(v as f32));
+            }),
+        },
+        AvianPort {
+            name: "angular_damping",
+            contract: AvianPortContract::DAMPING,
+            dir: PortDirection::InOut,
+            read: Some(|w, e| Some(w.get::<AngularDamping>(e).map_or(0.0, |d| f64::from(d.0)))),
+            write: Some(|w, e, v| {
+                w.entity_mut(e).insert(AngularDamping(v as f32));
+            }),
         },
         // A controller that commands forces on one rigid-body member of an
         // articulated vehicle must use the total translational mass of the

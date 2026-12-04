@@ -35,7 +35,7 @@ fn contain_invalid_spotlight_transforms(
         Option<&Name>,
         Option<&InvalidSpotlightTransform>,
     )>,
-    mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
+    mut faults: Option<ResMut<lunco_core::PresentationFaults>>,
     diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
 ) {
     let mut findings = Vec::new();

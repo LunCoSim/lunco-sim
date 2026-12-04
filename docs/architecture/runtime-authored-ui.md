@@ -264,8 +264,10 @@ field binds workspace surfaces to the active Twin's settings.
 
 The runtime rejects a Twin manifest that claims application ownership or
 reuses an application-owned ID or namespace. It raises the
-`runtime-ui-manifest-invalid` fault and keeps valid application-owned surfaces
-available. Duplicate manifests in one scope also raise this fault.
+`runtime-ui-manifest-invalid` presentation fault (`PresentationFaults`,
+reported as `/api/ready` `presentation_fault`) and keeps valid
+application-owned surfaces available; simulation keeps running. Duplicate
+manifests in one scope also raise this fault.
 
 Template, stylesheet and collection-template paths in a manifest are relative
 to that scope's asset root. The owner qualifies them with the exact `lunco://`

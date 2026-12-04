@@ -239,6 +239,7 @@ fn register_core_resources(app: &mut App) {
         .init_resource::<lunco_core::CommandResults>()
         .init_resource::<lunco_core::ActiveCommandId>()
         .init_resource::<lunco_core::RuntimeFaults>()
+        .init_resource::<lunco_core::PresentationFaults>()
         .init_resource::<lunco_core::RuntimeDiagnostics>()
         .init_resource::<SimulationBarrier>()
         .init_resource::<SimulationBarrierParticipants>()
@@ -309,9 +310,11 @@ fn release_scene_progress_hold(
 fn reset_core_scene_state(
     mut rollback: ResMut<RollbackInProgress>,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
+    mut presentation_faults: ResMut<lunco_core::PresentationFaults>,
 ) {
     rollback.0 = false;
     faults.clear();
+    presentation_faults.clear();
 }
 
 fn advance_sim_tick(mut tick: ResMut<SimTick>, vtime: Option<Res<Time<Virtual>>>) {

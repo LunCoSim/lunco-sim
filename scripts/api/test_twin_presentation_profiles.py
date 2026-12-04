@@ -47,6 +47,8 @@ def main():
                 state = q('GetReadiness')
                 if rhai('twin_source_identity()') != previous:
                     if fault and state['faulted'] and state['fault']['kind'] == fault: return
+                    presentation = state.get('presentation_fault')
+                    if fault and presentation and presentation['kind'] == fault: return
                     if not fault and state['ready']: return
                 time.sleep(.1)
             raise RuntimeError(f'{name}: {state}')
@@ -68,11 +70,11 @@ def main():
             open_fixture('plain')
             time.sleep(.15)
             verdict('restored(' + map_literal(expected) + ')', 'TWIN INPUT RESTORATION', 3)
-        for name, kind in [('invalid_input', 'input-profile-invalid'), ('duplicate_input', 'input-profile-invalid'), ('invalid_ui', 'runtime-ui-manifest-invalid')]:
+        for name, kind, owner in [('invalid_input', 'input-profile-invalid', 'simulation'), ('duplicate_input', 'input-profile-invalid', 'simulation'), ('invalid_ui', 'runtime-ui-manifest-invalid', 'presentation')]:
             open_fixture(name, kind)
             tick = rhai('clock_snapshot().sim_tick')
             time.sleep(.2)
-            verdict('rejected(' + json.dumps(kind) + ',' + tick + ')', 'TWIN PRESENTATION REJECTION', 2)
+            verdict('rejected(' + json.dumps(kind) + ',' + json.dumps(owner) + ',' + tick + ')', 'TWIN PRESENTATION REJECTION', 2)
             open_fixture('plain')
         verdict('preferences(' + before + ')', 'TWIN INPUT PREFERENCES', 1)
         assert_render_log_clean(args.log)

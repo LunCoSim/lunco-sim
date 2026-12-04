@@ -1,5 +1,6 @@
-// Production gate: the simulation-owned body-drag transaction.
-// The fixture is the dynamic 50 kg Box50 under lunar gravity in body_drag.usda.
+// Production gate: the simulation-owned body-drag transaction and runtime
+// mass/damping port writes. The fixture is the dynamic 50 kg Box50 under lunar
+// gravity in body_drag.usda.
 // A drag makes the body kinematic and holds physics; cancel restores the
 // original pose, commit keeps the dragged pose, and both return the body to
 // dynamic. Commands that do not follow Begin/Update/End are rejected.
@@ -58,10 +59,21 @@ fn on_tick(me, ctx) {
         let moved = cmd("UpdateBodyDrag", #{entity_id:b, translation:LIFTED, rotation:IDENTITY});
         let cancelled = cmd("EndBodyDrag", #{entity_id:b, commit:false});
         if !moved.ok || !cancelled.ok { fail(this, "cancelled drag was rejected"); return; }
+        let edited = cmd("SetPorts", #{target:b, writes:[["mass", 60.0], ["angular_damping", 0.2]]});
+        if !edited.ok { fail(this, "body mass and damping write was rejected: " + edited.error); return; }
+        // A rejected write changes nothing, including its valid fields: the
+        // mass must stay at 60 kg and the linear damping at zero.
+        this.failures.push(t_true(!cmd("SetPorts", #{target:b, writes:[["mass", -1.0]]}).ok,
+            "a nonpositive mass is rejected"));
+        this.failures.push(t_true(!cmd("SetPorts", #{target:b, writes:[["mass", 80.0], ["linear_damping", -0.5]]}).ok,
+            "a negative damping rejects the whole write"));
         this.phase = 1;
         this.released_at = this.t;
     } else if this.phase == 1 {
         if this.t - this.released_at < 0.5 { return; }
+        this.failures.push(t_true(abs(port(b, "mass") - 60.0) < 1.0e-3
+            && abs(port(b, "angular_damping") - 0.2) < 1.0e-6 && port(b, "linear_damping") == 0.0,
+            "accepted mass and damping reach the solver and a rejected write leaves them"));
         this.failures.push(t_true(distance(world_pos(b), this.rest) < POSITION_TOLERANCE,
             "a cancelled drag restores the original resting pose"));
         let begin = cmd("BeginBodyDrag", #{entity_id:b});

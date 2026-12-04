@@ -1087,13 +1087,15 @@ pub fn drive_camera_paths(
     q_spatial: Query<(Option<&CellCoord>, &Transform)>,
     q_targets: Query<(Entity, &UsdPrimPath), (With<Transform>, With<CellCoord>)>,
     mut q_cams: Query<&mut CameraPathDriven>,
-    faults: Option<ResMut<lunco_core::RuntimeFaults>>,
+    simulation_faults: Option<Res<lunco_core::RuntimeFaults>>,
+    faults: Option<ResMut<lunco_core::PresentationFaults>>,
     mut tick: Local<u32>,
 ) {
     let mut faults = faults;
-    if faults
-        .as_deref()
-        .is_some_and(lunco_core::RuntimeFaults::active)
+    if simulation_faults.is_some_and(|faults| faults.active())
+        || faults
+            .as_deref()
+            .is_some_and(lunco_core::PresentationFaults::active)
     {
         return;
     }
@@ -1356,9 +1358,12 @@ pub fn apply_camera_paths(
     )>,
     mut commands: Commands,
     faults: Option<Res<lunco_core::RuntimeFaults>>,
+    presentation_faults: Option<Res<lunco_core::PresentationFaults>>,
     mut tick: Local<u32>,
 ) {
-    if faults.is_some_and(|faults| faults.active()) {
+    if faults.is_some_and(|faults| faults.active())
+        || presentation_faults.is_some_and(|faults| faults.active())
+    {
         return;
     }
     *tick = tick.wrapping_add(1);

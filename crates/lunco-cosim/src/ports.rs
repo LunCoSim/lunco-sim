@@ -170,6 +170,12 @@ impl AvianPortContract {
         AvianRange::TorqueActuatorLimit,
     );
     pub const MASS: Self = Self::new(EngineUnit::Kilogram, AvianFrame::None, AvianRange::Positive);
+    /// Avian's linear or angular damping coefficient.
+    pub const DAMPING: Self = Self::new(
+        EngineUnit::PerSecond,
+        AvianFrame::None,
+        AvianRange::NonNegative,
+    );
     pub const INERTIA_BODY: Self = Self::new(
         EngineUnit::KilogramMeterSquared,
         AvianFrame::OwningBody,
@@ -230,6 +236,8 @@ pub enum AvianRange {
     Unbounded,
     /// Positive native solver values with finite reciprocal storage.
     Positive,
+    /// Zero or positive native solver values.
+    NonNegative,
     RevoluteLimits,
     PrismaticLimits,
     ForceActuatorLimit,
@@ -393,6 +401,7 @@ fn avian_metadata(
             Some(f64::from(f32::MIN_POSITIVE)),
             Some(f64::from(f32::MIN_POSITIVE).recip()),
         ),
+        AvianRange::NonNegative => (Some(0.0), None),
         AvianRange::RevoluteLimits => world
             .get::<avian3d::prelude::RevoluteJoint>(entity)
             .and_then(|joint| joint.angle_limit)
@@ -423,6 +432,8 @@ fn avian_metadata(
         && (matches!(
             port.name,
             "mass"
+                | "linear_damping"
+                | "angular_damping"
                 | "inertia_xx"
                 | "inertia_yy"
                 | "inertia_zz"

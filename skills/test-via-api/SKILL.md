@@ -848,9 +848,12 @@ scene stop. Readiness/solver/manual holds are separate facts, and rejected or
 idempotent transport requests must not create additional lifecycle events.
 
 For terminal runtime failures, inspect `GetReadiness.fault` even when
-`RuntimeDiagnostics.errors` is zero: they are distinct owners. A windowed
-negative fixture must also show the first fault's subject, kind, and original
-cause in the visible `Simulation stopped` Error in Recent Events. The presentation
+`RuntimeDiagnostics.errors` is zero: they are distinct owners. Presentation
+owners (render, camera paths, terrain visuals, runtime UI) report through
+`GetReadiness.presentation_fault` instead; it never holds readiness or
+simulation ticks, but it fails recordings. A windowed negative fixture must
+also show the first fault's subject, kind, and original cause in the visible
+`Simulation stopped` (or `Presentation stopped`) Error in Recent Events. The presentation
 bridge publishes once per scene and resets with scene history.
 
 `python3 scripts/api/test_fixed_step_assertions.py --port <free-port> --output <directory>`

@@ -3978,7 +3978,7 @@ fn sync_runtime_ui_manifest(
     server: Res<AssetServer>,
     mut functions: HtmlFunctions,
     mut surface_layouts: ResMut<RuntimeSurfaceLayouts>,
-    mut faults: ResMut<lunco_core::RuntimeFaults>,
+    mut faults: ResMut<lunco_core::PresentationFaults>,
 ) {
     let selected = workspace.as_ref().and_then(|w| w.active_twin);
     if state.applied == Some(state.revision) && state.selected == selected {

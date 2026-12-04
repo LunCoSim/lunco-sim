@@ -163,8 +163,6 @@ stage 4 and by tests.
 | One prim is one entity with body, transform and mesh | `lunco-usd-bevy`, `lunco-usd-avian` | Split the projector into structure, physics and visual plugins |
 | USD animation samples presentation time, including bodies | `lunco-usd-bevy-animation` | Sample bodies on the tick and visuals in the window |
 | UI and presentation Rhai lanes receive the live `World` | `lunco-scripting-rhai-runtime` | Assign each lane a World; crossings become commands |
-| Presentation code raises `RuntimeFaults`, which stops ticks | render, camera and terrain visualization | Typed fault report |
-| The inspector writes mass, damping, geodetic anchor, orbit and joint setpoint directly | `lunco-luncosim-edit-inspector-ui` | Simulation-owned commands |
 | Diagnostics read authored joint, collider and mass-property components and `WheelRaycast` loads | `lunco-luncosim-edit-ui` | Projection plugin publishes them to the window World |
 | Modelica run and compile handlers live in the UI crate | `lunco-modelica-ui` | Move them beside the execution owner |
 | Plugins read process arguments and bind ports | API transport, networking, simulation | Pass composition settings in |
@@ -234,6 +232,20 @@ the stage that moves it.
 3. **Split composition.** Separate authority, projection and presentation
    plugins, and measure a second read-only stage. Gate: headless scene tests pass
    without visual plugins.
+
+   Done:
+
+   - Presentation faults. `lunco_core::PresentationFaults` is the typed,
+     first-fault-wins report for render, camera-path, terrain-visual and
+     runtime-UI contracts. It fails recordings, appears as `/api/ready`
+     `presentation_fault` and as `Presentation stopped` in Recent Events, and
+     never holds readiness or simulation ticks. Simulation-owned faults stay in
+     `RuntimeFaults`.
+   - Inspector writes. Mass, damping and the joint setpoint are local-user
+     `SetPorts` writes to the body's `mass`, `linear_damping`,
+     `angular_damping` and the joint's `angle` ports;
+     anchor and orbit edits author USD only, and the prim's live re-projection
+     updates the celestial components.
 4. **Two Worlds, one thread.** Step them in turn. Gate: deterministic profiles
    match the single-World states byte for byte, and scene load, reload and
    teardown pass.
