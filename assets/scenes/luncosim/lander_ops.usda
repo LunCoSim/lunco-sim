@@ -201,6 +201,7 @@ def Xform "LanderTest" (
         double3 xformOp:translate = (0.0, 58.35, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         double3 physics:velocity = (-5.0, 0.0, -5.0)
+        custom rel programs = </LanderTest/Route/Program>
     }
     def PhysicsFixedJoint "LanderRoverJoint" (
         doc = "Fixed joint holding the rover to the lander until the mission releases it."
