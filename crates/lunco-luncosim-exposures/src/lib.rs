@@ -3224,6 +3224,7 @@ fn queue_camera_exposure(
         ("surface_id", HookValue::str("camera-status")),
         ("active_name", HookValue::str(active_name)),
         ("active_label", HookValue::str(active_label.clone())),
+        ("driven", HookValue::str(preparation.camera_driven.clone())),
         ("cameras", HookValue::Array(cameras)),
         ("avatar_available", HookValue::Bool(status.avatar_available)),
         (

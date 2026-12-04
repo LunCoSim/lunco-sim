@@ -45,7 +45,9 @@ Use actual owners and exact measured names from `ListTelemetryChannels`.
 `SetGraphHud` validates the complete selection and dimensions before mutation;
 missing, inactive, unsampled, duplicate and over-budget selections reject
 without changing existing graphs. Omitted fields preserve state; `signals: []`
-clears it. Optional `columns`, `width` and `height` control layout. Width and
+clears it. `choices` limits the **Parameters** picker to the given channels, for
+example one selected object's; `choices: []` restores the full catalog, and the
+limit is not saved with the workspace. Optional `columns`, `width` and `height` control layout. Width and
 height must be finite and at least 320 × 240 logical pixels.
 
 `InspectGraphHud` returns a `huds` collection containing instance identity,

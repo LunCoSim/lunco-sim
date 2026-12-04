@@ -408,7 +408,9 @@ through `get_setting`, and `SetCameraInput` updates all three values.
 
 The camera-status surface is the reference composition. Rust publishes the
 full current camera fact (`active_name`) and a deterministic compact identity
-projection (`active_label`) through the generic `camera-status` exposure. Rhai
+projection (`active_label`) through the generic `camera-status` exposure. The
+`driven` fact names what the local avatar controls and is empty in free flight;
+the shipped policy shows it as `Avatar (name)`. Rhai
 adds a typed option array and authored dimensions to that snapshot. The
 manifest declares only the option field names and the trigger action; the
 authored HUI button is the stable trigger, and the shared egui renderer reads

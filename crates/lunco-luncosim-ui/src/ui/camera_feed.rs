@@ -469,6 +469,7 @@ fn restore_graph_view(world: &mut World, view: &WorkspaceGraphViewState) {
                 })
                 .collect(),
         ),
+        choices: None,
         columns: (!view.signals.is_empty()).then_some(view.columns),
         width: Some(view.width),
         height: Some(view.height),

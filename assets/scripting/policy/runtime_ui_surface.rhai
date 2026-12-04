@@ -86,6 +86,9 @@ fn camera_ui_properties(facts) {
     let result = #{};
     result.active_name = facts.active_name;
     result.active_label = if facts.active_name == "" { "No active camera" } else { facts.active_label };
+    // The avatar view also names what the avatar controls.
+    let driven = facts.driven ?? "";
+    if driven != "" && facts.active_label == "Avatar" { result.active_label += " (" + driven + ")"; }
     // The HTML surface and the generic dropdown renderer consume the same
     // authored dimensions. A Twin can replace these values in its policy.
     result.dropdown_width = "380px";

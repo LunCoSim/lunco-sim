@@ -9,8 +9,8 @@ pub mod commands;
 pub mod math;
 
 pub use commands::{
-    AnimateOrbitCameraDirection, FocusTarget, FollowTarget, ReturnFromOrbit, SetCameraFollow,
-    SetCameraInput, SetCameraLookAt,
+    AnimateOrbitCameraDirection, FocusTarget, FollowTarget, MoveAvatarToCamera, ReturnFromOrbit,
+    SetCameraFollow, SetCameraInput, SetCameraLookAt,
 };
 
 /// Project authored camera identities into concise, deterministic UI labels.

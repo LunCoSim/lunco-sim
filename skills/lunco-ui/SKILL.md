@@ -79,7 +79,8 @@ View → HUDs visibility controls retain parameters while hidden. Built-in and T
 open while browsing and selecting; **Done** or an outside click dismisses it. Each instance has
 its own position, dimensions, visibility and parameters. No document
 or dock tab opens. A Twin calls `SetGraphHud { signals, visible: true }`, where
-signals contain explicit `target_gid`, `signal` and `caption` entries. Inspect
+signals contain explicit `target_gid`, `signal` and `caption` entries. Pass the
+same entry shape in `choices` to limit the picker to one object. Inspect
 with `InspectGraphHud` (the `huds` collection); style its native plot ids with
 `ConfigureLinePlot`. Omitting `hud` addresses the primary HUD. Allocate others
 with `CreateGraphHud` and close them with `RemoveGraphHud`.

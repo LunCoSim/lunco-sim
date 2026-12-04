@@ -27,6 +27,9 @@ pub struct SetGraphHud {
     pub hud: Option<u64>,
     pub visible: Option<bool>,
     pub signals: Option<Vec<SignalGridEntry>>,
+    /// Limit the Parameters picker to these channels, such as one selected
+    /// object's. An empty list restores the full catalog.
+    pub choices: Option<Vec<SignalGridEntry>>,
     /// One or two columns, at most the selected parameter count.
     pub columns: Option<u32>,
     /// Card dimensions in logical pixels, including its frame.
@@ -42,6 +45,7 @@ pub struct SetGraphHud {
 struct GraphHud {
     visibility_override: Option<bool>,
     grid: Option<u64>,
+    choices: Vec<SignalGridEntry>,
     size: egui::Vec2,
     position: Option<egui::Pos2>,
     apply_size: bool,
@@ -53,6 +57,7 @@ impl Default for GraphHud {
         Self {
             visibility_override: Some(false),
             grid: None,
+            choices: Vec::new(),
             size: egui::vec2(640.0, 360.0),
             position: None,
             apply_size: true,
@@ -394,6 +399,9 @@ fn configure_hud(
     } else if request.columns.is_some() {
         return Err("include the selected signals when changing the column count".into());
     }
+    if let Some(choices) = &request.choices {
+        hud.choices = choices.clone();
+    }
     if let Some(visible) = request.visible {
         hud.visibility_override = Some(visible);
     }
@@ -557,6 +565,37 @@ pub fn graph_hud_menu_ui(ui: &mut egui::Ui, ctx: &mut MenuCtx<'_>, available: bo
     if ui.button("+ New graph HUD").clicked() {
         ctx.trigger(CreateGraphHud {});
     }
+}
+
+/// Pick among the channels the HUD's caller offered.
+fn choice_picker(
+    ui: &mut egui::Ui,
+    choices: &[SignalGridEntry],
+    selected: &[SignalGridEntry],
+) -> Option<Vec<SignalGridEntry>> {
+    let mut changed = None;
+    ui.set_width(280.0);
+    for choice in choices {
+        let existing = selected
+            .iter()
+            .position(|old| old.target_gid == choice.target_gid && old.signal == choice.signal);
+        let mut checked = existing.is_some();
+        let enabled = checked || selected.len() < MAX_PARAMETERS;
+        if ui
+            .add_enabled(enabled, egui::Checkbox::new(&mut checked, &choice.caption))
+            .clicked()
+        {
+            let mut next = selected.to_vec();
+            match existing {
+                Some(index) => {
+                    next.remove(index);
+                }
+                None => next.push(choice.clone()),
+            }
+            changed = Some(next);
+        }
+    }
+    changed
 }
 
 /// Browse the shared native catalog by source and composed component path.
@@ -804,6 +843,9 @@ fn controls(ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>, hud_id: u64, hud: &GraphH
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
             )
             .ui(ui, |ui| match &entries {
+                Ok(entries) if !hud.choices.is_empty() => {
+                    requested = choice_picker(ui, &hud.choices, entries);
+                }
                 Ok(entries) => requested = parameter_picker(ui, ctx, hud_id, entries),
                 Err(error) => {
                     ui.label(error);
