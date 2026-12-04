@@ -207,7 +207,11 @@ topology. Document edit validation remains owned by the document tools.
 
 Every Avian sensor transition emits `SENSOR_ENTER` or `SENSOR_EXIT`, with the
 sensor GID in `TelemetryEvent.source` and the moving body's GID in the event
-value. This identity-based event does not require a `TriggerZone` label. A
+value. The events are occupancy edges of that identity: a body whose child
+colliders are unregistered enters once, when its first collider touches the
+sensor, and exits once, when its last collider leaves. Avian's contact graph is
+the occupancy owner, so `SensorOccupants` and the events agree. This
+identity-based event does not require a `TriggerZone` label. A
 non-empty label additionally emits `enter:<zone>` or `exit:<zone>` for authored
 geofence policies that use names. The route program matches named events for authored zones and uses the exact
 sensor identity for a generated native waypoint. An enter event is accepted

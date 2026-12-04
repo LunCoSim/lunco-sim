@@ -827,7 +827,8 @@ policy out of the Rust engine core:
    behavior kernel; Rhai authors the policy and callbacks.
 2. **Events and Sensors** — `TelemetryEvent` reaches `on_event`; every Avian
    sensor transition publishes `SENSOR_ENTER` / `SENSOR_EXIT`, keyed by sensor
-   GID with the moving body's GID as value. A non-empty `TriggerZone` label also
+   GID with the moving body's GID as value, once per occupancy edge of that
+   identity rather than once per collider. A non-empty `TriggerZone` label also
    publishes `enter:<zone>` / `exit:<zone>` for authored named-geofence policy.
    Rhai maps generic sensor identity to lesson or mission events; the physics
    bridge does not decide that a waypoint was reached.
