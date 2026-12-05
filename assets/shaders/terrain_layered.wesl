@@ -10,25 +10,27 @@ import bevy_pbr::render::{
 };
 import super::horizon_march::terrain_horizon_visibility;
 import super::lunar_brdf::regolith_factor;
-import super::terrain_surface::{aa_fade, bump_layer, decode_dem_normal, dem_normal_to_world, filter_detail_roughness, layer_height, ramp, surface_fbm, terrain_set_sun_response, terrain_detail_normal_to_local, terrain_detail_normal_to_world, terrain_detail_position, terrain_continuation_gradients, terrain_continuation_weight, terrain_local_overlap_weight, terrain_map_weights, terrain_authored_normal_weight, terrain_relief_residual, terrain_surface_occlusion, surface_annotation_tints, SurfaceAnnotationTints};
+import super::regolith_detail::{apply_regolith_detail_normal, regolith_detail_tone, sample_regolith_detail};
+import super::terrain_surface::{decode_dem_normal, dem_normal_to_world, terrain_set_sun_response, terrain_detail_normal_to_world, terrain_detail_position, terrain_continuation_gradients, terrain_continuation_weight, terrain_local_overlap_weight, terrain_map_weights, terrain_authored_normal_weight, terrain_relief_residual, terrain_surface_occlusion, surface_annotation_tints, SurfaceAnnotationTints};
 
 //!@capability lunco.surface-annotations.v1
 //! Layered lunar terrain material — `regolith.wesl` + non-destructive map layers.
 //!
 //!@interface lunco.lunar-surface-continuation.v1
 //!
-//! The procedural regolith (DEM-anchored micro detail + lunar BRDF + heightfield
-//! shadow march) is the **floor**: even where a layer map is low-res or absent
-//! the rover camera still sees real close-range detail. Larger procedural relief
-//! remains available for non-measured regolith, while measured DEM geometry owns
-//! its landform normals. Footprint-filtered sub-metre clumps and grain remain
-//! shading detail on measured terrain. On top ride UV-registered raster **layers**
+//! The ground floor is the lunar BRDF, the heightfield shadow march and a
+//! repeatable regolith detail surface (detail bindings 17–22): either an
+//! authored scan or the engine's statistically synthesized regolith (fractal
+//! roughness, an equilibrium small-crater population and clods). Its mipmaps
+//! filter every sub-DEM band continuously, so the rover camera sees close
+//! detail and distant ground without separately faded noise bands. Measured DEM
+//! geometry owns landform normals. On top ride UV-registered raster **layers**
 //! (design `terrain-layered-pipeline-design.md`
 //! Part C.2), each blended by a reflected `weight_*` knob:
 //!
 //!   * albedo  (binding 2/3) — real colour raster (e.g. the NASA lunar mosaic
 //!     downloaded via `Assets.toml`); it owns the colour frequencies it resolves.
-//!     Filtered sub-texel grain adds close detail around that colour's mean.
+//!     The detail surface adds close tone around that colour's mean.
 //!   * mineral (binding 4/5) — classification/analysis OVERLAY (e.g. the LROC
 //!     slope map): composited UNLIT after lighting/shadowing, so it stays
 //!     readable in shadow (doc 18 §4 — overlays are data, not material).
@@ -47,30 +49,8 @@ import super::terrain_surface::{aa_fade, bump_layer, decode_dem_normal, dem_norm
 
 //!@ui      albedo            color       "Albedo"
 //!@default albedo            0.13,0.13,0.13
-//!@ui      micro_scale       8 80        "Regolith micro scale (/m)"
-//!@default micro_scale       35
-//!@ui      micro_bump        0 0.05      "Regolith micro-relief amplitude (m)"
-//!@default micro_bump        0.0005
-//!@ui      micro_albedo      0 0.2       "Regolith micro-albedo strength"
-//!@default micro_albedo      0.12
 //!@ui      roughness         0 1         "Base regolith roughness"
 //!@default roughness         0.88
-//!@ui      macro_clump_scale 1 20        "Macro clump scale (/m)"
-//!@default macro_clump_scale 8
-//!@ui      macro_bump        0 0.3       "Macro bump strength"
-//!@default macro_bump        0.002
-//!@ui      mid_scale         0.02 1      "Mid hummock scale (/m)"
-//!@default mid_scale         0.15
-//!@ui      mid_bump          0 1.5       "Mid hummock strength"
-//!@default mid_bump          0.01
-//!@ui      fine_scale        50 400      "Fine grain scale (/m)"
-//!@default fine_scale        180
-//!@ui      fine_bump         0 0.1       "Fine grain strength"
-//!@default fine_bump         0.0005
-//!@ui      rough_mix         0 1         "Roughness mix"
-//!@default rough_mix         0.35
-//!@ui      mottle            0 0.6       "Albedo mottle"
-//!@default mottle            0.02
 // --- layer blend weights (0 = layer off → pure procedural) -----------------
 //!@ui      weight_albedo     0 1         "Albedo map weight"
 //!@default weight_albedo     0
@@ -152,21 +132,16 @@ import super::terrain_surface::{aa_fade, bump_layer, decode_dem_normal, dem_norm
 //!@default detail_rough_weight 0.0
 //!@ui detail_ao_weight 0.0 1.0 "Detail ambient occlusion weight"
 //!@default detail_ao_weight 0.0
+// Engine-synthesized regolith detail (lunco-terrain-surface `regolith_detail`)
+// occupies the detail roles when USD binds no scan. Its rasters are physical
+// surface data, so they apply at full weight.
+//!@engine  regolith_detail_on
+//!@default regolith_detail_on 0
 
 struct Material {
     albedo:            vec3<f32>,
-    micro_scale:       f32,
-    micro_bump:        f32,
-    micro_albedo:      f32,
     roughness:         f32,
-    macro_clump_scale: f32,
-    macro_bump:        f32,
-    mid_scale:         f32,
-    mid_bump:          f32,
-    fine_scale:        f32,
-    fine_bump:         f32,
-    rough_mix:         f32,
-    mottle:            f32,
+    regolith_detail_on: f32, // engine-filled: synthesized regolith occupies the detail roles
     weight_albedo:     f32,
     weight_mineral:    f32,
     weight_rough:      f32,
@@ -264,40 +239,8 @@ var continuation_albedo_tex: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(14)
 var continuation_surface_tex: texture_2d<f32>;
 
-// Blend shared random offsets at lattice corners. Adjacent cells use the
-// same corner samples, so a physical-scale detail map loses its visible square
-// repeat without seams. Preserve explicit derivatives and native mip filtering.
-fn detail_offset(cell: vec2<i32>) -> vec2<f32> {
-    let p = vec2<f32>(cell);
-    let seed = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-    return fract(sin(seed) * 43758.5453);
-}
-
-fn sample_regolith_detail(tex: texture_2d<f32>, smp: sampler,
-    uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
-    let base = vec2<i32>(floor(uv));
-    let f = fract(uv);
-    let blend = f * f * (vec2(3.0) - 2.0 * f);
-    let a = textureSampleGrad(tex, smp, uv + detail_offset(base), dx, dy);
-    let b = textureSampleGrad(tex, smp, uv + detail_offset(base + vec2<i32>(1, 0)), dx, dy);
-    let c = textureSampleGrad(tex, smp, uv + detail_offset(base + vec2<i32>(0, 1)), dx, dy);
-    let d = textureSampleGrad(tex, smp, uv + detail_offset(base + vec2<i32>(1, 1)), dx, dy);
-    return mix(mix(a, b, blend.x), mix(c, d, blend.x), blend.y);
-}
-
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
-    let macro_scale = mat.macro_clump_scale;
-    let fine_scale  = mat.fine_scale;
-    let micro_scale = mat.micro_scale;
-    let macro_bump  = mat.macro_bump;
-    let fine_bump   = mat.fine_bump;
-    let micro_bump  = mat.micro_bump;
-    let micro_albedo = mat.micro_albedo;
-    let rough_mix   = mat.rough_mix;
-    let mid_scale   = mat.mid_scale;
-    let mid_bump    = mat.mid_bump;
-    let mottle      = mat.mottle;
     // Local maps have no observations outside their crop. Fade their influence
     // across the registered transition instead of extending edge texels over
     // the regional surface.
@@ -320,61 +263,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         local_color_weight = mix(local_map_weight, local_overlap_weight, clamp(regional_sample.a, 0.0, 1.0));
     }
     let authored_albedo_weight = clamp(mat.weight_albedo, 0.0, 1.0) * local_color_weight;
-    let procedural_albedo_weight = 1.0 - authored_albedo_weight;
     var albedo = mat.albedo;
     var site_material_weight = 0.0;
 
     let world_p = in.world_position.xyz;
     var detail_p = world_p;
-    var detail_n = normalize(in.world_normal);
     @if((VERTEX_UVS_A)) detail_p = terrain_detail_position(in.uv, mat.terrain_half_extent);
-    @if((VERTEX_UVS_A)) detail_n = terrain_detail_normal_to_local(detail_n, in.instance_index);
     let pw = length(fwidth(detail_p));
-    let fine_fade  = aa_fade(fine_scale, pw);
-    let macro_fade = aa_fade(macro_scale, pw);
-    let mid_fade   = aa_fade(mid_scale, pw);
-    let micro_fade = aa_fade(micro_scale, pw);
 
-    // Footprint-filtered micro-detail is the shading-only close-range floor.
-    var mid_h = 0.5;
-    var macro_h = 0.5;
-    var fine_h = 0.5;
-    var micro_h = 0.5;
-    if (micro_fade > 0.0) {
-        detail_n = bump_layer(detail_n, detail_p, micro_scale, 1, 0.5, 0.1, 0.9, micro_bump, pw, &micro_h);
-    }
-    // Measured geometry owns landform relief. Sub-metre clumps and grain remain
-    // shading detail; the mid band is reserved for non-measured surfaces.
-    if (mat.terrain_geometry_on < 0.5 && mid_fade > 0.0) {
-        detail_n = bump_layer(detail_n, detail_p, mid_scale, 4, 0.55, 0.35, 0.65, mid_bump, pw, &mid_h);
-    }
-    if (macro_fade > 0.0) {
-        detail_n = bump_layer(detail_n, detail_p, macro_scale, 2, 0.6, 0.1, 0.9, macro_bump, pw, &macro_h);
-    }
-    if (fine_fade > 0.0) {
-        detail_n = bump_layer(detail_n, detail_p, fine_scale, 3, 0.5, 0.1, 0.9, fine_bump, pw, &fine_h);
-    }
-
-    var n = detail_n;
-    @if((VERTEX_UVS_A)) n = terrain_detail_normal_to_world(detail_n, in.instance_index);
-
-    // Large-scale procedural colour is a fallback only. With an authored
-    // orthophoto, adding independent per-metre variation over it makes the
-    // surface change between unrelated tones as the camera footprint and LOD
-    // change. Sub-texel grain, normals, and roughness remain independent.
-    if (procedural_albedo_weight > 0.0) {
-        let dust_fade = aa_fade(0.008, pw);
-        if (dust_fade > 0.0) {
-            let dust = surface_fbm(detail_p * 0.008, 2, 0.5);
-            albedo *= 1.0 + (dust - 0.5) * 0.04 * dust_fade * procedural_albedo_weight;
-        }
-        albedo *= 1.0
-            + (mix(0.5, mid_h, mid_fade) - 0.5)
-                * mottle
-                * procedural_albedo_weight;
-    }
-    let macro_rough = mix(0.5, macro_h, macro_fade);
-    var roughness = clamp(mat.roughness + (macro_rough - 0.5) * rough_mix, 0.05, 1.0);
+    // Sub-DEM relief comes from the repeatable detail maps below; the mesh
+    // normal carries the measured landform.
+    var n = normalize(in.world_normal);
+    var roughness = clamp(mat.roughness, 0.05, 1.0);
 
     @if((VERTEX_UVS_A)) if (mat.regional_albedo_on > 0.5) {
         if (regional_sample.a > 1e-5) {
@@ -515,56 +415,33 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // the streamed path. Authored normal maps intentionally do not supply it.
     @if((VERTEX_UVS_A)) albedo *= 1.0 + (map_n.a - 0.5) * (0.6 * map_weight_tone);
 
-    // Site imagery owns broad color and the DEM owns landform normals. Detail
-    // maps add meter-scaled material variation without changing that geometry.
-    let detail_uv = vec2(detail_p.x, -detail_p.z) / max(mat.detail_tile_size_m, 0.001);
-    let detail_dx = dpdx(detail_uv);
-    let detail_dy = dpdy(detail_uv);
-    if (mat.detail_albedo_weight > 0.0) {
-        let detail_color = sample_regolith_detail(detail_albedo_tex, detail_sampler,
-            detail_uv, detail_dx, detail_dy).rgb;
-        let luminance = dot(detail_color, vec3(0.2126, 0.7152, 0.0722));
-        let relative_tone = clamp(luminance / max(mat.detail_albedo_mean, 0.001), 0.25, 4.0);
-        albedo *= mix(1.0, relative_tone, clamp(mat.detail_albedo_weight, 0.0, 1.0));
+    // Site imagery owns broad color and the DEM owns landform normals. The
+    // repeatable detail maps carry every sub-DEM scale of the ground as one
+    // surface: mip filtering removes each band continuously as it drops below a
+    // pixel, so near and far ground share one appearance without band fades.
+    let regolith = mat.regolith_detail_on > 0.5;
+    let detail_albedo_weight = select(clamp(mat.detail_albedo_weight, 0.0, 1.0), 1.0, regolith);
+    let detail_normal_strength = select(mat.detail_normal_strength, 1.0, regolith);
+    let detail_rough_weight = select(clamp(mat.detail_rough_weight, 0.0, 1.0), 1.0, regolith);
+    let detail_ao_weight = select(clamp(mat.detail_ao_weight, 0.0, 1.0), 1.0, regolith);
+    let with_normal = detail_normal_strength > 0.0;
+    let with_surface = detail_rough_weight > 0.0 || detail_ao_weight > 0.0;
+    if (detail_albedo_weight > 0.0 || with_normal || with_surface) {
+        let detail_uv = vec2(detail_p.x, -detail_p.z) / max(mat.detail_tile_size_m, 0.001);
+        let detail = sample_regolith_detail(detail_albedo_tex, detail_normal_tex,
+            detail_surface_tex, detail_sampler, detail_uv, dpdx(detail_uv), dpdy(detail_uv),
+            with_normal, with_surface);
+        albedo *= regolith_detail_tone(detail, mat.detail_albedo_mean, detail_albedo_weight);
+        if (with_normal) {
+            var axis_x = vec3(1.0, 0.0, 0.0);
+            @if((VERTEX_UVS_A)) axis_x = normalize(mesh_functions::get_world_from_local(in.instance_index)[0].xyz);
+            n = apply_regolith_detail_normal(n, axis_x, detail.normal, detail_normal_strength);
+        }
+        if (with_surface) {
+            roughness = clamp(mix(roughness, detail.surface.r, detail_rough_weight), 0.05, 1.0);
+            @if((VERTEX_UVS_A)) map_ao *= mix(1.0, detail.surface.g, detail_ao_weight);
+        }
     }
-    if (mat.detail_normal_strength > 0.0) {
-        let ts = sample_regolith_detail(detail_normal_tex, detail_sampler,
-            detail_uv, detail_dx, detail_dy).xyz * 2.0 - vec3(1.0);
-        var axis_x = vec3(1.0, 0.0, 0.0);
-        @if((VERTEX_UVS_A)) axis_x = normalize(mesh_functions::get_world_from_local(in.instance_index)[0].xyz);
-        let tangent = normalize(axis_x - n * dot(axis_x, n));
-        let bitangent = normalize(cross(n, tangent));
-        let strength = mat.detail_normal_strength;
-        n = normalize(tangent * ts.x * strength + bitangent * ts.y * strength + n * max(ts.z, 0.05));
-    }
-    if (mat.detail_rough_weight > 0.0 || mat.detail_ao_weight > 0.0) {
-        let detail_surface = sample_regolith_detail(detail_surface_tex, detail_sampler,
-            detail_uv, detail_dx, detail_dy);
-        roughness = clamp(mix(roughness, detail_surface.r,
-            clamp(mat.detail_rough_weight, 0.0, 1.0)), 0.05, 1.0);
-        @if((VERTEX_UVS_A)) map_ao *= mix(1.0, detail_surface.g, clamp(mat.detail_ao_weight, 0.0, 1.0));
-    }
-
-    // Resolved sub-texel grain modulates the material colour around its mean.
-    // The same stable position and footprint fade used for its normal prevent
-    // view-dependent speckle; broad colour remains owned by the orthophoto.
-    if (micro_albedo > 0.0) {
-        var grain_source_weight = vec3(1.0);
-        @if((VERTEX_UVS_A)) let albedo_texel_m = 2.0 * mat.terrain_half_extent / f32(textureDimensions(albedo_tex).x);
-        @if((VERTEX_UVS_A)) grain_source_weight = mix(vec3(1.0),
-            smoothstep(vec3(1.0), vec3(2.0),
-                vec3(macro_scale, micro_scale, fine_scale) * albedo_texel_m), authored_albedo_weight);
-        let grain = vec3(macro_h - 0.5, micro_h - 0.5, fine_h - 0.5)
-            * vec3(macro_fade, micro_fade, fine_fade) * grain_source_weight;
-        albedo *= 1.0 + micro_albedo * dot(grain, vec3(0.5, 0.35, 0.15));
-    }
-
-    // Keep the high-frequency normal detail stable as it leaves the pixel
-    // footprint. Its unresolved slope variance becomes GGX roughness instead
-    // of vanishing at the anti-aliasing fade.
-    roughness = filter_detail_roughness(roughness, micro_bump, micro_scale, 1, 0.5, pw);
-    roughness = filter_detail_roughness(roughness, macro_bump, macro_scale, 2, 0.6, pw);
-    roughness = filter_detail_roughness(roughness, fine_bump, fine_scale, 3, 0.5, pw);
 
     var pbr_input = pbr_types::pbr_input_new();
     pbr_input.flags = mesh[in.instance_index].flags;

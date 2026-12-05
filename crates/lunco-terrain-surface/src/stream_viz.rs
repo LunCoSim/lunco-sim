@@ -9595,7 +9595,7 @@ mod draw_partition_tests {
 
         assert_eq!(look.shader, "lunco://shaders/terrain_debug.wesl");
         assert_eq!(look.values().get("lod"), Some(&ParamValue::F32(4.0)));
-        assert!(!look.values().contains_key("micro_scale"));
+        assert!(!look.values().contains_key("terrain_geometry_on"));
     }
 
     #[test]

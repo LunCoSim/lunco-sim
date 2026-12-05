@@ -506,8 +506,15 @@ fn bind_shader_render_components(
 ///
 /// Slot-by-slot identity compare, so a driven TEXTURED look can take the
 /// param-only update path. A textured look retains its material when its
-/// resolved image identities are unchanged.
-fn textures_match(m: &ShaderMaterial, look: &ShaderLook, rasters: &ShaderImageAssets) -> bool {
+/// resolved image identities are unchanged. A detail slot holding the engine's
+/// synthesized regolith matches a look that authors no detail texture; the
+/// regolith binder owns that slot.
+fn textures_match(
+    m: &ShaderMaterial,
+    look: &ShaderLook,
+    rasters: &ShaderImageAssets,
+    regolith: Option<&lunco_materials::RegolithDetail>,
+) -> bool {
     use TextureLayer::*;
     [
         Height,
@@ -545,12 +552,15 @@ fn textures_match(m: &ShaderMaterial, look: &ShaderLook, rasters: &ShaderImageAs
             DetailSurface => &m.detail_surface_map,
             Displacement => &m.displacement_map,
         };
-        slot.as_ref().map(Handle::id)
-            == look
-                .textures
-                .get(layer)
-                .and_then(|image| rasters.get(image))
-                .map(Handle::id)
+        let want = look
+            .textures
+            .get(layer)
+            .and_then(|image| rasters.get(image))
+            .map(Handle::id);
+        let engine_detail = matches!(layer, DetailAlbedo | DetailNormal | DetailSurface)
+            && want.is_none()
+            && crate::regolith_detail::is_engine_detail(slot.as_ref(), regolith);
+        engine_detail || slot.as_ref().map(Handle::id) == want
     })
 }
 
@@ -709,6 +719,7 @@ fn rebind_changed_shader_look(
     shaders: Option<Res<Assets<Shader>>>,
     images: Option<Res<Assets<Image>>>,
     schemas: Res<crate::ShaderSchemas>,
+    regolith: Option<Res<lunco_materials::RegolithDetail>>,
     mut commands: Commands,
     mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
     mut shader_cache: ResMut<ShaderSourceCache>,
@@ -786,7 +797,7 @@ fn rebind_changed_shader_look(
                 };
                 let structural = existing.shader.id() != want_shader_id
                     || existing.vertex_shader.as_ref().map(Handle::id) != want_vertex_shader_id
-                    || !textures_match(&existing, look, &rasters);
+                    || !textures_match(&existing, look, &rasters, regolith.as_deref());
                 if structural {
                     let handles = match shader_load_handles(look, &asset_server) {
                         Ok(handles) => handles,

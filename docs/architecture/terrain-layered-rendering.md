@@ -42,6 +42,28 @@ reflected material block holds 512 bytes; fragment and geomorph layouts agree.
 Source scans remain declared Twin assets, downloaded into `.cache` through the
 asset manager, with provenance and hashes retained in `Assets.toml`.
 
+When USD binds no detail scan, the engine fills the three detail roles with
+synthesized regolith. `lunco_terrain_core::regolith_detail` builds one periodic
+height field from lunar surface statistics: a self-affine roughness spectrum
+(Hurst 0.8, spectral synthesis on the torus), an equilibrium small-crater
+population (`N(>D) = 10^-1.1 D^-2` per m², mostly degraded) and power-law clods.
+Normals, horizon ambient occlusion, roughness and tone all derive from that one
+field. `lunco-terrain-surface` `regolith_detail` bakes it once per Graphics
+resolution (`terrain_regolith_detail_resolution`) on a worker, persists it in
+the content-addressed cache namespace `terrain/regolith`, and publishes the
+application-lifetime `lunco_materials::RegolithDetail` resource. The
+`lunco-render-bevy` regolith binder fills the detail roles of every
+`ShaderMaterial` whose shader declares the engine flag `regolith_detail_on`
+(`terrain_layered.wesl` and `regolith.wesl`) and sets the flag, which applies
+the maps at full weight; an authored scan in any detail role keeps its own
+weights and the flag stays off. The look reconciler treats an engine-filled
+slot as matching a look without detail textures, so live parameter updates do
+not rebuild the material. Both shaders sample through the shared
+`regolith_detail.wesl` module by hex tiling with per-cell rotation, so the 8 m
+repeat is not visible, and the mipmaps filter every sub-DEM scale continuously
+instead of fading independent noise bands. Until the bake lands the surfaces
+render without detail; nothing waits for it.
+
 ## Terrain material decision record (2026-09-21)
 
 The current source inventory has one authored terrain appearance contract, one
@@ -300,23 +322,14 @@ diagnostic replacement:
    owns the measured normal band for visible lighting whenever it is present.
    The tile mesh normal is the geometric fallback for materials without that
    map; it must not be mixed into a mapped DEM's lighting law because its
-   interpolation changes at a CDLOD boundary. A separate footprint-filtered
-   sub-metre clump and grain normal is allowed on every DEM as shading-only
-   detail. It does not modify height or collision and fades before it aliases.
-   The layered material recovers the grain tangent slope independently of the
-   geometric normal and projects it onto the selected DEM-map normal. Raising
-   the map weight to one therefore preserves grain while removing tile-normal
-   interpolation from the landform band.
-   Analytic noise gradients evaluate each layer once. Relief uses a cubic height
-   remap with continuous slopes at its clipping thresholds; colour-only ramps
-   remain linear. Each FBM octave filters its own footprint between two and four
-   pixels per noise period, retaining resolvable close grain while suppressing
-   finer slopes. Filtered octaves converge to their mean without renormalizing
-   the remaining spectrum. An estimate of the removed per-octave slope variance
-   transfers into GGX roughness using the same squared resolution weights. Authored
-   `inputs:roughness` owns the base, with centred clump variation. The mid
-   procedural hummock band is restricted to non-measured surfaces, so it cannot
-   duplicate measured landforms.
+   interpolation changes at a CDLOD boundary. Sub-DEM regolith (grain, clods
+   and small craters) is shading-only detail from the repeatable detail roles.
+   It does not modify height or collision, and its mipmaps filter every scale
+   continuously. The layered material applies the detail tangent normal on top
+   of the selected DEM-map normal, so raising the map weight to one preserves the
+   detail while removing tile-normal interpolation from the landform band. Authored
+   `inputs:roughness` owns the base roughness; the detail surface map carries
+   the powder/clod roughness contrast.
    When USD supplies an illumination-bearing grayscale orthophoto, the native
    asset pipeline's `kind = "albedo"` bake removes its low-frequency source
    illumination, anchors local detail at a neutral regolith value, sRGB-encodes
@@ -324,15 +337,10 @@ diagnostic replacement:
    linear. The terrain shaders use that authored material directly at its
    weight; they do not apply an orthophoto transfer at runtime. `kind = "map"`
    remains an analysis/display product and is not a valid direct albedo input.
-   The static layered path scales its broad procedural dust/mottle colour by
-   `1 - weight_albedo`. The measured raster owns the colour frequencies it
-   resolves. Authored `micro_albedo` modulates its mean only for grain periods
-   smaller than a raster texel, with a smooth frequency gate derived from the
-   bound albedo dimensions and terrain width. Clump, micro and fine colour
-   bands share the already evaluated relief samples, each with its own footprint
-   and raster-frequency gate; a disappearing fine band does not remove resolved
-   clump texture. The same stable coordinates and
-   pixel-footprint fade filter grain colour and normals. Relief normals,
+   The measured raster owns the colour frequencies it resolves. The repeatable
+   detail surface multiplies it by tone relative to its own mean, so broad
+   colour is unchanged and only sub-texel variation is added; its mipmaps
+   filter colour and normals together. Relief normals,
    roughness, ambient occlusion, and photometry remain independent, so camera
    footprint or CDLOD replacement cannot introduce unrelated colour changes.
    The packed surface map's G channel is ambient occlusion and is sent to

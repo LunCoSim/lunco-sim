@@ -1,0 +1,123 @@
+//! Repeatable regolith detail sampling shared by the regolith surface shaders.
+//!
+//! The rasters are the engine's synthesized regolith (or an authored detail
+//! scan): one periodic tile carrying grain, clods and small craters as a single
+//! surface. Mip filtering removes each scale continuously as it falls below a
+//! pixel, so no distance bands or fades are needed.
+//!
+//! The tile is sampled by hex tiling (Mikkelsen 2022, "Practical Real-Time
+//! Hex-Tiling"): each point blends three hexagonal cells, and each cell reads the
+//! tile at its own random rotation and offset, so the square repeat disappears
+//! without seams. Blend weights are sharpened by the albedo contrast of each
+//! sample, which keeps the blend from washing grains and crater rims into a flat
+//! average. One weight set drives all maps so colour, normal and occlusion stay
+//! registered. Explicit rotated derivatives keep native mip and anisotropic
+//! filtering across cell boundaries.
+
+struct DetailSample {
+    albedo: vec3<f32>,
+    // Tangent-space normal in the caller's detail frame.
+    normal: vec3<f32>,
+    // R = roughness, G = ambient occlusion.
+    surface: vec4<f32>,
+}
+
+fn hex_cell_random(cell: vec2<i32>) -> vec3<f32> {
+    let p = vec2<f32>(cell);
+    return fract(sin(vec3(
+        dot(p, vec2(127.1, 311.7)),
+        dot(p, vec2(269.5, 183.3)),
+        dot(p, vec2(419.2, 371.9)),
+    )) * 43758.5453);
+}
+
+// Rotated, offset coordinates of one hex cell's sample. Returns the rotation as
+// (cos, sin) so tangent normals can be turned back into the detail frame.
+fn hex_cell_uv(uv: vec2<f32>, cell: vec2<i32>) -> vec4<f32> {
+    let centre = vec2(f32(cell.x) + 0.5 * f32(cell.y), 0.8660254 * f32(cell.y)) / 3.4641016;
+    let r = hex_cell_random(cell);
+    let angle = r.x * 6.2831853;
+    let cs = vec2(cos(angle), sin(angle));
+    let d = uv - centre;
+    let rotated = vec2(cs.x * d.x - cs.y * d.y, cs.y * d.x + cs.x * d.y);
+    return vec4(rotated + centre + r.yz, cs);
+}
+
+fn rotate_grad(v: vec2<f32>, cs: vec2<f32>) -> vec2<f32> {
+    return vec2(cs.x * v.x - cs.y * v.y, cs.y * v.x + cs.x * v.y);
+}
+
+fn sample_detail_cell(
+    albedo_tex: texture_2d<f32>, normal_tex: texture_2d<f32>, surface_tex: texture_2d<f32>,
+    detail_sampler: sampler, uv: vec2<f32>, cell: vec2<i32>, dx: vec2<f32>, dy: vec2<f32>,
+    with_normal: bool, with_surface: bool,
+) -> DetailSample {
+    let c = hex_cell_uv(uv, cell);
+    let cs = c.zw;
+    let gx = rotate_grad(dx, cs);
+    let gy = rotate_grad(dy, cs);
+    var s: DetailSample;
+    s.albedo = textureSampleGrad(albedo_tex, detail_sampler, c.xy, gx, gy).rgb;
+    s.normal = vec3(0.0, 0.0, 1.0);
+    if (with_normal) {
+        let ts = textureSampleGrad(normal_tex, detail_sampler, c.xy, gx, gy).xyz * 2.0 - vec3(1.0);
+        // Undo the cell rotation: the sampled slope is expressed in rotated axes.
+        s.normal = vec3(cs.x * ts.x + cs.y * ts.y, -cs.y * ts.x + cs.x * ts.y, ts.z);
+    }
+    s.surface = vec4(1.0);
+    if (with_surface) {
+        s.surface = textureSampleGrad(surface_tex, detail_sampler, c.xy, gx, gy);
+    }
+    return s;
+}
+
+/// Sample the detail tile at `uv` (tile units) with screen derivatives `dx`/`dy`.
+fn sample_regolith_detail(
+    albedo_tex: texture_2d<f32>, normal_tex: texture_2d<f32>, surface_tex: texture_2d<f32>,
+    detail_sampler: sampler, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>,
+    with_normal: bool, with_surface: bool,
+) -> DetailSample {
+    let st = uv * 3.4641016;
+    let skewed = vec2(st.x - 0.57735027 * st.y, 1.15470054 * st.y);
+    let base = vec2<i32>(floor(skewed));
+    let f = fract(skewed);
+    let z = 1.0 - f.x - f.y;
+    let s = step(0.0, -z);
+    let s2 = 2.0 * s - 1.0;
+    var w = vec3(-z * s2, s - f.y * s2, s - f.x * s2);
+    let si = i32(s);
+    let a = sample_detail_cell(albedo_tex, normal_tex, surface_tex, detail_sampler,
+        uv, base + vec2(si, si), dx, dy, with_normal, with_surface);
+    let b = sample_detail_cell(albedo_tex, normal_tex, surface_tex, detail_sampler,
+        uv, base + vec2(si, 1 - si), dx, dy, with_normal, with_surface);
+    let c = sample_detail_cell(albedo_tex, normal_tex, surface_tex, detail_sampler,
+        uv, base + vec2(1 - si, si), dx, dy, with_normal, with_surface);
+    let luminance = vec3(
+        dot(a.albedo, vec3(0.2126, 0.7152, 0.0722)),
+        dot(b.albedo, vec3(0.2126, 0.7152, 0.0722)),
+        dot(c.albedo, vec3(0.2126, 0.7152, 0.0722)));
+    w = w * mix(vec3(1.0), luminance / max(dot(luminance, vec3(1.0 / 3.0)), 1e-4), 0.6);
+    w = pow(max(w, vec3(0.0)), vec3(7.0));
+    w = w / max(w.x + w.y + w.z, 1e-6);
+    var out: DetailSample;
+    out.albedo = a.albedo * w.x + b.albedo * w.y + c.albedo * w.z;
+    out.normal = normalize(a.normal * w.x + b.normal * w.y + c.normal * w.z);
+    out.surface = a.surface * w.x + b.surface * w.y + c.surface * w.z;
+    return out;
+}
+
+/// Albedo multiplier that applies the detail's relative tone around its mean,
+/// so the material keeps its own broad reflectance.
+fn regolith_detail_tone(detail: DetailSample, albedo_mean: f32, weight: f32) -> f32 {
+    let luminance = dot(detail.albedo, vec3(0.2126, 0.7152, 0.0722));
+    let relative_tone = clamp(luminance / max(albedo_mean, 0.001), 0.25, 4.0);
+    return mix(1.0, relative_tone, weight);
+}
+
+/// Perturb `n` by a tangent-space detail normal. `axis_x` is the detail
+/// frame's +U direction in the same space as `n`.
+fn apply_regolith_detail_normal(n: vec3<f32>, axis_x: vec3<f32>, ts: vec3<f32>, strength: f32) -> vec3<f32> {
+    let tangent = normalize(axis_x - n * dot(axis_x, n));
+    let bitangent = normalize(cross(n, tangent));
+    return normalize(tangent * ts.x * strength + bitangent * ts.y * strength + n * max(ts.z, 0.05));
+}

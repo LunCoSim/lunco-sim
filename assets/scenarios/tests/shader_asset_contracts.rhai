@@ -191,7 +191,7 @@ fn on_tick(me, ctx) {
         #{ name: "v_scale", type: "F32" },
     ], this.preflight.reports) { failures.push(failure); }
     for failure in schema_checks("lunco://shaders/terrain_layered.wesl", [
-        #{ name: "micro_albedo", type: "F32" },
+        #{ name: "regolith_detail_on", type: "F32" },
         #{ name: "weight_albedo", type: "F32" },
         #{ name: "weight_mineral", type: "F32" },
         #{ name: "weight_rough", type: "F32" },
@@ -206,12 +206,18 @@ fn on_tick(me, ctx) {
         #{ name: "terrain_geometry_on", type: "F32" },
     ], this.preflight.reports) { failures.push(failure); }
     for failure in schema_checks("lunco://shaders/terrain_geomorph.wesl", [
-        #{ name: "micro_albedo", type: "F32" },
+        #{ name: "regolith_detail_on", type: "F32" },
         #{ name: "weight_albedo", type: "F32" },
         #{ name: "map_texel_size_m", type: "F32" },
         #{ name: "derived_surface_on", type: "F32" },
         #{ name: "authored_surface_on", type: "F32" },
         #{ name: "terrain_geometry_on", type: "F32" },
+    ], this.preflight.reports) { failures.push(failure); }
+    for failure in schema_checks("lunco://shaders/regolith.wesl", [
+        #{ name: "regolith_detail_on", type: "F32" },
+        #{ name: "detail_tile_size_m", type: "F32" },
+        #{ name: "detail_albedo_mean", type: "F32" },
+        #{ name: "roughness", type: "F32" },
     ], this.preflight.reports) { failures.push(failure); }
     for failure in schema_checks("lunco://shaders/terrain_debug.wesl", [
         #{ name: "mode", type: "F32" },
