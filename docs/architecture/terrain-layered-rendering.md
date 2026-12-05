@@ -31,8 +31,14 @@ remain stable as tiles and the camera move; explicit gradients select mip levels
 across wrap boundaries. Detail normals use +X/-Z tangent axes and perturb the
 existing DEM/procedural normal, fading below the resolved pixel footprint.
 They never replace the DEM normal map or change height queries and colliders.
-The scalar detail map uses R=roughness and G=ambient occlusion, with independent
-weights. A single-channel roughness image requires `detail_ao_weight = 0`.
+The scalar detail map uses R=roughness, G=ambient occlusion and B/A=the first
+azimuthal harmonic `(a, b)` of the detail's horizon sine, encoded as
+`x · 0.5 + 0.5` in the detail's +U/+V frame. The shaders recover the isotropic
+horizon from the occlusion (`mean(1 - h²) = 1 - h₀² - (a² + b²)/2`) and dim the
+Sun term by the fraction of the solar direction above `h₀ + a·cos φ + b·sin φ`,
+so crater walls and clods cast their own shadows at a low Sun; the shadow is
+scaled by `detail_ao_weight`. An authored scan without horizon data stores 0.5
+in B and A. A single-channel roughness image requires `detail_ao_weight = 0`.
 
 Color detail multiplies the site albedo by scan luminance relative to the
 USD-authored `detail_albedo_mean` in linear light. This preserves the site's
@@ -45,9 +51,12 @@ asset manager, with provenance and hashes retained in `Assets.toml`.
 When USD binds no detail scan, the engine fills the three detail roles with
 synthesized regolith. `lunco_terrain_core::regolith_detail` builds one periodic
 height field from lunar surface statistics: a self-affine roughness spectrum
-(Hurst 0.8, spectral synthesis on the torus), an equilibrium small-crater
-population (`N(>D) = 10^-1.1 D^-2` per m², mostly degraded) and power-law clods.
-Normals, horizon ambient occlusion, roughness and tone all derive from that one
+(Hurst 0.8, spectral synthesis on the torus, high-passed at
+`roughness_max_wavelength_m` so metre-scale relief belongs to craters and the
+DEM), an equilibrium small-crater population (`N(>D) = 10^-1.1 D^-2` per m²,
+mostly degraded) and power-law clods (`N(>D) ∝ D^-2.2`, about ten per m² above
+1 cm). Normals, the horizon (occlusion and the directional harmonic, searched
+1 m out along sixteen azimuths), roughness and tone all derive from that one
 field. `lunco-terrain-surface` `regolith_detail` bakes it once per Graphics
 resolution (`terrain_regolith_detail_resolution`) on a worker, persists it in
 the content-addressed cache namespace `terrain/regolith`, and publishes the

@@ -3,9 +3,10 @@
 //! One periodic height field carries every sub-DEM scale of the ground: a
 //! self-affine (fractal) roughness spectrum, an equilibrium population of small
 //! impact craters at mixed degradation states, and a power-law population of
-//! partly buried clods. The tangent normal, horizon ambient occlusion,
-//! roughness and albedo tone are all derived from that one field, so the colour,
-//! shading and occlusion of a crater or clod always agree with its shape.
+//! partly buried clods. The tangent normal, the horizon (ambient occlusion and
+//! the directional horizon the renderer casts sun shadows from), roughness and
+//! albedo tone are all derived from that one field, so the colour, shading,
+//! shadow and occlusion of a crater or clod always agree with its shape.
 //!
 //! The renderer samples the result through ordinary mipmapped textures. Mip
 //! filtering removes each spatial band continuously as it falls below a pixel,
@@ -21,19 +22,24 @@
 //!   the small-crater saturation level observed on mature mare surfaces;
 //! - depth/diameter from 0.2 (fresh bowl) down to about 0.02 (degraded), with
 //!   most craters degraded, as in Apollo surface photography;
-//! - clod/rock cumulative density `N(>D) ∝ D^-2.5`, about three fragments per
-//!   m² larger than 1 cm;
-//! - Hurst exponent 0.8 for the regolith roughness spectrum.
+//! - clod/rock cumulative density `N(>D) ∝ D^-2.2`, about ten fragments per
+//!   m² larger than 1 cm, the Surveyor-site fragment counts;
+//! - Hurst exponent 0.8 for the regolith roughness spectrum, high-passed at
+//!   0.5 m with an RMS slope of 0.08 at texel scale.
 
 use std::f64::consts::PI;
 
 /// Bump this when the synthesis math or raster layout changes so cached bakes
 /// keyed by it are invalidated.
-pub const REGOLITH_DETAIL_REVISION: u32 = 1;
+pub const REGOLITH_DETAIL_REVISION: u32 = 3;
 
 /// Repeat width of the lunar regolith detail. Wide enough to hold craters up to
 /// about two metres, which meets the resolution of a typical site DEM.
 pub const LUNAR_REGOLITH_TILE_M: f64 = 8.0;
+
+/// Horizon search radius. Covers the shadow a wall of the largest detail
+/// crater casts across its floor.
+const HORIZON_REACH_M: f64 = 1.0;
 
 /// Parameters of one regolith detail bake. All lengths are terrain-local metres.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +54,10 @@ pub struct RegolithDetailSpec {
     pub hurst: f64,
     /// RMS slope (rise over run) of the fractal roughness at texel resolution.
     pub roughness_rms_slope: f64,
+    /// Longest wavelength the fractal roughness carries. Longer relief belongs to
+    /// craters and the site DEM; a Gaussian field there reads as smooth swells
+    /// once the fine grain is filtered away.
+    pub roughness_max_wavelength_m: f64,
     /// Crater cumulative density coefficient `c` in `N(>D) = c · D^-2` per m².
     pub crater_density: f64,
     /// Smallest crater diameter, in texels.
@@ -79,14 +89,15 @@ impl RegolithDetailSpec {
             tile_size_m: LUNAR_REGOLITH_TILE_M,
             seed: 0x4c55_4e43_4f52_4547,
             hurst: 0.8,
-            roughness_rms_slope: 0.22,
+            roughness_rms_slope: 0.08,
+            roughness_max_wavelength_m: 0.5,
             crater_density: 10f64.powf(-1.1),
             crater_min_texels: 5.0,
             crater_max_fraction: 0.28,
-            clod_density: 3.0,
+            clod_density: 10.0,
             clod_min_diameter_m: 0.01,
-            clod_max_diameter_m: 0.18,
-            clod_size_exponent: 2.5,
+            clod_max_diameter_m: 0.25,
+            clod_size_exponent: 2.2,
             mature_albedo: 0.12,
             powder_roughness: 0.92,
             clod_roughness: 0.62,
@@ -106,6 +117,11 @@ impl RegolithDetailSpec {
         assert!(
             self.hurst > 0.0 && self.hurst < 1.0,
             "regolith Hurst exponent must lie in (0, 1)"
+        );
+        assert!(
+            self.roughness_max_wavelength_m > 2.0 * self.texel_size_m()
+                && self.roughness_max_wavelength_m <= self.tile_size_m,
+            "regolith roughness wavelength must lie between two texels and the tile width"
         );
         assert!(
             self.clod_min_diameter_m > 0.0 && self.clod_max_diameter_m > self.clod_min_diameter_m,
@@ -128,7 +144,8 @@ pub struct RegolithDetailMaps {
     pub albedo_srgb: Vec<u8>,
     /// Tangent-space normal (`+u`, `+v`, up) encoded as `n · 0.5 + 0.5`; alpha 255.
     pub normal: Vec<u8>,
-    /// R = perceptual roughness, G = ambient occlusion, B = 0, A = 255.
+    /// R = perceptual roughness, G = ambient occlusion, B/A = first horizon
+    /// harmonic `(a, b)` encoded as `x · 0.5 + 0.5` (see [`horizon_fields`]).
     pub surface: Vec<u8>,
     /// Mean linear luminance of `albedo_srgb` after quantization.
     pub albedo_mean_linear: f32,
@@ -148,7 +165,7 @@ pub fn bake_regolith_detail(spec: &RegolithDetailSpec) -> RegolithDetailMaps {
     stamp_clods(spec, &mut rng, &mut height, &mut tone, &mut clod);
 
     let normals = tangent_normals(&height, n, texel);
-    let ao = horizon_occlusion(&height, n, texel);
+    let horizon = horizon_fields(&height, n, texel);
 
     let mut albedo_srgb = Vec::with_capacity(n * n * 4);
     let mut normal = Vec::with_capacity(n * n * 4);
@@ -168,8 +185,15 @@ pub fn bake_regolith_detail(spec: &RegolithDetailSpec) -> RegolithDetailMaps {
             255,
         ]);
 
-        let roughness = spec.powder_roughness + (spec.clod_roughness - spec.powder_roughness) * clod[i];
-        surface.extend_from_slice(&[unit_u8(roughness), unit_u8(ao[i]), 0, 255]);
+        let roughness =
+            spec.powder_roughness + (spec.clod_roughness - spec.powder_roughness) * clod[i];
+        let [ao, a, b] = horizon[i];
+        surface.extend_from_slice(&[
+            unit_u8(roughness),
+            unit_u8(ao),
+            unit_u8(a * 0.5 + 0.5),
+            unit_u8(b * 0.5 + 0.5),
+        ]);
     }
     RegolithDetailMaps {
         res: n,
@@ -181,11 +205,13 @@ pub fn bake_regolith_detail(spec: &RegolithDetailSpec) -> RegolithDetailMaps {
 }
 
 /// Self-affine Gaussian roughness by spectral synthesis on the torus. Its 2D
-/// power spectrum falls as `k^-(2 + 2H)`; a soft taper near Nyquist keeps the
-/// finest band free of texel-scale aliasing. Scaled to the requested RMS slope.
+/// power spectrum falls as `k^-(2 + 2H)` above the cut-on frequency set by
+/// `roughness_max_wavelength_m`; a soft taper near Nyquist keeps the finest band
+/// free of texel-scale aliasing. Scaled to the requested RMS slope.
 fn fractal_height(spec: &RegolithDetailSpec, rng: &mut SplitMix64) -> Vec<f64> {
     let n = spec.res;
     let half = n as f64 / 2.0;
+    let cut_on = spec.tile_size_m / spec.roughness_max_wavelength_m;
     let mut field = vec![(0.0f64, 0.0f64); n * n];
     for row in 0..n {
         let ky = signed_frequency(row, n);
@@ -196,7 +222,8 @@ fn fractal_height(spec: &RegolithDetailSpec, rng: &mut SplitMix64) -> Vec<f64> {
                 continue;
             }
             let taper = (-(k / (0.7 * half)).powi(4)).exp();
-            let amplitude = k.powf(-(1.0 + spec.hurst)) * taper;
+            let high_pass = 1.0 - (-(k / cut_on).powi(4)).exp();
+            let amplitude = k.powf(-(1.0 + spec.hurst)) * taper * high_pass;
             let (g0, g1) = rng.gaussian_pair();
             field[row * n + col] = (amplitude * g0, amplitude * g1);
         }
@@ -239,7 +266,12 @@ fn rms_slope(height: &[f64], n: usize, texel: f64) -> f64 {
 /// with a raised rim and a decaying ejecta blanket; degraded craters are
 /// shallow with softened rims. Fresh craters brighten their floor and a halo,
 /// which mature as the crater degrades.
-fn stamp_craters(spec: &RegolithDetailSpec, rng: &mut SplitMix64, height: &mut [f64], tone: &mut [f64]) {
+fn stamp_craters(
+    spec: &RegolithDetailSpec,
+    rng: &mut SplitMix64,
+    height: &mut [f64],
+    tone: &mut [f64],
+) {
     let n = spec.res;
     let texel = spec.texel_size_m();
     let area = spec.tile_size_m * spec.tile_size_m;
@@ -255,7 +287,12 @@ fn stamp_craters(spec: &RegolithDetailSpec, rng: &mut SplitMix64, height: &mut [
             let diameter = truncated_power_law(rng.unit(), d_min, d_max, 2.0);
             // Most craters at equilibrium are degraded; few keep a fresh bowl.
             let freshness = rng.unit().powf(3.0);
-            (rng.unit() * spec.tile_size_m, rng.unit() * spec.tile_size_m, diameter, freshness)
+            (
+                rng.unit() * spec.tile_size_m,
+                rng.unit() * spec.tile_size_m,
+                diameter,
+                freshness,
+            )
         })
         .collect();
     // Larger craters are older on average: stamp them first so small craters
@@ -289,7 +326,11 @@ fn crater_shape(r: f64, softness: f64) -> (f64, f64) {
     let inside = 1.0 - smoothstep(1.0 - softness, 1.0 + softness * 0.5, r);
     let bowl = (r * r - 1.0) * inside;
     let crest = (-((r - 1.0) / (0.18 + softness)).powi(2)).exp();
-    let ejecta = if r > 1.0 { r.powi(-3) * (1.0 - smoothstep(1.8, 2.6, r)) } else { 0.0 };
+    let ejecta = if r > 1.0 {
+        r.powi(-3) * (1.0 - smoothstep(1.8, 2.6, r))
+    } else {
+        0.0
+    };
     (bowl, crest.max(ejecta))
 }
 
@@ -312,7 +353,12 @@ fn stamp_clods(
         * area;
     let count = rng.poisson(expected);
     for _ in 0..count {
-        let diameter = truncated_power_law(rng.unit(), spec.clod_min_diameter_m, spec.clod_max_diameter_m, b);
+        let diameter = truncated_power_law(
+            rng.unit(),
+            spec.clod_min_diameter_m,
+            spec.clod_max_diameter_m,
+            b,
+        );
         let radius = 0.5 * diameter;
         if radius < 1.5 * texel {
             continue;
@@ -358,7 +404,14 @@ fn truncated_power_law(u: f64, min: f64, max: f64, b: f64) -> f64 {
 
 /// Visit every texel within `reach` of a point, wrapping around the tile, and
 /// pass its flat index and shortest toroidal distance.
-fn for_each_wrapped_texel(n: usize, texel: f64, cx: f64, cy: f64, reach: f64, mut visit: impl FnMut(usize, f64)) {
+fn for_each_wrapped_texel(
+    n: usize,
+    texel: f64,
+    cx: f64,
+    cy: f64,
+    reach: f64,
+    mut visit: impl FnMut(usize, f64),
+) {
     for_each_wrapped_offset(n, texel, cx, cy, reach, |index, dx, dy| {
         visit(index, (dx * dx + dy * dy).sqrt());
     });
@@ -419,25 +472,40 @@ fn tangent_normals(height: &[f64], n: usize, texel: f64) -> Vec<[f64; 3]> {
     normals
 }
 
-/// Horizon-based ambient occlusion: the cosine-weighted visible fraction of
-/// the sky, estimated from the highest horizon along eight azimuths with
-/// geometrically spaced steps out to a fixed physical radius.
-fn horizon_occlusion(height: &[f64], n: usize, texel: f64) -> Vec<f64> {
-    const DIRECTIONS: usize = 8;
-    let max_steps = ((0.5f64 / texel).max(4.0)).log2().ceil() as u32;
-    let steps: Vec<f64> = (0..=max_steps).map(|s| f64::from(1u32 << s)).collect();
+/// Horizon of each texel: `[ambient occlusion, a, b]`.
+///
+/// The horizon sine `h(φ)` is found along sixteen azimuths (φ measured from
+/// `+u` towards `+v`) by marching out to [`HORIZON_REACH_M`] with steps that
+/// grow by a quarter each, so a clod a few texels wide still blocks the sun
+/// behind it. Ambient occlusion is the cosine-weighted visible sky,
+/// `mean(1 - h²)`. `(a, b)` is the first azimuthal harmonic of the horizon,
+/// `h(φ) ≈ h₀ + a·cos φ + b·sin φ`; the renderer recovers `h₀` from the
+/// occlusion and the harmonic (`mean(h²) ≈ h₀² + (a² + b²)/2`) and casts the
+/// detail's own sun shadows from it.
+fn horizon_fields(height: &[f64], n: usize, texel: f64) -> Vec<[f64; 3]> {
+    const DIRECTIONS: usize = 16;
+    let reach = (HORIZON_REACH_M / texel).max(4.0);
+    let mut steps = vec![1.0f64];
+    while let Some(&last) = steps.last() {
+        let next = (last * 1.25).max(last + 1.0);
+        if next > reach {
+            break;
+        }
+        steps.push(next);
+    }
     let dirs: Vec<(f64, f64)> = (0..DIRECTIONS)
         .map(|d| {
             let a = d as f64 * 2.0 * PI / DIRECTIONS as f64;
             (a.cos(), a.sin())
         })
         .collect();
-    let occlude_rows = |first_row: usize, out: &mut [f64]| {
+    let occlude_rows = |first_row: usize, out: &mut [[f64; 3]]| {
         for (local, row_out) in out.chunks_mut(n).enumerate() {
             let row = first_row + local;
             for (col, value) in row_out.iter_mut().enumerate() {
                 let h0 = height[row * n + col];
                 let mut visible = 0.0;
+                let (mut a, mut b) = (0.0, 0.0);
                 for &(dx, dy) in &dirs {
                     let mut max_sin: f64 = 0.0;
                     for &s in &steps {
@@ -452,15 +520,20 @@ fn horizon_occlusion(height: &[f64], n: usize, texel: f64) -> Vec<f64> {
                     }
                     // Cosine-weighted sky fraction above a horizon at elevation θ: cos²θ.
                     visible += 1.0 - max_sin * max_sin;
+                    a += max_sin * dx;
+                    b += max_sin * dy;
                 }
-                *value = visible / DIRECTIONS as f64;
+                let scale = 2.0 / DIRECTIONS as f64;
+                *value = [visible / DIRECTIONS as f64, a * scale, b * scale];
             }
         }
     };
-    let mut out = vec![0.0f64; n * n];
+    let mut out = vec![[0.0f64; 3]; n * n];
     // Platforms without threads (the browser page) report no parallelism and
     // evaluate on the calling thread.
-    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(16);
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(16);
     if workers <= 1 {
         occlude_rows(0, &mut out);
         return out;
@@ -540,11 +613,19 @@ fn unit_u8(v: f64) -> u8 {
 }
 
 fn linear_to_srgb(v: f64) -> f64 {
-    if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+    if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
 }
 
 fn srgb_to_linear(v: f64) -> f64 {
-    if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    if v <= 0.040_45 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 /// Small deterministic generator; the bake must not depend on a platform RNG.
@@ -595,7 +676,10 @@ mod tests {
     use super::*;
 
     fn small_spec() -> RegolithDetailSpec {
-        RegolithDetailSpec { tile_size_m: 1.0, ..RegolithDetailSpec::lunar(128) }
+        RegolithDetailSpec {
+            tile_size_m: 1.0,
+            ..RegolithDetailSpec::lunar(128)
+        }
     }
 
     #[test]
@@ -632,9 +716,55 @@ mod tests {
         assert!((slope - spec.roughness_rms_slope).abs() < 1e-9);
         // The seam step is no larger than a typical interior step.
         let n = spec.res;
-        let seam: f64 = (0..n).map(|r| (height[r * n] - height[r * n + n - 1]).abs()).sum::<f64>() / n as f64;
-        let interior: f64 = (0..n).map(|r| (height[r * n + 1] - height[r * n]).abs()).sum::<f64>() / n as f64;
+        let seam: f64 = (0..n)
+            .map(|r| (height[r * n] - height[r * n + n - 1]).abs())
+            .sum::<f64>()
+            / n as f64;
+        let interior: f64 = (0..n)
+            .map(|r| (height[r * n + 1] - height[r * n]).abs())
+            .sum::<f64>()
+            / n as f64;
         assert!(seam < 3.0 * interior, "seam {seam} vs interior {interior}");
+    }
+
+    /// RMS of the height averaged over `block`-texel squares, relative to the
+    /// RMS of the full field: the share of relief longer than the block.
+    fn swell_fraction(height: &[f64], n: usize, block: usize) -> f64 {
+        let mean = height.iter().sum::<f64>() / height.len() as f64;
+        let total = height.iter().map(|h| (h - mean).powi(2)).sum::<f64>() / height.len() as f64;
+        let blocks = n / block;
+        let mut swell = 0.0;
+        for by in 0..blocks {
+            for bx in 0..blocks {
+                let mut sum = 0.0;
+                for y in 0..block {
+                    for x in 0..block {
+                        sum += height[(by * block + y) * n + bx * block + x];
+                    }
+                }
+                swell += (sum / (block * block) as f64 - mean).powi(2);
+            }
+        }
+        (swell / (blocks * blocks) as f64 / total).sqrt()
+    }
+
+    #[test]
+    fn fractal_roughness_carries_no_swells_beyond_its_wavelength() {
+        let spec = RegolithDetailSpec::lunar(256);
+        let block = (spec.roughness_max_wavelength_m * 2.0 / spec.texel_size_m()) as usize;
+        let cut = fractal_height(&spec, &mut SplitMix64(spec.seed));
+        let unfiltered_spec = RegolithDetailSpec {
+            roughness_max_wavelength_m: spec.tile_size_m,
+            ..spec.clone()
+        };
+        let unfiltered = fractal_height(&unfiltered_spec, &mut SplitMix64(spec.seed));
+        let cut_swell = swell_fraction(&cut, spec.res, block);
+        let unfiltered_swell = swell_fraction(&unfiltered, spec.res, block);
+        assert!(cut_swell < 0.1, "metre-scale swells remain: {cut_swell}");
+        assert!(
+            unfiltered_swell > 0.5,
+            "fixture lost its long-wave relief: {unfiltered_swell}"
+        );
     }
 
     #[test]
@@ -656,8 +786,36 @@ mod tests {
             let z = f64::from(px[2]) / 255.0 * 2.0 - 1.0;
             assert!(z > 0.0, "normal points below the surface");
         }
-        let ao_mean: f64 = maps.surface.chunks(4).map(|px| f64::from(px[1]) / 255.0).sum::<f64>() / (128.0 * 128.0);
+        let ao_mean: f64 = maps
+            .surface
+            .chunks(4)
+            .map(|px| f64::from(px[1]) / 255.0)
+            .sum::<f64>()
+            / (128.0 * 128.0);
         assert!((0.6..1.0).contains(&ao_mean), "ao mean {ao_mean}");
+    }
+
+    #[test]
+    fn horizon_harmonic_points_at_the_raised_side() {
+        // A ridge along v at u = 0.6 m on a flat 1 m tile: texels west of it
+        // see a high horizon towards +u, texels east of it towards -u.
+        let n = 128;
+        let texel = 1.0 / n as f64;
+        let height: Vec<f64> = (0..n * n)
+            .map(|i| {
+                let u = ((i % n) as f64 + 0.5) * texel;
+                0.05 * (-((u - 0.6) / 0.02).powi(2)).exp()
+            })
+            .collect();
+        let horizon = horizon_fields(&height, n, texel);
+        let west = horizon[64 * n + (0.5 / texel) as usize];
+        let east = horizon[64 * n + (0.7 / texel) as usize];
+        assert!(west[1] > 0.1 && west[2].abs() < 1e-9, "west {west:?}");
+        assert!(east[1] < -0.1 && east[2].abs() < 1e-9, "east {east:?}");
+        assert!(west[0] < 1.0 && east[0] < 1.0);
+        // Half a tile away the wrapped ridge rises equally on both sides.
+        let opposite = horizon[64 * n + (0.1 / texel) as usize];
+        assert!(opposite[1].abs() < 0.02, "opposite {opposite:?}");
     }
 
     #[test]

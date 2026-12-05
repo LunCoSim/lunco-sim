@@ -60,6 +60,7 @@ impl RegolithBake {
             spec.tile_size_m,
             spec.hurst,
             spec.roughness_rms_slope,
+            spec.roughness_max_wavelength_m,
             spec.crater_density,
             spec.crater_min_texels,
             spec.crater_max_fraction,
@@ -89,7 +90,10 @@ impl lunco_precompute::Bake for RegolithBake {
         bake_regolith_detail(&self.spec)
     }
 
-    fn store(dir: &std::path::Path, maps: &RegolithDetailMaps) -> lunco_precompute::StorageResult<()> {
+    fn store(
+        dir: &std::path::Path,
+        maps: &RegolithDetailMaps,
+    ) -> lunco_precompute::StorageResult<()> {
         lunco_precompute::store_blob(dir, "albedo.bin", &maps.albedo_srgb)?;
         lunco_precompute::store_blob(dir, "normal.bin", &maps.normal)?;
         lunco_precompute::store_blob(dir, "surface.bin", &maps.surface)?;
@@ -119,7 +123,8 @@ impl lunco_precompute::Bake for RegolithBake {
 fn mip(maps: RegolithDetailMaps) -> MippedRegolith {
     let res = maps.res;
     let chain = |data: Vec<u8>, mode| {
-        rgba8_mip_chain(data, res, res, mode).expect("regolith detail rasters are square and complete")
+        rgba8_mip_chain(data, res, res, mode)
+            .expect("regolith detail rasters are square and complete")
     };
     MippedRegolith {
         res,
@@ -144,14 +149,19 @@ fn start_regolith_bake(
     let profile = match quality.validated_profile() {
         Ok(profile) => profile,
         Err(reason) => {
-            warn!("[terrain] invalid Graphics quality; retaining current regolith detail: {reason}");
+            warn!(
+                "[terrain] invalid Graphics quality; retaining current regolith detail: {reason}"
+            );
             return;
         }
     };
     let spec = RegolithDetailSpec::lunar(profile.terrain_regolith_detail_resolution);
     let key = RegolithBake::spec_key(&spec);
     if library.current_key == Some(key)
-        || library.pending.as_ref().is_some_and(|pending| pending.key == key)
+        || library
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.key == key)
     {
         return;
     }
@@ -196,7 +206,11 @@ fn finish_regolith_bake(
     let res = maps.res;
     library.current_key = Some(pending.key);
     commands.insert_resource(RegolithDetail {
-        albedo: images.add(detail_image(res, maps.albedo, TextureFormat::Rgba8UnormSrgb)),
+        albedo: images.add(detail_image(
+            res,
+            maps.albedo,
+            TextureFormat::Rgba8UnormSrgb,
+        )),
         normal: images.add(detail_image(res, maps.normal, TextureFormat::Rgba8Unorm)),
         surface: images.add(detail_image(res, maps.surface, TextureFormat::Rgba8Unorm)),
         albedo_mean_linear: maps.albedo_mean_linear,
@@ -223,10 +237,8 @@ fn detail_image(res: usize, (data, mip_levels): (Vec<u8>, u32), format: TextureF
 }
 
 pub(crate) fn register(app: &mut App) {
-    app.init_resource::<RegolithDetailLibrary>().add_systems(
-        Update,
-        (start_regolith_bake, finish_regolith_bake).chain(),
-    );
+    app.init_resource::<RegolithDetailLibrary>()
+        .add_systems(Update, (start_regolith_bake, finish_regolith_bake).chain());
 }
 
 #[cfg(test)]
@@ -252,8 +264,14 @@ mod tests {
         let base = RegolithDetailSpec::lunar(1024);
         let mut denser = base.clone();
         denser.crater_density *= 2.0;
-        assert_ne!(RegolithBake::spec_key(&base), RegolithBake::spec_key(&RegolithDetailSpec::lunar(2048)));
-        assert_ne!(RegolithBake::spec_key(&base), RegolithBake::spec_key(&denser));
+        assert_ne!(
+            RegolithBake::spec_key(&base),
+            RegolithBake::spec_key(&RegolithDetailSpec::lunar(2048))
+        );
+        assert_ne!(
+            RegolithBake::spec_key(&base),
+            RegolithBake::spec_key(&denser)
+        );
         assert_eq!(
             RegolithBake::spec_key(&base),
             RegolithBake::spec_key(&RegolithDetailSpec::lunar(1024))

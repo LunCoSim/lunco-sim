@@ -9,7 +9,7 @@ import bevy_pbr::render::{
 };
 import super::horizon_march::terrain_horizon_visibility;
 import super::lunar_brdf::regolith_factor;
-import super::regolith_detail::{apply_regolith_detail_normal, regolith_detail_tone, sample_regolith_detail};
+import super::regolith_detail::{apply_regolith_detail_normal, regolith_detail_sun_visibility, regolith_detail_tone, sample_regolith_detail};
 import super::terrain_surface::{terrain_set_sun_response, terrain_detail_normal_to_local, terrain_detail_normal_to_world, terrain_detail_position};
 
 //! Lunar regolith material for the general `ShaderMaterial`.
@@ -168,18 +168,31 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let detail_ao_weight = select(clamp(mat.detail_ao_weight, 0.0, 1.0), 1.0, regolith);
     let with_normal = detail_normal_strength > 0.0;
     let with_surface = detail_rough_weight > 0.0 || detail_ao_weight > 0.0;
+    let sw = mat.sun_dir_world;
+    var detail_sun_vis = 1.0;
     if (detail_albedo_weight > 0.0 || with_normal || with_surface) {
         let detail = sample_regolith_detail(detail_albedo_tex, detail_normal_tex,
             detail_surface_tex, detail_sampler, detail_uv, detail_dx, detail_dy,
             with_normal, with_surface);
         albedo *= regolith_detail_tone(detail, mat.detail_albedo_mean, detail_albedo_weight);
-        if (with_normal) {
-            detail_n = apply_regolith_detail_normal(
-                detail_n, vec3(1.0, 0.0, 0.0), detail.normal, detail_normal_strength);
-        }
         if (with_surface) {
             roughness = clamp(mix(roughness, detail.surface.r, detail_rough_weight), 0.05, 1.0);
             occlusion = mix(1.0, detail.surface.g, detail_ao_weight);
+            if (dot(sw, sw) > 0.25) {
+                // The detail frame is metric: local metres for object-space
+                // and terrain detail, world metres otherwise.
+                var detail_sun = normalize(sw);
+                if (local_detail) {
+                    detail_sun = normalize((mesh_functions::get_local_from_world(in.instance_index)
+                        * vec4(detail_sun, 0.0)).xyz);
+                }
+                detail_sun_vis = mix(1.0, regolith_detail_sun_visibility(
+                    detail, detail_n, vec3(1.0, 0.0, 0.0), detail_sun), detail_ao_weight);
+            }
+        }
+        if (with_normal) {
+            detail_n = apply_regolith_detail_normal(
+                detail_n, vec3(1.0, 0.0, 0.0), detail.normal, detail_normal_strength);
         }
     }
 
@@ -198,8 +211,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     pbr_input.is_orthographic = view.clip_from_view[3].w == 1.0;
     pbr_input.N = n;
     pbr_input.V = pbr_functions::calculate_view(in.world_position, pbr_input.is_orthographic);
-    // Detail occlusion belongs to indirect light only; direct sun shading
-    // already comes from the detail normal.
+    // Detail occlusion belongs to indirect light only; the sun sees the detail
+    // through its normal and its horizon shadow in `lunar_k`.
     pbr_input.diffuse_occlusion = vec3(occlusion);
     // Lunar regolith photometry reshapes only the canonical Sun contribution.
     // Applying it to base colour would also scale earthshine and authored fill.
@@ -207,10 +220,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // The uniform is engine-filled from the structural scene Sun selection:
     // terrain by `wire_terrain_materials`, other regolith materials by
     // `wire_sun_for_non_terrain_materials`.
-    let sw = mat.sun_dir_world;
     var lunar_k = 1.0;
     if (dot(sw, sw) > 0.25) {
-        lunar_k = regolith_factor(
+        lunar_k = detail_sun_vis * regolith_factor(
             pbr_input.N, normalize(sw), pbr_input.V,
             mat.surge_amp, mat.surge_width, mat.photometry_gain);
     }

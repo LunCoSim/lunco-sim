@@ -10,7 +10,7 @@ import bevy_pbr::render::{
 };
 import super::horizon_march::terrain_horizon_visibility;
 import super::lunar_brdf::regolith_factor;
-import super::regolith_detail::{apply_regolith_detail_normal, regolith_detail_tone, sample_regolith_detail};
+import super::regolith_detail::{apply_regolith_detail_normal, regolith_detail_sun_visibility, regolith_detail_tone, sample_regolith_detail};
 import super::terrain_surface::{decode_dem_normal, dem_normal_to_world, terrain_set_sun_response, terrain_detail_normal_to_world, terrain_detail_position, terrain_continuation_gradients, terrain_continuation_weight, terrain_local_overlap_weight, terrain_map_weights, terrain_authored_normal_weight, terrain_relief_residual, terrain_surface_occlusion, surface_annotation_tints, SurfaceAnnotationTints};
 
 //!@capability lunco.surface-annotations.v1
@@ -426,20 +426,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let detail_ao_weight = select(clamp(mat.detail_ao_weight, 0.0, 1.0), 1.0, regolith);
     let with_normal = detail_normal_strength > 0.0;
     let with_surface = detail_rough_weight > 0.0 || detail_ao_weight > 0.0;
+    let sw = mat.sun_dir_world;
+    var detail_sun_vis = 1.0;
     if (detail_albedo_weight > 0.0 || with_normal || with_surface) {
         let detail_uv = vec2(detail_p.x, -detail_p.z) / max(mat.detail_tile_size_m, 0.001);
         let detail = sample_regolith_detail(detail_albedo_tex, detail_normal_tex,
             detail_surface_tex, detail_sampler, detail_uv, dpdx(detail_uv), dpdy(detail_uv),
             with_normal, with_surface);
         albedo *= regolith_detail_tone(detail, mat.detail_albedo_mean, detail_albedo_weight);
-        if (with_normal) {
-            var axis_x = vec3(1.0, 0.0, 0.0);
-            @if((VERTEX_UVS_A)) axis_x = normalize(mesh_functions::get_world_from_local(in.instance_index)[0].xyz);
-            n = apply_regolith_detail_normal(n, axis_x, detail.normal, detail_normal_strength);
-        }
+        var axis_x = vec3(1.0, 0.0, 0.0);
+        @if((VERTEX_UVS_A)) axis_x = normalize(mesh_functions::get_world_from_local(in.instance_index)[0].xyz);
         if (with_surface) {
             roughness = clamp(mix(roughness, detail.surface.r, detail_rough_weight), 0.05, 1.0);
             @if((VERTEX_UVS_A)) map_ao *= mix(1.0, detail.surface.g, detail_ao_weight);
+            if (dot(sw, sw) > 0.25) {
+                detail_sun_vis = mix(1.0,
+                    regolith_detail_sun_visibility(detail, n, axis_x, normalize(sw)), detail_ao_weight);
+            }
+        }
+        if (with_normal) {
+            n = apply_regolith_detail_normal(n, axis_x, detail.normal, detail_normal_strength);
         }
     }
 
@@ -457,9 +463,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // field from becoming broad albedo patches or suppressing direct sunlight.
     pbr_input.diffuse_occlusion = vec3(map_ao);
     var lunar_k = 1.0;
-    let sw = mat.sun_dir_world;
     if (dot(sw, sw) > 0.25) {
-        lunar_k = regolith_factor(
+        lunar_k = detail_sun_vis * regolith_factor(
             pbr_input.N, normalize(sw), pbr_input.V,
             mix(mat.surge_amp, mat.site_photometry.x, mat.site_base_color.a * site_material_weight),
             mix(mat.surge_width, mat.site_photometry.y, mat.site_base_color.a * site_material_weight),

@@ -2142,10 +2142,6 @@ def Xform "World" (
         {
             color3f inputs:colorA = (0.27000001072883606, 0.25, 0.25)
             custom color3f inputs:albedo = (0.10400000214576721, 0.10000000149011612, 0.0949999988079071)
-            custom float inputs:mottle = 0.44999998807907104
-            custom float inputs:mid_bump = 0.23999999463558197
-            custom float inputs:macro_bump = 0.035999998450279236
-            custom float inputs:fine_bump = 0.013000000268220901
         }
     }
     def Xform "Works"

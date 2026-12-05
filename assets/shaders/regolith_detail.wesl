@@ -13,6 +13,10 @@
 //! average. One weight set drives all maps so colour, normal and occlusion stay
 //! registered. Explicit rotated derivatives keep native mip and anisotropic
 //! filtering across cell boundaries.
+//!
+//! The surface raster's B/A channels carry the detail's directional horizon,
+//! from which `regolith_detail_sun_visibility` casts the sun shadows of crater
+//! walls and clods that a normal map alone cannot show at a low sun.
 
 struct DetailSample {
     albedo: vec3<f32>,
@@ -20,6 +24,10 @@ struct DetailSample {
     normal: vec3<f32>,
     // R = roughness, G = ambient occlusion.
     surface: vec4<f32>,
+    // First azimuthal harmonic (a, b) of the horizon sine in the caller's
+    // detail frame: h(φ) ≈ h₀ + a·cos φ + b·sin φ. Decoded from surface B/A;
+    // an authored scan stores 0.5 there for an isotropic horizon.
+    horizon: vec2<f32>,
 }
 
 fn hex_cell_random(cell: vec2<i32>) -> vec3<f32> {
@@ -65,8 +73,11 @@ fn sample_detail_cell(
         s.normal = vec3(cs.x * ts.x + cs.y * ts.y, -cs.y * ts.x + cs.x * ts.y, ts.z);
     }
     s.surface = vec4(1.0);
+    s.horizon = vec2(0.0);
     if (with_surface) {
         s.surface = textureSampleGrad(surface_tex, detail_sampler, c.xy, gx, gy);
+        let hz = s.surface.ba * 2.0 - vec2(1.0);
+        s.horizon = vec2(cs.x * hz.x + cs.y * hz.y, -cs.y * hz.x + cs.x * hz.y);
     }
     return s;
 }
@@ -103,7 +114,27 @@ fn sample_regolith_detail(
     out.albedo = a.albedo * w.x + b.albedo * w.y + c.albedo * w.z;
     out.normal = normalize(a.normal * w.x + b.normal * w.y + c.normal * w.z);
     out.surface = a.surface * w.x + b.surface * w.y + c.surface * w.z;
+    out.horizon = a.horizon * w.x + b.horizon * w.y + c.horizon * w.z;
     return out;
+}
+
+/// Fraction of the sun that clears the detail's own horizon: the small-scale
+/// cast shadows of crater walls and clods. `n` is the surface normal the detail
+/// sits on (before the detail normal), `axis_x` the detail frame's +U and
+/// `sun` the unit direction to the sun, all in one space. The isotropic
+/// horizon term is recovered from the occlusion, which the bake stores as
+/// `mean(1 - h²) = 1 - h₀² - (a² + b²)/2`.
+fn regolith_detail_sun_visibility(detail: DetailSample, n: vec3<f32>, axis_x: vec3<f32>, sun: vec3<f32>) -> f32 {
+    let tangent = normalize(axis_x - n * dot(axis_x, n));
+    let bitangent = cross(n, tangent);
+    let sun_ts = vec3(dot(sun, tangent), dot(sun, bitangent), dot(sun, n));
+    let azimuth = sun_ts.xy / max(length(sun_ts.xy), 1e-4);
+    let hv = detail.horizon;
+    let h0 = sqrt(max(1.0 - detail.surface.g - 0.5 * dot(hv, hv), 0.0));
+    let horizon = h0 + dot(hv, azimuth);
+    // The penumbra covers the solar disc plus the spread the mip filter has
+    // already folded into the stored horizon.
+    return smoothstep(horizon - 0.03, horizon + 0.03, sun_ts.z);
 }
 
 /// Albedo multiplier that applies the detail's relative tone around its mean,

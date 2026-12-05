@@ -56,6 +56,7 @@ fn empty_usd_lint_facts(shader_interface) {
     facts.collision_groups = [];
     facts.prims = [];
     facts.runtime_connections = [];
+    facts.runtime_connection_contracts = [];
     facts.runtime_port_collisions = [];
     facts.runtime_joints = [];
     facts.control_bindings = [];
@@ -70,6 +71,9 @@ fn empty_usd_lint_facts(shader_interface) {
     facts.invalid_wheel_attachments = [];
     facts.collision_enabled_without_api = [];
     facts.telemetry_declarations = [];
+    facts.mass_parts = [];
+    facts.site_gravity_anchors = [];
+    facts.celestial_bodies = [];
     facts.shader_interfaces = [shader_interface];
     let stage = #{};
     stage.meters_per_unit_authored = true;
