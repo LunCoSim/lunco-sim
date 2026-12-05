@@ -57,6 +57,22 @@ pub struct JointSample {
     pub torque: DVec3,
 }
 
+/// Identity of the active physics frame, which another World resolves to its
+/// own frame entity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SnapshotFrame {
+    /// No frame is active.
+    #[default]
+    None,
+    /// The persistent world shell's `WorldGrid`.
+    WorldGrid,
+    /// A frame entity with a stable identity.
+    Identified(GlobalEntityId),
+    /// A frame entity without a stable identity; another World cannot
+    /// resolve it.
+    Unidentified,
+}
+
 /// Immutable state published after one integrated fixed cycle.
 #[derive(Clone, Debug, Default)]
 pub struct SimSnapshot {
@@ -66,6 +82,8 @@ pub struct SimSnapshot {
     /// transaction, or the latest committed scene outside a transition.
     /// `None` before any scene has been admitted.
     pub scene_generation: Option<u64>,
+    /// The active physics frame the body rows are expressed in.
+    pub physics_frame: SnapshotFrame,
     /// Elapsed physics time at the end of the tick, seconds.
     pub physics_secs: f64,
     /// Whether the physics clock is paused.
@@ -228,6 +246,8 @@ pub(crate) fn install(app: &mut App) {
 fn publish_sim_snapshot(
     tick: Option<Res<lunco_core_runtime::SimTick>>,
     scenes: Option<Res<lunco_core::SceneTransitionCoordinator>>,
+    frame: Option<Res<lunco_spatial::ActivePhysicsFrame>>,
+    frames: Query<(Has<lunco_spatial::WorldGrid>, Option<&GlobalEntityId>)>,
     physics: Res<Time<avian3d::prelude::Physics>>,
     holds: Res<crate::PhysicsHolds>,
     faults: Res<lunco_core::RuntimeFaults>,
@@ -260,6 +280,11 @@ fn publish_sim_snapshot(
     let snapshot = SimSnapshot {
         tick: tick.map_or(0, |tick| tick.0),
         scene_generation: scenes.and_then(|scenes| scenes.lifecycle_generation()),
+        physics_frame: frame.map_or(SnapshotFrame::None, |frame| match frames.get(frame.0) {
+            Ok((true, _)) => SnapshotFrame::WorldGrid,
+            Ok((false, Some(id))) => SnapshotFrame::Identified(*id),
+            _ => SnapshotFrame::Unidentified,
+        }),
         physics_secs: physics.elapsed_secs_f64(),
         physics_paused: physics.is_paused(),
         holds: holds.reasons().collect(),

@@ -71,12 +71,12 @@ use avian3d::physics_transform::{
 use avian3d::prelude::*;
 use avian3d::schedule::{PhysicsSchedule, PhysicsStepSystems, PhysicsSystems};
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
-use bevy::math::{DQuat, DVec3};
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_spatial::coords::{
-    GridPos, GridRot, grid_absolute_from_components, grid_local_remainder,
-    grid_relative_pose_seeded, grid_transform_between_grids, pose_in_grid, pose_in_grid_seeded,
+    GridPos, GridRot, SolvedPoseError, grid_relative_pose_seeded, grid_transform_between_grids,
+    pose_in_grid_seeded, solved_body_local_pose,
 };
 use lunco_usd_bevy_scene::UsdPrimPath;
 
@@ -1654,18 +1654,7 @@ fn position_to_pose(
         }
     }
 
-    'writeback_body: for (
-        e,
-        pos,
-        rot,
-        cell,
-        mut tf,
-        mut shadow,
-        rb,
-        body_disabled,
-        pose_override,
-    ) in &mut q_dyn
-    {
+    for (e, pos, rot, cell, mut tf, mut shadow, rb, body_disabled, pose_override) in &mut q_dyn {
         // Sync Position → Transform for every body avian moves via `Position`:
         // `Dynamic` (solver-integrated) AND `Kinematic` (externally seated — the
         // networked client pins replicated proxies `Kinematic` and drives their
@@ -1695,143 +1684,49 @@ fn position_to_pose(
             continue;
         }
 
-        // Walk up from the direct parent to the nearest anchor: another body
-        // (use its solved pose), a Grid (use its cell-chain pose), or the
-        // root. Intermediate plain nodes accumulate bottom-up. An
+        // The parent frame is the nearest ancestor body's solved pose (fresher
+        // than any Transform this tick), else its Grid's cell-chain pose. An
         // inaccessible intermediate is a malformed physical hierarchy; the
         // bridge reports it rather than leaving a stale Transform that hides
         // the topology defect.
-        enum Anchor {
-            Body(GridPos, GridRot),
-            GridEntity(Entity),
-            Root,
-        }
-        chain.clear();
-        let mut anchor = Anchor::Root;
-        let mut anchored = false;
-        let mut coordinate_error = None;
-        let mut cur = e;
-        for _ in 0..32 {
-            let Ok(co) = q_parents.get(cur) else {
-                anchored = true;
-                break;
-            };
-            let parent = co.parent();
-            if let Some(&(bp, br)) = body_poses.get(&parent) {
-                anchor = Anchor::Body(bp, br);
-                anchored = true;
-                break;
-            }
-            if q_grids.contains(parent) {
-                anchor = Anchor::GridEntity(parent);
-                anchored = true;
-                break;
-            }
-            // Plain intermediate node: local offset in ITS parent's frame.
-            let Ok((p_cell, p_tf)) = q_plain.get(parent) else {
-                coordinate_error = Some(format!(
-                    "writeback body {e:?} has ancestor {parent:?} without a plain spatial Transform"
-                ));
-                break;
-            };
-            let parent_grid_entity = q_parents.get(parent).ok().map(ChildOf::parent);
-            let parent_grid = parent_grid_entity.and_then(|grid| q_grids.get(grid).ok());
-            // `.0`: the composed point re-enters the mixed-frame chain as a
-            // parent-frame offset (see the `chain` note above).
-            match grid_absolute_from_components(
-                parent,
-                parent_grid_entity,
-                p_cell,
-                p_tf,
-                parent_grid,
-            ) {
-                Ok(position) => chain.push((position.0, p_tf.rotation)),
-                Err(error) => {
-                    coordinate_error = Some(error.to_string());
-                    break;
-                }
-            }
-            cur = parent;
-        }
-        if coordinate_error.is_none() && !anchored {
-            coordinate_error = Some(format!(
-                "writeback body {e:?} exceeds the 32-node BigSpace ancestor limit"
-            ));
-        }
-        if let Some(detail) = coordinate_error {
-            let (name, prim_path) = q_metadata.get(e).unwrap_or((None, None));
-            report_physics_runtime_fault(
-                faults.as_deref_mut(),
-                holds.as_deref_mut(),
-                e,
-                physics_subject(e, name, prim_path),
-                "avian-coordinate-topology-invalid",
-                detail,
-            );
-            continue 'writeback_body;
-        }
-
-        let (mut fp, mut fr) = match anchor {
-            Anchor::Body(p, r) => (p, r),
-            Anchor::GridEntity(g) => {
-                let Some((p, r)) = pose_in_grid(g, active_frame, &q_parents, &q_grids, &q_plain)
-                else {
-                    let (name, prim_path) = q_metadata.get(e).unwrap_or((None, None));
-                    report_physics_runtime_fault(
-                        faults.as_deref_mut(),
-                        holds.as_deref_mut(),
-                        e,
-                        physics_subject(e, name, prim_path),
+        let local_pose = solved_body_local_pose(
+            e,
+            pos.0,
+            rot.0.as_dquat(),
+            cell,
+            active_frame,
+            |parent| body_poses.get(&parent).map(|(p, r)| (p.0, r.0)),
+            &q_parents,
+            &q_grids,
+            &q_plain,
+            &mut chain,
+        );
+        let (new_t, local_rot) = match local_pose {
+            Ok(pose) => pose,
+            Err(error) => {
+                let (code, detail) = match error {
+                    SolvedPoseError::Topology(detail) => {
+                        ("avian-coordinate-topology-invalid", detail)
+                    }
+                    SolvedPoseError::Disconnected { grid } => (
                         "avian-coordinate-frame-disconnected",
                         format!(
-                            "writeback body {e:?} has Grid anchor {g:?} with no connected pose in active PhysicsFrame {active_frame:?}"
+                            "writeback body {e:?} has Grid anchor {grid:?} with no connected pose in active PhysicsFrame {active_frame:?}"
                         ),
-                    );
-                    continue 'writeback_body;
+                    ),
                 };
-                (GridPos(p), GridRot(r))
+                let (name, prim_path) = q_metadata.get(e).unwrap_or((None, None));
+                report_physics_runtime_fault(
+                    faults.as_deref_mut(),
+                    holds.as_deref_mut(),
+                    e,
+                    physics_subject(e, name, prim_path),
+                    code,
+                    detail,
+                );
+                continue;
             }
-            Anchor::Root => (GridPos(DVec3::ZERO), GridRot(DQuat::IDENTITY)),
         };
-        // Compose accumulated intermediates top-down.
-        for (off, local_rot) in chain.iter().rev() {
-            fp = fp + fr.0 * *off;
-            fr.0 *= local_rot.as_dquat();
-        }
-
-        // avian's solved `Position` is a grid-absolute point; wrap at the
-        // read, then `GridPos - GridPos` yields the frame-free lever arm the
-        // parent-frame rotation is applied to.
-        let solved = GridPos(pos.0);
-        let inv = fr.0.inverse();
-        // `local` is a point in the parent GRID's frame (grid-absolute in
-        // that grid), ready for the cell split below.
-        let local = GridPos(inv * (solved - fp));
-        let local_rot = (inv * rot.0.as_dquat()).normalize().as_quat();
-
-        // Subtract the current cell only when the direct parent is a Grid —
-        // the same convention `world_pose` reads with.
-        let rem = match cell {
-            Some(cell) => match grid_local_remainder(e, local, cell, &q_parents, &q_grids) {
-                Ok(remainder) => remainder,
-                Err(error) => {
-                    let (name, prim_path) = q_metadata.get(e).unwrap_or((None, None));
-                    report_physics_runtime_fault(
-                        faults.as_deref_mut(),
-                        holds.as_deref_mut(),
-                        e,
-                        physics_subject(e, name, prim_path),
-                        "avian-coordinate-topology-invalid",
-                        error.to_string(),
-                    );
-                    continue 'writeback_body;
-                }
-            },
-            None => local.0,
-        };
-        // The `Transform` write below stays raw: `rem` leaves the grid frame
-        // here and becomes render currency (cell-local f32).
-        let new_t = rem.as_vec3();
 
         // Change-gate: a sleeping body recomputes to identical values — do
         // not dirty `Transform` (that churn is what big_space and the
@@ -3042,21 +2937,28 @@ mod tests {
             "world pose {p:?} not at astronomical scale"
         );
 
-        // WRITEBACK direction: world → parent-grid-local → remainder against
-        // the CURRENT cell (the bridge never rewrites the cell itself) —
-        // the same BigSpace-backed `grid_local_remainder` used by live writeback.
-        let (gp, grot) = world_pose(grid_e, &q_parents, &q_grids, &q_spatial).unwrap();
-        let inv = grot.0.inverse();
-        let local = GridPos(inv * (p - gp));
-        let local_rot = inv * r.0;
-        let rem = grid_local_remainder(body, local, &b_cell, &q_parents, &q_grids)
-            .expect("body remains a direct child of its BigSpace Grid");
+        // WRITEBACK direction: the live writeback conversion, world → parent
+        // grid → remainder against the CURRENT cell (the bridge never rewrites
+        // the cell itself).
+        let (rem, local_rot) = solved_body_local_pose(
+            body,
+            p.0,
+            r.0,
+            Some(&b_cell),
+            root_grid,
+            |_| None,
+            &q_parents,
+            &q_grids,
+            &q_spatial,
+            &mut Vec::new(),
+        )
+        .expect("body remains a direct child of its BigSpace Grid");
 
         assert!(
-            (rem.as_vec3() - Vec3::new(120.0, -40.0, 80.0)).length() < 1e-2,
+            (rem - Vec3::new(120.0, -40.0, 80.0)).length() < 1e-2,
             "remainder {rem:?}"
         );
-        let rot_err = local_rot.angle_between(b_tf.rotation.as_dquat()).abs();
+        let rot_err = local_rot.angle_between(b_tf.rotation).abs();
         assert!(rot_err < 1e-4, "rotation error {rot_err}");
     }
 

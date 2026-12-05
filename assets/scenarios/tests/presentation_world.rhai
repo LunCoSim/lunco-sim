@@ -1,10 +1,27 @@
-// Production gate: the scene-test host steps a presentation World beside the
-// simulation World on one thread. It follows each committed scene generation,
-// binds the simulation identities to its own projection, and mirrors every
-// body of the latest snapshot. A restart must retire the previous mount.
+// Production gate: the scene-test host runs a presentation World on its own
+// thread, fed by the simulation through the presentation channel. It follows
+// each committed scene generation, binds the simulation identities to its own
+// projection, mirrors every body of the latest snapshot and poses it through
+// its own grids with the physics writeback conversion. A stalled
+// presentation World must not hold simulation ticks, and a restart must
+// retire the previous mount.
 const TEST_KIND = "headless";
 const VERDICT_CHANNEL = "PRESENTATION_WORLD";
-const MAX_WAIT_TICKS = 600;
+// The presentation World runs at its own wall-clock cadence while the
+// manually stepped simulation races ahead, so presentation waits are bounded
+// in wall-clock seconds.
+const MAX_WAIT_SECONDS = 30.0;
+const STALL_SECONDS = 2.0;
+// Ticks the simulation must complete while the presentation World is held.
+const TICKS_DURING_STALL = 30;
+// Mirrored bodies drive cell-local f32 Transforms; their composed grid pose
+// must match the f64 snapshot position within this distance.
+const POSE_TOLERANCE_M = 0.001;
+
+fn simulation_dependencies(me, ctx) {
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [],
+       query_reads: ["PresentationWorldStatus"], required_inputs: [] }
+}
 
 fn following(status, generation) {
     status != () && status.ok == true && status.follow_error == ()
@@ -20,6 +37,16 @@ fn following(status, generation) {
         && status.snapshot_bodies > 0
         && status.mirrored_bodies == status.snapshot_bodies
         && status.unmatched_bodies == 0
+        && status.pose_failure == ()
+        && status.posed_bodies == status.mirrored_bodies
+        && status.pose_error_m != ()
+        && status.pose_error_m < POSE_TOLERANCE_M
+}
+
+fn displaced(status) {
+    let copy = status;
+    copy.pose_error_m = POSE_TOLERANCE_M * 10.0;
+    copy
 }
 
 fn describe(status) {
@@ -27,47 +54,115 @@ fn describe(status) {
     status.to_string()
 }
 
-fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["PresentationWorldStatus"], required_inputs: [] }
+fn fail(message) {
+    report_verdict([t_true(false, message)], "PRESENTATION WORLD", VERDICT_CHANNEL);
 }
 
 fn on_start(me, ctx) {
     this.generation = execution_context().generation.to_string();
-    this.waited = 0;
-    this.done = false;
+    this.since = clock_snapshot().wall_elapsed_s;
+    this.phase = "follow";
 }
 
 fn on_tick(me, ctx) {
-    if this.done { return; }
-    this.waited += 1;
+    if this.phase == "done" { return; }
+    let now = clock_snapshot().wall_elapsed_s;
     let status = query("PresentationWorldStatus");
-    if !following(status, this.generation) {
-        if this.waited > MAX_WAIT_TICKS {
-            this.done = true;
-            report_verdict([t_true(false, "the presentation World did not follow generation "
-                + this.generation + " within " + MAX_WAIT_TICKS + " ticks: " + describe(status))],
-                "PRESENTATION WORLD", VERDICT_CHANNEL);
+    let tick = clock_snapshot().sim_tick;
+
+    if this.phase == "follow" {
+        if !following(status, this.generation) {
+            if now - this.since > MAX_WAIT_SECONDS {
+                this.phase = "done";
+                fail("the presentation World did not follow generation " + this.generation
+                    + " within " + MAX_WAIT_SECONDS + " s: " + describe(status));
+            }
+            return;
         }
+        if this.generation != "1" {
+            this.phase = "done";
+            report_verdict([
+                t_true(this.generation == "2",
+                    "the gate followed generation 1, restarted, and followed generation "
+                        + this.generation),
+                t_true(status.scene_roots == 1,
+                    "the restart retired the previous presentation mount: " + describe(status)),
+                t_true(!following(status, "1"),
+                    "a status of the current generation does not satisfy an older one"),
+                t_true(!following(displaced(status), this.generation),
+                    "a pose error above " + POSE_TOLERANCE_M + " m does not satisfy the gate"),
+                t_true(status.mirrored_bodies == status.snapshot_bodies
+                        && status.snapshot_bodies > 0,
+                    "every snapshot body is mirrored after the restart: " + describe(status)),
+            ], "PRESENTATION WORLD", VERDICT_CHANNEL);
+            return;
+        }
+        let rejected = cmd("StallPresentationWorld", #{ seconds: 0.0 });
+        if rejected == () || rejected.ok == true {
+            this.phase = "done";
+            fail("a zero-length presentation stall was accepted");
+            return;
+        }
+        let stall = cmd("StallPresentationWorld", #{ seconds: STALL_SECONDS });
+        if stall == () || stall.ok != true {
+            this.phase = "done";
+            fail("StallPresentationWorld was rejected: " + stall.error);
+            return;
+        }
+        this.stalls_before = status.stalls_completed;
+        this.phase = "await_stall";
+        this.since = clock_snapshot().wall_elapsed_s;
         return;
     }
-    this.done = true;
-    if this.generation == "1" {
+
+    if this.phase == "await_stall" {
+        if status.stalled != true {
+            if now - this.since > MAX_WAIT_SECONDS {
+                this.phase = "done";
+                fail("the presentation World never entered the stall: " + describe(status));
+            }
+            return;
+        }
+        this.stall_tick = tick;
+        this.stall_updates = status.updates;
+        this.stall_snapshot = status.snapshot_tick;
+        this.phase = "stalled";
+        return;
+    }
+
+    if this.phase == "stalled" {
+        if tick < this.stall_tick + TICKS_DURING_STALL { return; }
+        let held = status.stalled == true && status.updates == this.stall_updates
+            && status.snapshot_tick == this.stall_snapshot;
+        if !held {
+            this.phase = "done";
+            fail("the presentation World updated within " + TICKS_DURING_STALL
+                + " simulation ticks of a " + STALL_SECONDS + " s stall, so the stall did not"
+                + " cover them: " + describe(status));
+            return;
+        }
+        this.phase = "recover";
+        this.recover_from = tick;
+        this.since = clock_snapshot().wall_elapsed_s;
+        return;
+    }
+
+    if this.phase == "recover" {
+        let caught_up = status.stalled == false
+            && status.stalls_completed > this.stalls_before
+            && following(status, this.generation)
+            && status.snapshot_tick > this.recover_from;
+        if !caught_up {
+            if now - this.since > MAX_WAIT_SECONDS {
+                this.phase = "done";
+                fail("the presentation World did not recover from the stall: " + describe(status));
+            }
+            return;
+        }
+        this.phase = "done";
         let restart = cmd("RestartScene", #{ reset_document: false });
         if restart == () || restart.ok != true {
-            report_verdict([t_true(false, "RestartScene was rejected: " + restart.error)],
-                "PRESENTATION WORLD", VERDICT_CHANNEL);
+            fail("RestartScene was rejected: " + restart.error);
         }
-        return;
     }
-    report_verdict([
-        t_true(this.generation == "2",
-            "the gate followed generation 1, restarted, and followed generation " + this.generation),
-        t_true(status.scene_roots == 1,
-            "the restart retired the previous presentation mount: " + describe(status)),
-        t_true(!following(status, "1"),
-            "a status of the current generation does not satisfy an older one"),
-        t_true(status.mirrored_bodies == status.snapshot_bodies && status.snapshot_bodies > 0,
-            "every snapshot body is mirrored after the restart: " + describe(status)),
-    ], "PRESENTATION WORLD", VERDICT_CHANNEL);
 }

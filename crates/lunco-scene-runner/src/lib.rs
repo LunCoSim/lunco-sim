@@ -469,21 +469,27 @@ impl ApiQueryProvider for PresentationWorldStatusProvider {
     }
 
     fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
-        let Some(status) = world.get_resource::<lunco_luncosim_runtime::PresentationWorldStatus>()
+        let Some(status) = world
+            .get_resource::<lunco_luncosim_runtime::PresentationFeed>()
+            .and_then(lunco_luncosim_runtime::PresentationFeed::status)
         else {
             return Err(ApiQueryError::new(
                 ApiErrorCode::InternalError,
                 "the presentation World has not reported yet",
             ));
         };
+        let simulation_generation = world
+            .get_resource::<lunco_core::SceneTransitionCoordinator>()
+            .and_then(lunco_core::SceneTransitionCoordinator::completed_generation);
         let generation = |value: Option<u64>| value.map_or(ApiValue::Unit, ApiValue::UInt);
         let count = |value: usize| ApiValue::UInt(value as u64);
         Ok(Some(ApiValue::map([
             ("ok", ApiValue::Bool(true)),
-            (
-                "simulation_generation",
-                generation(status.simulation_generation),
-            ),
+            ("updates", ApiValue::UInt(status.updates)),
+            ("simulation_generation", generation(simulation_generation)),
+            ("offered_generation", generation(status.offered_generation)),
+            ("stalled", ApiValue::Bool(status.stalled)),
+            ("stalls_completed", ApiValue::UInt(status.stalls_completed)),
             (
                 "followed_generation",
                 generation(status.followed_generation),
@@ -503,9 +509,51 @@ impl ApiQueryProvider for PresentationWorldStatusProvider {
             ("snapshot_bodies", count(status.snapshot_bodies)),
             ("mirrored_bodies", count(status.mirrored_bodies)),
             ("unmatched_bodies", count(status.unmatched_bodies)),
+            ("posed_bodies", count(status.posed_bodies)),
+            (
+                "pose_error_m",
+                status.pose_error_m.map_or(ApiValue::Unit, ApiValue::Float),
+            ),
+            (
+                "pose_failure",
+                status
+                    .pose_failure
+                    .clone()
+                    .map_or(ApiValue::Unit, ApiValue::str),
+            ),
         ])))
     }
 }
+
+/// Hold the scene-test host's presentation World for a while. Scene tests use
+/// it to show that simulation ticks do not wait for presentation.
+#[lunco_core::Command(window)]
+pub struct StallPresentationWorld {
+    /// Stall length in seconds, greater than zero and at most ten.
+    pub seconds: f64,
+}
+
+#[lunco_core::on_command(StallPresentationWorld)]
+fn on_stall_presentation_world(
+    trigger: On<StallPresentationWorld>,
+    feed: Option<ResMut<lunco_luncosim_runtime::PresentationFeed>>,
+) -> Result<lunco_command_contracts::Ack, String> {
+    let seconds = trigger.event().seconds;
+    let result = if !(seconds > 0.0 && seconds <= 10.0) {
+        Err(format!("stall must be in (0, 10] seconds, got {seconds}"))
+    } else if let Some(mut feed) = feed {
+        feed.stall(Duration::from_secs_f64(seconds))
+    } else {
+        Err("this host has no presentation World".to_owned())
+    };
+    result.map_err(|detail| {
+        warn!("[luncosim test] rejected StallPresentationWorld: {detail}");
+        detail
+    })?;
+    Ok(lunco_command_contracts::Ack::default())
+}
+
+lunco_core::register_commands!(on_stall_presentation_world);
 
 struct SceneTestParametersProvider;
 
@@ -2148,14 +2196,19 @@ pub fn run() -> u8 {
     app.add_observer(catch_expected_scene_load_failure);
     app.add_observer(capture_scene_load_completed);
     app.add_observer(capture_scene_load_failed);
+    let (feed, link) = lunco_luncosim_runtime::presentation_channel();
+    lunco_luncosim_runtime::install_presentation_feed(&mut app, feed);
+    register_all_commands(&mut app);
 
     app.finish();
     app.cleanup();
 
-    // The presentation World steps beside the simulation on this thread and
-    // follows its committed scene and snapshots. It is built after the
-    // simulation App, which owns the logger and the task pools.
-    let mut presentation = match lunco_luncosim_runtime::PresentationWorld::new(dt) {
+    // The presentation World runs on its own thread at the manual update
+    // cadence in wall-clock time, fed by the simulation through the
+    // presentation channel. The simulation never waits for it. It is built
+    // after the simulation App, which owns the logger and the task pools,
+    // and is stopped and joined before the simulation App drops.
+    let _presentation = match lunco_luncosim_runtime::PresentationThread::spawn(link, dt) {
         Ok(presentation) => presentation,
         Err(error) => {
             eprintln!("scene-test presentation World startup failed: {error}");
@@ -2209,7 +2262,6 @@ pub fn run() -> u8 {
                 );
             }
             app.update();
-            presentation.follow(app.world_mut());
             if let Some(result) =
                 finish_terminal_runtime_fault(&app, &cli, "during scene preparation")
             {
@@ -2281,7 +2333,6 @@ pub fn run() -> u8 {
                 );
             }
             app.update();
-            presentation.follow(app.world_mut());
             if let Some(result) =
                 finish_terminal_runtime_fault(&app, &cli, "during scene preparation")
             {
@@ -2342,7 +2393,6 @@ pub fn run() -> u8 {
                 );
             }
             app.update();
-            presentation.follow(app.world_mut());
             if let Some(result) =
                 finish_terminal_runtime_fault(&app, &cli, "during scene preparation")
             {
@@ -2531,7 +2581,6 @@ pub fn run() -> u8 {
             app.insert_resource(TimeUpdateStrategy::ManualDuration(step));
         }
         app.update();
-        presentation.follow(app.world_mut());
         updates += 1;
         let sim_tick = app.world().resource::<lunco_core_runtime::SimTick>().0;
         if sim_tick < ticks {

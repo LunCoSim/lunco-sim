@@ -236,11 +236,16 @@ cycles, frozen clocks, preserved user pause/rate, and atomic rejection of zero
 or ambiguously running step requests. Presentation waits use their typed owner
 clock; simulation-only time helpers must remain rejected outside that cycle.
 
-The scene-test host also steps a presentation World after every simulation
-update. Observe it with `query("PresentationWorldStatus")` (declare it in
-`query_reads`): followed generation, projected prims, bound and pending
-identities, and mirrored versus unmatched snapshot bodies. The
-`presentation_world` gate covers follow, restart and retirement.
+The scene-test host also runs a presentation World on its own thread at the
+manual update cadence in wall-clock time. Observe it with
+`query("PresentationWorldStatus")` (declare it in `query_reads`): updates,
+offered and followed generation, projected prims, bound and pending
+identities, mirrored versus unmatched snapshot bodies, and `stalled` /
+`stalls_completed`, and `posed_bodies`, `pose_error_m` (largest composed-grid
+versus mirrored distance) and `pose_failure`. `cmd("StallPresentationWorld", #{ seconds })` holds it
+(0 < seconds <= 10). The simulation outruns it, so bound presentation waits
+with `clock_snapshot().wall_elapsed_s`, not ticks. The `presentation_world`
+gate covers follow, stall, recovery, restart and retirement.
 
 For an intentional owner-contract repair that changes initialized state, first
 demonstrate the fault and trace state differences to the authored inputs and

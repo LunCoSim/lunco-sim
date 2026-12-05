@@ -355,7 +355,7 @@ impl Plugin for LunCoSimSimulationPlugin {
         // authoritative resource. The sun spawn AND every camera's
         // exposure read it, so lux and EV stay matched. Tunable live via
         // `SetEnvironmentLight`.
-        .insert_resource(lunco_environment::LunarSun::default())
+        .insert_resource(lunco_environment::LunarSun::default());
         // Persistent world shell: one BigSpace root + `WorldGrid` + the
         // persistent `OriginAnchor`/`FloatingOrigin`. The validation plugin (debug builds only, logs
         // errors, never panics) is ENABLED: WorldRoot is Transform-free —
@@ -363,9 +363,7 @@ impl Plugin for LunCoSimSimulationPlugin {
         // things the root `Transform` was load-bearing for (avian's GT
         // sync and its root-anchored ColliderTransform propagation). The
         // validator is the guard that keeps new spawn paths canonical.
-        .add_plugins(BigSpaceDefaultPlugins);
-        #[cfg(debug_assertions)]
-        gate_big_space_hierarchy_validation(app);
+        add_big_space_plugins(app);
         app
             // EntityCount is cheap and useful any time we look at perf.
             .add_plugins(bevy::diagnostic::EntityCountDiagnosticsPlugin::default())
@@ -1220,6 +1218,14 @@ fn low_precision_propagation_due(
         || removed_transforms.read().next().is_some()
         || removed_hierarchy.read().next().is_some()
         || removed_global_transforms.read().next().is_some()
+}
+
+/// Install BigSpace's plugins, with the debug hierarchy validator gated on
+/// topology changes. Every World that carries the spatial hierarchy uses this.
+pub fn add_big_space_plugins(app: &mut App) {
+    app.add_plugins(BigSpaceDefaultPlugins);
+    #[cfg(debug_assertions)]
+    gate_big_space_hierarchy_validation(app);
 }
 
 /// Keep BigSpace's debug hierarchy validator authoritative while avoiding a

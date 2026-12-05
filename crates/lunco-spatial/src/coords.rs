@@ -1461,6 +1461,142 @@ pub fn grid_local_remainder(
     Ok(abs.0 - grid.cell_to_float(cell))
 }
 
+/// Why a solved body pose has no stored `Transform`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SolvedPoseError {
+    /// The body's ancestor chain is malformed.
+    Topology(String),
+    /// The body's anchor `Grid` has no connected pose in the active physics
+    /// frame.
+    Disconnected {
+        /// The anchor grid.
+        grid: Entity,
+    },
+}
+
+impl std::fmt::Display for SolvedPoseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Topology(detail) => f.write_str(detail),
+            Self::Disconnected { grid } => {
+                write!(
+                    f,
+                    "Grid anchor {grid:?} has no connected pose in the active physics frame"
+                )
+            }
+        }
+    }
+}
+
+/// Convert a body's solved pose in the active physics frame into the
+/// `Transform` it stores: relative to its parent frame and, for a direct child
+/// of a `Grid`, to its CURRENT cell. The cell itself is never chosen here;
+/// big_space's recentring owns the re-split.
+///
+/// The parent frame is the nearest ancestor body (its solved pose from
+/// `body_pose`), else the nearest ancestor `Grid` (its cell-chain pose in
+/// `active_frame`), else the root. Plain nodes between the body and that
+/// anchor contribute their local offsets. `chain` is caller-owned scratch.
+#[allow(clippy::too_many_arguments)]
+pub fn solved_body_local_pose<F: QueryFilter>(
+    body: Entity,
+    position: DVec3,
+    rotation: DQuat,
+    cell: Option<&CellCoord>,
+    active_frame: Entity,
+    body_pose: impl Fn(Entity) -> Option<(DVec3, DQuat)>,
+    q_parents: &Query<&ChildOf>,
+    q_grids: &Query<&Grid>,
+    q_plain: &Query<(Option<&CellCoord>, &Transform), F>,
+    chain: &mut Vec<(DVec3, Quat)>,
+) -> Result<(Vec3, Quat), SolvedPoseError> {
+    enum Anchor {
+        Body(GridPos, GridRot),
+        GridEntity(Entity),
+        Root,
+    }
+    // `chain` entries are parent-frame OFFSETS paired with LOCAL rotations,
+    // not grid-absolute points.
+    chain.clear();
+    let mut anchor = Anchor::Root;
+    let mut anchored = false;
+    let mut cur = body;
+    for _ in 0..32 {
+        let Ok(child_of) = q_parents.get(cur) else {
+            anchored = true;
+            break;
+        };
+        let parent = child_of.parent();
+        if let Some((position, rotation)) = body_pose(parent) {
+            anchor = Anchor::Body(GridPos(position), GridRot(rotation));
+            anchored = true;
+            break;
+        }
+        if q_grids.contains(parent) {
+            anchor = Anchor::GridEntity(parent);
+            anchored = true;
+            break;
+        }
+        // Plain intermediate node: local offset in ITS parent's frame.
+        let Ok((parent_cell, parent_tf)) = q_plain.get(parent) else {
+            return Err(SolvedPoseError::Topology(format!(
+                "writeback body {body:?} has ancestor {parent:?} without a plain spatial Transform"
+            )));
+        };
+        let parent_grid_entity = q_parents.get(parent).ok().map(ChildOf::parent);
+        let parent_grid = parent_grid_entity.and_then(|grid| q_grids.get(grid).ok());
+        // `.0`: the composed point re-enters the mixed-frame chain as a
+        // parent-frame offset.
+        let offset = grid_absolute_from_components(
+            parent,
+            parent_grid_entity,
+            parent_cell,
+            parent_tf,
+            parent_grid,
+        )
+        .map_err(|error| SolvedPoseError::Topology(error.to_string()))?;
+        chain.push((offset.0, parent_tf.rotation));
+        cur = parent;
+    }
+    if !anchored {
+        return Err(SolvedPoseError::Topology(format!(
+            "writeback body {body:?} exceeds the 32-node BigSpace ancestor limit"
+        )));
+    }
+
+    let (mut frame_position, mut frame_rotation) = match anchor {
+        Anchor::Body(position, rotation) => (position, rotation),
+        Anchor::GridEntity(grid) => {
+            let (position, rotation) =
+                pose_in_grid(grid, active_frame, q_parents, q_grids, q_plain)
+                    .ok_or(SolvedPoseError::Disconnected { grid })?;
+            (GridPos(position), GridRot(rotation))
+        }
+        Anchor::Root => (GridPos(DVec3::ZERO), GridRot(DQuat::IDENTITY)),
+    };
+    // Compose accumulated intermediates top-down.
+    for (offset, local_rotation) in chain.iter().rev() {
+        frame_position = frame_position + frame_rotation.0 * *offset;
+        frame_rotation.0 *= local_rotation.as_dquat();
+    }
+
+    // The solved position is a grid-absolute point; `GridPos - GridPos`
+    // yields the frame-free lever arm the parent-frame rotation applies to.
+    let inverse = frame_rotation.0.inverse();
+    // `local` is a point in the parent GRID's frame, ready for the cell split.
+    let local = GridPos(inverse * (GridPos(position) - frame_position));
+    let local_rotation = (inverse * rotation).normalize().as_quat();
+    // Subtract the current cell only when the direct parent is a Grid.
+    let remainder = match cell {
+        Some(cell) => grid_local_remainder(body, local, cell, q_parents, q_grids)
+            .map_err(|error| SolvedPoseError::Topology(error.to_string()))?,
+        None => local.0,
+    };
+    // The remainder leaves the grid frame here and becomes render currency
+    // (cell-local f32).
+    Ok((remainder.as_vec3(), local_rotation))
+}
+
 /// The `Grid` this entity is a direct child of, if any.
 fn parent_grid<'a>(
     entity: Entity,

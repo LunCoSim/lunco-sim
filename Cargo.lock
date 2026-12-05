@@ -9325,6 +9325,7 @@ name = "lunco-luncosim-runtime"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "big_space",
  "lunco-api-transport",
  "lunco-assets",
  "lunco-assets-core",
@@ -9346,6 +9347,7 @@ dependencies = [
  "lunco-scripting-rhai-runtime",
  "lunco-scripting-rhai-world",
  "lunco-settings",
+ "lunco-spatial",
  "lunco-telemetry",
  "lunco-twin-journal",
  "lunco-usd-bevy",
@@ -10555,6 +10557,7 @@ dependencies = [
  "lunco-api-core",
  "lunco-assets-core",
  "lunco-celestial-spatial",
+ "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-cosim-core",
