@@ -1675,7 +1675,8 @@ pub fn handle_modelica_responses(
             // in-flight flag or touching the model clock. This is the local
             // equivalent of an FMI master's `doStep` transaction fence.
             let _admission = (!lifecycle_result).then(|| {
-                bevy::log::info_span!("modelica_admit_step_result", entity = ?result.entity).entered()
+                bevy::log::info_span!("modelica_admit_step_result", entity = ?result.entity)
+                    .entered()
             });
             let accepted_step = if !lifecycle_result {
                 let Some(in_flight) = model.in_flight_step.as_ref() else {
@@ -3398,13 +3399,7 @@ fn retire_models_owned_by(
         if &source.runtime != owner {
             continue;
         }
-        if editor_actor {
-            commands.entity(entity).try_despawn();
-        } else {
-            commands
-                .entity(entity)
-                .try_remove::<(ModelicaModel, lunco_workspace::PinnedDocumentRuntimeOwner)>();
-        }
+        lunco_modelica_runtime::retire_modelica_participation(commands, entity, editor_actor);
     }
 }
 

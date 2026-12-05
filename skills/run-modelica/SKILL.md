@@ -601,7 +601,10 @@ the stable Twin ID. `TwinClosed` removes only that Twin's source sets and queues
 ordered unloads to the Rumoca actor; other Twin and application roots remain.
 
 Twin closure also retires its open Modelica documents through the core
-`CloseDocument` owner, including linked execution entities. Workspace replacement
+`CloseDocument` owner: document-created `EditorModelicaActor`s are despawned,
+while supplied scene actors (for example a USD vehicle prim) keep their entity
+and lose only `ModelicaModel` and its runtime pin; scene teardown despawns them
+with their physics retired. Workspace replacement
 closes every editor document before `TwinAdded`; unfinished UI preparations are
 canceled and file-read completions are fenced by their admitted runtime owner.
 Individual document closure also cancels parse preparation, save-close

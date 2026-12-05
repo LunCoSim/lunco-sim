@@ -7468,7 +7468,7 @@ mod draw_partition_tests {
     use super::*;
 
     #[test]
-    fn initial_preparation_bootstraps_then_reaches_a_real_fixed_point() {
+    fn initial_preparation_reaches_a_real_fixed_point_before_readiness() {
         let quadtree = Quadtree::new(100.0, 6, 20.0, 100.0);
         let oracle = Arc::new(SurfaceOracle::bare(Arc::new(
             lunco_obstacle_field::field::HeightGrid::new_flat(3, 100.0),
@@ -7516,7 +7516,7 @@ mod draw_partition_tests {
             tile_budget: 512,
             max_depth: 6,
             cover_edits_per_cycle: 8,
-            hysteresis_ratio: 0.8,
+            hysteresis_ratio: 1.2,
         };
         let acknowledge_selected = |view: &mut LodView| {
             for slot in view.tiles.values_mut() {
@@ -7542,40 +7542,46 @@ mod draw_partition_tests {
                 );
             }
         };
+        // Opening preparation iterates on the worker until a true zero-edit
+        // fixed point, so a stationary camera settles in one call.
         let initial = prepare_terrain_cover(request(&view, &geometry));
-        assert_eq!(initial.settled_sig, None);
+        assert!(!initial.more_work);
+        assert_eq!(initial.settled_sig, Some(signature));
         commit_prepared_terrain_cover(&mut view, &mut geometry, initial, signature, 9);
-        assert_eq!(
-            view.last_sig, None,
-            "bootstrap selection is not evidence of a settled zero-edit pass"
-        );
+        assert_eq!(view.last_sig, Some(signature));
+        assert_eq!(view.settled_sig, Some(signature));
         acknowledge_selected(&mut view);
         view.bootstrap_ready = bootstrap_cover_is_ready(&view.cover_selected, &[focus], |coord| {
             view.tiles[&coord].ready
         });
         assert!(view.bootstrap_ready);
+        assert!(!view.cover_preparation_needed(signature));
+
+        let repeat = prepare_terrain_cover(request(&view, &geometry));
+        assert!(!repeat.more_work);
+        assert_eq!(repeat.settled_sig, Some(signature));
+        assert_eq!(repeat.cover, view.cover, "the fixed point is stable");
+        let subset = PreparedTerrainCover {
+            cover: repeat.cover.clone(),
+            selected: repeat.selected.clone(),
+            camera_patches: repeat.camera_patches.clone(),
+            node_geometry: repeat.node_geometry.clone(),
+            budget_refused: repeat.budget_refused,
+            preparation_refused_nodes: repeat.preparation_refused_nodes.clone(),
+            preparation_signature: repeat.preparation_signature,
+            settled_sig: None,
+            more_work: true,
+        };
+        commit_prepared_terrain_cover(&mut view, &mut geometry, subset, signature, 9);
+        assert_eq!(
+            view.last_sig, None,
+            "a useful same-signature subset keeps its required follow-up runnable"
+        );
         assert!(view.cover_preparation_needed(signature));
         assert!(!view.latest_ready());
-        let mut saw_more_work = false;
-        for _ in 0..128 {
-            if !view.cover_preparation_needed(signature) {
-                break;
-            }
-            let prepared = prepare_terrain_cover(request(&view, &geometry));
-            let more_work = prepared.more_work;
-            saw_more_work |= more_work;
-            commit_prepared_terrain_cover(&mut view, &mut geometry, prepared, signature, 9);
-            acknowledge_selected(&mut view);
-            if more_work {
-                assert_eq!(
-                    view.last_sig, None,
-                    "a useful same-signature subset keeps its required follow-up runnable"
-                );
-                assert!(view.cover_preparation_needed(signature));
-            }
-        }
-        assert!(saw_more_work);
-        assert_eq!(view.settled_sig, Some(signature));
+
+        commit_prepared_terrain_cover(&mut view, &mut geometry, repeat, signature, 9);
+        acknowledge_selected(&mut view);
         assert!(!view.cover_preparation_needed(signature));
         assert!(
             view.latest_ready(),
@@ -8517,7 +8523,7 @@ mod draw_partition_tests {
             tile_budget: current_only.len(),
             max_depth: 6,
             cover_edits_per_cycle: 8,
-            hysteresis_ratio: 0.8,
+            hysteresis_ratio: 1.2,
         });
         assert!(
             prepared.preparation_refused_nodes.is_empty(),
@@ -9364,7 +9370,7 @@ mod draw_partition_tests {
                 tile_budget: 64,
                 max_depth: 5,
                 cover_edits_per_cycle: 8,
-                hysteresis_ratio: 0.8,
+                hysteresis_ratio: 1.2,
             }
         };
 
