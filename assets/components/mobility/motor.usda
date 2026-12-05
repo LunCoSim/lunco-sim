@@ -2,68 +2,53 @@
 (
     defaultPrim = "Motor"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
 
-# A reusable two-domain motor. The electrical pin and measured mechanical speed
-# are authored Modelica inputs; the containing USD network connects its solved
-# torque output to a generic mechanical torque boundary and then to the load.
 def Xform "Motor" (
-    doc = "Reusable DC motor with electrical and mechanical Modelica boundaries."
+    doc = "Reusable DC motor with electrical and mechanical Modelica boundaries. The electrical pin and the measured shaft speed are Modelica inputs; the containing network connects the solved torque to a mechanical torque boundary and on to the load. Its housing is a physical part of the host body, not a separate rigid body."
     kind = "component"
-    prepend apiSchemas = [
-        "LunCoCatalogAPI",
-        "PhysicsMassAPI",
-        "LunCoProgramAPI",
-        "LunCoModelicaTopologyAPI",
-    ]
+    prepend apiSchemas = ["LunCoCatalogAPI", "PhysicsMassAPI", "LunCoProgramAPI", "LunCoModelicaTopologyAPI"]
 )
 {
     uniform token lunco:modelica:topologyRole = "load"
     uniform bool lunco:spawnable = true
     uniform token info:implementationSource = "sourceAsset"
     uniform asset info:sourceAsset = @lunco://models/LunCo/Electrical/DCMotor.mo@
-
-    # Housing mass is a physical part mass, not a standalone rigid body.
     float physics:mass = 8.0 (
         customData = {
-            double min = 0.5
-            double max = 200
-            string unit = "kg"
-        }
+    double max = 200.0
+    double min = 0.5
+    string unit = "kg"
+}
     )
-
-    # Modelica parameter boundary. The names match DCMotor.mo exactly; the
-    # generated network reads these authored inputs and no Rust reader mirrors
-    # them.
-    # Fleet-standard 28 V winding. The 0.9 N·m shaft stall torque gives
-    # 153 N·m at the authored 200:1, 85% reduction: enough traction for a
-    # 1,120 kg lunar rover without making the flat-ground drive torque lift
-    # its front axle. Higher-output variants override this on the motor asset.
-    float inputs:stall_torque = 0.9
-    float inputs:no_load_speed = 2400.0
-    float inputs:rated_power = 500.0
-    float inputs:v_rated = 28.0
-    float inputs:demand = 0.0
-    float inputs:speed
-
+    double inputs:stall_torque = 0.9 (
+        doc = "Shaft stall torque, N m, at the fleet-standard 28 V winding. The parameter names match DCMotor.mo; the generated network reads them directly. Through the authored 200:1, 85% reduction this gives about 153 N m at the wheel; higher-output variants override it."
+    )
+    double inputs:no_load_speed = 2400.0
+    double inputs:rated_power = 500.0
+    double inputs:v_rated = 28.0
+    double inputs:demand = 0.0
+    double inputs:speed
     custom token connectors:p
-    float outputs:shaft_torque
-    float outputs:shaft_speed
-    float outputs:heat
-    float outputs:electrical_power
-    float outputs:terminal_voltage_v
-    float outputs:terminal_current_a
-    float outputs:mechanical_power_w
-
-    def Cylinder "Body"
+    double outputs:shaft_torque
+    double outputs:shaft_speed
+    double outputs:heat
+    double outputs:electrical_power
+    double outputs:terminal_voltage_v
+    double outputs:terminal_current_a
+    double outputs:mechanical_power_w
+    custom double inputs:winding_current_limit = 36.0 (
+        doc = "Drive current regulator limit, A. Twice the continuous rated current (rated_power / v_rated = 17.9 A): about 0.42 N m shaft torque, so the authored 0.9 N m stall torque is the unregulated winding limit, not an available operating point."
+    )
+    def Cylinder "Body" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+        doc = "Motor housing. Its collider carries the part mass authored on Motor."
+    )
     {
         double radius = 0.09
         double height = 0.14
-        color3f[] primvars:displayColor = [(0.4, 0.4, 0.4)]
-        # The motor housing is carried by the vehicle body and is intentionally
-        # not a second contact shape; say so explicitly rather than leaving a
-        # visible gprim with no collision contract.
-        bool physics:collisionEnabled = false
+        color3f[] primvars:displayColor = [(0.4000000059604645, 0.4000000059604645, 0.4000000059604645)]
+        bool physics:collisionEnabled = true
     }
 }

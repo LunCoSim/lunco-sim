@@ -362,7 +362,10 @@ configurations, because the frame is bound by the main thread.
 
 ## Revised plan, in order
 
-1. **Done: seat the main-engine valves** (above). Look for the same pattern
+1. **Done: seat the main-engine valves** (above). The `Turbopump` spool had
+   the same first-order lag to zero and is seated the same way
+   (`seated_speed = 1e-3`): after the descent lander's touchdown its residue
+   had flickered main thrust up to 0.1 N. Look for the same pattern
    elsewhere: a first-order lag driven to zero by an explicit integrator
    leaves a tolerance-level residue.
 2. **Partly done: input admission in Rumoca.** Done: causal schedules are

@@ -6,7 +6,7 @@
 )
 
 def Xform "Gearbox" (
-    documentation = "Reusable mechanical reduction with authored ratio, efficiency, and output rating."
+    doc = "Reusable mechanical reduction with authored ratio, efficiency, and output rating."
     kind = "component"
     prepend apiSchemas = ["LunCoCatalogAPI", "PhysicsMassAPI", "LunCoProgramAPI"]
 )
@@ -21,13 +21,24 @@ def Xform "Gearbox" (
     string unit = "kg"
 }
     )
-    float inputs:ratio = 200.0
-    float inputs:eta = 0.8500000238418579
-    float inputs:max_output_torque = 400.0
-    float outputs:speed_a
+    double inputs:ratio = 200.0
+    double inputs:eta = 0.85
+    double inputs:max_output_torque = 400.0
+    double outputs:speed_a
     custom token connectors:flange_a
     custom token connectors:flange_b
     custom double outputs:power_a_w = 0.0
     custom double outputs:power_b_w = 0.0
     custom double outputs:heat = 0.0
+    def Cylinder "Housing" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+        doc = "Reduction housing on the output axis. Its collider carries the part mass authored on Gearbox."
+    )
+    {
+        uniform token axis = "X"
+        double radius = 0.07
+        double height = 0.1
+        color3f[] primvars:displayColor = [(0.30000001192092896, 0.30000001192092896, 0.3199999928474426)]
+        bool physics:collisionEnabled = true
+    }
 }

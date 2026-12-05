@@ -1,0 +1,24 @@
+#usda 1.0
+(
+    defaultPrim = "ConnectionDiagramWiring"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "ConnectionDiagramWiring" (
+    kind = "assembly"
+    doc = "Editor fixture for composed port wiring in an owned, unsaved document (network.usda)."
+)
+{
+    def DistantLight "Light"
+    {
+        float inputs:intensity = 1.0
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/connection_diagram_wiring.rhai@
+    }
+}

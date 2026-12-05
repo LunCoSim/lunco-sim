@@ -473,6 +473,7 @@ merely **wrong** — `error` severities join `errors`, everything else joins
 | Rule | Severity | Says |
 |---|---|---|
 | `nested-body-no-joint` | error | a body inside a body that no joint names — it will fall out of the vehicle. **The motor bug.** Exempt: disabled bodies, and `PhysxVehicleWheelAPI` wheels, which the drivetrain realizes (jointed in `physical`, raycast-driven in `raycast`) |
+| `mass-without-collider` | error | a prim under a body authors a non-zero `physics:mass` but has no enabled collider at or beneath it. UsdPhysics counts only enabled colliders toward a body's mass, so the mass is absent. Exempt: a body that authors its own total mass (it overrides its subtree) and a `LunCoMassContributionAPI` point mass. Reads the `mass_parts` fact. Test: `scenes/tests/mass_without_collider_lint.usda`. |
 | `site-anchor-celestial-body-missing` | error | a scene with a simulated dynamic body has a site anchor whose ID matches no composed `LunCoCelestialBodyAPI`; compose the matching celestial system or use a non-anchored flat-gravity scene |
 | `site-anchor-body-invalid` | error | a scene with a simulated dynamic body has a site anchor with a zero, malformed, or non-integer body ID, so its celestial gravity source cannot be resolved |
 | `joint-target-not-a-body` | error | `physics:body0/1` names a prim that resolves to **no body at all** — the joint is dropped at load and the mechanism is silently rigid. Naming a non-body that sits *under* a body is fine and is how every mounted mechanism attaches (below) |

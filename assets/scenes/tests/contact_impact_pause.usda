@@ -52,8 +52,8 @@ def Xform "World" (
                 uniform token lunco:event:severity = "warning"
                 uniform bool lunco:event:latched = true
                 uniform double lunco:event:qualificationTime = 0.0
-                float inputs:trigger
-                float inputs:trigger.connect = </World/A/ContactValidity.outputs:exceedance_ratio>
+                double inputs:trigger
+                double inputs:trigger.connect = </World/A/ContactValidity.outputs:exceedance_ratio>
             }
         }
         def Scope "ImpactPolicy" (
@@ -91,8 +91,8 @@ def Xform "World" (
                 uniform token lunco:event:severity = "warning"
                 uniform bool lunco:event:latched = true
                 uniform double lunco:event:qualificationTime = 0.0
-                float inputs:trigger
-                float inputs:trigger.connect = </World/Independent/ContactValidity.outputs:exceedance_ratio>
+                double inputs:trigger
+                double inputs:trigger.connect = </World/Independent/ContactValidity.outputs:exceedance_ratio>
             }
         }
         def Scope "ImpactPolicy" (

@@ -1,56 +1,146 @@
-// TEST-ONLY: exercise composed port authoring in an owned, unsaved document.
+// Editor acceptance over `scenes/tests/editor/connection_diagram_wiring/`: composed port
+// authoring in its owned, unsaved `network.usda` document.
 const TEST_KIND = "editor";
+const NETWORK = "twin://connection_diagram_wiring/network.usda";
+const SOURCE_PATH = "/Network/Rover";
+const SOURCE_PORT = "outputs:battery_net_power";
+const SINK_PATH = "/Network/ChargeHeat";
+const SINK_PORT = "inputs:heat_w";
+const PORT_TYPE = "double";
+
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["InspectConnectionDiagram"], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [],
+       query_reads: ["InspectConnectionDiagram", "ListOpenDocuments"], required_inputs: [] }
 }
-fn on_start(me, ctx) { this.phase = 0; this.elapsed = 0.0; this.done = false; this.checks = []; }
-fn wire(ctx, sink, sources) {
-    cmd("ApplyUsdOps", #{ doc_id: ctx.doc_id, label: "Test composed connection", ops: [
-        #{ SetConnection: #{ edit_target: "@root@", path: sink, name: ctx.sink_port,
-            type_name: ctx.port_type, sources: sources } }
-    ] })
+
+fn on_start(me, ctx) {
+    this.done = false; this.elapsed = 0.0; this.checks = []; this.waiting_for = "the diagram";
+    subscribe("TASK_FAILED");
+    this.doc = ();
+    this.result = cmd("OpenUsdSourceDocument", #{ source: NETWORK });
 }
+
+fn diagram() { query("InspectConnectionDiagram") }
+
+fn diagram_node(d, key) {
+    for node in d.nodes { if node.key == key { return node; } }
+    ()
+}
+
+fn settled(me) { command_result(this.result.id).status != "pending" }
+
+fn rejected(result) { result.status == "failed" || result.status == "rejected" }
+
+fn failed_state(state, message) {
+    state.checks.push(t_true(false, message + " while waiting for " + state.waiting_for));
+    state.done = true; report_verdict(state.checks, "DIAGRAM WIRING", "DIAGRAM_WIRING");
+    state
+}
+
+fn on_event(me, evt, ctx) {
+    if evt.name == "TASK_FAILED" && !this.done { this = failed_state(this, "diagram task failed"); }
+}
+
 fn on_tick(me, ctx) {
     if this.done { return; }
     this.elapsed += dt();
-    if this.elapsed > 30.0 {
-        this.checks.push(t_true(false, "composed wiring timeout phase " + this.phase));
-        this.done = true; report_verdict(this.checks, "DIAGRAM WIRING", "DIAGRAM_WIRING"); return;
-    }
-    let diagram = query("InspectConnectionDiagram");
-    if diagram == () || !diagram.built || diagram.active_scene { return; }
-    if this.phase == 0 {
-        this.before = diagram.connection_count.to_int();
-        let sources = [];
-        for edge in diagram.connections {
-            if edge.target == ctx.sink_path && edge.target_port == ctx.sink_port {
-                sources.push(edge.source + "." + edge.source_port);
-            }
-        }
-        sources.push(ctx.source_path + "." + ctx.source_port);
-        this.result = wire(ctx, ctx.sink_path, sources); this.phase = 1; return;
-    }
+    if this.elapsed > 30.0 { this = failed_state(this, "timeout"); }
+}
+
+// The owned network document opens; then the canvas shows it instead of the live scene.
+fn network_open(me) {
     let result = command_result(this.result.id);
-    if result.status == "pending" && this.phase != 2 { return; }
-    if this.phase == 1 {
-        let found = false;
-        for edge in diagram.connections {
-            if edge.source == ctx.source_path && edge.source_port == ctx.source_port && edge.target == ctx.sink_path && edge.target_port == ctx.sink_port { found = true; }
-        }
-        if result.status == "applied" && !found { return; }
-        this.checks.push(t_true(result.status == "applied", "referenced sink accepts a local connection opinion"));
-        this.checks.push(t_true(found && diagram.connection_count.to_int() == this.before + 1, "composed wiring appears in the USD diagram"));
-        if result.status != "applied" {
-            this.done = true; report_verdict(this.checks, "DIAGRAM WIRING", "DIAGRAM_WIRING"); return;
-        }
-        this.result = cmd("UndoDocument", #{ doc_id: ctx.doc_id }); this.phase = 2; return;
+    if result.status == "pending" { return false; }
+    this.open_status = result.status;
+    if result.status != "applied" { return true; }
+    for document in query("ListOpenDocuments").open_documents {
+        if document.kind == "usd" && document.title == "network" { this.doc = document.doc_id; }
     }
-    if this.phase == 2 {
-        if diagram.connection_count.to_int() != this.before { return; }
-        this.checks.push(t_true(diagram.connection_count.to_int() == this.before, "undo removes the local opinion and restores inherited topology"));
-        this.result = wire(ctx, ctx.sink_path + "/AbsentPortOwner", [ctx.source_path + "." + ctx.source_port]); this.phase = 3; return;
+    this.doc != ()
+}
+
+fn show_network(me) {
+    this.checks.push(t_true(this.open_status == "applied", "the owned network document opens"));
+    this.waiting_for = "the network diagram";
+    cmd("FocusPanel", #{ id: "usd_connection_canvas" });
+    cmd("SetConnectionSource", #{ active_scene: false });
+}
+
+fn network_opened(me) { this.open_status == "applied" }
+
+fn network_diagram(me) {
+    let d = diagram();
+    d != () && d.built == true && !d.active_scene
+}
+
+fn wire(doc, sink, sources) {
+    cmd("ApplyUsdOps", #{ doc_id: doc, label: "Test composed connection", ops: [
+        #{ SetConnection: #{ edit_target: "@root@", path: sink, name: SINK_PORT,
+            type_name: PORT_TYPE, sources: sources } }
+    ] })
+}
+
+fn wire_found(d) {
+    for edge in d.connections {
+        if edge.source == SOURCE_PATH && edge.source_port == SOURCE_PORT
+            && edge.target == SINK_PATH && edge.target_port == SINK_PORT { return true; }
     }
-    this.checks.push(t_true(result.status == "failed" || result.status == "rejected", "missing composed sink rejects without crashing"));
-    this.checks.push(t_true(diagram.connection_count.to_int() == this.before, "rejected wiring leaves topology intact"));
+    false
+}
+
+fn add_source(me) {
+    let d = diagram();
+    this.before = d.connection_count.to_int();
+    let sources = [];
+    for edge in d.connections {
+        if edge.target == SINK_PATH && edge.target_port == SINK_PORT {
+            sources.push(edge.source + "." + edge.source_port);
+        }
+    }
+    sources.push(SOURCE_PATH + "." + SOURCE_PORT);
+    this.waiting_for = "the composed connection";
+    this.result = wire(this.doc, SINK_PATH, sources);
+}
+
+fn wired(me) {
+    let result = command_result(this.result.id);
+    if result.status == "pending" { return false; }
+    result.status != "applied" || wire_found(diagram())
+}
+
+fn verify_wire(me) {
+    let d = diagram();
+    this.checks.push(t_true(command_result(this.result.id).status == "applied", "referenced sink accepts a local connection opinion"));
+    this.checks.push(t_true(wire_found(d) && d.connection_count.to_int() == this.before + 1, "composed wiring appears in the USD diagram"));
+}
+
+fn wire_applied(me) { command_result(this.result.id).status == "applied" }
+
+fn undo_wire(me) {
+    this.waiting_for = "undo";
+    cmd("UndoDocument", #{ doc_id: this.doc });
+}
+
+fn topology_restored(me) { diagram().connection_count.to_int() == this.before }
+
+fn verify_undo_and_wire_absent(me) {
+    this.checks.push(t_true(true, "undo removes the local opinion and restores inherited topology"));
+    this.waiting_for = "the missing-sink rejection";
+    this.result = wire(this.doc, SINK_PATH + "/AbsentPortOwner", [SOURCE_PATH + "." + SOURCE_PORT]);
+}
+
+fn verify_absent_rejected(me) {
+    this.checks.push(t_true(rejected(command_result(this.result.id)), "missing composed sink rejects without crashing"));
+    this.checks.push(t_true(diagram().connection_count.to_int() == this.before, "rejected wiring leaves topology intact"));
     this.done = true; report_verdict(this.checks, "DIAGRAM WIRING", "DIAGRAM_WIRING");
+}
+
+fn task(me, ctx) {
+    seq([
+        wait_until(Fn("network_open")), once(Fn("show_network")), check(Fn("network_opened")),
+        wait_until(Fn("network_diagram")), once(Fn("add_source")),
+        wait_until(Fn("wired")), once(Fn("verify_wire")), check(Fn("wire_applied")),
+        once(Fn("undo_wire")), wait_until(Fn("topology_restored")), once(Fn("verify_undo_and_wire_absent")),
+        wait_until(Fn("settled")), once(Fn("verify_absent_rejected")),
+    ])
 }

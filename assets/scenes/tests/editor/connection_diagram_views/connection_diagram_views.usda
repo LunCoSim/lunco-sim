@@ -1,0 +1,48 @@
+#usda 1.0
+(
+    defaultPrim = "ConnectionDiagramViews"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "ConnectionDiagramViews" (
+    kind = "assembly"
+    doc = "Editor fixture for named Connections views over the loaded scene."
+)
+{
+    def DistantLight "Light"
+    {
+        float inputs:intensity = 1.0
+    }
+    def Xform "Rover" (
+        doc = "Skid rover with its default battery power; its root publishes the battery power outputs."
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "DischargeHeat" (
+        doc = "Consumes the rover's battery discharge power: one root-scope connection."
+        prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
+    )
+    {
+        double inputs:heat_w
+        double inputs:heat_w.connect = </ConnectionDiagramViews/Rover.outputs:battery_discharge_power>
+    }
+    def Xform "ChargeHeat" (
+        doc = "Consumes the rover's battery charge power: a second, unrelated root-scope connection."
+        prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
+    )
+    {
+        double inputs:heat_w
+        double inputs:heat_w.connect = </ConnectionDiagramViews/Rover.outputs:battery_charge_power>
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/connection_diagram_views.rhai@
+    }
+}

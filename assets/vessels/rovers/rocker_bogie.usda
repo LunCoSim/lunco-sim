@@ -11,46 +11,45 @@ def Xform "RockerBogie" (
     prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysxRigidBodyAPI", "PhysicsMassAPI", "PhysxVehicleContextAPI", "LunCoCatalogAPI", "CollectionAPI:components", "PhysicsArticulationRootAPI", "PhysxVehicleAPI"]
     prepend references = @lunco://components/mobility/drive_laws/modelica_ackermann.usda@</DriveLaw>
     prepend variantSets = ["power", "generation", "thermal"]
-    variants = { string "generation" = "none"; string "power" = "infinite"; string "thermal" = "none" }
+    variants = { string "generation" = "none"; string "power" = "battery"; string "thermal" = "none" }
 )
 {
     uniform token lunco:steeringGeometry = "ackermann"
     uniform bool lunco:spawnable = true
-    float physics:mass = 720.0
     float physxRigidBody:linearDamping = 0.0
     float physxRigidBody:angularDamping = 0.05000000074505806
-    float outputs:drive_left = 0.0
-    float outputs:drive_right = 0.0
-    float outputs:heading_fl = 0.0
-    float outputs:heading_fr = 0.0
-    float outputs:brake = 0.0
+    double outputs:drive_left = 0.0
+    double outputs:drive_right = 0.0
+    double outputs:heading_fl = 0.0
+    double outputs:heading_fr = 0.0
+    double outputs:brake = 0.0
     variantSet "power" = {
         "infinite" {
             uniform token collection:components:expansionRule = "explicitOnly"
             rel collection:components:includes
             prepend rel collection:components:includes = [</RockerBogie/PowerSource>, </RockerBogie/RockerL/Motor_FL>, </RockerBogie/RockerL/TorqueSource_FL>, </RockerBogie/BogieL/Motor_ML>, </RockerBogie/BogieL/TorqueSource_ML>, </RockerBogie/BogieL/Motor_RL>, </RockerBogie/BogieL/TorqueSource_RL>, </RockerBogie/RockerR/Motor_FR>, </RockerBogie/RockerR/TorqueSource_FR>, </RockerBogie/BogieR/Motor_MR>, </RockerBogie/BogieR/TorqueSource_MR>, </RockerBogie/BogieR/Motor_RR>, </RockerBogie/BogieR/TorqueSource_RR>, </RockerBogie/RockerL/Gearbox_FL>, </RockerBogie/RockerR/Gearbox_FR>, </RockerBogie/BogieL/Gearbox_ML>, </RockerBogie/BogieL/Gearbox_RL>, </RockerBogie/BogieR/Gearbox_MR>, </RockerBogie/BogieR/Gearbox_RR>, </RockerBogie/RockerL/Shaft_FL>, </RockerBogie/RockerR/Shaft_FR>, </RockerBogie/BogieL/Shaft_ML>, </RockerBogie/BogieL/Shaft_RL>, </RockerBogie/BogieR/Shaft_MR>, </RockerBogie/BogieR/Shaft_RR>]
-            float inputs:drive_left
-            float inputs:drive_left.connect = </RockerBogie.outputs:drive_left>
-            float inputs:drive_right
-            float inputs:drive_right.connect = </RockerBogie.outputs:drive_right>
-            float inputs:shaft_speed_FL
-            float inputs:shaft_speed_FL.connect = </RockerBogie/RockerL/Wheel_FL.outputs:shaft_speed>
-            float inputs:shaft_speed_FR
-            float inputs:shaft_speed_FR.connect = </RockerBogie/RockerR/Wheel_FR.outputs:shaft_speed>
-            float inputs:shaft_speed_ML
-            float inputs:shaft_speed_ML.connect = </RockerBogie/BogieL/Wheel_ML.outputs:shaft_speed>
-            float inputs:shaft_speed_RL
-            float inputs:shaft_speed_RL.connect = </RockerBogie/BogieL/Wheel_RL.outputs:shaft_speed>
-            float inputs:shaft_speed_MR
-            float inputs:shaft_speed_MR.connect = </RockerBogie/BogieR/Wheel_MR.outputs:shaft_speed>
-            float inputs:shaft_speed_RR
-            float inputs:shaft_speed_RR.connect = </RockerBogie/BogieR/Wheel_RR.outputs:shaft_speed>
-            float outputs:bus_voltage
-            float outputs:bus_voltage.connect = </RockerBogie/PowerSource.outputs:terminal_voltage_v>
-            float outputs:bus_current
-            float outputs:bus_current.connect = </RockerBogie/PowerSource.outputs:terminal_current_a>
-            float outputs:bus_power
-            float outputs:bus_power.connect = </RockerBogie/PowerSource.outputs:terminal_power_w>
+            double inputs:drive_left
+            double inputs:drive_left.connect = </RockerBogie.outputs:drive_left>
+            double inputs:drive_right
+            double inputs:drive_right.connect = </RockerBogie.outputs:drive_right>
+            double inputs:shaft_speed_FL
+            double inputs:shaft_speed_FL.connect = </RockerBogie/RockerL/Wheel_FL.outputs:shaft_speed>
+            double inputs:shaft_speed_FR
+            double inputs:shaft_speed_FR.connect = </RockerBogie/RockerR/Wheel_FR.outputs:shaft_speed>
+            double inputs:shaft_speed_ML
+            double inputs:shaft_speed_ML.connect = </RockerBogie/BogieL/Wheel_ML.outputs:shaft_speed>
+            double inputs:shaft_speed_RL
+            double inputs:shaft_speed_RL.connect = </RockerBogie/BogieL/Wheel_RL.outputs:shaft_speed>
+            double inputs:shaft_speed_MR
+            double inputs:shaft_speed_MR.connect = </RockerBogie/BogieR/Wheel_MR.outputs:shaft_speed>
+            double inputs:shaft_speed_RR
+            double inputs:shaft_speed_RR.connect = </RockerBogie/BogieR/Wheel_RR.outputs:shaft_speed>
+            double outputs:bus_voltage
+            double outputs:bus_voltage.connect = </RockerBogie/PowerSource.outputs:terminal_voltage_v>
+            double outputs:bus_current
+            double outputs:bus_current.connect = </RockerBogie/PowerSource.outputs:terminal_current_a>
+            double outputs:bus_power
+            double outputs:bus_power.connect = </RockerBogie/PowerSource.outputs:terminal_power_w>
             over "Battery"
             {
                 bool active = false
@@ -64,8 +63,8 @@ def Xform "RockerBogie" (
             {
                 over "Motor_FL"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_left>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_left>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/PowerSource.connectors:p>
                 }
@@ -74,15 +73,15 @@ def Xform "RockerBogie" (
             {
                 over "Motor_ML"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_left>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_left>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/PowerSource.connectors:p>
                 }
                 over "Motor_RL"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_left>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_left>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/PowerSource.connectors:p>
                 }
@@ -91,8 +90,8 @@ def Xform "RockerBogie" (
             {
                 over "Motor_FR"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_right>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_right>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/PowerSource.connectors:p>
                 }
@@ -101,15 +100,15 @@ def Xform "RockerBogie" (
             {
                 over "Motor_MR"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_right>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_right>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/PowerSource.connectors:p>
                 }
                 over "Motor_RR"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_right>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_right>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/PowerSource.connectors:p>
                 }
@@ -119,50 +118,55 @@ def Xform "RockerBogie" (
             uniform token collection:components:expansionRule = "explicitOnly"
             rel collection:components:includes
             prepend rel collection:components:includes = [</RockerBogie/Battery>, </RockerBogie/RockerL/Motor_FL>, </RockerBogie/RockerL/TorqueSource_FL>, </RockerBogie/BogieL/Motor_ML>, </RockerBogie/BogieL/TorqueSource_ML>, </RockerBogie/BogieL/Motor_RL>, </RockerBogie/BogieL/TorqueSource_RL>, </RockerBogie/RockerR/Motor_FR>, </RockerBogie/RockerR/TorqueSource_FR>, </RockerBogie/BogieR/Motor_MR>, </RockerBogie/BogieR/TorqueSource_MR>, </RockerBogie/BogieR/Motor_RR>, </RockerBogie/BogieR/TorqueSource_RR>, </RockerBogie/RockerL/Gearbox_FL>, </RockerBogie/RockerR/Gearbox_FR>, </RockerBogie/BogieL/Gearbox_ML>, </RockerBogie/BogieL/Gearbox_RL>, </RockerBogie/BogieR/Gearbox_MR>, </RockerBogie/BogieR/Gearbox_RR>, </RockerBogie/RockerL/Shaft_FL>, </RockerBogie/RockerR/Shaft_FR>, </RockerBogie/BogieL/Shaft_ML>, </RockerBogie/BogieL/Shaft_RL>, </RockerBogie/BogieR/Shaft_MR>, </RockerBogie/BogieR/Shaft_RR>]
-            float inputs:drive_left
-            float inputs:drive_left.connect = </RockerBogie.outputs:drive_left>
-            float inputs:drive_right
-            float inputs:drive_right.connect = </RockerBogie.outputs:drive_right>
-            float inputs:shaft_speed_FL
-            float inputs:shaft_speed_FL.connect = </RockerBogie/RockerL/Wheel_FL.outputs:shaft_speed>
-            float inputs:shaft_speed_FR
-            float inputs:shaft_speed_FR.connect = </RockerBogie/RockerR/Wheel_FR.outputs:shaft_speed>
-            float inputs:shaft_speed_ML
-            float inputs:shaft_speed_ML.connect = </RockerBogie/BogieL/Wheel_ML.outputs:shaft_speed>
-            float inputs:shaft_speed_RL
-            float inputs:shaft_speed_RL.connect = </RockerBogie/BogieL/Wheel_RL.outputs:shaft_speed>
-            float inputs:shaft_speed_MR
-            float inputs:shaft_speed_MR.connect = </RockerBogie/BogieR/Wheel_MR.outputs:shaft_speed>
-            float inputs:shaft_speed_RR
-            float inputs:shaft_speed_RR.connect = </RockerBogie/BogieR/Wheel_RR.outputs:shaft_speed>
-            float outputs:soc
-            float outputs:soc.connect = </RockerBogie/Battery.outputs:soc_out>
-            float outputs:battery_drained
-            float outputs:battery_drained.connect = </RockerBogie/Battery.outputs:drained>
-            float outputs:bus_voltage
-            float outputs:bus_voltage.connect = </RockerBogie/Battery.outputs:terminal_voltage_v>
-            float outputs:bus_current
-            float outputs:bus_current.connect = </RockerBogie/Battery.outputs:terminal_current_a>
-            float outputs:bus_power
-            float outputs:bus_power.connect = </RockerBogie/Battery.outputs:net_power_w>
-            float outputs:battery_net_power
-            float outputs:battery_net_power.connect = </RockerBogie/Battery.outputs:net_power_w>
-            float outputs:battery_charge_power
-            float outputs:battery_charge_power.connect = </RockerBogie/Battery.outputs:charge_power_w>
-            float outputs:battery_discharge_power
-            float outputs:battery_discharge_power.connect = </RockerBogie/Battery.outputs:discharge_power_w>
-            float outputs:motor_electrical_power
-            float outputs:motor_electrical_power.connect = </RockerBogie/RockerL/Motor_FL.outputs:electrical_power>
-            float outputs:motor_mechanical_power
-            float outputs:motor_mechanical_power.connect = </RockerBogie/RockerL/Motor_FL.outputs:mechanical_power_w>
-            float outputs:motor_terminal_current
-            float outputs:motor_terminal_current.connect = </RockerBogie/RockerL/Motor_FL.outputs:terminal_current_a>
+            double inputs:drive_left
+            double inputs:drive_left.connect = </RockerBogie.outputs:drive_left>
+            double inputs:drive_right
+            double inputs:drive_right.connect = </RockerBogie.outputs:drive_right>
+            double inputs:shaft_speed_FL
+            double inputs:shaft_speed_FL.connect = </RockerBogie/RockerL/Wheel_FL.outputs:shaft_speed>
+            double inputs:shaft_speed_FR
+            double inputs:shaft_speed_FR.connect = </RockerBogie/RockerR/Wheel_FR.outputs:shaft_speed>
+            double inputs:shaft_speed_ML
+            double inputs:shaft_speed_ML.connect = </RockerBogie/BogieL/Wheel_ML.outputs:shaft_speed>
+            double inputs:shaft_speed_RL
+            double inputs:shaft_speed_RL.connect = </RockerBogie/BogieL/Wheel_RL.outputs:shaft_speed>
+            double inputs:shaft_speed_MR
+            double inputs:shaft_speed_MR.connect = </RockerBogie/BogieR/Wheel_MR.outputs:shaft_speed>
+            double inputs:shaft_speed_RR
+            double inputs:shaft_speed_RR.connect = </RockerBogie/BogieR/Wheel_RR.outputs:shaft_speed>
+            double outputs:soc
+            double outputs:soc.connect = </RockerBogie/Battery.outputs:soc_out>
+            double outputs:battery_drained
+            double outputs:battery_drained.connect = </RockerBogie/Battery.outputs:drained>
+            double outputs:bus_voltage
+            double outputs:bus_voltage.connect = </RockerBogie/Battery.outputs:terminal_voltage_v>
+            double outputs:bus_current
+            double outputs:bus_current.connect = </RockerBogie/Battery.outputs:terminal_current_a>
+            double outputs:bus_power
+            double outputs:bus_power.connect = </RockerBogie/Battery.outputs:net_power_w>
+            double outputs:battery_net_power
+            double outputs:battery_net_power.connect = </RockerBogie/Battery.outputs:net_power_w>
+            double outputs:battery_charge_power
+            double outputs:battery_charge_power.connect = </RockerBogie/Battery.outputs:charge_power_w>
+            double outputs:battery_discharge_power
+            double outputs:battery_discharge_power.connect = </RockerBogie/Battery.outputs:discharge_power_w>
+            double outputs:motor_electrical_power
+            double outputs:motor_electrical_power.connect = </RockerBogie/RockerL/Motor_FL.outputs:electrical_power>
+            double outputs:motor_mechanical_power
+            double outputs:motor_mechanical_power.connect = </RockerBogie/RockerL/Motor_FL.outputs:mechanical_power_w>
+            double outputs:motor_terminal_current
+            double outputs:motor_terminal_current.connect = </RockerBogie/RockerL/Motor_FL.outputs:terminal_current_a>
+            over "Thermal"
+            {
+                double inputs:battery_heat
+                double inputs:battery_heat.connect = </RockerBogie/Battery.outputs:heat_w>
+            }
             over "RockerL"
             {
                 over "Motor_FL"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_left>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_left>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/Battery.connectors:p>
                 }
@@ -171,15 +175,15 @@ def Xform "RockerBogie" (
             {
                 over "Motor_ML"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_left>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_left>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/Battery.connectors:p>
                 }
                 over "Motor_RL"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_left>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_left>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/Battery.connectors:p>
                 }
@@ -188,8 +192,8 @@ def Xform "RockerBogie" (
             {
                 over "Motor_FR"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_right>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_right>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/Battery.connectors:p>
                 }
@@ -198,15 +202,15 @@ def Xform "RockerBogie" (
             {
                 over "Motor_MR"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_right>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_right>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/Battery.connectors:p>
                 }
                 over "Motor_RR"
                 {
-                    float inputs:demand
-                    float inputs:demand.connect = </RockerBogie.inputs:drive_right>
+                    double inputs:demand
+                    double inputs:demand.connect = </RockerBogie.inputs:drive_right>
                     custom token connectors:p
                     token connectors:p.connect = </RockerBogie/Battery.connectors:p>
                 }
@@ -217,8 +221,8 @@ def Xform "RockerBogie" (
                 uniform token lunco:event:severity = "warning"
                 uniform bool lunco:event:latched = true
                 double lunco:event:qualificationTime = 0.0
-                float inputs:trigger
-                float inputs:trigger.connect = </RockerBogie.outputs:battery_drained>
+                double inputs:trigger
+                double inputs:trigger.connect = </RockerBogie.outputs:battery_drained>
             }
         }
     }
@@ -248,9 +252,8 @@ def Xform "RockerBogie" (
                 prepend references = @lunco://components/power/solar_panel.usda@</SolarPanel>
             )
             {
-                double3 xformOp:translate = (0.0, 0.55, 0.0)
-                double3 xformOp:scale = (0.42, 0.2, 0.42)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                double3 xformOp:translate = (0.0, 0.3, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
                 custom token connectors:p
                 token connectors:p.connect = </RockerBogie/Battery.connectors:p>
                 custom double inputs:target_mount_x
@@ -263,6 +266,24 @@ def Xform "RockerBogie" (
                 double inputs:irradiance.connect = </RockerBogie.inputs:irradiance>
                 custom double inputs:sun_visibility
                 double inputs:sun_visibility.connect = </RockerBogie.inputs:sun_visibility>
+                double parameters:area = 2.52 (
+                    doc = "Collecting area of the deck array: the 1.8 m x 1.4 m PanelSurface authored below."
+                )
+                custom double parameters:v_mp = 32.0 (
+                    doc = "Direct-energy-transfer array strung for the 28 V bus: its maximum-power voltage sits above the 24.5 V to 31.5 V battery range, so the bus draws near-peak current without a converter."
+                )
+                over "PanelFrame"
+                {
+                    double3 xformOp:scale = (1.9, 0.02, 1.5)
+                }
+                over "PanelSurface"
+                {
+                    double3 xformOp:scale = (1.8, 0.003, 1.4)
+                }
+                over "Environment"
+                {
+                    point3f[] points = [(-0.6000000238418579, 0.014499999582767487, -0.44999998807907104), (0.0, 0.014499999582767487, -0.44999998807907104), (0.6000000238418579, 0.014499999582767487, -0.44999998807907104), (-0.6000000238418579, 0.014499999582767487, 0.0), (0.0, 0.014499999582767487, 0.0), (0.6000000238418579, 0.014499999582767487, 0.0), (-0.6000000238418579, 0.014499999582767487, 0.44999998807907104), (0.0, 0.014499999582767487, 0.44999998807907104), (0.6000000238418579, 0.014499999582767487, 0.44999998807907104)]
+                }
             }
         }
     }
@@ -272,28 +293,36 @@ def Xform "RockerBogie" (
         "basic" {
             def Scope "Thermal" (
                 prepend apiSchemas = ["CollectionAPI:components"]
-                doc = "Rover thermal control network: motor dissipation → masses → radiators."
+                doc = "Rover thermal control network: motor and battery dissipation into lumped thermal masses, rejected by radiators to the lunar radiative sink."
             )
             {
                 uniform token collection:components:expansionRule = "explicitOnly"
-                rel collection:components:includes
-                prepend rel collection:components:includes = [</RockerBogie/Thermal/MotorHeat_FL>, </RockerBogie/Thermal/MotorHeat_ML>, </RockerBogie/Thermal/MotorHeat_RL>, </RockerBogie/Thermal/MotorHeat_FR>, </RockerBogie/Thermal/MotorHeat_MR>, </RockerBogie/Thermal/MotorHeat_RR>, </RockerBogie/Thermal/MotorThermalLeft>, </RockerBogie/Thermal/MotorThermalRight>, </RockerBogie/Thermal/MotorRadiatorLeft>, </RockerBogie/Thermal/MotorRadiatorRight>, </RockerBogie/Thermal/ThermalBridge>]
-                float inputs:motor_heat_FL
-                float inputs:motor_heat_FL.connect = </RockerBogie/RockerL/Motor_FL.outputs:heat>
-                float inputs:motor_heat_ML
-                float inputs:motor_heat_ML.connect = </RockerBogie/BogieL/Motor_ML.outputs:heat>
-                float inputs:motor_heat_RL
-                float inputs:motor_heat_RL.connect = </RockerBogie/BogieL/Motor_RL.outputs:heat>
-                float inputs:motor_heat_FR
-                float inputs:motor_heat_FR.connect = </RockerBogie/RockerR/Motor_FR.outputs:heat>
-                float inputs:motor_heat_MR
-                float inputs:motor_heat_MR.connect = </RockerBogie/BogieR/Motor_MR.outputs:heat>
-                float inputs:motor_heat_RR
-                float inputs:motor_heat_RR.connect = </RockerBogie/BogieR/Motor_RR.outputs:heat>
-                float outputs:motor_temp_left
-                float outputs:motor_temp_left.connect = </RockerBogie/Thermal/MotorThermalLeft.outputs:temp_k>
-                float outputs:motor_temp_right
-                float outputs:motor_temp_right.connect = </RockerBogie/Thermal/MotorThermalRight.outputs:temp_k>
+                rel collection:components:includes = [</RockerBogie/Thermal/MotorHeat_FL>, </RockerBogie/Thermal/MotorHeat_ML>, </RockerBogie/Thermal/MotorHeat_RL>, </RockerBogie/Thermal/MotorHeat_FR>, </RockerBogie/Thermal/MotorHeat_MR>, </RockerBogie/Thermal/MotorHeat_RR>, </RockerBogie/Thermal/MotorThermalLeft>, </RockerBogie/Thermal/MotorThermalRight>, </RockerBogie/Thermal/MotorRadiatorLeft>, </RockerBogie/Thermal/MotorRadiatorRight>, </RockerBogie/Thermal/ThermalBridge>, </RockerBogie/Thermal/LunarSink>, </RockerBogie/Thermal/BatteryHeat>, </RockerBogie/Thermal/BatteryThermal>, </RockerBogie/Thermal/BatteryRadiator>]
+                double inputs:motor_heat_FL
+                double inputs:motor_heat_FL.connect = </RockerBogie/RockerL/Motor_FL.outputs:heat>
+                double inputs:motor_heat_ML
+                double inputs:motor_heat_ML.connect = </RockerBogie/BogieL/Motor_ML.outputs:heat>
+                double inputs:motor_heat_RL
+                double inputs:motor_heat_RL.connect = </RockerBogie/BogieL/Motor_RL.outputs:heat>
+                double inputs:motor_heat_FR
+                double inputs:motor_heat_FR.connect = </RockerBogie/RockerR/Motor_FR.outputs:heat>
+                double inputs:motor_heat_MR
+                double inputs:motor_heat_MR.connect = </RockerBogie/BogieR/Motor_MR.outputs:heat>
+                double inputs:motor_heat_RR
+                double inputs:motor_heat_RR.connect = </RockerBogie/BogieR/Motor_RR.outputs:heat>
+                double outputs:motor_temp_left
+                double outputs:motor_temp_left.connect = </RockerBogie/Thermal/MotorThermalLeft.outputs:temp_k>
+                double outputs:motor_temp_right
+                double outputs:motor_temp_right.connect = </RockerBogie/Thermal/MotorThermalRight.outputs:temp_k>
+                double inputs:battery_heat = 0.0 (
+                    doc = "Battery dissipation, W. The battery power variant connects it to Battery.outputs:heat_w; with the ideal source it stays 0."
+                )
+                double outputs:battery_temp
+                double outputs:battery_temp.connect = </RockerBogie/Thermal/BatteryThermal.outputs:temp_k>
+                custom double inputs:sun_elevation_sine
+                double inputs:sun_elevation_sine.connect = </RockerBogie/Thermal/Environment.outputs:sun_direction_y>
+                custom double inputs:sun_visibility
+                double inputs:sun_visibility.connect = </RockerBogie/Thermal/Environment.outputs:sun_visibility>
                 def Xform "ThermalBridge" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</ThermalConductor>
                 )
@@ -307,8 +336,8 @@ def Xform "RockerBogie" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_FL>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_FL>
                     custom token connectors:port
                     token connectors:port.connect = </RockerBogie/Thermal/MotorThermalLeft.connectors:port>
                 }
@@ -316,8 +345,8 @@ def Xform "RockerBogie" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_ML>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_ML>
                     custom token connectors:port
                     token connectors:port.connect = </RockerBogie/Thermal/MotorThermalLeft.connectors:port>
                 }
@@ -325,8 +354,8 @@ def Xform "RockerBogie" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_RL>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_RL>
                     custom token connectors:port
                     token connectors:port.connect = </RockerBogie/Thermal/MotorThermalLeft.connectors:port>
                 }
@@ -341,13 +370,15 @@ def Xform "RockerBogie" (
                 {
                     custom token connectors:port
                     token connectors:port.connect = </RockerBogie/Thermal/MotorThermalLeft.connectors:port>
+                    custom double inputs:sink_temperature_k
+                    double inputs:sink_temperature_k.connect = </RockerBogie/Thermal/LunarSink.outputs:sink_temperature_k>
                 }
                 def Xform "MotorHeat_FR" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_FR>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_FR>
                     custom token connectors:port
                     token connectors:port.connect = </RockerBogie/Thermal/MotorThermalRight.connectors:port>
                 }
@@ -355,8 +386,8 @@ def Xform "RockerBogie" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_MR>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_MR>
                     custom token connectors:port
                     token connectors:port.connect = </RockerBogie/Thermal/MotorThermalRight.connectors:port>
                 }
@@ -364,8 +395,8 @@ def Xform "RockerBogie" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_RR>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </RockerBogie/Thermal.inputs:motor_heat_RR>
                     custom token connectors:port
                     token connectors:port.connect = </RockerBogie/Thermal/MotorThermalRight.connectors:port>
                 }
@@ -380,6 +411,58 @@ def Xform "RockerBogie" (
                 {
                     custom token connectors:port
                     token connectors:port.connect = </RockerBogie/Thermal/MotorThermalRight.connectors:port>
+                    custom double inputs:sink_temperature_k
+                    double inputs:sink_temperature_k.connect = </RockerBogie/Thermal/LunarSink.outputs:sink_temperature_k>
+                }
+                def Xform "LunarSink" (
+                    prepend references = @lunco://components/thermal/motor_thermal.usda@</LunarRadiativeSink>
+                )
+                {
+                    custom double inputs:sun_elevation_sine
+                    double inputs:sun_elevation_sine.connect = </RockerBogie/Thermal.inputs:sun_elevation_sine>
+                    custom double inputs:sun_visibility
+                    double inputs:sun_visibility.connect = </RockerBogie/Thermal.inputs:sun_visibility>
+                }
+                def Xform "Environment" (
+                    prepend references = @lunco://components/environment/probe.usda@</EnvironmentProbe>
+                )
+                {
+                }
+                def Xform "BatteryHeat" (
+                    doc = "Battery dissipation into the battery thermal mass."
+                    prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
+                )
+                {
+                    custom token connectors:port
+                    token connectors:port.connect = </RockerBogie/Thermal/BatteryThermal.connectors:port>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </RockerBogie/Thermal.inputs:battery_heat>
+                }
+                def Xform "BatteryThermal" (
+                    doc = "Battery pack heat capacity: about 50 kg of cells at 900 J/(kg K)."
+                    prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorThermalMass>
+                )
+                {
+                    double inputs:c_th = 45000.0 (
+                        doc = "Pack heat capacity, J/K."
+                    )
+                    double inputs:T_init = 293.15 (
+                        doc = "Pack temperature at start, K: a heated, conditioned pack."
+                    )
+                }
+                def Xform "BatteryRadiator" (
+                    doc = "Battery box radiator facing the lunar radiative sink."
+                    prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorRadiator>
+                )
+                {
+                    double inputs:area = 0.2 (
+                        doc = "Battery box radiating area, m^2."
+                    )
+                    double inputs:emissivity = 0.85
+                    custom token connectors:port
+                    token connectors:port.connect = </RockerBogie/Thermal/BatteryThermal.connectors:port>
+                    custom double inputs:sink_temperature_k
+                    double inputs:sink_temperature_k.connect = </RockerBogie/Thermal/LunarSink.outputs:sink_temperature_k>
                 }
             }
         }
@@ -396,10 +479,14 @@ def Xform "RockerBogie" (
     }
     def Cube "Body" (
         prepend references = @lunco://components/mobility/chassis/box_chassis.usda@</Chassis>
+        prepend apiSchemas = ["PhysicsMassAPI"]
     )
     {
         double3 xformOp:scale = (1.9, 0.5, 1.5)
         color3f[] primvars:displayColor = [(0.25, 0.25999999046325684, 0.2800000011920929)]
+        float physics:mass = 670.0 (
+            doc = "Body structure mass, kg. The rover body takes its mass, centre and inertia from its parts: this structure plus the battery, 720 kg; the drive motors and gearboxes ride the rocker and bogie links."
+        )
         over "HullLook"
         {
             over "Shader"
@@ -407,15 +494,6 @@ def Xform "RockerBogie" (
                 color3f inputs:accent_color = (0.8500000238418579, 0.699999988079071, 0.20000000298023224)
             }
         }
-    }
-    def Cube "SolarDeck"
-    {
-        double size = 1.0
-        double3 xformOp:translate = (0.0, 0.21, 0.0)
-        double3 xformOp:scale = (1.05, 0.02, 1.4)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-        color3f[] primvars:displayColor = [(0.05000000074505806, 0.05000000074505806, 0.20000000298023224)]
-        bool physics:collisionEnabled = false
     }
     def Cylinder "RockerBearingL"
     {
@@ -607,10 +685,10 @@ def Xform "RockerBogie" (
             color3f[] primvars:displayColor = [(0.15000000596046448, 0.15000000596046448, 0.15000000596046448)]
             int physxVehicleWheelAttachment:index = 0
             float physxVehicleWheel:moi = 6.800000190734863
-            float inputs:drive
-            float inputs:drive.connect = </RockerBogie/RockerL/Shaft_FL.outputs:torque>
-            float inputs:heading
-            float inputs:heading.connect = </RockerBogie.outputs:heading_fl>
+            double inputs:drive
+            double inputs:drive.connect = </RockerBogie/RockerL/Shaft_FL.outputs:torque>
+            double inputs:heading
+            double inputs:heading.connect = </RockerBogie.outputs:heading_fl>
         }
         def Xform "Motor_FL" (
             prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -619,18 +697,18 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (0.1, -0.4, -1.2)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:no_load_speed = 2400.0
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie/RockerL/Gearbox_FL.outputs:speed_a>
-            float inputs:demand
-            float inputs:demand.connect = </RockerBogie.outputs:drive_left>
+            double inputs:no_load_speed = 2400.0
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie/RockerL/Gearbox_FL.outputs:speed_a>
+            double inputs:demand
+            double inputs:demand.connect = </RockerBogie.outputs:drive_left>
         }
         def Xform "TorqueSource_FL" (
             prepend references = @lunco://components/mobility/torque.usda@</Torque>
         )
         {
-            float inputs:tau_ref
-            float inputs:tau_ref.connect = </RockerBogie/RockerL/Motor_FL.outputs:shaft_torque>
+            double inputs:tau_ref
+            double inputs:tau_ref.connect = </RockerBogie/RockerL/Motor_FL.outputs:shaft_torque>
             custom token connectors:flange
             token connectors:flange.connect = </RockerBogie/RockerL/Gearbox_FL.connectors:flange_a>
         }
@@ -641,9 +719,9 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (-0.055, -0.4, -1.2)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:ratio = 200.0
-            float inputs:eta = 0.8500000238418579
-            float inputs:max_output_torque = 400.0
+            double inputs:ratio = 200.0
+            double inputs:eta = 0.85
+            double inputs:max_output_torque = 400.0
             custom token connectors:flange_a
             token connectors:flange_a.connect = </RockerBogie/RockerL/TorqueSource_FL.connectors:flange>
             custom token connectors:flange_b
@@ -653,8 +731,8 @@ def Xform "RockerBogie" (
             prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
         )
         {
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie.inputs:shaft_speed_FL>
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie.inputs:shaft_speed_FL>
         }
     }
     def Xform "RockerR" (
@@ -745,10 +823,10 @@ def Xform "RockerBogie" (
             color3f[] primvars:displayColor = [(0.15000000596046448, 0.15000000596046448, 0.15000000596046448)]
             int physxVehicleWheelAttachment:index = 1
             float physxVehicleWheel:moi = 6.800000190734863
-            float inputs:drive
-            float inputs:drive.connect = </RockerBogie/RockerR/Shaft_FR.outputs:torque>
-            float inputs:heading
-            float inputs:heading.connect = </RockerBogie.outputs:heading_fr>
+            double inputs:drive
+            double inputs:drive.connect = </RockerBogie/RockerR/Shaft_FR.outputs:torque>
+            double inputs:heading
+            double inputs:heading.connect = </RockerBogie.outputs:heading_fr>
         }
         def Xform "Motor_FR" (
             prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -757,18 +835,18 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (-0.1, -0.4, -1.2)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:no_load_speed = 2400.0
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie/RockerR/Gearbox_FR.outputs:speed_a>
-            float inputs:demand
-            float inputs:demand.connect = </RockerBogie.outputs:drive_right>
+            double inputs:no_load_speed = 2400.0
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie/RockerR/Gearbox_FR.outputs:speed_a>
+            double inputs:demand
+            double inputs:demand.connect = </RockerBogie.outputs:drive_right>
         }
         def Xform "TorqueSource_FR" (
             prepend references = @lunco://components/mobility/torque.usda@</Torque>
         )
         {
-            float inputs:tau_ref
-            float inputs:tau_ref.connect = </RockerBogie/RockerR/Motor_FR.outputs:shaft_torque>
+            double inputs:tau_ref
+            double inputs:tau_ref.connect = </RockerBogie/RockerR/Motor_FR.outputs:shaft_torque>
             custom token connectors:flange
             token connectors:flange.connect = </RockerBogie/RockerR/Gearbox_FR.connectors:flange_a>
         }
@@ -779,9 +857,9 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (0.055, -0.4, -1.2)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:ratio = 200.0
-            float inputs:eta = 0.8500000238418579
-            float inputs:max_output_torque = 400.0
+            double inputs:ratio = 200.0
+            double inputs:eta = 0.85
+            double inputs:max_output_torque = 400.0
             custom token connectors:flange_a
             token connectors:flange_a.connect = </RockerBogie/RockerR/TorqueSource_FR.connectors:flange>
             custom token connectors:flange_b
@@ -791,8 +869,8 @@ def Xform "RockerBogie" (
             prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
         )
         {
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie.inputs:shaft_speed_FR>
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie.inputs:shaft_speed_FR>
         }
     }
     def Xform "BogieL" (
@@ -903,8 +981,8 @@ def Xform "RockerBogie" (
             color3f[] primvars:displayColor = [(0.15000000596046448, 0.15000000596046448, 0.15000000596046448)]
             int physxVehicleWheelAttachment:index = 2
             float physxVehicleWheel:moi = 6.800000190734863
-            float inputs:drive
-            float inputs:drive.connect = </RockerBogie/BogieL/Shaft_ML.outputs:torque>
+            double inputs:drive
+            double inputs:drive.connect = </RockerBogie/BogieL/Shaft_ML.outputs:torque>
         }
         def Cylinder "Wheel_RL" (
             prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
@@ -922,8 +1000,8 @@ def Xform "RockerBogie" (
             color3f[] primvars:displayColor = [(0.15000000596046448, 0.15000000596046448, 0.15000000596046448)]
             int physxVehicleWheelAttachment:index = 4
             float physxVehicleWheel:moi = 6.800000190734863
-            float inputs:drive
-            float inputs:drive.connect = </RockerBogie/BogieL/Shaft_RL.outputs:torque>
+            double inputs:drive
+            double inputs:drive.connect = </RockerBogie/BogieL/Shaft_RL.outputs:torque>
         }
         def Xform "Motor_ML" (
             prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -932,18 +1010,18 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (0.1, -0.2, -0.4)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:no_load_speed = 2400.0
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie/BogieL/Gearbox_ML.outputs:speed_a>
-            float inputs:demand
-            float inputs:demand.connect = </RockerBogie.outputs:drive_left>
+            double inputs:no_load_speed = 2400.0
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie/BogieL/Gearbox_ML.outputs:speed_a>
+            double inputs:demand
+            double inputs:demand.connect = </RockerBogie.outputs:drive_left>
         }
         def Xform "TorqueSource_ML" (
             prepend references = @lunco://components/mobility/torque.usda@</Torque>
         )
         {
-            float inputs:tau_ref
-            float inputs:tau_ref.connect = </RockerBogie/BogieL/Motor_ML.outputs:shaft_torque>
+            double inputs:tau_ref
+            double inputs:tau_ref.connect = </RockerBogie/BogieL/Motor_ML.outputs:shaft_torque>
             custom token connectors:flange
             token connectors:flange.connect = </RockerBogie/BogieL/Gearbox_ML.connectors:flange_a>
         }
@@ -954,9 +1032,9 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (-0.055, -0.2, -0.4)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:ratio = 200.0
-            float inputs:eta = 0.8500000238418579
-            float inputs:max_output_torque = 400.0
+            double inputs:ratio = 200.0
+            double inputs:eta = 0.85
+            double inputs:max_output_torque = 400.0
             custom token connectors:flange_a
             token connectors:flange_a.connect = </RockerBogie/BogieL/TorqueSource_ML.connectors:flange>
             custom token connectors:flange_b
@@ -969,18 +1047,18 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (0.1, -0.2, 0.6)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:no_load_speed = 2400.0
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie/BogieL/Gearbox_RL.outputs:speed_a>
-            float inputs:demand
-            float inputs:demand.connect = </RockerBogie.outputs:drive_left>
+            double inputs:no_load_speed = 2400.0
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie/BogieL/Gearbox_RL.outputs:speed_a>
+            double inputs:demand
+            double inputs:demand.connect = </RockerBogie.outputs:drive_left>
         }
         def Xform "TorqueSource_RL" (
             prepend references = @lunco://components/mobility/torque.usda@</Torque>
         )
         {
-            float inputs:tau_ref
-            float inputs:tau_ref.connect = </RockerBogie/BogieL/Motor_RL.outputs:shaft_torque>
+            double inputs:tau_ref
+            double inputs:tau_ref.connect = </RockerBogie/BogieL/Motor_RL.outputs:shaft_torque>
             custom token connectors:flange
             token connectors:flange.connect = </RockerBogie/BogieL/Gearbox_RL.connectors:flange_a>
         }
@@ -991,9 +1069,9 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (-0.055, -0.2, 0.6)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:ratio = 200.0
-            float inputs:eta = 0.8500000238418579
-            float inputs:max_output_torque = 400.0
+            double inputs:ratio = 200.0
+            double inputs:eta = 0.85
+            double inputs:max_output_torque = 400.0
             custom token connectors:flange_a
             token connectors:flange_a.connect = </RockerBogie/BogieL/TorqueSource_RL.connectors:flange>
             custom token connectors:flange_b
@@ -1003,15 +1081,15 @@ def Xform "RockerBogie" (
             prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
         )
         {
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie.inputs:shaft_speed_ML>
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie.inputs:shaft_speed_ML>
         }
         def Xform "Shaft_RL" (
             prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
         )
         {
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie.inputs:shaft_speed_RL>
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie.inputs:shaft_speed_RL>
         }
     }
     def Xform "BogieR" (
@@ -1122,8 +1200,8 @@ def Xform "RockerBogie" (
             color3f[] primvars:displayColor = [(0.15000000596046448, 0.15000000596046448, 0.15000000596046448)]
             int physxVehicleWheelAttachment:index = 3
             float physxVehicleWheel:moi = 6.800000190734863
-            float inputs:drive
-            float inputs:drive.connect = </RockerBogie/BogieR/Shaft_MR.outputs:torque>
+            double inputs:drive
+            double inputs:drive.connect = </RockerBogie/BogieR/Shaft_MR.outputs:torque>
         }
         def Cylinder "Wheel_RR" (
             prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
@@ -1141,8 +1219,8 @@ def Xform "RockerBogie" (
             color3f[] primvars:displayColor = [(0.15000000596046448, 0.15000000596046448, 0.15000000596046448)]
             int physxVehicleWheelAttachment:index = 5
             float physxVehicleWheel:moi = 6.800000190734863
-            float inputs:drive
-            float inputs:drive.connect = </RockerBogie/BogieR/Shaft_RR.outputs:torque>
+            double inputs:drive
+            double inputs:drive.connect = </RockerBogie/BogieR/Shaft_RR.outputs:torque>
         }
         def Xform "Motor_MR" (
             prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -1151,18 +1229,18 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (-0.1, -0.2, -0.4)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:no_load_speed = 2400.0
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie/BogieR/Gearbox_MR.outputs:speed_a>
-            float inputs:demand
-            float inputs:demand.connect = </RockerBogie.outputs:drive_right>
+            double inputs:no_load_speed = 2400.0
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie/BogieR/Gearbox_MR.outputs:speed_a>
+            double inputs:demand
+            double inputs:demand.connect = </RockerBogie.outputs:drive_right>
         }
         def Xform "TorqueSource_MR" (
             prepend references = @lunco://components/mobility/torque.usda@</Torque>
         )
         {
-            float inputs:tau_ref
-            float inputs:tau_ref.connect = </RockerBogie/BogieR/Motor_MR.outputs:shaft_torque>
+            double inputs:tau_ref
+            double inputs:tau_ref.connect = </RockerBogie/BogieR/Motor_MR.outputs:shaft_torque>
             custom token connectors:flange
             token connectors:flange.connect = </RockerBogie/BogieR/Gearbox_MR.connectors:flange_a>
         }
@@ -1173,9 +1251,9 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (0.055, -0.2, -0.4)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:ratio = 200.0
-            float inputs:eta = 0.8500000238418579
-            float inputs:max_output_torque = 400.0
+            double inputs:ratio = 200.0
+            double inputs:eta = 0.85
+            double inputs:max_output_torque = 400.0
             custom token connectors:flange_a
             token connectors:flange_a.connect = </RockerBogie/BogieR/TorqueSource_MR.connectors:flange>
             custom token connectors:flange_b
@@ -1188,18 +1266,18 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (-0.1, -0.2, 0.6)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:no_load_speed = 2400.0
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie/BogieR/Gearbox_RR.outputs:speed_a>
-            float inputs:demand
-            float inputs:demand.connect = </RockerBogie.outputs:drive_right>
+            double inputs:no_load_speed = 2400.0
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie/BogieR/Gearbox_RR.outputs:speed_a>
+            double inputs:demand
+            double inputs:demand.connect = </RockerBogie.outputs:drive_right>
         }
         def Xform "TorqueSource_RR" (
             prepend references = @lunco://components/mobility/torque.usda@</Torque>
         )
         {
-            float inputs:tau_ref
-            float inputs:tau_ref.connect = </RockerBogie/BogieR/Motor_RR.outputs:shaft_torque>
+            double inputs:tau_ref
+            double inputs:tau_ref.connect = </RockerBogie/BogieR/Motor_RR.outputs:shaft_torque>
             custom token connectors:flange
             token connectors:flange.connect = </RockerBogie/BogieR/Gearbox_RR.connectors:flange_a>
         }
@@ -1210,9 +1288,9 @@ def Xform "RockerBogie" (
             double3 xformOp:translate = (0.055, -0.2, 0.6)
             double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            float inputs:ratio = 200.0
-            float inputs:eta = 0.8500000238418579
-            float inputs:max_output_torque = 400.0
+            double inputs:ratio = 200.0
+            double inputs:eta = 0.85
+            double inputs:max_output_torque = 400.0
             custom token connectors:flange_a
             token connectors:flange_a.connect = </RockerBogie/BogieR/TorqueSource_RR.connectors:flange>
             custom token connectors:flange_b
@@ -1222,15 +1300,15 @@ def Xform "RockerBogie" (
             prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
         )
         {
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie.inputs:shaft_speed_MR>
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie.inputs:shaft_speed_MR>
         }
         def Xform "Shaft_RR" (
             prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
         )
         {
-            float inputs:speed
-            float inputs:speed.connect = </RockerBogie.inputs:shaft_speed_RR>
+            double inputs:speed
+            double inputs:speed.connect = </RockerBogie.inputs:shaft_speed_RR>
         }
     }
     def PhysicsRevoluteJoint "HingeL" (
@@ -1291,8 +1369,9 @@ def Xform "RockerBogie" (
         prepend references = @lunco://components/power/battery.usda@</Battery>
     )
     {
-        double3 xformOp:translate = (0.0, 0.0, 0.0)
-        double3 xformOp:scale = (0.8, 0.3, 1.2)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        over "Body"
+        {
+            custom double3 xformOp:scale = (0.8, 0.3, 1.2)
+        }
     }
 }

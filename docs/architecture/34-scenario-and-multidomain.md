@@ -80,7 +80,7 @@ def Xform "Lander" (PhysicsRigidBodyAPI …)        # the rigid body (avian port
         float inputs:descent_rate.connect  = </Lander.outputs:velocity_y>
         float inputs:g.connect             = </Environment.outputs:gravity_accel>
         # Consume the battery output at its authored USD path.
-        float inputs:engine_enable.connect = </Lander/Battery.outputs:soc_out>
+        double inputs:engine_enable.connect = </Lander/Battery.outputs:soc_out>
     }
     def Scope "Therm" (prepend apiSchemas = ["LunCoProgramAPI"]) {
         uniform asset info:sourceAsset = @lunco://models/LunCo/Thermal/ThermalMass.mo@
@@ -249,7 +249,7 @@ scene** and gating tasks on their ports — not authoring the maths.
 
 | Budget | Model | Wires |
 |---|---|---|
-| Energy | `LunCo/Electrical/Battery.mo` (+ `SolarPanel`, `PDU`, `Pin`) — one acausal bus | pins `connect()`-ed inside one model; only signals cross as USD ports |
+| Energy | `LunCo/Electrical/Battery.mo` (+ `SolarPanel`, `SolarChargeController`, `Pin`) — one acausal bus | pins `connect()`-ed inside one model; only signals cross as USD ports |
 | Thermal | `LunCo/Thermal/ThermalMass.mo` (+ `ThermalConductor`, `Radiator`, `ThermostatHeater`) | env flux → mass → heater load |
 | Bandwidth | `CommsLink.mo` (range → data-rate → buffer) | rover↔lander range → link |
 

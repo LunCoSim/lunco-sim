@@ -2,28 +2,17 @@
 (
     defaultPrim = "Tire"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
-
-# A CLEATED regolith tire — deep aggressive cleats that bite loose soil. The grippiest
-# rubber in the shed: μ=1.8 ⇒ a slip limit of atan(1.8) = 61.0°, past anything the
-# surveyed site can present, so a rover on these climbs any line it can reach.
-#
-# It is a `regolith` tire with better bite and nothing else changed: this `over`
-# references `regolith.usda`</Tire> and overrides ONE number. The tread, the shader, the
-# contact stiffness and the `PhysicsMaterialAPI`/`PhysxVehicleTireAPI` application all arrive
-# through that arc. A tire that differs by a coefficient should say so in a line, not by
-# restating a tread it did not change.
 
 over "Tire" (
     prepend references = @lunco://components/mobility/tires/regolith.usda@</Tire>
     kind = "component"
+    doc = "Cleated grouser tire. Coulomb traction coefficient 0.65 on regolith: slip limit atan(0.65) = 33.0 deg, the upper end of measured grouser drawbar-pull ratios."
 )
 {
-    float physics:dynamicFriction = 1.8
-    float physics:staticFriction = 1.8
-
-    # The look states the grip: fewer, deeper cleats at full relief.
+    float physics:dynamicFriction = 0.6499999761581421
+    float physics:staticFriction = 0.6499999761581421
     over "TireLook"
     {
         over "Shader"

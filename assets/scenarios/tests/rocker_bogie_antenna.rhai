@@ -41,17 +41,17 @@ fn bottom_of(entity, half_height) {
     vadd(p, qrot(q, [0.0, -half_height, 0.0]))
 }
 
-fn roof_gap(deck, deck_top, part_base) {
-    if deck == () || deck < 0 || deck_top == () || part_base == () {
+fn roof_gap(roof, roof_top, part_base) {
+    if roof == () || roof < 0 || roof_top == () || part_base == () {
         return -1.0;
     }
-    let deck_pos = world_pos(deck);
-    let deck_q = world_rotation(deck);
-    if deck_pos == () || deck_q == () { return -1.0; }
-    let deck_inv = [-deck_q[0], -deck_q[1], -deck_q[2], deck_q[3]];
-    let deck_top_local = qrot(deck_inv, vsub(deck_top, deck_pos))[1];
-    let part_base_local = qrot(deck_inv, vsub(part_base, deck_pos))[1];
-    let gap = deck_top_local - part_base_local;
+    let roof_pos = world_pos(roof);
+    let roof_q = world_rotation(roof);
+    if roof_pos == () || roof_q == () { return -1.0; }
+    let roof_inv = [-roof_q[0], -roof_q[1], -roof_q[2], roof_q[3]];
+    let roof_top_local = qrot(roof_inv, vsub(roof_top, roof_pos))[1];
+    let part_base_local = qrot(roof_inv, vsub(part_base, roof_pos))[1];
+    let gap = roof_top_local - part_base_local;
     if gap < 0.0 { 0.0 } else { gap }
 }
 
@@ -62,7 +62,7 @@ fn support_measurements(antenna, rover) {
     let mast = child(antenna, "Mast");
     let yoke = child(gimbal, "Dish Yoke");
     let dish = child(gimbal, "Dish Head");
-    let deck = child(rover, "Solar Deck");
+    let roof = child(rover, "Body");
     let wifi = child(rover, "Wifi Radio");
     let wifi_housing = child(wifi, "Radio Housing");
     let wifi_whip = child(wifi, "Whip");
@@ -74,7 +74,7 @@ fn support_measurements(antenna, rover) {
     let yaw_pos = world_pos(yaw);
     let yoke_top = top_of(yoke, 0.05);
     let dish_pos = world_pos(dish);
-    let deck_top = top_of(deck, 0.02);
+    let roof_top = top_of(roof, 0.25);
     let wifi_housing_bottom = bottom_of(wifi_housing, 0.03);
     let wifi_housing_top = top_of(wifi_housing, 0.03);
     let wifi_whip_bottom = bottom_of(wifi_whip, 0.12);
@@ -86,15 +86,15 @@ fn support_measurements(antenna, rover) {
         yaw: yaw,
         yoke: yoke,
         dish: dish,
-        deck: deck,
+        roof: roof,
         wifi_housing: wifi_housing,
         wifi_whip: wifi_whip,
         science_mast: science_mast,
         camera_head: camera_head,
         mast_to_yaw: point_gap(mast_top, yaw_pos),
         yoke_to_dish: point_gap(yoke_top, dish_pos),
-        deck_to_antenna_mast: roof_gap(deck, deck_top, antenna_mast_base),
-        deck_to_wifi_housing: roof_gap(deck, deck_top, wifi_housing_bottom),
+        roof_to_antenna_mast: roof_gap(roof, roof_top, antenna_mast_base),
+        roof_to_wifi_housing: roof_gap(roof, roof_top, wifi_housing_bottom),
         wifi_housing_to_whip: point_gap(wifi_housing_top, wifi_whip_bottom),
         science_mast_to_camera: point_gap(science_mast_top, camera_head_bottom),
     }
@@ -228,7 +228,7 @@ fn variant_verdict(s) {
     f.push(t_present(b.yaw, label + "antenna yaw head"));
     f.push(t_present(b.yoke, label + "antenna dish yoke"));
     f.push(t_present(b.dish, label + "antenna dish head"));
-    f.push(t_present(b.deck, label + "rover solar roof"));
+    f.push(t_present(b.roof, label + "rover body roof"));
     f.push(t_present(b.wifi_housing, label + "Wi-Fi radio housing"));
     f.push(t_present(b.wifi_whip, label + "Wi-Fi radio whip"));
     f.push(t_present(b.science_mast, label + "science mast"));
@@ -237,9 +237,9 @@ fn variant_verdict(s) {
         label + "mast top is disconnected from the YawHead"));
     f.push(t_range(b.yoke_to_dish, 0.0, MAX_SUPPORT_GAP_M,
         label + "DishYoke is disconnected from the DishHead"));
-    f.push(t_range(b.deck_to_antenna_mast, 0.0, MAX_SUPPORT_GAP_M,
+    f.push(t_range(b.roof_to_antenna_mast, 0.0, MAX_SUPPORT_GAP_M,
         label + "antenna mast is floating above the rover roof"));
-    f.push(t_range(b.deck_to_wifi_housing, 0.0, MAX_SUPPORT_GAP_M,
+    f.push(t_range(b.roof_to_wifi_housing, 0.0, MAX_SUPPORT_GAP_M,
         label + "Wi-Fi radio housing is floating above the rover roof"));
     f.push(t_range(b.wifi_housing_to_whip, 0.0, MAX_SUPPORT_GAP_M,
         label + "Wi-Fi radio whip is disconnected from its housing"));
@@ -262,9 +262,9 @@ fn variant_verdict(s) {
         label + "mast top separated from the YawHead during motion"));
     f.push(t_range(e.yoke_to_dish, 0.0, MAX_SUPPORT_GAP_M,
         label + "DishYoke separated from the DishHead during motion"));
-    f.push(t_range(e.deck_to_antenna_mast, 0.0, MAX_SUPPORT_GAP_M,
+    f.push(t_range(e.roof_to_antenna_mast, 0.0, MAX_SUPPORT_GAP_M,
         label + "antenna mast separated from the rover roof during motion"));
-    f.push(t_range(e.deck_to_wifi_housing, 0.0, MAX_SUPPORT_GAP_M,
+    f.push(t_range(e.roof_to_wifi_housing, 0.0, MAX_SUPPORT_GAP_M,
         label + "Wi-Fi radio housing separated from the rover roof during motion"));
     f.push(t_range(e.wifi_housing_to_whip, 0.0, MAX_SUPPORT_GAP_M,
         label + "Wi-Fi radio whip separated from its housing during motion"));
@@ -274,8 +274,8 @@ fn variant_verdict(s) {
     print("[rb-antenna] " + s.id + " travel=" + r2(s.travel) +
           " m mast→yaw=" + r4(e.mast_to_yaw) +
           " m yoke→dish=" + r4(e.yoke_to_dish) +
-          " m roof→antenna=" + r4(e.deck_to_antenna_mast) +
-          " m roof→radio=" + r4(e.deck_to_wifi_housing) + " m");
+          " m roof→antenna=" + r4(e.roof_to_antenna_mast) +
+          " m roof→radio=" + r4(e.roof_to_wifi_housing) + " m");
     f
 }
 

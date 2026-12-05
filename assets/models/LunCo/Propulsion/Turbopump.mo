@@ -16,6 +16,9 @@ model Turbopump
   parameter Real minimum_time_constant_s = 1.0e-6;
   parameter Real minimum_available_mass_kg = 1.0e-6;
   parameter Real availability_transition_mass_kg = 0.01;
+  parameter Real seated_speed = 1.0e-3
+    "Spool travel at or below which the feed valve is seated and the pump delivers no flow, 0..0.5";
+  final parameter Real seat = min(0.5, max(0.0, seated_speed));
 
   input Real valve_opening = 0.0 "Commanded valve opening, 0..1";
   input Real available_mass_kg = 0.0 "Upstream propellant available to the pump, kg";
@@ -28,15 +31,25 @@ model Turbopump
   output Real activity "Pump activity, 0..1";
   output Real shaft_power_w "Idealized pump shaft power, W";
 
-  Real speed(start = 0.0);
+  Real speed(start = 0.0, fixed = true) "Spool travel including the seated band, 0..1";
+  Real commanded_opening "Commanded opening bounded to 0..1";
+  Real target_speed;
   Real inlet_pressure_pa;
   Real availability;
   Real specific_pump_work_j_kg;
 
 equation
-  der(speed) = (max(0.0, min(1.0, valve_opening)) - speed)
-    / max(minimum_time_constant_s, spool_tau);
-  speed_fraction = max(0.0, min(1.0, speed));
+  // Delivery is the spool travel above the seat. An open command maps onto
+  // that travel, so steady flow and the spool lag between open settings are
+  // unchanged; a close command drives the travel to zero and the pump delivers
+  // exactly no flow once it passes the seat, instead of the closing
+  // exponential (and the integrator's tolerance-level residue) feeding the
+  // chamber indefinitely.
+  commanded_opening = noEvent(max(0.0, min(1.0, valve_opening)));
+  target_speed = noEvent(if commanded_opening > 0.0
+    then seat + (1.0 - seat) * commanded_opening else 0.0);
+  der(speed) = (target_speed - speed) / max(minimum_time_constant_s, spool_tau);
+  speed_fraction = noEvent(max(0.0, min(1.0, (speed - seat) / (1.0 - seat))));
   activity = speed_fraction;
   inlet_pressure_pa = inlet.pressure_pa;
   availability = max(0.0, min(1.0,

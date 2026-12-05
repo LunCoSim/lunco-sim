@@ -10,60 +10,57 @@ def Xform "SixWheelRover" (
     prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysxRigidBodyAPI", "PhysicsMassAPI", "PhysxVehicleContextAPI", "LunCoCatalogAPI", "CollectionAPI:components"]
     prepend references = @lunco://components/mobility/drive_laws/modelica_skid.usda@</DriveLaw>
     prepend variantSets = ["power", "generation", "thermal"]
-    variants = { string "generation" = "none"; string "power" = "infinite"; string "thermal" = "none" }
+    variants = { string "generation" = "none"; string "power" = "battery"; string "thermal" = "none" }
     doc = "Six-wheel skid-steer rover with raycast suspension and authored actuator wiring. Use it to inspect drive-mix and power-system composition."
 )
 {
     uniform token lunco:steeringGeometry = "differential"
     uniform bool lunco:spawnable = true
-    float physics:mass = 1400.0
-    float outputs:drive_left = 0.0
-    float outputs:drive_right = 0.0
-    float outputs:brake = 0.0
-    float outputs:headlight_left_intensity = 0.0
-    float outputs:headlight_right_intensity = 0.0
-    float outputs:headlight_left_power_w = 0.0
-    float outputs:headlight_right_power_w = 0.0
-    float inputs:headlights = 0.0
-    float physxRigidBody:linearDamping = 0.5
-    float physxRigidBody:angularDamping = 2.0
-    float3 physics:diagonalInertia = (2400.0, 3000.0, 1200.0)
-    float3 physics:centerOfMass = (0.0, -0.10000000149011612, 0.0)
+    double outputs:drive_left = 0.0
+    double outputs:drive_right = 0.0
+    double outputs:brake = 0.0
+    double outputs:headlight_left_intensity = 0.0
+    double outputs:headlight_right_intensity = 0.0
+    double outputs:headlight_left_power_w = 0.0
+    double outputs:headlight_right_power_w = 0.0
+    double inputs:headlights = 0.0
+    float physxRigidBody:linearDamping = 0.0
+    float physxRigidBody:angularDamping = 0.05000000074505806
     variantSet "power" = {
         "infinite" {
             uniform token collection:components:expansionRule = "explicitOnly"
             rel collection:components:includes
             prepend rel collection:components:includes = [</SixWheelRover/PowerSource>, </SixWheelRover/HeadlightController_L>, </SixWheelRover/HeadlightController_R>, </SixWheelRover/Motor_L0>, </SixWheelRover/TorqueSource_L0>, </SixWheelRover/Motor_L1>, </SixWheelRover/TorqueSource_L1>, </SixWheelRover/Motor_L2>, </SixWheelRover/TorqueSource_L2>, </SixWheelRover/Motor_R0>, </SixWheelRover/TorqueSource_R0>, </SixWheelRover/Motor_R1>, </SixWheelRover/TorqueSource_R1>, </SixWheelRover/Motor_R2>, </SixWheelRover/TorqueSource_R2>, </SixWheelRover/Gearbox_L0>, </SixWheelRover/Gearbox_L1>, </SixWheelRover/Gearbox_L2>, </SixWheelRover/Gearbox_R0>, </SixWheelRover/Gearbox_R1>, </SixWheelRover/Gearbox_R2>, </SixWheelRover/Shaft_L0>, </SixWheelRover/Shaft_L1>, </SixWheelRover/Shaft_L2>, </SixWheelRover/Shaft_R0>, </SixWheelRover/Shaft_R1>, </SixWheelRover/Shaft_R2>]
-            float inputs:drive_left
-            float inputs:drive_left.connect = </SixWheelRover.outputs:drive_left>
-            float inputs:drive_right
-            float inputs:drive_right.connect = </SixWheelRover.outputs:drive_right>
-            float inputs:shaft_speed_L0
-            float inputs:shaft_speed_L0.connect = </SixWheelRover/Wheel_L0.outputs:shaft_speed>
-            float inputs:shaft_speed_L1
-            float inputs:shaft_speed_L1.connect = </SixWheelRover/Wheel_L1.outputs:shaft_speed>
-            float inputs:shaft_speed_L2
-            float inputs:shaft_speed_L2.connect = </SixWheelRover/Wheel_L2.outputs:shaft_speed>
-            float inputs:shaft_speed_R0
-            float inputs:shaft_speed_R0.connect = </SixWheelRover/Wheel_R0.outputs:shaft_speed>
-            float inputs:shaft_speed_R1
-            float inputs:shaft_speed_R1.connect = </SixWheelRover/Wheel_R1.outputs:shaft_speed>
-            float inputs:shaft_speed_R2
-            float inputs:shaft_speed_R2.connect = </SixWheelRover/Wheel_R2.outputs:shaft_speed>
-            float outputs:bus_voltage
-            float outputs:bus_voltage.connect = </SixWheelRover/PowerSource.outputs:terminal_voltage_v>
-            float outputs:bus_current
-            float outputs:bus_current.connect = </SixWheelRover/PowerSource.outputs:terminal_current_a>
-            float outputs:bus_power
-            float outputs:bus_power.connect = </SixWheelRover/PowerSource.outputs:terminal_power_w>
-            float outputs:headlight_left_intensity
-            float outputs:headlight_left_intensity.connect = </SixWheelRover/HeadlightController_L.outputs:light_intensity>
-            float outputs:headlight_right_intensity
-            float outputs:headlight_right_intensity.connect = </SixWheelRover/HeadlightController_R.outputs:light_intensity>
-            float outputs:headlight_left_power_w
-            float outputs:headlight_left_power_w.connect = </SixWheelRover/HeadlightController_L.outputs:power_draw_w>
-            float outputs:headlight_right_power_w
-            float outputs:headlight_right_power_w.connect = </SixWheelRover/HeadlightController_R.outputs:power_draw_w>
+            double inputs:drive_left
+            double inputs:drive_left.connect = </SixWheelRover.outputs:drive_left>
+            double inputs:drive_right
+            double inputs:drive_right.connect = </SixWheelRover.outputs:drive_right>
+            double inputs:shaft_speed_L0
+            double inputs:shaft_speed_L0.connect = </SixWheelRover/Wheel_L0.outputs:shaft_speed>
+            double inputs:shaft_speed_L1
+            double inputs:shaft_speed_L1.connect = </SixWheelRover/Wheel_L1.outputs:shaft_speed>
+            double inputs:shaft_speed_L2
+            double inputs:shaft_speed_L2.connect = </SixWheelRover/Wheel_L2.outputs:shaft_speed>
+            double inputs:shaft_speed_R0
+            double inputs:shaft_speed_R0.connect = </SixWheelRover/Wheel_R0.outputs:shaft_speed>
+            double inputs:shaft_speed_R1
+            double inputs:shaft_speed_R1.connect = </SixWheelRover/Wheel_R1.outputs:shaft_speed>
+            double inputs:shaft_speed_R2
+            double inputs:shaft_speed_R2.connect = </SixWheelRover/Wheel_R2.outputs:shaft_speed>
+            double outputs:bus_voltage
+            double outputs:bus_voltage.connect = </SixWheelRover/PowerSource.outputs:terminal_voltage_v>
+            double outputs:bus_current
+            double outputs:bus_current.connect = </SixWheelRover/PowerSource.outputs:terminal_current_a>
+            double outputs:bus_power
+            double outputs:bus_power.connect = </SixWheelRover/PowerSource.outputs:terminal_power_w>
+            double outputs:headlight_left_intensity
+            double outputs:headlight_left_intensity.connect = </SixWheelRover/HeadlightController_L.outputs:light_intensity>
+            double outputs:headlight_right_intensity
+            double outputs:headlight_right_intensity.connect = </SixWheelRover/HeadlightController_R.outputs:light_intensity>
+            double outputs:headlight_left_power_w
+            double outputs:headlight_left_power_w.connect = </SixWheelRover/HeadlightController_L.outputs:power_draw_w>
+            double outputs:headlight_right_power_w
+            double outputs:headlight_right_power_w.connect = </SixWheelRover/HeadlightController_R.outputs:power_draw_w>
             over "Battery"
             {
                 bool active = false
@@ -75,43 +72,43 @@ def Xform "SixWheelRover" (
             }
             over "Motor_L0"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_left>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_left>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/PowerSource.connectors:p>
             }
             over "Motor_L1"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_left>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_left>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/PowerSource.connectors:p>
             }
             over "Motor_L2"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_left>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_left>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/PowerSource.connectors:p>
             }
             over "Motor_R0"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_right>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_right>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/PowerSource.connectors:p>
             }
             over "Motor_R1"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_right>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_right>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/PowerSource.connectors:p>
             }
             over "Motor_R2"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_right>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_right>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/PowerSource.connectors:p>
             }
@@ -130,85 +127,90 @@ def Xform "SixWheelRover" (
             uniform token collection:components:expansionRule = "explicitOnly"
             rel collection:components:includes
             prepend rel collection:components:includes = [</SixWheelRover/Battery>, </SixWheelRover/HeadlightController_L>, </SixWheelRover/HeadlightController_R>, </SixWheelRover/Motor_L0>, </SixWheelRover/TorqueSource_L0>, </SixWheelRover/Motor_L1>, </SixWheelRover/TorqueSource_L1>, </SixWheelRover/Motor_L2>, </SixWheelRover/TorqueSource_L2>, </SixWheelRover/Motor_R0>, </SixWheelRover/TorqueSource_R0>, </SixWheelRover/Motor_R1>, </SixWheelRover/TorqueSource_R1>, </SixWheelRover/Motor_R2>, </SixWheelRover/TorqueSource_R2>, </SixWheelRover/Gearbox_L0>, </SixWheelRover/Gearbox_L1>, </SixWheelRover/Gearbox_L2>, </SixWheelRover/Gearbox_R0>, </SixWheelRover/Gearbox_R1>, </SixWheelRover/Gearbox_R2>, </SixWheelRover/Shaft_L0>, </SixWheelRover/Shaft_L1>, </SixWheelRover/Shaft_L2>, </SixWheelRover/Shaft_R0>, </SixWheelRover/Shaft_R1>, </SixWheelRover/Shaft_R2>]
-            float inputs:drive_left
-            float inputs:drive_left.connect = </SixWheelRover.outputs:drive_left>
-            float inputs:drive_right
-            float inputs:drive_right.connect = </SixWheelRover.outputs:drive_right>
-            float inputs:shaft_speed_L0
-            float inputs:shaft_speed_L0.connect = </SixWheelRover/Wheel_L0.outputs:shaft_speed>
-            float inputs:shaft_speed_L1
-            float inputs:shaft_speed_L1.connect = </SixWheelRover/Wheel_L1.outputs:shaft_speed>
-            float inputs:shaft_speed_L2
-            float inputs:shaft_speed_L2.connect = </SixWheelRover/Wheel_L2.outputs:shaft_speed>
-            float inputs:shaft_speed_R0
-            float inputs:shaft_speed_R0.connect = </SixWheelRover/Wheel_R0.outputs:shaft_speed>
-            float inputs:shaft_speed_R1
-            float inputs:shaft_speed_R1.connect = </SixWheelRover/Wheel_R1.outputs:shaft_speed>
-            float inputs:shaft_speed_R2
-            float inputs:shaft_speed_R2.connect = </SixWheelRover/Wheel_R2.outputs:shaft_speed>
-            float outputs:soc
-            float outputs:soc.connect = </SixWheelRover/Battery.outputs:soc_out>
-            float outputs:battery_drained
-            float outputs:battery_drained.connect = </SixWheelRover/Battery.outputs:drained>
-            float outputs:bus_voltage
-            float outputs:bus_voltage.connect = </SixWheelRover/Battery.outputs:terminal_voltage_v>
-            float outputs:bus_current
-            float outputs:bus_current.connect = </SixWheelRover/Battery.outputs:terminal_current_a>
-            float outputs:bus_power
-            float outputs:bus_power.connect = </SixWheelRover/Battery.outputs:net_power_w>
-            float outputs:battery_net_power
-            float outputs:battery_net_power.connect = </SixWheelRover/Battery.outputs:net_power_w>
-            float outputs:battery_charge_power
-            float outputs:battery_charge_power.connect = </SixWheelRover/Battery.outputs:charge_power_w>
-            float outputs:battery_discharge_power
-            float outputs:battery_discharge_power.connect = </SixWheelRover/Battery.outputs:discharge_power_w>
-            float outputs:headlight_left_intensity
-            float outputs:headlight_left_intensity.connect = </SixWheelRover/HeadlightController_L.outputs:light_intensity>
-            float outputs:headlight_right_intensity
-            float outputs:headlight_right_intensity.connect = </SixWheelRover/HeadlightController_R.outputs:light_intensity>
-            float outputs:headlight_left_power_w
-            float outputs:headlight_left_power_w.connect = </SixWheelRover/HeadlightController_L.outputs:power_draw_w>
-            float outputs:headlight_right_power_w
-            float outputs:headlight_right_power_w.connect = </SixWheelRover/HeadlightController_R.outputs:power_draw_w>
+            double inputs:drive_left
+            double inputs:drive_left.connect = </SixWheelRover.outputs:drive_left>
+            double inputs:drive_right
+            double inputs:drive_right.connect = </SixWheelRover.outputs:drive_right>
+            double inputs:shaft_speed_L0
+            double inputs:shaft_speed_L0.connect = </SixWheelRover/Wheel_L0.outputs:shaft_speed>
+            double inputs:shaft_speed_L1
+            double inputs:shaft_speed_L1.connect = </SixWheelRover/Wheel_L1.outputs:shaft_speed>
+            double inputs:shaft_speed_L2
+            double inputs:shaft_speed_L2.connect = </SixWheelRover/Wheel_L2.outputs:shaft_speed>
+            double inputs:shaft_speed_R0
+            double inputs:shaft_speed_R0.connect = </SixWheelRover/Wheel_R0.outputs:shaft_speed>
+            double inputs:shaft_speed_R1
+            double inputs:shaft_speed_R1.connect = </SixWheelRover/Wheel_R1.outputs:shaft_speed>
+            double inputs:shaft_speed_R2
+            double inputs:shaft_speed_R2.connect = </SixWheelRover/Wheel_R2.outputs:shaft_speed>
+            double outputs:soc
+            double outputs:soc.connect = </SixWheelRover/Battery.outputs:soc_out>
+            double outputs:battery_drained
+            double outputs:battery_drained.connect = </SixWheelRover/Battery.outputs:drained>
+            double outputs:bus_voltage
+            double outputs:bus_voltage.connect = </SixWheelRover/Battery.outputs:terminal_voltage_v>
+            double outputs:bus_current
+            double outputs:bus_current.connect = </SixWheelRover/Battery.outputs:terminal_current_a>
+            double outputs:bus_power
+            double outputs:bus_power.connect = </SixWheelRover/Battery.outputs:net_power_w>
+            double outputs:battery_net_power
+            double outputs:battery_net_power.connect = </SixWheelRover/Battery.outputs:net_power_w>
+            double outputs:battery_charge_power
+            double outputs:battery_charge_power.connect = </SixWheelRover/Battery.outputs:charge_power_w>
+            double outputs:battery_discharge_power
+            double outputs:battery_discharge_power.connect = </SixWheelRover/Battery.outputs:discharge_power_w>
+            double outputs:headlight_left_intensity
+            double outputs:headlight_left_intensity.connect = </SixWheelRover/HeadlightController_L.outputs:light_intensity>
+            double outputs:headlight_right_intensity
+            double outputs:headlight_right_intensity.connect = </SixWheelRover/HeadlightController_R.outputs:light_intensity>
+            double outputs:headlight_left_power_w
+            double outputs:headlight_left_power_w.connect = </SixWheelRover/HeadlightController_L.outputs:power_draw_w>
+            double outputs:headlight_right_power_w
+            double outputs:headlight_right_power_w.connect = </SixWheelRover/HeadlightController_R.outputs:power_draw_w>
+            over "Thermal"
+            {
+                double inputs:battery_heat
+                double inputs:battery_heat.connect = </SixWheelRover/Battery.outputs:heat_w>
+            }
             over "Motor_L0"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_left>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_left>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/Battery.connectors:p>
             }
             over "Motor_L1"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_left>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_left>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/Battery.connectors:p>
             }
             over "Motor_L2"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_left>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_left>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/Battery.connectors:p>
             }
             over "Motor_R0"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_right>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_right>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/Battery.connectors:p>
             }
             over "Motor_R1"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_right>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_right>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/Battery.connectors:p>
             }
             over "Motor_R2"
             {
-                float inputs:demand
-                float inputs:demand.connect = </SixWheelRover.inputs:drive_right>
+                double inputs:demand
+                double inputs:demand.connect = </SixWheelRover.inputs:drive_right>
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/Battery.connectors:p>
             }
@@ -228,8 +230,8 @@ def Xform "SixWheelRover" (
                 uniform token lunco:event:severity = "warning"
                 uniform bool lunco:event:latched = true
                 double lunco:event:qualificationTime = 0.0
-                float inputs:trigger
-                float inputs:trigger.connect = </SixWheelRover.outputs:battery_drained>
+                double inputs:trigger
+                double inputs:trigger.connect = </SixWheelRover.outputs:battery_drained>
             }
         }
     }
@@ -259,9 +261,8 @@ def Xform "SixWheelRover" (
                 prepend references = @lunco://components/power/solar_panel.usda@</SolarPanel>
             )
             {
-                double3 xformOp:translate = (0.0, 0.45, 0.0)
-                double3 xformOp:scale = (0.42, 0.2, 0.42)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                double3 xformOp:translate = (0.0, 0.2, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
                 custom token connectors:p
                 token connectors:p.connect = </SixWheelRover/Battery.connectors:p>
                 custom double inputs:irradiance
@@ -274,6 +275,24 @@ def Xform "SixWheelRover" (
                 double inputs:target_mount_y.connect = </SixWheelRover.inputs:target_mount_y>
                 custom double inputs:target_mount_z
                 double inputs:target_mount_z.connect = </SixWheelRover.inputs:target_mount_z>
+                double parameters:area = 8.28 (
+                    doc = "Collecting area of the deck-sized array: the 1.8 m x 4.6 m PanelSurface authored below."
+                )
+                custom double parameters:v_mp = 32.0 (
+                    doc = "Direct-energy-transfer array strung for the 28 V bus: its maximum-power voltage sits above the 24.5 V to 31.5 V battery range, so the bus draws near-peak current without a converter."
+                )
+                over "PanelFrame"
+                {
+                    double3 xformOp:scale = (1.9, 0.02, 4.7)
+                }
+                over "PanelSurface"
+                {
+                    double3 xformOp:scale = (1.8, 0.003, 4.6)
+                }
+                over "Environment"
+                {
+                    point3f[] points = [(-0.6000000238418579, 0.014499999582767487, -1.600000023841858), (0.0, 0.014499999582767487, -1.600000023841858), (0.6000000238418579, 0.014499999582767487, -1.600000023841858), (-0.6000000238418579, 0.014499999582767487, 0.0), (0.0, 0.014499999582767487, 0.0), (0.6000000238418579, 0.014499999582767487, 0.0), (-0.6000000238418579, 0.014499999582767487, 1.600000023841858), (0.0, 0.014499999582767487, 1.600000023841858), (0.6000000238418579, 0.014499999582767487, 1.600000023841858)]
+                }
             }
         }
     }
@@ -283,28 +302,36 @@ def Xform "SixWheelRover" (
         "basic" {
             def Scope "Thermal" (
                 prepend apiSchemas = ["CollectionAPI:components"]
-                doc = "Rover thermal control network: motor dissipation → masses → radiators."
+                doc = "Rover thermal control network: motor and battery dissipation into lumped thermal masses, rejected by radiators to the lunar radiative sink."
             )
             {
                 uniform token collection:components:expansionRule = "explicitOnly"
-                rel collection:components:includes
-                prepend rel collection:components:includes = [</SixWheelRover/Thermal/MotorHeat_L0>, </SixWheelRover/Thermal/MotorHeat_L1>, </SixWheelRover/Thermal/MotorHeat_L2>, </SixWheelRover/Thermal/MotorHeat_R0>, </SixWheelRover/Thermal/MotorHeat_R1>, </SixWheelRover/Thermal/MotorHeat_R2>, </SixWheelRover/Thermal/MotorThermalLeft>, </SixWheelRover/Thermal/MotorThermalRight>, </SixWheelRover/Thermal/MotorRadiatorLeft>, </SixWheelRover/Thermal/MotorRadiatorRight>, </SixWheelRover/Thermal/ThermalBridge>]
-                float inputs:motor_heat_L0
-                float inputs:motor_heat_L0.connect = </SixWheelRover/Motor_L0.outputs:heat>
-                float inputs:motor_heat_L1
-                float inputs:motor_heat_L1.connect = </SixWheelRover/Motor_L1.outputs:heat>
-                float inputs:motor_heat_L2
-                float inputs:motor_heat_L2.connect = </SixWheelRover/Motor_L2.outputs:heat>
-                float inputs:motor_heat_R0
-                float inputs:motor_heat_R0.connect = </SixWheelRover/Motor_R0.outputs:heat>
-                float inputs:motor_heat_R1
-                float inputs:motor_heat_R1.connect = </SixWheelRover/Motor_R1.outputs:heat>
-                float inputs:motor_heat_R2
-                float inputs:motor_heat_R2.connect = </SixWheelRover/Motor_R2.outputs:heat>
-                float outputs:motor_temp_left
-                float outputs:motor_temp_left.connect = </SixWheelRover/Thermal/MotorThermalLeft.outputs:temp_k>
-                float outputs:motor_temp_right
-                float outputs:motor_temp_right.connect = </SixWheelRover/Thermal/MotorThermalRight.outputs:temp_k>
+                rel collection:components:includes = [</SixWheelRover/Thermal/MotorHeat_L0>, </SixWheelRover/Thermal/MotorHeat_L1>, </SixWheelRover/Thermal/MotorHeat_L2>, </SixWheelRover/Thermal/MotorHeat_R0>, </SixWheelRover/Thermal/MotorHeat_R1>, </SixWheelRover/Thermal/MotorHeat_R2>, </SixWheelRover/Thermal/MotorThermalLeft>, </SixWheelRover/Thermal/MotorThermalRight>, </SixWheelRover/Thermal/MotorRadiatorLeft>, </SixWheelRover/Thermal/MotorRadiatorRight>, </SixWheelRover/Thermal/ThermalBridge>, </SixWheelRover/Thermal/LunarSink>, </SixWheelRover/Thermal/BatteryHeat>, </SixWheelRover/Thermal/BatteryThermal>, </SixWheelRover/Thermal/BatteryRadiator>]
+                double inputs:motor_heat_L0
+                double inputs:motor_heat_L0.connect = </SixWheelRover/Motor_L0.outputs:heat>
+                double inputs:motor_heat_L1
+                double inputs:motor_heat_L1.connect = </SixWheelRover/Motor_L1.outputs:heat>
+                double inputs:motor_heat_L2
+                double inputs:motor_heat_L2.connect = </SixWheelRover/Motor_L2.outputs:heat>
+                double inputs:motor_heat_R0
+                double inputs:motor_heat_R0.connect = </SixWheelRover/Motor_R0.outputs:heat>
+                double inputs:motor_heat_R1
+                double inputs:motor_heat_R1.connect = </SixWheelRover/Motor_R1.outputs:heat>
+                double inputs:motor_heat_R2
+                double inputs:motor_heat_R2.connect = </SixWheelRover/Motor_R2.outputs:heat>
+                double outputs:motor_temp_left
+                double outputs:motor_temp_left.connect = </SixWheelRover/Thermal/MotorThermalLeft.outputs:temp_k>
+                double outputs:motor_temp_right
+                double outputs:motor_temp_right.connect = </SixWheelRover/Thermal/MotorThermalRight.outputs:temp_k>
+                double inputs:battery_heat = 0.0 (
+                    doc = "Battery dissipation, W. The battery power variant connects it to Battery.outputs:heat_w; with the ideal source it stays 0."
+                )
+                double outputs:battery_temp
+                double outputs:battery_temp.connect = </SixWheelRover/Thermal/BatteryThermal.outputs:temp_k>
+                custom double inputs:sun_elevation_sine
+                double inputs:sun_elevation_sine.connect = </SixWheelRover/Thermal/Environment.outputs:sun_direction_y>
+                custom double inputs:sun_visibility
+                double inputs:sun_visibility.connect = </SixWheelRover/Thermal/Environment.outputs:sun_visibility>
                 def Xform "ThermalBridge" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</ThermalConductor>
                 )
@@ -318,8 +345,8 @@ def Xform "SixWheelRover" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_L0>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_L0>
                     custom token connectors:port
                     token connectors:port.connect = </SixWheelRover/Thermal/MotorThermalLeft.connectors:port>
                 }
@@ -327,8 +354,8 @@ def Xform "SixWheelRover" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_L1>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_L1>
                     custom token connectors:port
                     token connectors:port.connect = </SixWheelRover/Thermal/MotorThermalLeft.connectors:port>
                 }
@@ -336,8 +363,8 @@ def Xform "SixWheelRover" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_L2>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_L2>
                     custom token connectors:port
                     token connectors:port.connect = </SixWheelRover/Thermal/MotorThermalLeft.connectors:port>
                 }
@@ -352,13 +379,15 @@ def Xform "SixWheelRover" (
                 {
                     custom token connectors:port
                     token connectors:port.connect = </SixWheelRover/Thermal/MotorThermalLeft.connectors:port>
+                    custom double inputs:sink_temperature_k
+                    double inputs:sink_temperature_k.connect = </SixWheelRover/Thermal/LunarSink.outputs:sink_temperature_k>
                 }
                 def Xform "MotorHeat_R0" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_R0>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_R0>
                     custom token connectors:port
                     token connectors:port.connect = </SixWheelRover/Thermal/MotorThermalRight.connectors:port>
                 }
@@ -366,8 +395,8 @@ def Xform "SixWheelRover" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_R1>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_R1>
                     custom token connectors:port
                     token connectors:port.connect = </SixWheelRover/Thermal/MotorThermalRight.connectors:port>
                 }
@@ -375,8 +404,8 @@ def Xform "SixWheelRover" (
                     prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
                 )
                 {
-                    float inputs:heat_w
-                    float inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_R2>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:motor_heat_R2>
                     custom token connectors:port
                     token connectors:port.connect = </SixWheelRover/Thermal/MotorThermalRight.connectors:port>
                 }
@@ -391,6 +420,58 @@ def Xform "SixWheelRover" (
                 {
                     custom token connectors:port
                     token connectors:port.connect = </SixWheelRover/Thermal/MotorThermalRight.connectors:port>
+                    custom double inputs:sink_temperature_k
+                    double inputs:sink_temperature_k.connect = </SixWheelRover/Thermal/LunarSink.outputs:sink_temperature_k>
+                }
+                def Xform "LunarSink" (
+                    prepend references = @lunco://components/thermal/motor_thermal.usda@</LunarRadiativeSink>
+                )
+                {
+                    custom double inputs:sun_elevation_sine
+                    double inputs:sun_elevation_sine.connect = </SixWheelRover/Thermal.inputs:sun_elevation_sine>
+                    custom double inputs:sun_visibility
+                    double inputs:sun_visibility.connect = </SixWheelRover/Thermal.inputs:sun_visibility>
+                }
+                def Xform "Environment" (
+                    prepend references = @lunco://components/environment/probe.usda@</EnvironmentProbe>
+                )
+                {
+                }
+                def Xform "BatteryHeat" (
+                    doc = "Battery dissipation into the battery thermal mass."
+                    prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
+                )
+                {
+                    custom token connectors:port
+                    token connectors:port.connect = </SixWheelRover/Thermal/BatteryThermal.connectors:port>
+                    double inputs:heat_w
+                    double inputs:heat_w.connect = </SixWheelRover/Thermal.inputs:battery_heat>
+                }
+                def Xform "BatteryThermal" (
+                    doc = "Battery pack heat capacity: about 50 kg of cells at 900 J/(kg K)."
+                    prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorThermalMass>
+                )
+                {
+                    double inputs:c_th = 45000.0 (
+                        doc = "Pack heat capacity, J/K."
+                    )
+                    double inputs:T_init = 293.15 (
+                        doc = "Pack temperature at start, K: a heated, conditioned pack."
+                    )
+                }
+                def Xform "BatteryRadiator" (
+                    doc = "Battery box radiator facing the lunar radiative sink."
+                    prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorRadiator>
+                )
+                {
+                    double inputs:area = 0.2 (
+                        doc = "Battery box radiating area, m^2."
+                    )
+                    double inputs:emissivity = 0.85
+                    custom token connectors:port
+                    token connectors:port.connect = </SixWheelRover/Thermal/BatteryThermal.connectors:port>
+                    custom double inputs:sink_temperature_k
+                    double inputs:sink_temperature_k.connect = </SixWheelRover/Thermal/LunarSink.outputs:sink_temperature_k>
                 }
             }
         }
@@ -409,10 +490,14 @@ def Xform "SixWheelRover" (
     }
     def Cube "Chassis" (
         prepend references = @lunco://components/mobility/chassis/box_chassis.usda@</Chassis>
+        prepend apiSchemas = ["PhysicsMassAPI"]
     )
     {
         double3 xformOp:scale = (2.0, 0.3, 5.0)
         color3f[] primvars:displayColor = [(0.800000011920929, 0.6800000071525574, 0.30000001192092896)]
+        float physics:mass = 1278.0 (
+            doc = "Structure mass, kg. The rover body takes its mass, centre and inertia from its parts: this structure plus the battery, motors, gearboxes and any mounted array, 1400 kg in the default configuration."
+        )
     }
     def Xform "Headlight_L" (
         prepend references = @lunco://components/lights/headlight.usda@</Headlight>
@@ -424,8 +509,8 @@ def Xform "SixWheelRover" (
         over "Light"
         {
             float inputs:intensity = 0.0
-            float inputs:light_intensity
-            float inputs:light_intensity.connect = </SixWheelRover/HeadlightController_L.outputs:light_intensity>
+            double inputs:light_intensity
+            double inputs:light_intensity.connect = </SixWheelRover/HeadlightController_L.outputs:light_intensity>
         }
     }
     def Xform "Headlight_R" (
@@ -438,23 +523,23 @@ def Xform "SixWheelRover" (
         over "Light"
         {
             float inputs:intensity = 0.0
-            float inputs:light_intensity
-            float inputs:light_intensity.connect = </SixWheelRover/HeadlightController_R.outputs:light_intensity>
+            double inputs:light_intensity
+            double inputs:light_intensity.connect = </SixWheelRover/HeadlightController_R.outputs:light_intensity>
         }
     }
     def Xform "HeadlightController_L" (
         prepend references = @lunco://components/lights/headlight_controller.usda@</HeadlightController>
     )
     {
-        float inputs:enable
-        float inputs:enable.connect = </SixWheelRover.inputs:headlights>
+        double inputs:enable
+        double inputs:enable.connect = </SixWheelRover.inputs:headlights>
     }
     def Xform "HeadlightController_R" (
         prepend references = @lunco://components/lights/headlight_controller.usda@</HeadlightController>
     )
     {
-        float inputs:enable
-        float inputs:enable.connect = </SixWheelRover.inputs:headlights>
+        double inputs:enable
+        double inputs:enable.connect = </SixWheelRover.inputs:headlights>
     }
     def Cylinder "Wheel_L0" (
         prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
@@ -465,8 +550,8 @@ def Xform "SixWheelRover" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         int physxVehicleWheelAttachment:index = 0
         float physxVehicleWheel:moi = 6.800000190734863
-        float inputs:drive
-        float inputs:drive.connect = </SixWheelRover/Shaft_L0.outputs:torque>
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelRover/Shaft_L0.outputs:torque>
     }
     def Cylinder "Wheel_L1" (
         prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
@@ -477,8 +562,8 @@ def Xform "SixWheelRover" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         int physxVehicleWheelAttachment:index = 2
         float physxVehicleWheel:moi = 6.800000190734863
-        float inputs:drive
-        float inputs:drive.connect = </SixWheelRover/Shaft_L1.outputs:torque>
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelRover/Shaft_L1.outputs:torque>
     }
     def Cylinder "Wheel_L2" (
         prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
@@ -489,8 +574,8 @@ def Xform "SixWheelRover" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         int physxVehicleWheelAttachment:index = 4
         float physxVehicleWheel:moi = 6.800000190734863
-        float inputs:drive
-        float inputs:drive.connect = </SixWheelRover/Shaft_L2.outputs:torque>
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelRover/Shaft_L2.outputs:torque>
     }
     def Cylinder "Wheel_R0" (
         prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
@@ -501,8 +586,8 @@ def Xform "SixWheelRover" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         int physxVehicleWheelAttachment:index = 1
         float physxVehicleWheel:moi = 6.800000190734863
-        float inputs:drive
-        float inputs:drive.connect = </SixWheelRover/Shaft_R0.outputs:torque>
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelRover/Shaft_R0.outputs:torque>
     }
     def Cylinder "Wheel_R1" (
         prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
@@ -513,8 +598,8 @@ def Xform "SixWheelRover" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         int physxVehicleWheelAttachment:index = 3
         float physxVehicleWheel:moi = 6.800000190734863
-        float inputs:drive
-        float inputs:drive.connect = </SixWheelRover/Shaft_R1.outputs:torque>
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelRover/Shaft_R1.outputs:torque>
     }
     def Cylinder "Wheel_R2" (
         prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
@@ -525,8 +610,8 @@ def Xform "SixWheelRover" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         int physxVehicleWheelAttachment:index = 5
         float physxVehicleWheel:moi = 6.800000190734863
-        float inputs:drive
-        float inputs:drive.connect = </SixWheelRover/Shaft_R2.outputs:torque>
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelRover/Shaft_R2.outputs:torque>
     }
     def Xform "Motor_L0" (
         prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -534,17 +619,17 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (-0.45, -0.1, -2.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:demand
-        float inputs:demand.connect = </SixWheelRover.outputs:drive_left>
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover/Gearbox_L0.outputs:speed_a>
+        double inputs:demand
+        double inputs:demand.connect = </SixWheelRover.outputs:drive_left>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover/Gearbox_L0.outputs:speed_a>
     }
     def Xform "TorqueSource_L0" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
     )
     {
-        float inputs:tau_ref
-        float inputs:tau_ref.connect = </SixWheelRover/Motor_L0.outputs:shaft_torque>
+        double inputs:tau_ref
+        double inputs:tau_ref.connect = </SixWheelRover/Motor_L0.outputs:shaft_torque>
         custom token connectors:flange
         token connectors:flange.connect = </SixWheelRover/Gearbox_L0.connectors:flange_a>
     }
@@ -554,9 +639,9 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (-0.6, -0.1, -2.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:ratio = 200.0
-        float inputs:eta = 0.8500000238418579
-        float inputs:max_output_torque = 400.0
+        double inputs:ratio = 200.0
+        double inputs:eta = 0.85
+        double inputs:max_output_torque = 400.0
         custom token connectors:flange_a
         token connectors:flange_a.connect = </SixWheelRover/TorqueSource_L0.connectors:flange>
         custom token connectors:flange_b
@@ -568,17 +653,17 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (-0.45, -0.1, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:demand
-        float inputs:demand.connect = </SixWheelRover.outputs:drive_left>
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover/Gearbox_L1.outputs:speed_a>
+        double inputs:demand
+        double inputs:demand.connect = </SixWheelRover.outputs:drive_left>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover/Gearbox_L1.outputs:speed_a>
     }
     def Xform "TorqueSource_L1" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
     )
     {
-        float inputs:tau_ref
-        float inputs:tau_ref.connect = </SixWheelRover/Motor_L1.outputs:shaft_torque>
+        double inputs:tau_ref
+        double inputs:tau_ref.connect = </SixWheelRover/Motor_L1.outputs:shaft_torque>
         custom token connectors:flange
         token connectors:flange.connect = </SixWheelRover/Gearbox_L1.connectors:flange_a>
     }
@@ -588,9 +673,9 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (-0.6, -0.1, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:ratio = 200.0
-        float inputs:eta = 0.8500000238418579
-        float inputs:max_output_torque = 400.0
+        double inputs:ratio = 200.0
+        double inputs:eta = 0.85
+        double inputs:max_output_torque = 400.0
         custom token connectors:flange_a
         token connectors:flange_a.connect = </SixWheelRover/TorqueSource_L1.connectors:flange>
         custom token connectors:flange_b
@@ -602,17 +687,17 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (-0.45, -0.1, 2.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:demand
-        float inputs:demand.connect = </SixWheelRover.outputs:drive_left>
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover/Gearbox_L2.outputs:speed_a>
+        double inputs:demand
+        double inputs:demand.connect = </SixWheelRover.outputs:drive_left>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover/Gearbox_L2.outputs:speed_a>
     }
     def Xform "TorqueSource_L2" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
     )
     {
-        float inputs:tau_ref
-        float inputs:tau_ref.connect = </SixWheelRover/Motor_L2.outputs:shaft_torque>
+        double inputs:tau_ref
+        double inputs:tau_ref.connect = </SixWheelRover/Motor_L2.outputs:shaft_torque>
         custom token connectors:flange
         token connectors:flange.connect = </SixWheelRover/Gearbox_L2.connectors:flange_a>
     }
@@ -622,9 +707,9 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (-0.6, -0.1, 2.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:ratio = 200.0
-        float inputs:eta = 0.8500000238418579
-        float inputs:max_output_torque = 400.0
+        double inputs:ratio = 200.0
+        double inputs:eta = 0.85
+        double inputs:max_output_torque = 400.0
         custom token connectors:flange_a
         token connectors:flange_a.connect = </SixWheelRover/TorqueSource_L2.connectors:flange>
         custom token connectors:flange_b
@@ -636,17 +721,17 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (0.45, -0.1, -2.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:demand
-        float inputs:demand.connect = </SixWheelRover.outputs:drive_right>
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover/Gearbox_R0.outputs:speed_a>
+        double inputs:demand
+        double inputs:demand.connect = </SixWheelRover.outputs:drive_right>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover/Gearbox_R0.outputs:speed_a>
     }
     def Xform "TorqueSource_R0" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
     )
     {
-        float inputs:tau_ref
-        float inputs:tau_ref.connect = </SixWheelRover/Motor_R0.outputs:shaft_torque>
+        double inputs:tau_ref
+        double inputs:tau_ref.connect = </SixWheelRover/Motor_R0.outputs:shaft_torque>
         custom token connectors:flange
         token connectors:flange.connect = </SixWheelRover/Gearbox_R0.connectors:flange_a>
     }
@@ -656,9 +741,9 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (0.6, -0.1, -2.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:ratio = 200.0
-        float inputs:eta = 0.8500000238418579
-        float inputs:max_output_torque = 400.0
+        double inputs:ratio = 200.0
+        double inputs:eta = 0.85
+        double inputs:max_output_torque = 400.0
         custom token connectors:flange_a
         token connectors:flange_a.connect = </SixWheelRover/TorqueSource_R0.connectors:flange>
         custom token connectors:flange_b
@@ -670,17 +755,17 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (0.45, -0.1, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:demand
-        float inputs:demand.connect = </SixWheelRover.outputs:drive_right>
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover/Gearbox_R1.outputs:speed_a>
+        double inputs:demand
+        double inputs:demand.connect = </SixWheelRover.outputs:drive_right>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover/Gearbox_R1.outputs:speed_a>
     }
     def Xform "TorqueSource_R1" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
     )
     {
-        float inputs:tau_ref
-        float inputs:tau_ref.connect = </SixWheelRover/Motor_R1.outputs:shaft_torque>
+        double inputs:tau_ref
+        double inputs:tau_ref.connect = </SixWheelRover/Motor_R1.outputs:shaft_torque>
         custom token connectors:flange
         token connectors:flange.connect = </SixWheelRover/Gearbox_R1.connectors:flange_a>
     }
@@ -690,9 +775,9 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (0.6, -0.1, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:ratio = 200.0
-        float inputs:eta = 0.8500000238418579
-        float inputs:max_output_torque = 400.0
+        double inputs:ratio = 200.0
+        double inputs:eta = 0.85
+        double inputs:max_output_torque = 400.0
         custom token connectors:flange_a
         token connectors:flange_a.connect = </SixWheelRover/TorqueSource_R1.connectors:flange>
         custom token connectors:flange_b
@@ -704,17 +789,17 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (0.45, -0.1, 2.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:demand
-        float inputs:demand.connect = </SixWheelRover.outputs:drive_right>
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover/Gearbox_R2.outputs:speed_a>
+        double inputs:demand
+        double inputs:demand.connect = </SixWheelRover.outputs:drive_right>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover/Gearbox_R2.outputs:speed_a>
     }
     def Xform "TorqueSource_R2" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
     )
     {
-        float inputs:tau_ref
-        float inputs:tau_ref.connect = </SixWheelRover/Motor_R2.outputs:shaft_torque>
+        double inputs:tau_ref
+        double inputs:tau_ref.connect = </SixWheelRover/Motor_R2.outputs:shaft_torque>
         custom token connectors:flange
         token connectors:flange.connect = </SixWheelRover/Gearbox_R2.connectors:flange_a>
     }
@@ -724,9 +809,9 @@ def Xform "SixWheelRover" (
     {
         double3 xformOp:translate = (0.6, -0.1, 2.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        float inputs:ratio = 200.0
-        float inputs:eta = 0.8500000238418579
-        float inputs:max_output_torque = 400.0
+        double inputs:ratio = 200.0
+        double inputs:eta = 0.85
+        double inputs:max_output_torque = 400.0
         custom token connectors:flange_a
         token connectors:flange_a.connect = </SixWheelRover/TorqueSource_R2.connectors:flange>
         custom token connectors:flange_b
@@ -736,50 +821,48 @@ def Xform "SixWheelRover" (
         prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
     )
     {
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_L0>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_L0>
     }
     def Xform "Shaft_L1" (
         prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
     )
     {
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_L1>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_L1>
     }
     def Xform "Shaft_L2" (
         prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
     )
     {
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_L2>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_L2>
     }
     def Xform "Shaft_R0" (
         prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
     )
     {
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_R0>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_R0>
     }
     def Xform "Shaft_R1" (
         prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
     )
     {
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_R1>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_R1>
     }
     def Xform "Shaft_R2" (
         prepend references = @lunco://components/mobility/avian_shaft.usda@</AvianShaft>
     )
     {
-        float inputs:speed
-        float inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_R2>
+        double inputs:speed
+        double inputs:speed.connect = </SixWheelRover.inputs:shaft_speed_R2>
     }
     def Xform "Battery" (
         prepend references = @lunco://components/power/battery.usda@</Battery>
     )
     {
-        double3 xformOp:translate = (0.0, 0.0, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def Xform "Comms" (
         prepend references = @lunco://components/comms/antenna.usda@</CommsAntenna>

@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "Network"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "Network" (
+    kind = "assembly"
+    doc = "Connections network opened as an owned document: a rover and two heat consumers at the root scope."
+)
+{
+    def Xform "Rover" (
+        doc = "Skid rover with its default battery power; its root publishes the battery power outputs."
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "DischargeHeat" (
+        doc = "Consumes the rover's battery discharge power: one root-scope connection."
+        prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
+    )
+    {
+        double inputs:heat_w
+        double inputs:heat_w.connect = </Network/Rover.outputs:battery_discharge_power>
+    }
+    def Xform "ChargeHeat" (
+        doc = "Consumes the rover's battery charge power: a second, unrelated root-scope connection."
+        prepend references = @lunco://components/thermal/motor_thermal.usda@</MotorHeatLoad>
+    )
+    {
+        double inputs:heat_w
+        double inputs:heat_w.connect = </Network/Rover.outputs:battery_charge_power>
+    }
+}

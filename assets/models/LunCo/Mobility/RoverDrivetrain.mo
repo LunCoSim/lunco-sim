@@ -9,12 +9,14 @@ within LunCo.Mobility;
 // Continuous drivetrain equations are compiled by Rumoca via
 // `info:sourceAsset`; ports wire natively via `inputs:x.connect`.
 //
-// The outputs are normalized per-side drive demands (−1..1, torque/peak).
+// The outputs are normalized per-side drive demands (−1..1): the duty fraction
+// of bus voltage each DCMotor applies to its winding.
 // Authored USD connections fan them onto generic wheel drive ports.
 
 model RoverDrivetrain
   extends LunCo.Icons.Mobility;
-  parameter Real tau_m = 0.15 "Motor electrical + inertia lag (s)";
+  parameter Real tau_m(unit="s") = 0.15
+    "Command slew time constant; motor current and wheel inertia are solved downstream by DCMotor and the physics engine";
   parameter Real steer_gain = 1.0 "Differential authority of steer vs throttle";
   parameter Real forward_yaw_offset = 0.0 "Body-local travel heading relative to native -Z (rad)";
 
@@ -69,7 +71,7 @@ equation
   selected_steer = authority.direct_gate * steer
     + authority.guidance_gate * guidance.steer_cmd;
 
-  // First-order lag toward the authored skid law. `steer` adds on the left
+  // First-order command slew toward the authored skid law. `steer` adds on the left
   // and subtracts on the right, so +steer yaws right.
   der(tl) = (max(-1.0, min(1.0,
     selected_throttle + steer_gain * selected_steer)) - tl) / tau_m;

@@ -54,6 +54,50 @@ fn simulation_dependencies(me, ctx) {
        query_reads: ["GeneratedModelicaSource"], required_inputs: [] }
 }
 
+// Rows of the generated `wrench_matrix` (Fx, Fy, Fz, Tx, Ty, Tz), one column
+// per actuator, or () when the generated source does not carry it.
+fn wrench_rows(source) {
+    let start = source.index_of("wrench_matrix = [");
+    if start < 0 { return (); }
+    let body = source.sub_string(start + 17);
+    let end = body.index_of("]");
+    if end < 0 { return (); }
+    let rows = [];
+    for row in body.sub_string(0, end).split(";") {
+        let values = [];
+        for item in row.split(",") { let text = item; text.trim(); values.push(parse_float(text)); }
+        rows.push(values);
+    }
+    rows
+}
+
+// Expected entries by row: [row, first column, values]. The vertical pods are
+// columns 0..7 and the yaw pods are columns 8..11.
+const WRENCH_EXPECTED = [
+    [1, 0, [1250.0, -1250.0, -1250.0, 1250.0, 1250.0, -1250.0, 1250.0, -1250.0, 0.0, 0.0, 0.0, 0.0]],
+    [2, 8, [-1250.0, 1250.0, -1250.0, 1250.0]],
+    [3, 0, [-2250.0, -2250.0, 2250.0, 2250.0, -2250.0, 2250.0, 2250.0, -2250.0]],
+    [4, 8, [-2250.0, -2250.0, 2250.0, 2250.0]],
+    [5, 0, [2250.0, -2250.0, 2250.0, -2250.0, -2250.0, -2250.0, 2250.0, 2250.0]],
+];
+// Force and torque entries are kN-scale; this absorbs float authoring of the
+// pod poses without admitting a wrong sign or arm.
+const WRENCH_TOLERANCE = 0.01;
+
+fn wrench_matches(rows) {
+    if rows == () || rows.len() != 6 { return false; }
+    for expected in WRENCH_EXPECTED {
+        let row = rows[expected[0]];
+        let first = expected[1];
+        let values = expected[2];
+        if row.len() != 12 { return false; }
+        for i in 0..values.len() {
+            if (row[first + i] - values[i]).abs() > WRENCH_TOLERANCE { return false; }
+        }
+    }
+    true
+}
+
 fn on_start(me, ctx) {
     this.elapsed = 0.0;
     this.done = false;
@@ -121,17 +165,9 @@ fn on_tick(me, ctx) {
     // visual remap. Its vertical force pairs cancel translation while their
     // separated moment arms produce pitch/roll; its horizontal yaw pairs cancel
     // translation and produce yaw. This pins the generated geometry/torque
-    // matrix, not just the source attributes. The string is stable generated
-    // Modelica output; the authored pose checks provide the per-prim diagnostics.
-    let source = generated.networks[0].source;
-    let diagonal_wrench = source.contains(
-        "1250.0, -1250.0, -1250.0, 1250.0, 1250.0, -1250.0, 1250.0, -1250.0, 0.0, 0.0, 0.0, 0.0")
-        && source.contains(
-            "-1250.0, 1250.0, -1250.0, 1250.0;")
-        && source.contains(
-            "-2249.999940395355, -2249.999940395355, 2249.999940395355, 2249.999940395355, -2249.999940395355, 2249.999940395355, 2249.999940395355, -2249.999940395355")
-        && source.contains(
-            "2249.999940395355, -2249.999940395355, 2249.999940395355, -2249.999940395355, -2249.999940395355, -2249.999940395355, 2249.999940395355, 2249.999940395355");
+    // matrix, not just the source attributes; the authored pose checks provide
+    // the per-prim diagnostics.
+    let diagonal_wrench = wrench_matches(wrench_rows(generated.networks[0].source));
     failures.push(t_true(diagonal_wrench,
                          "generated wrench does not match the diagonal pod layout"));
 

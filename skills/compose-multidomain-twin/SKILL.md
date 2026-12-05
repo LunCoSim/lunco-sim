@@ -328,7 +328,7 @@ def Xform "Lander" (PhysicsRigidBodyAPI …, CollectionAPI:components) # body + 
         float inputs:altitude.connect     = </Lander.outputs:position_y>
         float inputs:descent_rate.connect = </Lander.outputs:velocity_y>
         # Consume the battery output at its authored USD path.
-        float inputs:engine_enable.connect = </Lander/Battery.outputs:soc_out>
+        double inputs:engine_enable.connect = </Lander/Battery.outputs:soc_out>
         float inputs:g = 1.62                                           # only if the Modelica contract declares a runtime input
     }
     def Scope "Therm" (prepend apiSchemas = ["LunCoProgramAPI"]) {

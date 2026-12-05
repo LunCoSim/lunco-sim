@@ -91,7 +91,7 @@ For a real vehicle, the same stage would reference authored component assets,
 apply standard USD physics schemas, select variants, and connect typed ports:
 
 ```usda
-float inputs:throttle.connect = </RoverTwin/Drive.outputs:throttle>
+double inputs:throttle.connect = </RoverTwin/Drive.outputs:throttle>
 ```
 
 The connection is a USD fact. The composed stage resolves references, payloads,

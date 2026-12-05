@@ -13,7 +13,6 @@ All physical equations, conservation laws, and component dynamics live in `asset
 - **[Battery.mo](../assets/models/LunCo/Electrical/Battery.mo)**: Pack capacity, fixed authored initial state, bounded State-of-Charge integration, internal-resistance voltage sag ($V = V_{\text{nom}} + I R$ with the signed pin-current convention), and a 0.1% usable-storage reserve signal for the empty-boundary event.
 - **[SolarPanel.mo](../assets/models/LunCo/Electrical/SolarPanel.mo)**: Solar array generation from collecting area, efficiency, irradiance, and incidence; a finite nameplate rating caps output while the default infinite rating leaves generic arrays uncapped.
 - **[DCMotor.mo](../assets/models/LunCo/Electrical/DCMotor.mo)**: Conservative electrical/thermal facet of a USD/Avian hub drive. Equal SI torque and back-EMF constants preserve shaft/electrical power balance; stall torque and no-load speed determine winding resistance. The continuous power rating is nameplate metadata, not stall power. USD/Avian owns physical shaft/contact motion.
-- **[PDU.mo](../assets/models/LunCo/Electrical/PDU.mo)**: EPS Power Distribution Unit, 28V regulated main bus, and under-voltage load shedding.
 - **[OnboardComputer.mo](../assets/models/LunCo/Electrical/OnboardComputer.mo)**: Flight computer baseline power draw ($P_{\text{base}} = 12\text{ W}$) + active GNC processing load ($P_{\text{gnc}} = 8\text{ W}$).
 - **[CameraPayload.mo](../assets/models/LunCo/Electrical/CameraPayload.mo)**: Active camera capture streaming power draw ($4.5\text{ W}$) and data output rate ($15\text{ Mbps}$).
 - **[HeadlightController.mo](../assets/models/LunCo/Electrical/HeadlightController.mo)**: Rhai-commanded enable clamp, USD-facing luminous output, and solved electrical load for a reusable vehicle headlight.
@@ -23,7 +22,8 @@ All physical equations, conservation laws, and component dynamics live in `asset
 ### 1.2 Thermal Control Subsystem (`LunCo.Thermal`)
 - **[HeatPort.mo](../assets/models/LunCo/Thermal/HeatPort.mo)**: Acausal thermal connector (`Real T; flow Real Q;`, enforcing $\sum Q = 0$).
 - **[ThermalMass.mo](../assets/models/LunCo/Thermal/ThermalMass.mo)**: Structural lumped thermal capacity ($C_{\text{th}} \frac{dT}{dt} = \sum Q$).
-- **[Radiator.mo](../assets/models/LunCo/Thermal/Radiator.mo)**: Vacuum radiative heat rejection ($Q_{\text{rad}} = \sigma \epsilon A (T^4 - T_{\text{sink}}^4)$).
+- **[Radiator.mo](../assets/models/LunCo/Thermal/Radiator.mo)**: Vacuum radiative heat rejection ($Q_{\text{rad}} = \sigma \epsilon A (T^4 - T_{\text{sink}}^4)$); `sink_temperature_k` is an input, 3 K unless wired to a sink model.
+- **[LunarRadiativeSink.mo](../assets/models/LunCo/Thermal/LunarRadiativeSink.mo)**: Effective radiative sink for a surface radiator: regolith at its Sun-elevation equilibrium temperature (392 K subsolar, 95 K night) over the ground view factor and 3 K sky over the rest. Wrapped as `LunarRadiativeSink` in `components/thermal/motor_thermal.usda`.
 - **[ThermalConductor.mo](../assets/models/LunCo/Thermal/ThermalConductor.mo)**: Linear thermal conduction ($Q = G (T_1 - T_2)$).
 - **[ThermostatHeater.mo](../assets/models/LunCo/Thermal/ThermostatHeater.mo)**: Thermo-electrical survival heater converting actual terminal power to heat; an unpowered bus supplies no heat ($T < 263\text{ K}$).
 
@@ -132,8 +132,7 @@ so it does not contain scene geometry or provide ambient lighting. Its shader
 inputs are intentionally un-authored: WESL defaults are shared with
 `sandbox_scene.usda`.
 
-`power_bus.usda` is a passive USD bus/membership node; it is not a wrapper for
-`LunCo.Electrical.PDU`. `descent_guidance.usda` is the shipped powered-descent
+`power_bus.usda` is a passive USD bus/membership node. `descent_guidance.usda` is the shipped powered-descent
 guidance overlay; there is no duplicate `powered_descent_guidance.usda` spelling.
 `interfaces/single_precision.usda` and `interfaces/double_precision.usda` wrap
 `LunCo.Interfaces.PrecisionBoundary`. They are the explicit boundary between

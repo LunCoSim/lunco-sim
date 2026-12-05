@@ -1,12 +1,31 @@
-// Negative acceptance for the battery envelope check. This fixture overrides
-// only the host mount, so a test that checks component identity without
-// checking composed placement cannot pass it.
+// Negative acceptance for the battery envelope check. Each fixture case keeps
+// the battery component identity and breaks only its composed geometry, so a
+// test that checks authored attributes without composed bounds cannot pass.
+//   SixWheel: host mount translated out of the chassis.
+//   Skid:     host xformOpOrder drops the case scale, leaving a 1 m cube.
 
-const ROOT = "/BatteryMountsNegative/SixWheel";
 const EPS = 0.0001;
 
-fn query_ok(record) {
-    record != () && record.ok != false
+fn bounds(path) {
+    let record = query("QueryUsdPrim", #{ path: path, collision_bounds: true });
+    if record == () || record.ok == false || record.collision_bounds == () { return (); }
+    record.collision_bounds
+}
+
+fn expected_size() { [1.2, 0.2, 2.0] }
+
+fn accepted(root) {
+    let expected = expected_size();
+    let battery = bounds(root + "/Battery/Body");
+    let chassis = bounds(root + "/Chassis");
+    if battery == () || chassis == () { return (); }
+    let ok = true;
+    for i in 0..3 {
+        ok = ok && battery.min[i] >= chassis.min[i] - EPS
+            && battery.max[i] <= chassis.max[i] + EPS
+            && ((battery.max[i] - battery.min[i]) - expected[i]).abs() <= EPS;
+    }
+    ok
 }
 
 fn on_start(me, ctx) {
@@ -19,34 +38,17 @@ fn on_tick(me, ctx) {
     this.elapsed += dt();
     if this.elapsed < 0.5 { return; }
 
-    let battery = query("QueryUsdPrim", #{
-        path: ROOT + "/Battery",
-        attrs: ["xformOp:translate", "xformOp:scale"],
-    });
-    let chassis = query("QueryUsdPrim", #{
-        path: ROOT + "/Chassis",
-        attrs: ["xformOp:scale"],
-    });
-    let body = find(ROOT + "/Chassis");
-    let battery_entity = find(ROOT + "/Battery");
-    if !query_ok(battery) || !query_ok(chassis) || body < 0 || battery_entity < 0 {
-        this.done = true;
+    let moved = accepted("/BatteryMountsNegative/SixWheel");
+    let unscaled = accepted("/BatteryMountsNegative/Skid");
+    this.done = true;
+    if moved == () || unscaled == () {
         report_verdict(["negative battery fixture was not queryable"],
                        "BATTERY MOUNTS NEGATIVE", "BATTERY_MOUNTS_NEGATIVE");
         return;
     }
-
-    let battery_pos = world_pos(battery_entity);
-    let body_pos = world_pos(body);
-    let battery_half_y = 0.5 * battery.attrs["xformOp:scale"][1];
-    let body_half_y = 0.5 * chassis.attrs["xformOp:scale"][1];
-    let inside_body = (battery_pos[1] - body_pos[1]).abs() + battery_half_y
-        <= body_half_y + EPS;
-
-    this.done = true;
     report_verdict([
-        t_true(!inside_body,
-               "an out-of-envelope battery mount was accepted")
+        t_true(!moved, "an out-of-envelope battery mount was accepted"),
+        t_true(!unscaled, "a battery whose case scale is dropped by xformOpOrder was accepted"),
     ], "BATTERY MOUNTS NEGATIVE", "BATTERY_MOUNTS_NEGATIVE");
 }
 
