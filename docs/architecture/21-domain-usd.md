@@ -1149,6 +1149,72 @@ while refreshed PhysicsScene facts remain available for diagnostics.
 native body response, unchanged settings, and invalid-value containment through
 typed unsaved document edits on the contracts fixture.
 
+### PhysicsScene solver and continuous-collision settings
+
+The same admitted `PhysicsScene` carries the scene's solver settings, so a Twin sets
+them once in its shared environment layer and a scene or test overrides them there.
+A standard PhysX attribute is used wherever one exists; `LunCoPhysicsSceneAPI`
+covers the Avian settings that have none. Omitted values keep the engine defaults,
+and a malformed value raises `usd-physics-scene-tuning-invalid` and changes nothing.
+
+| Attribute | Avian setting | Engine default |
+|---|---|---|
+| `physxScene:bounceThreshold` | `SolverConfig::restitution_threshold` | Avian's, 1 m/s |
+| `lunco:physics:speculativeByDefault` | speculative contacts for bodies that author nothing | true |
+| `lunco:physics:speculativeMaxDistance` | cap of `SpeculativeCcd::max_distance`, stage units | 1 m |
+| `lunco:physics:ccdSweepThreshold` | `SweptCcd::threshold` | 0.5 |
+| `lunco:physics:contactFrequencyFactor` | `SolverConfig::contact_frequency_factor` | Avian's, 1.5 |
+| `lunco:physics:contactDampingRatio` | `SolverConfig::contact_damping_ratio` | Avian's, 10 |
+| `lunco:physics:maxOverlapSolveSpeed` | `SolverConfig::max_overlap_solve_speed`, stage units/s | Avian's, 4 m/s |
+| `lunco:physics:crashSpeed` | closing speed above which an unauthored body has crashed, stage units/s; `inf` disables | 10 m/s |
+
+Per body, on `PhysxRigidBodyAPI`:
+
+| Attribute | Effect |
+|---|---|
+| `physxRigidBody:enableCCD` | also sweep against dynamic bodies (`CcdFilter::ALL`) |
+| `physxRigidBody:enableSpeculativeCCD` | speculative contacts on or off; omitted follows the scene |
+| `physxRigidBody:maxLinearVelocity` | `MaxLinearSpeed`, stage units/s |
+| `physxRigidBody:maxAngularVelocity` | `MaxAngularSpeed`; authored in degrees/s as in PhysX |
+| `physxRigidBody:maxContactImpulse` | caps each contact point's impulse per step, N s |
+| `PhysxContactReportAPI`, `physxContactReport:threshold` | reports a contact whose normal force exceeds it, N (default 1 N) |
+
+Every moving body gets bounded speculative contacts and Avian's automatic sweep
+for fast motion. Avian adds a speculative contact for a gap the bodies will close
+within the step, so a fast body stops at the surface instead of being found inside
+it, without extra substeps. Static bodies are neither swept nor speculative.
+`lunco-physics::scene_tuning` owns the mapping; the substep count is not authored
+here and stays the engine standard.
+
+### Structural limits and crashes
+
+A rigid-body solver cannot represent an impact beyond what a structure survives:
+it either leaves the bodies inside each other or applies an unbounded impulse in
+one substep, and a jointed vehicle then gains energy instead of losing it. So
+`lunco-physics::structural` judges impacts after the narrow phase and before the
+solver, from each contact's closing speed and the gap left to close this step.
+
+An impact beyond the body's limit is a **crash**. The body and every body jointed
+to it are carried to the moment of contact, stopped, and kept from bouncing; their
+kinetic energy is reported as dissipated. `physics.crash` reaches Recent Events
+with the bodies, the speed, the limit and the energy, and `lunco-cosim` pauses the
+object through `PauseSimulationObject` with condition `structural-crash`. The
+crashed object stays visible where it hit while the rest of the scene runs;
+restarting the scene is the recovery boundary.
+
+| Rule | Authored with | Applies when |
+|---|---|---|
+| Impact speed | `LunCoStructuralLimitAPI` `lunco:structure:maxImpactSpeed`; otherwise `lunco:physics:crashSpeed` | the closing speed exceeds it |
+| Impact energy | `LunCoStructuralLimitAPI` `lunco:structure:maxImpactEnergy` | ½ μ v² exceeds it, with μ the reduced mass of the jointed body and what it hits |
+| Joint break | `physics:breakForce`, `physics:breakTorque` (UsdPhysics) | the joint's measured reaction (`JointForces`) exceeds it; the joint stays disabled and `physics.joint-broken` is reported |
+| Contact impulse cap | `physxRigidBody:maxContactImpulse` (PhysX) | always; the stricter body of a contact sets the cap |
+| Contact report | `PhysxContactReportAPI` (PhysX) | the normal force crosses the threshold; `physics.contact-report` once per crossing |
+
+`LunCoStructuralLimitAPI`, like `LunCoContactLimitAPI`, applies to the bodies at
+and below the prim, so one limit on a vehicle covers all its parts. The default
+crash speed of 10 m/s is above any landing a vehicle is qualified for and below
+any collision a rigid model represents faithfully.
+
 ### Physics Joints
 
 All USD-authored Avian joints are translated by **`lunco-usd-avian`** from standard `UsdPhysics`

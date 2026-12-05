@@ -114,6 +114,7 @@ fn queue_projection(
         return;
     }
     let candidate = read_physics_scene_gravity(&reader, &path);
+    let tuning = read_physics_scene_tuning(&reader, &path);
     let prim = prim.clone();
     commands.queue(move |world: &mut World| {
         if world.get::<UsdPhysicsSceneSettings>(entity).is_none()
@@ -157,6 +158,27 @@ fn queue_projection(
                 return;
             }
         };
+        // Solver and continuous-collision settings come from the same admitted
+        // PhysicsScene. A malformed value is reported and the engine values stay.
+        match tuning {
+            Ok(crate::PhysicsSceneTuning { collision, solver, crash }) => {
+                if world.get_resource::<lunco_physics::ContinuousCollisionSettings>() != Some(&collision) {
+                    world.insert_resource(collision);
+                }
+                if world.get_resource::<lunco_physics::SolverTuning>() != Some(&solver) {
+                    world.insert_resource(solver);
+                }
+                if world.get_resource::<lunco_physics::CrashSettings>() != Some(&crash) {
+                    world.insert_resource(crash);
+                }
+            }
+            Err(detail) => {
+                world.trigger(lunco_core::RuntimeError {
+                    name: "usd-physics-scene-tuning-invalid".into(),
+                    message: format!("{}: {detail}", prim.path),
+                });
+            }
+        }
         let previous = world.get_resource::<lunco_environment::PhysicsSceneGravity>();
         let unchanged = previous.is_some_and(|previous| previous.magnitude == magnitude && previous.direction == direction);
         if previous_is_live && unchanged {

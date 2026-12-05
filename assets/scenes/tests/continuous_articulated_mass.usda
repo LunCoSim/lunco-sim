@@ -10,9 +10,14 @@ def Xform "World" (
 )
 {
     double lunco:time:epochJd = 2451545.0
-    def PhysicsScene "Physics"
+    def PhysicsScene "Physics" (
+        prepend apiSchemas = ["LunCoPhysicsSceneAPI"]
+    )
     {
         float physics:gravityMagnitude = 0.0
+        # These scenes test the solver's continuous collision at extreme speed,
+        # not the crash rule, which would arrest every body at its first contact.
+        double lunco:physics:crashSpeed = inf
     }
     def Sphere "A" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]

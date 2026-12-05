@@ -69,6 +69,66 @@ class "LunCoPointerInteractionAPI" (
     )
 }
 
+class "LunCoContactLimitAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Penetration limit for contacts of the bodies at and below this prim. The nearest authored ancestor applies. Exceeding it is reported by the lint.physics policy and changes no simulation state."
+)
+{
+    double lunco:contact:maxPenetration (
+        doc = "Maximum contact penetration in metres. Positive and finite."
+    )
+}
+
+class "LunCoPhysicsSceneAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Avian solver and continuous-collision settings with no PhysxSceneAPI equivalent, applied to a PhysicsScene. Omitted values keep the engine defaults. Bodies opt in or out with physxRigidBody:enableCCD and physxRigidBody:enableSpeculativeCCD."
+)
+{
+    bool lunco:physics:speculativeByDefault (
+        doc = "Whether bodies that do not author physxRigidBody:enableSpeculativeCCD get speculative contacts. The engine default is true."
+    )
+    double lunco:physics:speculativeMaxDistance (
+        doc = "Upper bound of a body's speculative contact distance per step, in stage units. Positive and finite. The engine default is 1 m."
+    )
+    double lunco:physics:ccdSweepThreshold (
+        doc = "Fraction of a body's CCD thickness it may travel in a step before it is swept. Positive and finite. The engine default is 0.5."
+    )
+    double lunco:physics:contactFrequencyFactor (
+        doc = "Contact stiffness as a multiple of the substep frequency. Positive and finite."
+    )
+    double lunco:physics:contactDampingRatio (
+        doc = "Damping ratio of the contact spring. Finite and not negative."
+    )
+    double lunco:physics:maxOverlapSolveSpeed (
+        doc = "Fastest speed at which overlapping bodies are pushed apart, in stage units per second. Positive and finite."
+    )
+    double lunco:physics:crashSpeed (
+        doc = "Closing speed at a contact above which a body that authors no LunCoStructuralLimitAPI has crashed, in stage units per second. The crashed body and every body jointed to it are arrested at the contact and their object is paused. Positive; infinity disables the rule. The engine default is 10 m/s."
+    )
+}
+
+class "LunCoStructuralLimitAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "The impact the bodies at and below this prim survive. The nearest authored ancestor applies. An impact beyond either limit is a crash: the body and every body jointed to it are arrested at the contact, their kinetic energy is reported as dissipated, and their object is paused while the rest of the scene runs. Joint loads use the standard physics:breakForce and physics:breakTorque; contact impulses use physxRigidBody:maxContactImpulse."
+)
+{
+    double lunco:structure:maxImpactSpeed (
+        doc = "Fastest survivable closing speed at a contact, in stage units per second. Positive and finite."
+    )
+    double lunco:structure:maxImpactEnergy (
+        doc = "Largest survivable impact energy in joules (kilograms times stage units squared per second squared): the relative kinetic energy of the jointed body and what it hits, along the contact normal. Positive and finite."
+    )
+}
+
 class "LunCoPhysicsInitializationAPI" (
     inherits = </APISchemaBase>
     customData = {

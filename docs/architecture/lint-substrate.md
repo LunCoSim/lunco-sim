@@ -379,7 +379,8 @@ publishes `PhysicsSolverConfigurationChanged` after an actual configuration
 change; writing the same value does not publish again.
 
 `lunco-scene-validation::physics_lint` consumes that event and invokes
-`lint.physics` with typed integer facts `{substeps, standard_substeps}`. The
+`lint.physics` with typed integer facts `{substeps, standard_substeps}` and the
+contact facts described below. The
 startup-installed application policy chooses the threshold, severity and wording.
 The execution context is Application / Lifecycle / Event; it does not inherit a
 Twin simulation clock. Explicit `RunLint` preserves the command caller's typed
@@ -396,7 +397,7 @@ does not emit again. Restoring eight clears the current diagnostic; Recent
 Events retains the historical report.
 
 The producer wakes on owner changes, policy-generation changes, and scene-cache
-reset. It never traverses the stage or runs on every simulation tick. Its cache
+reset. It never traverses the stage. Policy runs only when a limit is crossed, not on every simulation tick. Its cache
 uses the shared scene lifecycle so a retired Twin cannot retain current findings.
 `RunLint {domain: "physics"}` invokes this same consumer explicitly;
 `GetDiagnostics {scope: "physics"}` reads its current report. A host without the
@@ -406,6 +407,43 @@ Production verification is
 `scripts/api/test_physics_solver_profile.py`: authored Rhai checks 16/64 remain
 enabled and non-faulting, eight clears findings, repeated writes do not spam,
 and out-of-range inputs are rejected without changing the admitted setting.
+
+## Live contact-penetration lint
+
+`lunco-physics::contact_limit` reads the native contact graph after every admitted
+physics step and compares the deepest point of each touching body pair with its
+limit. Entering and leaving a violation wakes the same `physics_lint` consumer,
+which passes `facts.contacts[]` to `lint.physics`:
+
+```
+#{ body0, body1, penetration_m, peak_m, limit_m, authored, ended,
+   approach_speed_mps, substep_s }
+```
+
+`penetration_m` is the value when the contact first exceeded its limit; `peak_m`
+is the deepest value while it stayed over. Entries are latched until they are
+read, so a one-tick peak is still reported. A contact clears at 80 % of its limit
+and is then reported once more with `ended` set and its final peak.
+
+A discrete solver cannot keep penetration below about one substep of travel at the
+approach speed. The default rule therefore reports depth up to
+`max(limit, 1.5 × approach_speed_mps × substep_s)` as information about the impact
+and depth beyond it as a warning. A 300 m/s crash test reads as an impact; a leg
+that sinks 50 mm at 7 m/s is still a warning.
+
+| Scope | How to change it |
+|---|---|
+| Object or assembly | apply `LunCoContactLimitAPI` and author `lunco:contact:maxPenetration` (metres) |
+| Twin or scene | author the same API on the scene root; the nearest authored ancestor applies |
+| Rules, severity, silencing | replace `lint.physics` in the Twin's policy manifest |
+| Nothing authored | `DEFAULT_CONTACT_PENETRATION_LIMIT_M`, 5 mm |
+| Applies to | touching pairs of rigid bodies, and of a body with a collider that has none (static) |
+
+When both bodies have an authored limit, the stricter one applies. A missing,
+non-positive or non-finite value is an error and installs no limit. Each new finding
+is emitted as `physics.contact-penetration` and reaches Recent Events. The lint
+changes no contact, body or clock. Production verification is
+`assets/scenes/tests/contact_penetration_lint.usda`.
 
 ## Two entry points, one rule set
 

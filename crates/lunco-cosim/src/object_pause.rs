@@ -195,7 +195,53 @@ fn on_pause_simulation_object(
 
 register_commands!(on_pause_simulation_object);
 
+/// Condition identity of a pause caused by a crash.
+pub const CRASH_CONDITION: &str = "structural-crash";
+
+/// How many frames a crashed object keeps asking to pause, for example while one
+/// of its Modelica models finishes a step. Physics holds it at rest meanwhile.
+const CRASH_PAUSE_ATTEMPTS: u32 = 600;
+
+/// Pause every crashed object while the rest of the scene runs.
+///
+/// A crash is judged inside the physics step, but the pause runs once the step
+/// is written back: pausing disables the object's colliders, and Avian rebuilds
+/// its collider tree on a task that spans the step, so a collider removed
+/// mid-step would return to the tree as a stale entry. The same system runs in
+/// `Update` to ask again when a busy Modelica boundary refused the pause;
+/// physics holds the crashed bodies at rest meanwhile.
+fn pause_crashed_objects(
+    crashed: Query<(Entity, &lunco_physics::Crashed), Without<SimulationObjectPaused>>,
+    mut attempts: Local<bevy::ecs::entity::EntityHashMap<u32>>,
+    mut commands: Commands,
+) {
+    attempts.retain(|origin, _| crashed.contains(*origin));
+    for (entity, crash) in &crashed {
+        if crash.origin != entity {
+            continue;
+        }
+        let tries = attempts.entry(entity).or_default();
+        *tries += 1;
+        if *tries > CRASH_PAUSE_ATTEMPTS {
+            continue;
+        }
+        commands.trigger(PauseSimulationObject {
+            target: entity,
+            condition: CRASH_CONDITION.to_owned(),
+            detail: crash.detail.clone(),
+        });
+    }
+}
+
 pub(crate) fn install(app: &mut App) {
-    app.register_type::<SimulationObjectPaused>();
+    app.register_type::<SimulationObjectPaused>()
+        .add_systems(
+            PhysicsSchedule,
+            pause_crashed_objects
+                .in_set(PhysicsSystems::Writeback)
+                .after(avian3d::schedule::PhysicsStepSystems::Last)
+                .before(PhysicsSystems::Last),
+        )
+        .add_systems(Update, pause_crashed_objects);
     register_all_commands(app);
 }
