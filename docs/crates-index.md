@@ -1678,7 +1678,9 @@ startup logging, and log deduplication. The shared `lunco-core::BuildIdentity`
 resource is installed by host composition. It opts into only the Bevy state
 and keyboard/mouse event features it uses; window-backed input focus belongs
 to the UI composition. It does not install physics, USD, terrain, Modelica,
-celestial, avatar, or scene-command plugins.
+celestial, avatar, or scene-command plugins. `build_secondary_core_app` builds
+the substrate of a second World in the same process; it leaves the logger,
+panic hook and task pools to the first.
 
 **`lunco-luncosim-simulation`**
 Renderer-independent domain composition above the host substrate. It owns the
@@ -1691,7 +1693,7 @@ services remain in `lunco-luncosim-services` and Rhai integration remains in
 `lunco-luncosim-runtime`.
 
 **`lunco-luncosim-runtime`**
-Production application integration above the generic simulation substrate. It installs the Rhai runtime, projects and retires USD-authored policies with registered source-cache lifetimes, applies active-Twin globe streaming overrides on Workspace changes, registers `SetRhaiPolicy`, consumes scripting/tool/timeline journal entries, and owns the public headless builders and launcher. Keeping this boundary above core prevents application policy changes from invalidating the generic simulation composition.
+Production application integration above the generic simulation substrate. It installs the Rhai runtime, projects and retires USD-authored policies with registered source-cache lifetimes, applies active-Twin globe streaming overrides on Workspace changes, registers `SetRhaiPolicy`, consumes scripting/tool/timeline journal entries, and owns the public headless builders and launcher. Its `PresentationWorld` is a second `App` stepped beside the simulation on one thread: it follows the committed scene, binds simulation identities by prim path, mirrors snapshot bodies as `MirroredBody`, and reports `PresentationWorldStatus` (see architecture doc 63, stage 5). Keeping this boundary above core prevents application policy changes from invalidating the generic simulation composition.
 
 **`lunco-luncosim-ui`**
 Owns native debug-console startup preferences and `SetDebugConsoleStartup`;

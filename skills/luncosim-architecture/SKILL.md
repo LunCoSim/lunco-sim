@@ -560,8 +560,12 @@ Every `#[Command]` names its owner World, `simulation` or `window`, and every
 USD stage, scripts, Modelica, co-simulation, time and sessions; window owns
 input capture, panels, cameras and viewports. Presentation reads body motion
 from `lunco_physics::snapshot::SimSnapshots` (keyed by `GlobalEntityId`, f64,
-published after `FixedCycleVerificationSet`), not from Avian components. See
-[`63`](../../docs/architecture/63-simulation-thread-ownership.md) §6.
+published after `FixedCycleVerificationSet`), not from Avian components. Each
+snapshot names its `scene_generation`. The scene-test host steps a second
+World, `lunco_luncosim_runtime::PresentationWorld`, after every simulation
+update: it follows the committed scene, binds simulation `GlobalEntityId`s by
+prim path (it never mints ids) and mirrors snapshot rows as `MirroredBody`.
+See [`63`](../../docs/architecture/63-simulation-thread-ownership.md) §6.
 
 ### Runtime scopes, cycles, and publication boundaries
 

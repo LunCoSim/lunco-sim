@@ -455,6 +455,58 @@ fn load_determinism_reference(path: &std::path::Path) -> Result<DeterminismRefer
     Ok(reference)
 }
 
+/// Reports how far the scene-test host's presentation World has followed the
+/// simulation World.
+struct PresentationWorldStatusProvider;
+
+impl ApiQueryProvider for PresentationWorldStatusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
+    fn name(&self) -> &'static str {
+        "PresentationWorldStatus"
+    }
+
+    fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
+        let Some(status) = world.get_resource::<lunco_luncosim_runtime::PresentationWorldStatus>()
+        else {
+            return Err(ApiQueryError::new(
+                ApiErrorCode::InternalError,
+                "the presentation World has not reported yet",
+            ));
+        };
+        let generation = |value: Option<u64>| value.map_or(ApiValue::Unit, ApiValue::UInt);
+        let count = |value: usize| ApiValue::UInt(value as u64);
+        Ok(Some(ApiValue::map([
+            ("ok", ApiValue::Bool(true)),
+            (
+                "simulation_generation",
+                generation(status.simulation_generation),
+            ),
+            (
+                "followed_generation",
+                generation(status.followed_generation),
+            ),
+            (
+                "follow_error",
+                status
+                    .follow_error
+                    .clone()
+                    .map_or(ApiValue::Unit, ApiValue::str),
+            ),
+            ("scene_roots", count(status.scene_roots)),
+            ("projected_prims", count(status.projected_prims)),
+            ("identities_bound", count(status.identities_bound)),
+            ("identities_pending", count(status.identities_pending)),
+            ("snapshot_tick", generation(status.snapshot_tick)),
+            ("snapshot_bodies", count(status.snapshot_bodies)),
+            ("mirrored_bodies", count(status.mirrored_bodies)),
+            ("unmatched_bodies", count(status.unmatched_bodies)),
+        ])))
+    }
+}
+
 struct SceneTestParametersProvider;
 
 impl ApiQueryProvider for SceneTestParametersProvider {
@@ -800,13 +852,18 @@ fn install_scene_test_queries(
     }
 
     let mut registry = app.world_mut().resource_mut::<ApiQueryRegistry>();
-    for name in ["SceneTestParameters", "ReadDeterminismReference"] {
+    for name in [
+        "SceneTestParameters",
+        "ReadDeterminismReference",
+        "PresentationWorldStatus",
+    ] {
         if registry.get(name).is_some() {
             return Err(format!("scene-test query `{name}` is already registered"));
         }
     }
     registry.register(SceneTestParametersProvider);
     registry.register(ReadDeterminismReferenceProvider);
+    registry.register(PresentationWorldStatusProvider);
     Ok(())
 }
 
@@ -2095,6 +2152,17 @@ pub fn run() -> u8 {
     app.finish();
     app.cleanup();
 
+    // The presentation World steps beside the simulation on this thread and
+    // follows its committed scene and snapshots. It is built after the
+    // simulation App, which owns the logger and the task pools.
+    let mut presentation = match lunco_luncosim_runtime::PresentationWorld::new(dt) {
+        Ok(presentation) => presentation,
+        Err(error) => {
+            eprintln!("scene-test presentation World startup failed: {error}");
+            return 2;
+        }
+    };
+
     if let Err(error) = hold_scenarios_closed(&mut app) {
         eprintln!("luncosim test NO-VERDICT  scene={}  — {error}", cli.scene);
         return finish_scene_test(
@@ -2141,6 +2209,7 @@ pub fn run() -> u8 {
                 );
             }
             app.update();
+            presentation.follow(app.world_mut());
             if let Some(result) =
                 finish_terminal_runtime_fault(&app, &cli, "during scene preparation")
             {
@@ -2212,6 +2281,7 @@ pub fn run() -> u8 {
                 );
             }
             app.update();
+            presentation.follow(app.world_mut());
             if let Some(result) =
                 finish_terminal_runtime_fault(&app, &cli, "during scene preparation")
             {
@@ -2272,6 +2342,7 @@ pub fn run() -> u8 {
                 );
             }
             app.update();
+            presentation.follow(app.world_mut());
             if let Some(result) =
                 finish_terminal_runtime_fault(&app, &cli, "during scene preparation")
             {
@@ -2460,6 +2531,7 @@ pub fn run() -> u8 {
             app.insert_resource(TimeUpdateStrategy::ManualDuration(step));
         }
         app.update();
+        presentation.follow(app.world_mut());
         updates += 1;
         let sim_tick = app.world().resource::<lunco_core_runtime::SimTick>().0;
         if sim_tick < ticks {

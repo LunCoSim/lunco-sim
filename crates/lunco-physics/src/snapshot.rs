@@ -62,6 +62,10 @@ pub struct JointSample {
 pub struct SimSnapshot {
     /// The completed simulation tick.
     pub tick: u64,
+    /// Scene generation that owns the published bodies: the active scene
+    /// transaction, or the latest committed scene outside a transition.
+    /// `None` before any scene has been admitted.
+    pub scene_generation: Option<u64>,
     /// Elapsed physics time at the end of the tick, seconds.
     pub physics_secs: f64,
     /// Whether the physics clock is paused.
@@ -223,6 +227,7 @@ pub(crate) fn install(app: &mut App) {
 
 fn publish_sim_snapshot(
     tick: Option<Res<lunco_core_runtime::SimTick>>,
+    scenes: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     physics: Res<Time<avian3d::prelude::Physics>>,
     holds: Res<crate::PhysicsHolds>,
     faults: Res<lunco_core::RuntimeFaults>,
@@ -254,6 +259,7 @@ fn publish_sim_snapshot(
     joint_rows.sort_unstable_by_key(|joint| joint.id.get());
     let snapshot = SimSnapshot {
         tick: tick.map_or(0, |tick| tick.0),
+        scene_generation: scenes.and_then(|scenes| scenes.lifecycle_generation()),
         physics_secs: physics.elapsed_secs_f64(),
         physics_paused: physics.is_paused(),
         holds: holds.reasons().collect(),

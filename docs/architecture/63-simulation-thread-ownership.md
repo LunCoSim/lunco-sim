@@ -1,6 +1,6 @@
 # 63 — Simulation Thread Ownership
 
-> Status: Design · Stages 1 and 2 (§6) are implemented; later stages are not · Audience: contributors changing the application hosts, simulation composition, presentation, networking or real-time I/O
+> Status: Design · Stages 1 to 5 (§6) are implemented; later stages are not · Audience: contributors changing the application hosts, simulation composition, presentation, networking or real-time I/O
 
 [`62`](62-deterministic-runtime-and-async-boundaries.md) owns the determinism
 contract and requires the whole causal tick to have one owner. This document
@@ -304,6 +304,39 @@ the stage that moves it.
 5. **Two Worlds, one thread.** Step them in turn. Gate: deterministic profiles
    match the single-World states byte for byte, and scene load, reload and
    teardown pass.
+
+   Done:
+
+   - Presentation World. `lunco_luncosim_runtime::PresentationWorld` owns a
+     second `App` built by `lunco_luncosim_core::build_secondary_core_app`
+     (no logger, no panic hook, shared task pools) with
+     `UsdProjectionPlugin`. The scene-test host calls
+     `PresentationWorld::follow` after every simulation `update`.
+   - Scene following. Outside a scene transition, a new committed generation
+     retires the previous mount through `run_scene_teardown_with_entities`
+     and mounts a clone of the simulation's admitted `UsdStageAsset`. The
+     presentation World opens its own canonical stage from the same layer
+     recipe and announces the stage as loaded, so the projector admits its
+     descendants. A cleared scene mounts nothing. The render-quality catalog
+     and selection come from the simulation host and are not resolved twice.
+   - Identity. The presentation World never mints a `GlobalEntityId`. It
+     binds the simulation's id of each prim of the followed stage to its own
+     entity at the same prim path, and refreshes the table when a snapshot
+     carries an unknown id.
+   - State. `SimSnapshot::scene_generation` names the scene that owns the
+     rows. A snapshot of another generation is ignored; each matching row
+     becomes a `MirroredBody` with f64 pose and velocities.
+   - Status. `PresentationWorldStatus` is written into the simulation World
+     after each follow and served by the `PresentationWorldStatus` query.
+   - Gate. `scenarios/tests/presentation_world.rhai` waits until every
+     snapshot body is mirrored, restarts the scene, and checks that the old
+     mount retired and the new generation is mirrored. The deterministic
+     profiles pass against the single-World reference through this host, and
+     the headless scene suite is unchanged.
+
+   Stage 6 owns the rest: mirrored poses do not yet drive `Transform`s
+   through the grids, and the window sends no commands or live edits to the
+   simulation.
 6. **Simulation thread.** Give the sim App the headless runner, then remove
    simulation service from `native_simulation_host.rs`. Gate: tick cadence holds
    while the window is stalled, frame times lose the two-group pattern, and the

@@ -16,6 +16,9 @@ use lunco_usd_bevy_core::program::{
 use lunco_usd_bevy_stage::UsdStageAsset;
 use lunco_usd_bevy_stage::read::UsdReadObject;
 
+mod presentation_world;
+pub use presentation_world::{MirroredBody, PresentationWorld, PresentationWorldStatus};
+
 const TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET: &str = "celestial.globe_lod.max_resident_mesh_bytes";
 
 /// Install the application-level scripting and policy integration.

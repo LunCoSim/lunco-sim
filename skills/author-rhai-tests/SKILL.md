@@ -236,6 +236,12 @@ cycles, frozen clocks, preserved user pause/rate, and atomic rejection of zero
 or ambiguously running step requests. Presentation waits use their typed owner
 clock; simulation-only time helpers must remain rejected outside that cycle.
 
+The scene-test host also steps a presentation World after every simulation
+update. Observe it with `query("PresentationWorldStatus")` (declare it in
+`query_reads`): followed generation, projected prims, bound and pending
+identities, and mirrored versus unmatched snapshot bodies. The
+`presentation_world` gate covers follow, restart and retirement.
+
 For an intentional owner-contract repair that changes initialized state, first
 demonstrate the fault and trace state differences to the authored inputs and
 equations. Compare complete selected rows across Compute widths and jitter

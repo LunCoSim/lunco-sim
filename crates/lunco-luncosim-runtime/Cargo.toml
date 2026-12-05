@@ -16,6 +16,9 @@ lunco-assets = { path = "../lunco-assets", features = ["shader-processing", "mod
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 openusd = { workspace = true }
+lunco-usd-bevy = { path = "../lunco-usd-bevy" }
+lunco-usd-bevy-runtime-core = { path = "../lunco-usd-bevy-runtime-core" }
+lunco-render = { path = "../lunco-render" }
 lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 bevy = { workspace = true, features = ["bevy_asset", "bevy_image", "bevy_shader"] }

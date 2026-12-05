@@ -700,6 +700,11 @@ impl RenderingQualityProfiles {
         self.error.as_deref()
     }
 
+    /// Hook-registry generation this catalog was resolved from, if any.
+    pub fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+
     /// Whether `hooks` has changed since this catalog was resolved from it.
     pub fn is_stale(&self, hooks: &lunco_hooks::HookRegistry) -> bool {
         self.generation != Some(hooks.generation())
