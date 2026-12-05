@@ -9325,7 +9325,10 @@ name = "lunco-luncosim-runtime"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "bevy_transform_interpolation",
  "big_space",
+ "crossbeam-channel",
+ "crossbeam-queue",
  "lunco-api-transport",
  "lunco-assets",
  "lunco-assets-core",

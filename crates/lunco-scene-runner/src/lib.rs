@@ -521,6 +521,11 @@ impl ApiQueryProvider for PresentationWorldStatusProvider {
                     .clone()
                     .map_or(ApiValue::Unit, ApiValue::str),
             ),
+            (
+                "ease_alpha",
+                status.ease_alpha.map_or(ApiValue::Unit, ApiValue::Float),
+            ),
+            ("eased_bodies", count(status.eased_bodies)),
         ])))
     }
 }

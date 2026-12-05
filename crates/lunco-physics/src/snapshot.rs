@@ -86,6 +86,8 @@ pub struct SimSnapshot {
     pub physics_frame: SnapshotFrame,
     /// Elapsed physics time at the end of the tick, seconds.
     pub physics_secs: f64,
+    /// Fixed timestep the tick was stepped at, seconds.
+    pub step_secs: f64,
     /// Whether the physics clock is paused.
     pub physics_paused: bool,
     /// Active physics hold reasons, in their stable order.
@@ -249,6 +251,7 @@ fn publish_sim_snapshot(
     frame: Option<Res<lunco_spatial::ActivePhysicsFrame>>,
     frames: Query<(Has<lunco_spatial::WorldGrid>, Option<&GlobalEntityId>)>,
     physics: Res<Time<avian3d::prelude::Physics>>,
+    fixed: Res<Time<Fixed>>,
     holds: Res<crate::PhysicsHolds>,
     faults: Res<lunco_core::RuntimeFaults>,
     bodies: Query<BodyRow, With<RigidBody>>,
@@ -286,6 +289,7 @@ fn publish_sim_snapshot(
             _ => SnapshotFrame::Unidentified,
         }),
         physics_secs: physics.elapsed_secs_f64(),
+        step_secs: fixed.timestep().as_secs_f64(),
         physics_paused: physics.is_paused(),
         holds: holds.reasons().collect(),
         faulted: faults.active(),

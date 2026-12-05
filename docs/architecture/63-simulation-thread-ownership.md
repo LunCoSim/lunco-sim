@@ -321,9 +321,14 @@ the stage that moves it.
      admitted `UsdStageAsset`; the simulation ids of that stage's prims at
      the commit and whenever an id is assigned or upgraded later; and the
      render-quality catalog and selection, which the presentation World never
-     resolves itself. The latest `SimSnapshot` sits in a latest-wins slot,
-     read after the channel is drained. A closed channel is reported once and
-     never blocks the simulation.
+     resolves itself. A closed channel is reported once and never blocks the
+     simulation.
+   - Transport. No side waits or locks. Ordered messages use an unbounded
+     `crossbeam_channel`. Snapshots and status use bounded
+     `crossbeam_queue::ArrayQueue` rings: the writer `force_push`es, so a
+     full ring drops its oldest entry, and the reader drains to the newest.
+     A snapshot crosses as an `Arc`, so body rows are never copied. The
+     snapshot ring is drained after the channel.
    - Scene following. A new generation retires the previous mount through
      `run_scene_teardown_with_entities` and mounts the handed-over stage. The
      presentation World opens its own canonical stage from the same layer
@@ -334,9 +339,9 @@ the stage that moves it.
    - State. `SimSnapshot::scene_generation` names the scene that owns the
      rows. A snapshot of another generation is ignored; each matching row
      becomes a `MirroredBody` with f64 pose and velocities.
-   - Status. The presentation World reports `PresentationWorldStatus`
-     through the link; `PresentationFeed::status` serves it to simulation
-     readers such as the scene-test `PresentationWorldStatus` query.
+   - Status. The presentation World pushes `PresentationWorldStatus` onto
+     the status ring; the feed drains it each simulation update and
+     `PresentationFeed::status` serves the newest to simulation readers such as the scene-test `PresentationWorldStatus` query.
    - Gate. The deterministic profiles pass against the single-World
      reference with the presentation World live, and the headless scene
      suite is unchanged.
@@ -353,13 +358,23 @@ the stage that moves it.
      simulation keeps the scene-test thread and never waits for it.
    - Poses. `SimSnapshot::physics_frame` names the active physics frame as
      the `WorldGrid`, a frame with a `GlobalEntityId`, or an unidentified
-     frame. The presentation World resolves it to its own frame entity, and
+     frame. A site-anchored celestial scene uses its root prim as the frame;
+     that prim has a content-derived `GlobalEntityId`, so the frame is
+     identified like any other prim. The presentation World resolves it to its own frame entity, and
      `lunco_spatial::coords::solved_body_local_pose`, the same conversion
      the Avian writeback uses, writes each mirrored body's cell-local
      `Transform` under the same BigSpace plugins
      (`lunco_luncosim_simulation::add_big_space_plugins`). The status
      reports posed bodies, the largest distance between a composed grid pose
      and its mirrored position, and why a frame or body could not be posed.
+   - Easing. The presentation World reuses `bevy_transform_interpolation`,
+     as the simulation does for its own render easing. Each mirrored body
+     carries `TransformInterpolation`. The presentation fixed clock steps at
+     the simulation tick interval (`SimSnapshot::step_secs`); each fixed step
+     takes the newest snapshot and poses it, the plugin captures the easing
+     endpoints around that step, and its overstep fraction places presented
+     poses between them. The status reports that fraction (`ease_alpha`) and
+     the bodies with both endpoints (`eased_bodies`).
    - Stall. The window-owned `StallPresentationWorld { seconds }` command,
      registered only by the scene-test host, holds the presentation thread
      for up to ten seconds; the status reports `stalled` and
@@ -369,14 +384,14 @@ the stage that moves it.
      2 s and checks that 30 simulation ticks complete while its updates and
      mirrored tick stay frozen, waits for it to catch up, then restarts the
      scene and checks that the old mount retired and the new generation is
-     mirrored. Every mirrored body must be posed within 1 mm, and a larger
-     error must fail the check. Presentation waits are bounded in wall-clock
+     mirrored. Every mirrored body must be posed within 1 mm and eased between
+     two captured endpoints with a fraction in [0, 1]; a larger error or a
+     fraction outside that range must fail the check. Presentation waits are bounded in wall-clock
      seconds because the manually stepped simulation outruns the presentation
      cadence.
 
-   Not yet: the GUI still runs one `World`. It needs render easing between
-   snapshots, celestial frames with stable identities, window-owned commands
-   and live USD edits forwarded to the simulation, presentation readers
+   Not yet: the GUI still runs one `World`. It needs window-owned commands and
+   live USD edits forwarded to the simulation, presentation readers
    moved onto the window World, and then the sim `App` on its own thread
    with the headless runner.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.

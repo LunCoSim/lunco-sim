@@ -41,11 +41,20 @@ fn following(status, generation) {
         && status.posed_bodies == status.mirrored_bodies
         && status.pose_error_m != ()
         && status.pose_error_m < POSE_TOLERANCE_M
+        && status.ease_alpha != ()
+        && status.ease_alpha >= 0.0 && status.ease_alpha <= 1.0
+        && status.eased_bodies == status.mirrored_bodies
 }
 
 fn displaced(status) {
     let copy = status;
     copy.pose_error_m = POSE_TOLERANCE_M * 10.0;
+    copy
+}
+
+fn overeased(status) {
+    let copy = status;
+    copy.ease_alpha = 1.5;
     copy
 }
 
@@ -91,6 +100,8 @@ fn on_tick(me, ctx) {
                     "a status of the current generation does not satisfy an older one"),
                 t_true(!following(displaced(status), this.generation),
                     "a pose error above " + POSE_TOLERANCE_M + " m does not satisfy the gate"),
+                t_true(!following(overeased(status), this.generation),
+                    "an easing fraction outside [0, 1] does not satisfy the gate"),
                 t_true(status.mirrored_bodies == status.snapshot_bodies
                         && status.snapshot_bodies > 0,
                     "every snapshot body is mirrored after the restart: " + describe(status)),

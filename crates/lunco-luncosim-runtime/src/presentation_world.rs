@@ -1,4 +1,5 @@
-//! A presentation World fed by the simulation World through a channel.
+//! A presentation World fed by the simulation World across a lock-free
+//! boundary.
 //!
 //! [`presentation_channel`] creates the two ends of the boundary. The
 //! simulation `App` installs the [`PresentationFeed`] end with
@@ -10,6 +11,11 @@
 //! thread ([`PresentationWorld::step`]). Nothing flows back except
 //! [`PresentationWorldStatus`], which the feed serves to simulation readers.
 //!
+//! - Transport. Neither side waits on the other. Snapshots and status travel
+//!   through bounded `crossbeam_queue::ArrayQueue` rings: the writer
+//!   `force_push`es (a full ring drops its oldest entry) and the reader drains
+//!   to the newest. Snapshots cross as `Arc`s, so no body row is copied.
+//!   Ordered messages use an unbounded `crossbeam_channel`. No lock is taken.
 //! - Scene. A committed generation outside a scene transition hands over a
 //!   clone of the admitted [`UsdStageAsset`]. The presentation World opens its
 //!   own canonical stage from the same layer recipe; a newer generation, a
@@ -20,20 +26,27 @@
 //!   presentation World binds it to its own entity at the same prim path.
 //! - State. Snapshots are latest-wins. A snapshot is accepted only when its
 //!   scene generation is the followed one; every matching entity receives a
-//!   [`MirroredBody`].
-//! - Order. Ordered messages travel on one channel and are drained before the
-//!   snapshot is read, so a snapshot never refers to a scene the presentation
-//!   World has not been offered. A full or closed channel never blocks the
-//!   simulation.
+//!   [`MirroredBody`] and its `Transform` is posed from the f64 state.
+//! - Easing. `bevy_transform_interpolation` eases presented poses between two
+//!   accepted snapshots. The presentation World's fixed clock steps at the
+//!   simulation's tick interval and takes one snapshot per fixed step; the
+//!   plugin's overstep fraction places each presented pose between them.
+//! - Order. Ordered messages are drained before the snapshot ring, so a
+//!   snapshot never refers to a scene the presentation World has not been
+//!   offered.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use crossbeam_queue::ArrayQueue;
 
 use bevy::asset::{AssetId, AssetServer, Assets, Handle};
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
+use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInterpolationPlugin};
+use big_space::prelude::{CellCoord, Grid};
 use lunco_core::{GlobalEntityId, SceneMountState, SceneTransitionCoordinator};
 use lunco_physics::snapshot::{SimSnapshot, SimSnapshots, SnapshotFrame};
 use lunco_render::{RenderingQualityProfiles, RenderingQualitySettings};
@@ -96,133 +109,13 @@ pub struct PresentationWorldStatus {
     pub pose_error_m: Option<f64>,
     /// Why the latest snapshot's bodies could not be posed.
     pub pose_failure: Option<String>,
+    /// The presentation World's fixed-step overstep fraction after its latest
+    /// update, in `[0, 1]`: how far presented poses have eased from the
+    /// previous mirrored step to the latest.
+    pub ease_alpha: Option<f64>,
+    /// Mirrored bodies with both easing endpoints captured.
+    pub eased_bodies: usize,
 }
-
-/// The presentation frame entity that mirrored body poses are expressed in.
-#[derive(Resource, Debug)]
-struct MirroredFrame(Result<Option<Entity>, String>);
-
-impl Default for MirroredFrame {
-    fn default() -> Self {
-        Self(Ok(None))
-    }
-}
-
-/// Outcome of the latest pose pass.
-#[derive(Resource, Debug, Default)]
-struct MirroredPoses {
-    posed: usize,
-    failure: Option<String>,
-}
-
-/// Write each mirrored body's `Transform` from its f64 pose with the same
-/// conversion the simulation's physics writeback uses.
-#[allow(clippy::type_complexity)]
-fn pose_mirrored_bodies(
-    frame: Res<MirroredFrame>,
-    q_parents: Query<&ChildOf>,
-    q_grids: Query<&big_space::prelude::Grid>,
-    q_plain: Query<(Option<&big_space::prelude::CellCoord>, &Transform), Without<MirroredBody>>,
-    q_mirrored: Query<&MirroredBody>,
-    mut q_bodies: Query<
-        (
-            Entity,
-            &MirroredBody,
-            Option<&big_space::prelude::CellCoord>,
-            &mut Transform,
-        ),
-        Changed<MirroredBody>,
-    >,
-    mut poses: ResMut<MirroredPoses>,
-    mut chain: Local<Vec<(DVec3, Quat)>>,
-) {
-    if q_bodies.is_empty() {
-        return;
-    }
-    poses.posed = 0;
-    poses.failure = None;
-    let frame = match &frame.0 {
-        Ok(Some(frame)) => *frame,
-        Ok(None) => {
-            poses.failure = Some("the snapshot names no active physics frame".into());
-            return;
-        }
-        Err(error) => {
-            poses.failure = Some(error.clone());
-            return;
-        }
-    };
-    for (entity, body, cell, mut transform) in &mut q_bodies {
-        let pose = lunco_spatial::coords::solved_body_local_pose(
-            entity,
-            body.position,
-            body.rotation,
-            cell,
-            frame,
-            |parent| {
-                q_mirrored
-                    .get(parent)
-                    .ok()
-                    .map(|parent| (parent.position, parent.rotation))
-            },
-            &q_parents,
-            &q_grids,
-            &q_plain,
-            &mut chain,
-        );
-        match pose {
-            Ok((translation, rotation)) => {
-                if transform.translation != translation || transform.rotation != rotation {
-                    transform.translation = translation;
-                    transform.rotation = rotation;
-                }
-                poses.posed += 1;
-            }
-            Err(error) => {
-                poses
-                    .failure
-                    .get_or_insert_with(|| format!("{entity}: {error}"));
-            }
-        }
-    }
-}
-
-/// Compose every mirrored body's stored grid pose in the mirrored frame and
-/// return the largest distance from its mirrored position, with the pose
-/// pass's failure or the first body whose pose does not compose.
-fn pose_check(world: &mut World) -> (Option<f64>, Option<String>) {
-    use bevy::ecs::system::SystemState;
-    use big_space::prelude::{CellCoord, Grid};
-    let frame = match &world.resource::<MirroredFrame>().0 {
-        Ok(Some(frame)) => *frame,
-        _ => return (None, world.resource::<MirroredPoses>().failure.clone()),
-    };
-    let mut failure = world.resource::<MirroredPoses>().failure.clone();
-    let mut state: SystemState<(
-        Query<&ChildOf>,
-        Query<&Grid>,
-        Query<(Option<&CellCoord>, &Transform)>,
-        Query<(Entity, &MirroredBody)>,
-    )> = SystemState::new(world);
-    let (q_parents, q_grids, q_spatial, q_bodies) =
-        state.get(world).expect("read-only queries always validate");
-    let mut largest: Option<f64> = None;
-    for (entity, body) in &q_bodies {
-        match lunco_spatial::coords::pose_in_grid(entity, frame, &q_parents, &q_grids, &q_spatial) {
-            Some((position, _)) => {
-                let error = position.distance(body.position);
-                largest = Some(largest.map_or(error, |largest| largest.max(error)));
-            }
-            None => {
-                failure.get_or_insert_with(|| {
-                    format!("{entity} has no composed pose in the mirrored frame {frame}")
-                });
-            }
-        }
-    }
-    (largest, failure)
-}
-
 /// The scene a committed generation hands to the presentation World.
 struct SceneHandover {
     stage: UsdStageAsset,
@@ -251,19 +144,28 @@ enum FeedMessage {
     Stall(Duration),
 }
 
-type SnapshotSlot = Arc<Mutex<Option<Arc<SimSnapshot>>>>;
-type StatusSlot = Arc<Mutex<Option<PresentationWorldStatus>>>;
+/// Latest-wins snapshot ring. The simulation `force_push`es each published
+/// snapshot without waiting; a full ring drops its oldest entry. Entries are
+/// `Arc`s, so no body row is copied across the boundary.
+type SnapshotRing = Arc<ArrayQueue<Arc<SimSnapshot>>>;
+/// Latest-wins status ring, written by the presentation World.
+type StatusRing = Arc<ArrayQueue<PresentationWorldStatus>>;
+
+/// Ring capacity: the simulation may publish several ticks between two
+/// presentation updates; only the newest is read.
+const RING_CAPACITY: usize = 4;
 
 /// Create the simulation end and the presentation end of one boundary.
 pub fn presentation_channel() -> (PresentationFeed, PresentationLink) {
-    let (sender, receiver) = mpsc::channel();
-    let snapshot = SnapshotSlot::default();
-    let status = StatusSlot::default();
+    let (sender, receiver) = crossbeam_channel::unbounded();
+    let snapshots: SnapshotRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
+    let status: StatusRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     (
         PresentationFeed {
             sender,
-            snapshot: Arc::clone(&snapshot),
+            snapshots: Arc::clone(&snapshots),
             status: Arc::clone(&status),
+            latest_status: None,
             followed: None,
             snapshot_tick: None,
             quality: None,
@@ -271,7 +173,7 @@ pub fn presentation_channel() -> (PresentationFeed, PresentationLink) {
         },
         PresentationLink {
             receiver,
-            snapshot,
+            snapshots,
             status,
         },
     )
@@ -281,8 +183,10 @@ pub fn presentation_channel() -> (PresentationFeed, PresentationLink) {
 #[derive(Resource)]
 pub struct PresentationFeed {
     sender: Sender<FeedMessage>,
-    snapshot: SnapshotSlot,
-    status: StatusSlot,
+    snapshots: SnapshotRing,
+    status: StatusRing,
+    /// Newest status drained from the status ring.
+    latest_status: Option<PresentationWorldStatus>,
     /// Offered generation and the simulation stage it mounted.
     followed: Option<(u64, Option<AssetId<UsdStageAsset>>)>,
     snapshot_tick: Option<u64>,
@@ -291,12 +195,10 @@ pub struct PresentationFeed {
 }
 
 impl PresentationFeed {
-    /// The latest status the presentation World reported.
+    /// The latest status the presentation World reported, as of this
+    /// simulation update.
     pub fn status(&self) -> Option<PresentationWorldStatus> {
-        self.status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.latest_status.clone()
     }
 
     /// Ask the presentation World to hold its updates for `duration`.
@@ -380,7 +282,10 @@ fn publish_presentation_feed(world: &mut World) {
         && Some(snapshot.tick) != feed.snapshot_tick
     {
         feed.snapshot_tick = Some(snapshot.tick);
-        *feed.snapshot.lock().unwrap_or_else(PoisonError::into_inner) = Some(snapshot);
+        feed.snapshots.force_push(snapshot);
+    }
+    while let Some(status) = feed.status.pop() {
+        feed.latest_status = Some(status);
     }
 }
 
@@ -454,11 +359,237 @@ fn stage_identities(
         .collect()
 }
 
+/// The snapshot source of the presentation World and what it took from it.
+#[derive(Resource)]
+struct SnapshotMirror {
+    ring: SnapshotRing,
+    /// Newest snapshot drained from the ring.
+    latest: Option<Arc<SimSnapshot>>,
+    /// Followed scene generation; snapshots of any other are ignored.
+    followed: Option<u64>,
+    /// Tick of the latest snapshot taken.
+    tick: Option<u64>,
+    bodies: usize,
+    mirrored: usize,
+    unmatched: usize,
+}
+
+impl SnapshotMirror {
+    fn follow(&mut self, generation: Option<u64>) {
+        self.followed = generation;
+        self.latest = None;
+        self.tick = None;
+        self.bodies = 0;
+        self.mirrored = 0;
+        self.unmatched = 0;
+    }
+
+    /// Drain the ring, keeping the newest snapshot, and return the tick
+    /// interval it was stepped at. Older entries are dropped unread: state is
+    /// latest-wins.
+    fn drain(&mut self) -> Option<f64> {
+        while let Some(snapshot) = self.ring.pop() {
+            self.latest = Some(snapshot);
+        }
+        self.latest.as_ref().map(|snapshot| snapshot.step_secs)
+    }
+}
+
+/// The presentation frame entity that mirrored body poses are expressed in.
+#[derive(Resource, Debug)]
+struct MirroredFrame(Result<Option<Entity>, String>);
+
+impl Default for MirroredFrame {
+    fn default() -> Self {
+        Self(Ok(None))
+    }
+}
+
+/// Outcome of the latest pose pass and its check.
+#[derive(Resource, Debug, Default)]
+struct MirroredPoses {
+    posed: usize,
+    error_m: Option<f64>,
+    failure: Option<String>,
+}
+
+/// Fixed-step order of the presentation World: take the latest snapshot,
+/// pose its bodies, then check the poses. `bevy_transform_interpolation`
+/// captures each posed `Transform` as an easing endpoint around this step and
+/// eases presented poses between steps.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum MirrorSystems {
+    Take,
+    Pose,
+    Check,
+}
+
+/// Mirror the latest snapshot of the followed generation onto the entities
+/// bound to its body identities.
+fn take_latest_snapshot(world: &mut World) {
+    let (snapshot, followed, taken) = {
+        let mirror = world.resource::<SnapshotMirror>();
+        (mirror.latest.clone(), mirror.followed, mirror.tick)
+    };
+    let Some(snapshot) = snapshot else {
+        return;
+    };
+    if snapshot.scene_generation != followed || Some(snapshot.tick) == taken {
+        return;
+    }
+    let mut entities = world.query::<(Entity, &GlobalEntityId)>();
+    let by_id: HashMap<GlobalEntityId, Entity> = entities
+        .iter(world)
+        .map(|(entity, id)| (*id, entity))
+        .collect();
+    let mut mirrored = 0;
+    for body in snapshot.bodies() {
+        let Some(&entity) = by_id.get(&body.id) else {
+            continue;
+        };
+        let mut entity = world.entity_mut(entity);
+        entity.insert(MirroredBody {
+            tick: snapshot.tick,
+            position: body.position,
+            rotation: body.rotation,
+            linear_velocity: body.linear_velocity,
+            angular_velocity: body.angular_velocity,
+        });
+        if !entity.contains::<TransformInterpolation>() {
+            entity.insert(TransformInterpolation);
+        }
+        mirrored += 1;
+    }
+    let frame = match snapshot.physics_frame {
+        SnapshotFrame::None => Ok(None),
+        SnapshotFrame::WorldGrid => {
+            let mut grids = world.query_filtered::<Entity, With<lunco_spatial::WorldGrid>>();
+            grids
+                .single(world)
+                .map(Some)
+                .map_err(|error| format!("the presentation World has no single WorldGrid: {error}"))
+        }
+        SnapshotFrame::Identified(id) => by_id.get(&id).copied().map(Some).ok_or_else(|| {
+            format!("the simulation physics frame {id:?} has no presentation entity")
+        }),
+        SnapshotFrame::Unidentified => {
+            Err("the simulation physics frame has no stable identity".to_owned())
+        }
+    };
+    world.insert_resource(MirroredFrame(frame));
+    let mut mirror = world.resource_mut::<SnapshotMirror>();
+    mirror.tick = Some(snapshot.tick);
+    mirror.bodies = snapshot.bodies().len();
+    mirror.mirrored = mirrored;
+    mirror.unmatched = mirror.bodies - mirrored;
+}
+
+/// Write each mirrored body's `Transform` from its f64 pose with the same
+/// conversion the simulation's physics writeback uses.
+#[allow(clippy::type_complexity)]
+fn pose_mirrored_bodies(
+    frame: Res<MirroredFrame>,
+    q_parents: Query<&ChildOf>,
+    q_grids: Query<&Grid>,
+    q_plain: Query<(Option<&CellCoord>, &Transform), Without<MirroredBody>>,
+    q_mirrored: Query<&MirroredBody>,
+    mut q_bodies: Query<
+        (Entity, &MirroredBody, Option<&CellCoord>, &mut Transform),
+        Changed<MirroredBody>,
+    >,
+    mut poses: ResMut<MirroredPoses>,
+    mut chain: Local<Vec<(DVec3, Quat)>>,
+) {
+    if q_bodies.is_empty() {
+        return;
+    }
+    poses.posed = 0;
+    poses.failure = None;
+    let frame = match &frame.0 {
+        Ok(Some(frame)) => *frame,
+        Ok(None) => {
+            poses.failure = Some("the snapshot names no active physics frame".into());
+            return;
+        }
+        Err(error) => {
+            poses.failure = Some(error.clone());
+            return;
+        }
+    };
+    for (entity, body, cell, mut transform) in &mut q_bodies {
+        let pose = lunco_spatial::coords::solved_body_local_pose(
+            entity,
+            body.position,
+            body.rotation,
+            cell,
+            frame,
+            |parent| {
+                q_mirrored
+                    .get(parent)
+                    .ok()
+                    .map(|parent| (parent.position, parent.rotation))
+            },
+            &q_parents,
+            &q_grids,
+            &q_plain,
+            &mut chain,
+        );
+        match pose {
+            Ok((translation, rotation)) => {
+                if transform.translation != translation || transform.rotation != rotation {
+                    transform.translation = translation;
+                    transform.rotation = rotation;
+                }
+                poses.posed += 1;
+            }
+            Err(error) => {
+                poses
+                    .failure
+                    .get_or_insert_with(|| format!("{entity}: {error}"));
+            }
+        }
+    }
+}
+
+/// Compose every mirrored body's posed grid pose in the mirrored frame and
+/// record the largest distance from its mirrored position.
+fn check_mirrored_poses(
+    frame: Res<MirroredFrame>,
+    q_parents: Query<&ChildOf>,
+    q_grids: Query<&Grid>,
+    q_spatial: Query<(Option<&CellCoord>, &Transform)>,
+    q_bodies: Query<(Entity, &MirroredBody), Changed<MirroredBody>>,
+    mut poses: ResMut<MirroredPoses>,
+) {
+    if q_bodies.is_empty() {
+        return;
+    }
+    let Ok(Some(frame)) = frame.0 else {
+        poses.error_m = None;
+        return;
+    };
+    let mut largest: Option<f64> = None;
+    for (entity, body) in &q_bodies {
+        match lunco_spatial::coords::pose_in_grid(entity, frame, &q_parents, &q_grids, &q_spatial) {
+            Some((position, _)) => {
+                let error = position.distance(body.position);
+                largest = Some(largest.map_or(error, |largest| largest.max(error)));
+            }
+            None => {
+                poses.failure.get_or_insert_with(|| {
+                    format!("{entity} has no composed pose in the mirrored frame {frame}")
+                });
+            }
+        }
+    }
+    poses.error_m = largest;
+}
+
 /// The presentation end of the boundary.
 pub struct PresentationLink {
     receiver: Receiver<FeedMessage>,
-    snapshot: SnapshotSlot,
-    status: StatusSlot,
+    snapshots: SnapshotRing,
+    status: StatusRing,
 }
 
 struct FollowedScene {
@@ -479,57 +610,81 @@ pub enum PresentationStep {
 /// The presentation `App` and what it has taken from the feed.
 pub struct PresentationWorld {
     app: App,
-    link: PresentationLink,
+    receiver: Receiver<FeedMessage>,
+    status: StatusRing,
     offered: Option<u64>,
     followed: Option<FollowedScene>,
     follow_error: Option<String>,
     /// Simulation identity of each prim path of the followed stage that is not
     /// bound to a presentation entity yet.
     pending: HashMap<String, GlobalEntityId>,
-    snapshot_tick: Option<u64>,
-    snapshot_bodies: usize,
-    mirrored_bodies: usize,
-    unmatched_bodies: usize,
     updates: u64,
     stall: Option<Duration>,
     stalls_completed: u64,
+    /// Pose failure last reported to the log.
+    reported_pose_failure: Option<String>,
 }
 
 impl PresentationWorld {
     /// Build the presentation World on the thread that will step it. The
     /// process host owns the logger and the task pools, so build the
     /// simulation `App` first. Each presentation update advances its clock by
-    /// `update_duration`.
+    /// `update_duration`. Each fixed step of its clock takes the latest
+    /// snapshot; the fixed timestep follows the simulation's tick interval.
     pub fn new(link: PresentationLink, update_duration: Duration) -> std::io::Result<Self> {
         let mut app = lunco_luncosim_core::build_secondary_core_app()?;
         lunco_luncosim_simulation::add_big_space_plugins(&mut app);
-        app.add_plugins(lunco_usd_bevy::UsdProjectionPlugin);
-        app.init_resource::<MirroredFrame>()
-            .init_resource::<MirroredPoses>()
-            .add_systems(
-                Update,
-                pose_mirrored_bodies.after(lunco_usd_bevy_scene::UsdPrimProjectionSet),
-            );
-        app.init_resource::<SceneMountState>();
-        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            update_duration,
+        app.add_plugins((
+            lunco_usd_bevy::UsdProjectionPlugin,
+            TransformInterpolationPlugin::default(),
         ));
+        app.insert_resource(SnapshotMirror {
+            ring: link.snapshots,
+            latest: None,
+            followed: None,
+            tick: None,
+            bodies: 0,
+            mirrored: 0,
+            unmatched: 0,
+        })
+        .init_resource::<MirroredFrame>()
+        .init_resource::<MirroredPoses>()
+        .init_resource::<SceneMountState>()
+        .configure_sets(
+            FixedUpdate,
+            (
+                MirrorSystems::Take,
+                MirrorSystems::Pose,
+                MirrorSystems::Check,
+            )
+                .chain(),
+        )
+        .add_systems(
+            FixedUpdate,
+            (
+                take_latest_snapshot.in_set(MirrorSystems::Take),
+                pose_mirrored_bodies.in_set(MirrorSystems::Pose),
+                check_mirrored_poses.in_set(MirrorSystems::Check),
+            ),
+        )
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            update_duration,
+        ))
+        .insert_resource(Time::<Fixed>::from_duration(update_duration));
         app.finish();
         app.cleanup();
         Ok(Self {
             app,
-            link,
+            receiver: link.receiver,
+            status: link.status,
             offered: None,
             followed: None,
             follow_error: None,
             pending: HashMap::new(),
-            snapshot_tick: None,
-            snapshot_bodies: 0,
-            mirrored_bodies: 0,
-            unmatched_bodies: 0,
             updates: 0,
             stall: None,
             stalls_completed: 0,
+            reported_pose_failure: None,
         })
     }
 
@@ -543,14 +698,14 @@ impl PresentationWorld {
     /// [`Self::take_stall`] for the caller to serve.
     pub fn step(&mut self) -> PresentationStep {
         loop {
-            match self.link.receiver.try_recv() {
+            match self.receiver.try_recv() {
                 Ok(message) => self.receive(message),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return PresentationStep::Closed,
             }
         }
         self.bind_identities();
-        self.mirror_snapshot();
+        self.follow_tick_interval();
         self.app.update();
         self.updates += 1;
         self.report();
@@ -592,6 +747,21 @@ impl PresentationWorld {
         }
     }
 
+    /// Step the fixed clock at the simulation's tick interval, so each fixed
+    /// step eases over one simulated tick.
+    fn follow_tick_interval(&mut self) {
+        let world = self.app.world_mut();
+        let step = world.resource_mut::<SnapshotMirror>().drain();
+        let Some(step) = step.filter(|step| step.is_finite() && *step > 0.0) else {
+            return;
+        };
+        let step = Duration::from_secs_f64(step);
+        let mut fixed = world.resource_mut::<Time<Fixed>>();
+        if fixed.timestep() != step {
+            fixed.set_timestep(step);
+        }
+    }
+
     fn retire_scene(&mut self) {
         let Some(scene) = self.followed.take() else {
             return;
@@ -605,12 +775,10 @@ impl PresentationWorld {
                 .resource_mut::<Assets<UsdStageAsset>>()
                 .remove(stage.id());
         }
+        world.resource_mut::<SnapshotMirror>().follow(None);
+        *world.resource_mut::<MirroredPoses>() = MirroredPoses::default();
         self.pending.clear();
         self.follow_error = None;
-        self.snapshot_tick = None;
-        self.snapshot_bodies = 0;
-        self.mirrored_bodies = 0;
-        self.unmatched_bodies = 0;
     }
 
     fn mount_scene(&mut self, generation: u64, scene: Result<Option<SceneHandover>, String>) {
@@ -627,6 +795,10 @@ impl PresentationWorld {
             warn!("[presentation] cannot follow scene generation {generation}: {error}");
             self.follow_error = Some(error);
         }
+        self.app
+            .world_mut()
+            .resource_mut::<SnapshotMirror>()
+            .follow(Some(generation));
         self.followed = Some(followed);
     }
 
@@ -696,67 +868,6 @@ impl PresentationWorld {
         }
     }
 
-    /// Apply the latest snapshot of the followed generation.
-    fn mirror_snapshot(&mut self) {
-        let Some(snapshot) = self
-            .link
-            .snapshot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-        else {
-            return;
-        };
-        let followed = self.followed.as_ref().map(|scene| scene.generation);
-        if snapshot.scene_generation != followed || Some(snapshot.tick) == self.snapshot_tick {
-            return;
-        }
-        self.apply(&snapshot);
-    }
-
-    fn apply(&mut self, snapshot: &SimSnapshot) {
-        let world = self.app.world_mut();
-        let mut entities = world.query::<(Entity, &GlobalEntityId)>();
-        let by_id: HashMap<GlobalEntityId, Entity> = entities
-            .iter(world)
-            .map(|(entity, id)| (*id, entity))
-            .collect();
-        let mut mirrored = 0;
-        for body in snapshot.bodies() {
-            let Some(&entity) = by_id.get(&body.id) else {
-                continue;
-            };
-            world.entity_mut(entity).insert(MirroredBody {
-                tick: snapshot.tick,
-                position: body.position,
-                rotation: body.rotation,
-                linear_velocity: body.linear_velocity,
-                angular_velocity: body.angular_velocity,
-            });
-            mirrored += 1;
-        }
-        let frame = match snapshot.physics_frame {
-            SnapshotFrame::None => Ok(None),
-            SnapshotFrame::WorldGrid => {
-                let mut grids = world.query_filtered::<Entity, With<lunco_spatial::WorldGrid>>();
-                grids.single(world).map(Some).map_err(|error| {
-                    format!("the presentation World has no single WorldGrid: {error}")
-                })
-            }
-            SnapshotFrame::Identified(id) => by_id.get(&id).copied().map(Some).ok_or_else(|| {
-                format!("the simulation physics frame {id:?} has no presentation entity")
-            }),
-            SnapshotFrame::Unidentified => {
-                Err("the simulation physics frame has no stable identity".to_owned())
-            }
-        };
-        world.insert_resource(MirroredFrame(frame));
-        self.snapshot_tick = Some(snapshot.tick);
-        self.snapshot_bodies = snapshot.bodies().len();
-        self.mirrored_bodies = mirrored;
-        self.unmatched_bodies = self.snapshot_bodies - mirrored;
-    }
-
     fn report(&mut self) {
         self.report_with(false);
     }
@@ -779,8 +890,30 @@ impl PresentationWorld {
             .fold((0, 0), |(projected, bound), (_, has_id)| {
                 (projected + 1, bound + usize::from(has_id))
             });
-        let (pose_error_m, pose_failure) = pose_check(world);
-        let posed_bodies = world.resource::<MirroredPoses>().posed;
+        let mut eased = world.query_filtered::<(
+            &bevy_transform_interpolation::TranslationEasingState,
+            &bevy_transform_interpolation::RotationEasingState,
+        ), With<MirroredBody>>();
+        let eased_bodies = eased
+            .iter(world)
+            .filter(|(translation, rotation)| {
+                translation.start.is_some()
+                    && translation.end.is_some()
+                    && rotation.start.is_some()
+                    && rotation.end.is_some()
+            })
+            .count();
+        let mirror = world.resource::<SnapshotMirror>();
+        let poses = world.resource::<MirroredPoses>();
+        if poses.failure != self.reported_pose_failure {
+            if let Some(failure) = &poses.failure {
+                warn!("[presentation] cannot pose mirrored bodies: {failure}");
+            }
+            self.reported_pose_failure.clone_from(&poses.failure);
+        }
+        let ease_alpha = mirror
+            .tick
+            .map(|_| world.resource::<Time<Fixed>>().overstep_fraction_f64());
         let status = PresentationWorldStatus {
             updates: self.updates,
             offered_generation: self.offered,
@@ -790,21 +923,19 @@ impl PresentationWorld {
             projected_prims,
             identities_bound,
             identities_pending: self.pending.len(),
-            snapshot_tick: self.snapshot_tick,
-            snapshot_bodies: self.snapshot_bodies,
-            mirrored_bodies: self.mirrored_bodies,
-            unmatched_bodies: self.unmatched_bodies,
+            snapshot_tick: mirror.tick,
+            snapshot_bodies: mirror.bodies,
+            mirrored_bodies: mirror.mirrored,
+            unmatched_bodies: mirror.unmatched,
             stalled,
             stalls_completed: self.stalls_completed,
-            posed_bodies,
-            pose_error_m,
-            pose_failure,
+            posed_bodies: poses.posed,
+            pose_error_m: poses.error_m,
+            pose_failure: poses.failure.clone(),
+            ease_alpha,
+            eased_bodies,
         };
-        *self
-            .link
-            .status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(status);
+        self.status.force_push(status);
     }
 }
 
@@ -820,8 +951,8 @@ impl PresentationThread {
     /// `update_duration` of wall-clock time until the feed closes or the
     /// handle drops. Returns once the World is built.
     pub fn spawn(link: PresentationLink, update_duration: Duration) -> std::io::Result<Self> {
-        let (stop, stopped) = mpsc::channel::<()>();
-        let (built, startup) = mpsc::channel::<std::io::Result<()>>();
+        let (stop, stopped) = crossbeam_channel::bounded::<()>(0);
+        let (built, startup) = crossbeam_channel::bounded::<std::io::Result<()>>(1);
         let handle = std::thread::Builder::new()
             .name("lunco-presentation".into())
             .spawn(move || {

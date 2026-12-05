@@ -564,10 +564,12 @@ published after `FixedCycleVerificationSet`), not from Avian components. Each
 snapshot names its `scene_generation`. The scene-test host runs a second
 World, `lunco_luncosim_runtime::PresentationWorld`, on its own thread, fed
 only through `presentation_channel` (ordered scene and identity messages plus
-a latest-wins snapshot slot); it never reads the simulation World. It follows the committed scene, binds simulation `GlobalEntityId`s by
+lock-free latest-wins `ArrayQueue` rings for snapshots and status); it never
+reads the simulation World. It follows the committed scene, binds simulation `GlobalEntityId`s by
 prim path (it never mints ids), mirrors snapshot rows as `MirroredBody`, and
 poses them with `lunco_spatial::coords::solved_body_local_pose`, the
-conversion the Avian writeback also uses.
+conversion the Avian writeback also uses, then eases them with
+`bevy_transform_interpolation` at the simulation tick interval.
 See [`63`](../../docs/architecture/63-simulation-thread-ownership.md) §6.
 
 ### Runtime scopes, cycles, and publication boundaries
