@@ -1595,7 +1595,10 @@ The whole-simulation guarantee remains open because:
    are gone before accepting the scenario's verdict.
    A terminal runtime fault is accepted on this path only when its kind,
    subject and diagnostic match the declared failure and observed transition;
-   unrelated faults remain failures.
+   unrelated faults remain failures. The runner compares the transition in the
+   same stable source form as the `scene-load-failed` fault, through
+   `scene::stable_scene_transition_failure`, so mount-local Twin authorities
+   never reach the match.
    Scene tests pump materialization, participant compilation, and physical
    admission with a zero-duration manual clock. Compilation publishes each
    Modelica solver's initialized time-zero state; preparation does not run a

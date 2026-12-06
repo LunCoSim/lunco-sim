@@ -89,7 +89,7 @@ fn on_tick(me, ctx) {
                     parent_path: "/World",
                     name: "Partial",
                     type_name: "Xform",
-                    reference: "twin://dynamic_reference_composition/partial.usda",
+                    reference: "./partial.usda",
                     reference_prim_path: "",
                 }},
             ],

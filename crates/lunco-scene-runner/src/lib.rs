@@ -1309,9 +1309,12 @@ fn catch_expected_scene_load_failure(
     });
 }
 
+/// Record a terminal LoadScene edge in the stable source vocabulary that Rhai
+/// authors and the `scene-load-failed` fault use, never the mount authority.
 fn record_scene_load_terminal_outcome(
     state: &mut ExpectedSceneLoadFailures,
     transition: &lunco_core::SceneTransition,
+    roots: Option<&lunco_assets_core::TwinRoots>,
     outcome: SceneLoadTerminalOutcome,
 ) {
     let Some(sequence) = state.terminal_sequence.checked_add(1) else {
@@ -1319,9 +1322,11 @@ fn record_scene_load_terminal_outcome(
         return;
     };
     state.terminal_sequence = sequence;
-    let lunco_core::SceneTransition::Load { path, .. } = transition else {
+    if !matches!(transition, lunco_core::SceneTransition::Load { .. }) {
         return;
-    };
+    }
+    let path =
+        &lunco_usd_bevy_runtime_core::scene::stable_scene_transition_subject(transition, roots);
     let matches = state
         .expected
         .as_ref()
@@ -1347,10 +1352,12 @@ fn record_scene_load_terminal_outcome(
 fn capture_scene_load_completed(
     trigger: On<lunco_core::SceneTransitionCompleted>,
     mut state: ResMut<ExpectedSceneLoadFailures>,
+    roots: Option<Res<lunco_assets_core::TwinRoots>>,
 ) {
     record_scene_load_terminal_outcome(
         &mut state,
         &trigger.event().transition,
+        roots.as_deref(),
         SceneLoadTerminalOutcome::Completed,
     );
 }
@@ -1358,13 +1365,21 @@ fn capture_scene_load_completed(
 fn capture_scene_load_failed(
     trigger: On<lunco_core::SceneTransitionFailed>,
     mut state: ResMut<ExpectedSceneLoadFailures>,
+    roots: Option<Res<lunco_assets_core::TwinRoots>>,
 ) {
+    let event = trigger.event();
+    let (_, error) = lunco_usd_bevy_runtime_core::scene::stable_scene_transition_failure(
+        &event.transition,
+        &event.error,
+        roots.as_deref(),
+    );
     record_scene_load_terminal_outcome(
         &mut state,
-        &trigger.event().transition,
+        &event.transition,
+        roots.as_deref(),
         SceneLoadTerminalOutcome::Failed {
-            id: trigger.event().id,
-            error: trigger.event().error.clone(),
+            id: event.id,
+            error,
         },
     );
 }
