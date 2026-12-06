@@ -756,7 +756,10 @@ pub(crate) fn resolve_scene_pointer(
 /// (which runs just before this), so:
 ///   • over chrome → egui hit wins → the 3D pick is suppressed;
 ///   • over an offscreen preview panel (USD) → still a capture hit: that panel owns
-///     its own input and mesh hits must not fire *behind* its image;
+///     its own input and mesh hits must not fire *behind* its image. That hit
+///     sits just above the live scene and its overlay layer, beneath every
+///     preview camera, so preview-owned tools such as the transform gizmo
+///     keep their hits through it;
 ///   • over the main scene (viewport leaf, full-window View centre) → no egui hit →
 ///     bevy_picking's mesh hit reaches the scene observers.
 /// Mirrors bevy_egui's own `capture_pointer_input_system` (PostUpdate, hit with no
@@ -802,10 +805,15 @@ pub(crate) fn egui_viewport_aware_picking(
             if gate.over_main_scene() || gate.over_native_ui() {
                 continue;
             }
+            let base_order = if matches!(gate.resolved(), Some(SceneTarget::Offscreen(_))) {
+                SCENE_OVERLAY_CAMERA_ORDER
+            } else {
+                camera.order
+            };
             out.write(PointerHits::new(
                 *id,
                 vec![(entity, HitData::new(entity, 0.0, None, None))],
-                camera.order as f32 + extra,
+                base_order as f32 + extra,
             ));
         }
     }

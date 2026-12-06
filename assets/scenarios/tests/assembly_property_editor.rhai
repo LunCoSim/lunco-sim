@@ -115,14 +115,14 @@ fn find_document() {
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument", "InspectUsdEditSession", "ResolveUsdTarget", "InspectUsdViewport", "QueryUsdPrims"], required_inputs: [] }
+       query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument", "InspectUsdEditSession", "ResolveUsdTarget", "InspectUsdViewport", "QueryUsdPrims", "ReadExposures"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
     this.doc = ();
     this.phase = 100;
     this.elapsed = 0.0;
-    this.interaction_frames = 0;
+    this.interaction_frames = 0; this.rendered_frames = 0; this.render_revision = ();
     this.wait_generation = 0;
     this.preview = PREVIEW_ID;
     this.gizmo_initial_translate = ();
@@ -147,6 +147,13 @@ fn on_tick(me, ctx) {
     if this.done { return; }
     this.elapsed += execution_context().delta_seconds;
     this.interaction_frames += 1;
+    // Injected input reaches the gizmo only on a rendered frame; ticks are
+    // not frames, so gesture phases count engine-health revisions.
+    let revision = input_frame_revision();
+    if revision != () && revision != this.render_revision {
+        this.render_revision = revision;
+        this.rendered_frames += 1;
+    }
     if this.doc == () {
         this.doc = find_document();
         if this.doc == () {
@@ -223,7 +230,7 @@ fn on_tick(me, ctx) {
             assembly_ui::focus("preview", this.preview, this.doc, "@root@");
         }
         this.phase = 101;
-        this.interaction_frames = 0;
+        this.interaction_frames = 0; this.rendered_frames = 0;
         return;
     }
 
@@ -244,7 +251,7 @@ fn on_tick(me, ctx) {
             return;
         }
         this.phase = 102;
-        this.interaction_frames = 0;
+        this.interaction_frames = 0; this.rendered_frames = 0;
         return;
     }
 
@@ -297,6 +304,7 @@ fn on_tick(me, ctx) {
                 this.gizmo_camera_stable = true;
                 input_pointer_move(this.pan_start[0], this.pan_start[1]);
                 this.phase = 107;
+                this.rendered_frames = 0;
                 return;
             }
 
@@ -305,31 +313,32 @@ fn on_tick(me, ctx) {
         }
         input_pointer_move(this.gizmo_start[0], this.gizmo_start[1]);
         this.phase = 103;
-        this.interaction_frames = 0;
+        this.interaction_frames = 0; this.rendered_frames = 0;
         return;
     }
 
     if this.phase == 103 {
+        if this.rendered_frames < 2 { return; }
         input_focus(true);
         input_pointer_press("primary", this.gizmo_start[0], this.gizmo_start[1]);
         this.phase = 104;
-        this.interaction_frames = 0;
+        this.interaction_frames = 0; this.rendered_frames = 0;
         return;
     }
 
     if this.phase == 104 {
-        if this.interaction_frames < 4 { return; }
+        if this.rendered_frames < 2 { return; }
         input_pointer_move(this.gizmo_end[0], this.gizmo_end[1]);
         this.phase = 105;
-        this.interaction_frames = 0;
+        this.interaction_frames = 0; this.rendered_frames = 0;
         return;
     }
 
     if this.phase == 105 {
-        if this.interaction_frames < 6 { return; }
+        if this.rendered_frames < 2 { return; }
         input_pointer_release("primary", this.gizmo_end[0], this.gizmo_end[1]);
         this.phase = 106;
-        this.interaction_frames = 0;
+        this.interaction_frames = 0; this.rendered_frames = 0;
         return;
     }
 
@@ -390,26 +399,27 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 107 {
+        if this.rendered_frames < 2 { return; }
         input_focus(true);
         input_pointer_press("primary", this.pan_start[0], this.pan_start[1]);
         this.phase = 108;
-        this.interaction_frames = 0;
+        this.interaction_frames = 0; this.rendered_frames = 0;
         return;
     }
 
     if this.phase == 108 {
-        if this.interaction_frames < 4 { return; }
+        if this.rendered_frames < 2 { return; }
         input_pointer_move(this.pan_end[0], this.pan_end[1]);
         this.phase = 109;
-        this.interaction_frames = 0;
+        this.interaction_frames = 0; this.rendered_frames = 0;
         return;
     }
 
     if this.phase == 109 {
-        if this.interaction_frames < 6 { return; }
+        if this.rendered_frames < 2 { return; }
         input_pointer_release("primary", this.pan_end[0], this.pan_end[1]);
         this.phase = 110;
-        this.interaction_frames = 0;
+        this.interaction_frames = 0; this.rendered_frames = 0;
         return;
     }
 

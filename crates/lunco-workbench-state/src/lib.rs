@@ -12,6 +12,8 @@
 //! - **Open documents + active document** — hot-exit state is saved and
 //!   restored for an explicitly active Twin. With no active Twin, the host
 //!   uses its startup defaults and does not load or save workspace state.
+//!   An isolated acceptance run (`lunco_twin::ISOLATED_RUN_ENV`) also starts
+//!   from a fresh workspace and never writes one into the Twin.
 //!
 //! Global, app-wide preferences (theme, perf HUD, **default window
 //! geometry**) stay in the shared LunCoSim settings file via `lunco-settings` —
@@ -1208,8 +1210,14 @@ fn restore_workspace_state(world: &mut World) {
         .take_initial_perspective();
 
     let load_root = root.clone();
-    let task = AsyncComputeTaskPool::get()
-        .spawn(async move { WorkspaceState::load_with_json(&load_root) });
+    // An isolated acceptance run starts from a fresh workspace; it never
+    // restores a session left in the Twin by an earlier run.
+    let isolated = lunco_twin::isolated_run_requested();
+    let task = AsyncComputeTaskPool::get().spawn(async move {
+        (!isolated)
+            .then(|| WorkspaceState::load_with_json(&load_root))
+            .flatten()
+    });
     world.resource_mut::<PendingWorkspaceRestore>().0 = Some(WorkspaceRestoreTask {
         twin: active.unwrap(),
         root,
@@ -1501,6 +1509,10 @@ fn apply_workspace_state(
 /// [`gate_value`] (so buffers aren't cloned every frame), then
 /// snapshot-compared like recents before any disk write. Native-only.
 fn persist_workspace_state(world: &mut World) {
+    // Isolated acceptance runs never write their session into the Twin.
+    if lunco_twin::isolated_run_requested() {
+        return;
+    }
     if world.resource::<PendingWorkspaceRestore>().0.is_some() {
         return;
     }

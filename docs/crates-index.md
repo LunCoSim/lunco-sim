@@ -1359,7 +1359,8 @@ persistence plugins but does not re-export their APIs.
 Reusable per-Twin session-state capability stored in `<twin>/.lunco/workspace.json`.
 It owns persisted document, dock, runtime-surface, camera and graph view schemas,
 the domain codec registry, storage-backed load/save lifecycle, and the
-layout-provider contract. The concrete Workbench implements that contract for
+layout-provider contract. Isolated acceptance runs (`lunco-twin`) skip both
+the load and the save. The concrete Workbench implements that contract for
 `egui_dock`; state consumers import these APIs directly rather than through the
 shell.
 

@@ -12476,6 +12476,7 @@ dependencies = [
  "lunco-doc",
  "lunco-settings",
  "lunco-storage",
+ "lunco-twin",
  "lunco-workbench-core",
  "lunco-workspace",
  "serde",
