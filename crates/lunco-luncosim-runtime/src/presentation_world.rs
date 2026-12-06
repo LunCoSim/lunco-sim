@@ -139,9 +139,6 @@ enum FeedMessage {
         profiles: RenderingQualityProfiles,
         settings: RenderingQualitySettings,
     },
-    /// Hold presentation updates for this long. Hosts and scene tests use it
-    /// to show that the simulation does not wait for presentation.
-    Stall(Duration),
 }
 
 /// Latest-wins snapshot ring. The simulation `force_push`es each published
@@ -155,26 +152,43 @@ type StatusRing = Arc<ArrayQueue<PresentationWorldStatus>>;
 /// presentation updates; only the newest is read.
 const RING_CAPACITY: usize = 4;
 
+/// Window-owned commands the presentation World serves. The simulation
+/// routes these to it; every other window-owned command stays with the
+/// handlers the host installed in the simulation App.
+const PRESENTATION_COMMANDS: &[&str] = &["StallPresentationWorld"];
+
+/// The simulation end of the boundary, before it is installed.
+pub struct SimulationEnd {
+    feed: PresentationFeed,
+    route: lunco_api::CommandRoute,
+}
+
 /// Create the simulation end and the presentation end of one boundary.
-pub fn presentation_channel() -> (PresentationFeed, PresentationLink) {
+pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
     let (sender, receiver) = crossbeam_channel::unbounded();
+    let (simulation_route, window_route) =
+        lunco_api::command_route(PRESENTATION_COMMANDS.iter().copied());
     let snapshots: SnapshotRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     let status: StatusRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     (
-        PresentationFeed {
-            sender,
-            snapshots: Arc::clone(&snapshots),
-            status: Arc::clone(&status),
-            latest_status: None,
-            followed: None,
-            snapshot_tick: None,
-            quality: None,
-            closed: false,
+        SimulationEnd {
+            feed: PresentationFeed {
+                sender,
+                snapshots: Arc::clone(&snapshots),
+                status: Arc::clone(&status),
+                latest_status: None,
+                followed: None,
+                snapshot_tick: None,
+                quality: None,
+                closed: false,
+            },
+            route: simulation_route,
         },
         PresentationLink {
             receiver,
             snapshots,
             status,
+            route: window_route,
         },
     )
 }
@@ -201,15 +215,6 @@ impl PresentationFeed {
         self.latest_status.clone()
     }
 
-    /// Ask the presentation World to hold its updates for `duration`.
-    pub fn stall(&mut self, duration: Duration) -> Result<(), String> {
-        if self.closed {
-            return Err("the presentation World has closed its end of the feed".into());
-        }
-        self.send(FeedMessage::Stall(duration));
-        Ok(())
-    }
-
     fn send(&mut self, message: FeedMessage) {
         if self.closed {
             return;
@@ -221,9 +226,14 @@ impl PresentationFeed {
     }
 }
 
-/// Install the simulation end of the boundary.
-pub fn install_presentation_feed(app: &mut App, feed: PresentationFeed) {
-    app.insert_resource(feed).add_systems(
+/// Install the simulation end of the boundary: the feed and the simulation
+/// end of the command route. Window-owned commands such as
+/// [`StallPresentationWorld`] are registered here as types only, so the
+/// simulation dispatcher can route them to the presentation World.
+pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
+    app.register_type::<StallPresentationWorld>();
+    lunco_api::install_command_route(app, end.route);
+    app.insert_resource(end.feed).add_systems(
         Last,
         (publish_presentation_feed, publish_presentation_identities).chain(),
     );
@@ -590,6 +600,7 @@ pub struct PresentationLink {
     receiver: Receiver<FeedMessage>,
     snapshots: SnapshotRing,
     status: StatusRing,
+    route: lunco_api::CommandRoute,
 }
 
 struct FollowedScene {
@@ -637,7 +648,10 @@ impl PresentationWorld {
         app.add_plugins((
             lunco_usd_bevy::UsdProjectionPlugin,
             TransformInterpolationPlugin::default(),
+            lunco_api::ApiExecutorPlugin,
         ));
+        register_all_commands(&mut app);
+        lunco_api::install_command_route(&mut app, link.route);
         app.insert_resource(SnapshotMirror {
             ring: link.snapshots,
             latest: None,
@@ -650,6 +664,8 @@ impl PresentationWorld {
         .init_resource::<MirroredFrame>()
         .init_resource::<MirroredPoses>()
         .init_resource::<SceneMountState>()
+        .init_resource::<lunco_api::ApiEntityRegistry>()
+        .init_resource::<RequestedStall>()
         .configure_sets(
             FixedUpdate,
             (
@@ -708,6 +724,15 @@ impl PresentationWorld {
         self.follow_tick_interval();
         self.app.update();
         self.updates += 1;
+        if let Some(stall) = self
+            .app
+            .world_mut()
+            .resource_mut::<RequestedStall>()
+            .0
+            .take()
+        {
+            self.stall = Some(stall);
+        }
         self.report();
         PresentationStep::Updated
     }
@@ -743,7 +768,6 @@ impl PresentationWorld {
                 world.insert_resource(profiles);
                 world.insert_resource(settings);
             }
-            FeedMessage::Stall(duration) => self.stall = Some(duration),
         }
     }
 
@@ -1010,3 +1034,39 @@ impl Drop for PresentationThread {
         }
     }
 }
+
+/// Hold the presentation World's updates for a while. The command is owned
+/// by the window World: the simulation routes it to the presentation World,
+/// which validates and serves it. Scene tests use it to show that simulation
+/// ticks do not wait for presentation.
+#[lunco_core::Command(window)]
+pub struct StallPresentationWorld {
+    /// Stall length in seconds, greater than zero and at most ten.
+    pub seconds: f64,
+}
+
+/// A stall [`StallPresentationWorld`] requested, served by the thread that
+/// steps the presentation World after the update that received it.
+#[derive(Resource, Default)]
+struct RequestedStall(Option<Duration>);
+
+#[lunco_core::on_command(StallPresentationWorld)]
+fn on_stall_presentation_world(
+    trigger: On<StallPresentationWorld>,
+    mut requested: ResMut<RequestedStall>,
+) -> Result<lunco_core::CommandOutcome, String> {
+    let seconds = trigger.event().seconds;
+    if !(seconds > 0.0 && seconds <= 10.0) {
+        let detail = format!("stall must be in (0, 10] seconds, got {seconds}");
+        warn!("[presentation] rejected StallPresentationWorld: {detail}");
+        return Ok(lunco_core::CommandOutcome::Rejected(
+            lunco_command_contracts::Reject::InvalidOp(detail),
+        ));
+    }
+    requested.0 = Some(Duration::from_secs_f64(seconds));
+    Ok(lunco_core::CommandOutcome::Succeeded(
+        lunco_command_contracts::Ack::default(),
+    ))
+}
+
+lunco_core::register_commands!(on_stall_presentation_world);

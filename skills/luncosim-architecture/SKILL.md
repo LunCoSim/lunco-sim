@@ -570,6 +570,12 @@ prim path (it never mints ids), mirrors snapshot rows as `MirroredBody`, and
 poses them with `lunco_spatial::coords::solved_body_local_pose`, the
 conversion the Avian writeback also uses, then eases them with
 `bevy_transform_interpolation` at the simulation tick interval.
+Commands cross between Worlds through a `lunco_api::CommandRoute`: the host
+lists the window-owned commands its window World serves, the simulation end
+routes those and the window end routes simulation-owned ones; the owner
+admits them in `First` and the outcome returns under the caller's id
+(`pending` until then). A new window World handler must be added to that
+list, or it keeps running in the simulation App.
 See [`63`](../../docs/architecture/63-simulation-thread-ownership.md) §6.
 
 ### Runtime scopes, cycles, and publication boundaries

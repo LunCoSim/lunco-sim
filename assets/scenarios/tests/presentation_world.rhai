@@ -108,21 +108,49 @@ fn on_tick(me, ctx) {
             ], "PRESENTATION WORLD", VERDICT_CHANNEL);
             return;
         }
+        // The window World owns the stall command: the simulation routes it
+        // and reports it pending until the presentation World answers.
         let rejected = cmd("StallPresentationWorld", #{ seconds: 0.0 });
-        if rejected == () || rejected.ok == true {
+        if rejected == () || rejected.status != "pending" {
             this.phase = "done";
-            fail("a zero-length presentation stall was accepted");
+            fail("the window-owned stall command was not routed: " + rejected);
             return;
         }
-        let stall = cmd("StallPresentationWorld", #{ seconds: STALL_SECONDS });
-        if stall == () || stall.ok != true {
+        this.command = rejected.id;
+        this.phase = "await_reject";
+        this.since = now;
+        return;
+    }
+
+    if this.phase == "await_reject" || this.phase == "await_accept" {
+        let result = command_result(this.command);
+        if result.status == "pending" {
+            if now - this.since > MAX_WAIT_SECONDS {
+                this.phase = "done";
+                fail("the presentation World never answered the routed stall command");
+            }
+            return;
+        }
+        if this.phase == "await_reject" {
+            if result.status != "rejected" {
+                this.phase = "done";
+                fail("a zero-length presentation stall was not rejected: " + result);
+                return;
+            }
+            let stall = cmd("StallPresentationWorld", #{ seconds: STALL_SECONDS });
+            this.command = stall.id;
+            this.phase = "await_accept";
+            this.since = now;
+            return;
+        }
+        if result.status != "applied" {
             this.phase = "done";
-            fail("StallPresentationWorld was rejected: " + stall.error);
+            fail("StallPresentationWorld was not applied: " + result);
             return;
         }
         this.stalls_before = status.stalls_completed;
         this.phase = "await_stall";
-        this.since = clock_snapshot().wall_elapsed_s;
+        this.since = now;
         return;
     }
 

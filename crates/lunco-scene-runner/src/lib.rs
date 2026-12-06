@@ -530,36 +530,6 @@ impl ApiQueryProvider for PresentationWorldStatusProvider {
     }
 }
 
-/// Hold the scene-test host's presentation World for a while. Scene tests use
-/// it to show that simulation ticks do not wait for presentation.
-#[lunco_core::Command(window)]
-pub struct StallPresentationWorld {
-    /// Stall length in seconds, greater than zero and at most ten.
-    pub seconds: f64,
-}
-
-#[lunco_core::on_command(StallPresentationWorld)]
-fn on_stall_presentation_world(
-    trigger: On<StallPresentationWorld>,
-    feed: Option<ResMut<lunco_luncosim_runtime::PresentationFeed>>,
-) -> Result<lunco_command_contracts::Ack, String> {
-    let seconds = trigger.event().seconds;
-    let result = if !(seconds > 0.0 && seconds <= 10.0) {
-        Err(format!("stall must be in (0, 10] seconds, got {seconds}"))
-    } else if let Some(mut feed) = feed {
-        feed.stall(Duration::from_secs_f64(seconds))
-    } else {
-        Err("this host has no presentation World".to_owned())
-    };
-    result.map_err(|detail| {
-        warn!("[luncosim test] rejected StallPresentationWorld: {detail}");
-        detail
-    })?;
-    Ok(lunco_command_contracts::Ack::default())
-}
-
-lunco_core::register_commands!(on_stall_presentation_world);
-
 struct SceneTestParametersProvider;
 
 impl ApiQueryProvider for SceneTestParametersProvider {
@@ -2203,7 +2173,6 @@ pub fn run() -> u8 {
     app.add_observer(capture_scene_load_failed);
     let (feed, link) = lunco_luncosim_runtime::presentation_channel();
     lunco_luncosim_runtime::install_presentation_feed(&mut app, feed);
-    register_all_commands(&mut app);
 
     app.finish();
     app.cleanup();

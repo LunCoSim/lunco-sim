@@ -29,6 +29,8 @@ big_space = { workspace = true }
 bevy_transform_interpolation = { workspace = true }
 crossbeam-channel = { workspace = true }
 crossbeam-queue = { workspace = true }
+lunco-api = { path = "../lunco-api" }
+lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
 lunco-luncosim-core = { path = "../lunco-luncosim-core", default-features = false }

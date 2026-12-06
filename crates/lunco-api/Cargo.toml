@@ -25,6 +25,7 @@ lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-lint = { path = "../lunco-lint" }
 bevy = { workspace = true }
+crossbeam-channel = { workspace = true }
 serde = { workspace = true }
 
 [lints]

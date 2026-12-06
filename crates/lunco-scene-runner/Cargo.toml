@@ -20,7 +20,6 @@ big_space = { workspace = true }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-celestial-spatial = { path = "../lunco-celestial-spatial", default-features = false }
 lunco-core = { path = "../lunco-core" }
-lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-cosim-core = { path = "../lunco-cosim-core" }
 lunco-doc = { path = "../lunco-doc" }
 lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }

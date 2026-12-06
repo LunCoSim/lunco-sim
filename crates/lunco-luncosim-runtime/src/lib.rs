@@ -19,7 +19,8 @@ use lunco_usd_bevy_stage::read::UsdReadObject;
 mod presentation_world;
 pub use presentation_world::{
     MirroredBody, PresentationFeed, PresentationLink, PresentationStep, PresentationThread,
-    PresentationWorld, PresentationWorldStatus, install_presentation_feed, presentation_channel,
+    PresentationWorld, PresentationWorldStatus, SimulationEnd, StallPresentationWorld,
+    install_presentation_feed, presentation_channel,
 };
 
 const TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET: &str = "celestial.globe_lod.max_resident_mesh_bytes";

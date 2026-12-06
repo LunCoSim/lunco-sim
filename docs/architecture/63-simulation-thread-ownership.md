@@ -375,12 +375,29 @@ the stage that moves it.
      endpoints around that step, and its overstep fraction places presented
      poses between them. The status reports that fraction (`ease_alpha`) and
      the bodies with both endpoints (`eased_bodies`).
-   - Stall. The window-owned `StallPresentationWorld { seconds }` command,
-     registered only by the scene-test host, holds the presentation thread
-     for up to ten seconds; the status reports `stalled` and
-     `stalls_completed`.
+   - Command routing. `lunco_api::command_route` creates one
+     `CommandRoute` end per World; `install_command_route` installs it. The
+     host lists the window-owned commands its window World serves. The
+     simulation end routes exactly those, and the window end routes every
+     simulation-owned command; listing a command that is not window-owned is
+     rejected. Every other command runs where it is dispatched, so window
+     handlers still installed in the simulation App keep working until they
+     move. A routed command crosses with its typed params and origin over an
+     unbounded `crossbeam_channel`. The owning World admits it in `First`,
+     which in the simulation World is a tick boundary, and validates and runs
+     it. The outcome returns under the caller's id, so `cmd()` callers and
+     transports see `pending` and then the owner's terminal result in their
+     own `CommandResults`. A closed route fails waiting commands and rejects
+     new ones. The presentation World installs the window end and serves
+     `StallPresentationWorld`; `install_presentation_feed` installs the
+     simulation end.
+   - Stall. The window-owned `StallPresentationWorld { seconds }` command
+     is handled by the presentation World, which validates it and holds its
+     thread for up to ten seconds; the simulation only routes it. The status
+     reports `stalled` and `stalls_completed`.
    - Gate. `scenarios/tests/presentation_world.rhai` follows generation 1,
-     checks that a zero stall is rejected, stalls the presentation World for
+     checks that the stall command is routed (`pending` in the simulation)
+     and that the presentation World rejects a zero stall, stalls the presentation World for
      2 s and checks that 30 simulation ticks complete while its updates and
      mirrored tick stay frozen, waits for it to catch up, then restarts the
      scene and checks that the old mount retired and the new generation is
@@ -390,8 +407,9 @@ the stage that moves it.
      seconds because the manually stepped simulation outruns the presentation
      cadence.
 
-   Not yet: the GUI still runs one `World`. It needs window-owned commands and
-   live USD edits forwarded to the simulation, presentation readers
+   Not yet: the GUI still runs one `World`. It needs live USD edits
+   forwarded to the simulation, the GUI's window-owned handlers installed
+   in the window World, presentation readers
    moved onto the window World, and then the sim `App` on its own thread
    with the headless runner.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.

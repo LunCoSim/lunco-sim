@@ -466,6 +466,7 @@ pub fn api_command_dispatcher(
     mut commands: Commands,
     type_registry: Res<AppTypeRegistry>,
     registry: Res<ApiEntityRegistry>,
+    route: Option<Res<crate::route::CommandRoute>>,
 ) {
     let event = trigger.event();
     let type_reg = type_registry.read();
@@ -486,6 +487,27 @@ pub fn api_command_dispatcher(
             return;
         }
     };
+
+    // A command the other World runs crosses the route; it is validated there.
+    if let Some(route) = route.as_deref() {
+        match route.routes(&event.command, crate::route::command_owner(registration)) {
+            Ok(false) => {}
+            Ok(true) => {
+                let event = event.clone();
+                commands.queue(move |world: &mut World| crate::route::route_command(world, event));
+                return;
+            }
+            Err(message) => {
+                warn!("[lunco-api] {message}");
+                let id = event.id;
+                let correlation_id = event.correlation_id;
+                commands.queue(move |world: &mut World| {
+                    record_rejected_command(world, id, message, correlation_id);
+                });
+                return;
+            }
+        }
+    }
 
     // 2. Resolve typed entity identities, then deserialize the typed value into
     // the reflected command. Internal command events do not use JSON.

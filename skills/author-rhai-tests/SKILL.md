@@ -244,7 +244,9 @@ identities, mirrored versus unmatched snapshot bodies, and `stalled` /
 `stalls_completed`, and `posed_bodies`, `pose_error_m` (largest composed-grid
 versus mirrored distance), `pose_failure`, `ease_alpha` (fixed-step overstep
 fraction in [0, 1]) and `eased_bodies`. `cmd("StallPresentationWorld", #{ seconds })` holds it
-(0 < seconds <= 10). The simulation outruns it, so bound presentation waits
+(0 < seconds <= 10). The window World owns that command, so `cmd()` returns
+`pending`; poll `command_result(id)` for the presentation World's answer.
+The simulation outruns it, so bound presentation waits
 with `clock_snapshot().wall_elapsed_s`, not ticks. The `presentation_world`
 gate covers follow, stall, recovery, restart and retirement.
 
