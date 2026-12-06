@@ -196,7 +196,7 @@ fn on_pause_simulation_object(
 register_commands!(on_pause_simulation_object);
 
 /// Condition identity of a pause caused by a crash.
-pub const CRASH_CONDITION: &str = "structural-crash";
+pub(crate) const CRASH_CONDITION: &str = "structural-crash";
 
 /// How many frames a crashed object keeps asking to pause, for example while one
 /// of its Modelica models finishes a step. Physics holds it at rest meanwhile.

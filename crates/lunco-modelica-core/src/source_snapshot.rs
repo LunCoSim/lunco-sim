@@ -71,8 +71,67 @@ pub fn is_current(
     replication: Option<&ReplicationOwner>,
     roots: Option<&SourceRootRegistry>,
 ) -> bool {
-    capture(documents, primary, workspace, replication, roots)
-        .is_ok_and(|current| current == *snapshot)
+    staleness(snapshot, documents, primary, workspace, replication, roots).is_ok()
+}
+
+/// Validate every source lease like [`is_current`], and name the leases that
+/// changed, so a rejected session reports what invalidated it.
+pub fn staleness(
+    snapshot: &ModelicaSourceSnapshot,
+    documents: &DocumentRegistry<ModelicaDocument>,
+    primary: &PinnedDocumentRuntimeOwner,
+    workspace: Option<&Workspace>,
+    replication: Option<&ReplicationOwner>,
+    roots: Option<&SourceRootRegistry>,
+) -> Result<(), String> {
+    let current = capture(documents, primary, workspace, replication, roots)?;
+    if current == *snapshot {
+        return Ok(());
+    }
+    Err(describe_changes(snapshot, &current))
+}
+
+fn describe_changes(before: &ModelicaSourceSnapshot, after: &ModelicaSourceSnapshot) -> String {
+    let mut changes = Vec::new();
+    for (owner, generation, uri) in &before.documents {
+        match after.documents.iter().find(|(o, _, _)| o == owner) {
+            None => changes.push(format!("document {} ({uri}) left the unit", owner.document.raw())),
+            Some((_, now, now_uri)) if now != generation || now_uri != uri => changes.push(format!(
+                "document {} changed from generation {generation} at {uri} to generation {now} at {now_uri}",
+                owner.document.raw()
+            )),
+            Some(_) => {}
+        }
+    }
+    for (owner, _, uri) in &after.documents {
+        if !before.documents.iter().any(|(o, _, _)| o == owner) {
+            changes.push(format!(
+                "document {} ({uri}) joined the unit",
+                owner.document.raw()
+            ));
+        }
+    }
+    for (id, operation) in &before.source_roots {
+        match after.source_roots.iter().find(|(root, _)| root == id) {
+            None => changes.push(format!("source root `{id}` was retired")),
+            Some((_, now)) if now != operation => changes.push(format!(
+                "source root `{id}` moved from operation {operation} to {now}"
+            )),
+            Some(_) => {}
+        }
+    }
+    for (id, operation) in &after.source_roots {
+        if !before.source_roots.iter().any(|(root, _)| root == id) {
+            changes.push(format!(
+                "source root `{id}` appeared at operation {operation}"
+            ));
+        }
+    }
+    if changes.is_empty() {
+        // Equal entries in a different set order cannot occur: both sides are sorted.
+        changes.push("the source runtime lease changed".to_owned());
+    }
+    changes.join("; ")
 }
 
 /// Shared freshness used by compile reuse, Run and public status queries.
@@ -183,6 +242,48 @@ mod tests {
                 "actual library operations still fence both generated and editor compilation"
             );
         }
+    }
+
+    #[test]
+    fn staleness_names_the_changed_lease() {
+        let mut documents = DocumentRegistry::<ModelicaDocument>::default();
+        let main = documents.allocate_untitled("model Main end Main;".into());
+        let source = PinnedDocumentRuntimeOwner::for_document(main, None).unwrap();
+        let mut roots = SourceRootRegistry::default();
+        roots.register_disk_root("Library", std::path::PathBuf::from("library"));
+        let snapshot = capture(&documents, &source, None, None, Some(&roots)).unwrap();
+        assert_eq!(
+            staleness(&snapshot, &documents, &source, None, None, Some(&roots)),
+            Ok(())
+        );
+
+        roots.roots.get_mut("Library").unwrap().operation_id = 7;
+        roots.register_disk_root("Other", std::path::PathBuf::from("other"));
+        let error = staleness(&snapshot, &documents, &source, None, None, Some(&roots))
+            .expect_err("changed root operations are stale");
+        assert!(
+            error.contains("source root `Library` moved from operation 0 to 7"),
+            "{error}"
+        );
+        assert!(
+            error.contains("source root `Other` appeared at operation 0"),
+            "{error}"
+        );
+
+        let snapshot = capture(&documents, &source, None, None, Some(&roots)).unwrap();
+        documents
+            .host_mut(main)
+            .unwrap()
+            .apply(ModelicaOp::ReplaceSource {
+                new: "model Main parameter Real k=1; end Main;".into(),
+            })
+            .unwrap();
+        let error = staleness(&snapshot, &documents, &source, None, None, Some(&roots))
+            .expect_err("a source edit is stale");
+        assert!(
+            error.contains(&format!("document {} changed from generation", main.raw())),
+            "{error}"
+        );
     }
 
     #[test]

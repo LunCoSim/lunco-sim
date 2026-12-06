@@ -729,6 +729,8 @@ bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "a919cc58cd0241b
 bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "554b2344ec5f5ade2dcc75199b56932a7718dd94" }
 # Contacts on jointed mechanisms are solved through their joints and engaged
 # prismatic stops, contact impulses honour a per-point cap, joint velocity solves
-# unroll by mobile rank, and coupled contacts keep exact graph rows.
-avian3d = { git = "https://github.com/LunCoSim/avian", rev = "66f4c0c21fa0d99b4a48c2d922f71b03550c4313" }
+# unroll by mobile rank, and coupled contacts keep exact graph rows. A diverged
+# drive budget reaches body state, where escape containment reports it, instead
+# of panicking.
+avian3d = { git = "https://github.com/LunCoSim/avian", rev = "903ccbbbf81b1a1dd794e410de1e6afcc8abecb6" }
 transform-gizmo-bevy = { git = "https://github.com/LunCoSim/mitchty-transform-gizmo", rev = "6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41" }

@@ -25,7 +25,7 @@ pub mod worker_transport;
 
 pub use lunco_modelica_worker::worker::reset_modelica_document;
 pub use lunco_modelica_worker::worker::{
-    PendingCompileAdmissions, set_modelica_document_run_intent,
+    PendingCompileAdmissions, admit_document_compile, set_modelica_document_run_intent,
 };
 
 /// Make the built-in solver descriptors available to query and UI surfaces.

@@ -230,7 +230,7 @@ pub(crate) fn handle_drag_and_drop(
                         .screen_to_world(CanvasPos::new(p.x, p.y), screen_rect);
                     let class = editing_class.unwrap_or_else(|| {
                         ctx.resource::<crate::model_tabs::ModelTabs>()
-                            .and_then(|t| t.drilled_class_for_doc(doc_id))
+                            .and_then(|t| t.shared_drilled_class(doc_id))
                             .or_else(|| {
                                 let registry = ctx.resource::<ModelicaDocuments>()?;
                                 let host = registry.host(doc_id)?;

@@ -1196,7 +1196,9 @@ solver, from each contact's closing speed and the gap left to close this step.
 
 An impact beyond the body's limit is a **crash**. The body and every body jointed
 to it are carried to the moment of contact, stopped, and kept from bouncing; their
-kinetic energy is reported as dissipated. `physics.crash` reaches Recent Events
+kinetic energy is reported as dissipated. When both bodies belong to the same
+jointed object, the group is stopped where it is: a common back-out cannot
+separate two parts that move together. `physics.crash` reaches Recent Events
 with the bodies, the speed, the limit and the energy, and `lunco-cosim` pauses the
 object through `PauseSimulationObject` with condition `structural-crash`. The
 crashed object stays visible where it hit while the rest of the scene runs;

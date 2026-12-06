@@ -291,36 +291,47 @@ fn allocated_tab_ids_are_monotonic() {
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// drilled_class_for_doc — B.3 helper that replaces
-// `DrilledInClassNames.get(doc)` reads. Pin the lookup semantics so
-// the migration's reader rewrites stay safe.
+// shared_drilled_class — the drill pin a caller without its own tab uses.
+// It must not depend on the table's iteration order.
 // ─────────────────────────────────────────────────────────────────────
 
 #[test]
-fn drilled_class_for_doc_returns_none_when_no_tab() {
+fn shared_drilled_class_is_none_without_a_tab() {
     let tabs = ModelTabs::default();
-    assert_eq!(tabs.drilled_class_for_doc(doc(1)), None);
+    assert_eq!(tabs.shared_drilled_class(doc(1)), None);
 }
 
 #[test]
-fn drilled_class_for_doc_returns_no_drill_for_root_tab() {
+fn shared_drilled_class_is_none_for_root_tab() {
     let mut tabs = ModelTabs::default();
     let _id = tabs.ensure_for(doc(1), None);
-    assert_eq!(tabs.drilled_class_for_doc(doc(1)), None, "root tab → None");
+    assert_eq!(tabs.shared_drilled_class(doc(1)), None, "root tab → None");
 }
 
 #[test]
-fn drilled_class_for_doc_returns_scope_for_drilled_tab() {
+fn shared_drilled_class_returns_the_only_drill() {
     let mut tabs = ModelTabs::default();
-    let _id = tabs.ensure_for(doc(1), Some("Foo.Bar".into()));
-    assert_eq!(tabs.drilled_class_for_doc(doc(1)), Some("Foo.Bar".into()),);
+    let _a = tabs.ensure_for(doc(1), Some("Foo.Bar".into()));
+    let _b = tabs.open_new(doc(1), Some("Foo.Bar".into()));
+    assert_eq!(tabs.shared_drilled_class(doc(1)), Some("Foo.Bar".into()));
 }
 
 #[test]
-fn drilled_class_for_doc_unknown_doc_is_none() {
+fn shared_drilled_class_is_none_when_tabs_disagree() {
+    let mut tabs = ModelTabs::default();
+    let _a = tabs.ensure_for(doc(1), Some("Foo.Bar".into()));
+    let _b = tabs.ensure_for(doc(1), Some("Foo.Baz".into()));
+    assert_eq!(tabs.shared_drilled_class(doc(1)), None);
+    let _root = tabs.ensure_for(doc(2), None);
+    let _drilled = tabs.ensure_for(doc(2), Some("Foo".into()));
+    assert_eq!(tabs.shared_drilled_class(doc(2)), None);
+}
+
+#[test]
+fn shared_drilled_class_ignores_other_documents() {
     let mut tabs = ModelTabs::default();
     let _id = tabs.ensure_for(doc(1), Some("Foo".into()));
-    assert_eq!(tabs.drilled_class_for_doc(doc(9)), None);
+    assert_eq!(tabs.shared_drilled_class(doc(9)), None);
 }
 
 // ─────────────────────────────────────────────────────────────────────

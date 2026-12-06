@@ -889,10 +889,10 @@ dependencies = [
 [[package]]
 name = "avian3d"
 version = "0.8.0"
-source = "git+https://github.com/LunCoSim/avian?rev=66f4c0c21fa0d99b4a48c2d922f71b03550c4313#66f4c0c21fa0d99b4a48c2d922f71b03550c4313"
+source = "git+https://github.com/LunCoSim/avian?rev=903ccbbbf81b1a1dd794e410de1e6afcc8abecb6#903ccbbbf81b1a1dd794e410de1e6afcc8abecb6"
 dependencies = [
  "approx 0.5.1",
- "avian_derive 0.2.3 (git+https://github.com/LunCoSim/avian?rev=66f4c0c21fa0d99b4a48c2d922f71b03550c4313)",
+ "avian_derive 0.2.3 (git+https://github.com/LunCoSim/avian?rev=903ccbbbf81b1a1dd794e410de1e6afcc8abecb6)",
  "bevy",
  "bevy_curve",
  "bevy_heavy",
@@ -929,7 +929,7 @@ dependencies = [
 [[package]]
 name = "avian_derive"
 version = "0.2.3"
-source = "git+https://github.com/LunCoSim/avian?rev=66f4c0c21fa0d99b4a48c2d922f71b03550c4313#66f4c0c21fa0d99b4a48c2d922f71b03550c4313"
+source = "git+https://github.com/LunCoSim/avian?rev=903ccbbbf81b1a1dd794e410de1e6afcc8abecb6#903ccbbbf81b1a1dd794e410de1e6afcc8abecb6"
 dependencies = [
  "proc-macro-error3",
  "proc-macro2",
@@ -9993,6 +9993,7 @@ dependencies = [
  "lunco-core",
  "lunco-core-runtime",
  "lunco-core-session",
+ "lunco-cosim-core",
  "lunco-doc",
  "lunco-doc-bevy",
  "lunco-experiments",

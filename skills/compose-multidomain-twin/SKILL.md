@@ -590,9 +590,11 @@ topology-derived member aliases selected by the authored synthesizer—is publis
 telemetry declarations are projected. Keep this lifecycle ordering intact: a compile-pending
 wrapper is assembly state, not a missing-port fallback, and live values still come only from
 `SimComponent.outputs`. Deferred compile intent coalesces by exact source owner,
-participant and class across interleaved participants; a class change for the same
-participant preserves its ordered replacement boundary. Certification still
-requires the exact admitted construction session.
+participant and class across interleaved participants. A scene participant keeps the class
+its USD owner chose: a Compile or Run from a document view may re-apply that class, but a
+different class (for example a drilled-in nested network class) is rejected without touching
+the running session, and Reset/Restart of a scene participant is rejected because it runs on
+the scene clock. Certification still requires the exact admitted construction session.
 
 ## Handoff report
 

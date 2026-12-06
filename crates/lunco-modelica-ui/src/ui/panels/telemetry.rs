@@ -173,6 +173,8 @@ impl Panel for TelemetryPanel {
             let mut run_clicked = false;
             let mut pause_clicked = false;
             let mut reset_clicked = false;
+            // Only a scene restart rewinds a scene participant.
+            let scene_bound = crate::ui::context::runs_scene_participant(ctx, doc_id);
             ui.horizontal(|ui| {
                 if is_paused {
                     if lunco_workbench_widgets::icon_text_button(
@@ -197,16 +199,18 @@ impl Panel for TelemetryPanel {
                 }
                 ui.label(format!("Time: {current_time:.4} s"));
 
-                ui.add_space(ui.available_width() - 70.0);
-                if lunco_workbench_widgets::icon_text_button(
-                    ui,
-                    lunco_workbench_widgets::UiIcon::Refresh,
-                    "Reset",
-                    "Reset the model",
-                )
-                .clicked()
-                {
-                    reset_clicked = true;
+                if !scene_bound {
+                    ui.add_space(ui.available_width() - 70.0);
+                    if lunco_workbench_widgets::icon_text_button(
+                        ui,
+                        lunco_workbench_widgets::UiIcon::Refresh,
+                        "Reset",
+                        "Reset the model",
+                    )
+                    .clicked()
+                    {
+                        reset_clicked = true;
+                    }
                 }
             });
             if run_clicked {

@@ -542,10 +542,8 @@ impl ApiQueryProvider for CompileStatusProvider {
             .get_resource::<DocumentDiagnostics>()
             .map(|cs| cs.state_of(doc_id))
             .unwrap_or(CompileState::Idle);
-        // of going through the `DrilledInClassNames` cache. The
-        // helper falls back to first-tab-for-doc when no
-        // `TabRenderContext` is in scope (which is the case here —
-        // API queries run off-render).
+        // API queries run off-render, so no `TabRenderContext` is in
+        // scope: the helper reports the drill pin all open tabs share.
         let drilled_in = lunco_modelica_core::sim_default::drilled_class_for_doc(world, doc_id);
         // `picker_pending` mirrors the gate in `on_compile_model`: we
         // would be in the picker branch if no class is pinned and the

@@ -83,6 +83,16 @@ pub fn simulator_for(ctx: &PanelCtx, doc: DocumentId) -> Option<Entity> {
         .and_then(|registry| registry.simulator_for(doc))
 }
 
+/// Whether `doc` drives a participant projected from the composed USD scene.
+/// Such a participant runs on the scene clock and keeps the class its USD
+/// owner chose, so document run controls that rewind it are not offered.
+pub fn runs_scene_participant(ctx: &PanelCtx, doc: DocumentId) -> bool {
+    simulator_for(ctx, doc).is_some_and(|entity| {
+        ctx.get::<lunco_cosim_core::UsdSourcedCosim>(entity)
+            .is_some()
+    })
+}
+
 pub fn resolve_metadata_for_doc(
     ctx: &PanelCtx,
     doc: DocumentId,
