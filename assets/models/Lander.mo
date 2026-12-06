@@ -128,6 +128,8 @@ model Lander
     "Body-rate damping gain";
   input Real hold_torque_limit_nm = 6000.0
     "Per-axis attitude torque authority supplied by the composed RCS (N.m)";
+  input Real hold_brake_fraction = 0.5
+    "Share of the torque authority reserved for braking a large-error approach";
   input Real attitude_deadband_rad = 0.01
     "Attitude error below which the stabilizer requests no RCS torque";
   input Real rate_deadband_rad_s = 0.02
@@ -176,8 +178,11 @@ model Lander
   Real hold_error_y;
   Real hold_error_z;
   Real hold_rate_x;
+  Real hold_approach_x;
   Real hold_rate_y;
+  Real hold_approach_y;
   Real hold_rate_z;
+  Real hold_approach_z;
   Real all_legs_contact;
   Real pad_contact_phase;
   Real upright_contact_gate;
@@ -312,21 +317,39 @@ equation
     1.0 - flight_handoff));
   attitude_position_authority = max(0.0, min(1.0,
     1.0 - max(propulsion_cutoff, pad_contact_phase)));
+  // A saturated PD loop overshoots: far from the target it reaches a rate
+  // that the bounded torque cannot brake before the error closes. The PD law
+  // asks for the rate (kp/kd)*e; cap that rate at sqrt(2*a*|e|), the speed
+  // from which a fraction of the torque authority stops the vehicle exactly
+  // at the target. Near the target (kp/kd)*|e| is the smaller value, so small
+  // corrections keep the plain PD law.
+  hold_approach_x = hold_error_x * noEvent(min(1.0, hold_kd
+    / noEvent(max(1.0e-9, hold_kp)) * sqrt(2.0 * max(0.0, hold_brake_fraction)
+      * max(0.0, hold_torque_limit_nm) / noEvent(max(1.0e-9, controller_inertia_xx))
+      / noEvent(max(1.0e-9, abs(hold_error_x))))));
+  hold_approach_y = hold_error_y * noEvent(min(1.0, hold_kd
+    / noEvent(max(1.0e-9, hold_kp)) * sqrt(2.0 * max(0.0, hold_brake_fraction)
+      * max(0.0, hold_torque_limit_nm) / noEvent(max(1.0e-9, controller_inertia_yy))
+      / noEvent(max(1.0e-9, abs(hold_error_y))))));
+  hold_approach_z = hold_error_z * noEvent(min(1.0, hold_kd
+    / noEvent(max(1.0e-9, hold_kp)) * sqrt(2.0 * max(0.0, hold_brake_fraction)
+      * max(0.0, hold_torque_limit_nm) / noEvent(max(1.0e-9, controller_inertia_zz))
+      / noEvent(max(1.0e-9, abs(hold_error_z))))));
   // Bound the requested torque at the controller/actuator boundary. Without
   // this, a large measured attitude error becomes an impossible torque request
   // that the downstream valve clamp silently clips, invalidating the loop's
   // tuning assumptions and making a recovery sensitive to tiny solver noise.
   hold_torque_x = max(-max(0.0, hold_torque_limit_nm), min(
     max(0.0, hold_torque_limit_nm), attitude_authority * controller_inertia_xx
-      * (attitude_position_authority * hold_kp * hold_error_x
+      * (attitude_position_authority * hold_kp * hold_approach_x
         - hold_kd * hold_rate_x)));
   hold_torque_y = max(-max(0.0, hold_torque_limit_nm), min(
     max(0.0, hold_torque_limit_nm), attitude_authority * controller_inertia_yy
-      * (attitude_position_authority * hold_kp * hold_error_y
+      * (attitude_position_authority * hold_kp * hold_approach_y
         - hold_kd * hold_rate_y)));
   hold_torque_z = max(-max(0.0, hold_torque_limit_nm), min(
     max(0.0, hold_torque_limit_nm), attitude_authority * controller_inertia_zz
-      * (attitude_position_authority * hold_kp * hold_error_z
+      * (attitude_position_authority * hold_kp * hold_approach_z
         - hold_kd * hold_rate_z)));
 
   torque_x = (command_torque_x + hold_torque_x)
