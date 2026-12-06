@@ -60,6 +60,7 @@ impl LayoutJobs {
 
 pub(super) fn request(state: &mut UsdCanvasSessionState) {
     state.layout_revision = state.layout_revision.wrapping_add(1);
+    state.layout_pending = true;
     let nodes = state
         .canvas
         .scene
@@ -438,6 +439,7 @@ pub fn update_layouts(
             let retired = pending.jobs.remove(&id).is_some();
             let requested = state.layout_request.take().is_some();
             if retired || requested {
+                state.layout_pending = false;
                 state.last_error = Some("Diagram layout has no admitted source".into());
             }
             continue;
@@ -458,6 +460,7 @@ pub fn update_layouts(
         if let Some((revision, result)) = completed {
             pending.jobs.remove(&id);
             if state.layout_revision == revision {
+                state.layout_pending = false;
                 match result {
                     Ok(result) => {
                         if let Some(full) = state.expanded_scene.take() {
@@ -505,10 +508,10 @@ pub fn update_layouts(
                         if let Some((center, zoom)) = state.navigation_restore.take() {
                             state.frame_request =
                                 Some(super::navigation::FrameTarget::Viewport(center, zoom));
-                        } else if !matches!(
-                            state.frame_request,
-                            Some(super::navigation::FrameTarget::Node(_))
-                        ) {
+                        } else if state.frame_request.is_none() && state.viewport_is_system_fit() {
+                            // The new layout moves cards, so refit an overview
+                            // the user has not navigated away from. A pending
+                            // request is consumed as authored.
                             state.frame_request = Some(super::navigation::FrameTarget::System);
                         }
                     }

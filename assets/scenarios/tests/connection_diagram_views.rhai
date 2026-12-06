@@ -4,8 +4,8 @@
 // view-file reader's own unit test.
 const TEST_KIND = "editor";
 const VIEW = "Diagram contract";
-const SAVED_VIEW = ".lunco/tests/connection_diagram_views.toml";
-const MISSING_VIEW = ".lunco/tests/connection_diagram_views_absent.toml";
+const SAVED_VIEW = ".lunco/tests/connection_diagram_views.lunco-view.toml";
+const MISSING_VIEW = ".lunco/tests/connection_diagram_views_absent.lunco-view.toml";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],

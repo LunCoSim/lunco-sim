@@ -273,8 +273,8 @@ fn on_tick(me, ctx) {
         let center_y = (origin[1] + size[1] * 0.5) / scale;
         // Exercise an axis handle at the image center using measured image
         // bounds, converted from physical pixels to logical window pixels.
-        this.gizmo_start = [center_x, center_y - size[1] * 0.0816];
-        this.gizmo_end = [center_x, center_y - size[1] * 0.1156];
+        this.gizmo_start = [center_x, center_y - size[1] * 0.0816 / scale];
+        this.gizmo_end = [center_x, center_y - size[1] * 0.1156 / scale];
         // Use the image's lower-right margin for a control drag over blank
         // space; it should pan the camera and leave the prim unchanged.
         this.pan_start = [
@@ -310,6 +310,7 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 103 {
+        input_focus(true);
         input_pointer_press("primary", this.gizmo_start[0], this.gizmo_start[1]);
         this.phase = 104;
         this.interaction_frames = 0;
@@ -389,6 +390,7 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 107 {
+        input_focus(true);
         input_pointer_press("primary", this.pan_start[0], this.pan_start[1]);
         this.phase = 108;
         this.interaction_frames = 0;

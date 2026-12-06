@@ -128,6 +128,12 @@ Use `KeyF` for the default action binding only after checking the active
 `input_binding(...)` rather than assuming a physical key. Use a secondary
 pointer event for context menus. Do not combine press and release events in
 one same-frame script step when testing focus, modifier state, or picking.
+Simulation ticks are not rendered frames: pace each phase with the prelude
+behavior `next_input_frame()`, which waits for a new `engine-health`
+`engine_revision` (declare `ReadExposures` in `query_reads`). Commands are
+admitted before paint, so a press, move and release each need their own frame.
+A drag owner cancels an in-flight gesture while the window is unfocused, as a
+real first click focuses the window; send `input_focus(true)` before the press.
 After the menu has been painted, query `InspectSceneContextMenu`, find the
 visible action by its label, and inject the click at its reported `center`.
 Each item also reports its tool and hook. The center is absent until painted.

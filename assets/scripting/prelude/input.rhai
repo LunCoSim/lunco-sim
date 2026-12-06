@@ -20,6 +20,40 @@ fn pointer_intent(context, name) {
 // express a gesture or workflow (for example: press Alt, click terrain,
 // release Alt). The event maps use the reflected enum's externally tagged
 // shape, so Rhai and API callers share exactly the same typed contract.
+// Injected input reaches egui and picking only when a frame is rendered, and
+// rendered frames are not simulation ticks. `next_input_frame()` is a task
+// node that completes after two engine-health revisions, so consecutive
+// injected events land in distinct rendered frames on any display or GPU.
+// Callers declare `ReadExposures` in their query reads.
+fn input_frame_revision() {
+    let result = query("ReadExposures", #{ surface: "engine-health" });
+    if result == () || result.surfaces == () { return (); }
+    let surface = result.surfaces["engine-health"];
+    if surface == () || surface.properties == () { return (); }
+    surface.properties.engine_revision
+}
+
+fn begin_input_frame_boundary(me) {
+    this.input_frame_samples = 0;
+    this.input_frame_revision = input_frame_revision();
+}
+
+fn advance_input_frame_boundary(me) {
+    let revision = input_frame_revision();
+    if revision != () && revision != this.input_frame_revision {
+        this.input_frame_revision = revision;
+        this.input_frame_samples += 1;
+    }
+}
+fn input_frame_boundary_reached(me) { this.input_frame_samples > 1 }
+
+fn next_input_frame() {
+    seq([
+        once(Fn("begin_input_frame_boundary")),
+        step(Fn("advance_input_frame_boundary"), Fn("input_frame_boundary_reached")),
+    ])
+}
+
 fn input_state_name(state) {
     if state == "pressed" { return "Pressed"; }
     if state == "released" { return "Released"; }
@@ -31,6 +65,13 @@ fn input_button_name(button) {
     if button == "secondary" || button == "right" { return "Secondary"; }
     if button == "middle" { return "Middle"; }
     button
+}
+
+// A user's press first gives the window OS focus; gesture owners cancel an
+// in-flight drag when the window is unfocused. Automation that performs a
+// pointer gesture establishes that focus explicitly through the same event.
+fn input_focus(focused) {
+    cmd("InjectWindowInput", #{ event: #{ Focus: #{ focused: focused } } })
 }
 
 fn input_key(key, state) {
