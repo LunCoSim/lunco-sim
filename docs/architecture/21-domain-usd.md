@@ -729,7 +729,10 @@ backend-neutral `lunco_core::ModelStateRevision`. This is only an invalidation
 signal: USD does not know whether the attached tool is Modelica, Rhai, physics,
 or another backend, and it never issues a backend-specific rebuild request.
 Each owner observes the revision and chooses its own lifecycle while the
-instance override remains separate from the referenced source asset.
+instance override remains separate from the referenced source asset. Co-simulation
+registers this as the `usd-sim-cosim.program-inputs` live-edit owner for
+`inputs:*` on a Modelica `LunCoProgramAPI` prim: the live projector keeps the instance
+entity, and the owner advances the revision and rewires input defaults.
 
 For modeling and scene tests, `RestartScene` is the supported full-reload boundary.
 It clears the old USD-derived entities and worker state, reloads the stage, then

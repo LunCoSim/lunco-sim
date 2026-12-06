@@ -8,7 +8,7 @@
 def Xform "World"
 {
     def Xform "Partial" (
-        references = @twin://initial_usd_composition_default/partial.usda@
+        references = @./partial.usda@
     )
     {
     }

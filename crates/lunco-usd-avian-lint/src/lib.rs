@@ -159,8 +159,9 @@ fn subtree_has_collider(reader: &StageView<'_>, sorted: &[String], path: &str) -
 /// authored total of its own, with the number of enabled colliders that carry
 /// it. UsdPhysics counts only enabled colliders toward a body's implicit mass,
 /// so a part with none contributes nothing. Colliders inside a nested body
-/// belong to that body, and a `LunCoMassContributionAPI` prim is an explicit
-/// point mass rather than a collider part.
+/// belong to that body. A `LunCoMassContributionAPI` prim is an explicit point
+/// mass rather than a collider part (`point_mass`); it must contain no
+/// colliders, whatever its body authors.
 fn mass_part_facts(
     reader: &StageView<'_>,
     paths: &[SdfPath],
@@ -179,10 +180,11 @@ fn mass_part_facts(
     let mut parts = Vec::new();
     for p in paths {
         let path = p.to_string();
-        // An explicit point mass is projected by its own owner, not through colliders.
-        if bodies.contains(&path) || reader.has_api_schema(p, "LunCoMassContributionAPI") {
+        if bodies.contains(&path) {
             continue;
         }
+        // An explicit point mass is projected by its own owner, not through colliders.
+        let point_mass = reader.has_api_schema(p, "LunCoMassContributionAPI");
         let Some(body) = host_body(bodies, &path) else {
             continue;
         };
@@ -193,7 +195,7 @@ fn mass_part_facts(
                 lunco_usd_avian_reader::read_authored_real(reader, &body, ptok::PHYSICS_MASS).ok()
             })
             .flatten();
-        if body_mass.is_some_and(|mass| mass != 0.0) {
+        if !point_mass && body_mass.is_some_and(|mass| mass != 0.0) {
             continue;
         }
         let mass = match lunco_usd_avian_reader::read_authored_real(reader, p, ptok::PHYSICS_MASS) {
@@ -215,6 +217,7 @@ fn mass_part_facts(
             ("body", H::str(body)),
             ("mass", H::Float(mass)),
             ("enabled_colliders", H::Int(colliders as i64)),
+            ("point_mass", H::Bool(point_mass)),
         ]));
     }
     parts

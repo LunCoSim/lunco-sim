@@ -271,7 +271,9 @@ an authored `physics:mass` owns the total mass of the colliders below it
 and an authored inertia, principal frame or centre on that part prim is
 rejected. A massed part therefore needs at least one enabled collider: UsdPhysics
 counts only enabled colliders toward a body's mass, so a massed part without one
-contributes nothing, and the `mass-without-collider` lint reports it. A
+contributes nothing, and the `mass-without-collider` lint reports it. An
+explicit `LunCoMassContributionAPI` point mass is the opposite case: it must
+contain no colliders (`mass-contribution-with-collider`). A
 vehicle whose root omits `physics:mass` gets its mass, centre and inertia from
 its parts. The bundle does not infer a rigid body or joint;
 use the explicit body/joint/mount planners when the part is movable. A

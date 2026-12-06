@@ -8,16 +8,16 @@
 // Presentation policy is intentionally tunable here. These are diagram
 // coordinates, extents, and typography choices—not Rust/runtime behavior.
 const UNIT_POSITION_SCALE = 2;
-const HUB_X = -170;
+export const HUB_X = -170;
 const CAUSAL_HUB_X = -650;
 const CAUSAL_HUB_ROW_SPACING = 200;
-const BUS_Y = 0;
-const BRANCH_FIRST_X = 180;
+export const BUS_Y = 0;
+export const BRANCH_FIRST_X = 180;
 const BRANCH_LEFT_X = -360;
 const BRANCH_LEFT_FIRST_ROW_Y = -80;
 const BRANCH_RIGHT_FIRST_ROW_Y = 80;
 const BRANCH_COLUMN_SPACING = 180;
-const BRANCH_ROW_SPACING = 240;
+export const BRANCH_ROW_SPACING = 240;
 const BUS_RAIL_MARGIN = 35;
 
 const MEMBER_EXTENT_MARGIN_Y = 240;

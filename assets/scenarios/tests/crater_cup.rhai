@@ -1,5 +1,11 @@
 import "lunco://scripting/tools/engineering_units" as engineering_units;
 // Drive both lanes against the same physics and scoring scripts shipped in the demo.
+
+// The CraterWorks array's rated output: 18 m^2 at 24 % efficiency under the
+// 1361 W/m^2 solar constant (LunCo.Electrical.SolarPanel peak_power_rating_w).
+// An array aimed at the sun reaches it; the flat array sees sin(elevation).
+const ARRAY_RATED_W = 18.0 * 0.24 * 1361.0;
+
 fn simulation_dependencies(me, ctx) {
     let scout = find_path("/World/Scout");
     let comet = find_path("/World/Comet");
@@ -131,14 +137,18 @@ fn on_tick(me, ctx) {
             (this.left_fl-this.max_heading).abs()<0.001 && (this.right_fr+this.max_heading).abs()<0.001 &&
             this.left_fl < this.left_stop && this.right_fr > this.right_stop,
             "Comet reaches its authored full-lock heading inside the mechanical stops in both directions"),
-        t_true(this.flat > 3480 && this.flat < 3700 && this.max_w > 4250 && this.max_w <= 4320.1 && this.tilted < 0.72,
+        t_true(this.flat > 3480 && this.flat < 3700 && this.max_w > 0.95 * ARRAY_RATED_W && this.max_w <= ARRAY_RATED_W + 0.1 && this.tilted < 0.72,
             "aiming the physical array raises terminal output from " + this.flat + " to " + this.max_w + " W, up.y=" + this.tilted),
         t_true(this.initial_mass == 0.0 && this.production > 1.8 && this.tote_motion > 0.25,
             "manual jog packs material and advances a tote, displacement " + this.tote_motion),
         t_true((this.held_mass - this.stopped_at).abs() < 0.001 && this.idle_w < 0.001,
             "releasing the jog control holds delivered mass while the array stays live"),
-        t_true((get(this.line,"packed_kg") - 24.0 - get(find_path("/World/RelayPlant"),"samples_kg")).abs() < 0.03 && get(this.line,"line_w") < 0.1,
-            "a full hopper delivers twelve 2 kg packs and shuts off the load"),
+        // The relay keeps delivering refinery samples to the same hopper, so
+        // the line never idles completely: it packs the 24 kg batch and then
+        // only the few grams of samples in flight.
+        t_true((get(this.line,"packed_kg") - 24.0 - get(find_path("/World/RelayPlant"),"samples_kg")).abs() < 0.03
+                && get(this.line,"hopper_kg") < 0.005,
+            "a full hopper delivers twelve 2 kg packs and keeps pace with received samples, hopper=" + get(this.line,"hopper_kg") + " kg"),
         t_true(top != () && top[1] > 4.20 && top[1] < 4.40,
             "dropped test ball settles on the sieve lid at " + top),
         t_true(this.crest, "Comet clears the launch ramp"),

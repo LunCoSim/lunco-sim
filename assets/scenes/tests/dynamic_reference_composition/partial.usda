@@ -10,7 +10,7 @@ def Xform "World"
 }
 
 def Xform "Partial" (
-    prepend references = @twin://dynamic_reference_composition/missing.usda@
+    prepend references = @./missing.usda@
 )
 {
 }

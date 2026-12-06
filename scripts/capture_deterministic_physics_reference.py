@@ -45,7 +45,10 @@ def capture(profile, expected, reference, port, log, require_pass=False):
                  '--tick-hz', str(parameters['tick_hz']), '--determinism-reference', str(reference)]
     os.environ.update(LUNCOSIM_EPHEMERAL_SETTINGS='1', LUNCOSIM_ISOLATED_RUN='1',
                       LUNCOSIM_CONFIG=str(log) + '.config')
+    # A comparison-only mismatch ends the run with exit 1; the checks below
+    # classify the verdict after the process exits.
     with ProductionSession(port, subcommand='test', require_readiness=False,
+                           expected_exit_codes=(0, 1),
                            extra_args=arguments, log_path=log) as session:
         pid = session.process.pid
         if Path(f'/proc/{pid}/cwd').resolve() != ROOT or Path(f'/proc/{pid}/exe').resolve() != BINARY.resolve():

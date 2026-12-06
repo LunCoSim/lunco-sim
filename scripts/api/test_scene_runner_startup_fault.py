@@ -18,7 +18,7 @@ def main():
                       LUNCOSIM_CONFIG=str(args.log.resolve()) + '.config')
     scene = 'assets/scenes/base/scene_runner_startup_fault.usda'
     with ProductionSession(args.port, subcommand='test', require_readiness=False,
-                           expected_exit_code=1,
+                           expected_exit_codes=(1,),
                            extra_args=('--scene', scene, '--threads', '1'), log_path=args.log) as session:
         pid = session.process.pid
         if Path(f'/proc/{pid}/cwd').resolve() != ROOT or Path(f'/proc/{pid}/exe').resolve() != BINARY.resolve():

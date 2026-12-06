@@ -1,8 +1,36 @@
-// Contract tests for the shipped acausal-network policy.
-//
-// The Rust host supplies composed USD facts and only invokes this function.
-// Policy decisions stay testable here, so changing the visual layout or the
-// generated equations does not require a Rust test rewrite.
+// Production gate for the shipped acausal-network layout policy. The
+// policy's diagram decisions are pure functions over composed network facts,
+// so this scenario imports the policy module and checks its layout and route
+// geometry directly. Whole-source synthesis runs only in its owner-supplied
+// Twin lifecycle preparation context and is exercised by every generated rover.
+import "lunco://scripting/policy/synth_acausal_network" as synth;
+
+const TEST_KIND = "headless";
+
+fn simulation_dependencies(me, ctx) {
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: [],
+       required_inputs: [] }
+}
+
+// Completes hand-written fixtures with the connector facts the host supplies:
+// every component declares one electrical pin, and every edge joins those pins.
+fn pin_facts(net) {
+    let components = [];
+    for component in net.components {
+        component.declared_connectors = ["p"];
+        component.connector_types = #{ p: "LunCo.Electrical.Pin" };
+        components.push(component);
+    }
+    let connections = [];
+    for edge in net.connections {
+        edge.left_connector = "p";
+        edge.right_connector = "p";
+        connections.push(edge);
+    }
+    net.components = components;
+    net.connections = connections;
+    net
+}
 
 fn require(condition, message) {
     if !condition { throw message; }
@@ -28,38 +56,6 @@ fn require_connection(connections, left_path, right_path, message) {
     throw message;
 }
 
-fn test_generated_acausal_policy(net) {
-    let result = synthesize(net);
-    let source = result.source;
-
-    require(source.contains("model " + net.model_name), "root model is missing");
-    require(source.contains("connect("), "acausal topology is missing");
-    require(source.contains("LunCo.Electrical.Battery"), "battery class is missing");
-    require(source.contains("LunCo.Electrical.DCMotor"), "motor class is missing");
-    require(source.contains("drive_left"), "boundary input equation is missing");
-    require(!source.contains("%name"), "opaque generated instance labels leaked into the UI");
-    require(source.contains("Rig network"), "root diagram title is missing");
-    require(source.contains("POWER BUS"), "unit bus annotation is missing");
-    require(source.contains("fontSize=22"), "diagram title font is too small");
-    require(source.contains("fontSize=18"), "power bus label font is too small");
-    require(source.contains("network_system"), "single-unit instance name is not readable");
-    require(source.contains("model " + net.model_name + "_NetworkSystem"),
-        "single-unit class name must be readable and unique to its generated root");
-    require(!source.contains("Unit_" + net.model_name), "encoded unit class name leaked into the UI");
-    require(!source.contains("Generated unit"), "poster-like unit icon leaked into Modelica");
-    require(!source.contains("COMPOSED TOPOLOGY"), "poster graphics leaked into Modelica");
-    require(!source.contains("\\n"), "literal escaped newlines leaked into Modelica");
-
-    require(result.source_roots.contains("LunCo"), "policy did not report its source root");
-    require(result.units.len > 0, "policy emitted no generated unit");
-    require(result.layout.units.len == result.units.len, "unit layout is incomplete");
-    require(result.layout.members.len == net.components.len, "member layout is incomplete");
-    require(result.member_output_aliases.len == net.member_outputs.len,
-        "member output promotion is incomplete");
-    test_topology_roles_put_sources_opposite_loads();
-    true
-}
-
 fn test_repeated_power_components() {
     let components = [];
     components.push(#{ path: "/Rig/Battery_A", class: "LunCo.Electrical.Battery" });
@@ -74,7 +70,7 @@ fn test_repeated_power_components() {
         components: components,
         connections: connections
     };
-    let layout = visual_layout(net, []);
+    let layout = synth::visual_layout(pin_facts(net), []);
     require(layout.members.len == 4, "repeated power members must all be placed");
     require(layout.members[0].path != layout.members[1].path,
         "repeated batteries must retain distinct identities");
@@ -92,8 +88,8 @@ fn test_repeated_power_components() {
     }
     require_no_overlap(layout, "/Rig/Battery_A",
         "repeated power members must not overlap");
-    let hub = position(layout, "/Rig/Battery_A");
-    require(hub.x == HUB_X && hub.y == BUS_Y,
+    let hub = synth::position(layout, "/Rig/Battery_A");
+    require(hub.x == synth::HUB_X && hub.y == synth::BUS_Y,
         "highest-incidence topology member must own the bus hub position");
     true
 }
@@ -128,20 +124,20 @@ fn test_topology_roles_put_sources_opposite_loads() {
         components: components,
         connections: connections
     };
-    let layout = visual_layout(net, []);
+    let layout = synth::visual_layout(pin_facts(net), []);
     require_connection(connections, "/Rig/Battery", "/Rig/Solar",
         "the source must be connected to the storage hub");
-    let battery = position(layout, "/Rig/Battery");
-    let solar = position(layout, "/Rig/Solar");
-    let motor_a = position(layout, "/Rig/Motor_A");
-    let motor_b = position(layout, "/Rig/Motor_B");
-    require(battery.x == HUB_X && battery.y == BUS_Y,
+    let battery = synth::position(layout, "/Rig/Battery");
+    let solar = synth::position(layout, "/Rig/Solar");
+    let motor_a = synth::position(layout, "/Rig/Motor_A");
+    let motor_b = synth::position(layout, "/Rig/Motor_B");
+    require(battery.x == synth::HUB_X && battery.y == synth::BUS_Y,
         "storage hub must remain at the topology center");
-    require(solar.x < power_rail_x(),
+    require(solar.x < synth::power_rail_x(),
         "source components must occupy the source bank");
-    require(motor_a.x >= BRANCH_FIRST_X && motor_b.x >= BRANCH_FIRST_X,
+    require(motor_a.x >= synth::BRANCH_FIRST_X && motor_b.x >= synth::BRANCH_FIRST_X,
         "load components must occupy the opposite load bank");
-    require(solar.x < power_rail_x() && motor_a.x > power_rail_x(),
+    require(solar.x < synth::power_rail_x() && motor_a.x > synth::power_rail_x(),
         "source and load banks must be separated by the visual bus");
     require(solar.y != motor_a.y && solar.y != motor_b.y,
         "source and load banks must not share a horizontal lane");
@@ -175,7 +171,7 @@ fn test_many_power_components() {
         components: components,
         connections: connections
     };
-    let layout = visual_layout(net, []);
+    let layout = synth::visual_layout(pin_facts(net), []);
     require(layout.members.len == 10, "large power layout lost a member");
     let motor_positions = [];
     for item in layout.members {
@@ -186,13 +182,13 @@ fn test_many_power_components() {
         }
     }
     require(motor_positions.len == 8, "large power layout lost a motor");
-    let hub = position(layout, "/Rover/Battery");
-    require(hub.x == HUB_X && hub.y == BUS_Y,
+    let hub = synth::position(layout, "/Rover/Battery");
+    require(hub.x == synth::HUB_X && hub.y == synth::BUS_Y,
         "large topology layout must anchor the highest-incidence member");
     for item in layout.members {
         if item.path != "/Rover/Battery" {
-            let on_left = item.x < power_rail_x();
-            let on_right = item.x >= BRANCH_FIRST_X;
+            let on_left = item.x < synth::power_rail_x();
+            let on_right = item.x >= synth::BRANCH_FIRST_X;
             require(on_left || on_right,
                 "topology branches must leave the bus on a declared side");
         }
@@ -217,14 +213,19 @@ fn test_many_power_components() {
     }
     require(motor_x.len > 1,
         "repeated motors must use multiple compact columns");
-    require(max_motor_y - min_motor_y <= BRANCH_ROW_SPACING * 2,
+    require(max_motor_y - min_motor_y <= synth::BRANCH_ROW_SPACING * 2,
         "repeated motors must stay within a compact grid height");
-    let motor_wire = power_bus_annotation(
+    let motor_wire = synth::power_bus_annotation(
         #{ left_path: "/Rover/Battery", right_path: "/Rover/Motor_0" },
         layout
     );
-    require(motor_wire.contains("{-73,0}") && motor_wire.contains("{-73,80}"),
+    let motor = synth::position(layout, "/Rover/Motor_0");
+    let feeder = synth::branch_feeder_x(motor.x, synth::power_rail_x()).to_string();
+    require(motor_wire.contains("{" + feeder + "," + synth::BUS_Y + "}")
+        && motor_wire.contains("{" + feeder + "," + motor.y + "}"),
         "power wiring must use the motor bank feeder lane");
+    require(motor_wire.contains("thickness=") && !motor_wire.contains("color="),
+        "power routes keep their stroke and leave colour to the connector projection");
     true
 }
 
@@ -251,12 +252,31 @@ fn test_multi_unit_layout_uses_local_coordinates() {
     let units = [];
     units.push(unit_a);
     units.push(unit_b);
-    let layout = visual_layout(net, units);
-    let source_a = position(layout, "/Rig/Source_A");
-    let source_b = position(layout, "/Rig/Source_B");
+    let layout = synth::visual_layout(pin_facts(net), units);
+    let source_a = synth::position(layout, "/Rig/Source_A");
+    let source_b = synth::position(layout, "/Rig/Source_B");
     require(source_a.x == source_b.x && source_a.y == source_b.y,
         "independent unit diagrams must reuse their local coordinate system");
-    require(unit_position(layout, "NetworkUnit_1").x != unit_position(layout, "NetworkUnit_2").x,
+    require(synth::unit_position(layout, "NetworkUnit_1").x != synth::unit_position(layout, "NetworkUnit_2").x,
         "root unit instances must retain distinct positions");
     true
+}
+
+fn check(name) {
+    let failure = "";
+    try {
+        Fn(name).call();
+    } catch (error) {
+        failure = name + ": " + error;
+    }
+    failure
+}
+
+fn on_start(me, ctx) {
+    let checks = [];
+    for name in ["test_repeated_power_components", "test_topology_roles_put_sources_opposite_loads",
+                 "test_many_power_components", "test_multi_unit_layout_uses_local_coordinates"] {
+        checks.push(check(name));
+    }
+    report_verdict(checks, "GENERATED ACAUSAL POLICY", "GENERATED_ACAUSAL_POLICY");
 }

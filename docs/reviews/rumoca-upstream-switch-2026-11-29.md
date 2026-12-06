@@ -1,58 +1,41 @@
-# Rumoca upstream switch — open failures (2026-11-29)
+# Rumoca upstream switch — open failures (2026-11-29, updated 2026-12-06)
 
 All Rumoca packages pin upstream
-[CogniPilot/rumoca](https://github.com/CogniPilot/rumoca)
-`c4450c80142209756ac2fd489e57bb408e1ee09f` (0.11.0), replacing the
-LunCoSim fork pin `b5403af2a4a9ddae2422d1e215f8ec024a323099`. The workspace
-compiles with no API changes.
+[CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main` at
+`860968aa04fb9952cdf2a476821195f172939dbf` (0.11.0). Every change from the
+former LunCoSim fork pin `44f34f7c1434370f74fe6139360f316d5c11a512` is in
+upstream: PRs #842 and #880–#886, and the input-admission tracing,
+loop-defined array and matched-row subscript changes, which upstream `main`
+already contains. The workspace compiles with no API changes.
 
-## Evidence
+## Unit tests on the upstream pin
 
-Every failure below reproduces identically on the previous fork pin, so none
-was introduced by the switch:
+`cargo test` over lunco-modelica-{api,assets,ast,compiler,core,document,
+execution,index,runner,runtime,solver,source-roots,telemetry,worker},
+lunco-sysml-modelica, lunco-mobility and lunco-scene-validation passes. The
+structural-override provenance failures were fixed upstream (#842). The
+LunCoSim-owned failures were fixed at their owners:
 
-- Unit tests (`-p` lunco-modelica-{api,assets,ast,compiler,core,document,
-  execution,index,runner,runtime,solver,source-roots,telemetry,worker},
-  lunco-sysml-modelica, lunco-mobility, lunco-scene-validation): the same 9
-  failures on both pins.
-- Production scenes (`target/debug/luncosim test --scene … --threads 1
-  --jitter 0`): 17 of 30 Modelica-related scenes pass; the same 13 fail on both
-  pins with identical verdict details (for example, bit-identical rover
-  coordinates in `descent_lander_runtime`).
+- `resolve_requested_class` splits paths with the quote-aware
+  `lunco_modelica_ast::modelica_path_parts`, so `'A.B'` stays one identifier.
+- `rumoca_adapter::component_declarations` reports a class as unresolved when
+  any transitive `extends` base is neither a session class nor a predefined
+  type; Rumoca's member query silently omits an unresolved base's members.
+- The diagram snapshot test asserts captured content, not the `Arc` identity of
+  a cache that no longer exists.
+- The prepared-cache key test builds `SimOptions` through the canonical
+  `rumoca_options` builder.
+- The test-discovery fixture reads a `lunco://` source from the library assets
+  root; `assets/.cache` is not a cache root.
 
-## TBD — unit tests
+## Scene gates on the upstream pin
 
-| Test | Failure | Owner (preliminary) |
-|---|---|---|
-| `lunco-modelica-compiler` `checked_interface_owns_conditional_presence_units_bounds_and_state_observables` | ToDae: "DAE provenance references an unknown source" | Rumoca: `Session::set_structural_overrides` keeps the cached planning tree whose source map lacks the override source |
-| `lunco-modelica-compiler` `compiled_source_identity_includes_rumoca_structural_override_bytes` | same | same |
-| `lunco-modelica-worker` `structural_bindings_compile_before_tunable_lowering_and_keep_cache_variants` | same | same |
-| `lunco-modelica-core` `resolve_requested_class_handles_qualified_leaf_unknown_and_ambiguous` | quoted identifier `'A.B'` split at its dot | LunCoSim: uses quote-unaware `rumoca_core` path helpers; `lunco_modelica_ast::modelica_path_parts` is quote-aware |
-| `lunco-modelica-core` `inherited_icon_uses_the_declaring_scope` | `extends Base` ignores enclosing `import Base = Imported` | LunCoSim `rumoca_adapter` lexical walk does not ask enclosing scopes (Rumoca answers per class import map) |
-| `lunco-modelica-assets` `index_uses_resolved_ports_and_reports_invalid_declarations` | `extends Missing` indexed as Resolved | LunCoSim `rumoca_adapter::component_declarations` accepts members when a base is unresolved |
-| `lunco-modelica-core` `snapshot_rejects_invalid_types_and_tracks_session_revision` | asserts `Arc` identity of repeated captures | Test asserts the retired fork query's cached `Arc` |
-| `lunco-modelica-worker` test `sim_options_are_built_only_by_the_canonical_builders` | `SimOptions::default()` in `worker/cache/prepared.rs` unit test | LunCoSim test fixture |
-| `lunco-scene-validation` `composed_test_sources_use_prepared_asset_context` | fixture writes `assets/.cache/...`; shared cache is `~/.lunco/cache` | LunCoSim test fixture |
+The full headless suite (184 scenes, `--threads 1 --jitter 0 --max-ticks 36000`
+with the maintained determinism reference) passes except:
 
-The three "DAE provenance references an unknown source" failures were fixed on
-2026-12-02 in the LunCoSim Rumoca fork: a strict compile maps the session's
-current structural-override sources instead of the planning tree's old map.
-
-## TBD — scene gates
-
-`luncosim test --list` (and therefore `scripts/run_scene_tests.sh`) fails:
-`dynamic_reference_composition/initial_allow.usda` references
-`twin://dynamic_reference_composition/…`, but its `twin.toml` declares a
-`uuid`, so the Twin's logical identity is `uuid-…`.
-`initial_usd_composition_default` has the same pattern.
-
-| Scene | Failure |
+| Scene | Status |
 |---|---|
-| `cosim_chain` | Python amplifier did not publish the expected gain-scaled signal |
-| `modelica_drive_law` | gate could not acquire manual authority |
-| `modelica_source_target` | `SourceLibrary.mo` contains no runnable class (terminal fault) |
-| `modelica_telemetry_replacement` | editor test (`TEST_KIND = "editor"`); was run headless, rerun windowed |
-| `connection_units`, `modelica_runtime_contracts`, `simulation_core_contracts`, `simulation_core_contracts_z_up`, `simulation_core_third_physics` | no verdict within 36000 ticks |
-| `battery_empty_actuator` | Rhai `on_tick`: "Length of string too large" |
-| `simulation_core_mass_invalid`, `simulation_core_mass_units_invalid` | fail during scene preparation; confirm whether they are standalone tests or negative fixtures once `--list` works |
-| `descent_lander_runtime` | descent/deployment/course did not finish in 480 s |
+| `cosim_chain` | needs the optional `python` feature build; the default binary reports the Python program inert |
+| `continuous_articulated_mass` | pre-existing articulated continuous-contact defect (2026-11-05 review) |
+| `crater_relay` | the plant draws up to 300 kW from the battery whenever it has work, so with a working relay the battery never charges within the 270 s run; the plant energy policy needs a decision |
+| `multi_rover_stress_4/8/20` | the maintained reference predates the battery power variant's Battery variables. A regenerated candidate captures exact pairs for every profile, but its `scene-20-default` replay fails: one `on_tick` callback emits its final-sample evidence at both SimTick 780 and 781, so the simulation tick advances while a script hook runs under default threading. The reference is not replaced until that ordering defect is fixed |
