@@ -1,31 +1,41 @@
-//! Routing of commands between the simulation World and the window World.
+//! Routing of commands and queries between the simulation World and the
+//! window World.
 //!
-//! A host that runs one World executes every command there. A host that runs
-//! two installs one [`CommandRoute`] end in each ([`command_route`]). The
-//! window World runs the window-owned commands the host lists for it; the
-//! simulation end routes exactly those, and the window end routes every
-//! simulation-owned command. Every other command runs in the World that
-//! receives it, so a host whose window World serves only part of the window
-//! surface keeps the rest where its handlers are installed. A routed command
-//! crosses with its typed params and origin and is validated and executed by
-//! the owner; its outcome crosses back under the caller's command id, so
-//! `cmd()` callers and transports read it from their own `CommandResults` as
-//! they do for a local command.
+//! A host that runs one World executes every command and query there. A host
+//! that runs two installs one [`CommandRoute`] end in each ([`command_route`]).
+//! The window World serves the window-owned commands and queries the host
+//! lists for it; the simulation end routes exactly those. The window end
+//! routes every simulation-owned command, and every query it does not serve
+//! itself. Every other command runs in the World that receives it, so a host
+//! whose window World serves only part of the window surface keeps the rest
+//! where its handlers are installed.
+//!
+//! A routed command crosses with its typed params and origin and is validated
+//! and executed by the owner; its outcome crosses back under the caller's
+//! command id, so `cmd()` callers and transports read it from their own
+//! `CommandResults` as they do for a local command. A routed query crosses with
+//! its typed params; the owner runs its provider at admission and the
+//! provider's result crosses back. A transport caller receives it on its
+//! request correlation; an in-process caller reads it from [`QueryAnswers`]
+//! under the id it requested with ([`request_query`]).
 //!
 //! Both directions are unbounded `crossbeam_channel`s drained with
 //! `try_recv`: neither World waits for the other. Each World admits routed
 //! messages in `First`; in the simulation World that is before its fixed
-//! steps, so a routed command lands on a tick boundary.
+//! steps, so a routed command or query lands on a tick boundary.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
-use lunco_api_core::ApiValue;
+use lunco_api_core::{ApiErrorCode, ApiValue};
 use lunco_core::{CommandOrigin, CommandOutcome, CommandResults, WorldOwner};
 
 use crate::discovery::find_api_command;
-use crate::executor::{ApiCommandEvent, ApiIdCounter, DeferredCommands, emit_command_response};
+use crate::executor::{
+    ApiCommandEvent, ApiIdCounter, ApiResponseEvent, DeferredCommands, emit_command_response,
+};
+use crate::queries::{ApiQueryError, ApiQueryRegistry, ApiQueryResult, execute_query_value};
 
 enum RouteMessage {
     /// A command the sending World does not own.
@@ -43,15 +53,32 @@ enum RouteMessage {
         id: u64,
         outcome: Option<CommandOutcome>,
     },
+    /// A query the sending World does not serve, under a route-local id.
+    Query {
+        name: String,
+        params: ApiValue,
+        id: u64,
+    },
+    /// The provider result of a routed query, under its route-local id.
+    Answer { id: u64, result: ApiQueryResult },
+}
+
+/// Who waits for the answer of a routed query.
+#[derive(Clone, Copy, Debug)]
+pub enum QueryCaller {
+    /// A transport request, answered on its correlation id.
+    Transport(u64),
+    /// An in-process caller that reads [`QueryAnswers`] under this id.
+    InProcess(u64),
 }
 
 /// One World's end of a command route.
 #[derive(Resource)]
 pub struct CommandRoute {
     owner: WorldOwner,
-    /// Window-owned commands the window World serves. The simulation end
-    /// routes these; the window end runs them.
-    window_commands: HashSet<String>,
+    /// Window-owned commands and queries the window World serves. The
+    /// simulation end routes these; the window end runs them.
+    window_served: HashSet<String>,
     sender: Sender<RouteMessage>,
     receiver: Receiver<RouteMessage>,
     /// Commands this World routed, by caller id, with the transport request
@@ -59,24 +86,30 @@ pub struct CommandRoute {
     sent: HashMap<u64, Option<u64>>,
     /// Commands this World runs for the other World: local id to caller id.
     running: HashMap<u64, u64>,
+    /// Queries this World routed, by route-local id.
+    asked: HashMap<u64, QueryCaller>,
+    next_query: u64,
     closed: bool,
 }
 
 /// Create the simulation end and the window end of one command route.
-/// `window_commands` names the window-owned commands the window World serves.
+/// `window_served` names the window-owned commands and queries the window
+/// World serves.
 pub fn command_route<'a>(
-    window_commands: impl IntoIterator<Item = &'a str>,
+    window_served: impl IntoIterator<Item = &'a str>,
 ) -> (CommandRoute, CommandRoute) {
-    let window_commands: HashSet<String> = window_commands.into_iter().map(str::to_owned).collect();
+    let window_served: HashSet<String> = window_served.into_iter().map(str::to_owned).collect();
     let (to_window, from_simulation) = crossbeam_channel::unbounded();
     let (to_simulation, from_window) = crossbeam_channel::unbounded();
     let end = |owner, sender, receiver| CommandRoute {
         owner,
-        window_commands: window_commands.clone(),
+        window_served: window_served.clone(),
         sender,
         receiver,
         sent: HashMap::new(),
         running: HashMap::new(),
+        asked: HashMap::new(),
+        next_query: 0,
         closed: false,
     };
     (
@@ -95,7 +128,7 @@ impl CommandRoute {
     /// World. A listed window command that is not window-owned is a host
     /// composition error, reported by the dispatcher.
     pub fn routes(&self, command: &str, owner: Option<WorldOwner>) -> Result<bool, String> {
-        let listed = self.window_commands.contains(command);
+        let listed = self.window_served.contains(command);
         if listed && owner != Some(WorldOwner::Window) {
             return Err(format!(
                 "Command '{command}' is listed for the window World but is owned by {owner:?}"
@@ -106,14 +139,157 @@ impl CommandRoute {
             WorldOwner::Window => owner == Some(WorldOwner::Simulation),
         })
     }
+
+    /// Whether this World sends query `name` to the other World. `provider`
+    /// is the owner of this World's registered provider, if it has one. The
+    /// window World registers only the providers it serves, so its end routes
+    /// any query it has no provider for. A listed window query whose provider
+    /// here is not window-owned is a host composition error.
+    pub fn routes_query(&self, name: &str, provider: Option<WorldOwner>) -> Result<bool, String> {
+        let listed = self.window_served.contains(name);
+        if listed && provider.is_some_and(|owner| owner != WorldOwner::Window) {
+            return Err(format!(
+                "Query '{name}' is listed for the window World but is owned by {provider:?}"
+            ));
+        }
+        Ok(match self.owner {
+            WorldOwner::Simulation => listed,
+            WorldOwner::Window => provider != Some(WorldOwner::Window),
+        })
+    }
 }
 
 /// Install one end of a command route. The dispatcher of this App then sends
-/// the commands [`CommandRoute::routes`] selects to the other World.
+/// the commands [`CommandRoute::routes`] selects to the other World, and
+/// query callers send the queries [`CommandRoute::routes_query`] selects.
 pub fn install_command_route(app: &mut App, route: CommandRoute) {
     app.insert_resource(route)
+        .init_resource::<QueryAnswers>()
         .add_systems(First, admit_routed_messages)
         .add_systems(Last, return_routed_outcomes);
+}
+
+/// Whether this World sends query `name` to the other World. A World without
+/// a route serves every query itself.
+pub fn query_routed(world: &World, name: &str) -> Result<bool, String> {
+    let Some(route) = world.get_resource::<CommandRoute>() else {
+        return Ok(false);
+    };
+    let provider = world
+        .get_resource::<ApiQueryRegistry>()
+        .and_then(|registry| registry.get(name))
+        .map(|provider| provider.owner());
+    route.routes_query(name, provider)
+}
+
+/// The most answers [`QueryAnswers`] keeps; older ones are evicted.
+const MAX_QUERY_ANSWERS: usize = 1024;
+
+/// The state of one query an in-process caller requested.
+#[derive(Clone, Debug)]
+pub enum QueryAnswer {
+    /// The World that serves the query has not answered yet.
+    Pending,
+    /// The provider's result.
+    Answered(ApiQueryResult),
+}
+
+/// Answers of the queries in-process callers requested with
+/// [`request_query`], by request id. Bounded like `CommandResults`.
+#[derive(Resource, Default)]
+pub struct QueryAnswers {
+    map: HashMap<u64, QueryAnswer>,
+    order: VecDeque<u64>,
+}
+
+impl QueryAnswers {
+    /// Record the state of request `id`, evicting the oldest past the cap.
+    pub fn insert(&mut self, id: u64, answer: QueryAnswer) {
+        if !self.map.contains_key(&id) {
+            self.order.push_back(id);
+        }
+        self.map.insert(id, answer);
+        while self.order.len() > MAX_QUERY_ANSWERS {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
+            }
+        }
+    }
+
+    /// The state of request `id`, if it is known.
+    pub fn get(&self, id: u64) -> Option<&QueryAnswer> {
+        self.map.get(&id)
+    }
+}
+
+/// Request query `name` for an in-process caller under `id`. A query this
+/// World serves is answered now; a routed one is [`QueryAnswer::Pending`]
+/// until the serving World answers. The answer is read from [`QueryAnswers`].
+pub fn request_query(world: &mut World, name: &str, params: ApiValue, id: u64) {
+    match query_routed(world, name) {
+        Ok(true) => route_query(world, name, params, QueryCaller::InProcess(id)),
+        Ok(false) => {
+            let result = execute_query_value(world, name, &params);
+            answer_query(world, QueryCaller::InProcess(id), result);
+        }
+        Err(message) => answer_query(
+            world,
+            QueryCaller::InProcess(id),
+            Err(ApiQueryError::new(ApiErrorCode::CommandRejected, message)),
+        ),
+    }
+}
+
+/// Send query `name` to the World that serves it. The caller is answered
+/// when that World reports the provider's result, or with a failure if the
+/// route is closed.
+pub fn route_query(world: &mut World, name: &str, params: ApiValue, caller: QueryCaller) {
+    let mut route = world.resource_mut::<CommandRoute>();
+    let id = route.next_query;
+    route.next_query += 1;
+    let sent = !route.closed
+        && route
+            .sender
+            .send(RouteMessage::Query {
+                name: name.to_owned(),
+                params,
+                id,
+            })
+            .is_ok();
+    if sent {
+        route.asked.insert(id, caller);
+        if let QueryCaller::InProcess(id) = caller {
+            world
+                .get_resource_or_init::<QueryAnswers>()
+                .insert(id, QueryAnswer::Pending);
+        }
+        return;
+    }
+    route.closed = true;
+    let message =
+        format!("Query '{name}' is served by the other World, which has closed its route");
+    warn!("[lunco-api] {message}");
+    answer_query(
+        world,
+        caller,
+        Err(ApiQueryError::new(ApiErrorCode::CommandRejected, message)),
+    );
+}
+
+fn answer_query(world: &mut World, caller: QueryCaller, result: ApiQueryResult) {
+    match caller {
+        QueryCaller::Transport(correlation_id) => {
+            world.trigger(ApiResponseEvent {
+                response: crate::queries::query_result_response(result),
+                correlation_id,
+            });
+        }
+        QueryCaller::InProcess(id) => {
+            world
+                .get_resource_or_init::<QueryAnswers>()
+                .insert(id, QueryAnswer::Answered(result));
+        }
+    }
 }
 
 /// The World that owns a registered command.
@@ -188,6 +364,24 @@ fn admit_routed_messages(world: &mut World) {
                     world.resource_mut::<CommandResults>().insert(id, outcome);
                 }
                 emit_command_response(world, correlation_id, id);
+            }
+            RouteMessage::Query { name, params, id } => {
+                let result = execute_query_value(world, &name, &params);
+                let route = world.resource::<CommandRoute>();
+                if !route.closed
+                    && route
+                        .sender
+                        .send(RouteMessage::Answer { id, result })
+                        .is_err()
+                {
+                    close_route(world);
+                }
+            }
+            RouteMessage::Answer { id, result } => {
+                let Some(caller) = world.resource_mut::<CommandRoute>().asked.remove(&id) else {
+                    continue;
+                };
+                answer_query(world, caller, result);
             }
         }
     }
@@ -274,15 +468,17 @@ fn send_outcome(world: &mut World, caller: u64, outcome: Option<CommandOutcome>)
     }
 }
 
-/// The other World dropped its end: fail every command still waiting on it.
+/// The other World dropped its end: fail every command and query still
+/// waiting on it.
 fn close_route(world: &mut World) {
     let mut route = world.resource_mut::<CommandRoute>();
-    if route.closed && route.sent.is_empty() {
+    if route.closed && route.sent.is_empty() && route.asked.is_empty() {
         return;
     }
     route.closed = true;
     route.running.clear();
     let waiting: Vec<(u64, Option<u64>)> = route.sent.drain().collect();
+    let asked: Vec<QueryCaller> = route.asked.drain().map(|(_, caller)| caller).collect();
     warn!("[lunco-api] the other World closed its command route");
     for (id, correlation_id) in waiting {
         world.resource_mut::<CommandResults>().insert(
@@ -290,6 +486,16 @@ fn close_route(world: &mut World) {
             CommandOutcome::Failed("the World that owns this command closed its route".into()),
         );
         emit_command_response(world, correlation_id, id);
+    }
+    for caller in asked {
+        answer_query(
+            world,
+            caller,
+            Err(ApiQueryError::new(
+                ApiErrorCode::InternalError,
+                "the World that serves this query closed its route",
+            )),
+        );
     }
 }
 
@@ -468,6 +674,140 @@ mod tests {
         assert!(matches!(
             outcome(&simulation, 2),
             Some(CommandOutcome::Rejected(_))
+        ));
+    }
+
+    struct WindowQuery;
+    struct SimulationQuery;
+
+    impl crate::queries::ApiQueryProvider for WindowQuery {
+        fn name(&self) -> &'static str {
+            "WindowQuery"
+        }
+        fn owner(&self) -> WorldOwner {
+            WorldOwner::Window
+        }
+        fn execute(&self, _world: &World, params: &ApiValue) -> ApiQueryResult {
+            match params.get("n") {
+                Some(value) => Ok(Some(value.clone())),
+                None => Err(ApiQueryError::new(
+                    ApiErrorCode::DeserializationError,
+                    "missing n",
+                )),
+            }
+        }
+    }
+
+    impl crate::queries::ApiQueryProvider for SimulationQuery {
+        fn name(&self) -> &'static str {
+            "SimulationQuery"
+        }
+        fn owner(&self) -> WorldOwner {
+            WorldOwner::Simulation
+        }
+        fn execute(&self, _world: &World, _params: &ApiValue) -> ApiQueryResult {
+            Ok(Some(ApiValue::Int(60)))
+        }
+    }
+
+    /// A route host that registers only the query provider its World serves.
+    fn query_host(route: CommandRoute) -> App {
+        let owner = route.owner();
+        let mut app = host(route);
+        app.init_resource::<ApiQueryRegistry>();
+        let mut registry = app.world_mut().resource_mut::<ApiQueryRegistry>();
+        match owner {
+            WorldOwner::Simulation => registry.register(SimulationQuery),
+            WorldOwner::Window => registry.register(WindowQuery),
+        }
+        app
+    }
+
+    fn answer(app: &App, id: u64) -> Option<QueryAnswer> {
+        app.world().resource::<QueryAnswers>().get(id).cloned()
+    }
+
+    #[test]
+    fn queries_run_in_the_world_that_serves_them() {
+        let (simulation, window) = command_route(["WindowQuery"]);
+        let mut simulation = query_host(simulation);
+        let mut window = query_host(window);
+
+        request_query(
+            simulation.world_mut(),
+            "WindowQuery",
+            api_value!({ "n": 5 }),
+            1,
+        );
+        request_query(simulation.world_mut(), "WindowQuery", api_value!({}), 2);
+        request_query(simulation.world_mut(), "SimulationQuery", api_value!({}), 3);
+        assert!(matches!(answer(&simulation, 1), Some(QueryAnswer::Pending)));
+        assert!(matches!(
+            answer(&simulation, 3),
+            Some(QueryAnswer::Answered(Ok(Some(ApiValue::Int(60)))))
+        ));
+        request_query(window.world_mut(), "SimulationQuery", api_value!({}), 4);
+        request_query(window.world_mut(), "NoSuchQuery", api_value!({}), 5);
+        assert!(matches!(answer(&window, 4), Some(QueryAnswer::Pending)));
+
+        window.update();
+        simulation.update();
+        window.update();
+        assert!(matches!(
+            answer(&simulation, 1),
+            Some(QueryAnswer::Answered(Ok(Some(ApiValue::Int(5)))))
+        ));
+        assert!(matches!(
+            answer(&simulation, 2),
+            Some(QueryAnswer::Answered(Err(ApiQueryError {
+                code: ApiErrorCode::DeserializationError,
+                ..
+            })))
+        ));
+        assert!(matches!(
+            answer(&window, 4),
+            Some(QueryAnswer::Answered(Ok(Some(ApiValue::Int(60)))))
+        ));
+        assert!(matches!(
+            answer(&window, 5),
+            Some(QueryAnswer::Answered(Err(ApiQueryError {
+                code: ApiErrorCode::CommandNotFound,
+                ..
+            })))
+        ));
+    }
+
+    #[test]
+    fn a_closed_route_fails_waiting_queries() {
+        let (simulation, window) = command_route(["WindowQuery"]);
+        let mut simulation = query_host(simulation);
+        request_query(
+            simulation.world_mut(),
+            "WindowQuery",
+            api_value!({ "n": 1 }),
+            1,
+        );
+        drop(window);
+        simulation.update();
+        assert!(matches!(
+            answer(&simulation, 1),
+            Some(QueryAnswer::Answered(Err(ApiQueryError {
+                code: ApiErrorCode::InternalError,
+                ..
+            })))
+        ));
+        request_query(
+            simulation.world_mut(),
+            "WindowQuery",
+            api_value!({ "n": 1 }),
+            2,
+        );
+        assert!(matches!(
+            answer(&simulation, 2),
+            Some(QueryAnswer::Answered(Err(ApiQueryError {
+                code: ApiErrorCode::CommandRejected,
+                ..
+            })))
         ));
     }
 }

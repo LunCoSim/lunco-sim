@@ -52,7 +52,10 @@ pub use discovery::*;
 pub use executor::*;
 pub use queries::*;
 pub use registry::*;
-pub use route::{CommandRoute, command_owner, command_route, install_command_route};
+pub use route::{
+    CommandRoute, QueryAnswer, QueryAnswers, QueryCaller, command_owner, command_route,
+    install_command_route, query_routed, request_query, route_query,
+};
 pub use subscription::*;
 
 /// Add `plugin` only if a plugin of the same type isn't already present.

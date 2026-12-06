@@ -192,7 +192,12 @@ pub fn execute_query_response(
     world: &World,
     params: &ApiValue,
 ) -> ApiResponse {
-    match provider.execute(world, params) {
+    query_result_response(provider.execute(world, params))
+}
+
+/// Adapt a provider result, local or routed, to the typed API response.
+pub fn query_result_response(result: ApiQueryResult) -> ApiResponse {
+    match result {
         Ok(value) => ApiResponse::Ok { data: value },
         Err(error) => ApiResponse::error(error.code, error.message),
     }
