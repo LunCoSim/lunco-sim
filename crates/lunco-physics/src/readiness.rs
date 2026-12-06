@@ -326,6 +326,10 @@ pub(crate) fn reconcile_frozen_subtrees(
         let mut e = commands.entity(entity);
         if record.body && !object_paused.contains(entity) {
             e.try_remove::<RigidBodyDisabled>();
+            // A held body was at rest only because it was frozen. Restart its
+            // rest timer so the island cannot fall asleep on its first released
+            // step with the time it spent frozen; changing the timer also wakes it.
+            e.try_insert(avian3d::prelude::SleepTimer(0.0));
         }
         if record.collider && !object_paused.contains(entity) && !runtime_disabled.contains(entity)
         {
@@ -431,6 +435,10 @@ mod tests {
             );
         }
 
+        // Time spent frozen is not rest.
+        for e in [hull, wheel] {
+            app.world_mut().entity_mut(e).insert(SleepTimer(1.0));
+        }
         app.world_mut()
             .resource_mut::<ReadinessRegistry>()
             .finish(ticket);
@@ -440,6 +448,7 @@ mod tests {
             assert!(!app.world().entity(e).contains::<RigidBodyDisabled>());
             assert!(!app.world().entity(e).contains::<ColliderDisabled>());
             assert!(!app.world().entity(e).contains::<FrozenForReadiness>());
+            assert_eq!(app.world().get::<SleepTimer>(e).map(|timer| timer.0), Some(0.0));
         }
     }
 
