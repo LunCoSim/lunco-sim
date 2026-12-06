@@ -36,6 +36,7 @@ fn on_start(me, ctx) {
     this.times = [];
     this.lock = 0;
     this.done = false;
+    this.recent_samples = ();
 }
 
 fn on_event(me, evt, ctx) {
@@ -108,7 +109,13 @@ fn on_tick(me, ctx) {
         if !result.ok { throw result.error; }
         this.stage = 4;
     }
+    // Samples received over the final second bound what the press may still hold.
+    if this.recent_samples == () && this.elapsed > 30.0 {
+        this.recent_samples = get(find_path("/World/RelayPlant"),"samples_kg");
+    }
     if this.elapsed < 31.0 { return; }
+    let samples = get(find_path("/World/RelayPlant"),"samples_kg");
+    let received_last_second = samples - this.recent_samples;
 
     let remaining = [find_path("/World/Sample1"),find_path("/World/Sample2"),find_path("/World/Sample3")];
     let valid_scores = this.scores.contains(remaining[0]);
@@ -145,10 +152,13 @@ fn on_tick(me, ctx) {
             "releasing the jog control holds delivered mass while the array stays live"),
         // The relay keeps delivering refinery samples to the same hopper, so
         // the line never idles completely: it packs the 24 kg batch and then
-        // only the few grams of samples in flight.
-        t_true((get(this.line,"packed_kg") - 24.0 - get(find_path("/World/RelayPlant"),"samples_kg")).abs() < 0.03
-                && get(this.line,"hopper_kg") < 0.005,
-            "a full hopper delivers twelve 2 kg packs and keeps pace with received samples, hopper=" + get(this.line,"hopper_kg") + " kg"),
+        // the samples as they arrive. The press drains its hopper with a 0.5 s
+        // time constant, so keeping pace leaves less than the last second of
+        // received samples waiting.
+        t_true((get(this.line,"packed_kg") - 24.0 - samples).abs() < 0.03
+                && get(this.line,"hopper_kg") < received_last_second + 0.001,
+            "a full hopper delivers twelve 2 kg packs and keeps pace with received samples, hopper="
+                + get(this.line,"hopper_kg") + " kg, last second " + received_last_second + " kg"),
         t_true(top != () && top[1] > 4.20 && top[1] < 4.40,
             "dropped test ball settles on the sieve lid at " + top),
         t_true(this.crest, "Comet clears the launch ramp"),

@@ -889,10 +889,10 @@ dependencies = [
 [[package]]
 name = "avian3d"
 version = "0.8.0"
-source = "git+https://github.com/LunCoSim/avian?rev=903ccbbbf81b1a1dd794e410de1e6afcc8abecb6#903ccbbbf81b1a1dd794e410de1e6afcc8abecb6"
+source = "git+https://github.com/LunCoSim/avian?rev=e0d3683a48daaa5f7b8f817feaceae5c12c68c16#e0d3683a48daaa5f7b8f817feaceae5c12c68c16"
 dependencies = [
  "approx 0.5.1",
- "avian_derive 0.2.3 (git+https://github.com/LunCoSim/avian?rev=903ccbbbf81b1a1dd794e410de1e6afcc8abecb6)",
+ "avian_derive 0.2.3 (git+https://github.com/LunCoSim/avian?rev=e0d3683a48daaa5f7b8f817feaceae5c12c68c16)",
  "bevy",
  "bevy_curve",
  "bevy_heavy",
@@ -929,7 +929,7 @@ dependencies = [
 [[package]]
 name = "avian_derive"
 version = "0.2.3"
-source = "git+https://github.com/LunCoSim/avian?rev=903ccbbbf81b1a1dd794e410de1e6afcc8abecb6#903ccbbbf81b1a1dd794e410de1e6afcc8abecb6"
+source = "git+https://github.com/LunCoSim/avian?rev=e0d3683a48daaa5f7b8f817feaceae5c12c68c16#e0d3683a48daaa5f7b8f817feaceae5c12c68c16"
 dependencies = [
  "proc-macro-error3",
  "proc-macro2",
@@ -3585,7 +3585,7 @@ checksum = "af491d569909a7e4dee0ad7db7f5341fef5c614d5b8ec8cf765732aba3cff681"
 dependencies = [
  "serde",
  "termcolor",
- "unicode-width 0.2.2",
+ "unicode-width 0.1.14",
 ]
 
 [[package]]
@@ -3615,7 +3615,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -4361,7 +4361,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccc2776f0c61eca1ca32528f85548abd1a4be8fb53d1b21c013e4f18da1e7090"
 dependencies = [
  "data-encoding",
- "syn 2.0.118",
+ "syn 1.0.109",
 ]
 
 [[package]]
@@ -13950,7 +13950,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.45.0",
+ "windows-sys 0.42.0",
 ]
 
 [[package]]
@@ -17879,7 +17879,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08f4b6d2481c5e266e9def4c10e1680dbdfdd69523ed555a83d6675953a2785e"
 dependencies = [
  "cc",
- "windows-targets 0.53.5",
+ "windows-targets 0.48.5",
 ]
 
 [[package]]
@@ -19161,7 +19161,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

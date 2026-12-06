@@ -31,10 +31,31 @@ LunCoSim-owned failures were fixed at their owners:
 ## Scene gates on the upstream pin
 
 The full headless suite (185 scenes after merging main, `--threads 1 --jitter 0 --max-ticks 36000`
-with the maintained determinism reference) passes except:
+with the maintained determinism reference) passes on the LunCoSim Avian fork
+branch `fix/loaded-prismatic-contact` except:
 
 | Scene | Status |
 |---|---|
 | `cosim_chain` | needs the optional `python` feature build; the default binary reports the Python program inert |
-| `loaded_slider_slope` | the LunCoSim Avian fork's `66f4c0c` adds an engaged prismatic end stop as a hard row of the articulated contact response. The response holds that row rigid while the joint's own pass releases it, because its bias asks the slider to close the gap within one substep, so a load resting near its stop never settles and its foot carries 1891 N of 6772 N. Without the stop row it carries 6771 N. The reproducer `a_load_on_its_slider_stop_reaches_the_ground` is on the fork branch `fix/loaded-prismatic-contact`; a correct fix must carry the stop's gap-closing bias inside the articulated response |
-| `multi_rover_stress_4/8/20` | the maintained reference predates the battery power variant. A recaptured candidate pairs exactly and replays exactly for nine of ten profiles; one 8-rover profile diverges at tick 180 for one rover because its Modelica drivetrain sampled `autopilot_position_*` and `autopilot_yaw` at a different instant while the physics state at tick 180 is identical. Tick 1 matches, so the step phase of that participant is the suspect. The maintained reference is not replaced until the exchange is deterministic |
+
+That branch carries two solver fixes on top of `903ccbb`:
+
+- `d3395d0` engages a prismatic end stop in the articulated contact response
+  only while it is pressed. Each contact pass chooses its stops from the
+  velocities and contact impulses at its start: a stop the slider moves away
+  from is free, and a stop takes part when the carried impulses press it or the
+  slider closes on it without those impulses pulling it away. The
+  `loaded_slider_slope` load now rests on its stop and its foot carries
+  6771.5 N of 6771.6 N; `landing_legs` keeps the hull within 0.05° of level.
+- `e0d3683` breaks ties between equally sleepy island split candidates by
+  entity bits instead of ECS query order, which followed archetype creation
+  order. Islands now sleep in the same order in every run, so the
+  `multi_rover_stress` profiles pair and replay exactly, and the lunar-base
+  Twin's `griffin_rover_leg_collision` reaches the same 2.574 mm maximum
+  penetration (5 mm limit) in every run, with and without 0.3 frame-time
+  jitter.
+
+`crater_cup` bounds the material left in the press hopper by the samples the
+relay delivered in the final second, twice the press's 0.5 s drain time
+constant, because the refinery's extraction rate sets how many grams are in
+flight.
