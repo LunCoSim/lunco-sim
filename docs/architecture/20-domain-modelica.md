@@ -706,7 +706,11 @@ master clock advances and the next deterministic communication request is
 issued. `ModelicaExecutionPlugin` consumes `CompileRequested` intent and the
 worker validates the pinned document runtime owner before gathering the current
 snapshot; sibling documents must share that exact admitted runtime. The UI
-command resolves class selection and records ordered run intent. The complete
+command resolves class selection; `admit_document_compile` records its ordered
+run intent at the command boundary. Without an explicit class, the target is
+the drill pin of the issuing model-view tab, else the pin every open tab of the
+document shares (`ModelTabs::shared_drilled_class`), else the document's
+default simulation class; table order never selects a tab. The complete
 participating source unit waits for current syntax/AST generations before class
 deduplication and dependency discovery consume its bytes. A requested target entity that has been
 removed is rejected; it cannot create an editor actor implicitly. Completion
@@ -715,10 +719,20 @@ the terminal worker result and release its preparation hold.
 Compile requests retain first-admission order across participants. Deferred
 requests for the same source owner, participant and class coalesce across
 interleaved participants; they retain every completion listener, any forced
-compile and the latest ordered run intent. A different class for that participant
-is an ordering boundary: subsequent requests cannot coalesce across it. A later
-different target supersedes the earlier session and terminates its listeners
-explicitly. Class spelling is not priority.
+compile and the latest ordered run intent. A different class for an editor
+participant is an ordering boundary: subsequent requests cannot coalesce across
+it. A later different target supersedes the earlier session and terminates its
+listeners explicitly. Class spelling is not priority.
+
+A scene participant (`UsdSourcedCosim`) keeps the class its USD owner chose. A
+document request (`CompileRequested.entity == None`) that resolves to a scene
+participant through the document link may re-apply that class, which is the
+hot-apply path. A different class is rejected at command admission and again
+at dispatch, before run intent, the model, its variables or its worker session
+change; the command completes with that error and one warning notice. A scene
+participant also runs on the scene clock: `ResetActiveModel` and
+`RestartActiveModel` reject it, and the model view and telemetry panel do not
+offer Reset for a document that drives one. Restart the scene to rewind it.
 
 Verb semantics:
 
@@ -728,7 +742,7 @@ Verb semantics:
 | `RunActiveModel` | Compile-if-stale, then play. A clean installed target resumes immediately. Otherwise the compile owner retains the original command identity, origin and API correlation until exact session installation or rejection. External ambiguous targets require an explicit class. |
 | `ResumeActiveModel` | Apply running intent to an installed or admitted participant, including a pending compile; terminal applied/rejected result, without compiling. |
 | `PauseActiveModel` | Apply paused intent to an installed or admitted participant, including a pending compile; terminal applied/rejected result. |
-| `ResetActiveModel` | Validate the installed target, prepare its retained checked DAE with current inputs, and complete after exact session installation or rejection. Zero time and retain the latest run intent; no source compilation. |
+| `ResetActiveModel` | Validate the installed editor target, prepare its retained checked DAE with current inputs, and complete after exact session installation or rejection. Zero time and retain the latest run intent; no source compilation. Rejects a scene participant. |
 | `RestartActiveModel` | One checked Reset transaction with running intent. Complete after its installation or propagate its failure. A later Pause/Resume replaces the intent. |
 | `FastRunActiveModel` | Orthogonal: batch compile + simulate off-thread → `Experiment`. Never touches live run-state. |
 
@@ -1105,6 +1119,11 @@ is available. A pending worker result leaves the existing hold in place.
 Scene retirement cancels the exact request; late replies cannot authorize a
 different generation. Failed admission revokes unconsumed solved inputs and
 participant holds, terminates pending member operations and raises the owner fault.
+
+An entity readiness hold freezes the held root's subtree and the dynamic joint
+island of every body in it, so a payload fixed to a held vehicle by a
+scene-level joint stops and resumes with the vehicle. An entity claimed by
+several held roots stays frozen until none of them claims it.
 
 The physics owner's initial joint-island membership includes joints temporarily
 disabled by its readiness freeze, using that freeze's exact ownership marker.

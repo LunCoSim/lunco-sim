@@ -28,9 +28,10 @@ impl ResourceRead for World {
     }
 }
 
-/// Drilled-in class for `doc`, honouring the active tab's render context when
-/// it targets the same doc, else the per-doc drill pin. Generic over the
-/// resource-read context — see [`ResourceRead`].
+/// Drilled-in class for `doc`: the rendering tab's pin when that tab shows
+/// `doc`, else the pin every open tab of `doc` shares
+/// ([`ModelTabs::shared_drilled_class`]). Generic over the resource-read
+/// context — see [`ResourceRead`].
 pub fn drilled_class_for_doc_in<R: ResourceRead>(ctx: &R, doc: DocumentId) -> Option<String> {
     if let Some(tc) = ctx.read_resource::<TabRenderContext>() {
         if let Some(tab_id) = tc.tab_id {
@@ -44,7 +45,7 @@ pub fn drilled_class_for_doc_in<R: ResourceRead>(ctx: &R, doc: DocumentId) -> Op
         }
     }
     ctx.read_resource::<ModelTabs>()
-        .and_then(|t| t.drilled_class_for_doc(doc))
+        .and_then(|t| t.shared_drilled_class(doc))
 }
 
 /// The class a doc's simulation surfaces default to, in precedence order:

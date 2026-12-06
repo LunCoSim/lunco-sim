@@ -124,6 +124,14 @@ pub fn reset_modelica_document(
     let model = world
         .get::<ModelicaModel>(entity)
         .ok_or("The document has no live Modelica model")?;
+    // A scene participant advances on the scene clock; rewinding it alone
+    // would desynchronize it from every coupled participant.
+    if is_scene_participant(world, entity) {
+        return Err(format!(
+            "Reset rejected: scene participant `{}` runs on the scene clock; restart the scene to rewind it",
+            participant_label(world, entity)
+        ));
+    }
     if !model.is_compiled || model.last_error.is_some() {
         return Err(
             "Reset requires an installed compiled Modelica session; compile the source first"
@@ -473,6 +481,17 @@ fn dispatch_one(
             return;
         }
     };
+    // A document request reaches a scene participant through its document
+    // link. Its class belongs to the scene's USD owner, so the request may
+    // re-apply that class but must not replace it. Rejection leaves the
+    // participant, its variables and its worker session untouched.
+    if request.entity.is_none()
+        && let Some(error) = target_entity
+            .and_then(|entity| scene_participant_retarget_error(world, entity, &model_name))
+    {
+        reject_scene_lifecycle(world, &request.completions, error);
+        return;
+    }
     let generation = document.generation_owned();
     let source_snapshot = match lunco_modelica_core::source_snapshot::capture(
         documents,
@@ -1043,6 +1062,82 @@ fn fail_request(
             sim_secs: 0.0,
             sim_tick: 0,
         });
+}
+
+/// Whether a Modelica participant was projected from the composed USD scene.
+/// The scene owns such a participant's class selection and its clock.
+fn is_scene_participant(world: &World, entity: Entity) -> bool {
+    world
+        .get::<lunco_cosim_core::UsdSourcedCosim>(entity)
+        .is_some()
+}
+
+/// Rejection for a document lifecycle request that would install `requested`
+/// on a scene participant running a different class.
+fn scene_participant_retarget_error(
+    world: &World,
+    entity: Entity,
+    requested: &str,
+) -> Option<String> {
+    if !is_scene_participant(world, entity) {
+        return None;
+    }
+    let model = world.get::<ModelicaModel>(entity)?;
+    scene_retarget_message(
+        &participant_label(world, entity),
+        &model.model_name,
+        requested,
+    )
+}
+
+fn scene_retarget_message(participant: &str, running: &str, requested: &str) -> Option<String> {
+    (running != requested).then(|| {
+        format!(
+            "Compile rejected: scene participant `{participant}` runs `{running}`; \
+             its USD owner chooses its class, so `{requested}` cannot replace it"
+        )
+    })
+}
+
+fn participant_label(world: &World, entity: Entity) -> String {
+    world
+        .get::<Name>(entity)
+        .map_or_else(|| format!("{entity}"), |name| name.as_str().to_owned())
+}
+
+/// Terminate a refused document lifecycle request without touching the
+/// participant: complete its listeners and report one concise warning.
+fn reject_scene_lifecycle(
+    world: &mut World,
+    completions: &[lunco_modelica_runtime::ModelicaLifecycleCompletion],
+    message: String,
+) {
+    for completion in completions {
+        completion.complete(Err(message.clone()));
+    }
+    bevy::log::warn!("[Modelica] {message}");
+    write_notice(world, NoticeLevel::Warn, message);
+}
+
+/// Admit document compile intent at the ordered command boundary. A request
+/// that would retarget a scene participant is refused before it records run
+/// intent, so the refusal cannot change the participant's later startup.
+pub fn admit_document_compile(world: &mut World, request: CompileRequested) {
+    let retarget = request.class.as_deref().and_then(|class| {
+        world
+            .get_resource::<ModelicaDocuments>()
+            .and_then(|documents| documents.simulator_for(request.source.document))
+            .and_then(|entity| scene_participant_retarget_error(world, entity, class))
+    });
+    if let Some(error) = retarget {
+        reject_scene_lifecycle(world, &request.completions, error);
+        return;
+    }
+    world.init_resource::<PendingCompileAdmissions>();
+    world
+        .resource_mut::<PendingCompileAdmissions>()
+        .record_run_intent(&request);
+    world.write_message(request);
 }
 
 fn write_notice(world: &mut World, level: NoticeLevel, text: String) {
@@ -1800,6 +1895,92 @@ mod tests {
                 .last_error
                 .as_ref()
                 .is_some_and(|error| error.contains("worker unavailable"))
+        );
+    }
+
+    #[test]
+    fn scene_retarget_message_names_both_classes_only_for_a_different_class() {
+        assert_eq!(scene_retarget_message("Lander", "Plant", "Plant"), None);
+        let error = scene_retarget_message("Lander", "Plant", "Plant_Network")
+            .expect("a different class is refused");
+        assert!(error.contains("`Lander`") && error.contains("`Plant`"));
+        assert!(error.contains("`Plant_Network`") && error.contains("USD owner"));
+    }
+
+    #[test]
+    fn document_compile_cannot_retarget_a_scene_participant() {
+        let mut world = World::new();
+        world.init_resource::<Messages<CompileRequested>>();
+        world.init_resource::<Messages<ModelicaNotice>>();
+        let mut documents = ModelicaDocuments::default();
+        let doc = documents.allocate(
+            "model Plant Real x; equation x = 1; end Plant; model Other Real y; equation y = 2; end Other;"
+                .into(),
+            PathlessOrigin::untitled("Plant"),
+        );
+        let source = lunco_workspace::PinnedDocumentRuntimeOwner::for_document(doc, None).unwrap();
+        let model = ModelicaModel {
+            document: doc,
+            model_name: "Plant".into(),
+            ..Default::default()
+        };
+        let entity = world
+            .spawn((
+                model,
+                lunco_cosim_core::UsdSourcedCosim,
+                Name::new("Lander"),
+            ))
+            .id();
+        documents.link(entity, doc).unwrap();
+        world.insert_resource(documents);
+        let request = |class: &str| {
+            let (completion, reply) =
+                lunco_modelica_runtime::ModelicaLifecycleCompletion::channel();
+            (
+                CompileRequested {
+                    completions: vec![completion],
+                    source: source.clone(),
+                    entity: None,
+                    class: Some(class.into()),
+                    force: false,
+                    resume_after_compile: false,
+                },
+                reply,
+            )
+        };
+
+        let (retarget, reply) = request("Other");
+        admit_document_compile(&mut world, retarget);
+        let error = reply
+            .try_take()
+            .expect("the refusal is terminal")
+            .expect_err("a different class is refused");
+        assert!(error.contains("`Lander`") && error.contains("`Other`"));
+        assert!(world.resource::<Messages<CompileRequested>>().is_empty());
+        assert!(
+            world
+                .get_resource::<PendingCompileAdmissions>()
+                .is_none_or(|pending| !pending.1.contains_key(&doc)),
+            "a refused request records no run intent"
+        );
+        assert_eq!(world.resource::<Messages<ModelicaNotice>>().len(), 1);
+        assert_eq!(
+            world.get::<ModelicaModel>(entity).unwrap().model_name,
+            "Plant"
+        );
+
+        let (reapply, reply) = request("Plant");
+        admit_document_compile(&mut world, reapply);
+        assert!(
+            reply.try_take().is_none(),
+            "the hot-apply request is admitted"
+        );
+        assert_eq!(world.resource::<Messages<CompileRequested>>().len(), 1);
+        assert!(
+            world
+                .resource::<PendingCompileAdmissions>()
+                .1
+                .contains_key(&doc)
         );
     }
 }

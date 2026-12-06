@@ -1436,13 +1436,20 @@ fn build_world_engine_base(
                 .map_err(script_runtime_error)?;
             let params =
                 dynamic_to_hook_value(&Dynamic::from_map(params)).map_err(value_boundary_error)?;
-            within_script_data_limits(&ctx, "cmd", &name, bridge_core::cmd(&RhaiBuilder, name.as_str(), params))
+            within_script_data_limits(
+                &ctx,
+                "cmd",
+                &name,
+                bridge_core::cmd(&RhaiBuilder, name.as_str(), params),
+            )
         },
     );
     // cmd(name) -> #{...} — convenience for unit/all-defaulted commands.
     engine.register_fn(
         "cmd",
-        |ctx: NativeCallContext, name: ImmutableString| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+        |ctx: NativeCallContext,
+         name: ImmutableString|
+         -> Result<Dynamic, Box<rhai::EvalAltResult>> {
             bridge_core::ensure_script_command_allowed(name.as_str())
                 .map_err(script_runtime_error)?;
             let result = bridge_core::cmd(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()));
@@ -2430,13 +2437,21 @@ fn build_world_engine_base(
          -> Result<Dynamic, Box<rhai::EvalAltResult>> {
             let params =
                 dynamic_to_hook_value(&Dynamic::from_map(params)).map_err(value_boundary_error)?;
-            within_script_data_limits(&ctx, "query", &name, bridge_core::query(&RhaiBuilder, name.as_str(), params))
+            within_script_data_limits(
+                &ctx,
+                "query",
+                &name,
+                bridge_core::query(&RhaiBuilder, name.as_str(), params),
+            )
         },
     );
     engine.register_fn(
         "query",
-        |ctx: NativeCallContext, name: ImmutableString| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
-            let result = bridge_core::query(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()));
+        |ctx: NativeCallContext,
+         name: ImmutableString|
+         -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+            let result =
+                bridge_core::query(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()));
             within_script_data_limits(&ctx, "query", &name, result)
         },
     );
@@ -2770,7 +2785,9 @@ fn build_world_engine_base(
         |path: ImmutableString| -> Result<ImmutableString, Box<rhai::EvalAltResult>> {
             script_twin_address(path.as_str())
                 .map(ImmutableString::from)
-                .map_err(|error| Box::<rhai::EvalAltResult>::from(bridge_core::project_script_text(error)))
+                .map_err(|error| {
+                    Box::<rhai::EvalAltResult>::from(bridge_core::project_script_text(error))
+                })
         },
     );
     // twin_display_name() -> String — human-readable label for UI and messages.
@@ -4931,12 +4948,24 @@ fn data_size_detail(error: &rhai::EvalAltResult, this: &Dynamic) -> String {
         .iter()
         .map(|(path, bytes)| format!("{path}={bytes}B"))
         .collect();
-    format!(" (largest string data in script state: {})", listed.join(", "))
+    format!(
+        " (largest string data in script state: {})",
+        listed.join(", ")
+    )
 }
 
 /// Record the total string bytes of every map member up to three levels deep.
-fn collect_string_bytes(path: &str, value: &Dynamic, depth: usize, out: &mut Vec<(String, usize)>) -> usize {
-    let value = if value.is_shared() { value.flatten_clone() } else { value.clone() };
+fn collect_string_bytes(
+    path: &str,
+    value: &Dynamic,
+    depth: usize,
+    out: &mut Vec<(String, usize)>,
+) -> usize {
+    let value = if value.is_shared() {
+        value.flatten_clone()
+    } else {
+        value.clone()
+    };
     if let Some(text) = value.read_lock::<rhai::ImmutableString>() {
         return text.len();
     }
@@ -7732,14 +7761,15 @@ mod tests {
     fn data_size_failures_name_the_heaviest_state_members() {
         use crate::world_bridge::data_size_detail;
         let mut state = Map::new();
-        state.insert("sources".into(), Dynamic::from_array(vec![Dynamic::from("x".repeat(900))]));
+        state.insert(
+            "sources".into(),
+            Dynamic::from_array(vec![Dynamic::from("x".repeat(900))]),
+        );
         state.insert("label".into(), Dynamic::from("ok"));
         let mut this = Map::new();
         this.insert("state".into(), Dynamic::from_map(state));
-        let error = rhai::EvalAltResult::ErrorDataTooLarge(
-            "Length of string".into(),
-            rhai::Position::NONE,
-        );
+        let error =
+            rhai::EvalAltResult::ErrorDataTooLarge("Length of string".into(), rhai::Position::NONE);
         let detail = data_size_detail(&error, &Dynamic::from_map(this));
         assert!(detail.contains("this.state=902B"), "{detail}");
         assert!(detail.contains("this.state.sources=900B"), "{detail}");
@@ -8525,6 +8555,14 @@ fn contact_debug_value(world: &World, snapshot: lunco_physics::ContactDebugSnaps
                         "normal_impulse".into(),
                         Dynamic::from_float(part.normal_impulse),
                     );
+                    item.insert("penetration".into(), Dynamic::from_float(part.penetration));
+                    item.insert("active".into(), Dynamic::from_bool(part.active));
+                    for (key, collider) in [("name1", part.collider1), ("name2", part.collider2)] {
+                        let name = world
+                            .get::<Name>(collider)
+                            .map_or_else(|| format!("{collider}"), |name| name.as_str().to_owned());
+                        item.insert(key.into(), Dynamic::from(name));
+                    }
                     Dynamic::from_map(item)
                 })
                 .collect(),

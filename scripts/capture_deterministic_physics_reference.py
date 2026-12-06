@@ -45,11 +45,10 @@ def capture(profile, expected, reference, port, log, require_pass=False):
                  '--tick-hz', str(parameters['tick_hz']), '--determinism-reference', str(reference)]
     os.environ.update(LUNCOSIM_EPHEMERAL_SETTINGS='1', LUNCOSIM_ISOLATED_RUN='1',
                       LUNCOSIM_CONFIG=str(log) + '.config')
-    # A comparison-only mismatch ends the run with exit 1; the checks below
-    # classify the verdict after the process exits.
+    # A capture against an older reference is expected to fail that comparison
+    # and exit 1; the checks below accept only that failure.
     with ProductionSession(port, subcommand='test', require_readiness=False,
-                           expected_exit_codes=(0, 1),
-                           extra_args=arguments, log_path=log) as session:
+                           extra_args=arguments, log_path=log, expected_exit_code=None) as session:
         pid = session.process.pid
         if Path(f'/proc/{pid}/cwd').resolve() != ROOT or Path(f'/proc/{pid}/exe').resolve() != BINARY.resolve():
             raise RuntimeError('the launched runtime does not match this checkout and binary')

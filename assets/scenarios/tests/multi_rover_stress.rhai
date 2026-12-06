@@ -435,9 +435,13 @@ fn modelica_reference_failure(profile, kind, tick, identity, actual_fields) {
         return "reference is missing " + kind
             + " tick " + tick.to_string() + " identity " + identity;
     }
+    let expected_fields = expected.value.split(";");
+    // One native comparison of the whole row keeps an exact match within the
+    // script operation budget; the per-variable walk below only explains a
+    // mismatch.
+    if expected_fields == actual_fields { return ""; }
     let fields = [];
     for row in actual_fields { fields.push(row.split("=")[0]); }
-    let expected_fields = expected.value.split(";");
     if fields.len() != expected_fields.len() {
         let expected_names = [];
         for row in expected_fields { expected_names.push(row.split("=")[0]); }

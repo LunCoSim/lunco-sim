@@ -1116,6 +1116,90 @@ fn process_usd_avian_prims(
 /// direction vector means "the stage's down axis". Honouring both is what lets a
 /// scene author only the half it cares about — a lunar scene names 1.62 and says
 /// nothing about direction.
+/// `physxScene:bounceThreshold`: the normal speed below which contacts do not bounce.
+const PHYSX_SCENE_BOUNCE_THRESHOLD: &str = "physxScene:bounceThreshold";
+/// `LunCoPhysicsSceneAPI`: Avian settings with no PhysX scene equivalent.
+const LUNCO_SPECULATIVE_BY_DEFAULT: &str = "lunco:physics:speculativeByDefault";
+const LUNCO_SPECULATIVE_MAX_DISTANCE: &str = "lunco:physics:speculativeMaxDistance";
+const LUNCO_SWEEP_THRESHOLD: &str = "lunco:physics:ccdSweepThreshold";
+const LUNCO_CONTACT_FREQUENCY_FACTOR: &str = "lunco:physics:contactFrequencyFactor";
+const LUNCO_CONTACT_DAMPING_RATIO: &str = "lunco:physics:contactDampingRatio";
+const LUNCO_MAX_OVERLAP_SOLVE_SPEED: &str = "lunco:physics:maxOverlapSolveSpeed";
+const LUNCO_CRASH_SPEED: &str = "lunco:physics:crashSpeed";
+
+/// Everything a `PhysicsScene` sets for the solver beyond gravity.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PhysicsSceneTuning {
+    pub(crate) collision: lunco_physics::ContinuousCollisionSettings,
+    pub(crate) solver: lunco_physics::SolverTuning,
+    pub(crate) crash: lunco_physics::CrashSettings,
+}
+
+/// Read the solver and continuous-collision settings of a `PhysicsScene`.
+/// Omitted values keep the engine defaults; malformed values are an error.
+fn read_physics_scene_tuning(
+    reader: &dyn lunco_usd_bevy_stage::read::UsdReadObject,
+    sdf_path: &SdfPath,
+) -> Result<PhysicsSceneTuning, String> {
+    let convention = lunco_usd_bevy_stage::stage_convention(reader)
+        .map_err(|error| format!("stage convention metadata is invalid: {error:?}"))?;
+    let real = |attr: &str, length: bool, allow_zero: bool| -> Result<Option<f32>, String> {
+        let Some(value) = read_authored_real(reader, sdf_path, attr)
+            .map_err(|()| format!("{attr} has an unreadable authored value"))?
+        else {
+            return Ok(None);
+        };
+        let value = if length {
+            convention.length(value)
+        } else {
+            value
+        };
+        let valid = value.is_finite()
+            && value <= f64::from(f32::MAX)
+            && (value > 0.0 || allow_zero && value == 0.0);
+        if !valid {
+            return Err(format!("{attr}={value:?} must be finite and positive"));
+        }
+        Ok(Some(value as f32))
+    };
+    let mut collision = lunco_physics::ContinuousCollisionSettings::default();
+    if reader.has_authored_attribute(sdf_path, LUNCO_SPECULATIVE_BY_DEFAULT) {
+        collision.speculative_by_default =
+            reader
+                .boolean(sdf_path, LUNCO_SPECULATIVE_BY_DEFAULT)
+                .ok_or_else(|| format!("malformed {LUNCO_SPECULATIVE_BY_DEFAULT}"))?;
+    }
+    if let Some(distance) = real(LUNCO_SPECULATIVE_MAX_DISTANCE, true, false)? {
+        collision.speculative_max_distance_m = distance;
+    }
+    if let Some(threshold) = real(LUNCO_SWEEP_THRESHOLD, false, false)? {
+        collision.sweep_threshold = threshold;
+    }
+    let solver = lunco_physics::SolverTuning {
+        restitution_threshold: real(PHYSX_SCENE_BOUNCE_THRESHOLD, true, true)?,
+        contact_frequency_factor: real(LUNCO_CONTACT_FREQUENCY_FACTOR, false, false)?,
+        contact_damping_ratio: real(LUNCO_CONTACT_DAMPING_RATIO, false, true)?,
+        max_overlap_solve_speed: real(LUNCO_MAX_OVERLAP_SOLVE_SPEED, true, false)?,
+    };
+    let mut crash = lunco_physics::CrashSettings::default();
+    match read_authored_real(reader, sdf_path, LUNCO_CRASH_SPEED)
+        .map_err(|()| format!("{LUNCO_CRASH_SPEED} has an unreadable authored value"))?
+    {
+        // An infinite crash speed turns the scene's crash rule off.
+        Some(value) if value == f64::INFINITY => crash.crash_speed_mps = f32::INFINITY,
+        Some(_) => {
+            crash.crash_speed_mps = real(LUNCO_CRASH_SPEED, true, false)?
+                .expect("an authored crash speed was read above");
+        }
+        None => {}
+    }
+    Ok(PhysicsSceneTuning {
+        collision,
+        solver,
+        crash,
+    })
+}
+
 fn read_physics_scene_gravity(
     reader: &dyn lunco_usd_bevy_stage::read::UsdReadObject,
     sdf_path: &SdfPath,
@@ -1317,6 +1401,34 @@ fn extract_avian_prim(
     // which pairs never collide, not what this prim IS.
     if let Some(pending) = collision_filters::read_filtered_pairs(reader, sdf_path) {
         commands.entity(entity).try_insert(pending);
+    }
+
+    // A limit may sit on any prim above the bodies it covers, including a wheel's.
+    if reader.has_api_schema(sdf_path, "LunCoContactLimitAPI") {
+        match read_authored_real(reader, sdf_path, "lunco:contact:maxPenetration")
+            .ok()
+            .flatten()
+            .and_then(lunco_physics::ContactPenetrationLimit::new)
+        {
+            Some(limit) => {
+                commands.entity(entity).try_insert(limit);
+            }
+            None => error!(
+                "[usd-avian] {sdf_path} applies LunCoContactLimitAPI without a positive, finite lunco:contact:maxPenetration — no limit installed"
+            ),
+        }
+    }
+
+    // Structural limits, like contact limits, cover every body below the prim.
+    if reader.has_api_schema(sdf_path, "LunCoStructuralLimitAPI") {
+        match read_structural_limits(reader, sdf_path) {
+            Ok(limits) => {
+                commands.entity(entity).try_insert(limits);
+            }
+            Err(detail) => error!(
+                "[usd-avian] {sdf_path} applies LunCoStructuralLimitAPI with {detail} — no limit installed"
+            ),
+        }
     }
 
     // Wheel realization belongs to the sim plugin. Standard collision filters
@@ -1531,6 +1643,14 @@ fn extract_avian_prim(
                 error!(
                     "[usd-avian] {sdf_path} has malformed physxRigidBody:enableCCD — refusing rigid-body projection"
                 );
+                commands.entity(entity).try_insert(UsdPhysicsProjected);
+                return;
+            }
+        };
+        let motion_limits = match read_rigid_body_motion_limits(reader, sdf_path) {
+            Ok(limits) => limits,
+            Err(detail) => {
+                error!("[usd-avian] {sdf_path}: {detail} — refusing rigid-body projection");
                 commands.entity(entity).try_insert(UsdPhysicsProjected);
                 return;
             }
@@ -1820,9 +1940,35 @@ fn extract_avian_prim(
         apply_collision_groups(commands, entity, groups, sdf_path);
         commands
             .entity(entity)
-            .try_insert(lunco_physics::continuous_collision_components(
-                ccd && simulated && !kinematic,
-            ));
+            .try_insert(lunco_physics::ContinuousCollisionPolicy {
+                swept: ccd && simulated && !kinematic,
+                speculative: motion_limits.speculative,
+                immobile: !simulated,
+            });
+        match motion_limits.max_linear_speed {
+            Some(speed) => commands.entity(entity).try_insert(MaxLinearSpeed(speed)),
+            None => commands.entity(entity).try_remove::<MaxLinearSpeed>(),
+        };
+        match motion_limits.max_angular_speed {
+            Some(speed) => commands.entity(entity).try_insert(MaxAngularSpeed(speed)),
+            None => commands.entity(entity).try_remove::<MaxAngularSpeed>(),
+        };
+        match motion_limits.max_contact_impulse {
+            Some(cap) => commands
+                .entity(entity)
+                .try_insert(lunco_physics::MaxContactImpulse(cap)),
+            None => commands
+                .entity(entity)
+                .try_remove::<lunco_physics::MaxContactImpulse>(),
+        };
+        match motion_limits.contact_report_threshold {
+            Some(threshold) => commands
+                .entity(entity)
+                .try_insert(lunco_physics::ContactReportThreshold(threshold)),
+            None => commands
+                .entity(entity)
+                .try_remove::<lunco_physics::ContactReportThreshold>(),
+        };
 
         // The schema's own `physics:rigidBodyEnabled` (default true) says whether
         // this body is simulated; a disabled body is unmoving collision geometry.
@@ -2460,6 +2606,18 @@ fn build_usd_physics_joints(
             }
         };
 
+        // UsdPhysics break limits: the joint is disabled once its measured
+        // reaction exceeds them.
+        let (break_force, break_torque) = pending.break_limits;
+        if attached && (break_force.is_finite() || break_torque.is_finite()) {
+            commands
+                .entity(joint_entity)
+                .try_insert(lunco_physics::JointBreakLimits {
+                    force_n: break_force.min(f64::from(f32::MAX)) as f32,
+                    torque_nm: break_torque.min(f64::from(f32::MAX)) as f32,
+                });
+        }
+
         // JointDamping must live on the same entity as the Avian joint. The
         // joint itself is still parked until both bodies enter the island graph;
         // inserting this carrier now means the damping is present from the
@@ -2796,6 +2954,118 @@ pub fn insert_physics_material(
 /// are its names. `physics:*Damping` is not a valid spelling: it would squat the
 /// UsdPhysics namespace with an attribute that spec does not define.
 const PHYSX_LINEAR_DAMPING: &str = "physxRigidBody:linearDamping";
+const PHYSX_SPECULATIVE_CCD: &str = "physxRigidBody:enableSpeculativeCCD";
+const PHYSX_MAX_LINEAR_VELOCITY: &str = "physxRigidBody:maxLinearVelocity";
+const PHYSX_MAX_ANGULAR_VELOCITY: &str = "physxRigidBody:maxAngularVelocity";
+const PHYSX_MAX_CONTACT_IMPULSE: &str = "physxRigidBody:maxContactImpulse";
+const PHYSX_CONTACT_REPORT_THRESHOLD: &str = "physxContactReport:threshold";
+const LUNCO_MAX_IMPACT_SPEED: &str = "lunco:structure:maxImpactSpeed";
+const LUNCO_MAX_IMPACT_ENERGY: &str = "lunco:structure:maxImpactEnergy";
+
+/// Read `LunCoStructuralLimitAPI`. At least one limit must be authored, and each
+/// authored limit must be positive and finite.
+fn read_structural_limits(
+    reader: &dyn lunco_usd_bevy_stage::read::UsdReadObject,
+    sdf_path: &SdfPath,
+) -> Result<lunco_physics::StructuralLimits, String> {
+    let convention = lunco_usd_bevy_stage::stage_convention(reader)
+        .map_err(|error| format!("invalid stage convention metadata: {error:?}"))?;
+    let positive = |attr: &str, scale: &dyn Fn(f64) -> f64| -> Result<Option<f32>, String> {
+        let Some(value) = read_authored_real(reader, sdf_path, attr)
+            .map_err(|()| format!("an unreadable {attr}"))?
+        else {
+            return Ok(None);
+        };
+        let value = scale(value);
+        if !(value.is_finite() && value > 0.0 && value <= f64::from(f32::MAX)) {
+            return Err(format!(
+                "{attr}={value:?}, which must be positive and finite"
+            ));
+        }
+        Ok(Some(value as f32))
+    };
+    // Energy scales as mass times length squared over time squared.
+    let limits = lunco_physics::StructuralLimits {
+        max_impact_speed_mps: positive(LUNCO_MAX_IMPACT_SPEED, &|value| convention.length(value))?,
+        max_impact_energy_j: positive(LUNCO_MAX_IMPACT_ENERGY, &|value| {
+            convention.length(convention.length(value))
+        })?,
+    };
+    if limits == lunco_physics::StructuralLimits::default() {
+        return Err(format!(
+            "neither {LUNCO_MAX_IMPACT_SPEED} nor {LUNCO_MAX_IMPACT_ENERGY}"
+        ));
+    }
+    Ok(limits)
+}
+
+/// A rigid body's authored continuous-collision choice and speed limits.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct RigidBodyMotionLimits {
+    /// `physxRigidBody:enableSpeculativeCCD` when authored; otherwise the scene decides.
+    speculative: Option<bool>,
+    /// `physxRigidBody:maxLinearVelocity`, metres per second.
+    max_linear_speed: Option<f32>,
+    /// `physxRigidBody:maxAngularVelocity`, authored in degrees per second, radians per second.
+    max_angular_speed: Option<f32>,
+    /// `physxRigidBody:maxContactImpulse`, newton seconds.
+    max_contact_impulse: Option<f32>,
+    /// `physxContactReport:threshold` of an applied `PhysxContactReportAPI`, newtons.
+    contact_report_threshold: Option<f32>,
+}
+
+/// Read the PhysX schema's per-body CCD and velocity limits. An omitted value
+/// keeps the scene or engine behaviour; a malformed one refuses the body.
+fn read_rigid_body_motion_limits(
+    reader: &dyn lunco_usd_bevy_stage::read::UsdReadObject,
+    sdf_path: &SdfPath,
+) -> Result<RigidBodyMotionLimits, String> {
+    let speculative = if reader.has_authored_attribute(sdf_path, PHYSX_SPECULATIVE_CCD) {
+        Some(
+            reader
+                .boolean(sdf_path, PHYSX_SPECULATIVE_CCD)
+                .ok_or_else(|| format!("malformed {PHYSX_SPECULATIVE_CCD}"))?,
+        )
+    } else {
+        None
+    };
+    let convention = lunco_usd_bevy_stage::stage_convention(reader)
+        .map_err(|error| format!("stage convention metadata is invalid: {error:?}"))?;
+    let limit = |attr: &str, scale: &dyn Fn(f64) -> f64| -> Result<Option<f32>, String> {
+        let Some(value) = read_authored_real(reader, sdf_path, attr)
+            .map_err(|()| format!("{attr} has an unreadable authored value"))?
+        else {
+            return Ok(None);
+        };
+        // PhysX authors a very large value to mean "no limit".
+        if value >= f64::from(f32::MAX) || value == f64::INFINITY {
+            return Ok(None);
+        }
+        let scaled = scale(value);
+        if !(scaled.is_finite() && scaled > 0.0) {
+            return Err(format!("{attr}={value:?} must be finite and positive"));
+        }
+        Ok(Some(scaled as f32))
+    };
+    Ok(RigidBodyMotionLimits {
+        speculative,
+        max_linear_speed: limit(PHYSX_MAX_LINEAR_VELOCITY, &|value| convention.length(value))?,
+        max_angular_speed: limit(PHYSX_MAX_ANGULAR_VELOCITY, &|value| value.to_radians())?,
+        // Impulse and force carry one length dimension.
+        max_contact_impulse: limit(PHYSX_MAX_CONTACT_IMPULSE, &|value| convention.length(value))?,
+        contact_report_threshold: if reader.has_api_schema(sdf_path, "PhysxContactReportAPI") {
+            // PhysX reports every contact force above one newton by default.
+            Some(
+                limit(PHYSX_CONTACT_REPORT_THRESHOLD, &|value| {
+                    convention.length(value)
+                })?
+                .unwrap_or(1.0),
+            )
+        } else {
+            None
+        },
+    })
+}
 const PHYSX_ANGULAR_DAMPING: &str = "physxRigidBody:angularDamping";
 
 #[cfg(test)]
@@ -3027,8 +3297,8 @@ def Xform "World"
             world.get::<Mass>(e).map(|m| m.0),
             world.get::<super::ShouldBeDynamic>(e).is_some(),
             world
-                .get::<SweptCcd>(e)
-                .is_some_and(|ccd| !ccd.filter.is_empty()),
+                .get::<lunco_physics::ContinuousCollisionPolicy>(e)
+                .is_some_and(|policy| policy.swept),
         )
     }
 

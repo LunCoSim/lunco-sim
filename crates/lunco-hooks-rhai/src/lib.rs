@@ -190,6 +190,14 @@ impl RhaiHook {
         // Hook sources are local authored inputs in this path. A remote source
         // must enter through the authenticated session boundary before it can
         // be compiled or registered as a hook.
+        //
+        // Expression depth is still explicit: Rhai lowers its default depth in
+        // builds with debug assertions, so the same policy would parse in a
+        // release binary and fail in a development one.
+        engine.set_max_expr_depths(
+            rhai_limits::MAX_GLOBAL_EXPR_DEPTH,
+            rhai_limits::MAX_FUNCTION_EXPR_DEPTH,
+        );
         configure(&mut engine);
         let ast = compile_with_script_consts(&engine, source).map_err(|e| e.to_string())?;
         let entry = entry.into();

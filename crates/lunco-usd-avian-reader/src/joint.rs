@@ -354,6 +354,25 @@ fn read_joint_spec_with_policy(
             None => None,
         }
     };
+    // UsdPhysics joints break when their reaction exceeds these; both default to
+    // infinity. Force carries one length dimension and torque two.
+    let break_limit = |name: &str, scale: &dyn Fn(f64) -> f64| -> Option<f64> {
+        let value = read_real_or_default(name, f64::INFINITY)?;
+        if value.is_nan() || value <= 0.0 {
+            return None;
+        }
+        Some(if value.is_finite() {
+            scale(value)
+        } else {
+            f64::INFINITY
+        })
+    };
+    let break_limits = (
+        break_limit("physics:breakForce", &|value| conv.length(value))?,
+        break_limit("physics:breakTorque", &|value| {
+            conv.length(conv.length(value))
+        })?,
+    );
     let damping = if view.has_api_schema(path, "LunCoJointDampingAPI") {
         let linear = read_real_or_default("lunco:jointDamping:linear", 0.0)?;
         let angular = read_real_or_default("lunco:jointDamping:angular", 0.0)?;
@@ -467,6 +486,7 @@ fn read_joint_spec_with_policy(
         swing_limit,
         drive,
         damping,
+        break_limits,
     };
 
     let type_name = view.type_name(path)?;

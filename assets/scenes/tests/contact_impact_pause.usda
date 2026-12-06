@@ -28,7 +28,7 @@ def Xform "World" (
         prepend apiSchemas = ["PhysxRigidBodyAPI", "LunCoProgramAPI"]
     )
     {
-        vector3f physics:velocity = (0.0, -30.0, 0.0)
+        vector3f physics:velocity = (0.0, -8.0, 0.0)
         custom bool physxRigidBody:enableCCD = true
         custom double outputs:contact_approach_speed = 0.0
         uniform token info:implementationSource = "sourceAsset"
@@ -68,7 +68,7 @@ def Xform "World" (
         prepend apiSchemas = ["PhysxRigidBodyAPI"]
     )
     {
-        vector3f physics:velocity = (0.0, -30.0, 0.0)
+        vector3f physics:velocity = (0.0, -8.0, 0.0)
         custom bool physxRigidBody:enableCCD = true
     }
     over "Independent"

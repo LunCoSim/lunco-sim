@@ -11,7 +11,8 @@
 //!   Physics, Modelica and simulation timers wait together. Preparation and
 //!   presentation work continue on their owning schedules.
 //! - **Entity** — an entity marked [`HeldForReadiness`] has its rigid bodies and
-//!   its colliders disabled, itself and throughout its subtree.
+//!   its colliders disabled, itself, throughout its subtree, and across the
+//!   dynamic bodies jointed to them.
 //!
 //! # Why both components
 //!
@@ -22,11 +23,14 @@
 //! standing perfectly still itself. `ColliderDisabled` is what makes it
 //! non-interacting as well as non-moving.
 //!
-//! # Why the whole subtree
+//! # Why the whole jointed object
 //!
 //! A USD vehicle is not one entity. Its colliders are child prims and its wheels
 //! are separate bodies joined to the hull. Freezing only the root would leave the
-//! wheels simulating against a hull that cannot respond.
+//! wheels simulating against a hull that cannot respond. The same holds across
+//! subtrees: a rover fixed to a lander deck by a scene-level joint is part of
+//! the lander's object, so a held root freezes its subtree and the dynamic joint
+//! island of every body in it.
 //!
 //! # Why a reconcile, not an observer
 //!
@@ -52,6 +56,7 @@
 use lunco_core::AppSceneExt;
 
 use avian3d::prelude::*;
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use lunco_readiness::{HeldForReadiness, ReadinessSet, ReadinessState};
 
@@ -141,10 +146,27 @@ pub fn apply_world_readiness_hold(state: Res<ReadinessState>, mut holds: ResMut<
 /// Disable bodies and colliders under every [`HeldForReadiness`] root, and
 /// re-enable them when the mark clears.
 ///
+/// A held root claims its subtree and every dynamic body jointed to a body in
+/// that subtree, with the joints between them. A held lander therefore holds the
+/// rover fixed to its deck by a scene-level joint: the two stop and resume
+/// together instead of the rover moving on while its attachment is suspended.
+/// Static and kinematic anchors end the traversal, as for object pauses.
+///
+/// When roots overlap, the first held root in entity order owns a claimed
+/// entity, and a frozen entity stays frozen while any held root still claims it.
+///
 /// Idempotent — safe (and intended) to run every frame.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn reconcile_frozen_subtrees(
     held: Query<Entity, With<HeldForReadiness>>,
     children: Query<&Children>,
+    body_modes: Query<(Entity, &RigidBody)>,
+    links: Query<(
+        Entity,
+        &crate::PhysicsJointLink,
+        Has<JointDisabled>,
+        Option<&FrozenJointForReadiness>,
+    )>,
     bodies: Query<(), (With<RigidBody>, Without<RigidBodyDisabled>)>,
     colliders: Query<(), (With<Collider>, Without<ColliderDisabled>)>,
     joints: Query<
@@ -159,56 +181,132 @@ pub(crate) fn reconcile_frozen_subtrees(
     runtime_disabled: Query<(), With<RuntimeColliderDisabled>>,
     mut commands: Commands,
 ) {
-    let mut joints_to_freeze = Vec::new();
-    let mut bodies_to_freeze = Vec::new();
-    let mut colliders_to_freeze = Vec::new();
-    let mut freeze_records = Vec::new();
+    let mut roots: Vec<Entity> = held.iter().collect();
+    roots.sort_unstable_by_key(|entity| entity.to_bits());
 
-    // ── Freeze: everything under a held root that is not frozen yet ──────────
-    for root in &held {
-        for entity in std::iter::once(root).chain(children.iter_descendants(root)) {
-            // Retire joints BEFORE disabling either endpoint. Avian removes a
-            // disabled joint from the island immediately; the body can then
-            // leave the island without leaving a dangling joint edge behind.
-            // The command order is intentional and the chained systems below
-            // provide the matching release boundary.
-            if joints.contains(entity) {
-                joints_to_freeze.push((
-                    entity,
-                    (JointDisabled, FrozenJointForReadiness { owner: root }),
-                ));
+    // Claimed entity -> the held root that owns it this frame.
+    let mut claimed = EntityHashMap::<Entity>::default();
+    let mut claimed_joints = EntityHashMap::<Entity>::default();
+    if !roots.is_empty() {
+        // Joints this module froze still join their bodies into one object.
+        let live_links: Vec<_> = links
+            .iter()
+            .filter(|(_, _, disabled, readiness)| !disabled || readiness.is_some())
+            .map(|(joint, link, _, _)| (joint, link.body0, link.body1))
+            .collect();
+        let dynamic_bodies = body_modes
+            .iter()
+            .filter_map(|(entity, mode)| matches!(mode, RigidBody::Dynamic).then_some(entity));
+        let islands = crate::dynamic_joint_islands(
+            dynamic_bodies,
+            live_links.iter().map(|(_, body0, body1)| (*body0, *body1)),
+        );
+        let mut island_of = EntityHashMap::<usize>::default();
+        for (index, island) in islands.iter().enumerate() {
+            for body in island {
+                island_of.insert(*body, index);
             }
+        }
 
-            let body = bodies.contains(entity);
-            let collider = colliders.contains(entity);
-            if !body && !collider {
-                continue;
+        for root in roots.iter().copied() {
+            let mut visited = EntityHashSet::default();
+            let mut pending = vec![root];
+            let mut members = EntityHashSet::default();
+            while let Some(top) = pending.pop() {
+                if !visited.insert(top) {
+                    continue;
+                }
+                for entity in std::iter::once(top).chain(children.iter_descendants(top)) {
+                    visited.insert(entity);
+                    claimed.entry(entity).or_insert(root);
+                    let Some(index) = island_of.get(&entity) else {
+                        continue;
+                    };
+                    for member in &islands[*index] {
+                        if members.insert(*member) && !visited.contains(member) {
+                            pending.push(*member);
+                        }
+                    }
+                }
             }
-            if body {
-                bodies_to_freeze.push((entity, RigidBodyDisabled));
+            for (joint, body0, body1) in &live_links {
+                if members.contains(body0) || members.contains(body1) {
+                    claimed_joints.entry(*joint).or_insert(root);
+                }
             }
-            if collider {
-                colliders_to_freeze.push((entity, ColliderDisabled));
+            // Joints inside the claimed subtrees, including any without a link.
+            for entity in &visited {
+                if joints.contains(*entity) {
+                    claimed_joints.entry(*entity).or_insert(root);
+                }
             }
-            // Merge rather than overwrite: on a later frame this entity may gain
-            // a collider it did not have when its body was first frozen, and the
-            // record must remember both so release undoes both.
-            let prior = frozen.get(entity).ok().map(|(_, f)| *f);
-            freeze_records.push((
-                entity,
-                FrozenForReadiness {
-                    owner: root,
-                    body: body || prior.is_some_and(|f| f.body),
-                    collider: collider || prior.is_some_and(|f| f.collider),
-                },
-            ));
         }
     }
 
+    // ── Freeze: every claimed joint, body and collider not frozen yet ────────
+    // Retire joints BEFORE disabling either endpoint. Avian removes a disabled
+    // joint from the island immediately; the body can then leave the island
+    // without leaving a dangling joint edge behind. The command order is
+    // intentional and the chained systems below provide the matching release
+    // boundary.
+    let mut joints_to_freeze = Vec::new();
+    let mut joint_owners = Vec::new();
+    let mut claimed_joint_list: Vec<_> = claimed_joints.iter().map(|(j, r)| (*j, *r)).collect();
+    claimed_joint_list.sort_unstable_by_key(|(joint, _)| joint.to_bits());
+    for (joint, root) in claimed_joint_list {
+        if joints.contains(joint) {
+            joints_to_freeze.push((
+                joint,
+                (JointDisabled, FrozenJointForReadiness { owner: root }),
+            ));
+        } else if links
+            .get(joint)
+            .ok()
+            .and_then(|(_, _, _, record)| record)
+            .is_some_and(|record| record.owner != root)
+        {
+            joint_owners.push((joint, FrozenJointForReadiness { owner: root }));
+        }
+    }
+
+    let mut bodies_to_freeze = Vec::new();
+    let mut colliders_to_freeze = Vec::new();
+    let mut freeze_records = Vec::new();
+    let mut claimed_list: Vec<_> = claimed.iter().map(|(e, r)| (*e, *r)).collect();
+    claimed_list.sort_unstable_by_key(|(entity, _)| entity.to_bits());
+    for (entity, root) in claimed_list {
+        let body = bodies.contains(entity);
+        let collider = colliders.contains(entity);
+        let prior = frozen.get(entity).ok().map(|(_, f)| *f);
+        if !body && !collider && prior.is_none_or(|f| f.owner == root) {
+            continue;
+        }
+        if body {
+            bodies_to_freeze.push((entity, RigidBodyDisabled));
+        }
+        if collider {
+            colliders_to_freeze.push((entity, ColliderDisabled));
+        }
+        // Merge rather than overwrite: on a later frame this entity may gain
+        // a collider it did not have when its body was first frozen, and the
+        // record must remember both so release undoes both.
+        freeze_records.push((
+            entity,
+            FrozenForReadiness {
+                owner: root,
+                body: body || prior.is_some_and(|f| f.body),
+                collider: collider || prior.is_some_and(|f| f.collider),
+            },
+        ));
+    }
+
     // Preserve joint-before-body ordering, then apply repeated component types
-    // through Bevy's fallible batch path in held-root traversal order.
+    // through Bevy's fallible batch path in entity order.
     if !joints_to_freeze.is_empty() {
         commands.try_insert_batch(joints_to_freeze);
+    }
+    if !joint_owners.is_empty() {
+        commands.try_insert_batch(joint_owners);
     }
     if !bodies_to_freeze.is_empty() {
         commands.try_insert_batch(bodies_to_freeze);
@@ -220,9 +318,9 @@ pub(crate) fn reconcile_frozen_subtrees(
         commands.try_insert_batch(freeze_records);
     }
 
-    // ── Release: anything whose owner is no longer held (or is gone) ─────────
+    // ── Release: anything no held root claims any more ───────────────────────
     for (entity, record) in &frozen {
-        if held.contains(record.owner) {
+        if claimed.contains_key(&entity) {
             continue;
         }
         let mut e = commands.entity(entity);
@@ -446,6 +544,85 @@ mod tests {
         assert!(
             !app.world()
                 .entity(joint)
+                .contains::<FrozenJointForReadiness>()
+        );
+    }
+
+    /// A body jointed to a held vehicle from outside its subtree — a rover fixed
+    /// to a lander deck by a scene-level joint — is held with it. Otherwise the
+    /// rover keeps moving while its attachment is suspended and the joint snaps
+    /// it back on release.
+    #[test]
+    fn a_body_jointed_from_outside_the_subtree_is_held_with_it() {
+        let mut app = app();
+        let lander = app.world_mut().spawn(RigidBody::Dynamic).id();
+        let rover = app.world_mut().spawn(RigidBody::Dynamic).id();
+        let rover_collider = app
+            .world_mut()
+            .spawn((Collider::sphere(0.3), ChildOf(rover)))
+            .id();
+        let adapter = app
+            .world_mut()
+            .spawn((
+                FixedJoint::new(lander, rover),
+                avian3d::dynamics::joints::joint_graph::JointComponentId::new(),
+                crate::PhysicsJointLink {
+                    body0: lander,
+                    body1: rover,
+                },
+            ))
+            .id();
+
+        let lander_ticket = app.world_mut().resource_mut::<ReadinessRegistry>().begin(
+            Subject::Entity(lander),
+            kinds::PROGRAM_COMPILE,
+            "propulsion",
+        );
+        let rover_ticket = app.world_mut().resource_mut::<ReadinessRegistry>().begin(
+            Subject::Entity(rover),
+            kinds::PROGRAM_COMPILE,
+            "route",
+        );
+        app.update();
+
+        assert!(app.world().entity(rover).contains::<RigidBodyDisabled>());
+        assert!(
+            app.world()
+                .entity(rover_collider)
+                .contains::<ColliderDisabled>()
+        );
+        assert!(app.world().entity(adapter).contains::<JointDisabled>());
+
+        // Either hold alone still holds the whole object.
+        app.world_mut()
+            .resource_mut::<ReadinessRegistry>()
+            .finish(rover_ticket);
+        app.update();
+        for e in [lander, rover] {
+            assert!(
+                app.world().entity(e).contains::<RigidBodyDisabled>(),
+                "{e} is still claimed by the lander's hold"
+            );
+        }
+        assert!(app.world().entity(adapter).contains::<JointDisabled>());
+
+        app.world_mut()
+            .resource_mut::<ReadinessRegistry>()
+            .finish(lander_ticket);
+        app.update();
+        for e in [lander, rover] {
+            assert!(!app.world().entity(e).contains::<RigidBodyDisabled>());
+            assert!(!app.world().entity(e).contains::<FrozenForReadiness>());
+        }
+        assert!(
+            !app.world()
+                .entity(rover_collider)
+                .contains::<ColliderDisabled>()
+        );
+        assert!(!app.world().entity(adapter).contains::<JointDisabled>());
+        assert!(
+            !app.world()
+                .entity(adapter)
                 .contains::<FrozenJointForReadiness>()
         );
     }

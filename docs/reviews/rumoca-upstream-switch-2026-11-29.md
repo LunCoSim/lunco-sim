@@ -30,12 +30,12 @@ LunCoSim-owned failures were fixed at their owners:
 
 ## Scene gates on the upstream pin
 
-The full headless suite (184 scenes, `--threads 1 --jitter 0 --max-ticks 36000`
+The full headless suite (185 scenes after merging main, `--threads 1 --jitter 0 --max-ticks 36000`
 with the maintained determinism reference) passes except:
 
 | Scene | Status |
 |---|---|
 | `cosim_chain` | needs the optional `python` feature build; the default binary reports the Python program inert |
-| `continuous_articulated_mass` | pre-existing articulated continuous-contact defect (2026-11-05 review) |
-| `crater_relay` | the plant draws up to 300 kW from the battery whenever it has work, so with a working relay the battery never charges within the 270 s run; the plant energy policy needs a decision |
-| `multi_rover_stress_4/8/20` | the maintained reference predates the battery power variant's Battery variables. A regenerated candidate captures exact pairs for every profile, but its `scene-20-default` replay fails: one `on_tick` callback emits its final-sample evidence at both SimTick 780 and 781, so the simulation tick advances while a script hook runs under default threading. The reference is not replaced until that ordering defect is fixed |
+| `crater_relay` | the plant draws up to 300 kW from the battery whenever it has work, so with a working relay the battery never charges within the run; the plant energy policy needs a decision. Since the 2026-12-05 physics changes the lander also completes one hop and one tanker service instead of two |
+| `loaded_slider_slope` | the loaded island falls asleep under Avian's default 0.15 m/s / 0.15 rad/s threshold within 3 s, before its contact impulses reach equilibrium, and reports a frozen 1902 N reaction instead of the 6723 N supported weight; the sleep policy needs a decision |
+| `multi_rover_stress_4/8/20` | the maintained reference predates the battery power variant's Battery variables. The final comparison now checks each Modelica row in one native comparison; a full per-variable walk exceeded the 1,000,000-operation hook budget and re-ran the final stage a tick late. A recaptured candidate pairs exactly and replays exactly for nine of ten profiles, but `scene-8-serial` replays `__member_Drivetrain_guidance_heading_error` at tick 180 as -1.57029783825956 against a captured -1.5703231883938473, a single-thread determinism defect. The maintained reference is not replaced until that is fixed |

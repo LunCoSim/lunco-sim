@@ -49,8 +49,8 @@ pub use bridge::{
     retire_replication_models, spawn_modelica_requests, validate_modelica_variable_ownership,
 };
 pub use compile::{
-    PendingCompileAdmissions, PendingLifecycleCompletion, dispatch_modelica_compile_requests,
-    reset_modelica_document, set_modelica_document_run_intent,
+    PendingCompileAdmissions, PendingLifecycleCompletion, admit_document_compile,
+    dispatch_modelica_compile_requests, reset_modelica_document, set_modelica_document_run_intent,
 };
 #[cfg(not(target_arch = "wasm32"))]
 mod compiler_actor;
