@@ -246,10 +246,15 @@ versus mirrored distance), `pose_failure`, `ease_alpha` (fixed-step overstep
 fraction in [0, 1]) and `eased_bodies`, plus `stage_ops_applied`,
 `stage_replacements` and `stage_error` for mirrored USD edits.
 `cmd("StallPresentationWorld", #{ seconds })` holds it (0 < seconds <= 10);
-`cmd("ReadPresentationAttribute", #{ path, name })` answers with the composed
-real value on the presentation stage (`data`) and rejects an attribute without
-one. The window World owns both commands, so `cmd()` returns `pending`; poll
-`command_result(id)` for the presentation World's answer.
+the window World owns it, so `cmd()` returns `pending`; poll
+`command_result(id)` for the presentation World's answer. The window-owned
+query `ReadPresentationAttribute` answers with the composed real value on the
+presentation stage (`data`) and rejects an attribute without one. A query the
+other World serves cannot be read with the blocking `query()`, which rejects
+it: `let id = request_query(name, #{ ... })`, then poll `query_answer(id)`
+until `status` is no longer `pending` (`ok`/`data` on success, the `query()`
+failure value otherwise). `request_query` also answers a query this World
+serves, at once.
 The simulation outruns it, so bound presentation waits
 with `clock_snapshot().wall_elapsed_s`, not ticks. The `presentation_world`
 gate covers follow, stall, recovery, mirrored runtime edits (replayed op and

@@ -171,10 +171,10 @@ type StatusRing = Arc<ArrayQueue<PresentationWorldStatus>>;
 /// presentation updates; only the newest is read.
 const RING_CAPACITY: usize = 4;
 
-/// Window-owned commands the presentation World serves. The simulation
-/// routes these to it; every other window-owned command stays with the
-/// handlers the host installed in the simulation App.
-const PRESENTATION_COMMANDS: &[&str] = &["StallPresentationWorld", "ReadPresentationAttribute"];
+/// Window-owned commands and queries the presentation World serves. The
+/// simulation routes these to it; every other window-owned command stays with
+/// the handlers the host installed in the simulation App.
+const PRESENTATION_SERVED: &[&str] = &["StallPresentationWorld", "ReadPresentationAttribute"];
 
 /// The simulation end of the boundary, before it is installed.
 pub struct SimulationEnd {
@@ -186,7 +186,7 @@ pub struct SimulationEnd {
 pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
     let (sender, receiver) = crossbeam_channel::unbounded();
     let (simulation_route, window_route) =
-        lunco_api::command_route(PRESENTATION_COMMANDS.iter().copied());
+        lunco_api::command_route(PRESENTATION_SERVED.iter().copied());
     let snapshots: SnapshotRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     let status: StatusRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     (
@@ -255,7 +255,6 @@ impl PresentationFeed {
 /// simulation dispatcher can route them to the presentation World.
 pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
     app.register_type::<StallPresentationWorld>()
-        .register_type::<ReadPresentationAttribute>()
         .init_resource::<StageEditLog>();
     lunco_api::install_command_route(app, end.route);
     app.insert_resource(end.feed).add_systems(
@@ -733,6 +732,10 @@ impl PresentationWorld {
             lunco_api::ApiExecutorPlugin,
         ));
         register_all_commands(&mut app);
+        app.init_resource::<lunco_api::ApiQueryRegistry>();
+        app.world_mut()
+            .resource_mut::<lunco_api::ApiQueryRegistry>()
+            .register(ReadPresentationAttribute);
         lunco_api::install_command_route(&mut app, link.route);
         app.insert_resource(SnapshotMirror {
             ring: link.snapshots,
@@ -1224,51 +1227,55 @@ fn on_stall_presentation_world(
 #[derive(Resource, Default)]
 struct FollowedStage(Option<AssetId<UsdStageAsset>>);
 
-/// Read a composed real attribute from the presentation World's stage. The
-/// command is owned by the window World: the simulation routes it to the
-/// presentation World, which answers with the value it presents. Scene tests
-/// use it to show that simulation stage edits reach the presentation World.
-#[lunco_core::Command(window)]
-pub struct ReadPresentationAttribute {
-    /// Absolute prim path.
-    pub path: String,
-    /// Attribute name.
-    pub name: String,
-}
+/// `ReadPresentationAttribute { path, name }` — a composed real attribute of
+/// the presentation World's stage. The query is served by the window World:
+/// the simulation routes it to the presentation World, which answers with the
+/// value it presents. Scene tests use it to show that simulation stage edits
+/// reach the presentation World.
+struct ReadPresentationAttribute;
 
-#[lunco_core::on_command(ReadPresentationAttribute)]
-fn on_read_presentation_attribute(
-    trigger: On<ReadPresentationAttribute>,
-    followed: Res<FollowedStage>,
-    stages: NonSend<CanonicalStages>,
-) -> Result<lunco_core::CommandOutcome, String> {
-    use lunco_usd_bevy_stage::UsdRead;
-    let request = trigger.event();
-    let value = followed
-        .0
-        .and_then(|stage| stages.get(stage))
-        .ok_or_else(|| "the presentation World follows no stage".to_owned())
-        .and_then(|stage| {
-            let prim = openusd::sdf::Path::new(&request.path)
-                .map_err(|error| format!("invalid prim path `{}`: {error}", request.path))?;
-            stage.view().real(&prim, &request.name).ok_or_else(|| {
-                format!(
-                    "{}.{} has no real value on the presentation stage",
-                    request.path, request.name
-                )
-            })
-        });
-    Ok(match value {
-        Ok(value) => {
-            lunco_core::CommandOutcome::Succeeded(lunco_command_contracts::Ack::with_data(
-                lunco_command_contracts::OpId::new(),
-                lunco_hooks::HookValue::Float(value),
+impl lunco_api::ApiQueryProvider for ReadPresentationAttribute {
+    fn name(&self) -> &'static str {
+        "ReadPresentationAttribute"
+    }
+
+    fn owner(&self) -> lunco_core::WorldOwner {
+        lunco_core::WorldOwner::Window
+    }
+
+    fn execute(
+        &self,
+        world: &World,
+        params: &lunco_api_core::ApiValue,
+    ) -> lunco_api::ApiQueryResult {
+        use lunco_usd_bevy_stage::UsdRead;
+        let invalid = |message: String| {
+            lunco_api::ApiQueryError::new(
+                lunco_api_core::ApiErrorCode::DeserializationError,
+                message,
+            )
+        };
+        let path = lunco_api::api_param_str(params, "path")
+            .ok_or_else(|| invalid("`path` must be a prim path string".to_owned()))?;
+        let name = lunco_api::api_param_str(params, "name")
+            .ok_or_else(|| invalid("`name` must be an attribute name string".to_owned()))?;
+        let prim = openusd::sdf::Path::new(path)
+            .map_err(|error| invalid(format!("invalid prim path `{path}`: {error}")))?;
+        let rejected = |message: String| {
+            lunco_api::ApiQueryError::new(lunco_api_core::ApiErrorCode::CommandRejected, message)
+        };
+        let stage = world
+            .resource::<FollowedStage>()
+            .0
+            .and_then(|stage| world.get_non_send::<CanonicalStages>()?.get(stage))
+            .ok_or_else(|| rejected("the presentation World follows no stage".to_owned()))?;
+        let value = stage.view().real(&prim, name).ok_or_else(|| {
+            rejected(format!(
+                "{path}.{name} has no real value on the presentation stage"
             ))
-        }
-        Err(detail) => {
-            lunco_core::CommandOutcome::Rejected(lunco_command_contracts::Reject::InvalidOp(detail))
-        }
-    })
+        })?;
+        Ok(Some(lunco_api_core::ApiValue::Float(value)))
+    }
 }
 
-lunco_core::register_commands!(on_stall_presentation_world, on_read_presentation_attribute);
+lunco_core::register_commands!(on_stall_presentation_world);

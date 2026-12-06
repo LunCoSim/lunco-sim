@@ -2491,6 +2491,35 @@ fn build_world_engine_base(
             within_script_data_limits(&ctx, "query", &name, result)
         },
     );
+    // request_query(name, #{params}) -> id and query_answer(id) — the form of
+    // query() that also reaches a query the other World serves: the answer is
+    // read on a later update instead of blocking this World.
+    engine.register_fn(
+        "request_query",
+        |name: ImmutableString, params: Map| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+            let params =
+                dynamic_to_hook_value(&Dynamic::from_map(params)).map_err(value_boundary_error)?;
+            Ok(RhaiBuilder.uint(bridge_core::request_query_id(name.as_str(), params)))
+        },
+    );
+    engine.register_fn("request_query", |name: ImmutableString| -> Dynamic {
+        RhaiBuilder.uint(bridge_core::request_query_id(
+            name.as_str(),
+            HookValue::Map(Vec::new()),
+        ))
+    });
+    engine.register_fn(
+        "query_answer",
+        |ctx: NativeCallContext, id: Dynamic| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+            let id = unsigned_id(&id, "query_answer")?;
+            within_script_data_limits(
+                &ctx,
+                "query_answer",
+                "",
+                bridge_core::query_answer(&RhaiBuilder, id),
+            )
+        },
+    );
 
     crate::mission_progress::register(&mut engine);
     engine.register_fn(

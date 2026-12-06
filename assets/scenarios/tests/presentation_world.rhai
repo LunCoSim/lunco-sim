@@ -222,24 +222,35 @@ fn on_tick(me, ctx) {
 
     if this.phase == "await_edit" || this.phase == "await_removal" {
         if this.read == () {
-            let read = cmd("ReadPresentationAttribute", #{ path: EDIT_PRIM, name: EDIT_ATTRIBUTE });
-            if read == () || read.status != "pending" {
+            // The presentation World serves this query: query() cannot wait
+            // for it, and request_query() answers on a later update.
+            let blocking = query("ReadPresentationAttribute",
+                #{ path: EDIT_PRIM, name: EDIT_ATTRIBUTE });
+            if blocking == () || blocking.status != "rejected" {
                 this.phase = "done";
-                fail("the window-owned attribute read was not routed: " + read);
+                fail("a blocking read of a window-served query was not rejected: " + blocking);
                 return;
             }
-            this.read = read.id;
+            let read = request_query("ReadPresentationAttribute",
+                #{ path: EDIT_PRIM, name: EDIT_ATTRIBUTE });
+            let first = query_answer(read);
+            if first.status != "pending" {
+                this.phase = "done";
+                fail("the window-served attribute read was not routed: " + first);
+                return;
+            }
+            this.read = read;
             return;
         }
-        let result = command_result(this.read);
+        let result = query_answer(this.read);
         if result.status == "pending" { return; }
         this.read = ();
         let mirrored = if this.phase == "await_edit" {
-            result.status == "applied" && result.data == EDITED_VALUE
+            result.ok == true && result.data == EDITED_VALUE
                 && status.stage_ops_applied > this.ops_before
                 && status.stage_replacements == this.replacements_before
         } else {
-            !(result.status == "applied" && result.data == EDITED_VALUE)
+            !(result.ok == true && result.data == EDITED_VALUE)
                 && status.stage_replacements > this.replacements_before
         };
         if !mirrored || status.stage_error != () {
@@ -252,9 +263,8 @@ fn on_tick(me, ctx) {
         }
         if this.phase == "await_removal" {
             this.phase = "await_missing";
-            let missing = cmd("ReadPresentationAttribute",
+            this.read = request_query("ReadPresentationAttribute",
                 #{ path: EDIT_PRIM, name: "lunco:noSuchAttribute" });
-            this.read = missing.id;
             return;
         }
         // Removing the opinion projects from the authored document layer, so
@@ -272,7 +282,7 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == "await_missing" {
-        let result = command_result(this.read);
+        let result = query_answer(this.read);
         if result.status == "pending" { return; }
         if result.status != "rejected" {
             this.phase = "done";

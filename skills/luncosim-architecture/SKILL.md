@@ -582,7 +582,11 @@ lists the window-owned commands its window World serves, the simulation end
 routes those and the window end routes simulation-owned ones; the owner
 admits them in `First` and the outcome returns under the caller's id
 (`pending` until then). A new window World handler must be added to that
-list, or it keeps running in the simulation App.
+list, or it keeps running in the simulation App. The same list names the
+queries the window World serves; the window end routes any query it has no
+provider for. Routed queries are answered asynchronously: transports on their
+correlation, in-process callers through `request_query`/`QueryAnswers` (Rhai
+`request_query`/`query_answer`). The blocking `query()` rejects them.
 See [`63`](../../docs/architecture/63-simulation-thread-ownership.md) §6.
 
 ### Runtime scopes, cycles, and publication boundaries

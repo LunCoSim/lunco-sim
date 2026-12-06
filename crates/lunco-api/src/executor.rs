@@ -100,6 +100,7 @@ pub fn api_request_observer(
         Option<&CelestialBody>,
         Option<&lunco_core::UsdPrimKind>,
     )>,
+    route: Option<Res<crate::route::CommandRoute>>,
 ) {
     let req = trigger.event();
     let correlation_id = req.correlation_id;
@@ -117,6 +118,7 @@ pub fn api_request_observer(
             &type_reg,
             &mut subscriptions,
             &q_meta,
+            route.as_deref(),
             correlation_id,
         )
     };
@@ -1105,6 +1107,7 @@ fn execute_request(
         Option<&CelestialBody>,
         Option<&lunco_core::UsdPrimKind>,
     )>,
+    route: Option<&crate::route::CommandRoute>,
     correlation_id: u64,
 ) -> Option<ApiResponse> {
     match request {
@@ -1147,6 +1150,30 @@ fn execute_request(
             // fired back via `ApiResponseEvent`
             // when the queue flushes.
             if !is_public_command {
+                // A query the other World serves crosses the route and is
+                // answered on this request's correlation.
+                let provider_owner = query_registry.get(command).map(|provider| provider.owner());
+                match route.map_or(Ok(false), |route| {
+                    route.routes_query(command, provider_owner)
+                }) {
+                    Err(message) => {
+                        return Some(ApiResponse::error(ApiErrorCode::CommandRejected, message));
+                    }
+                    Ok(true) => {
+                        let name = command.clone();
+                        let typed_params = params.clone();
+                        commands.queue(move |world: &mut World| {
+                            crate::route::route_query(
+                                world,
+                                &name,
+                                typed_params,
+                                crate::route::QueryCaller::Transport(correlation_id),
+                            );
+                        });
+                        return None;
+                    }
+                    Ok(false) => {}
+                }
                 if let Some(provider) = query_registry.get(command) {
                     let typed_params = params.clone();
                     commands.queue(move |world: &mut World| {

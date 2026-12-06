@@ -391,6 +391,19 @@ the stage that moves it.
      new ones. The presentation World installs the window end and serves
      `StallPresentationWorld`; `install_presentation_feed` installs the
      simulation end.
+   - Query routing. The same route carries queries, and the host's list of
+     what the window World serves names queries as well as commands. The
+     simulation end routes the listed queries; the window end routes every
+     query it has no provider for, since the window World registers only the
+     providers it serves. A listed query whose local provider is not
+     window-owned is rejected. The serving World runs the provider when it
+     admits the message in `First`, and the result crosses back. A transport
+     request is answered on its correlation. An in-process caller requests
+     with `lunco_api::request_query` and reads `QueryAnswers`, bounded like
+     `CommandResults`, under its own id; Rhai uses `request_query(name,
+     params)` and `query_answer(id)`, which is `pending` until the answer
+     arrives. The blocking `query()` rejects a routed query because it cannot
+     wait for the other World. A closed route fails waiting queries.
    - Stall. The window-owned `StallPresentationWorld { seconds }` command
      is handled by the presentation World, which validates it and holds its
      thread for up to ten seconds; the simulation only routes it. The status
@@ -411,17 +424,20 @@ the stage that moves it.
      document rebuild uses. Both Worlds install `UsdStageReplayPlugin`, the
      shared drain from committed stage changes to projected entities. The
      status reports `stage_ops_applied`, `stage_replacements` and
-     `stage_error`. The window-owned `ReadPresentationAttribute { path, name }`
-     answers with the composed real value of the presentation stage and
-     rejects an attribute without one.
+     `stage_error`. The window-owned query `ReadPresentationAttribute
+     { path, name }`, served by the presentation World, answers with the
+     composed real value of the presentation stage and rejects an attribute
+     without one.
    - Gate. `scenarios/tests/presentation_world.rhai` follows generation 1,
      checks that the stall command is routed (`pending` in the simulation)
      and that the presentation World rejects a zero stall, stalls the presentation World for
      2 s and checks that 30 simulation ticks complete while its updates and
      mirrored tick stay frozen, and waits for it to catch up. It then sets a
      runtime-layer attribute and reads it back from the presentation stage
-     as a replayed op, removes it and checks that a stage replacement carried
-     the removal, and checks that a read of a missing attribute is rejected.
+     as a replayed op through a routed query, checking that the blocking
+     `query()` rejects it and that the first answer is `pending`. It removes
+     the attribute and checks that a stage replacement carried the removal,
+     and checks that a read of a missing attribute is rejected.
      Finally it restarts the scene and checks that the old mount retired and
      the new generation is mirrored. Every mirrored body must be posed within 1 mm and eased between
      two captured endpoints with a fraction in [0, 1]; a larger error or a
@@ -430,9 +446,9 @@ the stage that moves it.
      cadence.
 
    Not yet: the GUI still runs one `World`. It needs the GUI's
-   window-owned handlers installed in the window World, presentation readers
-   moved onto the window World, and then the sim `App` on its own thread
-   with the headless runner.
+   window-owned command handlers and query providers installed in the window
+   World, presentation readers moved onto the window World, and then the sim
+   `App` on its own thread with the headless runner.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.
 
 The `!Send` stage, the prim projector and Rhai lanes carry the most risk.

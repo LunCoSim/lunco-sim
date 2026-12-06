@@ -338,7 +338,17 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "query",
         "value | ()",
-        "READ. Invoke a registered ApiQueryProvider by name (Raycast, Nearest, …). Successful data is returned directly; no-data is (); failures return #{ok:false,status,code,error}, where status distinguishes not_found, invalid, unauthorized, rejected, and failed.",
+        "READ. Invoke a registered ApiQueryProvider by name (Raycast, Nearest, …). Successful data is returned directly; no-data is (); failures return #{ok:false,status,code,error}, where status distinguishes not_found, invalid, unauthorized, rejected, and failed. A query the other World serves is rejected; use request_query.",
+    ),
+    (
+        "request_query",
+        "u64",
+        "READ. Request a query by name and return the id its answer is read under with query_answer(id). Reaches queries this World serves (answered at once) and queries the other World serves (answered on a later update).",
+    ),
+    (
+        "query_answer",
+        "#{ ok, status, data, code, error }",
+        "READ. The answer of a request_query(): status pending until it arrives, ok with data for a provider result, or the query() failure value.",
     ),
     (
         "vadd",

@@ -1335,7 +1335,27 @@ pub struct ScriptQueryError {
     pub message: String,
 }
 
+/// A query the other World serves is rejected here: its answer arrives on a
+/// later update, so it is requested with [`request_query_id`] instead.
 pub fn query_value(name: &str, params: ApiValue) -> Result<Option<ApiValue>, ScriptQueryError> {
+    match with_world(|world| lunco_api::query_routed(world, name)) {
+        Some(Ok(true)) => {
+            return Err(ScriptQueryError {
+                code: ApiErrorCode::CommandRejected,
+                message: format!(
+                    "query '{name}' is served by the other World; request it with \
+                     request_query(name, params) and read query_answer(id)"
+                ),
+            });
+        }
+        Some(Err(message)) => {
+            return Err(ScriptQueryError {
+                code: ApiErrorCode::CommandRejected,
+                message,
+            });
+        }
+        Some(Ok(false)) | None => {}
+    }
     let access = with_world(|world| -> Result<(), ScriptQueryError> {
         if execution_context().clock != lunco_core::RuntimeClock::Simulation {
             return Ok(());
@@ -1429,6 +1449,77 @@ pub fn query<B: ValueBuilder>(b: &B, name: &str, params: ApiValue) -> B::Value {
         Ok(None) => b.unit(),
         Err(error) => build_from_value(b, &project_script_value(script_query_error_value(&error))),
     }
+}
+
+/// Request query `name` and return the id its answer is read under with
+/// [`query_answer_value`]. A query this World serves is answered at once,
+/// with the access checks of [`query_value`]; one the other World serves is
+/// pending until that World answers.
+pub fn request_query_id(name: &str, params: ApiValue) -> u64 {
+    let id = OpId::new().0;
+    let answer = |result: lunco_api::ApiQueryResult| {
+        with_world(|world| {
+            world
+                .get_resource_or_init::<lunco_api::QueryAnswers>()
+                .insert(id, lunco_api::QueryAnswer::Answered(result));
+        });
+    };
+    match with_world(|world| lunco_api::query_routed(world, name)) {
+        Some(Ok(true)) => {
+            with_world(|world| {
+                lunco_api::route_query(world, name, params, lunco_api::QueryCaller::InProcess(id))
+            });
+        }
+        Some(Ok(false)) => answer(
+            query_value(name, params)
+                .map_err(|error| lunco_api::ApiQueryError::new(error.code, error.message)),
+        ),
+        Some(Err(message)) => answer(Err(lunco_api::ApiQueryError::new(
+            ApiErrorCode::CommandRejected,
+            message,
+        ))),
+        None => {}
+    }
+    id
+}
+
+/// The answer of a [`request_query_id`] request: `#{ ok: false, status:
+/// "pending" }` until it arrives, `#{ ok: true, status: "ok", data }` for a
+/// provider result, and the `query` error value for a failure or an unknown id.
+pub fn query_answer_value(id: u64) -> ApiValue {
+    let answer = with_world(|world| {
+        world
+            .get_resource::<lunco_api::QueryAnswers>()
+            .and_then(|answers| answers.get(id).cloned())
+    })
+    .flatten();
+    let value = match answer {
+        Some(lunco_api::QueryAnswer::Pending) => ApiValue::map([
+            ("ok", ApiValue::Bool(false)),
+            ("status", ApiValue::str("pending")),
+        ]),
+        Some(lunco_api::QueryAnswer::Answered(Ok(data))) => ApiValue::map([
+            ("ok", ApiValue::Bool(true)),
+            ("status", ApiValue::str("ok")),
+            ("data", data.unwrap_or(ApiValue::Unit)),
+        ]),
+        Some(lunco_api::QueryAnswer::Answered(Err(error))) => {
+            script_query_error_value(&ScriptQueryError {
+                code: error.code,
+                message: error.message,
+            })
+        }
+        None => script_query_error_value(&ScriptQueryError {
+            code: ApiErrorCode::CommandNotFound,
+            message: format!("no query was requested under id {id}"),
+        }),
+    };
+    project_script_value(value)
+}
+
+/// Native-value wrapper for [`query_answer_value`].
+pub fn query_answer<B: ValueBuilder>(b: &B, id: u64) -> B::Value {
+    build_from_value(b, &query_answer_value(id))
 }
 
 // ── Verbs: ports ──────────────────────────────────────────────────────────────
