@@ -570,6 +570,13 @@ prim path (it never mints ids), mirrors snapshot rows as `MirroredBody`, and
 poses them with `lunco_spatial::coords::solved_body_local_pose`, the
 conversion the Avian writeback also uses, then eases them with
 `bevy_transform_interpolation` at the simulation tick interval.
+USD documents stay in the simulation World. The Twin projection appends each
+incrementally applied op to `StageEditLog`; the feed forwards ops that satisfy
+`replays_without_document` and the presentation World applies them with
+`replay_stage_op`. A stage replacement or a document-dependent op crosses as a
+`recipe_snapshot` committed with `replace_stage`. Both Worlds share
+`UsdStageReplayPlugin`. A new op projection that reads the document layer
+must be listed in `replays_without_document`.
 Commands cross between Worlds through a `lunco_api::CommandRoute`: the host
 lists the window-owned commands its window World serves, the simulation end
 routes those and the window end routes simulation-owned ones; the owner

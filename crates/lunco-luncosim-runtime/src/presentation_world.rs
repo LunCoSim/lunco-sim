@@ -50,9 +50,13 @@ use big_space::prelude::{CellCoord, Grid};
 use lunco_core::{GlobalEntityId, SceneMountState, SceneTransitionCoordinator};
 use lunco_physics::snapshot::{SimSnapshot, SimSnapshots, SnapshotFrame};
 use lunco_render::{RenderingQualityProfiles, RenderingQualitySettings};
+use lunco_usd_bevy_runtime_core::StageEditLog;
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_bevy_stage::UsdStageAsset;
-use lunco_usd_bevy_stage::canonical::{CanonicalStage, CanonicalStages};
+use lunco_usd_bevy_stage::canonical::{
+    CanonicalStage, CanonicalStageRecipeSnapshot, CanonicalStages,
+};
+use lunco_usd_document::document::UsdOp;
 
 /// f64 state of one simulation body, from the latest snapshot the
 /// presentation World accepted.
@@ -115,6 +119,12 @@ pub struct PresentationWorldStatus {
     pub ease_alpha: Option<f64>,
     /// Mirrored bodies with both easing endpoints captured.
     pub eased_bodies: usize,
+    /// Simulation edit ops replayed on the presentation stage.
+    pub stage_ops_applied: u64,
+    /// Simulation stage replacements the presentation stage took.
+    pub stage_replacements: u64,
+    /// Why the latest stage edit could not be mirrored.
+    pub stage_error: Option<String>,
 }
 /// The scene a committed generation hands to the presentation World.
 struct SceneHandover {
@@ -139,6 +149,15 @@ enum FeedMessage {
         profiles: RenderingQualityProfiles,
         settings: RenderingQualitySettings,
     },
+    /// Document edit ops the simulation applied incrementally to the
+    /// generation's stage, in order.
+    StageOps { generation: u64, ops: Vec<UsdOp> },
+    /// The simulation's live stage for the generation, captured after an edit
+    /// the presentation World cannot replay.
+    StageReplaced {
+        generation: u64,
+        snapshot: Result<CanonicalStageRecipeSnapshot, String>,
+    },
 }
 
 /// Latest-wins snapshot ring. The simulation `force_push`es each published
@@ -155,7 +174,7 @@ const RING_CAPACITY: usize = 4;
 /// Window-owned commands the presentation World serves. The simulation
 /// routes these to it; every other window-owned command stays with the
 /// handlers the host installed in the simulation App.
-const PRESENTATION_COMMANDS: &[&str] = &["StallPresentationWorld"];
+const PRESENTATION_COMMANDS: &[&str] = &["StallPresentationWorld", "ReadPresentationAttribute"];
 
 /// The simulation end of the boundary, before it is installed.
 pub struct SimulationEnd {
@@ -180,6 +199,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
                 followed: None,
                 snapshot_tick: None,
                 quality: None,
+                stage_replacements: None,
                 closed: false,
             },
             route: simulation_route,
@@ -205,6 +225,9 @@ pub struct PresentationFeed {
     followed: Option<(u64, Option<AssetId<UsdStageAsset>>)>,
     snapshot_tick: Option<u64>,
     quality: Option<(Option<u64>, RenderingQualitySettings)>,
+    /// Replacements of the followed simulation stage already mirrored; none
+    /// until the first update after a handover.
+    stage_replacements: Option<u64>,
     closed: bool,
 }
 
@@ -231,11 +254,18 @@ impl PresentationFeed {
 /// [`StallPresentationWorld`] are registered here as types only, so the
 /// simulation dispatcher can route them to the presentation World.
 pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
-    app.register_type::<StallPresentationWorld>();
+    app.register_type::<StallPresentationWorld>()
+        .register_type::<ReadPresentationAttribute>()
+        .init_resource::<StageEditLog>();
     lunco_api::install_command_route(app, end.route);
     app.insert_resource(end.feed).add_systems(
         Last,
-        (publish_presentation_feed, publish_presentation_identities).chain(),
+        (
+            publish_presentation_feed,
+            publish_presentation_identities,
+            publish_presentation_stage_edits,
+        )
+            .chain(),
     );
 }
 
@@ -261,6 +291,7 @@ fn publish_presentation_feed(world: &mut World) {
         let rows = stage.map(|stage| stage_identities(world, stage));
         let mut feed = world.resource_mut::<PresentationFeed>();
         feed.followed = Some((generation, stage));
+        feed.stage_replacements = None;
         feed.send(FeedMessage::Scene {
             generation,
             scene: scene.map(|scene| scene.map(|(handover, _)| handover)),
@@ -314,6 +345,53 @@ fn publish_presentation_identities(
         .collect();
     if !rows.is_empty() {
         feed.send(FeedMessage::Identities { generation, rows });
+    }
+}
+
+/// Edits of the followed stage since the previous update. Ops the
+/// presentation World can replay travel as ops. A stage replacement, an op
+/// that projects from the authored document layer, or a handed-over stage that
+/// already carries live edits travels as a snapshot of the simulation's live
+/// stage instead.
+fn publish_presentation_stage_edits(world: &mut World) {
+    let followed = world.resource::<PresentationFeed>().followed;
+    let ops = world
+        .resource_mut::<StageEditLog>()
+        .take(followed.and_then(|(_, stage)| stage));
+    let Some((generation, Some(stage))) = followed else {
+        return;
+    };
+    let (replacements, edited) = world
+        .get_non_send::<CanonicalStages>()
+        .and_then(|stages| stages.get(stage))
+        .map_or((0, false), |live| {
+            (live.replacements(), live.generation() > 0)
+        });
+    let seen = world
+        .resource_mut::<PresentationFeed>()
+        .stage_replacements
+        .replace(replacements);
+    let replaced = seen.map_or(edited, |seen| seen != replacements);
+    if replaced
+        || !ops
+            .iter()
+            .all(lunco_usd_bevy_runtime_core::replays_without_document)
+    {
+        let snapshot = world
+            .get_non_send::<CanonicalStages>()
+            .and_then(|stages| stages.get(stage))
+            .ok_or_else(|| format!("simulation stage {stage:?} has no live canonical stage"))
+            .and_then(|live| live.recipe_snapshot().map_err(|error| error.to_string()));
+        world
+            .resource_mut::<PresentationFeed>()
+            .send(FeedMessage::StageReplaced {
+                generation,
+                snapshot,
+            });
+    } else if !ops.is_empty() {
+        world
+            .resource_mut::<PresentationFeed>()
+            .send(FeedMessage::StageOps { generation, ops });
     }
 }
 
@@ -634,6 +712,9 @@ pub struct PresentationWorld {
     stalls_completed: u64,
     /// Pose failure last reported to the log.
     reported_pose_failure: Option<String>,
+    stage_ops_applied: u64,
+    stage_replacements: u64,
+    stage_error: Option<String>,
 }
 
 impl PresentationWorld {
@@ -647,6 +728,7 @@ impl PresentationWorld {
         lunco_luncosim_simulation::add_big_space_plugins(&mut app);
         app.add_plugins((
             lunco_usd_bevy::UsdProjectionPlugin,
+            lunco_usd_bevy_runtime_core::UsdStageReplayPlugin,
             TransformInterpolationPlugin::default(),
             lunco_api::ApiExecutorPlugin,
         ));
@@ -666,6 +748,7 @@ impl PresentationWorld {
         .init_resource::<SceneMountState>()
         .init_resource::<lunco_api::ApiEntityRegistry>()
         .init_resource::<RequestedStall>()
+        .init_resource::<FollowedStage>()
         .configure_sets(
             FixedUpdate,
             (
@@ -701,6 +784,9 @@ impl PresentationWorld {
             stall: None,
             stalls_completed: 0,
             reported_pose_failure: None,
+            stage_ops_applied: 0,
+            stage_replacements: 0,
+            stage_error: None,
         })
     }
 
@@ -768,6 +854,19 @@ impl PresentationWorld {
                 world.insert_resource(profiles);
                 world.insert_resource(settings);
             }
+            FeedMessage::StageOps { generation, ops } => {
+                if let Some(stage) = self.followed_stage(generation) {
+                    self.replay_stage_ops(stage, &ops);
+                }
+            }
+            FeedMessage::StageReplaced {
+                generation,
+                snapshot,
+            } => {
+                if let Some(stage) = self.followed_stage(generation) {
+                    self.replace_stage(stage, snapshot);
+                }
+            }
         }
     }
 
@@ -803,6 +902,8 @@ impl PresentationWorld {
         *world.resource_mut::<MirroredPoses>() = MirroredPoses::default();
         self.pending.clear();
         self.follow_error = None;
+        self.stage_error = None;
+        world.resource_mut::<FollowedStage>().0 = None;
     }
 
     fn mount_scene(&mut self, generation: u64, scene: Result<Option<SceneHandover>, String>) {
@@ -842,6 +943,7 @@ impl PresentationWorld {
             .non_send_mut::<CanonicalStages>()
             .insert(stage.id(), canonical);
         followed.stage = Some(stage.clone());
+        world.resource_mut::<FollowedStage>().0 = Some(stage.id());
         let root = lunco_usd_bevy_runtime_core::scene::spawn_scene_root_with_stage(
             world,
             &scene.label,
@@ -864,6 +966,52 @@ impl PresentationWorld {
         world.write_message(bevy::asset::AssetEvent::LoadedWithDependencies { id: stage.id() });
         followed.root = Some(root);
         Ok(())
+    }
+
+    /// The presentation stage of `generation`, when it is the followed one.
+    fn followed_stage(&self, generation: u64) -> Option<AssetId<UsdStageAsset>> {
+        self.followed
+            .as_ref()
+            .filter(|scene| scene.generation == generation)
+            .and_then(|scene| scene.stage.as_ref())
+            .map(Handle::id)
+    }
+
+    /// Replay the simulation's incremental edits on the presentation stage.
+    fn replay_stage_ops(&mut self, stage: AssetId<UsdStageAsset>, ops: &[UsdOp]) {
+        let world = self.app.world_mut();
+        for op in ops {
+            if let Err(error) = lunco_usd_bevy_runtime_core::replay_stage_op(world, stage, op) {
+                self.report_stage_error(error);
+                return;
+            }
+            self.stage_ops_applied += 1;
+        }
+    }
+
+    /// Replace the presentation stage with the simulation's live stage.
+    fn replace_stage(
+        &mut self,
+        stage: AssetId<UsdStageAsset>,
+        snapshot: Result<CanonicalStageRecipeSnapshot, String>,
+    ) {
+        let replaced = snapshot
+            .and_then(|snapshot| snapshot.into_recipe().map_err(|error| error.to_string()))
+            .and_then(|recipe| {
+                CanonicalStage::from_recipe(&recipe).map_err(|error| error.to_string())
+            })
+            .and_then(|replacement| {
+                lunco_usd_bevy_runtime_core::replace_stage(self.app.world_mut(), stage, replacement)
+            });
+        match replaced {
+            Ok(()) => self.stage_replacements += 1,
+            Err(error) => self.report_stage_error(error),
+        }
+    }
+
+    fn report_stage_error(&mut self, error: String) {
+        warn!("[presentation] cannot mirror a simulation stage edit: {error}");
+        self.stage_error = Some(error);
     }
 
     /// Give each projected presentation prim the identity the simulation
@@ -958,6 +1106,9 @@ impl PresentationWorld {
             pose_failure: poses.failure.clone(),
             ease_alpha,
             eased_bodies,
+            stage_ops_applied: self.stage_ops_applied,
+            stage_replacements: self.stage_replacements,
+            stage_error: self.stage_error.clone(),
         };
         self.status.force_push(status);
     }
@@ -1069,4 +1220,55 @@ fn on_stall_presentation_world(
     ))
 }
 
-lunco_core::register_commands!(on_stall_presentation_world);
+/// The presentation stage of the followed scene generation.
+#[derive(Resource, Default)]
+struct FollowedStage(Option<AssetId<UsdStageAsset>>);
+
+/// Read a composed real attribute from the presentation World's stage. The
+/// command is owned by the window World: the simulation routes it to the
+/// presentation World, which answers with the value it presents. Scene tests
+/// use it to show that simulation stage edits reach the presentation World.
+#[lunco_core::Command(window)]
+pub struct ReadPresentationAttribute {
+    /// Absolute prim path.
+    pub path: String,
+    /// Attribute name.
+    pub name: String,
+}
+
+#[lunco_core::on_command(ReadPresentationAttribute)]
+fn on_read_presentation_attribute(
+    trigger: On<ReadPresentationAttribute>,
+    followed: Res<FollowedStage>,
+    stages: NonSend<CanonicalStages>,
+) -> Result<lunco_core::CommandOutcome, String> {
+    use lunco_usd_bevy_stage::UsdRead;
+    let request = trigger.event();
+    let value = followed
+        .0
+        .and_then(|stage| stages.get(stage))
+        .ok_or_else(|| "the presentation World follows no stage".to_owned())
+        .and_then(|stage| {
+            let prim = openusd::sdf::Path::new(&request.path)
+                .map_err(|error| format!("invalid prim path `{}`: {error}", request.path))?;
+            stage.view().real(&prim, &request.name).ok_or_else(|| {
+                format!(
+                    "{}.{} has no real value on the presentation stage",
+                    request.path, request.name
+                )
+            })
+        });
+    Ok(match value {
+        Ok(value) => {
+            lunco_core::CommandOutcome::Succeeded(lunco_command_contracts::Ack::with_data(
+                lunco_command_contracts::OpId::new(),
+                lunco_hooks::HookValue::Float(value),
+            ))
+        }
+        Err(detail) => {
+            lunco_core::CommandOutcome::Rejected(lunco_command_contracts::Reject::InvalidOp(detail))
+        }
+    })
+}
+
+lunco_core::register_commands!(on_stall_presentation_world, on_read_presentation_attribute);

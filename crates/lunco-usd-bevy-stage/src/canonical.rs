@@ -180,6 +180,8 @@ pub struct CanonicalStage {
     reference_recipes: HashMap<String, ReferenceRecipe>,
     /// Bumped by the drain step on each observed change (debug / asserts).
     pub generation: u64,
+    /// Replacements of this asset's live stage, carried to each replacement.
+    replacements: u64,
     /// A replacement's queued root notice belongs to its committed generation.
     replacement_notice_pending: bool,
     /// Prepared snapshot known to describe this live stage at the recorded
@@ -271,6 +273,7 @@ impl CanonicalStage {
             resolver_revision: std::cell::Cell::new(0),
             reference_recipes: HashMap::new(),
             generation: 0,
+            replacements: 0,
             replacement_notice_pending: false,
             prepared_plan: None,
             type_changes: Default::default(),
@@ -419,6 +422,13 @@ impl CanonicalStage {
     /// Monotonic change counter — bumped whenever [`drain_changes`](Self::drain_changes)
     /// commits sink notices. A stage-reading projector (e.g. the policy projector)
     /// gates on this so it re-runs only when the composed stage actually changed.
+    /// How many times [`CanonicalStages::replace_rebuilt`] replaced this
+    /// asset's live stage. A mirror of the stage that cannot replay the edit
+    /// that caused a replacement reads the replaced stage instead.
+    pub fn replacements(&self) -> u64 {
+        self.replacements
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -741,7 +751,9 @@ impl CanonicalStage {
                 shared
                     .borrow()
                     .keys()
-                    .filter(|key| key.as_str() != id && relative(key).as_deref() == Some(wanted.as_str()))
+                    .filter(|key| {
+                        key.as_str() != id && relative(key).as_deref() == Some(wanted.as_str())
+                    })
                     .cloned()
                     .collect()
             })
@@ -1684,6 +1696,7 @@ impl CanonicalStages {
         exact_plan: Option<Arc<crate::UsdStageProjectionPlan>>,
     ) {
         replacement.generation = self.get(asset).map_or(1, |stage| stage.generation + 1);
+        replacement.replacements = self.get(asset).map_or(1, |stage| stage.replacements + 1);
         replacement.native_paths_pending = true;
         replacement.replacement_notice_pending = true;
         if let Some(plan) = exact_plan {

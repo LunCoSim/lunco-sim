@@ -3,7 +3,8 @@
 // each committed scene generation, binds the simulation identities to its own
 // projection, mirrors every body of the latest snapshot and poses it through
 // its own grids with the physics writeback conversion. A stalled
-// presentation World must not hold simulation ticks, and a restart must
+// presentation World must not hold simulation ticks, a runtime edit of the
+// scene document must reach the presentation stage, and a restart must
 // retire the previous mount.
 const TEST_KIND = "headless";
 const VERDICT_CHANNEL = "PRESENTATION_WORLD";
@@ -17,6 +18,10 @@ const TICKS_DURING_STALL = 30;
 // Mirrored bodies drive cell-local f32 Transforms; their composed grid pose
 // must match the f64 snapshot position within this distance.
 const POSE_TOLERANCE_M = 0.001;
+// A runtime edit of the scene document must reach the presentation stage.
+const EDIT_PRIM = "/SandboxScene/Avatar";
+const EDIT_ATTRIBUTE = "focalLength";
+const EDITED_VALUE = 42.5;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -71,6 +76,7 @@ fn on_start(me, ctx) {
     this.generation = execution_context().generation.to_string();
     this.since = clock_snapshot().wall_elapsed_s;
     this.phase = "follow";
+    this.read = ();
 }
 
 fn on_tick(me, ctx) {
@@ -198,10 +204,100 @@ fn on_tick(me, ctx) {
             }
             return;
         }
+        // A replayable runtime edit travels to the presentation stage as an op.
+        this.ops_before = status.stage_ops_applied;
+        this.replacements_before = status.stage_replacements;
+        let edit = runtime_edit(#{ SetAttribute: #{ edit_target: "@runtime@",
+            path: EDIT_PRIM, name: EDIT_ATTRIBUTE, type_name: "float",
+            value: EDITED_VALUE.to_string() } });
+        if edit != "" {
+            this.phase = "done";
+            fail(edit);
+            return;
+        }
+        this.phase = "await_edit";
+        this.since = now;
+        return;
+    }
+
+    if this.phase == "await_edit" || this.phase == "await_removal" {
+        if this.read == () {
+            let read = cmd("ReadPresentationAttribute", #{ path: EDIT_PRIM, name: EDIT_ATTRIBUTE });
+            if read == () || read.status != "pending" {
+                this.phase = "done";
+                fail("the window-owned attribute read was not routed: " + read);
+                return;
+            }
+            this.read = read.id;
+            return;
+        }
+        let result = command_result(this.read);
+        if result.status == "pending" { return; }
+        this.read = ();
+        let mirrored = if this.phase == "await_edit" {
+            result.status == "applied" && result.data == EDITED_VALUE
+                && status.stage_ops_applied > this.ops_before
+                && status.stage_replacements == this.replacements_before
+        } else {
+            !(result.status == "applied" && result.data == EDITED_VALUE)
+                && status.stage_replacements > this.replacements_before
+        };
+        if !mirrored || status.stage_error != () {
+            if now - this.since > MAX_WAIT_SECONDS || status.stage_error != () {
+                this.phase = "done";
+                fail("the presentation stage did not mirror the " + this.phase
+                    + " edit: " + result + " " + describe(status));
+            }
+            return;
+        }
+        if this.phase == "await_removal" {
+            this.phase = "await_missing";
+            let missing = cmd("ReadPresentationAttribute",
+                #{ path: EDIT_PRIM, name: "lunco:noSuchAttribute" });
+            this.read = missing.id;
+            return;
+        }
+        // Removing the opinion projects from the authored document layer, so
+        // the presentation World takes the simulation's live stage instead.
+        let removal = runtime_edit(#{ RemoveAttribute: #{ edit_target: "@runtime@",
+            path: EDIT_PRIM, name: EDIT_ATTRIBUTE } });
+        if removal != "" {
+            this.phase = "done";
+            fail(removal);
+            return;
+        }
+        this.phase = "await_removal";
+        this.since = now;
+        return;
+    }
+
+    if this.phase == "await_missing" {
+        let result = command_result(this.read);
+        if result.status == "pending" { return; }
+        if result.status != "rejected" {
+            this.phase = "done";
+            fail("a read of a missing presentation attribute was not rejected: " + result);
+            return;
+        }
         this.phase = "done";
         let restart = cmd("RestartScene", #{ reset_document: false });
         if restart == () || restart.ok != true {
             fail("RestartScene was rejected: " + restart.error);
         }
     }
+}
+
+// Apply one op to the scene document's runtime layer; an empty string when it
+// was admitted.
+fn runtime_edit(op) {
+    let prim = query("QueryUsdPrim", #{ path: EDIT_PRIM, attrs: [EDIT_ATTRIBUTE] });
+    if prim == () || prim.doc_id == () {
+        return "the scene document of " + EDIT_PRIM + " was not found: " + prim;
+    }
+    let result = cmd("ApplyUsdOp", #{ doc_id: prim.doc_id,
+        parent_gen: prim.document_generation, op: op });
+    if result == () || result.ok != true {
+        return "the runtime edit was not admitted: " + result;
+    }
+    ""
 }

@@ -1661,6 +1661,9 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
                 let physics_before = physics_binding_consumers(world, scene_id, &ops);
                 for op in &ops {
                     apply_incremental_op_to_stage(world, scene_id, op);
+                    if let Some(mut log) = world.get_resource_mut::<crate::StageEditLog>() {
+                        log.record(scene_id, op.clone());
+                    }
                 }
                 for (path, prior) in physics_before {
                     match (prior, physical_material_binding(world, scene_id, &path)) {
@@ -3461,7 +3464,11 @@ fn composed_local_matrix(
     lunco_usd_bevy_stage::local_pose_matrix(&stage.view(), path, time).ok()
 }
 
-fn apply_incremental_op_to_stage(world: &mut World, scene_id: AssetId<UsdStageAsset>, op: &UsdOp) {
+pub(crate) fn apply_incremental_op_to_stage(
+    world: &mut World,
+    scene_id: AssetId<UsdStageAsset>,
+    op: &UsdOp,
+) {
     let _span = bevy::log::info_span!("usd_twin_projection_apply_incremental_op").entered();
     use lunco_usd_bevy_stage::canonical::CanonicalStages;
 
@@ -4337,40 +4344,17 @@ fn rebuild_scene_from_document(
             return false;
         }
     };
-    if let Err(error) = lunco_usd_bevy_stage::stage_convention(&replacement.view()) {
-        report_stage_projection_reset_failure(
-            world,
-            scene_id,
-            format!("native document stage convention cannot be admitted: {error}"),
-        );
-        return false;
-    }
-    let rebuilt = {
-        let _span = bevy::log::info_span!("usd_twin_rebuild_commit_live_stage").entered();
-        if let Some(mut stages) = world.get_non_send_mut::<CanonicalStages>() {
-            stages.replace_rebuilt(scene_id, replacement, None);
-            true
-        } else {
+    let _span = bevy::log::info_span!("usd_twin_rebuild_commit_live_stage").entered();
+    match crate::stage_replay::replace_stage(world, scene_id, replacement) {
+        Ok(()) => true,
+        Err(error) => {
+            report_stage_projection_reset_failure(
+                world,
+                scene_id,
+                format!("native document stack could not replace the live stage: {error}"),
+            );
             false
         }
-    };
-    if rebuilt {
-        crate::live_consume::note_projection_work(
-            world,
-            scene_id,
-            crate::live_consume::ProjectionWork::FullStage,
-            "/",
-        );
-        // The replacement's root notice enters native address admission before
-        // the live consumer resets and reprojects stage-owned ECS state.
-        true
-    } else {
-        report_stage_projection_reset_failure(
-            world,
-            scene_id,
-            "prepared native document stack could not replace the canonical stage".to_owned(),
-        );
-        false
     }
 }
 

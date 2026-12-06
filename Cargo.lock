@@ -9341,6 +9341,7 @@ dependencies = [
  "lunco-core-runtime",
  "lunco-core-session",
  "lunco-doc-bevy",
+ "lunco-hooks",
  "lunco-luncosim-core",
  "lunco-luncosim-services",
  "lunco-luncosim-simulation",

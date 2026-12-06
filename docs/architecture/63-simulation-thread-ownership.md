@@ -395,21 +395,42 @@ the stage that moves it.
      is handled by the presentation World, which validates it and holds its
      thread for up to ten seconds; the simulation only routes it. The status
      reports `stalled` and `stalls_completed`.
+   - Stage edits. USD documents stay in the simulation World, which applies
+     every committed edit to its own canonical stage. Each op the Twin
+     projection applies incrementally is appended to `StageEditLog` when that
+     resource exists; `install_presentation_feed` installs it. Each update
+     the feed takes the followed stage's ops. When every op satisfies
+     `replays_without_document`, they cross in order as `StageOps`, and the
+     presentation World applies them with `replay_stage_op`, the op-to-stage
+     mapping the Twin projection uses. A stage replacement
+     (`CanonicalStage::replacements` advanced), an op that projects from the
+     authored document layer, or a handed-over stage that already carries
+     live edits crosses instead as `StageReplaced` with the simulation stage's
+     `recipe_snapshot`; the presentation World encodes and opens it and
+     commits it with `replace_stage`, the same replacement the simulation's
+     document rebuild uses. Both Worlds install `UsdStageReplayPlugin`, the
+     shared drain from committed stage changes to projected entities. The
+     status reports `stage_ops_applied`, `stage_replacements` and
+     `stage_error`. The window-owned `ReadPresentationAttribute { path, name }`
+     answers with the composed real value of the presentation stage and
+     rejects an attribute without one.
    - Gate. `scenarios/tests/presentation_world.rhai` follows generation 1,
      checks that the stall command is routed (`pending` in the simulation)
      and that the presentation World rejects a zero stall, stalls the presentation World for
      2 s and checks that 30 simulation ticks complete while its updates and
-     mirrored tick stay frozen, waits for it to catch up, then restarts the
-     scene and checks that the old mount retired and the new generation is
-     mirrored. Every mirrored body must be posed within 1 mm and eased between
+     mirrored tick stay frozen, and waits for it to catch up. It then sets a
+     runtime-layer attribute and reads it back from the presentation stage
+     as a replayed op, removes it and checks that a stage replacement carried
+     the removal, and checks that a read of a missing attribute is rejected.
+     Finally it restarts the scene and checks that the old mount retired and
+     the new generation is mirrored. Every mirrored body must be posed within 1 mm and eased between
      two captured endpoints with a fraction in [0, 1]; a larger error or a
      fraction outside that range must fail the check. Presentation waits are bounded in wall-clock
      seconds because the manually stepped simulation outruns the presentation
      cadence.
 
-   Not yet: the GUI still runs one `World`. It needs live USD edits
-   forwarded to the simulation, the GUI's window-owned handlers installed
-   in the window World, presentation readers
+   Not yet: the GUI still runs one `World`. It needs the GUI's
+   window-owned handlers installed in the window World, presentation readers
    moved onto the window World, and then the sim `App` on its own thread
    with the headless runner.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.
