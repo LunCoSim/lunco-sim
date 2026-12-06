@@ -41,6 +41,7 @@
 //! of Untitled buffers, external-change watchers. Those land in follow-up
 //! milestones once this surface is wired into the UI.
 
+pub mod collision_settings;
 pub mod journal_persistence;
 pub mod open;
 pub mod physics_escape_settings;
@@ -51,6 +52,7 @@ pub mod session;
 pub mod telemetry_settings;
 pub mod ui_settings;
 
+pub use collision_settings::ContinuousCollisionSettings;
 pub use open::{ResetTwinSetting, SetTwinSetting, TwinSettingInput};
 pub use physics_escape_settings::{
     FINITE_WORLD_ESCAPE_GUARD_KEY, PhysicsEscapeGuardSettings, ProjectPhysicsEscapeSettings,

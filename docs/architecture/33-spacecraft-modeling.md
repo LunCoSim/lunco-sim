@@ -467,9 +467,10 @@ existing default. Use the payload/interface datum for a lander deck focus.
 
 Thin dynamic colliders may author `bool physxRigidBody:enableCCD = true` on
 their rigid-body owner. The USD bridge installs Avian's nonlinear `SweptCcd`,
-which sweeps translation and rotation against collision geometry. Omitted or
-false flags preserve discrete collision; disabled and kinematic bodies do not
-receive the sweep component. Malformed flag types reject body projection.
+which sweeps translation and rotation against collision geometry. An authored
+false turns sweeping off; omitted, the simulator default decides (it ships with
+sweeps off), and the scene's `physxScene:enableCCD = false` disables every sweep. Disabled and kinematic bodies are
+never swept. Malformed flag types reject body projection.
 This is numerical collision policy, independent of the body's domain role.
 
 Native joint damping conserves angular momentum through effective inverse

@@ -1163,7 +1163,8 @@ and a malformed value raises `usd-physics-scene-tuning-invalid` and changes noth
 | Attribute | Avian setting | Engine default |
 |---|---|---|
 | `physxScene:bounceThreshold` | `SolverConfig::restitution_threshold` | Avian's, 1 m/s |
-| `lunco:physics:speculativeByDefault` | speculative contacts for bodies that author nothing | true |
+| `lunco:physics:speculativeByDefault` | speculative contacts for bodies that author nothing | simulator setting |
+| `physxScene:enableCCD` | false turns swept CCD off for every body, as in PhysX | not restricted |
 | `lunco:physics:speculativeMaxDistance` | cap of `SpeculativeCcd::max_distance`, stage units | 1 m |
 | `lunco:physics:ccdSweepThreshold` | `SweptCcd::threshold` | 0.5 |
 | `lunco:physics:contactFrequencyFactor` | `SolverConfig::contact_frequency_factor` | Avian's, 1.5 |
@@ -1175,17 +1176,25 @@ Per body, on `PhysxRigidBodyAPI`:
 
 | Attribute | Effect |
 |---|---|
-| `physxRigidBody:enableCCD` | also sweep against dynamic bodies (`CcdFilter::ALL`) |
+| `physxRigidBody:enableCCD` | swept CCD against every body (`CcdFilter::ALL`), or none when false; omitted follows the scene |
 | `physxRigidBody:enableSpeculativeCCD` | speculative contacts on or off; omitted follows the scene |
 | `physxRigidBody:maxLinearVelocity` | `MaxLinearSpeed`, stage units/s |
 | `physxRigidBody:maxAngularVelocity` | `MaxAngularSpeed`; authored in degrees/s as in PhysX |
 | `physxRigidBody:maxContactImpulse` | caps each contact point's impulse per step, N s |
 | `PhysxContactReportAPI`, `physxContactReport:threshold` | reports a contact whose normal force exceeds it, N (default 1 N) |
 
-Every moving body gets bounded speculative contacts and Avian's automatic sweep
-for fast motion. Avian adds a speculative contact for a gap the bodies will close
-within the step, so a fast body stops at the surface instead of being found inside
-it, without extra substeps. Static bodies are neither swept nor speculative.
+Each mechanism resolves per body: the body's standard flag, then (speculative
+contacts only) the scene's `lunco:physics:speculativeByDefault`, then the
+simulator's `continuous_collision` setting (`speculative_contacts`, `swept_ccd`),
+edited under the system settings in the workbench. An authored `false` turns that
+mechanism fully off for the body, and the scene's standard `physxScene:enableCCD =
+false` turns sweeping off for every body, as in PhysX.
+The simulator ships with speculative contacts on and sweeps off: Avian adds a
+speculative contact for a gap the bodies will close within the step, so a fast
+body stops at the surface instead of being found inside it, without extra
+substeps, while a swept body is also traced along its trajectory once it moves
+faster than the sweep threshold. Static and kinematic bodies are neither swept
+nor speculative. The physical wheel component authors `enableCCD = true`.
 `lunco-physics::scene_tuning` owns the mapping; the substep count is not authored
 here and stays the engine standard.
 

@@ -448,7 +448,10 @@ mod tests {
             assert!(!app.world().entity(e).contains::<RigidBodyDisabled>());
             assert!(!app.world().entity(e).contains::<ColliderDisabled>());
             assert!(!app.world().entity(e).contains::<FrozenForReadiness>());
-            assert_eq!(app.world().get::<SleepTimer>(e).map(|timer| timer.0), Some(0.0));
+            assert_eq!(
+                app.world().get::<SleepTimer>(e).map(|timer| timer.0),
+                Some(0.0)
+            );
         }
     }
 

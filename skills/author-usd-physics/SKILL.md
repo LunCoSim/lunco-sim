@@ -1023,13 +1023,14 @@ Admission and fixed preparation share the frame diagnostic owner; rejecting a
 frame must publish its diagnostic and hold at the boundary that observes it.
 
 The shared simulation uses Avian's native swept CCD and native contact solver.
-Verify the admitted `SweptCcd` filters: the native default covers static and
-kinematic targets; dynamic-to-dynamic sweeps need explicit admission. Use native
-collision filtering and current collider identities. Verify thin, rotating and
-offset compound contacts through production scenes before accepting behavior.
-
-Physical wheels retain their continuous-collision profile when the CCD field is
-omitted; an explicit `physxRigidBody:enableCCD` boolean is honored. Collider-axis
+Continuous collision resolves per body: `physxRigidBody:enableCCD` (swept CCD
+against every body) and `physxRigidBody:enableSpeculativeCCD`, then the scene's
+`lunco:physics:speculativeByDefault` (speculative only), then the simulator
+setting (speculative on, swept off by default). An authored `false` turns the
+mechanism off for that body; the scene's standard `physxScene:enableCCD = false`
+turns sweeping off for every body. Author `enableCCD = true` on thin or fast bodies;
+the physical wheel component already does. Verify thin, rotating and offset
+compound contacts through production scenes before accepting behavior. Collider-axis
 rotations consume the shared USD geometry orientation in native double
 precision; the visual child narrows that same basis at the rendering boundary.
 Malformed axes and stage conventions reject projection.

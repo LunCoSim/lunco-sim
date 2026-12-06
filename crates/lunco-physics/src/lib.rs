@@ -73,7 +73,8 @@ pub use pose::{
 };
 pub use readiness::{Integrable, ReadinessEffectPlugin};
 pub use scene_tuning::{
-    ContinuousCollisionPolicy, ContinuousCollisionSettings, SceneTuningPlugin, SolverTuning,
+    ContinuousCollisionDefaults, ContinuousCollisionPolicy, ContinuousCollisionSettings,
+    SceneTuningPlugin, SolverTuning,
 };
 pub use spatial::{GridSpatialQuery, GridSpatialQueryState};
 pub use structural::{
@@ -114,11 +115,12 @@ fn publish_solver_configuration_change(mut commands: Commands) {
     commands.trigger(PhysicsSolverConfigurationChanged);
 }
 
-/// The CCD policy of a body that authors only `physxRigidBody:enableCCD`.
-/// [`scene_tuning`] derives Avian's components from it and the scene settings:
-/// bounded speculative contacts and automatic sweeps for every moving body, and
-/// sweeps against dynamic bodies too when `swept` is authored.
-pub fn continuous_collision_components(swept: bool) -> scene_tuning::ContinuousCollisionPolicy {
+/// The CCD policy of a body whose only authored choice is
+/// `physxRigidBody:enableCCD` (`None` when unauthored). [`scene_tuning`]
+/// resolves both mechanisms through the scene and simulator defaults.
+pub fn continuous_collision_components(
+    swept: Option<bool>,
+) -> scene_tuning::ContinuousCollisionPolicy {
     scene_tuning::ContinuousCollisionPolicy {
         swept,
         ..Default::default()
