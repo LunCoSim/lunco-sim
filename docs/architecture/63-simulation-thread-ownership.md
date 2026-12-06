@@ -449,6 +449,37 @@ the stage that moves it.
    window-owned command handlers and query providers installed in the window
    World, presentation readers moved onto the window World, and then the sim
    `App` on its own thread with the headless runner.
+
+   Measured need. In `multi_rover_stress_20` with the window unthrottled,
+   pausing the simulation takes the frame from 33.1 ms to 12.7 ms at the `low`
+   render profile, but only from 33.8 ms to 32.4 ms at `high`, where the
+   frame is bound by rendering (up to 8 point and 8 spot shadow casters).
+   The thread split therefore removes about 20 ms of a 33 ms frame wherever
+   the renderer is not the limit. Headless, a tick is simulation work:
+   physics 3.5 ms, Modelica about 2.8 ms; presentation systems cost under
+   1 ms.
+
+   Window World work, in order. The GUI installs 47 plugin groups beyond the
+   headless composition: 16 window-only, 17 that read simulation state for
+   display, 4 that write it directly, and 10 that own or edit documents.
+   1. Ownership fixes inside one World: `SaveScenario` is simulation work;
+      the simulation-owned handlers registered by UI crates (the Modelica
+      workbench's compile, run and document commands; `ApplyConnectionBinding`,
+      `DropConnectionAsset`, `AddCameraHere`) move beside their owners; the
+      guided HUD stops inserting `ScriptedModel`; `project_env_settings`
+      stops writing `LunarSun`.
+   2. Feeds the window reads: lifecycle, readiness, fault and transition
+      events; clocks; exposures; Modelica rows and telemetry signals;
+      celestial bodies and mirrored collider shapes for camera and placement
+      casts.
+   3. Workspace and documents: one `WorkspaceResource` owner with a replica;
+      the USD editors and prim tree read the window's read-only stage and
+      edit through routed commands; Modelica, Rhai and SysML documents are
+      served by routed queries.
+   4. Cutover: the GUI builds the window World from `PresentationWorld` with
+      the window, render and UI plugins, runs the simulation `App` on its own
+      thread with the headless runner, and deletes the simulation service in
+      `native_simulation_host.rs`.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.
 
 The `!Send` stage, the prim projector and Rhai lanes carry the most risk.
