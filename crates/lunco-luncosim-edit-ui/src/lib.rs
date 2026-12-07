@@ -8,7 +8,6 @@
 
 pub mod diagnostic_visuals;
 pub mod joint_viz;
-pub mod perf_bridge;
 pub mod physics_gizmo;
 pub mod physics_viz;
 pub mod script_tools;

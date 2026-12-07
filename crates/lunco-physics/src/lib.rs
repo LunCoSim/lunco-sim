@@ -42,6 +42,7 @@ pub mod raycast;
 pub mod readiness;
 pub mod snapshot;
 pub mod spatial;
+mod step_health;
 pub mod support;
 pub use assembly::{
     DynamicJointIslandMass, DynamicJointIslandMasses, aggregate_dynamic_joint_island_masses,
@@ -1218,6 +1219,7 @@ impl Plugin for PhysicsGatePlugin {
     fn build(&self, app: &mut App) {
         avian_backend::install(app);
         snapshot::install(app);
+        step_health::install(app);
         joint_reaction::install(app);
         pose::register_spatial_query_providers(app);
         kinematics::install(app);

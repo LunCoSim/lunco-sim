@@ -553,8 +553,9 @@ Three regressions/assumptions keep recurring; prefer the by-design fix:
 
 `UsdAvianPlugin` installs `PhysicsDiagnosticsPlugin` and
 `PhysicsTotalDiagnosticsPlugin` for every USD physics host, including
-headless/API hosts. The editor UI bridge only copies the latest total-step
-sample into `PhysicsHealthSnapshot`; it does not own or gate measurement.
+headless/API hosts. `lunco-physics` copies the latest total-step sample and
+the measured step rate into `PhysicsHealthSnapshot` in every host; it does not
+own or gate measurement.
 The shared `PhysicsPerformance` query includes the retained per-step timing
 history for percentile reporting; query it at the end of a measurement window
 instead of scanning the world once per fixed tick.

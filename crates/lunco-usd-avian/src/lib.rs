@@ -593,8 +593,8 @@ fn refresh_standalone_primitive_dimensions(
 impl Plugin for UsdAvianPlugin {
     fn build(&self, app: &mut App) {
         // Whole-step timing is part of the shared physics contract. Install it
-        // for windowed and headless hosts alike; the UI only publishes the
-        // resulting sample into its workbench snapshot.
+        // for windowed and headless hosts alike; `lunco-physics` publishes the
+        // resulting sample into `PhysicsHealthSnapshot`.
         if !app.is_plugin_added::<avian3d::diagnostics::PhysicsDiagnosticsPlugin>() {
             app.add_plugins(avian3d::diagnostics::PhysicsDiagnosticsPlugin);
         }

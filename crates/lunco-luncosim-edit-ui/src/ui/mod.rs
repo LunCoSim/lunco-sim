@@ -424,8 +424,7 @@ impl Plugin for SceneEditUiPlugin {
             .init_scene_resource::<scene_context_menu::SceneContextMenuState>()
             .init_scene_resource::<lunco_interaction_core::ArmedScriptTool>()
             .init_scene_resource::<crate::script_tools::ScenePointerDispatch>()
-            .add_plugins(crate::script_tools::UsdCurveViewPlugin)
-            .add_plugins(crate::perf_bridge::PerfBridgePlugin);
+            .add_plugins(crate::script_tools::UsdCurveViewPlugin);
         app.add_systems(
             lunco_core::SceneTeardown,
             crate::script_tools::reset_scene_pointer_move_hooks,
