@@ -1150,6 +1150,22 @@ where
         Ok(ack)
     }
 
+    /// Install `document` as a read-only replica of another World's document,
+    /// replacing the replica of the same id. The replica keeps no undo
+    /// history: edits go to the owning World, which sends the next state.
+    pub fn mirror(&mut self, document: D) {
+        let id = document.id();
+        if self
+            .hosts
+            .insert(id, lunco_doc::DocumentHost::new(document))
+            .is_none()
+        {
+            self.pending_opened.push(id);
+        }
+        self.pending_changes.push(id);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// Drop `doc` and queue its `Closed` event.
     pub fn remove(&mut self, doc: DocumentId) -> Option<lunco_doc::DocumentHost<D>> {
         let host = self.hosts.remove(&doc)?;

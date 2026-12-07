@@ -45,6 +45,68 @@ impl HandledCommands {
     }
 }
 
+/// The World that executes a command, implemented by [`crate::Command`].
+pub trait OwnedCommand {
+    /// The declared owner.
+    const OWNER: WorldOwner;
+}
+
+/// One command type linked into the binary, declared by [`crate::Command`].
+pub struct CommandDeclaration {
+    /// The declared owner.
+    pub owner: WorldOwner,
+    /// Install the observer that sends a local trigger of the command
+    /// through this App's [`LocalCommandRoute`].
+    pub install_route: fn(&mut bevy::prelude::App),
+}
+
+inventory::collect!(CommandDeclaration);
+
+/// Present in a World that does not execute simulation-owned commands: the
+/// window World of a two-World host. Its route end installs this; then
+/// `#[on_command]` installs no handler for a simulation-owned command, and a
+/// local trigger of one crosses to the simulation through `forward`, as an
+/// API call of the same command would.
+#[derive(Resource)]
+pub struct LocalCommandRoute {
+    /// Send a triggered command, by reflected short type path.
+    pub forward: fn(&mut bevy::prelude::World, &'static str, Box<dyn bevy::reflect::PartialReflect>),
+}
+
+impl LocalCommandRoute {
+    /// Install the route and an observer for every simulation-owned command
+    /// linked into the binary. Call it before any plugin registers command
+    /// handlers.
+    pub fn install(
+        app: &mut bevy::prelude::App,
+        forward: fn(&mut bevy::prelude::World, &'static str, Box<dyn bevy::reflect::PartialReflect>),
+    ) {
+        app.insert_resource(Self { forward });
+        for declaration in inventory::iter::<CommandDeclaration> {
+            if declaration.owner == WorldOwner::Simulation {
+                (declaration.install_route)(app);
+            }
+        }
+    }
+
+    /// Whether `app` routes commands of `owner` instead of handling them.
+    pub fn routes(app: &bevy::prelude::App, owner: WorldOwner) -> bool {
+        owner == WorldOwner::Simulation && app.world().contains_resource::<Self>()
+    }
+}
+
+/// Observer installed by [`LocalCommandRoute::install`] for command `T`.
+pub fn route_local_command<T>(trigger: bevy::prelude::On<T>, mut commands: bevy::prelude::Commands)
+where
+    T: bevy::prelude::Event + bevy::reflect::PartialReflect + bevy::reflect::TypePath + Clone,
+{
+    let command = trigger.event().clone();
+    commands.queue(move |world: &mut bevy::prelude::World| {
+        let forward = world.resource::<LocalCommandRoute>().forward;
+        forward(world, T::short_type_path(), Box::new(command));
+    });
+}
+
 /// Reflected type marker emitted by [`crate::Command`].
 ///
 /// The API discovery walk uses the same authoritative command abstraction as

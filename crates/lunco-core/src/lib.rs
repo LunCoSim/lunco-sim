@@ -50,7 +50,8 @@ pub use assembly::{
 pub use build_identity::BuildIdentity;
 pub use commands::{
     ActiveCommandId, ApiCommandMarker, ClientCommandPolicy, CommandOrigin, CommandOutcome,
-    CommandResults, EditIntent, HandledCommands, MarkClientLocalExt, SpawnEntity, WorldOwner,
+    CommandDeclaration, CommandResults, EditIntent, HandledCommands, LocalCommandRoute,
+    MarkClientLocalExt, OwnedCommand, SpawnEntity, WorldOwner, route_local_command,
 };
 pub use cycles::{
     RuntimeClock, RuntimeCycle, RuntimeCycleSet, RuntimeExecutionContext,
@@ -105,6 +106,8 @@ pub use scene_lifecycle::{
 //     listed observer up. Entries may be bare idents or module paths.
 
 pub use lunco_command_macro::{Command, on_command, register_commands};
+#[doc(hidden)]
+pub use inventory as __inventory;
 
 /// Re-exported `serde` so the `#[Command]` proc-macro can reference it
 /// via an absolute path (`::lunco_core::serde::*`). Crates using

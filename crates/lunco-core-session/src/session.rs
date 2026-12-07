@@ -198,7 +198,7 @@ pub enum PossessionPolicy {
 /// single [`authorize`] gate. On a pure client this stays empty (the client
 /// trusts the host); the client's optimistic local apply is gated by
 /// [`SyncApplyGuard`] / [`NetworkRole`], not by ownership.
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, Clone)]
 pub struct SessionRegistry {
     /// rover gid → owning session.
     owners: HashMap<u64, SessionId>,

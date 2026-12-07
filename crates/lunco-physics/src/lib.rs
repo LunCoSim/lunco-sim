@@ -67,7 +67,7 @@ pub use pose::{
     PhysicsPoseSeeded, PrescribedSimulationPose, SimulationPoseQuery, SimulationPoseReadState,
 };
 pub use readiness::{Integrable, ReadinessEffectPlugin};
-pub use spatial::{GridSpatialQuery, GridSpatialQueryState};
+pub use spatial::{GridSpatialQuery, GridSpatialQueryState, spatial_queries_available};
 pub use support::{
     PHYSICS_INITIALIZATION_POLICY_HOOK, PhysicsInitializationCheck, PhysicsInitializationDecision,
     PhysicsInitializationExternalValidator, PhysicsInitializationInvalid,

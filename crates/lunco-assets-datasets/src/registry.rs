@@ -687,7 +687,7 @@ pub fn dataset_state_changed(
 }
 
 /// Registry of all declared engine and Twin datasets.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct DatasetRegistry {
     entries: Vec<DatasetEntry>,
     scanned_scopes: Vec<DatasetScope>,

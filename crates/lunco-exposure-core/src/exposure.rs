@@ -48,7 +48,7 @@ impl ExposureValue {
     }
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct ExposureSurface {
     /// Whether a validated projection is available for this source cohort.
     pub state: ExposureState,

@@ -242,6 +242,19 @@ pub fn Command(attr: TokenStream, item: TokenStream) -> TokenStream {
         #vis struct #name #generics #where_clause {
             #fields
         }
+
+        impl ::lunco_core::OwnedCommand for #name {
+            const OWNER: ::lunco_core::WorldOwner = #owner;
+        }
+
+        ::lunco_core::__inventory::submit! {
+            ::lunco_core::CommandDeclaration {
+                owner: #owner,
+                install_route: |app: &mut bevy::prelude::App| {
+                    app.add_observer(::lunco_core::route_local_command::<#name>);
+                },
+            }
+        }
     };
 
     TokenStream::from(expanded)
@@ -374,6 +387,13 @@ pub fn on_command(attr: TokenStream, item: TokenStream) -> TokenStream {
         /// Generated registration function — call via `register_commands!`.
         #fn_vis fn #register_fn_name(app: &mut bevy::prelude::App) {
             app.register_type::<#cmd_type>();
+            // A World that routes this command to its owner does not run it.
+            if ::lunco_core::LocalCommandRoute::routes(
+                app,
+                <#cmd_type as ::lunco_core::OwnedCommand>::OWNER,
+            ) {
+                return;
+            }
             app.world_mut()
                 .get_resource_or_init::<::lunco_core::HandledCommands>()
                 .insert(<#cmd_type as bevy::reflect::TypePath>::short_type_path());

@@ -7,7 +7,10 @@
 //! window-owned queries it provides, published with [`publish_window_served`];
 //! the simulation end routes exactly those. The window end
 //! routes every simulation-owned command, and every query it does not serve
-//! itself. Every other command runs in the World that receives it, so a host
+//! itself. It installs no handler for a simulation-owned command; a window
+//! system that triggers one sends it through the dispatcher
+//! ([`lunco_core::LocalCommandRoute`]), so it crosses like an API call. Every
+//! other command runs in the World that receives it, so a host
 //! whose window World serves only part of the window surface keeps the rest
 //! where its handlers are installed.
 //!
@@ -132,17 +135,23 @@ pub fn publish_window_served(world: &World) -> Result<(), String> {
     let mut served = HashSet::new();
     if let Some(handled) = world.get_resource::<lunco_core::HandledCommands>() {
         let registry = world.resource::<AppTypeRegistry>().read();
-        served.extend(
-            handled
-                .iter()
-                .filter(|name| {
-                    registry
-                        .get_with_short_type_path(name)
-                        .and_then(command_owner)
-                        == Some(WorldOwner::Window)
-                })
-                .map(str::to_owned),
-        );
+        let mut simulation = Vec::new();
+        for name in handled.iter() {
+            match registry.get_with_short_type_path(name).and_then(command_owner) {
+                Some(WorldOwner::Window) => {
+                    served.insert(name.to_owned());
+                }
+                Some(WorldOwner::Simulation) => simulation.push(name),
+                None => {}
+            }
+        }
+        if !simulation.is_empty() {
+            simulation.sort_unstable();
+            return Err(format!(
+                "the window World installed handlers of simulation-owned commands before its route: {}",
+                simulation.join(", ")
+            ));
+        }
     }
     if let Some(queries) = world.get_resource::<ApiQueryRegistry>() {
         served.extend(
@@ -203,6 +212,9 @@ impl CommandRoute {
 /// the commands [`CommandRoute::routes`] selects to the other World, and
 /// query callers send the queries [`CommandRoute::routes_query`] selects.
 pub fn install_command_route(app: &mut App, route: CommandRoute) {
+    if route.owner == WorldOwner::Window {
+        lunco_core::LocalCommandRoute::install(app, forward_local_command);
+    }
     app.insert_resource(route)
         .init_resource::<QueryAnswers>()
         .add_systems(First, admit_routed_messages)
@@ -340,6 +352,39 @@ pub fn command_owner(registration: &bevy::reflect::TypeRegistration) -> Option<W
             .map(|marker| marker.owner),
         _ => None,
     }
+}
+
+/// Send a simulation-owned command triggered in the window World through the
+/// dispatcher, which routes it as it routes an API call of the command.
+fn forward_local_command(
+    world: &mut World,
+    name: &'static str,
+    command: Box<dyn bevy::reflect::PartialReflect>,
+) {
+    let params = {
+        let registry = world.resource::<AppTypeRegistry>().read();
+        let serializer =
+            bevy::reflect::serde::TypedReflectSerializer::new(command.as_ref(), &registry);
+        lunco_api_core::api_value_from_serializable(&serializer)
+    };
+    let params = match params {
+        Ok(params) => params,
+        Err(error) => {
+            error!("[lunco-api] cannot route '{name}' to the simulation: {error}");
+            return;
+        }
+    };
+    let id = world.resource_mut::<ApiIdCounter>().next_id();
+    let origin = world
+        .get_resource::<lunco_core::ActiveCommandId>()
+        .and_then(lunco_core::ActiveCommandId::origin);
+    world.trigger(ApiCommandEvent {
+        command: name.to_owned(),
+        params,
+        id,
+        correlation_id: None,
+        origin,
+    });
 }
 
 /// Send a command this World does not own to the World that does. Its

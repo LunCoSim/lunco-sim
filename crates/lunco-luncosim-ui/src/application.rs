@@ -588,6 +588,10 @@ pub fn run_gui() -> AppExit {
                 initial_scene: app.world().resource::<ScenePath>().0.clone(),
             },
         });
+        // Lunica's panels, clipboard bridge, autosave and worker. They act on
+        // the Modelica engine, which only the World that simulates installs.
+        // Rhai composes task layouts from these registered capabilities.
+        app.add_plugins(lunco_modelica_ui::ModelicaWorkbenchPlugin);
     }
 
     #[cfg(feature = "api-transport")]
@@ -632,7 +636,11 @@ fn apply_render_quality_override(app: &mut App, quality: Option<lunco_render::Re
 /// The window `App` is built first and owns the logger, the panic hook and the
 /// task pools; the headless simulation then runs on its own thread and feeds
 /// the window through the presentation boundary. The window presents the
-/// mirrored scene; the workbench UI is not installed yet.
+/// mirrored scene with the LunCoSim workbench.
+/// How long the window waits for the simulation's first publication,
+/// which follows its startup scene composition.
+const SIMULATION_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
 fn run_split_gui(
     render_profile: LunCoSimRenderProfile,
     render_quality: Option<lunco_render::RenderingQuality>,
@@ -640,7 +648,8 @@ fn run_split_gui(
     scene_loading_cli: lunco_workspace::scene_settings::SceneLoadingCli,
 ) -> AppExit {
     let (end, link) = lunco_luncosim_runtime::presentation_channel();
-    let mut app = match build_split_window_app(render_profile, link) {
+    let simulation_ready = link.simulation_ready();
+    let mut app = match build_split_window_app(render_profile, link, startup_scene.clone()) {
         Ok(app) => app,
         Err(error) => {
             eprintln!("luncosim startup failed: {error}");
@@ -652,10 +661,19 @@ fn run_split_gui(
             app.insert_resource(scene_loading_cli);
             apply_render_quality_override(app, render_quality);
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_environment::Gravity>(app);
-            // The authored rendering-quality policy runs in the simulation's Rhai
-            // runtime; the window World presents with its validated result.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_render::RenderingQualityProfiles>(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_render::RenderingQualitySettings>(app);
+            lunco_luncosim_runtime::mirror_documents_to_presentation::<lunco_usd_document::document::UsdDocument>(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_usd_core::edit_session::UsdEditSessions>(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_usd_core::commands::EmptyViewportReason>(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_readiness::SceneLoading>(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::SessionRegistry>(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::SessionProfiles>(app);
+            lunco_luncosim_runtime::mirror_exposures_to_presentation(app);
+            // Datasets are provisioned in the simulation; the window's
+            // provisioning surface reads the registry and its scope edges.
+            lunco_luncosim_runtime::install_dataset_provisioning(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_assets_datasets::DatasetRegistry>(app);
+            lunco_luncosim_runtime::forward_event_to_presentation::<lunco_assets_datasets::DatasetScopeReady>(app);
+            lunco_luncosim_runtime::forward_event_to_presentation::<lunco_assets_datasets::DatasetScopeRemoved>(app);
         }) {
             Ok(simulation) => simulation,
             Err(error) => {
@@ -663,6 +681,11 @@ fn run_split_gui(
                 return AppExit::error();
             }
         };
+    // The window's first update reads what the simulation first published.
+    if let Err(error) = simulation_ready.wait(SIMULATION_READY_TIMEOUT) {
+        eprintln!("luncosim: {error}");
+        return AppExit::error();
+    }
     let exit = lunco_assets_runtime::run_asset_app(&mut app);
     drop(simulation);
     exit
@@ -670,9 +693,13 @@ fn run_split_gui(
 
 fn build_split_window_app(
     render_profile: LunCoSimRenderProfile,
-    link: lunco_luncosim_runtime::PresentationLink,
+    mut link: lunco_luncosim_runtime::PresentationLink,
+    initial_scene: Option<String>,
 ) -> std::io::Result<App> {
     let mut app = App::new();
+    // Before any plugin registers command handlers: this World routes the
+    // simulation-owned ones.
+    link.install_route(&mut app);
     lunco_assets_runtime::register_lunco_asset_sources(&mut app)?;
     app.add_plugins(default_plugins_with_profile(false, render_profile)?);
     lunco_assets_runtime::register_lunco_asset_types(&mut app);
@@ -696,15 +723,17 @@ fn build_split_window_app(
     // with its own application policy set; scenario scripts stay in the
     // simulation.
     app.add_plugins(lunco_scripting_rhai_world::policy::ApplicationPolicyPlugin);
-    // A window requires a presentation contract: authored cameras stay
-    // authoritative, and a standalone assembly with none gets a generated
-    // presentation camera and light.
-    app.world_mut()
-        .resource_mut::<lunco_usd_bevy_camera::camera_switch::CameraContractStatus>()
-        .required = true;
-    app.world_mut()
-        .resource_mut::<lunco_usd_bevy_camera::camera_switch::StandalonePresentationState>()
-        .enabled = true;
+    // Window panels read a replica of the simulation's USD documents.
+    app.init_resource::<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>();
+    // The workbench, which also sets the window's presentation contract.
+    app.add_plugins(crate::LunCoSimUiPlugin {
+        config: crate::LunCoSimUiConfig {
+            product_version: lunco_luncosim_core::PRODUCT_VERSION,
+            git_sha: lunco_luncosim_core::GIT_SHA,
+            repository_url: lunco_luncosim_core::REPOSITORY_URL,
+            initial_scene,
+        },
+    });
     crate::render_shutdown::install(&mut app);
     // This World renders the frames `EnginePerformance` reports.
     if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {

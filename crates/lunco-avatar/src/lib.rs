@@ -38,7 +38,6 @@ use lunco_core::{on_command, register_commands};
 use lunco_core_session::commands::UpdateProfile;
 use lunco_core_session::{LocalSession, NetworkRole, SessionProfiles};
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment};
-use lunco_notifications_core::{ScreenNotifications, ShowNotification, Toast};
 use lunco_settings::{AppSettingsExt, ProfileSettings};
 use lunco_usd_bevy_scene::{UsdPreviewOnly, UsdPrimPath, is_preview_only, is_preview_only_entity};
 
@@ -198,13 +197,10 @@ impl Plugin for LunCoAvatarPlugin {
             .register_type::<SurfaceRelativeMode>();
 
         app.register_settings_section::<ProfileSettings>();
-        // On-screen notifications (rhai `notify(...)` → `ShowNotification`). The
-        // command itself is registered as a REAL command via `register_commands!`
-        // below (API-discoverable); here we only need its toast queue.
-        app.init_resource::<ScreenNotifications>();
-        // Notifications are a per-client toast — client-local, so a client-targeted
-        // presentation scenario may issue them (see `ClientCommandPolicy`).
-        lunco_core::MarkClientLocalExt::mark_client_local::<ShowNotification>(app);
+        // On-screen notifications (rhai `notify(...)` → `ShowNotification`).
+        if !app.is_plugin_added::<lunco_notifications_core::NotificationsPlugin>() {
+            app.add_plugins(lunco_notifications_core::NotificationsPlugin);
+        }
 
         // Native input → script EVENT bus: project key presses onto the shared
         // `TelemetryEvent` bus so scenarios can `wait_for("key:KeyG")` / `on_event`
@@ -231,7 +227,7 @@ impl Plugin for LunCoAvatarPlugin {
 
         app.add_systems(
             Update,
-            (enforce_ownership, sync_profile, tick_notifications),
+            (enforce_ownership, sync_profile),
         );
         app.configure_sets(
             lunco_time::InteractionSchedule,
@@ -621,41 +617,6 @@ fn on_update_profile(
         origin.0,
         trigger.event().name
     );
-}
-
-#[on_command(ShowNotification)]
-pub fn on_show_notification(trigger: On<ShowNotification>, mut notes: ResMut<ScreenNotifications>) {
-    let cmd = trigger.event();
-    let secs = if cmd.secs > 0.0 { cmd.secs } else { 4.5 };
-    let kind = if cmd.kind.is_empty() {
-        "info"
-    } else {
-        cmd.kind.as_str()
-    }
-    .to_string();
-    info!("[notify:{kind}] {}", cmd.text);
-    notes.toasts.push(Toast {
-        text: cmd.text.clone(),
-        kind,
-        remaining: secs,
-    });
-    // Cap the backlog so a chatty script can't grow it unbounded.
-    let overflow = notes.toasts.len().saturating_sub(6);
-    if overflow > 0 {
-        notes.toasts.drain(0..overflow);
-    }
-}
-
-/// Age out toasts on REAL time (independent of sim pause / rate).
-fn tick_notifications(mut notes: ResMut<ScreenNotifications>, time: Res<Time<Real>>) {
-    if notes.toasts.is_empty() {
-        return;
-    }
-    let dt = time.delta_secs();
-    for t in &mut notes.toasts {
-        t.remaining -= dt;
-    }
-    notes.toasts.retain(|t| t.remaining > 0.0);
 }
 
 fn sync_profile(
@@ -1319,7 +1280,6 @@ fn on_inspect_vessels(_t: On<InspectVessels>, mut commands: Commands) {
 // LunCoAvatarPlugin::build(). Render-bound capture commands are registered by
 // `lunco-capture` with the renderer that owns their implementation.
 register_commands!(
-    on_show_notification,
     on_possess_command,
     on_release_command,
     on_update_profile,

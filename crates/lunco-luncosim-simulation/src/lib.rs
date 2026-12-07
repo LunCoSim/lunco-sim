@@ -282,6 +282,13 @@ mod big_space_propagation_gate_tests {
 
 impl Plugin for LunCoSimSimulationPlugin {
     fn build(&self, app: &mut App) {
+        // Scene commands (runtime spawn/move/property commands and the
+        // `apply_net_replication` system that tags dynamic scene bodies with
+        // `NetReplicate`), scene cameras and selection run where the scene is
+        // simulated.
+        app.add_plugins(lunco_scene_commands::commands::SpawnCommandPlugin);
+        app.add_plugins(lunco_scene_camera::SceneCameraCommandPlugin);
+        app.add_plugins(lunco_scene_selection::SceneSelectionPlugin);
         // Admission and physical commit are short, ordered World transactions.
         // FixedUpdate retains its native parallel input/dispatch scheduling.
         for label in [
@@ -1065,15 +1072,6 @@ impl Default for LunCoSimHeadlessPlugin {
 impl Plugin for LunCoSimHeadlessPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(self.execution_mode);
-        // Spawn-command CORE (runtime spawn/move/property commands + the
-        // `apply_net_replication` system that tags dynamic scene bodies with
-        // `NetReplicate`). Windowed builds get this transitively via
-        // `SceneEditPlugin`; without it the headless host replicates NOTHING
-        // (the connect baseline is empty) because nothing marks the rovers. The
-        // gizmo/selection/physics-viz halves of `SceneEditPlugin` stay UI-only.
-        app.add_plugins(lunco_scene_commands::commands::SpawnCommandPlugin);
-        app.add_plugins(lunco_scene_camera::SceneCameraCommandPlugin);
-        app.add_plugins(lunco_scene_selection::SceneSelectionPlugin);
 
         // No winit event loop drives updates headless. Realtime mode uses the
         // fixed cadence as the server's wall-clock pacing; max-speed mode feeds

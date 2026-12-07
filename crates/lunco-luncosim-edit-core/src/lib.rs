@@ -49,12 +49,24 @@ impl Plugin for SceneEditPlugin {
             .init_scene_resource::<lunco_interaction_core::TerrainToolActive>()
             .init_scene_resource::<terrain_tools::TerrainToolState>();
 
-        app.add_plugins(commands::SpawnCommandPlugin);
-        app.add_plugins(lunco_scene_camera::SceneCameraCommandPlugin);
-        app.add_plugins(lunco_scene_selection::SceneSelectionPlugin);
+        // The editor reads scene cameras and selection; a World that also
+        // simulates the scene has installed them with its scene commands.
+        // The spawn palette lists the scene catalog.
+        if !app.is_plugin_added::<lunco_scene_catalog::SceneCatalogPlugin>() {
+            app.add_plugins(lunco_scene_catalog::SceneCatalogPlugin);
+        }
+        if !app.is_plugin_added::<lunco_scene_camera::SceneCameraCommandPlugin>() {
+            app.add_plugins(lunco_scene_camera::SceneCameraCommandPlugin);
+        }
+        if !app.is_plugin_added::<lunco_scene_selection::SceneSelectionPlugin>() {
+            app.add_plugins(lunco_scene_selection::SceneSelectionPlugin);
+        }
 
         // Non-UI systems
-        app.add_systems(Update, spawn::update_spawn_ghost);
+        app.add_systems(
+            Update,
+            spawn::update_spawn_ghost.run_if(lunco_physics::spatial_queries_available),
+        );
         app.add_systems(Update, spawn::spawn_tool_state_system);
         // Selection → telemetry focus is NOT here: it moved down to the command
         // in the shared `lunco-scene-selection` plugin, so every host with the
@@ -66,7 +78,8 @@ impl Plugin for SceneEditPlugin {
             (
                 terrain_tools::terrain_tool_state_system,
                 terrain_tools::terrain_brush_size_input,
-                terrain_tools::update_terrain_brush_ghost,
+                terrain_tools::update_terrain_brush_ghost
+                    .run_if(lunco_physics::spatial_queries_available),
             ),
         );
 

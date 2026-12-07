@@ -8687,6 +8687,7 @@ name = "lunco-core"
 version = "0.6.0-dev"
 dependencies = [
  "bevy",
+ "inventory",
  "lunco-command-contracts",
  "lunco-command-macro",
  "lunco-engineering-values",
@@ -9344,6 +9345,7 @@ dependencies = [
  "lunco-core-session",
  "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-exposure-core",
  "lunco-luncosim-core",
  "lunco-luncosim-services",
  "lunco-luncosim-simulation",

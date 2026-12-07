@@ -471,6 +471,10 @@ impl Plugin for AvatarUiPlugin {
         if !app.is_plugin_added::<lunco_embodiment_core::roles::EmbodimentCorePlugin>() {
             app.add_plugins(lunco_embodiment_core::roles::EmbodimentCorePlugin);
         }
+        // This World draws the toasts, so it owns their queue and command.
+        if !app.is_plugin_added::<lunco_notifications_core::NotificationsPlugin>() {
+            app.add_plugins(lunco_notifications_core::NotificationsPlugin);
+        }
         app.init_resource::<AvatarStatusView>()
             .init_resource::<RoverNameTagSettings>()
             .register_type::<RoverNameTagSettings>();

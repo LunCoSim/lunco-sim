@@ -75,7 +75,7 @@ pub const USD_DOCUMENT_KIND: &str = "usd";
 /// An authored explanation for an intentionally empty USD viewport, read by
 /// UI or headless hosts. Failed scene transitions remain diagnostics and do
 /// not replace the ordinary empty-viewport presentation.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct EmptyViewportReason(pub Option<String>);
 
 /// Emitted after a USD document has been admitted to the canonical document

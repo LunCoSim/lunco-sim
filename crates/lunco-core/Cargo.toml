@@ -9,6 +9,7 @@ bevy = { workspace = true, features = ["bevy_asset"] }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-runtime-context = { path = "../lunco-runtime-context" }
 serde = { workspace = true }
+inventory = "0.3"
 lunco-command-macro = { path = "../lunco-command-macro" }
 # ID generation is owned by the platform-neutral ID substrate rather than the
 # ECS core, so document and protocol consumers do not pull this crate.

@@ -12,7 +12,6 @@ use bevy_egui::{EguiContexts, egui};
 use lunco_core::{AppSceneExt, SceneResource};
 use lunco_workbench_runtime_ui as runtime_ui;
 
-use lunco_modelica_ui::ModelicaWorkbenchPlugin;
 use lunco_usd_bevy_camera::camera_switch::{CameraSelectionStatus, ObserveAvatar};
 use lunco_workbench_core::presentation::{ViewportPlaceholder, ViewportPlaceholderAction};
 use lunco_workbench_core::scene::{CurrentSceneName, CurrentScenePath};
@@ -518,6 +517,10 @@ impl Plugin for LunCoSimUiPlugin {
             .add_plugins(lunco_workbench_browser::TwinBrowserPlugin);
         #[cfg(feature = "avatar-ui")]
         app.add_plugins(lunco_avatar_ui::AvatarUiPlugin);
+        // Graph HUDs over the scene view.
+        if !app.is_plugin_added::<lunco_viz::LuncoVizPlugin>() {
+            app.add_plugins(lunco_viz::LuncoVizPlugin);
+        }
         // An explicit scene launch is a presentation request for the simulator:
         // restore the scene/3D View even if this Twin was last closed in the
         // embedded Modelica workspace. The workspace owner consumes this once;
@@ -709,10 +712,6 @@ impl Plugin for LunCoSimUiPlugin {
                         .run_if(not(recording_offline)),
                 ),
             );
-
-        // Share Lunica's panels, clipboard bridge, autosave and worker.
-        // Rhai composes task layouts from these registered capabilities.
-        app.add_plugins(ModelicaWorkbenchPlugin);
 
         #[cfg(feature = "sysml")]
         app.add_plugins(lunco_sysml_ui::SysmlUiPlugin);

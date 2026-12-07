@@ -484,17 +484,29 @@ the stage that moves it.
       presentation state that `apply_authored_env` puts on each camera.
    2. Feeds the window reads. Done: `forward_event_to_presentation::<E>`
       observes `E` in the simulation World and sends a clone on the ordered
-      feed channel; the presentation World triggers it after every message
-      published before it. `install_presentation_feed` forwards
+      feed channel with the update that triggered it, after that update's
+      mirrored resources and documents; the presentation World triggers it
+      in feed order. A threaded host waits for the simulation's first
+      publication (`SimulationReady`) before the window's first update. `install_presentation_feed` forwards
       `SceneTransitionStarted`, `SceneTransitionCompleted`,
       `SceneTransitionFailed` and `SimulationLifecycleChanged`. The
       presentation World retires its mount on the start edge, when the
       simulation begins tearing that scene down, and reports the edges in its
-      status. Remaining: readiness, fault and script-retirement events (the
-      guided HUD retires a script's card when its `ScriptedModel` is
-      removed), forwarded by the GUI host for its window consumers; clocks; exposures; Modelica rows and telemetry signals;
+      status. `mirror_exposures_to_presentation` sends each changed
+      exposure surface and each withdrawn namespace; the window keeps the
+      surfaces its own producers write, one producer per namespace.
+      `SceneLoading` is derived in the simulation from transition, progress,
+      readiness and fault state, and the window's loading cover follows it.
+      The window's `ActivePhysicsFrame` is the presentation entity of the
+      snapshot's physics frame, and, as in the simulation, its `WorldGrid`
+      while none is mirrored. Remaining: readiness, fault and
+      script-retirement events (the guided HUD retires a script's card when
+      its `ScriptedModel` is removed), forwarded by the GUI host for its
+      window consumers; clocks; Modelica rows and telemetry signals;
       celestial bodies and mirrored collider shapes for camera and placement
-      casts.
+      casts. Until the collider shapes arrive, the spawn and terrain-brush
+      ghosts run only in a World with `ColliderTrees`
+      (`spatial_queries_available`).
    3. Workspace and documents: one `WorkspaceResource` owner with a replica;
       the USD editors and prim tree read the window's read-only stage and
       edit through routed commands; Modelica, Rhai and SysML documents are
@@ -518,17 +530,36 @@ the stage that moves it.
       camera stack. `mirror_resource_to_presentation` sends a World-portable
       simulation resource to the window in feed order, on each change and
       on removal; the host mirrors `Gravity`, from which the window's
-      `GravityPlugin` derives `LocalGravityField`, and the rendering-quality
-      profiles and settings that the simulation's Rhai policy validates.
+      `GravityPlugin` derives `LocalGravityField`; `install_presentation_feed`
+      mirrors the rendering-quality profiles and settings that the
+      simulation's Rhai policy validates.
       The window requires a presentation contract, like the single-World
       GUI. `ApplicationPolicyPlugin` installs the application policy set
       into the window's own `HookRegistry` without the scenario runtime, so
       presentation hooks such as `camera.scene_avatar` run there and
       scenario scripts run only in the simulation. The window installs
       `EngineHealthPlugin` and serves `EnginePerformance` from its own
-      frames. Not yet in the window World: the celestial, terrain and
-      environment presentation driven by the simulation clock, and the
-      workbench UI.
+      frames. `mirror_documents_to_presentation` keeps a read-only replica
+      of the simulation's USD documents for the window's panels.
+
+      The window World installs the LunCoSim workbench. Its route end
+      installs `LocalCommandRoute`: `#[Command]` declares every command type
+      in an inventory, the route end observes each simulation-owned one, and
+      a window system that triggers one sends it through the dispatcher, so
+      it crosses like an API call; `#[on_command]` installs no handler for a
+      simulation-owned command there. `publish_window_served` fails if the
+      window registered such a handler before its route. Scene commands,
+      scene cameras and selection are part of `LunCoSimSimulationPlugin`;
+      the editor adds cameras and selection only where they are missing.
+      Dataset provisioning runs in the simulation; the window's provisioning
+      surface reads the mirrored `DatasetRegistry` and the forwarded scope
+      edges. `NotificationsPlugin` owns toasts in the World that draws them,
+      and the simulation's `notify()` reaches it through the route.
+
+      Not yet in the window World: the celestial, terrain and environment
+      presentation driven by the simulation clock, and the Modelica
+      workbench, which acts on the Modelica engine that only the simulation
+      installs; the single-World host composition adds it.
       The single-World GUI stays the default until the window World serves
       all of these, and is then deleted with `--split-worlds`.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.

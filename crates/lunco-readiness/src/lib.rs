@@ -93,6 +93,9 @@ lunco_hooks::declare_hook! {
     installable: true,
 }
 
+pub mod scene_loading;
+pub use scene_loading::SceneLoading;
+
 /// What a pending item is waiting for. A `&'static str` so it can be matched in
 /// Rust and read by name in policy; the constants below are the vocabulary the
 /// shipped policy knows.
@@ -587,12 +590,17 @@ impl Plugin for ReadinessPlugin {
             .init_resource::<ReadinessState>()
             .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<lunco_core::RuntimeFaults>()
+            .init_resource::<lunco_core::SceneTransitionCoordinator>()
+            .init_resource::<lunco_core::SceneMountState>()
+            .init_resource::<lunco_core_runtime::SimulationProgress>()
+            .init_resource::<SceneLoading>()
             .add_systems(
                 PreUpdate,
                 (evaluate_readiness, apply_readiness_marks)
                     .chain()
                     .in_set(ReadinessSet),
-            );
+            )
+            .add_systems(PostUpdate, scene_loading::publish_scene_loading);
     }
 }
 
