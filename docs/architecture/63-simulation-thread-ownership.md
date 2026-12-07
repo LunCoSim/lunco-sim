@@ -575,7 +575,16 @@ the stage that moves it.
       Not yet in the window World: the celestial, terrain and environment
       presentation driven by the simulation clock, and the Modelica
       workbench, which acts on the Modelica engine that only the simulation
-      installs; the single-World host composition adds it.
+      installs; the single-World host composition adds it. Installed in the
+      window, the workbench needs: the engine's `ModelicaSessionStarted`,
+      `RunCompleted` and `ModelicaNotice` messages and its `LibraryLoadState`
+      and source-root resource context in the window; the native library
+      indexer and the parse-pacing hint with the engine; `ExperimentDrafts`
+      owned by the simulation and edited through commands, since Fast Run
+      reads them; and the Modelica document command handlers (undo, redo,
+      save, format, open, new and scratch models), now in
+      `lunco-modelica-ui`, installed with the simulation's document registry,
+      whose replica the window's editors read.
       The single-World GUI stays the default until the window World serves
       all of these, and is then deleted with `--split-worlds`.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.
