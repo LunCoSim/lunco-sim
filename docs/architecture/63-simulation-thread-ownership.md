@@ -494,7 +494,18 @@ the stage that moves it.
       simulation begins tearing that scene down, and reports the edges in its
       status. `mirror_exposures_to_presentation` sends each changed
       exposure surface and each withdrawn namespace; the window keeps the
-      surfaces its own producers write, one producer per namespace.
+      surfaces its own producers write, one producer per namespace. The
+      World that presents frames publishes `engine-health` (its frame health
+      with the physics and Modelica health it holds) and `camera-status`
+      through `PresentationExposuresPlugin`. The GUI host marks its
+      simulation with `PresentationExposuresDelegated`, so the simulation's
+      `RuntimeExposuresPlugin` leaves those namespaces to the window, which
+      mirrors `PhysicsHealthSnapshot` and `ModelicaHealthSnapshot`. Headless
+      hosts and the scene runner present in the simulation World and publish
+      both there. `ReadExposures` is window-owned: the GUI window serves it
+      with the whole registry, and a simulation script reads the window's
+      surfaces with `request_query`; its synchronous `query` reads the
+      simulation's own registry.
       `SceneLoading` is derived in the simulation from transition, progress,
       readiness and fault state, and the window's loading cover follows it.
       The window's `ActivePhysicsFrame` is the presentation entity of the

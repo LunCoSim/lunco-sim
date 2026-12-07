@@ -226,10 +226,8 @@ impl RuntimeExposurePreparation {
 
 /// Service completions independently of capture cadence and simulation holds.
 pub(super) fn begin_preparation(
-    time: Res<Time<Real>>,
     scene: Res<SceneMountState>,
     stage: Option<Res<lunco_usd_bevy_scene::UsdStageRevision>>,
-    camera: Res<lunco_usd_bevy_camera::camera_switch::CameraSelectionStatus>,
     mut owner: ResMut<RuntimeExposurePreparation>,
     mut admission: ResMut<AsyncWorkAdmission>,
     mut exposures: ResMut<EngineExposures>,
@@ -260,17 +258,28 @@ pub(super) fn begin_preparation(
         refresh.first_update = true;
     }
     owner.source = Some(stamp);
-    if owner.refresh_camera {
-        owner.refresh_camera = false;
-        queue_camera_exposure(
-            &mut owner,
-            &mut exposures,
-            &camera,
-            presentation_execution_context(&time, lunco_core::RuntimePhase::Event),
-            camera.last_changed().get(),
-        );
-    }
     owner.collect(&mut exposures);
+}
+
+/// Requeue the retained camera surface after the preparation source changed
+/// and released it. The presenting World owns this producer.
+pub(super) fn refresh_camera_exposure(
+    time: Res<Time<Real>>,
+    camera: Res<lunco_usd_bevy_camera::camera_switch::CameraSelectionStatus>,
+    mut owner: ResMut<RuntimeExposurePreparation>,
+    mut exposures: ResMut<EngineExposures>,
+) {
+    if !owner.refresh_camera {
+        return;
+    }
+    owner.refresh_camera = false;
+    queue_camera_exposure(
+        &mut owner,
+        &mut exposures,
+        &camera,
+        presentation_execution_context(&time, lunco_core::RuntimePhase::Event),
+        camera.last_changed().get(),
+    );
 }
 
 /// Submit through shared bounded admission; queue pressure retains owned inputs.

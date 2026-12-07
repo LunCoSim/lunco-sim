@@ -821,10 +821,13 @@ impl ApiQueryProvider for ReadSessionInputArchiveExportProvider {
 /// client can poll this query and skip rebuilding its view when the revision is
 /// unchanged. The optional filter avoids serializing unrelated surfaces for a
 /// narrow consumer while retaining one generic API contract.
+///
+/// The registry is presentation state: a window World that registers this
+/// provider serves it with the surfaces it mirrors and those it publishes.
 pub struct ReadExposuresProvider;
 impl ApiQueryProvider for ReadExposuresProvider {
     fn owner(&self) -> crate::WorldOwner {
-        crate::WorldOwner::Simulation
+        crate::WorldOwner::Window
     }
 
     fn name(&self) -> &'static str {

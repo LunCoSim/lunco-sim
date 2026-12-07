@@ -9524,6 +9524,7 @@ dependencies = [
  "lunco-luncosim-edit-core",
  "lunco-luncosim-edit-inspector-ui",
  "lunco-luncosim-edit-ui",
+ "lunco-luncosim-exposures",
  "lunco-luncosim-presentation",
  "lunco-luncosim-runtime",
  "lunco-luncosim-services",

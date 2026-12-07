@@ -57,6 +57,7 @@ tracy = ["bevy/trace_tracy"]
 lunco-readiness = { path = "../lunco-readiness" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
+lunco-luncosim-exposures = { path = "../lunco-luncosim-exposures" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 lunco-viz = { path = "../lunco-viz", features = ["ui"] }
 bevy = { workspace = true, features = [

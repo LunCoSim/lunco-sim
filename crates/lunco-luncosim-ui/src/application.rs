@@ -667,6 +667,12 @@ fn run_split_gui(
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_readiness::SceneLoading>(app);
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::SessionRegistry>(app);
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::SessionProfiles>(app);
+            // The window publishes the presentation facts (frame health and
+            // camera selection) with the physics and Modelica health it
+            // mirrors; the simulation publishes the rest.
+            app.insert_resource(lunco_luncosim_exposures::PresentationExposuresDelegated);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_runtime::PhysicsHealthSnapshot>(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_runtime::ModelicaHealthSnapshot>(app);
             lunco_luncosim_runtime::mirror_exposures_to_presentation(app);
             // Datasets are provisioned in the simulation; the window's
             // provisioning surface reads the registry and its scope edges.
@@ -740,10 +746,16 @@ fn build_split_window_app(
         app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
     }
     app.add_plugins(lunco_core_runtime::EngineHealthPlugin);
+    app.add_plugins(lunco_luncosim_exposures::PresentationExposuresPlugin);
     app.init_resource::<lunco_api::ApiQueryRegistry>();
     app.world_mut()
         .resource_mut::<lunco_api::ApiQueryRegistry>()
         .register(lunco_api::queries::EnginePerformanceProvider);
+    // This World holds every exposure surface: the ones the simulation
+    // mirrors and the presentation facts it publishes.
+    app.world_mut()
+        .resource_mut::<lunco_api::ApiQueryRegistry>()
+        .register(lunco_api::queries::ReadExposuresProvider);
     // The simulation routes what this World serves once it is built, and the
     // simulation starts after it.
     lunco_api::publish_window_served(app.world()).map_err(std::io::Error::other)?;

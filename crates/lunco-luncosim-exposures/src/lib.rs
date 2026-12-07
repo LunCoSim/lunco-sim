@@ -46,6 +46,7 @@ use std::time::Duration;
 mod policy_projection;
 use policy_projection::{
     InputIdentity, ProjectionInput, RuntimeExposurePreparation, begin_preparation, on_twin_closed,
+    refresh_camera_exposure,
     submit_preparation,
 };
 
@@ -56,6 +57,12 @@ use policy_projection::{
 /// [`lunco_exposure_core::EngineExposures`] registry. Keeping that projection
 /// behind a plugin prevents the application composition root from recompiling
 /// when exposure logic changes and keeps the headless server on the same path.
+///
+/// It includes [`PresentationExposuresPlugin`], which publishes the
+/// presentation facts (`engine-health`, `camera-status`) unless the World
+/// carries [`PresentationExposuresDelegated`]: a host that presents in a
+/// separate World marks its simulation with it and installs
+/// [`PresentationExposuresPlugin`] in the presenting World.
 pub struct RuntimeExposuresPlugin;
 
 impl Plugin for RuntimeExposuresPlugin {
@@ -63,40 +70,110 @@ impl Plugin for RuntimeExposuresPlugin {
         if !app.is_plugin_added::<lunco_embodiment_core::roles::EmbodimentCorePlugin>() {
             app.add_plugins(lunco_embodiment_core::roles::EmbodimentCorePlugin);
         }
-        if !app.is_plugin_added::<lunco_core_runtime::AsyncWorkAdmissionPlugin>() {
-            app.add_plugins(lunco_core_runtime::AsyncWorkAdmissionPlugin);
-        }
         if !app.is_plugin_added::<UsdPrimIndexPlugin>() {
             app.add_plugins(UsdPrimIndexPlugin);
         }
-        install_exposure_state(app);
-        app.add_systems(Startup, publish_initial_camera_exposure)
-            .add_observer(on_camera_selection_status_changed)
-            .add_observer(on_twin_closed)
-            .add_systems(
-                lunco_core::SceneTeardown,
-                retire_runtime_exposure_preparation,
+        if !app.is_plugin_added::<ExposurePreparationPlugin>() {
+            app.add_plugins(ExposurePreparationPlugin);
+        }
+        if !app.is_plugin_added::<PresentationExposuresPlugin>() {
+            app.add_plugins(PresentationExposuresPlugin);
+        }
+        app.add_systems(
+            Update,
+            (
+                mark_exposure_dirty,
+                publish_exposure.run_if(exposure_publish_due),
             )
+                .chain()
+                .in_set(ExposurePreparationSet::Produce),
+        )
+        .add_systems(
+            PostUpdate,
+            publish_application_cadence_exposure.in_set(lunco_core::RuntimeCycleSet::Presentation),
+        );
+    }
+}
+
+/// Marks a simulation World whose presentation facts are published by a
+/// separate presentation World; this World's presentation producers stand
+/// down while it is present.
+#[derive(Resource, Debug, Default)]
+pub struct PresentationExposuresDelegated;
+
+/// Publishes the facts of the World that presents frames: its own frame
+/// health, with the physics and Modelica health it holds, as `engine-health`,
+/// and its viewport camera selection as `camera-status`.
+pub struct PresentationExposuresPlugin;
+
+impl Plugin for PresentationExposuresPlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<ExposurePreparationPlugin>() {
+            app.add_plugins(ExposurePreparationPlugin);
+        }
+        app.add_systems(Startup, publish_initial_camera_exposure.run_if(presents_here))
+            .add_observer(on_camera_selection_status_changed)
             .add_systems(
                 Update,
-                (
-                    begin_preparation,
-                    mark_exposure_dirty,
-                    publish_exposure.run_if(exposure_publish_due),
-                    submit_preparation,
-                )
-                    .chain()
-                    .in_set(lunco_core::RuntimeCycleSet::Ui),
+                refresh_camera_exposure
+                    .run_if(presents_here)
+                    .in_set(ExposurePreparationSet::Produce),
             )
             .add_systems(
                 PostUpdate,
                 publish_engine_health_exposure
+                    .run_if(presents_here)
                     .after(lunco_core_runtime::health::publish_engine_health)
                     .in_set(lunco_core::RuntimeCycleSet::Presentation),
             );
-        app.add_systems(
-            PostUpdate,
-            publish_application_cadence_exposure.in_set(lunco_core::RuntimeCycleSet::Presentation),
+    }
+}
+
+/// Whether this World publishes its own presentation facts.
+fn presents_here(delegated: Option<Res<PresentationExposuresDelegated>>) -> bool {
+    delegated.is_none()
+}
+
+/// Phases of one exposure preparation cycle: collect finished policy work,
+/// let producers queue inputs, then submit the coalesced inputs.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ExposurePreparationSet {
+    Collect,
+    Produce,
+    Submit,
+}
+
+/// The exposure registry and its bounded policy-preparation pipeline, shared
+/// by every exposure producer in a World.
+struct ExposurePreparationPlugin;
+
+impl Plugin for ExposurePreparationPlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<lunco_core_runtime::AsyncWorkAdmissionPlugin>() {
+            app.add_plugins(lunco_core_runtime::AsyncWorkAdmissionPlugin);
+        }
+        install_exposure_state(app);
+        app.configure_sets(
+            Update,
+            (
+                ExposurePreparationSet::Collect,
+                ExposurePreparationSet::Produce,
+                ExposurePreparationSet::Submit,
+            )
+                .chain()
+                .in_set(lunco_core::RuntimeCycleSet::Ui),
+        )
+        .add_observer(on_twin_closed)
+        .add_systems(
+            lunco_core::SceneTeardown,
+            retire_runtime_exposure_preparation,
+        )
+        .add_systems(
+            Update,
+            (
+                begin_preparation.in_set(ExposurePreparationSet::Collect),
+                submit_preparation.in_set(ExposurePreparationSet::Submit),
+            ),
         );
     }
 }
@@ -118,12 +195,12 @@ fn install_exposure_state(app: &mut App) {
 /// HUD bridge. Missing measurements stay absent; no fake zero is exposed.
 fn publish_engine_health_exposure(
     engine: Res<EngineHealthSnapshot>,
-    physics: Res<PhysicsHealthSnapshot>,
+    physics: Option<Res<PhysicsHealthSnapshot>>,
     modelica: Option<Res<ModelicaHealthSnapshot>>,
     mut exposures: ResMut<EngineExposures>,
 ) {
     if !engine.is_changed()
-        && !physics.is_changed()
+        && !physics.as_ref().is_some_and(|sample| sample.is_changed())
         && !modelica.as_ref().is_some_and(|sample| sample.is_changed())
     {
         return;
@@ -141,12 +218,18 @@ fn publish_engine_health_exposure(
     if let Some(raw_frame_time_ms) = engine.raw_frame_time_ms {
         surface.property("frame_time_raw_ms", raw_frame_time_ms);
     }
-    if let Some(step_time_ms) = physics.step_time_ms {
-        surface.property("physics_step_ms", step_time_ms);
-        surface.property("physics_step_number", physics.step_number as f64);
-    }
-    if let Some(fps) = physics.fps {
-        surface.property("physics_fps", fps);
+    let physics_available = physics
+        .as_ref()
+        .is_some_and(|sample| sample.step_time_ms.is_some());
+    if let Some(physics) = &physics {
+        if let Some(step_time_ms) = physics.step_time_ms {
+            surface.property("physics_step_ms", step_time_ms);
+            surface.property("physics_step_number", physics.step_number as f64);
+        }
+        if let Some(fps) = physics.fps {
+            surface.property("physics_fps", fps);
+        }
+        surface.property("physics_revision", physics.revision.to_string());
     }
     let modelica_available = modelica.as_ref().is_some_and(|sample| sample.fps.is_some());
     if let Some(modelica) = modelica {
@@ -171,11 +254,10 @@ fn publish_engine_health_exposure(
     // strings so a large u64 can never be narrowed through a presentation
     // value just to make it fit a numeric HUD property.
     surface.property("engine_revision", engine.revision.to_string());
-    surface.property("physics_revision", physics.revision.to_string());
     surface.visible(
         engine.fps.is_some()
             || engine.frame_time_ms.is_some()
-            || physics.step_time_ms.is_some()
+            || physics_available
             || modelica_available,
     );
 }
@@ -3137,11 +3219,15 @@ fn publish_runtime_overlay_exposures(
 /// cadence: a camera switch must not be rediscovered by a per-tick poll.
 pub(crate) fn on_camera_selection_status_changed(
     _trigger: On<lunco_usd_bevy_camera::camera_switch::CameraSelectionStatusChanged>,
+    delegated: Option<Res<PresentationExposuresDelegated>>,
     time: Res<Time<Real>>,
     status: Res<lunco_usd_bevy_camera::camera_switch::CameraSelectionStatus>,
     mut exposures: ResMut<EngineExposures>,
     mut preparation: ResMut<RuntimeExposurePreparation>,
 ) {
+    if delegated.is_some() {
+        return;
+    }
     queue_camera_exposure(
         &mut preparation,
         &mut exposures,

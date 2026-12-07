@@ -1723,8 +1723,10 @@ authoritative ECS/domain state and authored telemetry to
 clients consume that registry. It captures immutable facts and caller context,
 prepares pure policy views through bounded async admission, and atomically
 publishes only current source/identity results. It registers the exposure store, refresh state, authored surface/program
-caches and trace state with the scene lifecycle. It owns no UI, renderer, or
-tutorial policy.
+caches and trace state with the scene lifecycle. `PresentationExposuresPlugin`
+publishes the presenting World's `engine-health` and `camera-status`; a
+simulation World marked `PresentationExposuresDelegated` leaves them to its
+window World. It owns no UI, renderer, or tutorial policy.
 
 **`lunco-luncosim-server`**
 Headless launcher for the luncosim runtime — a three-line binary that depends directly on `lunco-luncosim-runtime`, with the API + networking host enabled. The GUI shell is not in its dependency closure.
