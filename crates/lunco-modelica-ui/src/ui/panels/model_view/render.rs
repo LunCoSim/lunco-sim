@@ -742,7 +742,8 @@ fn render_unified_toolbar(
         ctx.trigger(crate::ui::commands::DuplicateModelFromReadOnly { source_doc_id: doc });
     }
     if run_pause_clicked {
-        // Run = compile-if-stale then play (RunActiveModel); Pause just
+        // Run = resolve the class, then compile-if-stale and play
+        // (`CompileFromView` → `RunActiveModel`); Pause just
         // freezes stepping. The button is always visible now, so pre-sim
         // (no state) and paused both map to Run — only active realtime
         // stepping maps to Pause. RunActiveModel subsumes resume-without-
@@ -751,9 +752,9 @@ fn render_unified_toolbar(
         if realtime_running {
             ctx.trigger(crate::ui::commands::PauseActiveModel { doc_id: doc });
         } else {
-            ctx.trigger(crate::ui::commands::RunActiveModel {
+            ctx.trigger(crate::ui::commands::CompileFromView {
                 doc_id: doc,
-                class: None,
+                run: true,
             });
         }
     }
@@ -780,11 +781,9 @@ fn render_unified_toolbar(
         });
     }
     if compile_clicked {
-        ctx.trigger(crate::ui::commands::CompileModel {
+        ctx.trigger(crate::ui::commands::CompileFromView {
             doc_id: doc,
-            class: None,
-            force: false,
-            resume_after_compile: false,
+            run: false,
         });
     }
     new_view_mode

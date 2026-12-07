@@ -462,12 +462,18 @@ the stage that moves it.
    Window World work, in order. The GUI installs 47 plugin groups beyond the
    headless composition: 16 window-only, 17 that read simulation state for
    display, 4 that write it directly, and 10 that own or edit documents.
-   1. Ownership fixes inside one World: `SaveScenario` is simulation work;
-      the simulation-owned handlers registered by UI crates (the Modelica
-      workbench's compile, run and document commands; `ApplyConnectionBinding`,
-      `DropConnectionAsset`, `AddCameraHere`) move beside their owners; the
-      guided HUD stops inserting `ScriptedModel`; `project_env_settings`
-      stops writing `LunarSun`.
+   1. Ownership fixes inside one World. Done: `SaveScenario` is a
+      simulation command in `lunco-luncosim-runtime`; `AddCameraHere` is a
+      window gesture that sends the captured pose to the simulation-owned
+      `AddCameraPrim`; `ApplyConnectionBinding` and `DropConnectionAsset` plan
+      from the window's canvas view and are window-owned; the live Modelica
+      compile and run controls live in `lunco_modelica_api::run_control`,
+      every host installs them, and the window-owned `CompileFromView`
+      resolves the drilled class or the class picker before sending them.
+      Remaining: the Modelica workbench's document, Fast Run and experiment
+      commands and the workbench file commands; the guided HUD stops
+      inserting `ScriptedModel`; `project_env_settings` stops writing
+      `LunarSun`.
    2. Feeds the window reads: lifecycle, readiness, fault and transition
       events; clocks; exposures; Modelica rows and telemetry signals;
       celestial bodies and mirrored collider shapes for camera and placement

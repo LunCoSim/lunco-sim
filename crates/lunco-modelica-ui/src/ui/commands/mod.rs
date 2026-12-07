@@ -24,9 +24,12 @@ pub mod util;
 
 // Re-export Command structs for easy access
 pub use compile::{
-    CompileClassPickerEntry, CompileClassPickerState, CompileModel, FastRunActiveModel,
-    FastRunInput, FastRunSetupEntry, FastRunSetupState, PauseActiveModel, PickerPurpose,
-    ResetActiveModel, RestartActiveModel, ResumeActiveModel, RunActiveModel,
+    CompileClassPickerEntry, CompileClassPickerState, CompileFromView, FastRunActiveModel,
+    FastRunInput, FastRunSetupEntry, FastRunSetupState, PickerPurpose,
+};
+pub use lunco_modelica_api::run_control::{
+    CompileModel, PauseActiveModel, ResetActiveModel, RestartActiveModel, ResumeActiveModel,
+    RunActiveModel,
 };
 pub use diagram::{AddCanvasPlot, MoveComponent};
 pub use doc::{FormatDocument, Redo, SaveActiveDocument, SaveActiveDocumentAs, Undo};
@@ -164,12 +167,6 @@ pub(super) fn resolve_doc_or_active(world: &World, raw: DocumentId) -> Option<Do
     } else {
         Some(raw)
     }
-}
-
-pub(super) fn entity_for_doc(world: &World, doc: DocumentId) -> Option<Entity> {
-    world
-        .get_resource::<crate::ui::document_context::ModelicaDocuments>()
-        .and_then(|r| r.entities_linked_to(doc).into_iter().next())
 }
 
 pub(super) fn approx_screen_rect() -> lunco_canvas::Rect {

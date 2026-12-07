@@ -49,11 +49,9 @@ pub fn resolve_editor_intent(
             let _ = &mut pending_closes;
         }
         EditorIntent::Compile => {
-            commands.trigger(super::compile::CompileModel {
+            commands.trigger(crate::ui::commands::CompileFromView {
                 doc_id: doc,
-                class: None,
-                force: false,
-                resume_after_compile: false,
+                run: false,
             });
         }
         EditorIntent::NewDocument => {}

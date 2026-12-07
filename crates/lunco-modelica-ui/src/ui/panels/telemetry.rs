@@ -210,9 +210,9 @@ impl Panel for TelemetryPanel {
                 }
             });
             if run_clicked {
-                ctx.trigger(crate::ui::commands::RunActiveModel {
+                ctx.trigger(crate::ui::commands::CompileFromView {
                     doc_id,
-                    class: None,
+                    run: true,
                 });
             }
             if pause_clicked {
@@ -632,7 +632,7 @@ impl Panel for TelemetryPanel {
 }
 
 /// Empty-state for the runtime-telemetry section: a muted explanation with
-/// an inline 🚀 Compile button that triggers the same `CompileModel` as the
+/// an inline 🚀 Compile button that triggers the same `CompileFromView` as the
 /// toolbar. Used both pre-compile (no stepper exists yet) and after a stepper
 /// loses its component (post-Reset / mid-rebuild). Keeping the action
 /// in-panel means users do not have to hunt the toolbar to escape the empty
@@ -655,11 +655,9 @@ fn render_runtime_hint(ui: &mut egui::Ui, muted: egui::Color32, ctx: &mut PanelC
         }
     });
     if let Some(doc) = compile_doc {
-        ctx.trigger(crate::ui::commands::CompileModel {
+        ctx.trigger(crate::ui::commands::CompileFromView {
             doc_id: doc,
-            class: None,
-            force: false,
-            resume_after_compile: false,
+            run: false,
         });
     }
 }

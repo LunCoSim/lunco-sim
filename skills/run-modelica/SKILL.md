@@ -1128,12 +1128,13 @@ curl -s -X POST $API -H "Content-Type: application/json" \
 |---|---|---|
 | `CompileModel` | `{doc_id, class?, force?, resume_after_compile?}` | terminal result after initialized session installation; paused unless resume requested |
 | `SetModelicaParameter` | `{entity, key, value}` | checked edit of the selected participant's mutable source parameter; terminal success after exact replacement installation |
-| `RunActiveModel` | `{doc_id, class?}` | resume a clean target or complete after checked compilation/initialization; external ambiguity rejects |
+| `RunActiveModel` | `{doc_id, class?}` | resume a clean target or complete after checked compilation/initialization; an ambiguous document without `class` rejects with its candidates |
 | `PauseActiveModel` / `ResumeActiveModel` / `ResetActiveModel` | `{doc_id}` | checked live stepping control with terminal outcomes |
 | `RestartActiveModel` | `{doc_id}` | checked reset t=0 and running intent; terminal outcome after replacement installation |
 | `FastRunActiveModel` | `{doc, class?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?}` | batch, bounds from UI draft |
 | `RunExperiment` | `{doc, class?, overrides[], inputs[], t_start?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?, label?}` | dispatch a batch run; acknowledgement returns exact `experiment_id` |
 | `SetModelInput` | `{doc_id, target_gid?, name, value, producer_id?}` | select an editor model by `doc_id` or a live Twin participant by `target_gid`; live API, direct typed, and actorless Rhai callers need a stable nonzero `producer_id` |
+| `CompileFromView` | `{doc_id, run}` | window gesture: drilled class or class picker, then `CompileModel`/`RunActiveModel`; automation sends those directly |
 | `ConfirmClassPicker` | `{qualified?, cancel?}` | only if a picker modal opened in the GUI |
 
 **Results & viz**
@@ -1156,9 +1157,9 @@ curl -s -X POST $API -H "Content-Type: application/json" \
   angles, and rendered mechanism after a full scene reload.
 
 - **Missing `params`** → silent no-op. Always send `"params":{}`.
-- **Multi-class file** → `compile`/`run` need `class`. Without it, if >1
-  non-package class the run aborts with `picker_pending` (the GUI would show a
-  modal). Call `ListCompileCandidates` first, pass the short or qualified name.
+- **Multi-class file** → `CompileModel`/`RunActiveModel` need `class`. Without it, a
+  file with several candidates and no single preferred one is rejected with
+  the candidates. Call `ListCompileCandidates` first, pass the short or qualified name.
 - **Fire before parse** → `no compilable top-level class`. Poll `CompileStatus`
   until `ast_parsed:true` before compiling/running a just-opened doc.
 - **`GetExperimentResult` errors** unless the run has a completed result.

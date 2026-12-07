@@ -11,6 +11,7 @@
 /// Transport-free Modelica document edit commands and their observers.
 pub mod edit;
 pub mod run;
+pub mod run_control;
 
 use bevy::prelude::*;
 use lunco_api::queries::{ApiQueryError, ApiQueryResult, api_param_array, api_param_u64};
@@ -61,6 +62,9 @@ impl Plugin for ModelicaApiQueriesPlugin {
         }
         if !app.is_plugin_added::<run::ModelicaRunApiPlugin>() {
             app.add_plugins(run::ModelicaRunApiPlugin);
+        }
+        if !app.is_plugin_added::<run_control::ModelicaRunControlPlugin>() {
+            app.add_plugins(run_control::ModelicaRunControlPlugin);
         }
         // Idempotent init: `LunCoApiPlugin::ApiQueryRegistryPlugin`
         // installs this resource too, but plugin ordering is not

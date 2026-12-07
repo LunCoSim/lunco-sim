@@ -3,12 +3,9 @@
 //! Extracted from `ui/commands.rs` to keep that file focused on
 //! lifecycle (open/save/close/undo) and navigation. This module owns:
 //!
-//! * `CompileModel` — kick off a rumoca compile + DAE + simulator
-//!   setup. One verb for the toolbar and the API alike: an unassigned
-//!   `doc_id` means the active document.
-//! * Run-control trio `PauseActiveModel` / `ResumeActiveModel` /
-//!   `ResetActiveModel` — pause/resume/reset the per-doc Modelica
-//!   simulation worker without recompiling.
+//! * `CompileFromView` — a view's Compile or Run gesture: resolves the
+//!   drilled-in class or opens the class picker, then sends
+//!   `lunco_modelica_api::run_control::{CompileModel, RunActiveModel}`.
 //! * `FastRunActiveModel` — compile + simulate end-to-end off-thread
 //!   (Web Worker on wasm, std::thread on native), result stored as an
 //!   Experiment in `lunco_experiments::ExperimentRegistry`.
@@ -24,50 +21,19 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use lunco_doc::DocumentId;
 use lunco_modelica_runner::resolve_setup_bounds;
-use lunco_modelica_runtime::ModelicaModel;
 
 #[cfg(feature = "api")]
 use lunco_api::{DeferredCommandAppExt, executor::PendingApiRequest};
 use lunco_command_contracts::{Ack, OpId};
+#[cfg(feature = "api")]
 use lunco_core::ActiveCommandId;
 use lunco_core::{Command, on_command, register_commands};
 #[cfg(feature = "api")]
 use lunco_hooks::HookValue;
 
 use crate::ui::document_context::ModelicaDocuments;
-use lunco_doc_bevy::DocumentDiagnostics;
 
-use super::{entity_for_doc, resolve_doc_or_active};
-
-// ─── Compile typed command ────────────────────────────────────────────────
-
-/// Compile a document: rumoca front-end → DAE → simulator setup. Idempotent —
-/// an already-compiled model with the same current source closure and target skips the worker dispatch unless
-/// `force`. A dispatched compile leaves the model paused/ready unless the
-/// request carries explicit Run intent; failures use `DocumentDiagnostics`.
-#[Command(default, simulation)]
-pub struct CompileModel {
-    /// The document to compile. Unassigned (`0` over the API) means the
-    /// **active** document, which is what a toolbar click and a headless
-    /// `cmd("CompileModel", #{})` both want.
-    pub doc_id: DocumentId,
-    /// Optional explicit target class. When `Some`, bypass both the
-    /// drilled-in pin and the picker — compile this exact class.
-    /// Used by API callers that need deterministic behaviour without
-    /// a GUI (cf. spec 033 User Story 1.5).
-    pub class: Option<String>,
-    /// Force a recompile even if the model is already compiled and
-    /// current (same source closure and selected target). Defaults to `false` so a
-    /// Compile on an up-to-date model is an idempotent no-op.
-    pub force: bool,
-    /// When `true`, the post-compile success handler unpauses the model
-    /// so it starts live-stepping the instant the stepper is installed.
-    /// Set by `RunActiveModel` ("Run live") so a single click compiles
-    /// *and* plays — crucially including the first-ever compile, where
-    /// no model entity yet exists to carry the resume intent. Defaults
-    /// to `false`: a plain Compile leaves the model paused/ready.
-    pub resume_after_compile: bool,
-}
+use super::resolve_doc_or_active;
 
 // Run the Auto-Arrange layout: assign each component of the active
 // class a deterministic grid position and persist it via a batch of
@@ -104,6 +70,7 @@ pub struct CompileClassPickerEntry {
 pub enum PickerPurpose {
     #[default]
     Compile,
+    Run,
     FastRun,
 }
 
@@ -496,11 +463,9 @@ pub(crate) fn render_fast_run_setup(
 }
 
 /// Render the compile-class picker modal when
-/// [`CompileClassPickerState`] is populated. Confirming re-dispatches
-/// `CompileModel` with the chosen class stamped into
-/// `DrilledInClassNames` so downstream observers see the user's
-/// pick exactly as they would've after a manual drill-in. Cancel
-/// just clears the state.
+/// [`CompileClassPickerState`] is populated. Confirming pins the chosen class
+/// as the drilled class of the document's tabs and dispatches the picker's
+/// purpose with that class. Cancel just clears the state.
 pub(crate) fn render_compile_class_picker(
     mut egui_ctx: bevy_egui::EguiContexts,
     mut picker: ResMut<CompileClassPickerState>,
@@ -518,6 +483,7 @@ pub(crate) fn render_compile_class_picker(
     let mut cancelled = false;
     let title = match entry.purpose {
         PickerPurpose::Compile => "Which class should Compile run?",
+        PickerPurpose::Run => "Which class should Run simulate?",
         PickerPurpose::FastRun => "Which class should Fast Run simulate?",
     };
     // Live-state radio-button list — body owns mutable
@@ -549,6 +515,7 @@ pub(crate) fn render_compile_class_picker(
             ui.horizontal(|ui| {
                 let ok_label = match entry.purpose {
                     PickerPurpose::Compile => "Compile",
+                    PickerPurpose::Run => "Run",
                     PickerPurpose::FastRun => "Fast Run",
                 };
                 let ok = ui.add(egui::Button::new(egui::RichText::new(ok_label).strong()));
@@ -579,550 +546,109 @@ pub(crate) fn render_compile_class_picker(
             state.drilled_class = Some(qualified.clone());
         }
         picker.0 = None;
-        match purpose {
-            PickerPurpose::Compile => {
-                commands.trigger(CompileModel {
-                    doc_id: doc,
-                    class: None,
-                    force: false,
-                    resume_after_compile: false,
-                });
-            }
-            PickerPurpose::FastRun => {
-                // Re-dispatch — second-time-around the drilled-class
-                // pin is set so resolution skips the picker.
-                commands.trigger(FastRunActiveModel {
-                    doc_id: doc,
-                    class: None,
-                    t_end: None,
-                    dt: None,
-                    n_intervals: None,
-                    tolerance: None,
-                    solver: None,
-                    h0: None,
-                });
-            }
-        }
+        dispatch_class(&mut commands, doc, purpose, Some(qualified));
     } else if cancelled {
         picker.0 = None;
     }
 }
 
-// Plugin that installs all Modelica command observers.
-//
-// `ModelicaUiPlugin` adds this automatically. Keeping the registration
-// in its own plugin makes it easy for headless tests (or another shell
-// that doesn't want the rest of the UI plugin) to opt in to the
-// command path alone.
+// ─── View compile and run ──────────────────────────────────────────────────
 
-// ─── on_compile_model ─────────────────────────────────────────────────────
-
-#[derive(Resource, Default)]
-pub struct PendingLifecycleCommands(Vec<PendingLifecycleCommand>);
-
-struct PendingLifecycleCommand {
-    command_id: Option<u64>,
-    correlation_id: Option<u64>,
-    reply: lunco_modelica_runtime::ModelicaLifecycleReply,
+/// A view's Compile or Run gesture. The window resolves which class the view
+/// targets — the class the tab is drilled into, the document's single
+/// preferred or only candidate, or the user's pick from the class picker —
+/// and sends the simulation-owned `CompileModel` or `RunActiveModel` with it.
+/// Automation should send those commands directly with an explicit class.
+#[Command(default, window)]
+pub struct CompileFromView {
+    /// Document the view shows. Unassigned means the active document.
+    pub doc_id: DocumentId,
+    /// Play after compiling, or resume a model that is already current.
+    pub run: bool,
 }
 
-fn finish_modelica_command(
-    world: &mut World,
-    command_id: Option<u64>,
-    correlation_id: Option<u64>,
-    result: Result<Ack, String>,
-) {
-    #[cfg(feature = "api")]
-    lunco_api::executor::finish_command_result(
-        world,
-        command_id,
-        correlation_id,
-        result,
-        lunco_api_core::ApiErrorCode::CommandRejected,
-    );
-    #[cfg(not(feature = "api"))]
-    {
-        let _ = correlation_id;
-        if let Some(id) = command_id {
-            world
-                .resource_mut::<lunco_core::CommandResults>()
-                .record(id, result);
-        }
-    }
-}
-
-fn finish_lifecycle_commands(world: &mut World) {
-    let mut completed = Vec::new();
-    world
-        .resource_mut::<PendingLifecycleCommands>()
-        .0
-        .retain(|pending| {
-            if let Some(result) = pending.reply.try_take() {
-                completed.push((pending.command_id, pending.correlation_id, result));
-                false
-            } else {
-                true
-            }
-        });
-    for (command_id, correlation_id, result) in completed {
-        finish_modelica_command(
-            world,
-            command_id,
-            correlation_id,
-            result.map(|_| Ack::new(OpId::new())),
-        );
-    }
-}
-
-#[on_command(CompileModel)]
-pub fn on_compile_model(
-    trigger: On<CompileModel>,
-    mut requests: MessageWriter<lunco_modelica_runtime::CompileRequested>,
-    registry: Res<ModelicaDocuments>,
-    mut compile_states: ResMut<DocumentDiagnostics>,
-    mut console: ResMut<lunco_ui::log::LogBuffer>,
-    mut picker: ResMut<CompileClassPickerState>,
-    model_tabs: Res<crate::model_tabs::ModelTabs>,
+#[on_command(CompileFromView)]
+fn on_compile_from_view(
+    trigger: On<CompileFromView>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    active_id: Option<Res<ActiveCommandId>>,
-    #[cfg(feature = "api")] pending_request: Option<Res<PendingApiRequest>>,
-    mut pending: ResMut<PendingLifecycleCommands>,
-    mut admissions: ResMut<lunco_modelica_execution::PendingCompileAdmissions>,
+    registry: Res<ModelicaDocuments>,
+    tabs: Res<crate::model_tabs::ModelTabs>,
+    mut picker: ResMut<CompileClassPickerState>,
     mut commands: Commands,
-) {
+) -> Result<lunco_core::CommandOutcome, String> {
     let request = trigger.event();
-    let command_id = active_id.as_ref().and_then(|id| id.get());
-    #[cfg(feature = "api")]
-    let correlation_id = pending_request
-        .as_ref()
-        .map(|request| request.correlation_id)
-        .filter(|id| *id != 0);
-    #[cfg(not(feature = "api"))]
-    let correlation_id = None;
-    let external = command_id.is_some() || correlation_id.is_some();
-    let mut resolved_doc = None;
-    let admission = (|| -> Result<Option<lunco_modelica_runtime::CompileRequested>, String> {
-        let doc = if request.doc_id.is_unassigned() {
-            workspace
-                .as_ref()
-                .and_then(|workspace| workspace.active_document)
-                .ok_or("Compile failed: no active Modelica document")?
-        } else {
-            request.doc_id
-        };
-        resolved_doc = Some(doc);
-        let host = registry
-            .host(doc)
-            .ok_or_else(|| format!("Compile failed: Modelica document {doc} is not open"))?;
-        let document = host.document();
-        if document.syntax_is_stale() || document.ast_is_stale() {
-            return Err(format!(
-                "Compile rejected: Modelica source analysis for document {doc} is still running"
-            ));
-        }
-        let candidates = document.index().simulation_candidates();
-        let preferred_count = document.index().simulation_preferred_count();
-        let detected_first_class = candidates.first().cloned();
-        let drilled_in_class = model_tabs.drilled_class_for_doc(doc);
-        let chosen_via_explicit = request
-            .class
+    let doc = if request.doc_id.is_unassigned() {
+        workspace
             .as_ref()
-            .map(|class| {
-                crate::sim_target::resolve_requested_class(
-                    class,
-                    &candidates,
-                    document.index().within_path.as_deref(),
-                )
-                .map_err(|error| {
-                    format!(
-                        "Compile failed: class `{class}` {error}. Candidates: [{}]",
-                        candidates.join(", ")
-                    )
-                })
-            })
-            .transpose()?;
-        if chosen_via_explicit.is_none()
-            && drilled_in_class.is_none()
-            && preferred_count != 1
-            && candidates.len() >= 2
-        {
-            if external {
-                return Err(format!(
-                    "Compile requires an explicit class; choose one of [{}]",
-                    candidates.join(", ")
-                ));
-            }
-            if picker.0.as_ref().map(|entry| entry.doc) != Some(doc) {
-                picker.0 = Some(CompileClassPickerEntry {
-                    doc,
-                    candidates,
-                    preselected: 0,
-                    purpose: PickerPurpose::Compile,
-                });
-            }
-            return Ok(None);
-        }
-        let model_name = chosen_via_explicit
-            .or(drilled_in_class)
-            .or(detected_first_class)
-            .ok_or("Compile failed: Could not find a valid Modelica model declaration.")?;
-        let source = lunco_workspace::PinnedDocumentRuntimeOwner::for_document(
-            doc,
-            workspace.as_deref().map(|workspace| &workspace.0),
-        )?;
-        Ok(Some(lunco_modelica_runtime::CompileRequested {
-            completions: Vec::new(),
-            source,
-            entity: None,
-            class: Some(model_name),
-            force: request.force,
-            resume_after_compile: request.resume_after_compile,
-        }))
-    })();
-    match admission {
-        Ok(Some(request)) => {
-            admissions.record_run_intent(&request);
-            let request = {
-                let mut request = request;
-                if external {
-                    let (completion, reply) =
-                        lunco_modelica_runtime::ModelicaLifecycleCompletion::channel();
-                    request.completions.push(completion);
-                    pending.0.push(PendingLifecycleCommand {
-                        command_id,
-                        correlation_id,
-                        reply,
+            .and_then(|workspace| workspace.active_document)
+            .ok_or("No active Modelica document")?
+    } else {
+        request.doc_id
+    };
+    let purpose = if request.run {
+        PickerPurpose::Run
+    } else {
+        PickerPurpose::Compile
+    };
+    let class = match tabs.drilled_class_for_doc(doc) {
+        Some(class) => Some(class),
+        None => {
+            let index = registry
+                .host(doc)
+                .ok_or_else(|| format!("Modelica document {doc} is not open"))?
+                .document()
+                .index();
+            let candidates = index.simulation_candidates();
+            if index.simulation_preferred_count() != 1 && candidates.len() >= 2 {
+                if picker.0.as_ref().map(|entry| entry.doc) != Some(doc) {
+                    picker.0 = Some(CompileClassPickerEntry {
+                        doc,
+                        candidates,
+                        preselected: 0,
+                        purpose,
                     });
                 }
-                request
-            };
-            requests.write(request);
-        }
-        Ok(None) => {}
-        Err(error) => {
-            if let Some(doc) = resolved_doc {
-                compile_states.set_error_message(doc, error.clone());
+                return Ok(lunco_core::CommandOutcome::Succeeded(Ack::new(OpId::new())));
             }
-            console.error(error.clone());
-            bevy::log::warn!("Modelica compile rejected: {error}");
-            commands.trigger(lunco_core::RuntimeError {
-                name: "modelica-compile-rejected".into(),
-                message: error.clone(),
-            });
-            commands.queue(move |world: &mut World| {
-                finish_modelica_command(world, command_id, correlation_id, Err(error));
-            });
+            None
         }
-    }
-}
-
-// ─── Run-control + FastRun typed commands & observers ────────────────────
-
-/// Run-control events — fire against `doc_id=0` to target the active
-/// document, or a specific `DocumentId.raw()` for automation.
-///
-/// A compiled, unpaused model advances automatically at its communication
-/// points on the shared fixed clock. These commands control that loop:
-///
-///  * [`PauseActiveModel`]  — freeze stepping without tearing down
-///    worker state. `paused = true`.
-///  * [`ResumeActiveModel`] — thaw from paused. `paused = false`.
-///  * [`ResetActiveModel`]  — send `ModelicaCommand::Reset` to the
-///    worker so it rebuilds the stepper from the cached DAE and
-///    zeroes `current_time`. Cheap — no recompile.
-///
-/// A separate Step-one-frame command is intentionally deferred until
-/// #59 (named experiments / Runs panel) lands — the infrastructure
-/// for a "force one step" flag is better designed alongside that.
-#[Command(default, simulation)]
-pub struct PauseActiveModel {
-    pub doc_id: DocumentId,
-}
-
-/// See [`PauseActiveModel`].
-#[Command(default, simulation)]
-pub struct ResumeActiveModel {
-    pub doc_id: DocumentId,
-}
-
-/// See [`PauseActiveModel`].
-#[Command(default, simulation)]
-pub struct ResetActiveModel {
-    pub doc_id: DocumentId,
-}
-
-/// Start a live realtime simulation: compile-if-stale, then play.
-///
-/// This is the user-facing "Run" verb. If the model is already
-/// compiled for the requested class and its admitted source context is current,
-/// it unpauses without recompiling. Otherwise it admits [`CompileModel`] with
-/// running intent; installation consumes the latest ordered intent, including
-/// a later Pause or Resume. [`CompileModel`] defaults to paused installation;
-/// [`ResumeActiveModel`] unpauses without compiling.
-/// Invalid document, parse or class selection rejects before changing run intent.
-#[Command(default, simulation)]
-pub struct RunActiveModel {
-    pub doc_id: DocumentId,
-    /// Optional explicit target class, forwarded to the compile.
-    pub class: Option<String>,
-}
-
-/// Reset the installed instance to `t=0` and resume after its exact checked
-/// initialization completes. A later Pause or Resume supersedes this run intent.
-#[Command(default, simulation)]
-pub struct RestartActiveModel {
-    pub doc_id: DocumentId,
-}
-
-fn run_control_source(
-    raw: DocumentId,
-    workspace: Option<&lunco_workspace::WorkspaceResource>,
-) -> Result<lunco_workspace::PinnedDocumentRuntimeOwner, String> {
-    let doc = if raw.is_unassigned() {
-        workspace
-            .and_then(|workspace| workspace.active_document)
-            .ok_or("No Modelica document selected")?
-    } else {
-        raw
     };
-    lunco_workspace::PinnedDocumentRuntimeOwner::for_document(
-        doc,
-        workspace.map(|workspace| &workspace.0),
-    )
+    dispatch_class(&mut commands, doc, purpose, class);
+    Ok(lunco_core::CommandOutcome::Succeeded(Ack::new(OpId::new())))
 }
 
-fn validate_run_control_source(
-    world: &World,
-    source: &lunco_workspace::PinnedDocumentRuntimeOwner,
-) -> Result<(), String> {
-    let workspace = world
-        .get_resource::<lunco_workspace::WorkspaceResource>()
-        .map(|workspace| &workspace.0);
-    let replication = lunco_core_session::current_replication_owner_in(world);
-    if !source.is_current(workspace, replication.as_ref()) {
-        return Err("Modelica run-control source runtime has retired".into());
-    }
-    Ok(())
-}
-
-fn finish_run_control(
-    world: &mut World,
-    command_id: Option<u64>,
-    correlation_id: Option<u64>,
-    result: Result<(), String>,
-) {
-    if let Err(message) = &result {
-        bevy::log::warn!("Modelica run control rejected: {message}");
-        world.commands().trigger(lunco_core::RuntimeError {
-            name: "modelica-run-control-rejected".into(),
-            message: message.clone(),
-        });
-    }
-    finish_modelica_command(
-        world,
-        command_id,
-        correlation_id,
-        result.map(|()| Ack::new(OpId::new())),
-    );
-}
-
-fn queue_run_intent(
+/// Send the picker's or view's resolved class to the command its purpose names.
+fn dispatch_class(
     commands: &mut Commands,
-    source: Result<lunco_workspace::PinnedDocumentRuntimeOwner, String>,
-    running: bool,
-    command_id: Option<u64>,
-    correlation_id: Option<u64>,
-) {
-    commands.queue(move |world: &mut World| {
-        let result = source.and_then(|source| {
-            validate_run_control_source(world, &source)?;
-            lunco_modelica_execution::set_modelica_document_run_intent(
-                world,
-                source.document,
-                running,
-            )
-        });
-        finish_run_control(world, command_id, correlation_id, result);
-    });
-}
-
-#[on_command(PauseActiveModel)]
-pub fn on_pause_active_model(
-    trigger: On<PauseActiveModel>,
-    mut commands: Commands,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    active: Option<Res<ActiveCommandId>>,
-    #[cfg(feature = "api")] pending: Option<Res<PendingApiRequest>>,
-) {
-    let source = run_control_source(trigger.event().doc_id, workspace.as_deref());
-    let command_id = active.as_ref().and_then(|active| active.get());
-    #[cfg(feature = "api")]
-    let correlation_id = pending
-        .as_ref()
-        .map(|pending| pending.correlation_id)
-        .filter(|id| *id != 0);
-    #[cfg(not(feature = "api"))]
-    let correlation_id = None;
-    queue_run_intent(&mut commands, source, false, command_id, correlation_id);
-}
-
-#[on_command(ResumeActiveModel)]
-pub fn on_resume_active_model(
-    trigger: On<ResumeActiveModel>,
-    mut commands: Commands,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    active: Option<Res<ActiveCommandId>>,
-    #[cfg(feature = "api")] pending: Option<Res<PendingApiRequest>>,
-) {
-    let source = run_control_source(trigger.event().doc_id, workspace.as_deref());
-    let command_id = active.as_ref().and_then(|active| active.get());
-    #[cfg(feature = "api")]
-    let correlation_id = pending
-        .as_ref()
-        .map(|pending| pending.correlation_id)
-        .filter(|id| *id != 0);
-    #[cfg(not(feature = "api"))]
-    let correlation_id = None;
-    queue_run_intent(&mut commands, source, true, command_id, correlation_id);
-}
-
-#[on_command(RunActiveModel)]
-pub fn on_run_active_model(
-    trigger: On<RunActiveModel>,
-    mut commands: Commands,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    active: Option<Res<ActiveCommandId>>,
-    #[cfg(feature = "api")] pending: Option<Res<PendingApiRequest>>,
-) {
-    let source = run_control_source(trigger.event().doc_id, workspace.as_deref());
-    let class = trigger.event().class.clone();
-    let context = active.as_deref().cloned().unwrap_or_default();
-    let command_id = context.get();
-    #[cfg(feature = "api")]
-    let correlation_id = pending
-        .as_ref()
-        .map(|pending| pending.correlation_id)
-        .filter(|id| *id != 0);
-    #[cfg(not(feature = "api"))]
-    let correlation_id = None;
-    commands.queue(move |world: &mut World| {
-        let result = source.and_then(|source| {
-            validate_run_control_source(world, &source)?;
-            run_active_model(world, source.document, class)
-        });
-        match result {
-            Ok(Some(compile)) => {
-                let previous =
-                    std::mem::replace(&mut *world.resource_mut::<ActiveCommandId>(), context);
-                #[cfg(feature = "api")]
-                let previous_correlation =
-                    world
-                        .get_resource_mut::<PendingApiRequest>()
-                        .map(|mut pending| {
-                            std::mem::replace(
-                                &mut pending.correlation_id,
-                                correlation_id.unwrap_or(0),
-                            )
-                        });
-                world.trigger(compile);
-                *world.resource_mut::<ActiveCommandId>() = previous;
-                #[cfg(feature = "api")]
-                if let Some(previous) = previous_correlation {
-                    world.resource_mut::<PendingApiRequest>().correlation_id = previous;
-                }
-            }
-            Ok(None) => finish_run_control(world, command_id, correlation_id, Ok(())),
-            Err(error) => finish_run_control(world, command_id, correlation_id, Err(error)),
-        }
-    });
-}
-
-/// Validate the selected document/class before admitting Run intent. The
-/// compile owner retains checked installation and its worker diagnostics.
-fn run_active_model(
-    world: &mut World,
-    raw: DocumentId,
+    doc: DocumentId,
+    purpose: PickerPurpose,
     class: Option<String>,
-) -> Result<Option<CompileModel>, String> {
-    let doc =
-        resolve_doc_or_active(world, raw).ok_or("Run requires a selected Modelica document")?;
-    let documents = world
-        .get_resource::<ModelicaDocuments>()
-        .ok_or("Run document registry is unavailable")?;
-    let document = documents
-        .host(doc)
-        .ok_or("Run source document is closed")?
-        .document();
-    if document.syntax_is_stale() || document.ast_is_stale() {
-        return Err("Run source analysis is pending; wait for its current parse".into());
-    }
-    if document.strict_ast().is_none() {
-        return Err("Run source has no valid parsed definition".into());
-    }
-    let doc_generation = document.generation_owned();
-    let selected_class = class
-        .as_deref()
-        .map(|requested| {
-            crate::sim_target::resolve_requested_class(
-                requested,
-                &document.index().simulation_candidates(),
-                document.index().within_path.as_deref(),
-            )
-            .map_err(|error| format!("Run class '{requested}' {error}"))
-        })
-        .transpose()?;
-    let Some(entity) = entity_for_doc(world, doc) else {
-        return Ok(Some(CompileModel {
+) {
+    match purpose {
+        PickerPurpose::Compile => commands.trigger(lunco_modelica_api::run_control::CompileModel {
             doc_id: doc,
             class,
             force: false,
-            resume_after_compile: true,
-        }));
-    };
-    let (is_compiled, is_compiling, stale) = world
-        .get::<ModelicaModel>(entity)
-        .map(|model| {
-            let stale = !model.is_compiled
-                || model.compiled_generation != doc_generation
-                || selected_class
-                    .as_ref()
-                    .is_some_and(|selected| selected != &model.model_name)
-                || !lunco_modelica_core::source_snapshot::model_is_current(world, model);
-            (model.is_compiled, model.is_compiling, stale)
-        })
-        .ok_or("Run document has no Modelica participant")?;
-    if is_compiled && !stale && !is_compiling {
-        lunco_modelica_execution::set_modelica_document_run_intent(world, doc, true)?;
-        return Ok(None);
+            resume_after_compile: false,
+        }),
+        PickerPurpose::Run => {
+            commands.trigger(lunco_modelica_api::run_control::RunActiveModel { doc_id: doc, class })
+        }
+        // Fast Run reads the drilled class the picker just pinned.
+        PickerPurpose::FastRun => commands.trigger(FastRunActiveModel {
+            doc_id: doc,
+            class: None,
+            t_end: None,
+            dt: None,
+            n_intervals: None,
+            tolerance: None,
+            solver: None,
+            h0: None,
+        }),
     }
-    Ok(Some(CompileModel {
-        doc_id: doc,
-        class,
-        force: false,
-        resume_after_compile: true,
-    }))
 }
 
-#[on_command(RestartActiveModel)]
-pub fn on_restart_active_model(
-    trigger: On<RestartActiveModel>,
-    mut commands: Commands,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    active: Option<Res<ActiveCommandId>>,
-    #[cfg(feature = "api")] pending: Option<Res<PendingApiRequest>>,
-) {
-    let source = run_control_source(trigger.event().doc_id, workspace.as_deref());
-    let command_id = active.as_ref().and_then(|active| active.get());
-    #[cfg(feature = "api")]
-    let correlation_id = pending
-        .as_ref()
-        .map(|pending| pending.correlation_id)
-        .filter(|id| *id != 0);
-    #[cfg(not(feature = "api"))]
-    let correlation_id = None;
-    queue_reset(&mut commands, source, true, command_id, correlation_id);
-}
-
+// ─── Fast Run typed commands & observers ───────────────────────────────────
 /// Fast Run — compile + simulate end-to-end off-thread (Web Worker on
 /// wasm, std::thread on native). The result is stored as an Experiment
 /// in [`lunco_experiments::ExperimentRegistry`]. See
@@ -1714,28 +1240,7 @@ pub fn on_confirm_class_picker(trigger: On<ConfirmClassPicker>, mut commands: Co
                 state.drilled_class = Some(chosen.clone());
             }
         }
-        match entry.purpose {
-            PickerPurpose::Compile => {
-                world.commands().trigger(CompileModel {
-                    doc_id: doc,
-                    class: None,
-                    force: false,
-                    resume_after_compile: false,
-                });
-            }
-            PickerPurpose::FastRun => {
-                world.commands().trigger(FastRunActiveModel {
-                    doc_id: doc,
-                    class: None,
-                    t_end: None,
-                    dt: None,
-                    n_intervals: None,
-                    tolerance: None,
-                    solver: None,
-                    h0: None,
-                });
-            }
-        }
+        dispatch_class(&mut world.commands(), doc, entry.purpose, Some(chosen));
     });
 }
 
@@ -2017,63 +1522,6 @@ pub fn on_rename_experiment(trigger: On<RenameExperiment>, mut commands: Command
     });
 }
 
-fn queue_reset(
-    commands: &mut Commands,
-    source: Result<lunco_workspace::PinnedDocumentRuntimeOwner, String>,
-    restart: bool,
-    command_id: Option<u64>,
-    correlation_id: Option<u64>,
-) {
-    commands.queue(move |world: &mut World| {
-        let (completion, reply) = lunco_modelica_runtime::ModelicaLifecycleCompletion::channel();
-        let result = source.and_then(|source| {
-            validate_run_control_source(world, &source)?;
-            lunco_modelica_execution::reset_modelica_document(world, source.document, completion)?;
-            if restart {
-                lunco_modelica_execution::set_modelica_document_run_intent(
-                    world,
-                    source.document,
-                    true,
-                )?;
-            }
-            Ok(())
-        });
-        match result {
-            Ok(()) => {
-                world
-                    .resource_mut::<PendingLifecycleCommands>()
-                    .0
-                    .push(PendingLifecycleCommand {
-                        command_id,
-                        correlation_id,
-                        reply,
-                    })
-            }
-            Err(message) => finish_run_control(world, command_id, correlation_id, Err(message)),
-        }
-    });
-}
-
-#[on_command(ResetActiveModel)]
-pub fn on_reset_active_model(
-    trigger: On<ResetActiveModel>,
-    mut commands: Commands,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    active: Option<Res<ActiveCommandId>>,
-    #[cfg(feature = "api")] pending: Option<Res<PendingApiRequest>>,
-) {
-    let source = run_control_source(trigger.event().doc_id, workspace.as_deref());
-    let command_id = active.as_ref().and_then(|active| active.get());
-    #[cfg(feature = "api")]
-    let correlation_id = pending
-        .as_ref()
-        .map(|pending| pending.correlation_id)
-        .filter(|id| *id != 0);
-    #[cfg(not(feature = "api"))]
-    let correlation_id = None;
-    queue_reset(&mut commands, source, false, command_id, correlation_id);
-}
-
 // ─── Compile command plugin ────────────────────────────────────────────────
 
 /// Bundles all compile/run/fast-run observers + modal renderers +
@@ -2092,29 +1540,13 @@ impl Plugin for CompileCommandsPlugin {
         register_all_commands(app);
         #[cfg(feature = "api")]
         app.register_deferred_command::<RunExperiment>();
-        #[cfg(feature = "api")]
-        app.register_deferred_command::<ResetActiveModel>()
-            .register_deferred_command::<RestartActiveModel>()
-            .register_deferred_command::<PauseActiveModel>()
-            .register_deferred_command::<ResumeActiveModel>()
-            .register_deferred_command::<RunActiveModel>();
-        #[cfg(feature = "api")]
-        app.register_deferred_command::<CompileModel>();
-        app.init_resource::<PendingLifecycleCommands>()
-            .init_resource::<lunco_modelica_execution::PendingCompileAdmissions>()
-            .add_systems(Update, finish_lifecycle_commands);
     }
 }
 
 // Generates `register_all_commands(app)` for this module's compile/run
 // commands (all defined in this file, so bare idents).
 register_commands!(
-    on_compile_model,
-    on_pause_active_model,
-    on_resume_active_model,
-    on_reset_active_model,
-    on_run_active_model,
-    on_restart_active_model,
+    on_compile_from_view,
     on_fast_run_active_model,
     on_confirm_class_picker,
     on_run_experiment,
