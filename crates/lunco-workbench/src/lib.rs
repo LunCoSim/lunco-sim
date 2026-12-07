@@ -87,9 +87,9 @@ pub(crate) use render::{
     PanelTabViewer, TopMenuMode, dock_group_rects, measured_menu_row_width,
     measured_titlebar_right_width, menu_item, needs_full_backdrop, new_document_menu_label,
     perspective_help_anchor, perspective_switcher_tabs, render_custom_menus, render_edit_menu,
-    render_help_menu, render_network_menu, render_settings_menu, render_status_bar_inner,
-    render_time_menu, run_menu_callback, scene_camera_is_exposed, top_menu_mode,
-    truncate_title_to_width,
+    render_help_menu, render_network_menu, render_perspective_menu, render_settings_menu,
+    render_status_bar_inner, render_time_menu, run_menu_callback, scene_camera_is_exposed,
+    top_menu_mode, truncate_title_to_width,
 };
 use render::{
     register_graphics_settings_menu, register_workbench_appearance_settings_menu, render_workbench,

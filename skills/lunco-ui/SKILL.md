@@ -501,6 +501,11 @@ Rust validates and applies `PerspectiveLayoutPlan`; do not add a Rust preset for
 presentation policy. See [Twin perspectives](../../docs/tutorials/05-twin-perspectives.md)
 for the return schema, namespace, lifecycle and production acceptance. Policy
 updates preserve visited user layouts; explicit Reset Layout uses the new plan.
+Write the first sentence of each `description` as its menu hint: View →
+Perspectives shows it under the title. A new application perspective also
+needs a `register_perspective_help` entry at the owner of its panels;
+`scripts/api/test_perspective_help.py` fails when `InspectWorkbench` reports
+`help: false` for one.
 The default Editor has no central tabs. Open documents and tools explicitly,
 or declare them in the owning perspective policy; do not seed empty editors.
 The center is empty when no center panel or document is open. Closing the last

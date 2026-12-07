@@ -614,7 +614,16 @@ dock without changing the active perspective or replacing the central model
 workspace. Analyze continues to open Graphs with Telemetry and Ports for signal
 inspection and comparison.
 **Help → Perspective help** reads the current registry, including Twin-defined
-tasks. **View → Reset Layout** reapplies the current definition.
+tasks. View → Perspectives and the compact title-bar picker share one renderer:
+pinned tasks, then specialist presets, each with the first sentence of its
+description as a hint and an info button that opens its help. The
+`OpenPerspectiveHelp` command, bound to `workbench.help` (F1 by default),
+opens help for the active task. Every application perspective registers a
+`PerspectiveHelp` control reference at the owner of its panels;
+`InspectWorkbench` reports `help` per perspective and `help_open`, and
+`scripts/api/test_perspective_help.py` runs the authored coverage gate. A Twin
+task without a reference shows its description only.
+**View → Reset Layout** reapplies the current definition.
 Selecting the active task is idempotent. Reopening an authored initial instance
 uses its declared slot and preserves other tools. The adapter recreates a
 missing region with `egui_dock` splits beside its surviving semantic peers.

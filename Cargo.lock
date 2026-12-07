@@ -12405,6 +12405,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "bevy_egui",
+ "lunco-core",
  "lunco-theme",
  "lunco-workbench-core",
  "lunco-workbench-layout",
