@@ -112,6 +112,8 @@ fn main() {
         lunco_modelica_core::ModelicaCorePlugin,
         lunco_modelica_execution::ModelicaExecutionPlugin,
     ));
+    #[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+    app.add_plugins(lunco_modelica_assets::native_library::NativeLibraryIndexerPlugin);
     // The windowed workbench's in-app Rhai runtime: scenarios, hot reload and
     // the `cmd()` bridge.
     #[cfg(all(feature = "ui", feature = "scripting"))]

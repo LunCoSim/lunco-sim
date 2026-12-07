@@ -1,15 +1,17 @@
-//! Native Modelica source-library editor-index lifecycle.
+//! Native source-library provisioning lifecycle.
 //!
-//! The compiler/runtime host installs the complete immutable source store and
-//! exposes its load state. This application adapter composes dataset delivery
-//! with the Modelica asset indexer and keeps the blocking index scan off the
-//! render thread.
+//! The World that runs the Modelica engine installs
+//! [`NativeLibraryIndexerPlugin`]: it follows the library dataset, installs
+//! the source roots, builds the editor index in the background and publishes
+//! `LibraryLoadState`. A workbench asks for a rebuild with
+//! [`RebuildModelicaLibraryIndex`].
 
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
 use lunco_assets_datasets::{DatasetRegistry, DatasetState};
 use lunco_assets_runtime::library::{LibraryLoadPhase, LibraryLoadState};
+use lunco_core::{Command, on_command, register_commands};
 use lunco_modelica_index::visual_diagram::LIBRARY_INDEX_FILE_NAME;
 use lunco_modelica_source_roots::NativeLibraryIndexLoad;
 
@@ -28,25 +30,21 @@ struct NativeLibraryInstallSlot {
     cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// User intent to rebuild the native editor index after a failed indexing or
-/// index-load attempt. Dataset downloading remains generic.
-#[derive(Event, Clone, Copy, Debug)]
-pub(crate) enum NativeLibraryIndexAction {
-    /// Re-scan the configured source root.
-    Rebuild,
-}
+/// Re-scan the configured source root after a failed library load.
+#[Command(default, simulation)]
+pub struct RebuildModelicaLibraryIndex {}
 
-/// Composes native source-library provisioning with the Modelica workbench.
-pub(crate) struct NativeLibraryIndexerPlugin;
+/// Installs the native source-library lifecycle in the World that runs the
+/// Modelica engine.
+pub struct NativeLibraryIndexerPlugin;
 
 impl Plugin for NativeLibraryIndexerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(on_native_library_index_action);
+        register_all_commands(app);
         app.add_systems(
             Update,
             (drain_native_library_install, drive_native_library_dataset).chain(),
         );
-
         let Some(root) = lunco_assets_runtime::library::primary_filesystem_library_root()
             .map(std::path::Path::to_path_buf)
         else {
@@ -100,8 +98,8 @@ fn spawn_native_index(
                 if !rebuild && root.join(LIBRARY_INDEX_FILE_NAME).is_file() {
                     return Ok(());
                 }
-                lunco_modelica_assets::indexer::run_with_cancel(
-                    lunco_modelica_assets::indexer::Options::for_source_root(root.clone()),
+                crate::indexer::run_with_cancel(
+                    crate::indexer::Options::for_source_root(root.clone()),
                     Some(cancel.clone()),
                 )
             }));
@@ -166,16 +164,16 @@ fn drain_native_library_install(
     }
 }
 
-fn on_native_library_index_action(
-    trigger: On<NativeLibraryIndexAction>,
+#[on_command(RebuildModelicaLibraryIndex)]
+fn on_rebuild_modelica_library_index(
+    trigger: On<RebuildModelicaLibraryIndex>,
     state: Res<LibraryLoadState>,
     settings: Res<lunco_modelica_library::LibrarySettings>,
     existing: Option<Res<NativeLibraryInstallSlot>>,
     mut commands: Commands,
 ) {
-    if !matches!(*trigger.event(), NativeLibraryIndexAction::Rebuild)
-        || !matches!(*state, LibraryLoadState::Failed(_))
-    {
+    let _ = cmd;
+    if !matches!(*state, LibraryLoadState::Failed(_)) {
         return;
     }
     let root =
@@ -293,3 +291,5 @@ fn drive_native_library_dataset(
         }
     }
 }
+
+register_commands!(on_rebuild_modelica_library_index);

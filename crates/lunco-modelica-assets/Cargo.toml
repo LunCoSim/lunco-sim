@@ -13,12 +13,19 @@ path = "src/bin/build_modelica_library_assets.rs"
 name = "modelica_library_indexer"
 path = "src/bin/modelica_library_indexer.rs"
 
+[dependencies]
+# The Bevy derive macros resolve `bevy` from the plain dependency table.
+bevy = { workspace = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # This package is a native asset/tool boundary. Its wasm target keeps an empty
 # library/bin surface, so the archive/indexer toolchain stays out of web builds.
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
+lunco-assets-datasets = { path = "../lunco-assets-datasets" }
+lunco-core = { path = "../lunco-core" }
+lunco-modelica-source-roots = { path = "../lunco-modelica-source-roots" }
 lunco-modelica-compiler = { path = "../lunco-modelica-compiler" }
 lunco-modelica-core = { path = "../lunco-modelica-core" }
 lunco-modelica-library = { path = "../lunco-modelica-library" }

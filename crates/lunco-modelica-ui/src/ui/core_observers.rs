@@ -233,18 +233,6 @@ pub fn mirror_source_roots_to_status_bus(
     }
 }
 
-/// Feed workspace focus into the core [`crate::engine_resource::ParsePacing`]
-/// hints that `drive_engine_sync` reads. The core parse scheduler consumes the
-/// active-tab priority hint without ever naming the UI
-/// resources. Ordered `.before(drive_engine_sync)` so the hints are fresh for
-/// this frame's parse decisions.
-pub fn feed_parse_pacing(
-    mut pacing: ResMut<crate::engine_resource::ParsePacing>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-) {
-    pacing.active_document = workspace.as_deref().and_then(|ws| ws.active_document);
-}
-
 /// Reactive UI: project terminal experiment-run events into the UI surfaces.
 /// The core `drain_pending_handles` writes results/status into the registry and
 /// emits the lifecycle messages; this observer renders them — console lines for

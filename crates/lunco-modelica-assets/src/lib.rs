@@ -2,8 +2,11 @@
 //!
 //! The compiler crate owns runtime source access and parsed-bundle loading.
 //! This package owns the host-only work of scanning a source library and
-//! building the editor index. The workbench composes that tool through its
-//! application plugin, keeping the asset tool itself independent of Bevy.
+//! building the editor index, and the native library lifecycle plugin that
+//! runs it in the World which installs the Modelica engine.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod indexer;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_library;

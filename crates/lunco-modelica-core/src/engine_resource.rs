@@ -643,9 +643,9 @@ pub struct EngineSyncCursor {
 /// Pacing controls for the async parse scheduler in [`drive_engine_sync`].
 ///
 /// The resource is shared by GUI and headless execution so scene loading and
-/// editing have the same bounded scheduling contract. UI code only refreshes
-/// the focus hint; the queue and completion budgets remain owned by the
-/// core scheduler. A bounded native queue matters because Modelica parsing
+/// editing have the same bounded scheduling contract. The focus hint follows
+/// the workspace's active document; the queue and completion budgets remain
+/// owned by the core scheduler. A bounded native queue matters because Modelica parsing
 /// shares Bevy's compute pool with scene projection and other loading work.
 #[derive(Resource)]
 pub struct ParsePacing {
@@ -1271,12 +1271,24 @@ impl Plugin for ModelicaEnginePlugin {
             .add_systems(
                 Update,
                 (
+                    feed_parse_pacing.before(drive_engine_sync),
                     drive_engine_sync.run_if(engine_sync_due),
                     drive_source_bundle_bootstrap,
                 ),
             );
         #[cfg(target_arch = "wasm32")]
         app.add_systems(Update, drain_worker_parse_results);
+    }
+}
+
+/// Parse the workspace's focused document at interactive priority.
+fn feed_parse_pacing(
+    mut pacing: ResMut<ParsePacing>,
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+) {
+    let active = workspace.as_deref().and_then(|ws| ws.active_document);
+    if pacing.active_document != active {
+        pacing.active_document = active;
     }
 }
 

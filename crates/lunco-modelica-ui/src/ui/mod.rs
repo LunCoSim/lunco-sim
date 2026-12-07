@@ -586,12 +586,6 @@ impl Plugin for ModelicaUiPlugin {
             // state into the status bar.
             .add_systems(Update, core_observers::drain_notices_to_status_bus)
             .add_systems(Update, core_observers::mirror_source_roots_to_status_bus)
-            // Reactive UI: feed input/workspace pacing hints into the core
-            // parse scheduler (before it reads them this frame).
-            .add_systems(
-                Update,
-                core_observers::feed_parse_pacing.before(crate::engine_resource::drive_engine_sync),
-            )
             // Reactive UI: project terminal experiment-run events into console,
             // plot auto-pick, and SignalRegistry playback.
             .add_systems(Update, core_observers::project_run_results_to_ui)
@@ -1058,7 +1052,7 @@ fn render_assets_settings(ui: &mut bevy_egui::egui::Ui, ctx: &mut MenuCtx) {
             )
             .clicked()
     {
-        ctx.trigger(crate::native_library::NativeLibraryIndexAction::Rebuild);
+        ctx.trigger(lunco_modelica_assets::native_library::RebuildModelicaLibraryIndex {});
     }
 
     // Local-root override — wins over an explicit download. Restart needed

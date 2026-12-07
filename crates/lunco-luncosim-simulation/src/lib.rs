@@ -493,6 +493,10 @@ impl Plugin for LunCoSimSimulationPlugin {
             lunco_modelica_execution::ModelicaExecutionPlugin,
             lunco_fmi::FmiPlugin,
         ));
+        // The native source library is provisioned beside the engine that
+        // compiles from it.
+        #[cfg(not(target_arch = "wasm32"))]
+        app.add_plugins(lunco_modelica_assets::native_library::NativeLibraryIndexerPlugin);
         // Both native hosts service receipt owners in this explicit order.
         // Readiness wakes the host; each owner still validates its transaction.
         #[cfg(not(target_arch = "wasm32"))]
