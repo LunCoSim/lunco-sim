@@ -251,6 +251,7 @@ pub fn Command(attr: TokenStream, item: TokenStream) -> TokenStream {
             ::lunco_core::CommandDeclaration {
                 owner: #owner,
                 install_route: |app: &mut bevy::prelude::App| {
+                    app.register_type::<#name>();
                     app.add_observer(::lunco_core::route_local_command::<#name>);
                 },
             }

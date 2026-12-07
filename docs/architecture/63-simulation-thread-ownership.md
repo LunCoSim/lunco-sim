@@ -555,8 +555,9 @@ the stage that moves it.
 
       The window World installs the LunCoSim workbench. Its route end
       installs `LocalCommandRoute`: `#[Command]` declares every command type
-      in an inventory, the route end observes each simulation-owned one, and
-      a window system that triggers one sends it through the dispatcher, so
+      in an inventory, the route end registers and observes each
+      simulation-owned one, and a window system that triggers one sends it
+      through the dispatcher, so
       it crosses like an API call; `#[on_command]` installs no handler for a
       simulation-owned command there. `publish_window_served` fails if the
       window registered such a handler before its route. Scene commands,
@@ -566,6 +567,10 @@ the stage that moves it.
       surface reads the mirrored `DatasetRegistry` and the forwarded scope
       edges. `NotificationsPlugin` owns toasts in the World that draws them,
       and the simulation's `notify()` reaches it through the route.
+      `ApplicationPolicyPlugin` composes the Scenarios menu in the World whose
+      workbench publishes the scene-catalog facts; the GUI host forwards the
+      simulation's `ScriptUiRequest`s (asset-lifecycle menus, script context
+      menus) to the window's workbench.
 
       Not yet in the window World: the celestial, terrain and environment
       presentation driven by the simulation clock, and the Modelica

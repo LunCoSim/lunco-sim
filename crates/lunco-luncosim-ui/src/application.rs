@@ -680,6 +680,9 @@ fn run_split_gui(
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_assets_datasets::DatasetRegistry>(app);
             lunco_luncosim_runtime::forward_event_to_presentation::<lunco_assets_datasets::DatasetScopeReady>(app);
             lunco_luncosim_runtime::forward_event_to_presentation::<lunco_assets_datasets::DatasetScopeRemoved>(app);
+            // Asset-lifecycle menus and script context menus are composed by
+            // the simulation's Rhai and drawn by the window's workbench.
+            lunco_luncosim_runtime::forward_event_to_presentation::<lunco_scripting_rhai_core::ui_bridge::ScriptUiRequest>(app);
         }) {
             Ok(simulation) => simulation,
             Err(error) => {

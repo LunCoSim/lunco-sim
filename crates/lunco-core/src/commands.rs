@@ -55,8 +55,9 @@ pub trait OwnedCommand {
 pub struct CommandDeclaration {
     /// The declared owner.
     pub owner: WorldOwner,
-    /// Install the observer that sends a local trigger of the command
-    /// through this App's [`LocalCommandRoute`].
+    /// Register the command type, which the dispatcher resolves by name, and
+    /// install the observer that sends a local trigger of the command through
+    /// this App's [`LocalCommandRoute`].
     pub install_route: fn(&mut bevy::prelude::App),
 }
 

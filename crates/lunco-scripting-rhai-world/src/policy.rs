@@ -2475,14 +2475,16 @@ fn prepare_application_policy_bundle_from(
 
 /// Installs the application policy set into this App's `HookRegistry`. It runs
 /// no scenario, tool or REPL script, so a presentation World installs it alone
-/// to serve its presentation hooks.
+/// to serve its presentation hooks. The workbench in that World publishes the
+/// scene-catalog facts, and this plugin composes its Scenarios menu from them.
 pub struct ApplicationPolicyPlugin;
 
 impl Plugin for ApplicationPolicyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ScriptedPolicyRegistry>();
         prepare_application_policies_offthread(app);
-        app.add_systems(PreStartup, load_application_policies_on_startup);
+        app.add_systems(PreStartup, load_application_policies_on_startup)
+            .add_observer(handle_application_scene_catalog_facts);
     }
 }
 
