@@ -92,8 +92,10 @@ fn rover_contract(path, expected_raycast, expected_physical) {
         && get(entity, "brake") != ()
         && get(entity, "drive_left") != ()
         && get(entity, "drive_right") != ();
+    // Expected wheel, `components/mobility/suspensions/standard.usda`, and
+    // default `components/mobility/tires/regolith.usda` values.
     let wheel_match = vessel_wheels_match(entity, expected_raycast, expected_physical,
-        0.4, 0.7, 15000.0, 3000.0, 1.5);
+        0.4, 0.7, 6000.0, 1200.0, 0.6);
     let topology_match = rover_topology_ok(path);
     let counts_match = wheels.raycast == expected_raycast
         && wheels.physical == expected_physical
@@ -175,7 +177,7 @@ fn composition_contract() {
         });
         wheel_params_ok = wheel_params_ok && query_ok(wheel)
             && wheel.attrs["radius"] == 0.4
-            && wheel.attrs["physxVehicleSuspension:springStrength"] == 15000.0;
+            && wheel.attrs["physxVehicleSuspension:springStrength"] == 6000.0;
     }
 
     let variant_contract_ok = true;

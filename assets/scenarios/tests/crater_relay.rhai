@@ -1,4 +1,6 @@
 // Verify the complete production chain through two flights and physical unloading.
+const RUN_LIMIT_S = 360.0;
+
 fn contact_surfaces() {
     let paths=["Ground","HopperLander/Bus","HopperLander/Foot0","Miner/Payload/CuttingDrum",
         "Tailings/Payload/Floor","Tanker/Payload/Vessel1","PolarWorks/Retort","PolarWorks/OxygenHeader/Pipe3",
@@ -61,7 +63,9 @@ fn on_tick(me,ctx) {
         print("Base progress "+[this.t,this.ore,this.dumps,this.fills,this.flights,get(p,"cargo_kg"),get(p,"tail_cargo_kg"),get(p,"tender_kg"),get(p,"fuel_kg"),get(p,"split_kg"),world_pos(find_path("/World/Miner")),world_pos(find_path("/World/Tailings")),world_pos(find_path("/World/Tanker"))]);
         this.next+=25;
     }
-    if this.landings<3 && this.t<300 {return;}
+    // Electrolysis runs on the PV left after extraction and storage, so the
+    // second hop's propellant is ready after about 300 s; the cap leaves margin.
+    if this.landings<3 && this.t<RUN_LIMIT_S {return;}
     print("Base result "+[this.t,this.ore,this.dumps,this.fills,this.flights,this.apex,get(p,"pad_error"),get(p,"received_kg"),get(p,"split_kg"),get(p,"dumped_kg"),this.error]);
     print("Hop result predicted="+this.predicted+" achieved="+this.apex+" usable_at_landing="+this.landing_fuel);
     // Each hop climbs as high as its propellant allows: the apex the guidance

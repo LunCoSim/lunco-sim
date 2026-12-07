@@ -21,8 +21,10 @@ construction before triggering an event. This catches numeric overflow introduce
 by narrowing inside tagged enums or opaque native vectors. Every `Entity` input
 must resolve through the global registry; unknown IDs reject without falling
 through to process-local entity bits. Peer serialization similarly rejects an
-entity without a global identity. The explicit `sync_local` role substitutes the
-local placeholder at that boundary.
+entity without a global identity. The explicit `sync_local` role is a peer-wire
+rule: `globalize_command_ids_value` sends the placeholder and
+`resolve_peer_command_ids_value` receives it, while local callers (API and
+script commands) resolve a `sync_local` field like any other entity.
 
 `ScheduleInventory` (owner `lunco-api`) reports the structure of every built
 schedule: system count, exclusive and main-thread-only systems by name, deferred

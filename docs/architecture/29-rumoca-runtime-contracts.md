@@ -387,22 +387,12 @@ that consumer and its negative cases.
 
 ## Ownership review
 
-All Rumoca dependencies pin
-`dc51ed32179a7a21674a0baa017a4d9f6f7a552d` on the
-[LunCoSim/rumoca](https://github.com/LunCoSim/rumoca) branch
-`perf/input-static-refresh`: upstream
+All Rumoca dependencies pin upstream
 [CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main` at
-`c2782fc85d42139b49af805b0996df9a57b3cd94` (Rumoca 0.11.0) plus:
-
-- debug spans and diagnostics for Model Exchange input admission and roots;
-- a causal refresh ordered by what its rows execute, guards included;
-- value-keyed caching of refresh rows that read only parameters and inputs;
-- visible values read as a vector, with names fetched only when the order
-  changes;
-- no root scan in a live session whose indicators are all fixed while its
-  inputs are held;
-- current source-map entries for structural overrides set after resolution.
-
+`860968aa04fb9952cdf2a476821195f172939dbf` (Rumoca 0.11.0). It includes the
+input-admission diagnostics, execution-ordered causal refresh, cached
+input-only refresh rows, held-input root-scan skipping, and structural-override
+source mapping that LunCoSim's co-simulation path relies on.
 See docs/reviews/2026-12-02-griffin-frame-gpu-and-cosim-profile.md.
 Rumoca orders algebraic projection stages by the values each output reads
 and the checks its program executes. A compact declaration moves as one stage. An ambiguous owner

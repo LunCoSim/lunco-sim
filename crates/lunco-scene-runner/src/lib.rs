@@ -1312,6 +1312,7 @@ fn catch_expected_scene_load_failure(
 fn record_scene_load_terminal_outcome(
     state: &mut ExpectedSceneLoadFailures,
     transition: &lunco_core::SceneTransition,
+    roots: Option<&lunco_assets_core::TwinRoots>,
     outcome: SceneLoadTerminalOutcome,
 ) {
     let Some(sequence) = state.terminal_sequence.checked_add(1) else {
@@ -1322,10 +1323,15 @@ fn record_scene_load_terminal_outcome(
     let lunco_core::SceneTransition::Load { path, .. } = transition else {
         return;
     };
+    // A transition carries the internal Twin address; tests name the stable
+    // source URI that the scene owner also reports as the fault subject.
+    let Ok(path) = lunco_assets_core::asset_path::source_uri_for_address(path, roots) else {
+        return;
+    };
     let matches = state
         .expected
         .as_ref()
-        .is_some_and(|expected| sequence > expected.after_sequence && path == &expected.path);
+        .is_some_and(|expected| sequence > expected.after_sequence && path == expected.path);
     if !matches {
         return;
     }
@@ -1347,10 +1353,12 @@ fn record_scene_load_terminal_outcome(
 fn capture_scene_load_completed(
     trigger: On<lunco_core::SceneTransitionCompleted>,
     mut state: ResMut<ExpectedSceneLoadFailures>,
+    roots: Option<Res<lunco_assets_core::TwinRoots>>,
 ) {
     record_scene_load_terminal_outcome(
         &mut state,
         &trigger.event().transition,
+        roots.as_deref(),
         SceneLoadTerminalOutcome::Completed,
     );
 }
@@ -1358,10 +1366,12 @@ fn capture_scene_load_completed(
 fn capture_scene_load_failed(
     trigger: On<lunco_core::SceneTransitionFailed>,
     mut state: ResMut<ExpectedSceneLoadFailures>,
+    roots: Option<Res<lunco_assets_core::TwinRoots>>,
 ) {
     record_scene_load_terminal_outcome(
         &mut state,
         &trigger.event().transition,
+        roots.as_deref(),
         SceneLoadTerminalOutcome::Failed {
             id: trigger.event().id,
             error: trigger.event().error.clone(),
@@ -2637,12 +2647,14 @@ pub fn run() -> u8 {
         .expected
         .as_ref()
         .is_some_and(|expected| {
+            // The fault carries the stable source form of the transition error,
+            // so both sides are matched against the declared detail.
             matches!(&expected.outcome, Some(SceneLoadTerminalOutcome::Failed { error, .. })
                 if error.contains(&expected.detail_contains)
                     && app.world().resource::<lunco_core::RuntimeFaults>().first.as_ref()
                         .is_some_and(|fault| fault.kind == "scene-load-failed"
                             && fault.subject == expected.path
-                            && fault.detail.contains(error)))
+                            && fault.detail.contains(&expected.detail_contains)))
         });
     if !declared_scene_fault {
         if let Some(result) = finish_terminal_runtime_fault(

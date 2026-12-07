@@ -16,12 +16,12 @@ session ownership claim, the `ControlLink` that routes the operator's intents,
 local-avatar resolution, and `BindCameraTarget`. With `bind_camera: false` the
 handler returns before resolving the local avatar
 (`crates/lunco-avatar/src/lib.rs`), so no `ControlLink` is created and keyboard
-input does not reach the target. A script cannot name the avatar instead:
-`AcquireControl.source` is `#[sync_local]`, and `convert_value_node`
-(`crates/lunco-api/src/executor.rs`) replaces it with `Entity::PLACEHOLDER` for
-every caller, including in-process scripts. The Twin therefore keeps one
-documented exception: disconnecting GNC binds the camera, because manual flight
-needs the pilot link.
+input does not reach the target. A script may name the avatar as
+`AcquireControl.source`: `#[sync_local]` placeholdering applies only to commands
+received from peers (`resolve_peer_command_ids_value` in
+`crates/lunco-api/src/executor.rs`), and local API and script callers resolve the
+field like any other entity. The Twin still keeps its documented exception
+(disconnecting GNC binds the camera) until step 5 removes it.
 
 ## Ownership
 
@@ -45,8 +45,7 @@ Mission scripts claim control and never change the view.
 1. `RouteInput { session, target | none }` replaces `ControlLink`-on-avatar as
    the scripted route. The local operator is a role resolved by the engine
    (`TheLocalEmbodiment`), so scripts never carry local entity bits and
-   `#[sync_local]` stays a wire rule. Optionally restrict that rule to the
-   network codec.
+   `#[sync_local]` stays a wire rule, restricted to the peer inbound path.
 2. `ClaimControl` / `ReleaseControl`: authority only, host-enforced.
 3. `SetView { session, Free | Follow(target) | Camera(prim) }`: view only.
 4. Events to Rhai: vehicle clicked, intent edge, control changed.
@@ -132,5 +131,4 @@ revolute-joint drives; as built it cannot move to the interaction clock.
 
 - Whether the operator follow rig is a Modelica program by default or a native
   rig with a program override.
-- Whether `#[sync_local]` placeholdering is restricted to the network codec.
 - Exact view output fields (frame, eye, aim, up, fov, near plane).

@@ -87,11 +87,11 @@ class "LunCoPhysicsSceneAPI" (
     customData = {
     token apiSchemaType = "singleApply"
 }
-    doc = "Avian solver and continuous-collision settings with no PhysxSceneAPI equivalent, applied to a PhysicsScene. Omitted values keep the engine defaults. Bodies opt in or out with physxRigidBody:enableCCD and physxRigidBody:enableSpeculativeCCD."
+    doc = "Avian solver and continuous-collision settings with no PhysxSceneAPI equivalent, applied to a PhysicsScene. Omitted values keep the engine defaults; an omitted speculative default follows the simulator setting. A body's authored physxRigidBody:enableCCD and physxRigidBody:enableSpeculativeCCD win, and an authored false turns that mechanism off. Swept CCD uses the standard physxScene:enableCCD gate instead of a LunCo attribute."
 )
 {
     bool lunco:physics:speculativeByDefault (
-        doc = "Whether bodies that do not author physxRigidBody:enableSpeculativeCCD get speculative contacts. The engine default is true."
+        doc = "Whether bodies that do not author physxRigidBody:enableSpeculativeCCD get speculative contacts. Omitted, the simulator setting decides; it ships enabled."
     )
     double lunco:physics:speculativeMaxDistance (
         doc = "Upper bound of a body's speculative contact distance per step, in stage units. Positive and finite. The engine default is 1 m."

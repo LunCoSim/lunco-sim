@@ -48,6 +48,25 @@ impl Plugin for LunCoSimRuntimePlugin {
 
         app.add_systems(
             PreUpdate,
+            sync_continuous_collision_defaults
+                .run_if(
+                    bevy::ecs::schedule::common_conditions::resource_exists::<
+                        lunco_physics::ContinuousCollisionDefaults,
+                    >,
+                )
+                .run_if(
+                    bevy::ecs::schedule::common_conditions::resource_exists::<
+                        lunco_workspace::ContinuousCollisionSettings,
+                    >,
+                )
+                .run_if(
+                    bevy::ecs::schedule::common_conditions::resource_changed::<
+                        lunco_workspace::ContinuousCollisionSettings,
+                    >,
+                ),
+        );
+        app.add_systems(
+            PreUpdate,
             sync_physics_escape_guard
                 .run_if(
                     bevy::ecs::schedule::common_conditions::resource_exists::<
@@ -135,6 +154,21 @@ impl Plugin for LunCoSimRuntimePlugin {
 }
 
 /// Resolve the one active physics guard from system, project and Twin scopes.
+/// The simulator's persisted continuous-collision setting is the physics
+/// owner's fallback for bodies and scenes that author no choice.
+fn sync_continuous_collision_defaults(
+    settings: Res<lunco_workspace::ContinuousCollisionSettings>,
+    mut defaults: ResMut<lunco_physics::ContinuousCollisionDefaults>,
+) {
+    let next = lunco_physics::ContinuousCollisionDefaults {
+        speculative: settings.speculative_contacts,
+        swept: settings.swept_ccd,
+    };
+    if *defaults != next {
+        *defaults = next;
+    }
+}
+
 /// Scene teardown resets its scene resource, so that change also wakes this
 /// synchronization before the next solver boundary.
 fn sync_physics_escape_guard(
@@ -396,7 +430,9 @@ pub fn install_dataset_provisioning(app: &mut App) {
     app.add_systems(
         Update,
         bind_dataset_plan_policy
-            .run_if(bevy::ecs::schedule::common_conditions::resource_changed::<ScriptedPolicyRegistry>)
+            .run_if(
+                bevy::ecs::schedule::common_conditions::resource_changed::<ScriptedPolicyRegistry>,
+            )
             .before(lunco_assets::datasets::DatasetPlanAdmission),
     );
 }

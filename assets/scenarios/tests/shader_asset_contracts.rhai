@@ -70,6 +70,7 @@ fn empty_usd_lint_facts(shader_interface) {
     facts.invalid_wheel_attachments = [];
     facts.collision_enabled_without_api = [];
     facts.telemetry_declarations = [];
+    facts.mass_parts = [];
     facts.shader_interfaces = [shader_interface];
     let stage = #{};
     stage.meters_per_unit_authored = true;

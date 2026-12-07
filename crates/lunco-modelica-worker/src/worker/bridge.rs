@@ -1598,22 +1598,21 @@ pub fn handle_modelica_responses(
                 && result.error.is_none()
                 && let Some(snapshot) = model.source_snapshot.as_ref()
             {
-                let current =
-                    documents
-                        .as_deref()
-                        .zip(source)
-                        .is_some_and(|(documents, primary)| {
-                            lunco_modelica_core::source_snapshot::is_current(
-                                snapshot,
-                                documents,
-                                primary,
-                                workspace.as_deref().map(|workspace| &workspace.0),
-                                replication.as_ref(),
-                                source_roots.as_deref(),
-                            )
-                        });
-                if !current {
-                    result.error = Some("Modelica source closure changed before session installation; compile the current sources".into());
+                let staleness = match documents.as_deref().zip(source) {
+                    Some((documents, primary)) => lunco_modelica_core::source_snapshot::staleness(
+                        snapshot,
+                        documents,
+                        primary,
+                        workspace.as_deref().map(|workspace| &workspace.0),
+                        replication.as_ref(),
+                        source_roots.as_deref(),
+                    ),
+                    None => Err("its source document or runtime owner is gone".to_owned()),
+                };
+                if let Err(change) = staleness {
+                    result.error = Some(format!(
+                        "Modelica source closure changed before session installation ({change}); compile the current sources"
+                    ));
                     result.detected_symbols.clear();
                     result.outputs.clear();
                 }

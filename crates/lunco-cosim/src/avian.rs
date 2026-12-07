@@ -949,21 +949,21 @@ pub const RIGID_BODY_GROUP: AvianGroup = AvianGroup {
             name: "velocity_x",
             contract: AvianPortContract::SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<LinearVelocity>(e).map(|v| f64::from(v.0.x))),
+            read: Some(|w, e| moving_linear_velocity(w, e).map(|v| f64::from(v.x))),
             write: None,
         },
         AvianPort {
             name: "velocity_y",
             contract: AvianPortContract::SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<LinearVelocity>(e).map(|v| f64::from(v.0.y))),
+            read: Some(|w, e| moving_linear_velocity(w, e).map(|v| f64::from(v.y))),
             write: None,
         },
         AvianPort {
             name: "velocity_z",
             contract: AvianPortContract::SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<LinearVelocity>(e).map(|v| f64::from(v.0.z))),
+            read: Some(|w, e| moving_linear_velocity(w, e).map(|v| f64::from(v.z))),
             write: None,
         },
         // Solved navigation-frame acceleration for a rigid-body-mounted
@@ -1129,13 +1129,13 @@ pub const RIGID_BODY_GROUP: AvianGroup = AvianGroup {
         // The per-axis ports are world-frame, so "how fast is this rover going"
         // is not any one of them: a vehicle driving north reads its whole speed
         // on `velocity_z` and zero once it turns. Every consumer that wanted a
-        // speedometer (telemetry channel, HUD, a model's drag term) was左 to
+        // speedometer (telemetry channel, HUD, a model's drag term) was left to
         // recompute the magnitude from three ports it had to wire separately.
         AvianPort {
             name: "speed",
             contract: AvianPortContract::SPEED,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<LinearVelocity>(e).map(|v| f64::from(v.0.length()))),
+            read: Some(|w, e| moving_linear_velocity(w, e).map(|v| f64::from(v.length()))),
             write: None,
         },
         // Attitude as a quaternion (canonical, gimbal-safe). Avian's `Rotation`
@@ -1207,21 +1207,21 @@ pub const RIGID_BODY_GROUP: AvianGroup = AvianGroup {
             name: "angvel_x",
             contract: AvianPortContract::ANGULAR_SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<AngularVelocity>(e).map(|v| f64::from(v.0.x))),
+            read: Some(|w, e| moving_angular_velocity(w, e).map(|v| f64::from(v.x))),
             write: None,
         },
         AvianPort {
             name: "angvel_y",
             contract: AvianPortContract::ANGULAR_SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<AngularVelocity>(e).map(|v| f64::from(v.0.y))),
+            read: Some(|w, e| moving_angular_velocity(w, e).map(|v| f64::from(v.y))),
             write: None,
         },
         AvianPort {
             name: "angvel_z",
             contract: AvianPortContract::ANGULAR_SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<AngularVelocity>(e).map(|v| f64::from(v.0.z))),
+            read: Some(|w, e| moving_angular_velocity(w, e).map(|v| f64::from(v.z))),
             write: None,
         },
         // Force inputs: additive sink into `PendingForces`. Reading returns the
@@ -2084,6 +2084,28 @@ pub(crate) fn validate_force_command_receiver(
             write.name()
         ))
     }
+}
+
+/// The linear velocity a body is moving at. A sleeping body is at rest: Avian
+/// keeps its last solver velocity only to resume the island on wake, so the
+/// observable motion is zero, as for joint motion between sleeping bodies.
+fn moving_linear_velocity(world: &World, entity: Entity) -> Option<Vec3> {
+    let velocity = world.get::<LinearVelocity>(entity)?;
+    Some(if world.get::<Sleeping>(entity).is_some() {
+        Vec3::ZERO
+    } else {
+        velocity.0
+    })
+}
+
+/// The angular velocity a body is turning at; zero while it sleeps.
+fn moving_angular_velocity(world: &World, entity: Entity) -> Option<Vec3> {
+    let velocity = world.get::<AngularVelocity>(entity)?;
+    Some(if world.get::<Sleeping>(entity).is_some() {
+        Vec3::ZERO
+    } else {
+        velocity.0
+    })
 }
 
 #[cfg(test)]

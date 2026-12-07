@@ -27,6 +27,10 @@
 // `r2` `r4` `t_range` `t_true` `t_bounded` `report_verdict` `fail_fast` `ys`.
 // Do not paste private copies of them into a new test.
 
+// The ground's top face and the pad's half thickness (descent_lander.usda pads).
+const GROUND_TOP_Y = 0.0;
+const PAD_HALF_HEIGHT_M = 0.05;
+
 /// One log row. Built by successive `+=`: rhai caps EXPRESSION complexity and a
 /// single multi-value concatenation chain trips it at compile time.
 fn simulation_dependencies(me, ctx) {
@@ -361,6 +365,18 @@ fn on_tick(me, ctx) {
         print("[legs]     leg_contact_N=" + leg_contact_forces(this.legs)
             + "  contact=" + leg_contact_state(this.legs));
         this.next_sample = this.t + this.sample_s;
+    }
+
+    // A pad centre below the ground top by more than its half height has
+    // passed through the support; the run cannot converge after that.
+    for pad in this.pads {
+        let pad_position = world_pos(pad);
+        if pad_position != () && pad_position[1] < GROUND_TOP_Y - PAD_HALF_HEIGHT_M {
+            this.phase = "done";
+            fail_fast("a landing pad passed through the ground: pad_y=" + ys(this.pads),
+                "LANDING LEGS", "LANDING_LEGS");
+            return;
+        }
     }
 
     // A landed mechanism is stable only when every physical support and motion

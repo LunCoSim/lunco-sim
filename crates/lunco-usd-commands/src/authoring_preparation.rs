@@ -323,6 +323,12 @@ fn drain(world: &mut World) {
                 continue;
             }
         };
+        for missing in &recipe.dependency_diagnostics {
+            warn!(
+                "[UsdAuthoringPreparation] {} edit composes with {missing}",
+                edit.lease.document()
+            );
+        }
         world
             .resource_mut::<DocumentRegistry<UsdDocument>>()
             .host_mut(edit.lease.document())
@@ -676,13 +682,19 @@ fn prepare(
         if recipe.bytes.len() >= limits.max_layers {
             return Err("USD edit dependency layer budget exceeded".into());
         }
-        let bytes = lunco_assets_core::read_asset_bytes_in_scope(
+        // An arc to an absent layer is valid USD: composition drops only that
+        // arc. The closure fetch below records it as a dependency diagnostic,
+        // exactly as scene loading does; any other read failure rejects.
+        let bytes = match lunco_assets_core::read_asset_bytes_in_scope(
             &id,
             assets_root,
             twin_root,
             limits.max_bytes.saturating_sub(retained),
-        )
-        .map_err(|error| format!("USD edit dependency {id}: {error}"))?;
+        ) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("USD edit dependency {id}: {error}")),
+        };
         retained = retained
             .checked_add(bytes.len())
             .ok_or("USD edit dependency byte count overflowed")?;

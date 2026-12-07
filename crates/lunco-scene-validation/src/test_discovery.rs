@@ -425,7 +425,7 @@ mod tests {
         // creating authored USD files or depending on repository assets.
         let assets_root = root.path().join("assets");
         lunco_storage::write_file_sync(
-            &assets_root.join(".cache/scenarios/tests/cached.rhai"),
+            &assets_root.join("scenarios/tests/library.rhai"),
             b"const TEST_KIND = \"editor\";",
         )
         .unwrap();
@@ -471,7 +471,7 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
             Some(SceneTestKind::Graphics)
         );
         assert_eq!(
-            classify("lunco://scenarios/tests/cached.rhai").unwrap(),
+            classify("lunco://scenarios/tests/library.rhai").unwrap(),
             Some(SceneTestKind::Editor)
         );
         let error = classify("./scripts/probe.rhai").unwrap_err();

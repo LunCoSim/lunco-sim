@@ -2,11 +2,10 @@
 (
     defaultPrim = "ProgramAttachTest"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
 
-def Xform "ProgramAttachTest"
-(
+def Xform "ProgramAttachTest" (
     doc = "Production command-path fixture for attaching a source-backed program."
 )
 {
@@ -14,20 +13,15 @@ def Xform "ProgramAttachTest"
         prepend references = @lunco://props/ball_dynamic.usda@</BallDynamic>
     )
     {
-        double3 xformOp:translate = (0, 3, 0)
+        double3 xformOp:translate = (0.0, 3.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-
-        # The body-side scalar surface is authored by this scene. The runtime
-        # Avian port backend is the producer/consumer behind these properties.
-        float inputs:force_y = 0.0
-        float outputs:position_y = 3.0
-        float outputs:velocity_y = 0.0
+        custom double inputs:force_y = 0.0
+        custom double outputs:position_y = 3.0
+        custom double outputs:velocity_y = 0.0
     }
-
     def DistantLight "Sun"
     {
     }
-
     def Scope "ProgramAttachTest" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

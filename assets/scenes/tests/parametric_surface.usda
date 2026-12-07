@@ -2,28 +2,28 @@
 (
     defaultPrim = "ParametricSurfaceTest"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
 
-# Asset-level acceptance for the shared parametric surface contract. The test
-# references the two shipped NurbsPatch prims directly, so it does not load the
-# surrounding vehicle assemblies or duplicate their authored parameters.
 def Xform "ParametricSurfaceTest" (
     kind = "assembly"
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    doc = "Asset-level acceptance for the shared parametric surface contract. It references the two shipped NurbsPatch prims directly, without the surrounding vehicle assemblies. The root is a kinematic host body because the referenced nozzle is a force actuator, which mounts on a rigid-body ancestor."
 )
 {
+    bool physics:kinematicEnabled = true
+    float physics:mass = 1.0
+    float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
     def "AntennaReflector" (
         prepend references = @lunco://components/comms/antenna.usda@</CommsAntenna/YawHead/DishGimbal/DishHead/Reflector>
     )
     {
     }
-
     def "LanderNozzle" (
         prepend references = @lunco://vessels/landers/descent_lander.usda@</DescentLander/Nozzle>
     )
     {
     }
-
     def Scope "Test" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

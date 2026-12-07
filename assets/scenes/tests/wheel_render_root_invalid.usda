@@ -57,4 +57,9 @@ def Xform "WheelRenderRoot" (
             }
         }
     }
+    over "Scenario" (
+        active = false
+    )
+    {
+    }
 }

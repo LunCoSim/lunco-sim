@@ -190,9 +190,18 @@ impl ModelTabs {
             .map(|(id, s)| (*id, s))
     }
 
-    pub fn drilled_class_for_doc(&self, doc: DocumentId) -> Option<String> {
-        let tab_id = self.any_for_doc(doc)?;
-        self.get(tab_id)?.drilled_class.clone()
+    /// The drill pin every open tab of `doc` agrees on. Tabs showing
+    /// different classes, or no tab at all, select no class: a caller without
+    /// its own tab then uses the document's default target instead of one
+    /// view chosen by table order.
+    pub fn shared_drilled_class(&self, doc: DocumentId) -> Option<String> {
+        let mut pins = self
+            .tabs
+            .values()
+            .filter(|state| state.doc == doc)
+            .map(|state| state.drilled_class.as_deref());
+        let first = pins.next()??;
+        pins.all(|pin| pin == Some(first)).then(|| first.to_owned())
     }
 
     pub fn close_drilled_into(&mut self, doc: DocumentId, qualified: &str) -> Vec<TabId> {

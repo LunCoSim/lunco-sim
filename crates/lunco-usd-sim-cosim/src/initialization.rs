@@ -1603,7 +1603,11 @@ mod tests {
                 .spawn((component, lunco_port_core::InputPorts::new(&["x"])))
                 .id()
         };
-        let (a, b, consumer) = (participant(&mut world), participant(&mut world), participant(&mut world));
+        let (a, b, consumer) = (
+            participant(&mut world),
+            participant(&mut world),
+            participant(&mut world),
+        );
         for (start, end) in [(a, b), (b, a), (a, consumer)] {
             world.spawn(SimConnection {
                 start_element: start,
