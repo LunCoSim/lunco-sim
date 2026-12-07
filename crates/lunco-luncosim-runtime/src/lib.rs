@@ -26,6 +26,7 @@ pub use presentation_world::{
     PresentationThread,
     PresentationWorld, PresentationWorldStatus, SimulationEnd, StallPresentationWorld,
     add_presentation, forward_event_to_presentation, install_presentation_feed,
+    mirror_resource_to_presentation,
     presentation_channel,
 };
 

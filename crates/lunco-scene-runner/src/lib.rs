@@ -455,118 +455,6 @@ fn load_determinism_reference(path: &std::path::Path) -> Result<DeterminismRefer
     Ok(reference)
 }
 
-/// Reports how far the scene-test host's presentation World has followed the
-/// simulation World.
-struct PresentationWorldStatusProvider;
-
-impl ApiQueryProvider for PresentationWorldStatusProvider {
-    fn owner(&self) -> lunco_api::WorldOwner {
-        lunco_api::WorldOwner::Simulation
-    }
-
-    fn name(&self) -> &'static str {
-        "PresentationWorldStatus"
-    }
-
-    fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
-        let Some(status) = world
-            .get_resource::<lunco_luncosim_runtime::PresentationFeed>()
-            .and_then(lunco_luncosim_runtime::PresentationFeed::status)
-        else {
-            return Err(ApiQueryError::new(
-                ApiErrorCode::InternalError,
-                "the presentation World has not reported yet",
-            ));
-        };
-        let simulation_generation = world
-            .get_resource::<lunco_core::SceneTransitionCoordinator>()
-            .and_then(lunco_core::SceneTransitionCoordinator::completed_generation);
-        let generation = |value: Option<u64>| value.map_or(ApiValue::Unit, ApiValue::UInt);
-        let count = |value: usize| ApiValue::UInt(value as u64);
-        Ok(Some(ApiValue::map([
-            ("ok", ApiValue::Bool(true)),
-            ("updates", ApiValue::UInt(status.updates)),
-            ("simulation_generation", generation(simulation_generation)),
-            ("offered_generation", generation(status.offered_generation)),
-            ("stalled", ApiValue::Bool(status.stalled)),
-            ("stalls_completed", ApiValue::UInt(status.stalls_completed)),
-            (
-                "followed_generation",
-                generation(status.followed_generation),
-            ),
-            (
-                "follow_error",
-                status
-                    .follow_error
-                    .clone()
-                    .map_or(ApiValue::Unit, ApiValue::str),
-            ),
-            ("scene_roots", count(status.scene_roots)),
-            ("projected_prims", count(status.projected_prims)),
-            ("identities_bound", count(status.identities_bound)),
-            ("identities_pending", count(status.identities_pending)),
-            ("snapshot_tick", generation(status.snapshot_tick)),
-            ("snapshot_bodies", count(status.snapshot_bodies)),
-            ("mirrored_bodies", count(status.mirrored_bodies)),
-            ("unmatched_bodies", count(status.unmatched_bodies)),
-            ("posed_bodies", count(status.posed_bodies)),
-            (
-                "pose_error_m",
-                status.pose_error_m.map_or(ApiValue::Unit, ApiValue::Float),
-            ),
-            (
-                "pose_failure",
-                status
-                    .pose_failure
-                    .clone()
-                    .map_or(ApiValue::Unit, ApiValue::str),
-            ),
-            (
-                "ease_alpha",
-                status.ease_alpha.map_or(ApiValue::Unit, ApiValue::Float),
-            ),
-            ("eased_bodies", count(status.eased_bodies)),
-            (
-                "stage_ops_applied",
-                ApiValue::UInt(status.stage_ops_applied),
-            ),
-            (
-                "stage_replacements",
-                ApiValue::UInt(status.stage_replacements),
-            ),
-            (
-                "stage_error",
-                status
-                    .stage_error
-                    .clone()
-                    .map_or(ApiValue::Unit, ApiValue::str),
-            ),
-            (
-                "transitions_started",
-                ApiValue::UInt(status.transitions_started),
-            ),
-            (
-                "transitions_completed",
-                ApiValue::UInt(status.transitions_completed),
-            ),
-            (
-                "transitions_failed",
-                ApiValue::UInt(status.transitions_failed),
-            ),
-            (
-                "mounts_retired_at_transition",
-                ApiValue::UInt(status.mounts_retired_at_transition),
-            ),
-            (
-                "simulation_lifecycle",
-                status
-                    .simulation_lifecycle
-                    .map_or(ApiValue::Unit, |edge| ApiValue::str(edge.telemetry_name())),
-            ),
-        ])))
-    }
-}
-
 struct SceneTestParametersProvider;
 
 impl ApiQueryProvider for SceneTestParametersProvider {
@@ -915,7 +803,6 @@ fn install_scene_test_queries(
     for name in [
         "SceneTestParameters",
         "ReadDeterminismReference",
-        "PresentationWorldStatus",
     ] {
         if registry.get(name).is_some() {
             return Err(format!("scene-test query `{name}` is already registered"));
@@ -923,7 +810,6 @@ fn install_scene_test_queries(
     }
     registry.register(SceneTestParametersProvider);
     registry.register(ReadDeterminismReferenceProvider);
-    registry.register(PresentationWorldStatusProvider);
     Ok(())
 }
 

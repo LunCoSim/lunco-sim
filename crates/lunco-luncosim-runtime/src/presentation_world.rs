@@ -216,12 +216,13 @@ enum FeedMessage {
         generation: u64,
         snapshot: Result<CanonicalStageRecipeSnapshot, String>,
     },
-    /// A simulation event, triggered in the presentation World in feed order.
-    Event(ForwardedEvent),
+    /// A simulation edge or mirrored resource, applied to the presentation
+    /// World in feed order.
+    Apply(FeedApply),
 }
 
-/// A clone of a simulation event that triggers it in the receiving World.
-struct ForwardedEvent(Box<dyn FnOnce(&mut World) + Send>);
+/// A clone of simulation data that applies it to the receiving World.
+struct FeedApply(Box<dyn FnOnce(&mut World) + Send>);
 
 /// Send every `E` the simulation World triggers to the presentation World,
 /// which triggers it in feed order, after the messages published before it.
@@ -235,10 +236,42 @@ where
 {
     app.add_observer(|event: On<E>, mut feed: ResMut<PresentationFeed>| {
         let event = event.event().clone();
-        feed.send(FeedMessage::Event(ForwardedEvent(Box::new(
+        feed.send(FeedMessage::Apply(FeedApply(Box::new(
             move |world: &mut World| world.trigger(event),
         ))));
     });
+}
+
+/// Mirror the simulation's `R` into the presentation World: each change is
+/// inserted there in feed order, and a removal removes it. `R` must be
+/// World-portable, holding no `Entity`, asset handle or other World-local id.
+pub fn mirror_resource_to_presentation<R: Resource + Clone>(app: &mut App) {
+    app.add_systems(
+        Last,
+        send_mirrored_resource::<R>.before(publish_presentation_feed),
+    );
+}
+
+fn send_mirrored_resource<R: Resource + Clone>(
+    resource: Option<Res<R>>,
+    mut present: Local<bool>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let apply: Box<dyn FnOnce(&mut World) + Send> = match resource {
+        Some(resource) if resource.is_changed() || !*present => {
+            *present = true;
+            let resource = resource.clone();
+            Box::new(move |world: &mut World| world.insert_resource(resource))
+        }
+        None if *present => {
+            *present = false;
+            Box::new(|world: &mut World| {
+                world.remove_resource::<R>();
+            })
+        }
+        _ => return,
+    };
+    feed.send(FeedMessage::Apply(FeedApply(apply)));
 }
 
 /// Latest-wins snapshot ring. The simulation `force_push`es each published
@@ -337,6 +370,10 @@ impl PresentationFeed {
 pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
     app.register_type::<StallPresentationWorld>()
         .init_resource::<StageEditLog>();
+    app.init_resource::<lunco_api::ApiQueryRegistry>();
+    app.world_mut()
+        .resource_mut::<lunco_api::ApiQueryRegistry>()
+        .register(PresentationWorldStatusProvider);
     lunco_api::install_command_route(app, end.route);
     app.insert_resource(end.feed);
     forward_event_to_presentation::<lunco_core::SceneTransitionStarted>(app);
@@ -1042,8 +1079,8 @@ impl FeedFollower {
                     self.replace_stage(world, stage, snapshot);
                 }
             }
-            FeedMessage::Event(event) => {
-                (event.0)(world);
+            FeedMessage::Apply(apply) => {
+                (apply.0)(world);
                 let retire =
                     std::mem::take(&mut world.resource_mut::<SimulationEdges>().retire_mount);
                 if retire && self.followed.is_some() {
@@ -1404,6 +1441,118 @@ fn on_stall_presentation_world(
 #[derive(Resource, Default)]
 struct FollowedStage(Option<AssetId<UsdStageAsset>>);
 
+/// `PresentationWorldStatus` — how far the presentation World has followed the
+/// simulation World, as it last reported. Served by the simulation World.
+struct PresentationWorldStatusProvider;
+
+impl lunco_api::ApiQueryProvider for PresentationWorldStatusProvider {
+    fn owner(&self) -> lunco_core::WorldOwner {
+        lunco_core::WorldOwner::Simulation
+    }
+
+    fn name(&self) -> &'static str {
+        "PresentationWorldStatus"
+    }
+
+    fn execute(&self, world: &World, _params: &lunco_api_core::ApiValue) -> lunco_api::ApiQueryResult {
+        use lunco_api_core::ApiValue;
+        let Some(status) = world
+            .get_resource::<PresentationFeed>()
+            .and_then(PresentationFeed::status)
+        else {
+            return Err(lunco_api::ApiQueryError::new(
+                lunco_api_core::ApiErrorCode::InternalError,
+                "the presentation World has not reported yet",
+            ));
+        };
+        let simulation_generation = world
+            .get_resource::<lunco_core::SceneTransitionCoordinator>()
+            .and_then(lunco_core::SceneTransitionCoordinator::completed_generation);
+        let generation = |value: Option<u64>| value.map_or(ApiValue::Unit, ApiValue::UInt);
+        let count = |value: usize| ApiValue::UInt(value as u64);
+        Ok(Some(ApiValue::map([
+            ("ok", ApiValue::Bool(true)),
+            ("updates", ApiValue::UInt(status.updates)),
+            ("simulation_generation", generation(simulation_generation)),
+            ("offered_generation", generation(status.offered_generation)),
+            ("stalled", ApiValue::Bool(status.stalled)),
+            ("stalls_completed", ApiValue::UInt(status.stalls_completed)),
+            (
+                "followed_generation",
+                generation(status.followed_generation),
+            ),
+            (
+                "follow_error",
+                status
+                    .follow_error
+                    .clone()
+                    .map_or(ApiValue::Unit, ApiValue::str),
+            ),
+            ("scene_roots", count(status.scene_roots)),
+            ("projected_prims", count(status.projected_prims)),
+            ("identities_bound", count(status.identities_bound)),
+            ("identities_pending", count(status.identities_pending)),
+            ("snapshot_tick", generation(status.snapshot_tick)),
+            ("snapshot_bodies", count(status.snapshot_bodies)),
+            ("mirrored_bodies", count(status.mirrored_bodies)),
+            ("unmatched_bodies", count(status.unmatched_bodies)),
+            ("posed_bodies", count(status.posed_bodies)),
+            (
+                "pose_error_m",
+                status.pose_error_m.map_or(ApiValue::Unit, ApiValue::Float),
+            ),
+            (
+                "pose_failure",
+                status
+                    .pose_failure
+                    .clone()
+                    .map_or(ApiValue::Unit, ApiValue::str),
+            ),
+            (
+                "ease_alpha",
+                status.ease_alpha.map_or(ApiValue::Unit, ApiValue::Float),
+            ),
+            ("eased_bodies", count(status.eased_bodies)),
+            (
+                "stage_ops_applied",
+                ApiValue::UInt(status.stage_ops_applied),
+            ),
+            (
+                "stage_replacements",
+                ApiValue::UInt(status.stage_replacements),
+            ),
+            (
+                "stage_error",
+                status
+                    .stage_error
+                    .clone()
+                    .map_or(ApiValue::Unit, ApiValue::str),
+            ),
+            (
+                "transitions_started",
+                ApiValue::UInt(status.transitions_started),
+            ),
+            (
+                "transitions_completed",
+                ApiValue::UInt(status.transitions_completed),
+            ),
+            (
+                "transitions_failed",
+                ApiValue::UInt(status.transitions_failed),
+            ),
+            (
+                "mounts_retired_at_transition",
+                ApiValue::UInt(status.mounts_retired_at_transition),
+            ),
+            (
+                "simulation_lifecycle",
+                status
+                    .simulation_lifecycle
+                    .map_or(ApiValue::Unit, |edge| ApiValue::str(edge.telemetry_name())),
+            ),
+        ])))
+    }
+}
 /// `ReadPresentationAttribute { path, name }` — a composed real attribute of
 /// the presentation World's stage. The query is served by the window World:
 /// the simulation routes it to the presentation World, which answers with the

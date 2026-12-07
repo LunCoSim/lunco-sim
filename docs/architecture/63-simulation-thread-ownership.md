@@ -346,7 +346,7 @@ the stage that moves it.
      becomes a `MirroredBody` with f64 pose and velocities.
    - Status. The presentation World pushes `PresentationWorldStatus` onto
      the status ring; the feed drains it each simulation update and
-     `PresentationFeed::status` serves the newest to simulation readers such as the scene-test `PresentationWorldStatus` query.
+     `PresentationFeed::status` serves the newest to simulation readers through the `PresentationWorldStatus` query, which `install_presentation_feed` registers.
    - Gate. The deterministic profiles pass against the single-World
      reference with the presentation World live, and the headless scene
      suite is unchanged.
@@ -511,12 +511,17 @@ the stage that moves it.
       presentation feed and the production realtime runner. The API is
       served by the simulation; `Exit` ends it, the closed feed ends the
       window, and closing the window stops the simulation. The window
-      presents the mirrored scene with the render stack and the generic
-      camera runtime only. Not yet in the window World: the scene's camera,
-      which the celestial runtime spawns as its observer camera; the
-      celestial, terrain and environment presentation driven by the
-      simulation clock; the avatar camera, which derives
-      `LocalGravityField` from the window's embodiment; and the workbench UI.
+      presents the mirrored scene with the render stack and the avatar
+      camera stack. `mirror_resource_to_presentation` sends a World-portable
+      simulation resource to the window in feed order, on each change and
+      on removal; the host mirrors `Gravity`, from which the window's
+      `GravityPlugin` derives `LocalGravityField`, and the rendering-quality
+      profiles and settings that the simulation's Rhai policy validates.
+      The window requires a presentation contract, like the single-World
+      GUI. Not yet in the window World: a Rhai runtime for presentation
+      policies such as `camera.scene_avatar`, which the generated
+      standalone camera needs; the celestial, terrain and environment
+      presentation driven by the simulation clock; and the workbench UI.
       The single-World GUI stays the default until the window World serves
       all of these, and is then deleted with `--split-worlds`.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.

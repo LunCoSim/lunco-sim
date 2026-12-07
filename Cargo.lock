@@ -9514,6 +9514,7 @@ dependencies = [
  "lunco-doc",
  "lunco-doc-bevy",
  "lunco-embodiment-core",
+ "lunco-environment",
  "lunco-exposure-core",
  "lunco-hooks",
  "lunco-input-ui",

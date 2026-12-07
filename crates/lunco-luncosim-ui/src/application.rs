@@ -647,6 +647,11 @@ fn run_split_gui(
         match lunco_luncosim_runtime::SimulationThread::spawn(startup_scene, end, move |app| {
             app.insert_resource(scene_loading_cli);
             apply_render_quality_override(app, render_quality);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_environment::Gravity>(app);
+            // The authored rendering-quality policy runs in the simulation's Rhai
+            // runtime; the window World presents with its validated result.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_render::RenderingQualityProfiles>(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_render::RenderingQualitySettings>(app);
         }) {
             Ok(simulation) => simulation,
             Err(error) => {
@@ -679,9 +684,19 @@ fn build_split_window_app(
         brightness: 0.0,
         ..Default::default()
     });
-    // The celestial avatar camera derives its frame from celestial bodies the
-    // window World does not follow yet.
-    app.add_plugins(lunco_camera_runtime::CameraRuntimePlugin);
+    // The avatar camera stack reads the local gravity field, which the window
+    // World derives from the simulation's mirrored `Gravity`.
+    app.add_plugins(lunco_celestial_spatial::GravityPlugin);
+    crate::camera::install_interactive_camera(&mut app);
+    // A window requires a presentation contract: authored cameras stay
+    // authoritative, and a standalone assembly with none gets a generated
+    // presentation camera and light.
+    app.world_mut()
+        .resource_mut::<lunco_usd_bevy_camera::camera_switch::CameraContractStatus>()
+        .required = true;
+    app.world_mut()
+        .resource_mut::<lunco_usd_bevy_camera::camera_switch::StandalonePresentationState>()
+        .enabled = true;
     crate::render_shutdown::install(&mut app);
     Ok(app)
 }

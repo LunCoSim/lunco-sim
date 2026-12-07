@@ -566,9 +566,14 @@ impl Plugin for GravityPlugin {
         // interleave mid-chain and compute gravity from half-updated grids
         // (measured: alternating ~1e11 m body offsets → randomly flipping
         // gravity vector → the "surface jitter" in site-anchored scenes).
+        // The field follows the configured `Gravity`; an app whose gravity
+        // arrives later (a presentation World mirroring the simulation's)
+        // keeps the default field until it does.
         app.add_systems(
             PreUpdate,
-            update_local_gravity_field.after(CelestialEpochSet),
+            update_local_gravity_field
+                .after(CelestialEpochSet)
+                .run_if(resource_exists::<lunco_environment::Gravity>),
         );
         // NOTE: `gravity_system` (force application to RigidBodies) lives in
         // `lunco-environment`'s `EnvironmentPlugin` and consumes `LocalGravity`.
