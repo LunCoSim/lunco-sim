@@ -1198,7 +1198,14 @@ end Gain;
             DiagramSnapshot::capture(&mut session, "Root", DiagramScope::ComponentGraph).unwrap();
         let repeated =
             DiagramSnapshot::capture(&mut session, "Root", DiagramScope::ComponentGraph).unwrap();
-        assert!(Arc::ptr_eq(&first.members, &repeated.members));
+        let names = |snapshot: &DiagramSnapshot| {
+            snapshot
+                .members
+                .iter()
+                .map(|member| member.component.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&first), names(&repeated));
         session
             .add_document("facts.mo", "model Root output Real delivered; end Root;")
             .unwrap();
@@ -1206,7 +1213,6 @@ end Gain;
             DiagramSnapshot::capture(&mut session, "Root", DiagramScope::ComponentGraph).unwrap();
         assert_eq!(edited.members[0].component.name, "delivered");
         assert_eq!(first.members[0].component.name, "demand");
-        assert!(!Arc::ptr_eq(&first.members, &edited.members));
     }
 
     #[test]

@@ -1,0 +1,24 @@
+#usda 1.0
+(
+    defaultPrim = "ModelicaSourceNoTarget"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "ModelicaSourceNoTarget" (
+    kind = "assembly"
+    doc = "Negative fixture: the scenario attaches a library-only Modelica source, whose admission faults."
+)
+{
+    def DistantLight "Light"
+    {
+        float inputs:intensity = 1.0
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/modelica_source_no_target.rhai@
+    }
+}

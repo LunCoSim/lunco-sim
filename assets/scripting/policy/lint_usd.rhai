@@ -406,6 +406,7 @@ fn lint_usd(facts) {
     for f in connector_requires_network_root(facts) { out.push(f); }
     for f in nested_body_no_joint(facts) { out.push(f); }
     for f in mass_without_collider(facts) { out.push(f); }
+    for f in mass_contribution_with_collider(facts) { out.push(f); }
     for f in nested_link_node(facts) { out.push(f); }
     for f in joint_target_not_a_body(facts) { out.push(f); }
     for j in facts.joints {
@@ -1422,7 +1423,7 @@ fn nested_body_no_joint(facts) {
 fn mass_without_collider(facts) {
     let out = [];
     for part in facts.mass_parts {
-        if part.enabled_colliders > 0 { continue; }
+        if part.point_mass || part.enabled_colliders > 0 { continue; }
         let m = "authors physics:mass = " + part.mass + " inside the body <" + part.body + ">";
         m += " but has no enabled collider beneath it. UsdPhysics counts only enabled";
         m += " colliders toward a body's mass, so this mass is absent from the body.";
@@ -1430,6 +1431,25 @@ fn mass_without_collider(facts) {
         m += " point mass with LunCoMassContributionAPI, physics:diagonalInertia and";
         m += " physics:centerOfMass.";
         out.push(finding("mass-without-collider", "error", part.path, m));
+    }
+    out
+}
+
+/// An explicit `LunCoMassContributionAPI` point mass that contains colliders.
+///
+/// Its authored mass, inertia and centre of mass describe the whole point
+/// mass, so colliders beneath it have no consistent share; the physics owner
+/// faults the body at load.
+fn mass_contribution_with_collider(facts) {
+    let out = [];
+    for part in facts.mass_parts {
+        if !part.point_mass || part.enabled_colliders == 0 { continue; }
+        let m = "is a LunCoMassContributionAPI point mass inside the body <" + part.body + ">";
+        m += " but contains " + part.enabled_colliders + " enabled collider(s). A point mass";
+        m += " carries its own mass, inertia and centre of mass, so the body faults at load.";
+        m += " Move the colliders out of it, or author it as a massed part without";
+        m += " LunCoMassContributionAPI.";
+        out.push(finding("mass-contribution-with-collider", "error", part.path, m));
     }
     out
 }

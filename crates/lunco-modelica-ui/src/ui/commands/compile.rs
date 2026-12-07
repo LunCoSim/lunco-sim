@@ -572,9 +572,8 @@ pub(crate) fn render_compile_class_picker(
     if let Some(qualified) = confirmed {
         let doc = entry.doc;
         let purpose = entry.purpose;
-        // viewing this doc so subsequent reads via
-        // `drilled_class_for_doc` see the user's choice. Replaces
-        // the old `DrilledInClassNames` cache write.
+        // Pin the confirmed class on every tab viewing this doc so the
+        // shared drill pin reports the user's choice.
         for (_, state) in tabs.iter_mut_for_doc(doc) {
             state.drilled_class = Some(qualified.clone());
         }
@@ -677,7 +676,6 @@ fn finish_lifecycle_commands(world: &mut World) {
 #[on_command(CompileModel)]
 pub fn on_compile_model(
     trigger: On<CompileModel>,
-    mut requests: MessageWriter<lunco_modelica_runtime::CompileRequested>,
     registry: Res<ModelicaDocuments>,
     mut compile_states: ResMut<DocumentDiagnostics>,
     mut console: ResMut<lunco_ui::log::LogBuffer>,
@@ -687,7 +685,6 @@ pub fn on_compile_model(
     active_id: Option<Res<ActiveCommandId>>,
     #[cfg(feature = "api")] pending_request: Option<Res<PendingApiRequest>>,
     mut pending: ResMut<PendingLifecycleCommands>,
-    mut admissions: ResMut<lunco_modelica_execution::PendingCompileAdmissions>,
     mut commands: Commands,
 ) {
     let request = trigger.event();
@@ -723,7 +720,7 @@ pub fn on_compile_model(
         let candidates = document.index().simulation_candidates();
         let preferred_count = document.index().simulation_preferred_count();
         let detected_first_class = candidates.first().cloned();
-        let drilled_in_class = model_tabs.drilled_class_for_doc(doc);
+        let drilled_in_class = model_tabs.shared_drilled_class(doc);
         let chosen_via_explicit = request
             .class
             .as_ref()
@@ -781,7 +778,6 @@ pub fn on_compile_model(
     })();
     match admission {
         Ok(Some(request)) => {
-            admissions.record_run_intent(&request);
             let request = {
                 let mut request = request;
                 if external {
@@ -796,7 +792,9 @@ pub fn on_compile_model(
                 }
                 request
             };
-            requests.write(request);
+            commands.queue(move |world: &mut World| {
+                lunco_modelica_execution::admit_document_compile(world, request);
+            });
         }
         Ok(None) => {}
         Err(error) => {

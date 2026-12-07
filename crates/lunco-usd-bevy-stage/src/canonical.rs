@@ -724,6 +724,26 @@ impl CanonicalStage {
             .unwrap_or(false)
     }
 
+    /// Record a live reference whose layer is absent. OpenUSD leaves that arc
+    /// unresolved; the miss stays reported until bytes for the layer arrive.
+    pub fn record_missing_dependency(
+        &mut self,
+        diagnostic: lunco_usd_compose::recipe::StageDependencyDiagnostic,
+    ) {
+        if !self.dependency_diagnostics.contains(&diagnostic) {
+            self.dependency_diagnostics.push(diagnostic);
+        }
+    }
+
+    /// Composition dependencies of this live stage that have no layer bytes.
+    pub fn missing_dependencies(
+        &self,
+    ) -> impl Iterator<Item = &lunco_usd_compose::recipe::StageDependencyDiagnostic> {
+        self.dependency_diagnostics
+            .iter()
+            .filter(|diagnostic| !self.has_layer_bytes(&diagnostic.dependency))
+    }
+
     /// Admitted layer ids for the same Twin-relative file as `id` under a
     /// different Twin authority. A reference spelled with a Twin name instead
     /// of the layer's own mount composes as a different layer than the one its
@@ -741,7 +761,9 @@ impl CanonicalStage {
                 shared
                     .borrow()
                     .keys()
-                    .filter(|key| key.as_str() != id && relative(key).as_deref() == Some(wanted.as_str()))
+                    .filter(|key| {
+                        key.as_str() != id && relative(key).as_deref() == Some(wanted.as_str())
+                    })
                     .cloned()
                     .collect()
             })
@@ -866,8 +888,18 @@ impl CanonicalStage {
     ) -> anyhow::Result<()> {
         use anyhow::anyhow;
         let explicit_target = reference_prim_path.is_some();
+        // An absent layer admitted by the composition policy keeps its authored
+        // arc; OpenUSD leaves it unresolved, as it does at scene load.
+        let absent = !asset_path.is_empty() && {
+            let id = self.canonical_reference_id(asset_path)?;
+            !self.has_layer_bytes(&id)
+                && self
+                    .missing_dependencies()
+                    .any(|missing| missing.dependency == id)
+        };
         let reference = if let Some(target) = reference_prim_path {
             if !asset_path.is_empty()
+                && !absent
                 && !self.has_layer_bytes(&self.canonical_reference_id(asset_path)?)
             {
                 return Err(anyhow!("reference source `{asset_path}` is not loaded"));
@@ -882,6 +914,11 @@ impl CanonicalStage {
             return Err(anyhow!(
                 "an internal reference requires an explicit prim target"
             ));
+        } else if absent {
+            openusd::sdf::Reference {
+                asset_path: asset_path.to_owned(),
+                ..Default::default()
+            }
         } else {
             self.reference_for_loaded_asset(asset_path)?
         };

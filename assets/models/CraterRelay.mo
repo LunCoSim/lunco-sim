@@ -123,6 +123,9 @@ model CraterRelay "Polar ice mine, water electrolysis, three service vehicles an
   RefineryLoad equipment;
 protected
   parameter Real hotel_w = 60000 "Controls, heater and pump allowance";
+  parameter Real storage_power_w = 300000 "Battery cabinet charge and discharge limit";
+  parameter Real storage_reserve_soc = 12 "State of charge kept back from extraction peaks, %";
+  parameter Real storage_setpoint_soc = 62 "Operating charge held for the lunar night, %";
   parameter Real pilot_tilt_rad = 0.22;
   parameter Real pilot_yaw_rate_rad_s = 0.35;
   parameter Real attitude_gain_nm = 740;
@@ -145,6 +148,7 @@ protected
   Real body_torque_y;
   Real body_torque_z;
   Real available_w;
+  Real charge_w "PV held back to restore storage to its setpoint before electrolysis";
   Real load_gate;
   Real dock_gate;
   Real fuel_load;
@@ -232,10 +236,15 @@ equation
   battery_kwh=storage.stored_energy_j/3600000;
   battery_w=storage.net_power_w;
   bus_v=storage.terminal_voltage_v;
-  available_w=max(0,field_w+300000*min(1,max(0,(battery_soc-12)/3))-hotel_w);
-  extract = max(0,min(available_w*0.25/extraction_j_kg,min(2*feed_kg,
+  // Dispatch: extraction peaks may draw storage down to its reserve. PV left
+  // after extraction restores storage to its operating setpoint first;
+  // electrolysis, the flexible load, runs on the PV that remains and never on
+  // storage.
+  available_w=max(0,field_w+storage_power_w*min(1,max(0,(battery_soc-storage_reserve_soc)/3))-hotel_w);
+  extract = max(0,min(available_w/extraction_j_kg,min(2*feed_kg,
     min(2*(420-spent_kg),2*(60-water_kg)/ice_fraction))));
-  split = max(0,min((available_w-extract*extraction_j_kg)/split_j_kg,
+  charge_w = storage_power_w*min(1,max(0,(storage_setpoint_soc-battery_soc)/0.1));
+  split = max(0,min((field_w-hotel_w-extract*extraction_j_kg-charge_w)/split_j_kg,
     min(2*water_kg,min(2*(8-h2_kg)/hydrogen_fraction,2*(64-o2_kg)/(1-hydrogen_fraction)))));
   process_w = extract*extraction_j_kg + split*split_j_kg;
   equipment.demand=process_w+hotel_w;

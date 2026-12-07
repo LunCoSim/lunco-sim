@@ -16,6 +16,9 @@ fn fail(detail) {
     );
 }
 
+// The Twin's stable source identity is its manifest UUID.
+const TWIN = "twin://uuid-c23a64de2f544f5cbe884994b32a7dbc/";
+
 fn find_scene_document(scene_name) {
     let documents = query("ListOpenDocuments", #{});
     if documents == () || documents.ok == false || documents.open_documents == () {
@@ -50,7 +53,7 @@ fn on_start(me, ctx) {
     }
     this.doc = find_scene_document(this.scene_name);
     if this.doc == () {
-        let path = "twin://dynamic_reference_composition/" + this.scene_name;
+        let path = TWIN + this.scene_name;
         let opened = cmd("OpenFile", #{ path: path });
         if opened == () || opened.ok != true {
             let detail = if opened == () { "no command result" } else { opened.error };
@@ -116,7 +119,7 @@ fn on_tick(me, ctx) {
 
     let inspected = query("QueryUsdPrim", #{ path: "/World/Partial" });
     let absent_child = find_path("/World/Partial/Missing");
-    let rejected_scene = "twin://dynamic_reference_composition/partial.usda";
+    let rejected_scene = TWIN + "partial.usda";
     expect_scene_load_failure(
         rejected_scene,
         "unresolved USD composition dependencies",

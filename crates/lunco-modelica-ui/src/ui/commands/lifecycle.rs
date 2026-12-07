@@ -652,7 +652,7 @@ pub fn on_duplicate_model_from_read_only(
         let doc = host.document();
         // Duplicate the drilled-in class, or the top-level class when no
         // drill-in is selected, preserving its authored `within` scope.
-        let fqn = model_tabs.drilled_class_for_doc(source_doc);
+        let fqn = model_tabs.shared_drilled_class(source_doc);
         let top_short = doc
             .strict_ast()
             .as_ref()
@@ -903,7 +903,7 @@ pub fn on_open_in_new_view(trigger: On<OpenInNewView>, mut commands: Commands) {
     commands.queue(move |world: &mut World| {
         let drilled = world
             .get_resource::<ModelTabs>()
-            .and_then(|t| t.drilled_class_for_doc(doc));
+            .and_then(|t| t.shared_drilled_class(doc));
         let new_id = world.resource_mut::<ModelTabs>().open_new(doc, drilled);
         world
             .commands()

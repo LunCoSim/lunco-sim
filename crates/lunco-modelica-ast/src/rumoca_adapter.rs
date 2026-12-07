@@ -187,6 +187,11 @@ fn component_declarations_inner(
     let Some(target) = session.class_lookup_query(class_name) else {
         return top_level_component_declarations(session, class_name, visiting);
     };
+    // Rumoca's member query omits the members of a base it cannot resolve, so
+    // an unresolved `extends` would otherwise read as a complete interface.
+    if !bases_resolve(session, &target, &mut HashSet::new()) {
+        return None;
+    }
     let members = session.class_component_members_query(&target);
     let mut declarations = Vec::with_capacity(members.len());
     // Inherited members share a few declaring classes; locate each document once.
@@ -208,6 +213,27 @@ fn component_declarations_inner(
         declarations.push(project_component(session, declaring_class, component)?);
     }
     Some(declarations)
+}
+
+/// Whether every `extends` base of `class_name`, transitively, resolves in its
+/// declaring scope or is a predefined type. A cycle is unresolved.
+fn bases_resolve(session: &mut Session, class_name: &str, visiting: &mut HashSet<String>) -> bool {
+    if !visiting.insert(class_name.to_owned()) {
+        return false;
+    }
+    let Some(class) = class_definition(session, class_name) else {
+        return false;
+    };
+    let resolved = class.extends.iter().all(|extend| {
+        let base = extend.base_name.to_string();
+        // A short class such as `connector Demand = input Real` extends a
+        // predefined type, which is not a session class.
+        rumoca_core::is_builtin_type(&base)
+            || resolve_class_in_scope(session, class_name, &base)
+                .is_some_and(|base| bases_resolve(session, &base, visiting))
+    });
+    visiting.remove(class_name);
+    resolved
 }
 
 /// Members of a top-level class whose short name is also declared inside a

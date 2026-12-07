@@ -1326,11 +1326,11 @@ fn record_scene_load_terminal_outcome(
         return;
     }
     let path =
-        &lunco_usd_bevy_runtime_core::scene::stable_scene_transition_subject(transition, roots);
+        lunco_usd_bevy_runtime_core::scene::stable_scene_transition_subject(transition, roots);
     let matches = state
         .expected
         .as_ref()
-        .is_some_and(|expected| sequence > expected.after_sequence && path == &expected.path);
+        .is_some_and(|expected| sequence > expected.after_sequence && path == expected.path);
     if !matches {
         return;
     }
@@ -2652,12 +2652,14 @@ pub fn run() -> u8 {
         .expected
         .as_ref()
         .is_some_and(|expected| {
+            // The fault carries the stable source form of the transition error,
+            // so both sides are matched against the declared detail.
             matches!(&expected.outcome, Some(SceneLoadTerminalOutcome::Failed { error, .. })
                 if error.contains(&expected.detail_contains)
                     && app.world().resource::<lunco_core::RuntimeFaults>().first.as_ref()
                         .is_some_and(|fault| fault.kind == "scene-load-failed"
                             && fault.subject == expected.path
-                            && fault.detail.contains(error)))
+                            && fault.detail.contains(&expected.detail_contains)))
         });
     if !declared_scene_fault {
         if let Some(result) = finish_terminal_runtime_fault(

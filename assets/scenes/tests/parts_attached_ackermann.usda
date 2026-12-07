@@ -8,7 +8,7 @@
 def Xform "PartsAttached" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
     kind = "assembly"
-    documentation = "Both Ackermann rover drivetrain variants are driven in a straight line; every descendant part must still be at its authored offset afterwards."
+    doc = "Both Ackermann rover drivetrain variants are driven in a straight line; every descendant part must still be at its authored offset afterwards."
     prepend apiSchemas = ["LunCoCatalogAPI"]
 )
 {
@@ -30,7 +30,7 @@ def Xform "PartsAttached" (
         variants = { string "drivetrain" = "raycast" }
     )
     {
-        double3 xformOp:translate = (-25.0, 1.0, 50.0)
+        double3 xformOp:translate = (-25.0, 1.1, 50.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def Xform "AckermannPhysical" (
@@ -38,11 +38,11 @@ def Xform "PartsAttached" (
         variants = { string "drivetrain" = "physical" }
     )
     {
-        double3 xformOp:translate = (25.0, 1.0, 50.0)
+        double3 xformOp:translate = (25.0, 1.1, 50.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def Scope "Scenario" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"

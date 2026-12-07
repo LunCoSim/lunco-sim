@@ -103,6 +103,9 @@ lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 bevy.workspace = true
+# `UsdSourcedCosim` marks scene participants whose class and clock the
+# document run controls must not change.
+lunco-cosim-core = { path = "../lunco-cosim-core" }
 lunco-modelica-core = { path = "../lunco-modelica-core", default-features = false }
 lunco-modelica-execution = { path = "../lunco-modelica-execution" }
 lunco-modelica-runner = { path = "../lunco-modelica-runner" }

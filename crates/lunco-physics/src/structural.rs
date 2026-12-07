@@ -272,6 +272,11 @@ fn arrest_crashes(
     }
     let mut impacts = Vec::new();
     for pair in graph.iter_active() {
+        // A sensor or trigger volume reports overlap but is never solid, so
+        // passing through it is not an impact.
+        if !pair.generates_constraints() {
+            continue;
+        }
         let mut deepest: Option<Impact> = None;
         for manifold in &pair.manifolds {
             for point in &manifold.points {
@@ -368,8 +373,16 @@ fn arrest_crashes(
 
             // Arrest at the moment of contact: carry each member to the touch
             // point, take it out of any overlap along the normal, and stop it.
+            // Two parts of one jointed object move as one arrested group, so a
+            // common back-out cannot separate them; their overlap stays and the
+            // arrested contact keeps it from being pushed apart.
+            let internal = other.is_some_and(|other| seen.contains(&other));
             let advance = impact.gap.max(0.0) / impact.closing_speed;
-            let backout = impact.normal * side * (-impact.gap).max(0.0);
+            let backout = if internal {
+                Vec3::ZERO
+            } else {
+                impact.normal * side * (-impact.gap).max(0.0)
+            };
             let mut energy = 0.0_f32;
             for member in &members {
                 let Ok((_, mut position, mut velocity, mut spin, rotation, mass, inertia, _)) =

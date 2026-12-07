@@ -5314,12 +5314,13 @@ def Xform "World" (
             }
             def Cylinder "Pipe3" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
+                doc = "The fill nozzle ends 5 cm outside the docked tanker's side (x = -31.15 m in the world), so the tanker reaches its berth without striking it."
             )
             {
-                custom double3 xformOp:translate = (14.325, 1.4049999999999998, -3.35)
+                custom double3 xformOp:translate = (14.20802, 1.45266, -3.35)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
                 double radius = 0.09
-                double height = 1.4577379737113247
+                double height = 1.20511
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.4399999976158142, 0.47999998927116394, 0.550000011920929)]
                 custom double3 xformOp:rotateXYZ = (0.0, 0.0, -112.16634582208248)
@@ -5466,12 +5467,13 @@ def Xform "World" (
             }
             def Cylinder "Pipe3" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
+                doc = "The fill nozzle ends 5 cm outside the docked tanker's side (x = -31.15 m in the world), so the tanker reaches its berth without striking it."
             )
             {
-                custom double3 xformOp:translate = (14.545, 1.4049999999999998, -2.91)
+                custom double3 xformOp:translate = (14.421726, 1.479507, -2.91)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
                 double radius = 0.09
-                double height = 1.063296760081587
+                double height = 0.775211
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.2199999988079071, 0.4300000071525574, 0.5600000023841858)]
                 custom double3 xformOp:rotateXYZ = (0.0, 0.0, -121.14858098619503)

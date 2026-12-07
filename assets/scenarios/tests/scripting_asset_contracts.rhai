@@ -104,9 +104,10 @@ fn on_tick(me, ctx) {
 
     for sample in [
         #{
-            document: "twin://moonbase/scenes/main.usda",
+            // The Twin this test runs in; only a mounted Twin has a stable source.
+            document: "twin://tests/scenes/main.usda",
             relative: "textures/albedo.png",
-            expected: "twin://moonbase/textures/albedo.png",
+            expected: "twin://tests/textures/albedo.png",
         },
         #{
             document: "scenes/main.usda",

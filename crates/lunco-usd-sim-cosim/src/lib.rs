@@ -2910,6 +2910,15 @@ impl Plugin for UsdSimCosimPlugin {
             .add_observer(request_binding_epoch::<SimConnection>)
             .add_observer(request_binding_epoch_on_remove::<SimConnection>);
         install_wiring_invalidation_observers(app);
+        app.init_resource::<lunco_usd_bevy_core::live_edit::UsdLiveEditRegistry>();
+        app.world_mut()
+            .resource_mut::<lunco_usd_bevy_core::live_edit::UsdLiveEditRegistry>()
+            .register(lunco_usd_bevy_core::live_edit::UsdLiveEditOwner::new(
+                "usd-sim-cosim.program-inputs",
+                wiring::claims_program_input_edit,
+                None,
+                wiring::refresh_program_inputs,
+            ));
         // USD source-load and contract failures use the same core notice stream as
         // the Modelica compiler, so the workbench console has one observable error
         // surface. `add_message` is idempotent when the Modelica plugin registered

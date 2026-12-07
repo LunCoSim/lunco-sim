@@ -1120,6 +1120,7 @@ fn process_usd_avian_prims(
 const PHYSX_SCENE_BOUNCE_THRESHOLD: &str = "physxScene:bounceThreshold";
 /// `LunCoPhysicsSceneAPI`: Avian settings with no PhysX scene equivalent.
 const LUNCO_SPECULATIVE_BY_DEFAULT: &str = "lunco:physics:speculativeByDefault";
+const PHYSX_SCENE_ENABLE_CCD: &str = "physxScene:enableCCD";
 const LUNCO_SPECULATIVE_MAX_DISTANCE: &str = "lunco:physics:speculativeMaxDistance";
 const LUNCO_SWEEP_THRESHOLD: &str = "lunco:physics:ccdSweepThreshold";
 const LUNCO_CONTACT_FREQUENCY_FACTOR: &str = "lunco:physics:contactFrequencyFactor";
@@ -1163,12 +1164,14 @@ fn read_physics_scene_tuning(
         Ok(Some(value as f32))
     };
     let mut collision = lunco_physics::ContinuousCollisionSettings::default();
-    if reader.has_authored_attribute(sdf_path, LUNCO_SPECULATIVE_BY_DEFAULT) {
-        collision.speculative_by_default =
-            reader
-                .boolean(sdf_path, LUNCO_SPECULATIVE_BY_DEFAULT)
-                .ok_or_else(|| format!("malformed {LUNCO_SPECULATIVE_BY_DEFAULT}"))?;
-    }
+    let scene_default = |attr: &str| {
+        lunco_usd_bevy_stage::read::read_authored_bool_strict(reader, sdf_path, attr)
+            .map_err(|_| format!("malformed {attr}"))
+    };
+    collision.speculative_by_default = scene_default(LUNCO_SPECULATIVE_BY_DEFAULT)?;
+    // PhysX semantics: a body is swept only while its scene enables CCD.
+    // Omitted, the scene does not restrict its bodies.
+    collision.swept_enabled = scene_default(PHYSX_SCENE_ENABLE_CCD)?.unwrap_or(true);
     if let Some(distance) = real(LUNCO_SPECULATIVE_MAX_DISTANCE, true, false)? {
         collision.speculative_max_distance_m = distance;
     }
@@ -1630,16 +1633,15 @@ fn extract_avian_prim(
             }
         };
         // Thin, falling collision geometry needs a swept trajectory, not only
-        // overlap at the end of a step. Honor the authored PhysX schema flag
-        // through Avian's backend; no vehicle-type inference is involved.
-        let ccd = match read_authored_bool_or_default(
+        // overlap at the end of a step. The authored PhysX schema flag decides;
+        // unauthored, the scene and then the simulator defaults decide.
+        let ccd = match lunco_usd_bevy_stage::read::read_authored_bool_strict(
             reader,
             sdf_path,
             "physxRigidBody:enableCCD",
-            false,
         ) {
             Ok(value) => value,
-            Err(()) => {
+            Err(_) => {
                 error!(
                     "[usd-avian] {sdf_path} has malformed physxRigidBody:enableCCD — refusing rigid-body projection"
                 );
@@ -1941,7 +1943,8 @@ fn extract_avian_prim(
         commands
             .entity(entity)
             .try_insert(lunco_physics::ContinuousCollisionPolicy {
-                swept: ccd && simulated && !kinematic,
+                // A kinematic body follows its pose target, so it is never swept.
+                swept: if kinematic { Some(false) } else { ccd },
                 speculative: motion_limits.speculative,
                 immobile: !simulated,
             });
@@ -3298,7 +3301,7 @@ def Xform "World"
             world.get::<super::ShouldBeDynamic>(e).is_some(),
             world
                 .get::<lunco_physics::ContinuousCollisionPolicy>(e)
-                .is_some_and(|policy| policy.swept),
+                .is_some_and(|policy| policy.swept == Some(true) && !policy.immobile),
         )
     }
 

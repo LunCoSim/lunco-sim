@@ -25,7 +25,7 @@ untracked. The unchanged suspension mechanism also has the retained
 wheels, an externally connected continuous model, stopped object controllers,
 and independent systems that continue running.
 
-The contact validity gate uses the current native Avian `9097ce9` pin.
+The contact validity gate was qualified on native Avian `9097ce9`.
 `contact_impact_pause` passes ten checks: a native 30.13 m/s contact exceeds
 the authored 5 m/s test envelope, both joined bodies and their Modelica observer
 stop, one sourced warning retains the measured limit, and a lower-speed

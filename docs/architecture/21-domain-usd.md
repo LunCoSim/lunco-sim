@@ -729,7 +729,10 @@ backend-neutral `lunco_core::ModelStateRevision`. This is only an invalidation
 signal: USD does not know whether the attached tool is Modelica, Rhai, physics,
 or another backend, and it never issues a backend-specific rebuild request.
 Each owner observes the revision and chooses its own lifecycle while the
-instance override remains separate from the referenced source asset.
+instance override remains separate from the referenced source asset. Co-simulation
+registers this as the `usd-sim-cosim.program-inputs` live-edit owner for
+`inputs:*` on a Modelica `LunCoProgramAPI` prim: the live projector keeps the instance
+entity, and the owner advances the revision and rewires input defaults.
 
 For modeling and scene tests, `RestartScene` is the supported full-reload boundary.
 It clears the old USD-derived entities and worker state, reloads the stage, then
@@ -1160,7 +1163,8 @@ and a malformed value raises `usd-physics-scene-tuning-invalid` and changes noth
 | Attribute | Avian setting | Engine default |
 |---|---|---|
 | `physxScene:bounceThreshold` | `SolverConfig::restitution_threshold` | Avian's, 1 m/s |
-| `lunco:physics:speculativeByDefault` | speculative contacts for bodies that author nothing | true |
+| `lunco:physics:speculativeByDefault` | speculative contacts for bodies that author nothing | simulator setting |
+| `physxScene:enableCCD` | false turns swept CCD off for every body, as in PhysX | not restricted |
 | `lunco:physics:speculativeMaxDistance` | cap of `SpeculativeCcd::max_distance`, stage units | 1 m |
 | `lunco:physics:ccdSweepThreshold` | `SweptCcd::threshold` | 0.5 |
 | `lunco:physics:contactFrequencyFactor` | `SolverConfig::contact_frequency_factor` | Avian's, 1.5 |
@@ -1172,17 +1176,25 @@ Per body, on `PhysxRigidBodyAPI`:
 
 | Attribute | Effect |
 |---|---|
-| `physxRigidBody:enableCCD` | also sweep against dynamic bodies (`CcdFilter::ALL`) |
+| `physxRigidBody:enableCCD` | swept CCD against every body (`CcdFilter::ALL`), or none when false; omitted follows the scene |
 | `physxRigidBody:enableSpeculativeCCD` | speculative contacts on or off; omitted follows the scene |
 | `physxRigidBody:maxLinearVelocity` | `MaxLinearSpeed`, stage units/s |
 | `physxRigidBody:maxAngularVelocity` | `MaxAngularSpeed`; authored in degrees/s as in PhysX |
 | `physxRigidBody:maxContactImpulse` | caps each contact point's impulse per step, N s |
 | `PhysxContactReportAPI`, `physxContactReport:threshold` | reports a contact whose normal force exceeds it, N (default 1 N) |
 
-Every moving body gets bounded speculative contacts and Avian's automatic sweep
-for fast motion. Avian adds a speculative contact for a gap the bodies will close
-within the step, so a fast body stops at the surface instead of being found inside
-it, without extra substeps. Static bodies are neither swept nor speculative.
+Each mechanism resolves per body: the body's standard flag, then (speculative
+contacts only) the scene's `lunco:physics:speculativeByDefault`, then the
+simulator's `continuous_collision` setting (`speculative_contacts`, `swept_ccd`),
+edited under the system settings in the workbench. An authored `false` turns that
+mechanism fully off for the body, and the scene's standard `physxScene:enableCCD =
+false` turns sweeping off for every body, as in PhysX.
+The simulator ships with speculative contacts on and sweeps off: Avian adds a
+speculative contact for a gap the bodies will close within the step, so a fast
+body stops at the surface instead of being found inside it, without extra
+substeps, while a swept body is also traced along its trajectory once it moves
+faster than the sweep threshold. Static and kinematic bodies are neither swept
+nor speculative. The physical wheel component authors `enableCCD = true`.
 `lunco-physics::scene_tuning` owns the mapping; the substep count is not authored
 here and stays the engine standard.
 
@@ -1193,10 +1205,14 @@ it either leaves the bodies inside each other or applies an unbounded impulse in
 one substep, and a jointed vehicle then gains energy instead of losing it. So
 `lunco-physics::structural` judges impacts after the narrow phase and before the
 solver, from each contact's closing speed and the gap left to close this step.
+Only pairs that generate contact constraints are judged: a sensor or trigger
+volume reports overlap but is never solid, so passing through it is not an impact.
 
 An impact beyond the body's limit is a **crash**. The body and every body jointed
 to it are carried to the moment of contact, stopped, and kept from bouncing; their
-kinetic energy is reported as dissipated. `physics.crash` reaches Recent Events
+kinetic energy is reported as dissipated. When both bodies belong to the same
+jointed object, the group is stopped where it is: a common back-out cannot
+separate two parts that move together. `physics.crash` reaches Recent Events
 with the bodies, the speed, the limit and the energy, and `lunco-cosim` pauses the
 object through `PauseSimulationObject` with condition `structural-crash`. The
 crashed object stays visible where it hit while the rest of the scene runs;

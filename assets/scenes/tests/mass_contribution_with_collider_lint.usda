@@ -1,0 +1,60 @@
+#usda 1.0
+(
+    defaultPrim = "MassContributionWithColliderLint"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "MassContributionWithColliderLint" (
+    kind = "assembly"
+    doc = "Gate: lint reports a point mass that contains a collider, and the physics owner faults the body when one is added at runtime."
+)
+{
+    def DistantLight "Light"
+    {
+        float inputs:intensity = 1.0
+    }
+    def Xform "Body" (
+        doc = "Kinematic rigid body; its hull carries its density mass."
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        bool physics:kinematicEnabled = true
+        def Cube "Hull" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 1.0
+            bool physics:collisionEnabled = true
+        }
+        def Xform "Carrier" (
+            doc = "An explicit point mass. The scenario adds a collider beneath it at runtime."
+            prepend apiSchemas = ["PhysicsMassAPI", "LunCoMassContributionAPI"]
+        )
+        {
+            float physics:mass = 5.0
+            float3 physics:diagonalInertia = (0.10000000149011612, 0.10000000149011612, 0.10000000149011612)
+            point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+            double3 xformOp:translate = (0.0, 1.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def Xform "EmptyCarrier" (
+            doc = "Control: an explicit point mass with no collider beneath it."
+            prepend apiSchemas = ["PhysicsMassAPI", "LunCoMassContributionAPI"]
+        )
+        {
+            float physics:mass = 3.0
+            float3 physics:diagonalInertia = (0.10000000149011612, 0.10000000149011612, 0.10000000149011612)
+            point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+            double3 xformOp:translate = (1.0, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/mass_contribution_with_collider_lint.rhai@
+    }
+}

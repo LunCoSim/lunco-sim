@@ -288,12 +288,18 @@ pub fn resolve_requested_class(
     {
         return Ok(qualify(candidate));
     }
-    if rumoca_core::has_top_level_dot(req) {
+    // Quoted identifiers such as `'A.B'` may contain dots, so split with the
+    // quote-aware Modelica path reader.
+    if lunco_modelica_ast::modelica_path_parts(req).len() > 1 {
         return Err(ClassResolveError::Unknown);
     }
     let matches = candidates
         .iter()
-        .filter(|candidate| rumoca_core::top_level_last_segment(candidate) == req)
+        .filter(|candidate| {
+            lunco_modelica_ast::modelica_path_parts(candidate)
+                .last()
+                .is_some_and(|leaf| leaf == req)
+        })
         .map(|candidate| qualify(candidate))
         .collect::<Vec<_>>();
     match matches.len() {

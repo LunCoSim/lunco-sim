@@ -222,6 +222,8 @@ impl Plugin for WorkspacePlugin {
         use lunco_settings::AppSettingsExt;
         app.register_settings_section::<crate::SceneLoadingSettings>();
         app.register_settings_section::<crate::PhysicsEscapeGuardSettings>();
+        app.register_settings_section::<crate::ContinuousCollisionSettings>();
+        app.register_type::<crate::ContinuousCollisionSettings>();
         app.register_type::<crate::SceneLoadingSettings>();
         app.register_type::<crate::PhysicsEscapeGuardSettings>();
         app.init_resource::<crate::SceneLoadingCli>();

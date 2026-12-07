@@ -10,7 +10,7 @@ def Xform "World"
 }
 
 def Xform "Partial" (
-    references = @twin://initial_usd_composition_default/missing.usda@
+    references = @./missing.usda@
 )
 {
 }

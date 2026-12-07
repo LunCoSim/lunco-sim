@@ -56,8 +56,14 @@ fn service_route(plant, leave_source, leave_sink) {
         accept(modelica_waypoint_stop(this.vehicle));
         this.travelling = false;
     }
-    if dist>1.38 || get(this.vehicle,"speed")>0.27 {
+    if get(this.vehicle,"speed")>0.27 {
         this.set_valve(plant,"");
+        return;
+    }
+    // A hauler that came to rest outside its berth approaches it again.
+    if dist>1.38 {
+        this.set_valve(plant,"");
+        this.drive_leg();
         return;
     }
     if (this.at_source && leave_source) || (!this.at_source && leave_sink) {

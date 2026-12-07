@@ -38,6 +38,9 @@ def Cylinder "Wheel" (
     custom double outputs:brake_heat = 0.0
     custom double outputs:tire_heat = 0.0
     custom double outputs:contact = 0.0
+    custom bool physxRigidBody:enableCCD = true (
+        doc = "A physical wheel is swept along its trajectory: a thin, fast tyre must not pass through terrain between steps. Raycast wheels have no rigid body and ignore it."
+    )
     variantSet "tire" = {
         "regolith" (
             prepend references = @lunco://components/mobility/tires/regolith.usda@</Tire>

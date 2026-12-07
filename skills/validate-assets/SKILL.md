@@ -321,7 +321,7 @@ the body </Rover> but no joint names it — it is a SEPARATE body held by nothin
 and will fall out of the vehicle. …
 ```
 
-The USD rules include `nested-body-no-joint` (error), `mass-without-collider` (error), `joint-target-not-a-body` (error), `joint-same-body` (error),
+The USD rules include `nested-body-no-joint` (error), `mass-without-collider` (error), `mass-contribution-with-collider` (error), `joint-target-not-a-body` (error), `joint-same-body` (error),
 `collision-enabled-without-api` (error for ordinary geometry; wheel realizations
 use their dedicated contract rules),
 `raycast-wheel-collision-contract` (error),

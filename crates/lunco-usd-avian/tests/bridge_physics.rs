@@ -7,7 +7,7 @@
 
 use avian3d::physics_transform::Position;
 use avian3d::prelude::*;
-use bevy::math::{DQuat, DVec3};
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use big_space::prelude::{BigSpace, CellCoord, FloatingOrigin, Grid};
@@ -897,7 +897,7 @@ fn reanchored_active_frame_seeds_existing_bodies_from_the_new_local_hierarchy() 
 }
 
 #[test]
-fn active_frame_handoff_is_transport_on_the_first_physics_read() {
+fn an_unstepped_body_keeps_its_authored_velocity_through_site_admission() {
     let mut app = make_app();
     app.insert_resource(Gravity(Vec3::ZERO));
     let root = shell(&mut app);
@@ -926,8 +926,9 @@ fn active_frame_handoff_is_transport_on_the_first_physics_read() {
         .id();
 
     // Seed in WorldRoot directly, then promote the site before any physics
-    // schedule read. This is the ordering produced while scene activation is
-    // held; a prior physics tick is not part of the transport contract.
+    // step. This is the ordering produced while scene activation is held. The
+    // body has not integrated, so its authored velocity is still expressed in
+    // its site's local axes and must not be rotated by the handoff.
     app.world_mut().run_schedule(FixedPostUpdate);
     assert!(
         app.world()
@@ -936,28 +937,18 @@ fn active_frame_handoff_is_transport_on_the_first_physics_read() {
     );
     let old_linear = app.world().get::<LinearVelocity>(body).unwrap().0;
     let old_angular = app.world().get::<AngularVelocity>(body).unwrap().0;
-    let frame_rotation = app
-        .world()
-        .get::<Transform>(site)
-        .unwrap()
-        .rotation
-        .as_dquat();
     app.world_mut().insert_resource(ActivePhysicsFrame(site));
     step(&mut app, 2);
 
     let actual_linear = app.world().get::<LinearVelocity>(body).unwrap().0;
     let actual_angular = app.world().get::<AngularVelocity>(body).unwrap().0;
     assert!(
-        (actual_linear.as_dvec3() - frame_rotation.inverse() * old_linear.as_dvec3()).length()
-            < 1.0e-6,
-        "first-read linear rebase failed: old={old_linear:?} expected={:?} actual={actual_linear:?}",
-        frame_rotation.inverse() * old_linear.as_dvec3()
+        (actual_linear - old_linear).length() < 1.0e-6,
+        "an unstepped body's linear velocity was rotated: old={old_linear:?} actual={actual_linear:?}"
     );
     assert!(
-        (actual_angular.as_dvec3() - frame_rotation.inverse() * old_angular.as_dvec3()).length()
-            < 1.0e-6,
-        "first-read angular rebase failed: old={old_angular:?} expected={:?} actual={actual_angular:?}",
-        frame_rotation.inverse() * old_angular.as_dvec3()
+        (actual_angular - old_angular).length() < 1.0e-6,
+        "an unstepped body's angular velocity was rotated: old={old_angular:?} actual={actual_angular:?}"
     );
 }
 

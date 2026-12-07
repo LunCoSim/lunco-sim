@@ -1925,7 +1925,7 @@ fn component_bundle_plan(edit_target, parent, name, bundle) {
         }
         ops.push(#{ SetAttribute: #{
             edit_target: edit_target, path: path, name: port_name,
-            type_name: "float", value: actuator.default_value.to_string(),
+            type_name: "double", value: actuator.default_value.to_string(),
         }});
     }
     let visual_paths = [];
@@ -2070,7 +2070,7 @@ fn component_bundle_update_plan(doc, edit_target, path, bundle, bindings) {
         if !bundle_value_matches(port.attrs[port_name], actuator.default_value) {
             ops.push(#{ SetAttribute: #{
                 edit_target: edit_target, path: path, name: port_name,
-                type_name: "float", value: actuator.default_value.to_string(),
+                type_name: "double", value: actuator.default_value.to_string(),
             }});
         }
     }

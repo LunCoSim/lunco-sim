@@ -271,7 +271,9 @@ an authored `physics:mass` owns the total mass of the colliders below it
 and an authored inertia, principal frame or centre on that part prim is
 rejected. A massed part therefore needs at least one enabled collider: UsdPhysics
 counts only enabled colliders toward a body's mass, so a massed part without one
-contributes nothing, and the `mass-without-collider` lint reports it. A
+contributes nothing, and the `mass-without-collider` lint reports it. An
+explicit `LunCoMassContributionAPI` point mass is the opposite case: it must
+contain no colliders (`mass-contribution-with-collider`). A
 vehicle whose root omits `physics:mass` gets its mass, centre and inertia from
 its parts. The bundle does not infer a rigid body or joint;
 use the explicit body/joint/mount planners when the part is movable. A
@@ -1021,13 +1023,14 @@ Admission and fixed preparation share the frame diagnostic owner; rejecting a
 frame must publish its diagnostic and hold at the boundary that observes it.
 
 The shared simulation uses Avian's native swept CCD and native contact solver.
-Verify the admitted `SweptCcd` filters: the native default covers static and
-kinematic targets; dynamic-to-dynamic sweeps need explicit admission. Use native
-collision filtering and current collider identities. Verify thin, rotating and
-offset compound contacts through production scenes before accepting behavior.
-
-Physical wheels retain their continuous-collision profile when the CCD field is
-omitted; an explicit `physxRigidBody:enableCCD` boolean is honored. Collider-axis
+Continuous collision resolves per body: `physxRigidBody:enableCCD` (swept CCD
+against every body) and `physxRigidBody:enableSpeculativeCCD`, then the scene's
+`lunco:physics:speculativeByDefault` (speculative only), then the simulator
+setting (speculative on, swept off by default). An authored `false` turns the
+mechanism off for that body; the scene's standard `physxScene:enableCCD = false`
+turns sweeping off for every body. Author `enableCCD = true` on thin or fast bodies;
+the physical wheel component already does. Verify thin, rotating and offset
+compound contacts through production scenes before accepting behavior. Collider-axis
 rotations consume the shared USD geometry orientation in native double
 precision; the visual child narrows that same basis at the rendering boundary.
 Malformed axes and stage conventions reject projection.
