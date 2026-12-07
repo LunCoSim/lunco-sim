@@ -13,7 +13,8 @@
 //! also makes the verb reachable from rhai / the HTTP API / MCP for free rather
 //! than trapping it behind a button.
 //!
-//! Authoring goes through `ApplyUsdOp`, never a direct ECS spawn: that is what
+//! Authoring goes through the simulation-owned `AddCameraPrim`, one
+//! `ApplyUsdOps` undo unit, never a direct ECS spawn: that is what
 //! puts the new camera in the journal, the undo stack, the save file and the
 //! network — an edit that bypasses it escapes all four.
 //!
@@ -26,30 +27,19 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::{Command, on_command, register_commands};
-use lunco_doc_bevy::DocumentRegistry;
 use lunco_render::SceneCamera;
 use lunco_time::{ControlAnimation, Playback, TransportMode};
 use lunco_usd_bevy_camera::camera_path::{AimMode, CameraPath};
 use lunco_usd_bevy_scene::UsdPrimPath;
-use lunco_usd_core::commands::ApplyUsdOp;
-use lunco_usd_document::document::UsdDocument;
-use lunco_usd_document::document::{LayerId, UsdOp};
 use lunco_usd_geometry::curve::{eval_curve, eval_curve_tangent};
 use lunco_viewport_core::SceneViewport;
 use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
 
-use super::authoring_paths::{join_prim, prim_exists};
 
 /// How many points to sample along a camera path when drawing it. The authored
 /// keys are the shot; this is just how finely the polyline approximates the
 /// interpolation between them.
 const PATH_SAMPLES: usize = 96;
-
-fn report_capture_failure(commands: &mut Commands, message: impl Into<String>) {
-    let message = message.into();
-    warn!("[cinematic] {message}");
-    lunco_core::trigger_runtime_error(commands, "camera-capture-failed", message);
-}
 
 /// The camera path the panel's transport drives.
 ///
@@ -258,10 +248,12 @@ fn span_of(q_playback: &Query<&Playback>, path: &CameraPath) -> Option<(f64, f64
 
 /// Capture the active viewport camera's pose as a new `def Camera` prim.
 ///
-/// Authored into [`LayerId::root`] — the authored scene, serialized on Save. A
-/// captured shot is a durable edit to the twin, unlike the gizmo/waypoint
-/// interactions that write the ephemeral `runtime` overlay and vanish.
-#[Command(default, simulation)]
+/// The window resolves the exposed camera's grid-absolute pose and sends it
+/// with the active USD document to the simulation-owned `AddCameraPrim`, which
+/// names and authors the prim into the root layer — the authored scene,
+/// serialized on Save. A captured shot is a durable edit to the twin, unlike the
+/// gizmo/waypoint interactions that write the ephemeral `runtime` overlay.
+#[Command(default, window)]
 pub struct AddCameraHere {
     /// Prim name for the new camera. `None` picks the first free `View_N`.
     pub name: Option<String>,
@@ -276,129 +268,47 @@ fn on_add_camera_here(
     q_grids: Query<&Grid>,
     q_spatial: Query<(Option<&CellCoord>, &Transform)>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    usd_registry: Res<DocumentRegistry<UsdDocument>>,
+    active: Res<lunco_core::ActiveCommandId>,
+    pending: Option<Res<lunco_api::executor::PendingApiRequest>>,
     mut commands: Commands,
-) {
+) -> Result<lunco_core::CommandOutcome, String> {
     // The viewport is the sole presentation owner. Resolve its entity and
     // validate the realized camera instead of selecting an arbitrary active
     // camera from the ECS query.
-    let Some(cam_entity) = viewport.exposed_camera() else {
-        report_capture_failure(&mut commands, "No exposed window camera to capture");
-        return;
-    };
-    let Some((_, _, _)) = q_cam
+    let cam_entity = viewport
+        .exposed_camera()
+        .ok_or_else(|| "No exposed window camera to capture".to_owned())?;
+    q_cam
         .get(cam_entity)
         .ok()
         .filter(|(_, cam, target)| cam.is_active && matches!(target, RenderTarget::Window(_)))
-    else {
-        report_capture_failure(&mut commands, "No active window camera to capture");
-        return;
-    };
+        .ok_or_else(|| "No active window camera to capture".to_owned())?;
 
     // Grid-ABSOLUTE pose. `world_pose` walks the grid hierarchy and returns the
     // authored frame directly — do NOT read the camera's `GlobalTransform`,
     // which is the render/floating-origin frame and would author a pose that
     // silently drifts with the origin (the camera-path frame contract).
-    let Some((pos, rot)) =
-        lunco_spatial::coords::world_pose(cam_entity, &q_parents, &q_grids, &q_spatial)
-            .ok()
-            .map(|(p, r)| (p.0, r.0))
-    else {
-        report_capture_failure(
-            &mut commands,
-            format!("Camera {cam_entity:?} has no resolvable grid pose"),
-        );
-        return;
-    };
+    let (pos, rot) = lunco_spatial::coords::world_pose(cam_entity, &q_parents, &q_grids, &q_spatial)
+        .map(|(p, r)| (p.0, r.0))
+        .map_err(|_| format!("Camera {cam_entity:?} has no resolvable grid pose"))?;
+    let doc_id = workspace
+        .and_then(|w| w.0.active_document)
+        .ok_or_else(|| "No active USD document to author into".to_owned())?;
 
-    let Some(doc) = workspace.and_then(|w| w.0.active_document) else {
-        report_capture_failure(&mut commands, "No active USD document to author into");
-        return;
+    let author = lunco_usd_commands::AddCameraPrim {
+        doc_id,
+        name: trigger.event().name.clone(),
+        translate: [pos.x, pos.y, pos.z],
+        rotate_xyz_degrees: lunco_usd_document::document::usd_rotate_xyz_degrees(rot),
     };
-    let Some(host) = usd_registry.host(doc) else {
-        report_capture_failure(
-            &mut commands,
-            format!("No USD authoring host for document {doc:?}"),
-        );
-        return;
-    };
-
-    let Some(root) =
-        lunco_usd_bevy_stage::layer_default_prim(host.document().data()).map(|p| format!("/{p}"))
-    else {
-        report_capture_failure(
-            &mut commands,
-            format!("Active USD document {doc:?} has no authored default prim"),
-        );
-        return;
-    };
-
-    // `AddPrim` on an existing prim is a rejection, not a merge — so find a free
-    // name rather than letting the op fail silently on the second capture.
-    let name = match &trigger.event().name {
-        Some(n) => n.clone(),
-        None => {
-            let mut n = 1;
-            loop {
-                let candidate = format!("View_{n}");
-                if !prim_exists(host, &join_prim(&root, &candidate)) {
-                    break candidate;
-                }
-                n += 1;
-                if n > 999 {
-                    report_capture_failure(
-                        &mut commands,
-                        "Could not find a free camera name after 999 attempts",
-                    );
-                    return;
-                }
-            }
-        }
-    };
-    let path = join_prim(&root, &name);
-    if prim_exists(host, &path) {
-        report_capture_failure(
-            &mut commands,
-            format!("A prim already exists at {path}; camera was not overwritten"),
-        );
-        return;
-    }
-
-    commands.trigger(ApplyUsdOp {
-        doc_id: doc,
-        parent_gen: None,
-        op: UsdOp::AddPrim {
-            edit_target: LayerId::root(),
-            parent_path: root,
-            name,
-            type_name: Some("Camera".to_string()),
-            reference: None,
-            reference_prim_path: None,
-        },
+    let active = active.as_ref().clone();
+    let correlation = pending
+        .map(|pending| pending.correlation_id)
+        .filter(|id| *id != 0);
+    commands.queue(move |world: &mut World| {
+        lunco_api::executor::trigger_command_with_context(world, author, active, correlation);
     });
-    // `SetTranslate`/`SetRotate`/`SetScale` synthesize `xformOpOrder` when the prim has
-    // none, which a just-created Camera never does — so the op stack comes out
-    // right without hand-authoring the token array.
-    commands.trigger(ApplyUsdOp {
-        doc_id: doc,
-        parent_gen: None,
-        op: UsdOp::SetTranslate {
-            edit_target: LayerId::root(),
-            path: path.clone(),
-            value: [pos.x, pos.y, pos.z],
-        },
-    });
-    commands.trigger(ApplyUsdOp {
-        doc_id: doc,
-        parent_gen: None,
-        op: UsdOp::SetRotate {
-            edit_target: LayerId::root(),
-            path: path.clone(),
-            value: lunco_usd_document::document::usd_rotate_xyz_degrees(rot),
-        },
-    });
-
-    info!("[cinematic] captured {path} at {pos:?}");
+    Ok(lunco_core::CommandOutcome::Pending)
 }
 
 register_commands!(on_add_camera_here);

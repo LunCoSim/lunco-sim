@@ -18,7 +18,6 @@ mod native_simulation_host;
 mod offscreen;
 mod render_settings;
 mod render_shutdown;
-mod save_scenario;
 mod ui;
 #[cfg(all(feature = "networking", not(target_family = "wasm")))]
 mod url_scheme;
@@ -28,7 +27,6 @@ pub use application::run_gui;
 pub use debug_console::initialize_windows_console;
 #[cfg(feature = "api-transport")]
 pub use offscreen::LunCoSimOffscreenPlugin;
-pub(crate) use save_scenario::SaveScenario;
 #[cfg(feature = "package-icons")]
 pub use ui::WindowIconBytes;
 pub use ui::{InitialScenePath, LunCoSimUiConfig, LunCoSimUiPlugin, add_runtime_ui_layer};
@@ -37,10 +35,4 @@ pub use ui::{InitialScenePath, LunCoSimUiConfig, LunCoSimUiPlugin, add_runtime_u
 #[cfg(feature = "package-icons")]
 pub fn window_icon_bytes() -> &'static [u8] {
     include_bytes!(concat!(env!("OUT_DIR"), "/luncosim-icon.rgba"))
-}
-
-pub(crate) fn register_save_scenario_command(app: &mut bevy::prelude::App) {
-    use lunco_api::executor::DeferredCommandAppExt;
-    save_scenario::register_all_commands(app);
-    app.register_deferred_command::<SaveScenario>();
 }

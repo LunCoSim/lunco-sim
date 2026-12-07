@@ -14,7 +14,7 @@ use lunco_scripting_rhai_runtime::commands::RunScenario;
 use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
 use lunco_workbench_widgets::UiIcon;
 
-use crate::SaveScenario;
+use lunco_luncosim_runtime::SaveScenario;
 
 /// One draft belongs to an exact runtime script and entity lease.
 #[derive(Default)]

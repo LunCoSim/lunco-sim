@@ -18,7 +18,7 @@ use bevy::prelude::*;
 /// Only doc-backed Twin scenes have an editable document. A raw-file scene is
 /// rejected terminally. Completion returns the USD owner's applied document and
 /// generation, or its authoring error; `SaveDocument` owns disk persistence.
-#[lunco_core::Command(window)]
+#[lunco_core::Command(simulation)]
 pub struct SaveScenario {
     /// The scripted entity whose live scenario source to persist onto its prim.
     /// Ownership-gated (same as `RunScenario`): saving a scenario is editing it.
@@ -93,3 +93,9 @@ fn on_save_scenario(
 }
 
 lunco_core::register_commands!(on_save_scenario);
+
+pub(crate) fn register(app: &mut App) {
+    use lunco_api::executor::DeferredCommandAppExt;
+    register_all_commands(app);
+    app.register_deferred_command::<SaveScenario>();
+}

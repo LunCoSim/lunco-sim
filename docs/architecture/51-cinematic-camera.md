@@ -123,8 +123,11 @@ The current editor supports the low-friction capture workflow:
 3. The command reads `world_pose`, not the camera-relative render frame or the
    persistent origin tracker
    `GlobalTransform`.
-4. It authors a `def Camera` and its transform through `ApplyUsdOp` in the root
-   layer, so the edit is saved and journaled rather than being an ECS-only spawn.
+4. The window-owned `AddCameraHere` sends that pose and the active USD document
+   to the simulation-owned `AddCameraPrim`, which picks the first free `View_N`
+   when no name is given, rejects an existing prim, and authors the `def Camera`
+   and its transform as one `ApplyUsdOps` undo unit in the root layer, so the
+   edit is saved and journaled rather than being an ECS-only spawn.
 
 The docked Cinematic panel also exposes path visibility and transport controls.
 The trajectory overlay samples the same evaluator as the runtime driver, draws
@@ -142,7 +145,8 @@ The overlay and `AddCameraHere` resolve the camera through
 `lunco_viewport_core::SceneViewport::active_camera`. They do not scan for the first active camera:
 render-to-texture and sensor cameras may be active for their own consumers, and
 entity order is not presentation ownership. If the viewport has no unique
-window camera, capture reports an error and the overlay does not guess.
+window camera, capture is rejected with a terminal command result and the
+overlay does not guess.
 
 Keep authoring controls separated:
 

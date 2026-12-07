@@ -70,6 +70,7 @@ lunco-usd-geometry = { path = "../lunco-usd-geometry" }
 lunco-usd-bevy-camera = { path = "../lunco-usd-bevy-camera" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 lunco-usd-bevy-twin = { path = "../lunco-usd-bevy-twin" }
+lunco-usd-commands = { path = "../lunco-usd-commands" }
 lunco-usd-core = { path = "../lunco-usd-core" }
 lunco-usd-document = { path = "../lunco-usd-document" }
 lunco-usd-viewport-core = { path = "../lunco-usd-viewport-core" }

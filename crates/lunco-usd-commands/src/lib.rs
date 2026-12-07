@@ -27,6 +27,8 @@
 //! without any central edit.
 
 mod authoring_preparation;
+mod camera_prim;
+pub use camera_prim::AddCameraPrim;
 
 use lunco_usd_document::document::UsdDocument;
 use std::collections::HashMap;
@@ -314,6 +316,7 @@ impl Plugin for UsdCommandsPlugin {
             Update,
             (drain_pending_usd_file_loads, drain_pending_usd_discards),
         );
+        camera_prim::register(app);
         app.register_deferred_command::<ApplyUsdOp>()
             .register_deferred_command::<ApplyUsdOps>()
             .register_deferred_command::<AttachComponent>()

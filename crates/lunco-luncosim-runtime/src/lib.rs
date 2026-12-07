@@ -17,6 +17,8 @@ use lunco_usd_bevy_stage::UsdStageAsset;
 use lunco_usd_bevy_stage::read::UsdReadObject;
 
 mod presentation_world;
+mod save_scenario;
+pub use save_scenario::SaveScenario;
 pub use presentation_world::{
     MirroredBody, PresentationFeed, PresentationLink, PresentationStep, PresentationThread,
     PresentationWorld, PresentationWorldStatus, SimulationEnd, StallPresentationWorld,
@@ -46,6 +48,7 @@ impl Default for LunCoSimRuntimePlugin {
 impl Plugin for LunCoSimRuntimePlugin {
     fn build(&self, app: &mut App) {
         install_build_identity(app);
+        save_scenario::register(app);
         app.add_plugins(lunco_luncosim_services::LunCoSimServicesPlugin {
             headless: self.headless,
             startup_scene: self.startup_scene.clone(),

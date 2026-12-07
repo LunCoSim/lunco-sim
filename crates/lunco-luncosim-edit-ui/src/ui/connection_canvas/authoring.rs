@@ -63,7 +63,7 @@ impl BindingPair {
 }
 
 /// Add a binding or replace one exact existing binding in one USD undo transaction.
-#[Command(simulation)]
+#[Command(window)]
 pub struct ApplyConnectionBinding {
     /// Exact view identity returned by InspectConnectionDiagram.
     pub view_id: u64,

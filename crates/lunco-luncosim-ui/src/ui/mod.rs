@@ -491,7 +491,6 @@ impl Plugin for LunCoSimUiPlugin {
 
         add_runtime_ui_layer(app);
         scene_presentation::install(app);
-        crate::register_save_scenario_command(app);
         // A windowed host requires a presentation contract. Authored tracks and
         // LocalEmbodiment cameras remain authoritative; the USD projection may add
         // one Twin-scoped presentation camera/light for a standalone assembly

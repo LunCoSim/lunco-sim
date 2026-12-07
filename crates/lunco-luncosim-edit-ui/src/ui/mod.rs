@@ -22,7 +22,6 @@ use lunco_workbench_help_ui::{
 };
 
 pub mod asset_visibility;
-pub(crate) mod authoring_paths;
 /// Unified human-facing authoring evidence: target chain, diagnostics, and
 /// reusable temporary inspection layers.
 pub mod authoring_review;
