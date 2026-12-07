@@ -196,6 +196,19 @@ impl SimSnapshots {
         self.cost
     }
 
+    /// Record a snapshot published by another World, in publication order.
+    /// A presentation World's replica receives the simulation's snapshots
+    /// here; it measures no publication cost.
+    pub fn receive(&mut self, snapshot: Arc<SimSnapshot>) {
+        self.previous = self.latest.replace(snapshot);
+    }
+
+    /// Drop the received snapshots, when the followed scene changes.
+    pub fn clear(&mut self) {
+        self.previous = None;
+        self.latest = None;
+    }
+
     fn publish(&mut self, snapshot: SimSnapshot, cost: Duration) {
         let bodies = snapshot.bodies.len();
         self.previous = self.latest.replace(Arc::new(snapshot));

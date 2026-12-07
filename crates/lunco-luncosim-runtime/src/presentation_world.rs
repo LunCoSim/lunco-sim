@@ -564,11 +564,11 @@ fn stage_identities(
 }
 
 /// The snapshot source of the presentation World and what it took from it.
+/// Drained snapshots go to this World's [`SimSnapshots`] replica, which
+/// window readers share with the mirror.
 #[derive(Resource)]
 struct SnapshotMirror {
     ring: SnapshotRing,
-    /// Newest snapshot drained from the ring.
-    latest: Option<Arc<SimSnapshot>>,
     /// Followed scene generation; snapshots of any other are ignored.
     followed: Option<u64>,
     /// Tick of the latest snapshot taken.
@@ -579,24 +579,33 @@ struct SnapshotMirror {
 }
 
 impl SnapshotMirror {
-    fn follow(&mut self, generation: Option<u64>) {
+    fn follow(&mut self, generation: Option<u64>, snapshots: &mut SimSnapshots) {
         self.followed = generation;
-        self.latest = None;
+        snapshots.clear();
         self.tick = None;
         self.bodies = 0;
         self.mirrored = 0;
         self.unmatched = 0;
     }
 
-    /// Drain the ring, keeping the newest snapshot, and return the tick
-    /// interval it was stepped at. Older entries are dropped unread: state is
-    /// latest-wins.
-    fn drain(&mut self) -> Option<f64> {
+    /// Drain the ring into `snapshots` and return the tick interval of the
+    /// newest. The ring keeps only the latest few, so state is latest-wins.
+    fn drain(&mut self, snapshots: &mut SimSnapshots) -> Option<f64> {
         while let Some(snapshot) = self.ring.pop() {
-            self.latest = Some(snapshot);
+            snapshots.receive(snapshot);
         }
-        self.latest.as_ref().map(|snapshot| snapshot.step_secs)
+        snapshots.latest().map(|snapshot| snapshot.step_secs)
     }
+}
+
+/// Run `f` with this World's snapshot mirror and its `SimSnapshots` replica.
+fn with_snapshot_mirror<T>(
+    world: &mut World,
+    f: impl FnOnce(&mut SnapshotMirror, &mut SimSnapshots) -> T,
+) -> T {
+    world.resource_scope(|world, mut mirror: Mut<SnapshotMirror>| {
+        f(&mut mirror, &mut world.resource_mut::<SimSnapshots>())
+    })
 }
 
 /// The presentation frame entity that mirrored body poses are expressed in.
@@ -633,7 +642,11 @@ enum MirrorSystems {
 fn take_latest_snapshot(world: &mut World) {
     let (snapshot, followed, taken) = {
         let mirror = world.resource::<SnapshotMirror>();
-        (mirror.latest.clone(), mirror.followed, mirror.tick)
+        (
+            world.resource::<SimSnapshots>().latest().cloned(),
+            mirror.followed,
+            mirror.tick,
+        )
     };
     let Some(snapshot) = snapshot else {
         return;
@@ -841,13 +854,13 @@ impl Plugin for PresentationPlugin {
         lunco_api::install_command_route(app, link.route);
         app.insert_resource(SnapshotMirror {
             ring: link.snapshots,
-            latest: None,
             followed: None,
             tick: None,
             bodies: 0,
             mirrored: 0,
             unmatched: 0,
         })
+        .init_resource::<SimSnapshots>()
         .insert_resource(FeedFollower {
             receiver: link.receiver,
             status: link.status,
@@ -1089,7 +1102,7 @@ impl FeedFollower {
     /// Step the fixed clock at the simulation's tick interval, so each fixed
     /// step eases over one simulated tick.
     fn follow_tick_interval(&mut self, world: &mut World) {
-        let step = world.resource_mut::<SnapshotMirror>().drain();
+        let step = with_snapshot_mirror(world, |mirror, snapshots| mirror.drain(snapshots));
         let Some(step) = step.filter(|step| step.is_finite() && *step > 0.0) else {
             return;
         };
@@ -1112,7 +1125,7 @@ impl FeedFollower {
                 .resource_mut::<Assets<UsdStageAsset>>()
                 .remove(stage.id());
         }
-        world.resource_mut::<SnapshotMirror>().follow(None);
+        with_snapshot_mirror(world, |mirror, snapshots| mirror.follow(None, snapshots));
         *world.resource_mut::<MirroredPoses>() = MirroredPoses::default();
         self.pending.clear();
         self.follow_error = None;
@@ -1134,9 +1147,7 @@ impl FeedFollower {
             warn!("[presentation] cannot follow scene generation {generation}: {error}");
             self.follow_error = Some(error);
         }
-        world
-            .resource_mut::<SnapshotMirror>()
-            .follow(Some(generation));
+        with_snapshot_mirror(world, |mirror, snapshots| mirror.follow(Some(generation), snapshots));
         self.followed = Some(followed);
     }
 

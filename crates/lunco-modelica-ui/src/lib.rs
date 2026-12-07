@@ -40,15 +40,6 @@ impl Plugin for ModelicaPlugin {
         if !app.is_plugin_added::<lunco_viz::LuncoVizPlugin>() {
             app.add_plugins(lunco_viz::LuncoVizPlugin);
         }
-        #[cfg(feature = "scripting")]
-        if !app.is_plugin_added::<lunco_scripting_rhai_runtime::LunCoScriptingRhaiRuntimePlugin>() {
-            app.add_plugins(lunco_scripting_rhai_runtime::LunCoScriptingRhaiRuntimePlugin);
-        }
-        #[cfg(feature = "scripting")]
-        if !app.is_plugin_added::<lunco_scripting_rhai::LunCoScriptingRhaiPlugin>() {
-            app.add_plugins(lunco_scripting_rhai::LunCoScriptingRhaiPlugin);
-        }
-
         app.add_plugins(ui::ModelicaUiPlugin);
         app.add_plugins(lunco_doc_bevy::ViewSyncPlugin);
 

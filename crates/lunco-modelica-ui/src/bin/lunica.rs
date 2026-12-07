@@ -112,6 +112,15 @@ fn main() {
         lunco_modelica_core::ModelicaCorePlugin,
         lunco_modelica_execution::ModelicaExecutionPlugin,
     ));
+    // The windowed workbench's in-app Rhai runtime: scenarios, hot reload and
+    // the `cmd()` bridge.
+    #[cfg(all(feature = "ui", feature = "scripting"))]
+    if !headless {
+        app.add_plugins((
+            lunco_scripting_rhai_runtime::LunCoScriptingRhaiRuntimePlugin,
+            lunco_scripting_rhai::LunCoScriptingRhaiPlugin,
+        ));
+    }
 
     // GUI (native windowed, or wasm — always windowed). The whole workbench:
     // WorkbenchPlugin + ModelicaPlugin + clipboard and autosave. The same
