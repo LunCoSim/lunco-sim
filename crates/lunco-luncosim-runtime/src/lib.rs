@@ -20,7 +20,8 @@ mod presentation_world;
 mod save_scenario;
 pub use save_scenario::SaveScenario;
 pub use presentation_world::{
-    MirroredBody, PresentationFeed, PresentationLink, PresentationStep, PresentationThread,
+    MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin, PresentationStep,
+    PresentationThread,
     PresentationWorld, PresentationWorldStatus, SimulationEnd, StallPresentationWorld,
     forward_event_to_presentation, install_presentation_feed, presentation_channel,
 };

@@ -313,9 +313,12 @@ the stage that moves it.
      `UsdProjectionPlugin`. It never reads the simulation `World`:
      `presentation_channel` creates a `PresentationFeed` that the simulation
      `App` installs with `install_presentation_feed`, and a
-     `PresentationLink` the presentation World drains in
-     `PresentationWorld::step`. A host may call `step` in turn after each
-     simulation update or run it on a thread (stage 6).
+     `PresentationLink` that `PresentationPlugin` installs into another
+     `App`: it drains the feed in `First`, mirrors snapshots on fixed steps
+     and reports its status in `Last`. `PresentationWorld` steps such an
+     `App` for a host that calls `step` in turn after each simulation update
+     or runs it on a thread (stage 6); a windowed host installs the same
+     plugin in its own `App`.
    - Feed. `Last` systems publish ordered messages on one channel: each
      committed generation outside a scene transition, with a clone of the
      admitted `UsdStageAsset`; the simulation ids of that stage's prims at

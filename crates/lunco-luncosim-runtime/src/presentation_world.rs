@@ -5,11 +5,13 @@
 //! simulation `App` installs the [`PresentationFeed`] end with
 //! [`install_presentation_feed`]; its `Last` systems publish the committed
 //! scene, the simulation identities of that scene's prims, the render-quality
-//! catalog and the latest [`SimSnapshot`]. [`PresentationWorld`] owns a second
-//! `App` on the other end. It never reads the simulation `World`, so it can be
-//! stepped on another thread ([`PresentationThread`]) or in turn on the same
-//! thread ([`PresentationWorld::step`]). Nothing flows back except
-//! [`PresentationWorldStatus`], which the feed serves to simulation readers.
+//! catalog and the latest [`SimSnapshot`]. [`PresentationPlugin`] installs the
+//! other end into a second `App`, which never reads the simulation `World`:
+//! [`PresentationWorld`] steps such an `App` on another thread
+//! ([`PresentationThread`]) or in turn on the same thread
+//! ([`PresentationWorld::step`]), and a windowed host runs it as its own
+//! `App`. Nothing flows back except [`PresentationWorldStatus`], which the
+//! feed serves to simulation readers.
 //!
 //! - Transport. Neither side waits on the other. Snapshots and status travel
 //!   through bounded `crossbeam_queue::ArrayQueue` rings: the writer
@@ -770,58 +772,42 @@ struct FollowedScene {
     stage: Option<Handle<UsdStageAsset>>,
 }
 
-/// Whether the simulation end of the boundary is still open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PresentationStep {
-    /// The presentation World updated.
-    Updated,
-    /// The simulation dropped its end of the feed.
-    Closed,
+/// Installs the presentation end of the boundary into an `App`. It drains the
+/// feed in `First`, mirrors the latest snapshot on each fixed step and reports
+/// its status in `Last`, so the same boundary serves a manually stepped
+/// [`PresentationWorld`] and a windowed host. The host adds the plugins the
+/// boundary presents with: USD projection and stage replay, the BigSpace
+/// grids, transform interpolation and the API executor.
+pub struct PresentationPlugin {
+    link: std::sync::Mutex<Option<PresentationLink>>,
 }
 
-/// The presentation `App` and what it has taken from the feed.
-pub struct PresentationWorld {
-    app: App,
-    receiver: Receiver<FeedMessage>,
-    status: StatusRing,
-    offered: Option<u64>,
-    followed: Option<FollowedScene>,
-    follow_error: Option<String>,
-    /// Simulation identity of each prim path of the followed stage that is not
-    /// bound to a presentation entity yet.
-    pending: HashMap<String, GlobalEntityId>,
-    updates: u64,
-    stall: Option<Duration>,
-    stalls_completed: u64,
-    /// Pose failure last reported to the log.
-    reported_pose_failure: Option<String>,
-    stage_ops_applied: u64,
-    stage_replacements: u64,
-    stage_error: Option<String>,
-    mounts_retired_at_transition: u64,
+impl PresentationPlugin {
+    /// The plugin for one presentation end.
+    pub fn new(link: PresentationLink) -> Self {
+        Self {
+            link: std::sync::Mutex::new(Some(link)),
+        }
+    }
 }
 
-impl PresentationWorld {
-    /// Build the presentation World on the thread that will step it. The
-    /// process host owns the logger and the task pools, so build the
-    /// simulation `App` first. Each presentation update advances its clock by
-    /// `update_duration`. Each fixed step of its clock takes the latest
-    /// snapshot; the fixed timestep follows the simulation's tick interval.
-    pub fn new(link: PresentationLink, update_duration: Duration) -> std::io::Result<Self> {
-        let mut app = lunco_luncosim_core::build_secondary_core_app()?;
-        lunco_luncosim_simulation::add_big_space_plugins(&mut app);
-        app.add_plugins((
-            lunco_usd_bevy::UsdProjectionPlugin,
-            lunco_usd_bevy_runtime_core::UsdStageReplayPlugin,
-            TransformInterpolationPlugin::default(),
-            lunco_api::ApiExecutorPlugin,
-        ));
-        register_all_commands(&mut app);
+impl Plugin for PresentationPlugin {
+    fn build(&self, app: &mut App) {
+        let Some(link) = self
+            .link
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        else {
+            error!("[presentation] a presentation end can be installed into one App only");
+            return;
+        };
+        register_all_commands(app);
         app.init_resource::<lunco_api::ApiQueryRegistry>();
         app.world_mut()
             .resource_mut::<lunco_api::ApiQueryRegistry>()
             .register(ReadPresentationAttribute);
-        lunco_api::install_command_route(&mut app, link.route);
+        lunco_api::install_command_route(app, link.route);
         app.insert_resource(SnapshotMirror {
             ring: link.snapshots,
             latest: None,
@@ -830,6 +816,22 @@ impl PresentationWorld {
             bodies: 0,
             mirrored: 0,
             unmatched: 0,
+        })
+        .insert_resource(FeedFollower {
+            receiver: link.receiver,
+            status: link.status,
+            closed: false,
+            offered: None,
+            followed: None,
+            follow_error: None,
+            pending: HashMap::new(),
+            updates: 0,
+            stalls_completed: 0,
+            reported_pose_failure: None,
+            stage_ops_applied: 0,
+            stage_replacements: 0,
+            stage_error: None,
+            mounts_retired_at_transition: 0,
         })
         .init_resource::<MirroredFrame>()
         .init_resource::<MirroredPoses>()
@@ -851,6 +853,7 @@ impl PresentationWorld {
             )
                 .chain(),
         )
+        .add_systems(First, drain_presentation_feed)
         .add_systems(
             FixedUpdate,
             (
@@ -859,29 +862,74 @@ impl PresentationWorld {
                 check_mirrored_poses.in_set(MirrorSystems::Check),
             ),
         )
+        .add_systems(Last, report_presentation_status);
+    }
+}
+
+/// Take everything the feed published, bind the identities it carried and
+/// follow the simulation's tick interval.
+fn drain_presentation_feed(world: &mut World) {
+    world.resource_scope(|world, mut follower: Mut<FeedFollower>| {
+        loop {
+            match follower.receiver.try_recv() {
+                Ok(message) => follower.receive(world, message),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    follower.closed = true;
+                    break;
+                }
+            }
+        }
+        follower.bind_identities(world);
+        follower.follow_tick_interval(world);
+    });
+}
+
+fn report_presentation_status(world: &mut World) {
+    world.resource_scope(|world, mut follower: Mut<FeedFollower>| {
+        follower.updates += 1;
+        follower.report_with(world, false);
+    });
+}
+
+/// Whether the simulation end of the boundary is still open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentationStep {
+    /// The presentation World updated.
+    Updated,
+    /// The simulation dropped its end of the feed.
+    Closed,
+}
+
+/// A presentation `App` stepped by its caller.
+pub struct PresentationWorld {
+    app: App,
+    stall: Option<Duration>,
+}
+
+impl PresentationWorld {
+    /// Build the presentation World on the thread that will step it. The
+    /// process host owns the logger and the task pools, so build the
+    /// simulation `App` first. Each presentation update advances its clock by
+    /// `update_duration`. Each fixed step of its clock takes the latest
+    /// snapshot; the fixed timestep follows the simulation's tick interval.
+    pub fn new(link: PresentationLink, update_duration: Duration) -> std::io::Result<Self> {
+        let mut app = lunco_luncosim_core::build_secondary_core_app()?;
+        lunco_luncosim_simulation::add_big_space_plugins(&mut app);
+        app.add_plugins((
+            lunco_usd_bevy::UsdProjectionPlugin,
+            lunco_usd_bevy_runtime_core::UsdStageReplayPlugin,
+            TransformInterpolationPlugin::default(),
+            lunco_api::ApiExecutorPlugin,
+            PresentationPlugin::new(link),
+        ))
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             update_duration,
         ))
         .insert_resource(Time::<Fixed>::from_duration(update_duration));
         app.finish();
         app.cleanup();
-        Ok(Self {
-            app,
-            receiver: link.receiver,
-            status: link.status,
-            offered: None,
-            followed: None,
-            follow_error: None,
-            pending: HashMap::new(),
-            updates: 0,
-            stall: None,
-            stalls_completed: 0,
-            reported_pose_failure: None,
-            stage_ops_applied: 0,
-            stage_replacements: 0,
-            stage_error: None,
-            mounts_retired_at_transition: 0,
-        })
+        Ok(Self { app, stall: None })
     }
 
     /// The presentation `App`.
@@ -889,31 +937,18 @@ impl PresentationWorld {
         &self.app
     }
 
-    /// Take everything the feed published, update the presentation `App` and
-    /// report the status. A requested stall is returned by
+    /// Update the presentation `App`, which takes everything the feed
+    /// published and reports the status. A requested stall is returned by
     /// [`Self::take_stall`] for the caller to serve.
     pub fn step(&mut self) -> PresentationStep {
-        loop {
-            match self.receiver.try_recv() {
-                Ok(message) => self.receive(message),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return PresentationStep::Closed,
-            }
-        }
-        self.bind_identities();
-        self.follow_tick_interval();
         self.app.update();
-        self.updates += 1;
-        if let Some(stall) = self
-            .app
-            .world_mut()
-            .resource_mut::<RequestedStall>()
-            .0
-            .take()
-        {
+        let world = self.app.world_mut();
+        if world.resource::<FeedFollower>().closed {
+            return PresentationStep::Closed;
+        }
+        if let Some(stall) = world.resource_mut::<RequestedStall>().0.take() {
             self.stall = Some(stall);
         }
-        self.report();
         PresentationStep::Updated
     }
 
@@ -921,22 +956,58 @@ impl PresentationWorld {
     /// until [`Self::end_stall`].
     pub fn take_stall(&mut self) -> Option<Duration> {
         let stall = self.stall.take()?;
-        self.report_with(true);
+        self.report(true);
         Some(stall)
     }
 
     /// Record that a stall from [`Self::take_stall`] has ended.
     pub fn end_stall(&mut self) {
-        self.stalls_completed += 1;
-        self.report();
+        self.app
+            .world_mut()
+            .resource_mut::<FeedFollower>()
+            .stalls_completed += 1;
+        self.report(false);
     }
 
-    fn receive(&mut self, message: FeedMessage) {
+    fn report(&mut self, stalled: bool) {
+        self.app
+            .world_mut()
+            .resource_scope(|world, mut follower: Mut<FeedFollower>| {
+                follower.report_with(world, stalled);
+            });
+    }
+}
+
+/// What the presentation World has taken from the feed.
+#[derive(Resource)]
+struct FeedFollower {
+    receiver: Receiver<FeedMessage>,
+    status: StatusRing,
+    /// The simulation dropped its end of the feed.
+    closed: bool,
+    offered: Option<u64>,
+    followed: Option<FollowedScene>,
+    follow_error: Option<String>,
+    /// Simulation identity of each prim path of the followed stage that is not
+    /// bound to a presentation entity yet.
+    pending: HashMap<String, GlobalEntityId>,
+    updates: u64,
+    stalls_completed: u64,
+    /// Pose failure last reported to the log.
+    reported_pose_failure: Option<String>,
+    stage_ops_applied: u64,
+    stage_replacements: u64,
+    stage_error: Option<String>,
+    mounts_retired_at_transition: u64,
+}
+
+impl FeedFollower {
+    fn receive(&mut self, world: &mut World, message: FeedMessage) {
         match message {
             FeedMessage::Scene { generation, scene } => {
-                self.retire_scene();
+                self.retire_scene(world);
                 self.offered = Some(generation);
-                self.mount_scene(generation, scene);
+                self.mount_scene(world, generation, scene);
             }
             FeedMessage::Identities { generation, rows } => {
                 if self.followed.as_ref().map(|scene| scene.generation) == Some(generation) {
@@ -944,13 +1015,12 @@ impl PresentationWorld {
                 }
             }
             FeedMessage::RenderQuality { profiles, settings } => {
-                let world = self.app.world_mut();
                 world.insert_resource(profiles);
                 world.insert_resource(settings);
             }
             FeedMessage::StageOps { generation, ops } => {
                 if let Some(stage) = self.followed_stage(generation) {
-                    self.replay_stage_ops(stage, &ops);
+                    self.replay_stage_ops(world, stage, &ops);
                 }
             }
             FeedMessage::StageReplaced {
@@ -958,16 +1028,15 @@ impl PresentationWorld {
                 snapshot,
             } => {
                 if let Some(stage) = self.followed_stage(generation) {
-                    self.replace_stage(stage, snapshot);
+                    self.replace_stage(world, stage, snapshot);
                 }
             }
             FeedMessage::Event(event) => {
-                let world = self.app.world_mut();
                 (event.0)(world);
                 let retire =
                     std::mem::take(&mut world.resource_mut::<SimulationEdges>().retire_mount);
                 if retire && self.followed.is_some() {
-                    self.retire_scene();
+                    self.retire_scene(world);
                     self.mounts_retired_at_transition += 1;
                 }
             }
@@ -976,8 +1045,7 @@ impl PresentationWorld {
 
     /// Step the fixed clock at the simulation's tick interval, so each fixed
     /// step eases over one simulated tick.
-    fn follow_tick_interval(&mut self) {
-        let world = self.app.world_mut();
+    fn follow_tick_interval(&mut self, world: &mut World) {
         let step = world.resource_mut::<SnapshotMirror>().drain();
         let Some(step) = step.filter(|step| step.is_finite() && *step > 0.0) else {
             return;
@@ -989,11 +1057,10 @@ impl PresentationWorld {
         }
     }
 
-    fn retire_scene(&mut self) {
+    fn retire_scene(&mut self, world: &mut World) {
         let Some(scene) = self.followed.take() else {
             return;
         };
-        let world = self.app.world_mut();
         world.resource_mut::<SceneMountState>().begin_replacement();
         lunco_core::run_scene_teardown_with_entities(world, scene.root);
         if let Some(stage) = scene.stage {
@@ -1010,28 +1077,27 @@ impl PresentationWorld {
         world.resource_mut::<FollowedStage>().0 = None;
     }
 
-    fn mount_scene(&mut self, generation: u64, scene: Result<Option<SceneHandover>, String>) {
+    fn mount_scene(&mut self, world: &mut World, generation: u64, scene: Result<Option<SceneHandover>, String>) {
         let mut followed = FollowedScene {
             generation,
             root: None,
             stage: None,
         };
         let mounted = scene.and_then(|scene| match scene {
-            Some(scene) => self.mount(scene, &mut followed),
+            Some(scene) => self.mount(world, scene, &mut followed),
             None => Ok(()),
         });
         if let Err(error) = mounted {
             warn!("[presentation] cannot follow scene generation {generation}: {error}");
             self.follow_error = Some(error);
         }
-        self.app
-            .world_mut()
+        world
             .resource_mut::<SnapshotMirror>()
             .follow(Some(generation));
         self.followed = Some(followed);
     }
 
-    fn mount(&mut self, scene: SceneHandover, followed: &mut FollowedScene) -> Result<(), String> {
+    fn mount(&mut self, world: &mut World, scene: SceneHandover, followed: &mut FollowedScene) -> Result<(), String> {
         let recipe = scene
             .stage
             .recipe
@@ -1039,7 +1105,6 @@ impl PresentationWorld {
             .ok_or_else(|| "the handed-over stage has no layer recipe".to_string())?;
         let canonical = CanonicalStage::from_recipe(&recipe)
             .map_err(|error| format!("cannot open the presentation stage: {error}"))?;
-        let world = self.app.world_mut();
         let stage = world
             .resource_mut::<Assets<UsdStageAsset>>()
             .add(scene.stage);
@@ -1082,8 +1147,7 @@ impl PresentationWorld {
     }
 
     /// Replay the simulation's incremental edits on the presentation stage.
-    fn replay_stage_ops(&mut self, stage: AssetId<UsdStageAsset>, ops: &[UsdOp]) {
-        let world = self.app.world_mut();
+    fn replay_stage_ops(&mut self, world: &mut World, stage: AssetId<UsdStageAsset>, ops: &[UsdOp]) {
         for op in ops {
             if let Err(error) = lunco_usd_bevy_runtime_core::replay_stage_op(world, stage, op) {
                 self.report_stage_error(error);
@@ -1096,6 +1160,7 @@ impl PresentationWorld {
     /// Replace the presentation stage with the simulation's live stage.
     fn replace_stage(
         &mut self,
+        world: &mut World,
         stage: AssetId<UsdStageAsset>,
         snapshot: Result<CanonicalStageRecipeSnapshot, String>,
     ) {
@@ -1105,7 +1170,7 @@ impl PresentationWorld {
                 CanonicalStage::from_recipe(&recipe).map_err(|error| error.to_string())
             })
             .and_then(|replacement| {
-                lunco_usd_bevy_runtime_core::replace_stage(self.app.world_mut(), stage, replacement)
+                lunco_usd_bevy_runtime_core::replace_stage(world, stage, replacement)
             });
         match replaced {
             Ok(()) => self.stage_replacements += 1,
@@ -1120,7 +1185,7 @@ impl PresentationWorld {
 
     /// Give each projected presentation prim the identity the simulation
     /// assigned to the same prim path.
-    fn bind_identities(&mut self) {
+    fn bind_identities(&mut self, world: &mut World) {
         let Some(stage) = self
             .followed
             .as_ref()
@@ -1132,7 +1197,6 @@ impl PresentationWorld {
         if self.pending.is_empty() {
             return;
         }
-        let world = self.app.world_mut();
         let mut prims = world.query::<(Entity, &UsdPrimPath)>();
         let bound: Vec<(Entity, GlobalEntityId)> = prims
             .iter(world)
@@ -1144,17 +1208,12 @@ impl PresentationWorld {
         }
     }
 
-    fn report(&mut self) {
-        self.report_with(false);
-    }
-
-    fn report_with(&mut self, stalled: bool) {
+    fn report_with(&mut self, world: &mut World, stalled: bool) {
         let stage = self
             .followed
             .as_ref()
             .and_then(|scene| scene.stage.as_ref())
             .map(Handle::id);
-        let world = self.app.world_mut();
         let scene_roots = world
             .query_filtered::<(), With<UsdSceneRoot>>()
             .iter(world)
