@@ -4,8 +4,8 @@
 // projection, mirrors every body of the latest snapshot and poses it through
 // its own grids with the physics writeback conversion. A stalled
 // presentation World must not hold simulation ticks, a runtime edit of the
-// scene document must reach the presentation stage, and a restart must
-// retire the previous mount.
+// scene document must reach the presentation stage, and the forwarded start
+// edge of a restart must retire the previous mount.
 const TEST_KIND = "headless";
 const VERDICT_CHANNEL = "PRESENTATION_WORLD";
 // The presentation World runs at its own wall-clock cadence while the
@@ -49,6 +49,23 @@ fn following(status, generation) {
         && status.ease_alpha != ()
         && status.ease_alpha >= 0.0 && status.ease_alpha <= 1.0
         && status.eased_bodies == status.mirrored_bodies
+}
+
+// Every forwarded scene transition that started has completed, none failed,
+// the restart's start edge retired the mount it tore down, and the
+// simulation lifecycle edge reached the presentation World.
+fn transitions_settled(status) {
+    status.transitions_started >= 1
+        && status.transitions_completed == status.transitions_started
+        && status.transitions_failed == 0
+        && status.mounts_retired_at_transition >= 1
+        && status.simulation_lifecycle != ()
+}
+
+fn unsettled(status) {
+    let copy = status;
+    copy.transitions_completed = 0;
+    copy
 }
 
 fn displaced(status) {
@@ -102,6 +119,11 @@ fn on_tick(me, ctx) {
                         + this.generation),
                 t_true(status.scene_roots == 1,
                     "the restart retired the previous presentation mount: " + describe(status)),
+                t_true(transitions_settled(status),
+                    "the simulation's transition and lifecycle edges reached the presentation World: "
+                        + describe(status)),
+                t_true(!transitions_settled(unsettled(status)),
+                    "a transition that started without completing does not satisfy the gate"),
                 t_true(!following(status, "1"),
                     "a status of the current generation does not satisfy an older one"),
                 t_true(!following(displaced(status), this.generation),

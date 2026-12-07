@@ -541,6 +541,28 @@ impl ApiQueryProvider for PresentationWorldStatusProvider {
                     .clone()
                     .map_or(ApiValue::Unit, ApiValue::str),
             ),
+            (
+                "transitions_started",
+                ApiValue::UInt(status.transitions_started),
+            ),
+            (
+                "transitions_completed",
+                ApiValue::UInt(status.transitions_completed),
+            ),
+            (
+                "transitions_failed",
+                ApiValue::UInt(status.transitions_failed),
+            ),
+            (
+                "mounts_retired_at_transition",
+                ApiValue::UInt(status.mounts_retired_at_transition),
+            ),
+            (
+                "simulation_lifecycle",
+                status
+                    .simulation_lifecycle
+                    .map_or(ApiValue::Unit, |edge| ApiValue::str(edge.telemetry_name())),
+            ),
         ])))
     }
 }

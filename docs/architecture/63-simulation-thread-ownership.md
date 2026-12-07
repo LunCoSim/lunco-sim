@@ -329,8 +329,10 @@ the stage that moves it.
      full ring drops its oldest entry, and the reader drains to the newest.
      A snapshot crosses as an `Arc`, so body rows are never copied. The
      snapshot ring is drained after the channel.
-   - Scene following. A new generation retires the previous mount through
-     `run_scene_teardown_with_entities` and mounts the handed-over stage. The
+   - Scene following. The forwarded `SceneTransitionStarted` retires the
+     mount through `run_scene_teardown_with_entities`, as does a new
+     generation that arrives with a mount still in place; the generation
+     then mounts the handed-over stage. The
      presentation World opens its own canonical stage from the same layer
      recipe and announces the stage as loaded, so the projector admits its
      descendants. A cleared scene mounts nothing.
@@ -438,8 +440,10 @@ the stage that moves it.
      `query()` rejects it and that the first answer is `pending`. It removes
      the attribute and checks that a stage replacement carried the removal,
      and checks that a read of a missing attribute is rejected.
-     Finally it restarts the scene and checks that the old mount retired and
-     the new generation is mirrored. Every mirrored body must be posed within 1 mm and eased between
+     Finally it restarts the scene and checks that the old mount retired on
+     the forwarded start edge, that every forwarded transition completed
+     (one that started without completing must fail the check), that the
+     lifecycle edge arrived, and that the new generation is mirrored. Every mirrored body must be posed within 1 mm and eased between
      two captured endpoints with a fraction in [0, 1]; a larger error or a
      fraction outside that range must fail the check. Presentation waits are bounded in wall-clock
      seconds because the manually stepped simulation outruns the presentation
@@ -472,17 +476,27 @@ the stage that moves it.
       resolves the drilled class or the class picker before sending them.
       `LunarSun` carries only physical sun calibration; camera exposure is
       presentation state that `apply_authored_env` puts on each camera.
-      Remaining: the Modelica workbench's document, Fast Run and experiment
-      commands and the workbench file commands.
-   2. Feeds the window reads: lifecycle, readiness, fault, transition and
-      script-retirement events (the guided HUD retires a script's card when
-      its `ScriptedModel` is removed); clocks; exposures; Modelica rows and telemetry signals;
+   2. Feeds the window reads. Done: `forward_event_to_presentation::<E>`
+      observes `E` in the simulation World and sends a clone on the ordered
+      feed channel; the presentation World triggers it after every message
+      published before it. `install_presentation_feed` forwards
+      `SceneTransitionStarted`, `SceneTransitionCompleted`,
+      `SceneTransitionFailed` and `SimulationLifecycleChanged`. The
+      presentation World retires its mount on the start edge, when the
+      simulation begins tearing that scene down, and reports the edges in its
+      status. Remaining: readiness, fault and script-retirement events (the
+      guided HUD retires a script's card when its `ScriptedModel` is
+      removed), forwarded by the GUI host for its window consumers; clocks; exposures; Modelica rows and telemetry signals;
       celestial bodies and mirrored collider shapes for camera and placement
       casts.
    3. Workspace and documents: one `WorkspaceResource` owner with a replica;
       the USD editors and prim tree read the window's read-only stage and
       edit through routed commands; Modelica, Rhai and SysML documents are
-      served by routed queries.
+      served by routed queries. The Modelica workbench's document commands
+      (undo, redo, save, format, diagram edits, scratch and duplicate
+      models), Fast Run, experiments and the workbench file commands move
+      with their document registries, since each acts on a document and on
+      the editor buffer that shows it.
    4. Cutover: the GUI builds the window World from `PresentationWorld` with
       the window, render and UI plugins, runs the simulation `App` on its own
       thread with the headless runner, and deletes the simulation service in

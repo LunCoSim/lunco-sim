@@ -22,7 +22,7 @@ pub use save_scenario::SaveScenario;
 pub use presentation_world::{
     MirroredBody, PresentationFeed, PresentationLink, PresentationStep, PresentationThread,
     PresentationWorld, PresentationWorldStatus, SimulationEnd, StallPresentationWorld,
-    install_presentation_feed, presentation_channel,
+    forward_event_to_presentation, install_presentation_feed, presentation_channel,
 };
 
 const TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET: &str = "celestial.globe_lod.max_resident_mesh_bytes";

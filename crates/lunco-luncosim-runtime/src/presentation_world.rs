@@ -18,9 +18,12 @@
 //!   Ordered messages use an unbounded `crossbeam_channel`. No lock is taken.
 //! - Scene. A committed generation outside a scene transition hands over a
 //!   clone of the admitted [`UsdStageAsset`]. The presentation World opens its
-//!   own canonical stage from the same layer recipe; a newer generation, a
-//!   restart or a clear retires the previous mount through the shared scene
-//!   teardown.
+//!   own canonical stage from the same layer recipe. The forwarded start edge
+//!   of a simulation scene transition retires the mount through the shared
+//!   scene teardown, as does a newer generation offered over a live mount.
+//! - Events. [`forward_event_to_presentation`] sends a clone of each chosen
+//!   simulation event on the ordered channel; the presentation World triggers
+//!   it in feed order.
 //! - Identity. The presentation World never mints a `GlobalEntityId`. The feed
 //!   sends the simulation's id of each prim of the followed stage, and the
 //!   presentation World binds it to its own entity at the same prim path.
@@ -125,6 +128,59 @@ pub struct PresentationWorldStatus {
     pub stage_replacements: u64,
     /// Why the latest stage edit could not be mirrored.
     pub stage_error: Option<String>,
+    /// Simulation scene transitions that started, as forwarded to the
+    /// presentation World.
+    pub transitions_started: u64,
+    /// Simulation scene transitions that completed.
+    pub transitions_completed: u64,
+    /// Simulation scene transitions that failed.
+    pub transitions_failed: u64,
+    /// Mounts the presentation World retired when a simulation transition
+    /// started tearing down the scene they showed.
+    pub mounts_retired_at_transition: u64,
+    /// The latest simulation lifecycle edge.
+    pub simulation_lifecycle: Option<lunco_time::SimulationLifecycleTransition>,
+}
+
+/// Simulation edges the presentation World observed from the feed.
+#[derive(Resource, Default)]
+struct SimulationEdges {
+    started: u64,
+    completed: u64,
+    failed: u64,
+    lifecycle: Option<lunco_time::SimulationLifecycleTransition>,
+    /// A transition started: the followed mount shows a scene the simulation
+    /// is tearing down.
+    retire_mount: bool,
+}
+
+fn observe_transition_started(
+    _: On<lunco_core::SceneTransitionStarted>,
+    mut edges: ResMut<SimulationEdges>,
+) {
+    edges.started += 1;
+    edges.retire_mount = true;
+}
+
+fn observe_transition_completed(
+    _: On<lunco_core::SceneTransitionCompleted>,
+    mut edges: ResMut<SimulationEdges>,
+) {
+    edges.completed += 1;
+}
+
+fn observe_transition_failed(
+    _: On<lunco_core::SceneTransitionFailed>,
+    mut edges: ResMut<SimulationEdges>,
+) {
+    edges.failed += 1;
+}
+
+fn observe_simulation_lifecycle(
+    event: On<lunco_time::SimulationLifecycleChanged>,
+    mut edges: ResMut<SimulationEdges>,
+) {
+    edges.lifecycle = Some(event.event().transition);
 }
 /// The scene a committed generation hands to the presentation World.
 struct SceneHandover {
@@ -158,6 +214,29 @@ enum FeedMessage {
         generation: u64,
         snapshot: Result<CanonicalStageRecipeSnapshot, String>,
     },
+    /// A simulation event, triggered in the presentation World in feed order.
+    Event(ForwardedEvent),
+}
+
+/// A clone of a simulation event that triggers it in the receiving World.
+struct ForwardedEvent(Box<dyn FnOnce(&mut World) + Send>);
+
+/// Send every `E` the simulation World triggers to the presentation World,
+/// which triggers it in feed order, after the messages published before it.
+/// [`install_presentation_feed`] forwards the scene-transition and simulation
+/// lifecycle edges; a host adds the events its window consumers observe.
+/// Call it after [`install_presentation_feed`].
+pub fn forward_event_to_presentation<E>(app: &mut App)
+where
+    E: Event + Clone,
+    for<'a> E::Trigger<'a>: Default,
+{
+    app.add_observer(|event: On<E>, mut feed: ResMut<PresentationFeed>| {
+        let event = event.event().clone();
+        feed.send(FeedMessage::Event(ForwardedEvent(Box::new(
+            move |world: &mut World| world.trigger(event),
+        ))));
+    });
 }
 
 /// Latest-wins snapshot ring. The simulation `force_push`es each published
@@ -257,7 +336,12 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
     app.register_type::<StallPresentationWorld>()
         .init_resource::<StageEditLog>();
     lunco_api::install_command_route(app, end.route);
-    app.insert_resource(end.feed).add_systems(
+    app.insert_resource(end.feed);
+    forward_event_to_presentation::<lunco_core::SceneTransitionStarted>(app);
+    forward_event_to_presentation::<lunco_core::SceneTransitionCompleted>(app);
+    forward_event_to_presentation::<lunco_core::SceneTransitionFailed>(app);
+    forward_event_to_presentation::<lunco_time::SimulationLifecycleChanged>(app);
+    app.add_systems(
         Last,
         (
             publish_presentation_feed,
@@ -714,6 +798,7 @@ pub struct PresentationWorld {
     stage_ops_applied: u64,
     stage_replacements: u64,
     stage_error: Option<String>,
+    mounts_retired_at_transition: u64,
 }
 
 impl PresentationWorld {
@@ -752,6 +837,11 @@ impl PresentationWorld {
         .init_resource::<lunco_api::ApiEntityRegistry>()
         .init_resource::<RequestedStall>()
         .init_resource::<FollowedStage>()
+        .init_resource::<SimulationEdges>()
+        .add_observer(observe_transition_started)
+        .add_observer(observe_transition_completed)
+        .add_observer(observe_transition_failed)
+        .add_observer(observe_simulation_lifecycle)
         .configure_sets(
             FixedUpdate,
             (
@@ -790,6 +880,7 @@ impl PresentationWorld {
             stage_ops_applied: 0,
             stage_replacements: 0,
             stage_error: None,
+            mounts_retired_at_transition: 0,
         })
     }
 
@@ -868,6 +959,16 @@ impl PresentationWorld {
             } => {
                 if let Some(stage) = self.followed_stage(generation) {
                     self.replace_stage(stage, snapshot);
+                }
+            }
+            FeedMessage::Event(event) => {
+                let world = self.app.world_mut();
+                (event.0)(world);
+                let retire =
+                    std::mem::take(&mut world.resource_mut::<SimulationEdges>().retire_mount);
+                if retire && self.followed.is_some() {
+                    self.retire_scene();
+                    self.mounts_retired_at_transition += 1;
                 }
             }
         }
@@ -1086,6 +1187,7 @@ impl PresentationWorld {
             }
             self.reported_pose_failure.clone_from(&poses.failure);
         }
+        let edges = world.resource::<SimulationEdges>();
         let ease_alpha = mirror
             .tick
             .map(|_| world.resource::<Time<Fixed>>().overstep_fraction_f64());
@@ -1112,6 +1214,11 @@ impl PresentationWorld {
             stage_ops_applied: self.stage_ops_applied,
             stage_replacements: self.stage_replacements,
             stage_error: self.stage_error.clone(),
+            transitions_started: edges.started,
+            transitions_completed: edges.completed,
+            transitions_failed: edges.failed,
+            mounts_retired_at_transition: self.mounts_retired_at_transition,
+            simulation_lifecycle: edges.lifecycle,
         };
         self.status.force_push(status);
     }
