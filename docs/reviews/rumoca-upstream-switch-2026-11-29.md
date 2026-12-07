@@ -31,14 +31,14 @@ LunCoSim-owned failures were fixed at their owners:
 ## Scene gates on the upstream pin
 
 The full headless suite (185 scenes after merging main, `--threads 1 --jitter 0 --max-ticks 36000`
-with the maintained determinism reference) passes on the LunCoSim Avian fork
-branch `fix/loaded-prismatic-contact` except:
+with the maintained determinism reference) passes on the LunCoSim Avian fork's
+`main` at `e0d3683` except:
 
 | Scene | Status |
 |---|---|
 | `cosim_chain` | needs the optional `python` feature build; the default binary reports the Python program inert |
 
-That branch carries two solver fixes on top of `903ccbb`:
+That revision adds two solver fixes on top of `903ccbb`:
 
 - `d3395d0` engages a prismatic end stop in the articulated contact response
   only while it is pressed. Each contact pass chooses its stops from the

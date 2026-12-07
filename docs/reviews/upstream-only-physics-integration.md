@@ -1,7 +1,8 @@
 # Upstream physics integration review
 
 Status: Bevy 0.20 / Avian 0.8 migration in progress, 2026-10-22.
-The application pins the published native Avian revision `9097ce9`.
+The application pins the LunCoSim Avian fork's `main` at `e0d3683`; the
+`[patch.crates-io]` entry in the root `Cargo.toml` is the authoritative pin.
 Current production
 gates pass isolated tire (4 checks), Lunokhod (102), shared drivetrain parity
 (20), Modelica raycast drive (8), object suspension (11) and coupled wheel
@@ -63,12 +64,15 @@ widening native output does not recover its original precision.
 Bevy 0.20 and Avian 0.8 are upstream releases. The authorized forks are pinned
 to immutable published commits:
 
-- Avian `9097ce92e5d236c747a68567368575014c28fff5`: implicit motor integration,
+- Avian `e0d3683a48daaa5f7b8f817feaceae5c12c68c16` (fork `main`): implicit motor integration,
   first-step collision admission, fixed-joint block solving, completed reactions,
   disabled-body membership, native collision-hook proxy synchronization and
   coupled prismatic frame/limit solving, hard joint/contact velocity relaxation,
   physical contact-impulse accumulation independent of solver pass count, and
-  swept-CCD joint/custom-filter exclusions. Velocity gradients and constrained
+  swept-CCD joint/custom-filter exclusions, prismatic end stops that join the
+  articulated contact response only while pressed, and island split candidates
+  tied by entity rather than query order, so islands sleep in the same order in
+  every run. Velocity gradients and constrained
   effective mass are prepared once per substep. Native plugins retain body,
   contact, island and joint graph ownership; the application has no parallel
   contact or joint solver.
