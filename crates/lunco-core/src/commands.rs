@@ -27,6 +27,24 @@ pub enum WorldOwner {
     Window,
 }
 
+/// The commands this App handles, by reflected short type path. Each
+/// `#[on_command]` registration records its command, so a route end can name
+/// the commands its World serves.
+#[derive(Resource, Default, Debug)]
+pub struct HandledCommands(std::collections::HashSet<&'static str>);
+
+impl HandledCommands {
+    /// Record a command whose handler this App installs.
+    pub fn insert(&mut self, name: &'static str) {
+        self.0.insert(name);
+    }
+
+    /// The handled command names.
+    pub fn iter(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.0.iter().copied()
+    }
+}
+
 /// Reflected type marker emitted by [`crate::Command`].
 ///
 /// The API discovery walk uses the same authoritative command abstraction as

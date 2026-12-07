@@ -114,3 +114,19 @@ pub fn publish_engine_health(
         snapshot.frame_sample_count = snapshot.frame_sample_count.wrapping_add(1);
     }
 }
+
+/// Publishes [`EngineHealthSnapshot`] from this App's frame diagnostics. Every
+/// App that renders frames installs it, so the snapshot describes that App's
+/// own frames.
+pub struct EngineHealthPlugin;
+
+impl Plugin for EngineHealthPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<EngineHealthSnapshot>()
+            .init_resource::<EngineHealthSnapshot>()
+            .add_systems(
+                PostUpdate,
+                publish_engine_health.in_set(lunco_core::RuntimeCycleSet::Presentation),
+            );
+    }
+}

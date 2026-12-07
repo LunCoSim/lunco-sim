@@ -3,8 +3,9 @@
 //!
 //! A host that runs one World executes every command and query there. A host
 //! that runs two installs one [`CommandRoute`] end in each ([`command_route`]).
-//! The window World serves the window-owned commands and queries the host
-//! lists for it; the simulation end routes exactly those. The window end
+//! The window World serves the window-owned commands it handles and the
+//! window-owned queries it provides, published with [`publish_window_served`];
+//! the simulation end routes exactly those. The window end
 //! routes every simulation-owned command, and every query it does not serve
 //! itself. Every other command runs in the World that receives it, so a host
 //! whose window World serves only part of the window surface keeps the rest
@@ -25,6 +26,7 @@
 //! steps, so a routed command or query lands on a tick boundary.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, OnceLock};
 
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
@@ -76,9 +78,10 @@ pub enum QueryCaller {
 #[derive(Resource)]
 pub struct CommandRoute {
     owner: WorldOwner,
-    /// Window-owned commands and queries the window World serves. The
-    /// simulation end routes these; the window end runs them.
-    window_served: HashSet<String>,
+    /// Window-owned commands and queries the window World serves, published
+    /// once by the window end when its App is built. The simulation end
+    /// routes these; the window end runs them.
+    window_served: Arc<OnceLock<HashSet<String>>>,
     sender: Sender<RouteMessage>,
     receiver: Receiver<RouteMessage>,
     /// Commands this World routed, by caller id, with the transport request
@@ -92,18 +95,15 @@ pub struct CommandRoute {
     closed: bool,
 }
 
-/// Create the simulation end and the window end of one command route.
-/// `window_served` names the window-owned commands and queries the window
-/// World serves.
-pub fn command_route<'a>(
-    window_served: impl IntoIterator<Item = &'a str>,
-) -> (CommandRoute, CommandRoute) {
-    let window_served: HashSet<String> = window_served.into_iter().map(str::to_owned).collect();
+/// Create the simulation end and the window end of one command route. The
+/// window end names what it serves with [`publish_window_served`].
+pub fn command_route() -> (CommandRoute, CommandRoute) {
+    let window_served = Arc::new(OnceLock::new());
     let (to_window, from_simulation) = crossbeam_channel::unbounded();
     let (to_simulation, from_window) = crossbeam_channel::unbounded();
     let end = |owner, sender, receiver| CommandRoute {
         owner,
-        window_served: window_served.clone(),
+        window_served: Arc::clone(&window_served),
         sender,
         receiver,
         sent: HashMap::new(),
@@ -118,24 +118,71 @@ pub fn command_route<'a>(
     )
 }
 
+/// Publish what the window World serves: the window-owned commands its App
+/// handles and the window-owned query providers it registers. Call it on the
+/// window App once its plugins are built and before the simulation dispatches;
+/// the simulation end rejects window-owned calls until then.
+pub fn publish_window_served(world: &World) -> Result<(), String> {
+    let route = world
+        .get_resource::<CommandRoute>()
+        .ok_or("the window World has no command route")?;
+    if route.owner != WorldOwner::Window {
+        return Err("only the window end of a route publishes what it serves".into());
+    }
+    let mut served = HashSet::new();
+    if let Some(handled) = world.get_resource::<lunco_core::HandledCommands>() {
+        let registry = world.resource::<AppTypeRegistry>().read();
+        served.extend(
+            handled
+                .iter()
+                .filter(|name| {
+                    registry
+                        .get_with_short_type_path(name)
+                        .and_then(command_owner)
+                        == Some(WorldOwner::Window)
+                })
+                .map(str::to_owned),
+        );
+    }
+    if let Some(queries) = world.get_resource::<ApiQueryRegistry>() {
+        served.extend(
+            queries
+                .names()
+                .filter(|name| {
+                    queries.get(name).map(|provider| provider.owner()) == Some(WorldOwner::Window)
+                })
+                .map(str::to_owned),
+        );
+    }
+    route
+        .window_served
+        .set(served)
+        .map_err(|_| "the window World already published what it serves".to_owned())
+}
+
 impl CommandRoute {
     /// The owner whose commands this World executes.
     pub fn owner(&self) -> WorldOwner {
         self.owner
     }
 
-    /// Whether this World sends `command`, owned by `owner`, to the other
-    /// World. A listed window command that is not window-owned is a host
-    /// composition error, reported by the dispatcher.
-    pub fn routes(&self, command: &str, owner: Option<WorldOwner>) -> Result<bool, String> {
-        let listed = self.window_served.contains(command);
-        if listed && owner != Some(WorldOwner::Window) {
-            return Err(format!(
-                "Command '{command}' is listed for the window World but is owned by {owner:?}"
-            ));
+    /// The published window-served set, or why a window-owned call cannot be
+    /// routed yet.
+    fn served(&self, name: &str, owner: Option<WorldOwner>) -> Result<bool, String> {
+        match self.window_served.get() {
+            Some(served) => Ok(served.contains(name)),
+            None if owner == Some(WorldOwner::Window) => Err(format!(
+                "'{name}' is window-owned and the window World has not published what it serves"
+            )),
+            None => Ok(false),
         }
+    }
+
+    /// Whether this World sends `command`, owned by `owner`, to the other
+    /// World.
+    pub fn routes(&self, command: &str, owner: Option<WorldOwner>) -> Result<bool, String> {
         Ok(match self.owner {
-            WorldOwner::Simulation => listed,
+            WorldOwner::Simulation => self.served(command, owner)?,
             WorldOwner::Window => owner == Some(WorldOwner::Simulation),
         })
     }
@@ -143,17 +190,10 @@ impl CommandRoute {
     /// Whether this World sends query `name` to the other World. `provider`
     /// is the owner of this World's registered provider, if it has one. The
     /// window World registers only the providers it serves, so its end routes
-    /// any query it has no provider for. A listed window query whose provider
-    /// here is not window-owned is a host composition error.
+    /// any query it has no window-owned provider for.
     pub fn routes_query(&self, name: &str, provider: Option<WorldOwner>) -> Result<bool, String> {
-        let listed = self.window_served.contains(name);
-        if listed && provider.is_some_and(|owner| owner != WorldOwner::Window) {
-            return Err(format!(
-                "Query '{name}' is listed for the window World but is owned by {provider:?}"
-            ));
-        }
         Ok(match self.owner {
-            WorldOwner::Simulation => listed,
+            WorldOwner::Simulation => self.served(name, provider)?,
             WorldOwner::Window => provider != Some(WorldOwner::Window),
         })
     }
@@ -580,9 +620,10 @@ mod tests {
 
     #[test]
     fn commands_run_in_their_owner_world_and_answer_the_caller() {
-        let (simulation, window) = command_route(["RoutedProbe"]);
+        let (simulation, window) = command_route();
         let mut simulation = host(simulation);
         let mut window = host(window);
+        publish_window_served(window.world()).unwrap();
 
         send(
             &mut simulation,
@@ -626,8 +667,8 @@ mod tests {
             Some(CommandOutcome::Succeeded(_))
         ));
 
-        // An unlisted window command stays with the handler the host
-        // installed in the simulation App.
+        // A window command the window World does not handle stays with the
+        // handler the host installed in the simulation App.
         send(&mut simulation, "LocalProbe", api_value!({}), 9);
         assert!(matches!(
             outcome(&simulation, 9),
@@ -636,10 +677,10 @@ mod tests {
     }
 
     #[test]
-    fn listing_a_simulation_command_for_the_window_is_rejected() {
-        let (simulation, _window) = command_route(["TickProbe"]);
+    fn window_owned_calls_wait_for_the_window_to_publish_what_it_serves() {
+        let (simulation, _window) = command_route();
         let mut simulation = host(simulation);
-        send(&mut simulation, "TickProbe", api_value!({}), 3);
+        send(&mut simulation, "RoutedProbe", api_value!({ "reject": false }), 3);
         assert!(matches!(
             outcome(&simulation, 3),
             Some(CommandOutcome::Rejected(_))
@@ -648,9 +689,10 @@ mod tests {
 
     #[test]
     fn a_closed_route_fails_waiting_commands_and_rejects_new_ones() {
-        let (simulation, window) = command_route(["RoutedProbe"]);
+        let (simulation, window) = command_route();
         let mut simulation = host(simulation);
         let window = host(window);
+        publish_window_served(window.world()).unwrap();
 
         send(
             &mut simulation,
@@ -729,9 +771,10 @@ mod tests {
 
     #[test]
     fn queries_run_in_the_world_that_serves_them() {
-        let (simulation, window) = command_route(["WindowQuery"]);
+        let (simulation, window) = command_route();
         let mut simulation = query_host(simulation);
         let mut window = query_host(window);
+        publish_window_served(window.world()).unwrap();
 
         request_query(
             simulation.world_mut(),
@@ -779,7 +822,9 @@ mod tests {
 
     #[test]
     fn a_closed_route_fails_waiting_queries() {
-        let (simulation, window) = command_route(["WindowQuery"]);
+        let (simulation, window) = command_route();
+        let window = query_host(window);
+        publish_window_served(window.world()).unwrap();
         let mut simulation = query_host(simulation);
         request_query(
             simulation.world_mut(),

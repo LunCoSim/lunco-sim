@@ -54,7 +54,7 @@ pub use queries::*;
 pub use registry::*;
 pub use route::{
     CommandRoute, QueryAnswer, QueryAnswers, QueryCaller, command_owner, command_route,
-    install_command_route, query_routed, request_query, route_query,
+    install_command_route, publish_window_served, query_routed, request_query, route_query,
 };
 pub use subscription::*;
 

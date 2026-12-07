@@ -53,14 +53,13 @@ impl Plugin for LunCoScriptingRhaiRuntimePlugin {
         }
         lunco_scripting_rhai_world::mission_progress::install(app);
         lunco_scripting_rhai_world::public_state::install(app);
-        lunco_scripting_rhai_world::policy::prepare_application_policies_offthread(app);
+        app.add_plugins(lunco_scripting_rhai_world::policy::ApplicationPolicyPlugin);
         let tools = app
             .world_mut()
             .get_resource_or_init::<lunco_tools::ToolRegistry>()
             .clone();
         lunco_scripting_rhai_world::tool_libs::register_native_builtins(&tools);
         app.init_resource::<lunco_doc_bevy::DocumentDiagnostics>()
-            .init_resource::<lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry>()
             .init_resource::<lunco_scripting_rhai_world::policy::PendingTwinPolicyLoad>()
             .init_resource::<lunco_scripting_rhai_world::policy::PendingTwinAssetMounted>()
             .init_resource::<lunco_scripting_rhai_world::policy::PendingTwinPolicyCommands>()
@@ -69,11 +68,7 @@ impl Plugin for LunCoScriptingRhaiRuntimePlugin {
             .init_resource::<lunco_scripting_rhai_world::world_bridge::RhaiRuntimeStatus>();
         #[cfg(feature = "native-plugins")]
         app.init_resource::<lunco_scripting_rhai_world::native_plugins::NativeTwinPlugins>();
-        app.add_systems(
-            PreStartup,
-            lunco_scripting_rhai_world::policy::load_application_policies_on_startup,
-        )
-        .add_observer(lunco_scripting_rhai_world::policy::handle_application_json_scope_loading)
+        app.add_observer(lunco_scripting_rhai_world::policy::handle_application_json_scope_loading)
         .add_observer(lunco_scripting_rhai_world::policy::handle_application_json_scope_changed)
         .add_observer(lunco_scripting_rhai_world::policy::handle_application_scene_asset_lifecycle)
         .add_observer(lunco_scripting_rhai_world::policy::handle_application_scene_catalog_facts)

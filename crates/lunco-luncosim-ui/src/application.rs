@@ -688,6 +688,10 @@ fn build_split_window_app(
     // World derives from the simulation's mirrored `Gravity`.
     app.add_plugins(lunco_celestial_spatial::GravityPlugin);
     crate::camera::install_interactive_camera(&mut app);
+    // Presentation hooks such as `camera.scene_avatar` run in this World
+    // with its own application policy set; scenario scripts stay in the
+    // simulation.
+    app.add_plugins(lunco_scripting_rhai_world::policy::ApplicationPolicyPlugin);
     // A window requires a presentation contract: authored cameras stay
     // authoritative, and a standalone assembly with none gets a generated
     // presentation camera and light.
@@ -698,6 +702,18 @@ fn build_split_window_app(
         .resource_mut::<lunco_usd_bevy_camera::camera_switch::StandalonePresentationState>()
         .enabled = true;
     crate::render_shutdown::install(&mut app);
+    // This World renders the frames `EnginePerformance` reports.
+    if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
+        app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());
+    }
+    app.add_plugins(lunco_core_runtime::EngineHealthPlugin);
+    app.init_resource::<lunco_api::ApiQueryRegistry>();
+    app.world_mut()
+        .resource_mut::<lunco_api::ApiQueryRegistry>()
+        .register(lunco_api::queries::EnginePerformanceProvider);
+    // The simulation routes what this World serves once it is built, and the
+    // simulation starts after it.
+    lunco_api::publish_window_served(app.world()).map_err(std::io::Error::other)?;
     Ok(app)
 }
 

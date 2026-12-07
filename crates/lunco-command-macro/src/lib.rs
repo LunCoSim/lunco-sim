@@ -374,6 +374,9 @@ pub fn on_command(attr: TokenStream, item: TokenStream) -> TokenStream {
         /// Generated registration function — call via `register_commands!`.
         #fn_vis fn #register_fn_name(app: &mut bevy::prelude::App) {
             app.register_type::<#cmd_type>();
+            app.world_mut()
+                .get_resource_or_init::<::lunco_core::HandledCommands>()
+                .insert(<#cmd_type as bevy::reflect::TypePath>::short_type_path());
             app.add_observer(#fn_name);
             app.add_observer(#project_fn_name);
         }

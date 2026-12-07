@@ -2473,11 +2473,24 @@ fn prepare_application_policy_bundle_from(
     })
 }
 
+/// Installs the application policy set into this App's `HookRegistry`. It runs
+/// no scenario, tool or REPL script, so a presentation World installs it alone
+/// to serve its presentation hooks.
+pub struct ApplicationPolicyPlugin;
+
+impl Plugin for ApplicationPolicyPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ScriptedPolicyRegistry>();
+        prepare_application_policies_offthread(app);
+        app.add_systems(PreStartup, load_application_policies_on_startup);
+    }
+}
+
 /// Begin the single application-policy preparation while the remaining app
 /// plugins are being installed. The authored function selects hook order on
 /// the worker; `PreStartup` validates and commits the prepared hooks before any
 /// Startup consumer runs.
-pub fn prepare_application_policies_offthread(app: &mut App) {
+fn prepare_application_policies_offthread(app: &mut App) {
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     #[cfg(not(target_arch = "wasm32"))]
     match bevy::tasks::AsyncComputeTaskPool::try_get() {
@@ -3092,7 +3105,7 @@ fn activate_twin_policies(
 }
 
 /// Startup system for the application policy set.
-pub fn load_application_policies_on_startup(
+fn load_application_policies_on_startup(
     mut registry: ResMut<ScriptedPolicyRegistry>,
     journal: Option<Res<JournalResource>>,
     preparation: Res<PendingApplicationPolicyPreparation>,

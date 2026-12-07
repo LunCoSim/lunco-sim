@@ -382,10 +382,13 @@ the stage that moves it.
      the bodies with both endpoints (`eased_bodies`).
    - Command routing. `lunco_api::command_route` creates one
      `CommandRoute` end per World; `install_command_route` installs it. The
-     host lists the window-owned commands its window World serves. The
-     simulation end routes exactly those, and the window end routes every
-     simulation-owned command; listing a command that is not window-owned is
-     rejected. Every other command runs where it is dispatched, so window
+     window end publishes what its World serves once its App is built
+     (`publish_window_served`): the window-owned commands its `#[on_command]`
+     handlers record in `HandledCommands` and its window-owned query
+     providers. Until then the simulation end rejects window-owned calls.
+     The simulation end routes the published names, and the window end
+     routes every simulation-owned command.
+     Every other command runs where it is dispatched, so window
      handlers still installed in the simulation App keep working until they
      move. A routed command crosses with its typed params and origin over an
      unbounded `crossbeam_channel`. The owning World admits it in `First`,
@@ -518,10 +521,14 @@ the stage that moves it.
       `GravityPlugin` derives `LocalGravityField`, and the rendering-quality
       profiles and settings that the simulation's Rhai policy validates.
       The window requires a presentation contract, like the single-World
-      GUI. Not yet in the window World: a Rhai runtime for presentation
-      policies such as `camera.scene_avatar`, which the generated
-      standalone camera needs; the celestial, terrain and environment
-      presentation driven by the simulation clock; and the workbench UI.
+      GUI. `ApplicationPolicyPlugin` installs the application policy set
+      into the window's own `HookRegistry` without the scenario runtime, so
+      presentation hooks such as `camera.scene_avatar` run there and
+      scenario scripts run only in the simulation. The window installs
+      `EngineHealthPlugin` and serves `EnginePerformance` from its own
+      frames. Not yet in the window World: the celestial, terrain and
+      environment presentation driven by the simulation clock, and the
+      workbench UI.
       The single-World GUI stays the default until the window World serves
       all of these, and is then deleted with `--split-worlds`.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.

@@ -33,7 +33,8 @@ pub use async_work::{
 };
 pub use cadence::{ApplicationCadence, CadenceClock};
 pub use health::{
-    ENGINE_HEALTH_HISTORY_LEN, EngineHealthSnapshot, ModelicaHealthSnapshot, PhysicsHealthSnapshot,
+    ENGINE_HEALTH_HISTORY_LEN, EngineHealthPlugin, EngineHealthSnapshot, ModelicaHealthSnapshot,
+    PhysicsHealthSnapshot,
 };
 pub use pacing::{
     FramePacingDemand, ScenarioAccessPlan, SimulationBarrier, SimulationBarrierParticipants,
@@ -158,7 +159,6 @@ impl Plugin for LunCoCoreRuntimePlugin {
             .register_type::<lunco_core::GlobalEntityId>()
             .register_type::<lunco_core::Provenance>()
             .register_type::<SimTick>()
-            .register_type::<health::EngineHealthSnapshot>()
             .register_type::<health::PhysicsHealthSnapshot>();
 
         register_core_resources(app);
@@ -169,10 +169,7 @@ impl Plugin for LunCoCoreRuntimePlugin {
         app.add_observer(acquire_scene_progress_hold)
             .add_observer(release_completed_scene_progress_hold)
             .add_observer(release_failed_scene_progress_hold);
-        app.add_systems(
-            PostUpdate,
-            health::publish_engine_health.in_set(lunco_core::RuntimeCycleSet::Presentation),
-        );
+        app.add_plugins(EngineHealthPlugin);
         app.add_systems(
             lunco_core::SceneTeardown,
             (
@@ -235,7 +232,6 @@ fn register_core_resources(app: &mut App) {
         .init_resource::<SimulationBarrierParticipants>()
         .init_resource::<SimulationProgress>()
         .init_resource::<SimulationDependencyStates>()
-        .init_resource::<health::EngineHealthSnapshot>()
         .init_resource::<health::PhysicsHealthSnapshot>()
         .init_resource::<ApplicationCadence>();
 }

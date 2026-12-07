@@ -285,11 +285,6 @@ type StatusRing = Arc<ArrayQueue<PresentationWorldStatus>>;
 /// presentation updates; only the newest is read.
 const RING_CAPACITY: usize = 4;
 
-/// Window-owned commands and queries the presentation World serves. The
-/// simulation routes these to it; every other window-owned command stays with
-/// the handlers the host installed in the simulation App.
-const PRESENTATION_SERVED: &[&str] = &["StallPresentationWorld", "ReadPresentationAttribute"];
-
 /// The simulation end of the boundary, before it is installed.
 pub struct SimulationEnd {
     feed: PresentationFeed,
@@ -299,8 +294,7 @@ pub struct SimulationEnd {
 /// Create the simulation end and the presentation end of one boundary.
 pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
     let (sender, receiver) = crossbeam_channel::unbounded();
-    let (simulation_route, window_route) =
-        lunco_api::command_route(PRESENTATION_SERVED.iter().copied());
+    let (simulation_route, window_route) = lunco_api::command_route();
     let snapshots: SnapshotRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     let status: StatusRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     (
@@ -977,6 +971,7 @@ impl PresentationWorld {
         .insert_resource(Time::<Fixed>::from_duration(update_duration));
         app.finish();
         app.cleanup();
+        lunco_api::publish_window_served(app.world()).map_err(std::io::Error::other)?;
         Ok(Self { app, stall: None })
     }
 
