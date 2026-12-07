@@ -500,10 +500,25 @@ the stage that moves it.
       models), Fast Run, experiments and the workbench file commands move
       with their document registries, since each acts on a document and on
       the editor buffer that shows it.
-   4. Cutover: the GUI builds the window World from `PresentationWorld` with
+   4. Cutover: the GUI builds the window World with `add_presentation` and
       the window, render and UI plugins, runs the simulation `App` on its own
       thread with the headless runner, and deletes the simulation service in
       `native_simulation_host.rs`.
+
+      In progress: `luncosim --split-worlds` builds the window `App` first
+      (logger, panic hook and task pools), then `SimulationThread::spawn`
+      builds the headless simulation on the secondary substrate with the
+      presentation feed and the production realtime runner. The API is
+      served by the simulation; `Exit` ends it, the closed feed ends the
+      window, and closing the window stops the simulation. The window
+      presents the mirrored scene with the render stack and the generic
+      camera runtime only. Not yet in the window World: the scene's camera,
+      which the celestial runtime spawns as its observer camera; the
+      celestial, terrain and environment presentation driven by the
+      simulation clock; the avatar camera, which derives
+      `LocalGravityField` from the window's embodiment; and the workbench UI.
+      The single-World GUI stays the default until the window World serves
+      all of these, and is then deleted with `--split-worlds`.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.
 
 The `!Send` stage, the prim projector and Rhai lanes carry the most risk.

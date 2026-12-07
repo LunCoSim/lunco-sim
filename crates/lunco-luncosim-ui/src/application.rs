@@ -379,6 +379,10 @@ PERFORMANCE:
         --vsync          Pace presentation to the display refresh (FIFO vsync).
                          Without it the window presents uncapped.
         --no-throttle    Keep running at full rate while unfocused.
+        --split-worlds   Run the simulation on its own thread and present it in a
+                         separate window World (architecture doc 63, stage 6).
+                         The window shows the mirrored scene only; the
+                         workbench UI is not installed in this mode yet.
         --headless-max-speed
                          With --no-ui, run the fixed simulation lattice as fast
                          as CPU and causal participants permit. This changes
@@ -436,6 +440,29 @@ pub fn run_gui() -> AppExit {
             return AppExit::error();
         }
     };
+    if !offscreen && args.iter().any(|arg| arg == "--split-worlds") {
+        let render_profile = match parse_render_profile(&args) {
+            Ok(profile) => profile,
+            Err(error) => {
+                eprintln!("luncosim: {error}");
+                return AppExit::error();
+            }
+        };
+        let render_quality = match parse_render_quality(&args) {
+            Ok(quality) => quality,
+            Err(error) => {
+                eprintln!("luncosim: {error}");
+                return AppExit::error();
+            }
+        };
+        lunco_luncosim_core::log_build_identity("windowed-split");
+        return run_split_gui(
+            render_profile,
+            render_quality,
+            lunco_luncosim_runtime::startup_scene_arg(&args),
+            scene_loading_cli,
+        );
+    }
     let max_speed_requested = args.iter().any(|arg| arg == "--headless-max-speed");
     if max_speed_requested {
         eprintln!(
@@ -595,6 +622,68 @@ fn apply_render_quality_override(app: &mut App, quality: Option<lunco_render::Re
         "[render] explicit quality profile requested: {}",
         quality.label()
     );
+}
+
+/// The window and the simulation as two `App`s (architecture doc 63, stage 6).
+/// The window `App` is built first and owns the logger, the panic hook and the
+/// task pools; the headless simulation then runs on its own thread and feeds
+/// the window through the presentation boundary. The window presents the
+/// mirrored scene; the workbench UI is not installed yet.
+fn run_split_gui(
+    render_profile: LunCoSimRenderProfile,
+    render_quality: Option<lunco_render::RenderingQuality>,
+    startup_scene: Option<String>,
+    scene_loading_cli: lunco_workspace::scene_settings::SceneLoadingCli,
+) -> AppExit {
+    let (end, link) = lunco_luncosim_runtime::presentation_channel();
+    let mut app = match build_split_window_app(render_profile, link) {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("luncosim startup failed: {error}");
+            return AppExit::error();
+        }
+    };
+    let simulation =
+        match lunco_luncosim_runtime::SimulationThread::spawn(startup_scene, end, move |app| {
+            app.insert_resource(scene_loading_cli);
+            apply_render_quality_override(app, render_quality);
+        }) {
+            Ok(simulation) => simulation,
+            Err(error) => {
+                eprintln!("luncosim: the simulation did not start: {error}");
+                return AppExit::error();
+            }
+        };
+    let exit = lunco_assets_runtime::run_asset_app(&mut app);
+    drop(simulation);
+    exit
+}
+
+fn build_split_window_app(
+    render_profile: LunCoSimRenderProfile,
+    link: lunco_luncosim_runtime::PresentationLink,
+) -> std::io::Result<App> {
+    let mut app = App::new();
+    lunco_assets_runtime::register_lunco_asset_sources(&mut app)?;
+    app.add_plugins(default_plugins_with_profile(false, render_profile)?);
+    lunco_assets_runtime::register_lunco_asset_types(&mut app);
+    app.add_plugins(lunco_luncosim_core::log_dedup::LogDedupPlugin);
+    if render_profile == LunCoSimRenderProfile::Fast {
+        app.insert_resource(lunco_render_bevy::RenderProfile::Fast);
+    }
+    app.add_plugins(lunco_render_bevy::LuncoRenderPlugin);
+    lunco_luncosim_runtime::add_presentation(&mut app, link);
+    app.add_plugins(lunco_usd_bevy_runtime::UsdVisualPlugin);
+    app.insert_resource(ClearColor(Color::srgb_u8(0x1a, 0x1a, 0x1a)));
+    app.insert_resource(bevy::light::GlobalAmbientLight {
+        brightness: 0.0,
+        ..Default::default()
+    });
+    // The celestial avatar camera derives its frame from celestial bodies the
+    // window World does not follow yet.
+    app.add_plugins(lunco_camera_runtime::CameraRuntimePlugin);
+    crate::render_shutdown::install(&mut app);
+    Ok(app)
 }
 
 fn build_gui_app_with_profile(

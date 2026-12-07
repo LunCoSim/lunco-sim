@@ -17,13 +17,16 @@ use lunco_usd_bevy_stage::UsdStageAsset;
 use lunco_usd_bevy_stage::read::UsdReadObject;
 
 mod presentation_world;
+mod simulation_thread;
+pub use simulation_thread::SimulationThread;
 mod save_scenario;
 pub use save_scenario::SaveScenario;
 pub use presentation_world::{
     MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin, PresentationStep,
     PresentationThread,
     PresentationWorld, PresentationWorldStatus, SimulationEnd, StallPresentationWorld,
-    forward_event_to_presentation, install_presentation_feed, presentation_channel,
+    add_presentation, forward_event_to_presentation, install_presentation_feed,
+    presentation_channel,
 };
 
 const TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET: &str = "celestial.globe_lod.max_resident_mesh_bytes";
@@ -366,12 +369,24 @@ pub fn build_headless_app_with_scene(
     startup_scene: Option<String>,
 ) -> std::io::Result<App> {
     let mut app = lunco_luncosim_core::build_core_app(compute_threads)?;
+    add_headless_simulation(&mut app, startup_scene);
+    Ok(app)
+}
+
+/// Build the headless simulation app in a process whose window `App` already
+/// owns the logger, the panic hook and the task pools.
+pub fn build_secondary_headless_app(startup_scene: Option<String>) -> std::io::Result<App> {
+    let mut app = lunco_luncosim_core::build_secondary_core_app()?;
+    add_headless_simulation(&mut app, startup_scene);
+    Ok(app)
+}
+
+fn add_headless_simulation(app: &mut App, startup_scene: Option<String>) {
     app.add_plugins(lunco_luncosim_simulation::LunCoSimSimulationPlugin);
     app.add_plugins(LunCoSimRuntimePlugin {
         headless: true,
         startup_scene,
     });
-    Ok(app)
 }
 
 /// Build the production headless app with an optional fixed compute-pool size.

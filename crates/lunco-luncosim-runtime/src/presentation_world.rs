@@ -866,6 +866,20 @@ impl Plugin for PresentationPlugin {
     }
 }
 
+/// Make `app` a presentation World: the BigSpace grids, USD projection and
+/// stage replay, transform interpolation, the API executor and the
+/// presentation end of the boundary.
+pub fn add_presentation(app: &mut App, link: PresentationLink) {
+    lunco_luncosim_simulation::add_big_space_plugins(app);
+    app.add_plugins((
+        lunco_usd_bevy::UsdProjectionPlugin,
+        lunco_usd_bevy_runtime_core::UsdStageReplayPlugin,
+        TransformInterpolationPlugin::default(),
+        lunco_api::ApiExecutorPlugin,
+        PresentationPlugin::new(link),
+    ));
+}
+
 /// Take everything the feed published, bind the identities it carried and
 /// follow the simulation's tick interval.
 fn drain_presentation_feed(world: &mut World) {
@@ -875,7 +889,11 @@ fn drain_presentation_feed(world: &mut World) {
                 Ok(message) => follower.receive(world, message),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    follower.closed = true;
+                    // The presentation App ends with the simulation it shows.
+                    if !follower.closed {
+                        follower.closed = true;
+                        world.write_message(AppExit::Success);
+                    }
                     break;
                 }
             }
@@ -915,15 +933,8 @@ impl PresentationWorld {
     /// snapshot; the fixed timestep follows the simulation's tick interval.
     pub fn new(link: PresentationLink, update_duration: Duration) -> std::io::Result<Self> {
         let mut app = lunco_luncosim_core::build_secondary_core_app()?;
-        lunco_luncosim_simulation::add_big_space_plugins(&mut app);
-        app.add_plugins((
-            lunco_usd_bevy::UsdProjectionPlugin,
-            lunco_usd_bevy_runtime_core::UsdStageReplayPlugin,
-            TransformInterpolationPlugin::default(),
-            lunco_api::ApiExecutorPlugin,
-            PresentationPlugin::new(link),
-        ))
-        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        add_presentation(&mut app, link);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             update_duration,
         ))
         .insert_resource(Time::<Fixed>::from_duration(update_duration));
