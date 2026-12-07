@@ -574,6 +574,10 @@ pub fn run_gui() -> AppExit {
     }
 
     if !offscreen {
+        // The window and the simulation share this World, so the window's
+        // frame loop services its coupled ticks.
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::native_simulation_host::install(&mut app);
         #[cfg(feature = "package-icons")]
         app.insert_resource(crate::WindowIconBytes(crate::window_icon_bytes()));
         app.add_plugins(crate::LunCoSimUiPlugin {

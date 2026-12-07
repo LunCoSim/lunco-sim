@@ -463,8 +463,6 @@ impl Plugin for LunCoSimUiPlugin {
         // each frame, so inserting it from this plugin (after DefaultPlugins) is
         // fine.
         let args: Vec<String> = std::env::args().collect();
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::native_simulation_host::install(app);
         let networked = args.iter().any(|a| a == "--host" || a == "--connect");
         let no_throttle = args.iter().any(|a| a == "--no-throttle");
         if networked || no_throttle {
