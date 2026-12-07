@@ -280,8 +280,6 @@ fn project_env_settings(
     _ambient: Option<ResMut<bevy::light::GlobalAmbientLight>>,
     // Earthshine is likewise NOT projected here any more — it is an authored
     // light prim, loaded like every other. See the note below.
-    // The exposure single-source-of-truth — see the `exposureEv100` branch.
-    mut lunar_sun: Option<ResMut<lunco_environment::LunarSun>>,
     mut scene_changes: Option<MessageReader<lunco_usd_bevy_scene::UsdSceneChangeBatch>>,
     mut cache: ResMut<EnvironmentProjectionCache>,
 ) {
@@ -394,9 +392,6 @@ fn project_env_settings(
                 bevy::log::info_span!("usd_environment_cached_facts_reuse", generation).entered();
             if let Some(ev) = exposure_ev100 {
                 authored.exposure_ev100 = Some(ev);
-                if let Some(sun) = lunar_sun.as_mut() {
-                    sun.exposure_ev100 = Some(ev);
-                }
             }
             if bloom_intensity.is_some() {
                 scene_bloom = bloom_intensity;
@@ -449,16 +444,9 @@ fn project_env_settings(
                     .filter(|ev| ev.is_finite())
                 {
                     // RECORD it — `apply_authored_env` owns getting it onto cameras,
-                    // including cameras that do not exist yet. Also seed `LunarSun`,
-                    // the documented single source the sun spawn and the celestial
-                    // auto-exposure both read, so a scene that later gains a
-                    // celestial hierarchy ramps toward the authored value instead of
-                    // the studio default.
+                    // including cameras that do not exist yet.
                     authored.exposure_ev100 = Some(ev);
                     snapshot.exposure_ev100 = Some(ev);
-                    if let Some(sun) = lunar_sun.as_mut() {
-                        sun.exposure_ev100 = Some(ev);
-                    }
                 } else {
                     warn!("ignoring invalid authored lunco:env:exposureEv100 on {prim}");
                 }

@@ -523,17 +523,9 @@ pub fn setup_big_space_hierarchy(
     let sun = lunco_render::LunarSunShadow::for_profile(sun_profile);
     // Physical sun identity (illuminance / angular size) is environmental state.
     // A new celestial hierarchy starts with its physical lighting baseline.
-    // Per-scene display exposure belongs to a composed `UsdGeomCamera`, which
-    // is recreated with the scene; carrying the prior `LunarSun` resource here
-    // would leak one scenario's grade into the next.
-    let ls = lunco_environment::LunarSun {
-        exposure_ev100: Some(sun_profile.camera_exposure_ev100),
-        ..Default::default()
-    };
-    // Physical sun identity is environmental state. Camera exposure remains
-    // authored by each `UsdGeomCamera`, so each scene keeps its own standard
+    // Camera exposure is presentation: each `UsdGeomCamera` authors its own
     // ISO/shutter/f-stop calibration.
-    commands.insert_resource(ls);
+    commands.insert_resource(lunco_environment::LunarSun::default());
     // NOTE on shadow readability: the ~23-stop lunar range (128 klx direct
     // sun vs sub-lux earthshine) is not represented by a global ambient
     // resource. The terrain march owns its authored shadow-floor policy so
@@ -820,7 +812,6 @@ pub(super) fn setup_observer_camera(
     bindings: Res<lunco_input_core::ActiveInputBindings>,
     quality: Res<lunco_render::RenderingQualitySettings>,
     grid_config: Res<lunco_spatial::WorldGridConfig>,
-    sun: Res<lunco_environment::LunarSun>,
     registry: Res<CelestialBodyRegistry>,
     q_solar_root: Query<(), With<SolarSystemRoot>>,
     q_earth_inertial: Query<Entity, With<EarthInertialAnchor>>,
@@ -869,7 +860,8 @@ pub(super) fn setup_observer_camera(
 
     commands.spawn((
         CelestialObserverCamera,
-        lunco_render::scene_camera_look_with_profile(sun.exposure_ev100, profile),
+        // The presentation applies an authored scene exposure as the camera appears.
+        lunco_render::scene_camera_look_with_profile(None, profile),
         lunco_render::GraphicsCameraDefaults,
         Projection::Perspective(PerspectiveProjection {
             near: 1.0,

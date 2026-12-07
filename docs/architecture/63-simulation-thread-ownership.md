@@ -470,12 +470,13 @@ the stage that moves it.
       compile and run controls live in `lunco_modelica_api::run_control`,
       every host installs them, and the window-owned `CompileFromView`
       resolves the drilled class or the class picker before sending them.
+      `LunarSun` carries only physical sun calibration; camera exposure is
+      presentation state that `apply_authored_env` puts on each camera.
       Remaining: the Modelica workbench's document, Fast Run and experiment
-      commands and the workbench file commands; the guided HUD stops
-      inserting `ScriptedModel`; `project_env_settings` stops writing
-      `LunarSun`.
-   2. Feeds the window reads: lifecycle, readiness, fault and transition
-      events; clocks; exposures; Modelica rows and telemetry signals;
+      commands and the workbench file commands.
+   2. Feeds the window reads: lifecycle, readiness, fault, transition and
+      script-retirement events (the guided HUD retires a script's card when
+      its `ScriptedModel` is removed); clocks; exposures; Modelica rows and telemetry signals;
       celestial bodies and mirrored collider shapes for camera and placement
       casts.
    3. Workspace and documents: one `WorkspaceResource` owner with a replica;

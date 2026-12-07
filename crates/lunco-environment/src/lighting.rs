@@ -39,9 +39,8 @@ use bevy::prelude::*;
 
 /// The Sun as seen from the lunar surface (Sol) — the hard key light.
 ///
-/// Also the one active-scene **`Resource`** for physical sun calibration. An
-/// authored environment exposure is carried alongside the illuminance; when
-/// absent, camera presentation uses the active Graphics profile.
+/// Also the one active-scene **`Resource`** for physical sun calibration. Camera
+/// exposure is presentation state and is not carried here.
 /// [`Default`] is the canonical lunar calibration; a non-lunar scene (the
 /// sandbox) `insert_resource`s its own studio values before plugins are added.
 #[derive(Debug, Clone, Copy, PartialEq, Resource)]
@@ -59,9 +58,6 @@ pub struct LunarSun {
     /// Moon — essentially identical to the view from Earth). Sets the
     /// soft-shadow penumbra width in the horizon ray-march.
     pub angular_diameter_deg: f32,
-    /// Optional authored camera exposure (**EV100**). `None` leaves unauthored
-    /// cameras to the active Graphics profile.
-    pub exposure_ev100: Option<f32>,
 }
 
 impl Default for LunarSun {
@@ -73,7 +69,6 @@ impl Default for LunarSun {
             // replaces it with the active Graphics profile before spawning
             // cameras and the corresponding sun.
             angular_diameter_deg: lunco_core::SOLAR_ANGULAR_DIAMETER_DEG,
-            exposure_ev100: None,
         }
     }
 }
