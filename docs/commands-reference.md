@@ -2855,6 +2855,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `class` | `String` |   |
 | `source_generation` | `u64` |   |
 | `inputs` | `BTreeMap < String, f64 >` |  Constant finite Real input bindings for this experiment snapshot. |
+| `parameters` | `BTreeMap < String, f64 >` |  Parameter modifications of the solved instance, by top-level scalar parameter name: the same effect as `extends <class>(name = value, ...)`. Structural (`Evaluate = true`) parameters are applied at translation. Every name must be a parameter of the class and every value valid for its declared type (a whole number for an Integer, 0 or 1 for a Boolean); anything else fails the run. A name cannot be both an input and a parameter. |
 | `t_start` | `f64` |   |
 | `t_end` | `f64` |   |
 | `dt` | `f64` |   |

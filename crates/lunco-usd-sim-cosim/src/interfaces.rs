@@ -18,6 +18,10 @@ struct SourceLease {
     session: u64,
     roots: Vec<String>,
     authored: std::collections::BTreeMap<String, u64>,
+    /// Authored `parameters:*` of a standalone program, compiled into the
+    /// instance. Empty for generated network sources, whose parameters are
+    /// already modifications in the generated text.
+    parameters: UsdProgramParameters,
     native_inputs: BTreeSet<String>,
     native_outputs: BTreeSet<String>,
 }
@@ -32,6 +36,10 @@ impl SourceLease {
                 .collect(),
             external_inputs: self.native_inputs.clone(),
         }
+    }
+
+    fn parameter_overrides(&self) -> Result<Vec<(String, f64)>, String> {
+        self.parameters.bindings()
     }
 }
 
@@ -69,8 +77,19 @@ impl ResolvedUsdModelicaInterface {
             && self.lease.source == source
     }
 
-    pub(super) fn matches_authored(&self, defaults: Option<&UsdInputDefaults>) -> bool {
+    pub(super) fn matches_authored(
+        &self,
+        defaults: Option<&UsdInputDefaults>,
+        parameters: Option<&UsdProgramParameters>,
+    ) -> bool {
         self.lease.authored == authored_snapshot(defaults)
+            && self.lease.parameters == parameters.cloned().unwrap_or_default()
+    }
+
+    /// Compiler bindings of the authored program parameters this interface
+    /// was checked with; the live compile uses exactly these.
+    pub(super) fn parameter_overrides(&self) -> Result<Vec<(String, f64)>, String> {
+        self.lease.parameter_overrides()
     }
 }
 
@@ -92,6 +111,10 @@ fn source_lease(world: &World, entity: Entity) -> Result<Option<SourceLease>, St
         return Ok(None);
     };
     let authored = authored_snapshot(world.get::<UsdInputDefaults>(entity));
+    let parameters = world
+        .get::<UsdProgramParameters>(entity)
+        .cloned()
+        .unwrap_or_default();
     let (native_inputs, native_outputs) = native_ports(world, entity)?;
     if let Some(pending) = world.get::<PendingModelicaSource>(entity) {
         let selected = pending.class.as_ref().map_err(Clone::clone)?;
@@ -148,6 +171,7 @@ fn source_lease(world: &World, entity: Entity) -> Result<Option<SourceLease>, St
                 .cloned()
                 .collect(),
             authored,
+            parameters,
             native_inputs,
             native_outputs,
         }));
@@ -186,6 +210,7 @@ fn source_lease(world: &World, entity: Entity) -> Result<Option<SourceLease>, St
         session: model.session_id,
         roots: source.source_roots.clone(),
         authored,
+        parameters,
         native_inputs,
         native_outputs,
     }))
@@ -231,6 +256,9 @@ fn resolved_surface(
     {
         return Err("Modelica interface preparation returned a different source lease".into());
     }
+    // Every authored program parameter must be a declared parameter of the
+    // checked instance, authored with its Modelica type.
+    check_program_parameters_against_interface(&lease.parameters, &outcome.interface)?;
     let native_inputs = lease.native_inputs.clone();
     let native_outputs = lease.native_outputs.clone();
     let mut inputs = BTreeSet::new();
@@ -602,6 +630,13 @@ pub(super) fn submit_interfaces(
                 continue;
             }
         }
+        let parameter_overrides = match lease.parameter_overrides() {
+            Ok(values) => values,
+            Err(error) => {
+                reject(world, entity, error);
+                continue;
+            }
+        };
         let request = match world
             .resource_mut::<ModelicaPreparations>()
             .allocate(lease.generation)
@@ -620,7 +655,7 @@ pub(super) fn submit_interfaces(
             source: lease.source.clone(),
             doc_uri: lease.doc_uri.clone(),
             extra_sources: Vec::new(),
-            parameter_overrides: Vec::new(),
+            parameter_overrides,
             authored_bindings: lease.authored_bindings(),
         };
         if world

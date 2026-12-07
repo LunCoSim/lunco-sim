@@ -315,6 +315,10 @@ pub enum ModelicaExecutionDomain {
 pub struct ModelicaBatchArtifact {
     pub dae: std::sync::Arc<rumoca_ir_dae::Dae>,
     pub source_content: lunco_hash::content::Cid,
+    /// Requested parameter bindings that Rumoca applied at instantiation
+    /// (structural, non-tunable parameters). The run must not pass these to
+    /// the solver as tunable overrides again.
+    pub structural_overrides: Vec<(String, f64)>,
 }
 
 /// Instance bindings awaiting checked compiler classification.
@@ -438,6 +442,11 @@ pub enum ModelicaCommand {
         source: String,
         doc_uri: String,
         extra_sources: Vec<(String, String)>,
+        /// Parameter bindings checked against the instance and applied at
+        /// translation: structural (`Evaluate = true`) parameters become root
+        /// modifications, as `extends <Class>(name = value)` would make them.
+        #[serde(default)]
+        parameter_overrides: Vec<(String, f64)>,
         cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
         reply: Sender<Result<ModelicaBatchArtifact, String>>,
     },
