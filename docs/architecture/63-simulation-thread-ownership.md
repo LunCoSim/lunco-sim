@@ -577,14 +577,17 @@ the stage that moves it.
       workbench, which acts on the Modelica engine that only the simulation
       installs; the single-World host composition adds it. Installed in the
       window, the workbench needs: the engine's `ModelicaSessionStarted`,
-      `RunCompleted` and `ModelicaNotice` messages and its `LibraryLoadState`
-      and source-root resource context in the window; the native library
-      indexer and the parse-pacing hint with the engine; `ExperimentDrafts`
-      owned by the simulation and edited through commands, since Fast Run
-      reads them; and the Modelica document command handlers (undo, redo,
-      save, format, open, new and scratch models), now in
-      `lunco-modelica-ui`, installed with the simulation's document registry,
-      whose replica the window's editors read.
+      `RunCompleted` and `ModelicaNotice` messages, its `LibraryLoadState`,
+      the source-root resource context and the experiment registry that run
+      results are read from, in the window; `ExperimentDrafts` owned by the
+      simulation and edited through commands, since Fast Run reads them; and
+      the Modelica document, compile and lifecycle command handlers (undo,
+      redo, save, format, Fast Run, open, new and scratch models), now in
+      `lunco-modelica-ui`, split into the document operation installed with
+      the simulation's document registry and the window's follow-up (save
+      picker, console, tabs), with editors reading the registry's replica.
+      The native library indexer (`lunco-modelica-assets`) and the
+      parse-pacing focus hint (`ModelicaEnginePlugin`) run with the engine.
       The single-World GUI stays the default until the window World serves
       all of these, and is then deleted with `--split-worlds`.
 7. **More consumers.** Network thread, several in-process worlds and device I/O.
