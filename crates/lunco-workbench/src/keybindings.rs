@@ -489,7 +489,31 @@ pub(super) fn install(app: &mut App) {
         .init_resource::<lunco_api::ApiVisibility>();
     register_all_commands(app);
     app.init_resource::<BindingUiError>()
-        .register_panel(KeybindingsPanel::default());
+        .register_panel(KeybindingsPanel::default())
+        .register_perspective_help(
+            PerspectiveId::new("input_settings"),
+            lunco_workbench_help_ui::PerspectiveHelp {
+                shortcuts: vec![],
+                mouse: vec![
+                    lunco_workbench_help_ui::HelpMouse {
+                        interaction: "Edit",
+                        description: "Change an action's keys, then save it as a global shortcut",
+                    },
+                    lunco_workbench_help_ui::HelpMouse {
+                        interaction: "Record key / Record shortcut",
+                        description: "Press the keys to assign instead of typing their names",
+                    },
+                    lunco_workbench_help_ui::HelpMouse {
+                        interaction: "Unbind",
+                        description: "Remove the keys from an action",
+                    },
+                    lunco_workbench_help_ui::HelpMouse {
+                        interaction: "Restore default",
+                        description: "Return a changed shortcut to its default keys",
+                    },
+                ],
+            },
+        );
     app.add_observer(
         |event: On<lunco_workspace::TwinClosed>, mut error: ResMut<BindingUiError>| {
             if event.was_active {

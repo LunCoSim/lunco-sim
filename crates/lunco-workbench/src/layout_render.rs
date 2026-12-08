@@ -488,16 +488,7 @@ pub(super) fn render_layout(
             }
             let r_view = ui.menu_button("View", |ui| {
                 ui.menu_button("Perspectives", |ui| {
-                    for perspective in &layout.perspectives {
-                        let id = perspective.id();
-                        let active = layout.active_perspective.as_ref() == Some(&id);
-                        if ui.selectable_label(active, perspective.title())
-                            .on_hover_text(perspective.description()).clicked() {
-                            world.resource_mut::<PendingLayoutRequests>().0
-                                .push(LayoutRequest::ActivatePerspective(id.as_str().to_owned()));
-                            ui.close();
-                        }
-                    }
+                    render_perspective_menu(ui, world, layout);
                 });
                 if ui.button("Reset Layout").clicked() {
                     // Recovery hatch: re-apply the active perspective's preset,
@@ -837,16 +828,7 @@ pub(super) fn render_layout(
                         .find(|p| Some(p.id()) == layout.active_perspective)
                         .map(|p| p.title()).unwrap_or_else(|| "Perspectives".to_owned());
                     let picker = ui.menu_button(title, |ui| {
-                        for perspective in &layout.perspectives {
-                            let id = perspective.id();
-                            let active = layout.active_perspective.as_ref() == Some(&id);
-                            if ui.selectable_label(active, perspective.title())
-                                .on_hover_text(perspective.description()).clicked() {
-                                world.resource_mut::<PendingLayoutRequests>().0
-                                    .push(LayoutRequest::ActivatePerspective(id.as_str().to_owned()));
-                                ui.close();
-                            }
-                        }
+                        render_perspective_menu(ui, world, layout);
                     });
                     for (id, _, _) in &perspective_tabs {
                         anchor_rects.push((Cow::Owned(perspective_help_anchor(id.clone())), picker.response.rect));
