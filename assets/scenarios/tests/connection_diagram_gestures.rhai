@@ -8,12 +8,10 @@ const SINK = "/Network/ChargeHeat";
 const SINK_PORT = "inputs:heat_w";
 // An acausal connector dragged onto a causal input is a rejected direction.
 const INVALID_PORT = "connectors:port";
-// Native input needs its own rendered frames; commands are admitted before paint.
-const INPUT_FRAMES = 4;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["InspectConnectionDiagram", "ListOpenDocuments"], required_inputs: [] }
+       query_reads: ["InspectConnectionDiagram", "ListOpenDocuments", "ReadExposures"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
@@ -21,7 +19,6 @@ fn on_start(me, ctx) {
     subscribe("TASK_FAILED");
     this.doc = ();
     this.result = cmd("OpenUsdSourceDocument", #{ source: NETWORK });
-    this.frames = 0;
 }
 
 fn diagram() { query("InspectConnectionDiagram") }
@@ -72,9 +69,10 @@ fn show_network(me) {
 
 fn network_opened(me) { this.open_status == "applied" }
 
+// Card positions are provisional until the asynchronous layout lands.
 fn network_diagram(me) {
     let d = diagram();
-    d != () && d.built == true && !d.active_scene
+    d != () && d.built == true && !d.active_scene && !d.layout_pending
 }
 
 fn point(d, key, port) {
@@ -84,18 +82,14 @@ fn point(d, key, port) {
 fn pointer(p) { cmd("InjectWindowInput", #{event: #{PointerMove: p}}); }
 fn button(p, state) { cmd("InjectWindowInput", #{event: #{PointerButton: #{button:"Primary", state:state, x:p.x, y:p.y}}}); }
 
-fn input_frames(me) {
-    this.frames += 1;
-    if this.frames < INPUT_FRAMES { return false; }
-    this.frames = 0; true
-}
-fn press(me) { button(this.from, "Pressed"); }
+fn press(me) { input_focus(true); button(this.from, "Pressed"); }
 fn drag(me) { pointer(this.to); }
 fn release(me) { button(this.to, "Released"); }
 fn drag_gesture() {
-    seq([wait_until(Fn("input_frames")), once(Fn("press")),
-         wait_until(Fn("input_frames")), once(Fn("drag")),
-         wait_until(Fn("input_frames")), once(Fn("release"))])
+    // Native input needs its own rendered frames; commands are admitted before paint.
+    seq([next_input_frame(), once(Fn("press")),
+         next_input_frame(), once(Fn("drag")),
+         next_input_frame(), once(Fn("release"))])
 }
 
 fn frame_sink(me) {
@@ -136,7 +130,7 @@ fn verify_drag_and_undo(me) {
 
 fn gesture_undone(me) {
     let d = diagram(); let node = diagram_node(d, SINK);
-    d.connection_count.to_int() == this.before && node != () && node.x == this.sink_x && node.y == this.sink_y
+    !d.layout_pending && d.connection_count.to_int() == this.before && node != () && node.x == this.sink_x && node.y == this.sink_y
 }
 
 fn start_invalid_drag(me) {

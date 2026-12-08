@@ -396,6 +396,10 @@ dock (`RETAINED_OVERLAY_CAMERA_ORDER`). Both egui cameras share the scene's main
 texture through the same framebuffer synchronization. Theme publication and
 fallback fonts are context state applied in `ThemeApplySet` (`PostUpdate`, before
 any pass) to every egui context, so the two contexts always agree.
+The workbench's chrome capture hit uses the egui host order. Over an offscreen
+USD preview it sits instead just above `SCENE_OVERLAY_CAMERA_ORDER`: it still
+masks the live scene behind the panel, while each preview camera (order equal
+to its render layer, starting at 1) keeps its gizmo hits above it.
 
 Interface code follows egui's contract: content that changes without input asks
 for it — `ctx.request_repaint()` while it animates (a fading toast),
@@ -1096,6 +1100,10 @@ the dock adapter and the UI host supplies the typed camera/graph adapter.
 Snapshot reads, serialization, and writes run on Bevy's task pool through the
 existing `lunco-storage` boundary, so disk work does not block the UI thread.
 Shutdown waits for an in-flight workspace write before honoring `AppExit`.
+An isolated acceptance run (`LUNCOSIM_ISOLATED_RUN` or
+`lunco_twin::request_isolated_run`) starts from a fresh workspace and neither
+loads nor saves the Twin's `workspace.json`, so one run's session cannot
+reshape the next.
 Runtime-authored `window` surfaces that declare `draggable` store only their
 validated logical top-left override there; the manifest remains the default
 geometry and visibility authority, and stale surface ids are discarded during

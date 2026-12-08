@@ -26,6 +26,7 @@ mod scene_camera;
 mod scene_depth;
 mod scene_view_shadows;
 mod sensor_beams;
+mod regolith_detail;
 mod shader_look;
 pub mod shader_material;
 mod shadow_receiver_crop;
@@ -244,6 +245,7 @@ impl Plugin for LuncoRenderPlugin {
         // panics on a duplicate plugin.
         app.add_plugins(shader_material::ShaderMaterialPlugin);
         horizon_shade::build(app);
+        regolith_detail::build(app);
         world_label::build(app);
         sensor_beams::build(app);
         // Connectivity beams: runtime-spawned mesh, authored look, local Transform (no

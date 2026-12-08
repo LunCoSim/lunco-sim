@@ -601,19 +601,6 @@ impl Material for ShaderMaterial {
         if key.bind_group_data.double_sided {
             descriptor.primitive.cull_mode = None;
         }
-        // The ONE place the native/web shading split lives. `lunco::terrain`
-        // (terrain_surface.wesl) keys its noise dimensionality and octave budget
-        // off this def, which is what let the six terrain shaders collapse to one
-        // implementation instead of a native file and an 88-92%-identical `_web`
-        // copy that silently drifted apart. Set on the vertex stage too: the CDLOD
-        // geomorph vertex shader imports the same module.
-        #[cfg(target_arch = "wasm32")]
-        {
-            descriptor.vertex.shader_defs.push("LUNCO_NOISE_2D".into());
-            if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment.shader_defs.push("LUNCO_NOISE_2D".into());
-            }
-        }
         if !is_prepass {
             if key.bind_group_data.scene_depth {
                 // A volume bound is not its visible surface. In particular an

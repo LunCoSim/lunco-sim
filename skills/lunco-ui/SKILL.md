@@ -422,7 +422,11 @@ Mouse port connections use journaled `ApplyUsdOps`, retain declared types and
 unrelated links, and Save/Undo stay source-document-owned. Layout Undo/Redo
 belongs to the view document. `Canvas.movable_layout` permits node arrangement
 in read-only scene views. Consume `InspectConnectionDiagram` for exact source,
-view IDs, layouts, rendered ports, and logical screen coordinates. Verify scene
+view IDs, layouts, rendered ports, and logical screen coordinates. Card
+positions and screen coordinates are provisional while `layout_pending` is
+true; wait for it to clear before framing a node or deriving gesture points.
+An automatic layout completion refits only an untouched System overview, so an
+explicit frame, pan or zoom survives it. Verify scene
 inspection retains same-prim bindings in the full graph and local-binding rows;
 explicit Local wires reveals their routes. Drilling into a system
 shows input/output/acausal interface terminals and child prims. `nodes[].key`

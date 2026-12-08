@@ -172,14 +172,20 @@ impl RhaiHook {
         // never off the filesystem.
         engine.set_module_resolver(rhai::module_resolvers::StaticModuleResolver::new());
 
-        // NOT applying `rhai_limits` here — deliberate, not an oversight.
+        // NOT applying the `rhai_limits` resource budget here — deliberate.
         //
-        // The caps (op budget, call/expression depth, string/array size) are a
+        // The op budget, call depth and string/array caps are a
         // MULTIPLAYER/untrusted-source concern: they bound what a peer-supplied
-        // policy can spend. Single-user is the current target, and the depth cap
-        // in particular is a known authoring trap — a legitimately nested
-        // expression in an authored policy fails to PARSE, which reads as "my
-        // script is broken" rather than "you hit a limit".
+        // policy can spend. Single-user is the current target.
+        //
+        // Parser expression depth is pinned to the shared constants instead:
+        // Rhai's defaults halve in builds with debug assertions, so leaving them
+        // implicit makes an authored policy parse in a release build and fail in
+        // a development one.
+        engine.set_max_expr_depths(
+            rhai_limits::MAX_GLOBAL_EXPR_DEPTH,
+            rhai_limits::MAX_FUNCTION_EXPR_DEPTH,
+        );
         //
         // The resolver above stays: file access is a different question from
         // resource budget, and closing it costs authored content nothing (no
@@ -535,6 +541,16 @@ mod tests {
         );
         assert_eq!(got.unwrap().unwrap(), HookValue::Int(3));
         lunco_hooks::unregister("test.rhai_id");
+    }
+
+    #[test]
+    fn hook_expression_depth_uses_the_shared_limit_in_every_build() {
+        let nested =
+            |depth: usize| format!("fn f(x) {{ {}x{} }}", "(".repeat(depth), ")".repeat(depth));
+        // Each parenthesised level costs two parser levels: 12 exceeds Rhai's
+        // debug-build default of 16 and stays inside the shared limit of 32.
+        assert!(RhaiHook::compile(&nested(12), "f").is_ok());
+        assert!(RhaiHook::compile(&nested(rhai_limits::MAX_FUNCTION_EXPR_DEPTH), "f").is_err());
     }
 
     #[test]

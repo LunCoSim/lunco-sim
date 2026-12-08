@@ -34,6 +34,7 @@ pub mod image_loader;
 pub mod image_mips;
 pub mod look;
 pub mod naming;
+pub mod regolith_detail;
 pub mod shader_stage;
 pub mod vertex;
 
@@ -51,6 +52,7 @@ pub use look::{
     ShaderLookSourceInterface, TextureLayer,
 };
 pub use naming::to_snake_case;
+pub use regolith_detail::RegolithDetail;
 pub use shader_stage::{
     ShaderStage, ShaderStageError, validate_shader_stage, validate_shader_syntax,
 };

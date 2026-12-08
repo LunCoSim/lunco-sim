@@ -794,9 +794,9 @@ neutral material base, and sRGB-encodes the resulting linear colour for the
 terrain shaders use it directly and have no orthophoto compensation function.
 `kind = "map"` remains an analysis/display contrast map and must not be bound
 directly as `inputs:albedo_map`. When `weight_albedo` is authored, it owns
-terrain colour variation; scale procedural dust/mottle by `1 - weight_albedo`,
-while keeping relief normals, roughness, ambient occlusion, and photometry
-independent. Heavy raster math stays in Rust; Rhai assembly policy selects and
+terrain colour variation; repeatable regolith detail modulates it only around
+its mean, while relief normals, roughness, ambient occlusion, and photometry
+stay independent. Heavy raster math stays in Rust; Rhai assembly policy selects and
 authors the standard USD material inputs.
 The packed surface map's G channel is ambient occlusion: route it through the
 shared `terrain_surface_occlusion` helper into Bevy's

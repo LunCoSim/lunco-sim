@@ -9,71 +9,50 @@ import bevy_pbr::render::{
 };
 import super::horizon_march::terrain_horizon_visibility;
 import super::lunar_brdf::regolith_factor;
-import super::terrain_surface::{aa_fade, bump_layer, filter_detail_roughness, layer_height, ramp, surface_fbm, terrain_set_sun_response, terrain_detail_normal_to_local, terrain_detail_normal_to_world, terrain_detail_position};
+import super::regolith_detail::{apply_regolith_detail_normal, regolith_detail_sun_visibility, regolith_detail_tone, sample_regolith_detail};
+import super::terrain_surface::{terrain_set_sun_response, terrain_detail_normal_to_local, terrain_detail_normal_to_world, terrain_detail_position};
 
 //! Lunar regolith material for the general `ShaderMaterial`.
 //!
-//! WESL port of the procedural Blender node graph in the moonbase Twin's
-//! `shackleton_connecting_ridge_render_readyframing.blend` (material
-//! `Shackleton_Realistic_Regolith`) — the look that could not survive glTF
-//! export. Two DEM-anchored FBM noise layers drive bump-style normal
-//! perturbation and roughness variation over a flat albedo:
+//! Ground meshes that are not DEM terrain (crater cups, landing pads, ground
+//! plates) use this. Broad reflectance is the authored `albedo`; everything
+//! below mesh scale (grain, clods, small craters, their occlusion and the
+//! powder/clod roughness contrast) is one surface: the engine's synthesized
+//! regolith detail, which the render binder fills into the detail roles and
+//! enables with `regolith_detail_on`. An authored detail scan bound to the
+//! same roles is used instead, with its own weights. Mip filtering removes
+//! each scale continuously as it falls below a pixel, so near and far ground
+//! share one appearance without distance bands. Until the detail is bound the
+//! surface renders as plain `albedo`/`roughness`.
 //!
-//!   * macro clumps: noise(scale 8) → ramp 0.40..0.62 → bump 0.12 + roughness
-//!   * fine grain:   noise(scale 180) → ramp 0.45..0.57 → bump 0.025
+//! Detail is sampled in the DEM frame when a heightfield is available. A moving
+//! mesh can select object space, which needs no UVs; otherwise world space.
 //!
-//! Sample procedural detail in the DEM frame when a heightfield is available.
-//! A moving mesh can select object space, which needs no UVs.
+//! This feeds a full `PbrInput` into `apply_pbr_lighting`, so the regolith is
+//! lit by the scene sun, with the lunar photometry reshaping only the sun term.
 //!
-//! Unlike the prop shaders (wheel/balloon), this feeds a full `PbrInput` into
-//! `apply_pbr_lighting`, so the regolith is lit by the *scene* sun — the low
-//! grazing Shackleton light and its shadows are the whole look.
-//!
-//! Every noise layer is **analytically anti-aliased**: it fades out as its
-//! period approaches the pixel footprint (`fwidth` of the world position).
-//! Sub-pixel noise sampled once per pixel is salt-and-pepper speckle — under
-//! grazing lunar light it reads as static, never as detail — so a layer is
-//! fully shown only while the footprint is ≤ ⅛ of its period and is gone by
-//! ¼ period. This is also the perf model: far pixels skip the expensive
-//! fine/macro FBM entirely.
-//!
-//! Three bump scales + albedo variation cover every viewing distance:
-//!   fine 5.5 mm grain (≲3 m) → macro 12.5 cm clumps (≲30 m) →
-//!   mid ~7 m hummocks (≲1 km) → hectometre albedo patches (orbital).
-//!
-//! Dynamic, self-describing parameters: the engine reflects the `Material`
-//! struct (field names → offsets) and the `//!@` annotations (UI ranges,
-//! defaults, engine-filled fields) straight out of this file. The named
-//! params (`albedo`, `macro_clump_scale`, `mid_scale`, `fine_scale`, the
-//! matching bump strengths, `rough_mix`, `mottle`) are listed with their
-//! ranges/defaults in the annotation block below. Edit live (hot-reload) or
-//! via the Inspector / `SetObjectProperty`.
+//! Parameters are reflected from the `Material` struct and the `//!@`
+//! annotations below. Edit live (hot-reload) or via the Inspector /
+//! `SetObjectProperty`.
 
-
-// Dynamic, self-describing parameters — the engine reflects this `Material`
-// struct (field names → offsets) and the `//!@` annotations (UI ranges,
-// defaults, engine-filled fields) straight out of this file. Edit live
-// (hot-reload) or via the Inspector / `SetObjectProperty`.
 //!@ui      albedo            color       "Albedo"
 //!@default albedo            0.13,0.13,0.13
-//!@ui      macro_clump_scale 1 20        "Macro clump scale (/m)"
-//!@default macro_clump_scale 8
-//!@ui      macro_bump        0 0.3       "Macro bump amplitude (m)"
-//!@default macro_bump        0.06
-//!@ui      mid_scale         0.02 1      "Mid hummock scale (/m)"
-//!@default mid_scale         0.15
-//!@ui      mid_bump          0 1.5       "Mid hummock amplitude (m)"
-//!@default mid_bump          0.6
-//!@ui      fine_scale        50 400      "Fine grain scale (/m)"
-//!@default fine_scale        180
-//!@ui      fine_bump         0 0.1       "Fine grain amplitude (m)"
-//!@default fine_bump         0.025
-//!@ui      rough_mix         0 1         "Roughness mix"
-//!@default rough_mix         0.35
-//!@ui      mottle            0 0.6       "Albedo mottle"
-//!@default mottle            0.22
+//!@ui      roughness         0.05 1      "Roughness without detail"
+//!@default roughness         0.9
 //!@ui      object_space      0 1         "Object-space detail"
 //!@default object_space      0
+//!@ui detail_tile_size_m 0.01 100.0 "Detail texture width (m)"
+//!@default detail_tile_size_m 1.0
+//!@ui detail_albedo_weight 0.0 1.0 "Detail color weight"
+//!@default detail_albedo_weight 0.0
+//!@ui detail_albedo_mean 0.001 1.0 "Detail linear luminance mean"
+//!@default detail_albedo_mean 0.18
+//!@ui detail_normal_strength 0.0 2.0 "Detail tangent normal strength"
+//!@default detail_normal_strength 0.0
+//!@ui detail_rough_weight 0.0 1.0 "Detail roughness weight"
+//!@default detail_rough_weight 0.0
+//!@ui detail_ao_weight 0.0 1.0 "Detail ambient occlusion weight"
+//!@default detail_ao_weight 0.0
 // --- lunar photometry (lunco::shaders::lunar_brdf) ---------------------------------------
 // Fitted lunar values (Chrono/UW-Madison, arxiv 2410.04371 Table 1), not taste.
 // Keep the fitted values aligned with the canonical authored terrain fragment;
@@ -84,6 +63,8 @@ import super::terrain_surface::{aa_fade, bump_layer, filter_detail_roughness, la
 //!@default surge_width       0.0715
 //!@ui      photometry_gain   0.2 2       "Photometry gain (1 = Lambert parity at mu0==mu)"
 //!@default photometry_gain   1.0
+//!@engine  regolith_detail_on
+//!@default regolith_detail_on 0
 //!@engine  sun_dir
 //!@engine  sun_dir_world
 //!@engine  sun_tan_radius
@@ -94,15 +75,15 @@ import super::terrain_surface::{aa_fade, bump_layer, filter_detail_roughness, la
 //!@engine  horizon_march
 struct Material {
     albedo:            vec3<f32>,
-    macro_clump_scale: f32,
-    macro_bump:        f32,
-    mid_scale:         f32,
-    mid_bump:          f32,
-    fine_scale:        f32,
-    fine_bump:         f32,
-    rough_mix:         f32,
-    mottle:            f32,
+    roughness:         f32,
     object_space:      f32,
+    regolith_detail_on: f32, // engine-filled: synthesized regolith occupies the detail roles
+    detail_tile_size_m: f32,
+    detail_albedo_weight: f32,
+    detail_albedo_mean: f32,
+    detail_normal_strength: f32,
+    detail_rough_weight: f32,
+    detail_ao_weight: f32,
     surge_amp:         f32,  // Hapke Bs0 — opposition surge amplitude
     surge_width:       f32,  // Hapke hs (rad) — opposition surge angular width
     photometry_gain:   f32,  // trim on the Lommel-Seeliger x surge multiplier
@@ -135,31 +116,21 @@ var shadow_cache: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(11)
 var shadow_sampler: sampler;
 
-// Blender linear ColorRamp with two stops (black @ lo, white @ hi).
-// Analytic anti-aliasing weight for a noise layer of `scale` periods/metre
-// against pixel footprint `pw` (metres). Full strength only while features
-// span ≥24 px, gone by 6 px: features a few pixels wide still read as
-// static even when technically resolvable, so the rolloff starts well
-// before Nyquist and spans two octaves — a wide band also keeps the
-// texture→smooth transition from showing as a line on the ground.
-// --- height-field bump ---------------------------------------------------
+// Repeatable detail roles: synthesized regolith or an authored scan.
+@group(constants::MATERIAL_BIND_GROUP) @binding(17)
+var detail_albedo_tex: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(18)
+var detail_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(19)
+var detail_normal_tex: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(21)
+var detail_surface_tex: texture_2d<f32>;
 
-// Height of one noise layer at world point p.
-// Perturbs n by the tangent-plane gradient of a height layer (classic bump
-// mapping, same as Blender's Bump node). Returns the new normal; also writes
-// the centre-tap height to `out_h` so the roughness path can reuse it.
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
-    // Named params (defaults supplied by the schema, so no `select` fallbacks).
-    let macro_scale = mat.macro_clump_scale;
-    let fine_scale  = mat.fine_scale;
-    let macro_bump  = mat.macro_bump;
-    let fine_bump   = mat.fine_bump;
-    let rough_mix   = mat.rough_mix;
-    let mid_scale   = mat.mid_scale;
-    let mid_bump    = mat.mid_bump;
-    let mottle      = mat.mottle;
     var albedo = mat.albedo;
+    var roughness = clamp(mat.roughness, 0.05, 1.0);
+    var occlusion = 1.0;
 
     let world_p = in.world_position.xyz;
     var detail_p = world_p;
@@ -185,52 +156,50 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     if (local_detail) {
         detail_n = terrain_detail_normal_to_local(detail_n, in.instance_index);
     }
-    // Pixel footprint in the detail frame. Compute derivatives outside the
-    // conditional sampling paths so all fragments use the same AA rule.
-    let pw = length(fwidth(detail_p));
-    let fine_fade  = aa_fade(fine_scale, pw);
-    let macro_fade = aa_fade(macro_scale, pw);
-    let mid_fade   = aa_fade(mid_scale, pw);
 
-    // Three chained bump layers, coarse to fine — each perturbed normal
-    // feeds the next, as in the Blender graph; each layer only runs where
-    // its features are actually resolvable.
-    var mid_h = 0.5;
-    var macro_h = 0.5;
-    var fine_h = 0.5;
-    if (mid_fade > 0.0) {
-        detail_n = bump_layer(detail_n, detail_p, mid_scale, 4, 0.55, 0.35, 0.65, mid_bump, pw, &mid_h);
-    }
-    if (macro_fade > 0.0) {
-        // The broad height remap avoids near-binary clump contrast at grazing light.
-        detail_n = bump_layer(detail_n, detail_p, macro_scale, 5, 0.6, 0.34, 0.70, macro_bump, pw, &macro_h);
-    }
-    if (fine_fade > 0.0) {
-        detail_n = bump_layer(detail_n, detail_p, fine_scale, 3, 0.5, 0.45, 0.57, fine_bump, pw, &fine_h);
+    // Derivatives in uniform control flow, before any detail branch.
+    let detail_uv = vec2(detail_p.x, -detail_p.z) / max(mat.detail_tile_size_m, 0.001);
+    let detail_dx = dpdx(detail_uv);
+    let detail_dy = dpdy(detail_uv);
+    let regolith = mat.regolith_detail_on > 0.5;
+    let detail_albedo_weight = select(clamp(mat.detail_albedo_weight, 0.0, 1.0), 1.0, regolith);
+    let detail_normal_strength = select(mat.detail_normal_strength, 1.0, regolith);
+    let detail_rough_weight = select(clamp(mat.detail_rough_weight, 0.0, 1.0), 1.0, regolith);
+    let detail_ao_weight = select(clamp(mat.detail_ao_weight, 0.0, 1.0), 1.0, regolith);
+    let with_normal = detail_normal_strength > 0.0;
+    let with_surface = detail_rough_weight > 0.0 || detail_ao_weight > 0.0;
+    let sw = mat.sun_dir_world;
+    var detail_sun_vis = 1.0;
+    if (detail_albedo_weight > 0.0 || with_normal || with_surface) {
+        let detail = sample_regolith_detail(detail_albedo_tex, detail_normal_tex,
+            detail_surface_tex, detail_sampler, detail_uv, detail_dx, detail_dy,
+            with_normal, with_surface);
+        albedo *= regolith_detail_tone(detail, mat.detail_albedo_mean, detail_albedo_weight);
+        if (with_surface) {
+            roughness = clamp(mix(roughness, detail.surface.r, detail_rough_weight), 0.05, 1.0);
+            occlusion = mix(1.0, detail.surface.g, detail_ao_weight);
+            if (dot(sw, sw) > 0.25) {
+                // The detail frame is metric: local metres for object-space
+                // and terrain detail, world metres otherwise.
+                var detail_sun = normalize(sw);
+                if (local_detail) {
+                    detail_sun = normalize((mesh_functions::get_local_from_world(in.instance_index)
+                        * vec4(detail_sun, 0.0)).xyz);
+                }
+                detail_sun_vis = mix(1.0, regolith_detail_sun_visibility(
+                    detail, detail_n, vec3(1.0, 0.0, 0.0), detail_sun), detail_ao_weight);
+            }
+        }
+        if (with_normal) {
+            detail_n = apply_regolith_detail_normal(
+                detail_n, vec3(1.0, 0.0, 0.0), detail.normal, detail_normal_strength);
+        }
     }
 
     var n = detail_n;
     if (local_detail) {
         n = terrain_detail_normal_to_world(detail_n, in.instance_index);
     }
-
-    // Albedo variation — the Moon is low-contrast, but perfectly uniform
-    // grey reads as plastic. Metre-scale mottle from the mid layer plus
-    // hectometre dust patches (own AA fade for orbital views).
-    let dust_fade = aa_fade(0.008, pw);
-    if (dust_fade > 0.0) {
-        let dust = surface_fbm(detail_p * 0.008, 3, 0.5);
-        albedo *= 1.0 + (dust - 0.5) * 0.18 * dust_fade;
-    }
-    albedo *= 1.0 + (mix(0.5, mid_h, mid_fade) - 0.5) * mottle;
-
-    // Roughness: macro ramp mixed 35% toward white (Blender Mix fac 0.35),
-    // relaxing to its mean where the layer has faded out.
-    let macro_rough = mix(0.5, macro_h, macro_fade);
-    var roughness = clamp(mix(macro_rough, 1.0, rough_mix), 0.05, 1.0);
-    roughness = filter_detail_roughness(roughness, mid_bump, mid_scale, 4, 0.55, pw);
-    roughness = filter_detail_roughness(roughness, macro_bump, macro_scale, 5, 0.6, pw);
-    roughness = filter_detail_roughness(roughness, fine_bump, fine_scale, 3, 0.5, pw);
 
     // Full scene lighting: real sun direction, shadow maps, ambient.
     var pbr_input = pbr_types::pbr_input_new();
@@ -242,16 +211,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     pbr_input.is_orthographic = view.clip_from_view[3].w == 1.0;
     pbr_input.N = n;
     pbr_input.V = pbr_functions::calculate_view(in.world_position, pbr_input.is_orthographic);
+    // Detail occlusion belongs to indirect light only; the sun sees the detail
+    // through its normal and its horizon shadow in `lunar_k`.
+    pbr_input.diffuse_occlusion = vec3(occlusion);
     // Lunar regolith photometry reshapes only the canonical Sun contribution.
     // Applying it to base colour would also scale earthshine and authored fill.
     //
     // The uniform is engine-filled from the structural scene Sun selection:
     // terrain by `wire_terrain_materials`, other regolith materials by
     // `wire_sun_for_non_terrain_materials`.
-    let sw = mat.sun_dir_world;
     var lunar_k = 1.0;
     if (dot(sw, sw) > 0.25) {
-        lunar_k = regolith_factor(
+        lunar_k = detail_sun_vis * regolith_factor(
             pbr_input.N, normalize(sw), pbr_input.V,
             mat.surge_amp, mat.surge_width, mat.photometry_gain);
     }
@@ -260,7 +231,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     pbr_input.material.metallic = 0.0;
     // Powder reflection is supplied by the lunar scattering response.
     pbr_input.material.reflectance = vec3(0.0);
-
 
     // Ray-marched heightfield sun shadow (the mesh gains planar UVs once
     // the horizon bake lands; before that this branch compiles out). The

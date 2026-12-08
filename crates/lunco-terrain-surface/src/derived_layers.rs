@@ -1741,6 +1741,7 @@ mod tests {
             terrain_derived_roughness_base: 0.6,
             terrain_derived_roughness_saturation_radians: 0.6,
             terrain_derived_texture_anisotropy: 1,
+            terrain_regolith_detail_resolution: 256,
             terrain_rock_max_instances: 2_000,
             terrain_rock_mesh_buckets: 3,
             terrain_rock_mesh_cube_count: 2,

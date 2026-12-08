@@ -35,7 +35,7 @@ lunco_hooks::declare_hook! {
     installable: true,
 }
 
-const PROFILE_FIELD_NAMES: [&str; 67] = [
+const PROFILE_FIELD_NAMES: [&str; 68] = [
     "directional_shadow_map_size",
     "point_shadow_map_size",
     "directional_cascades",
@@ -79,6 +79,7 @@ const PROFILE_FIELD_NAMES: [&str; 67] = [
     "terrain_derived_roughness_base",
     "terrain_derived_roughness_saturation_radians",
     "terrain_derived_texture_anisotropy",
+    "terrain_regolith_detail_resolution",
     "terrain_rock_max_instances",
     "terrain_rock_mesh_buckets",
     "terrain_rock_mesh_cube_count",
@@ -274,6 +275,8 @@ pub struct RenderQualityProfile {
     pub terrain_derived_roughness_saturation_radians: f32,
     /// Anisotropic filtering level for derived terrain textures.
     pub terrain_derived_texture_anisotropy: u16,
+    /// Texels per side of the synthesized regolith detail rasters (power of two).
+    pub terrain_regolith_detail_resolution: usize,
     /// Maximum procedural rock entities admitted from an authored density.
     pub terrain_rock_max_instances: usize,
     /// Number of shared size buckets used by procedural and placed rocks.
@@ -457,6 +460,7 @@ impl RenderQualityProfile {
                 "terrain_derived_roughness_saturation_radians",
             )?,
             terrain_derived_texture_anisotropy: unsigned!(terrain_derived_texture_anisotropy, u16),
+            terrain_regolith_detail_resolution: unsigned!(terrain_regolith_detail_resolution, usize),
             terrain_rock_max_instances: unsigned!(terrain_rock_max_instances, usize),
             terrain_rock_mesh_buckets: unsigned!(terrain_rock_mesh_buckets, usize),
             terrain_rock_mesh_cube_count: unsigned!(terrain_rock_mesh_cube_count, usize),
@@ -636,6 +640,8 @@ pub struct RenderingQualitySettings {
     pub terrain_derived_roughness_base: f32,
     pub terrain_derived_roughness_saturation_radians: f32,
     pub terrain_derived_texture_anisotropy: u16,
+    /// Texels per side of the synthesized regolith detail rasters (power of two).
+    pub terrain_regolith_detail_resolution: usize,
     pub terrain_rock_max_instances: usize,
     pub terrain_rock_mesh_buckets: usize,
     pub terrain_rock_mesh_cube_count: usize,
@@ -786,6 +792,7 @@ impl RenderingQualitySettings {
             terrain_derived_roughness_saturation_radians: self
                 .terrain_derived_roughness_saturation_radians,
             terrain_derived_texture_anisotropy: self.terrain_derived_texture_anisotropy,
+            terrain_regolith_detail_resolution: self.terrain_regolith_detail_resolution,
             terrain_rock_max_instances: self.terrain_rock_max_instances,
             terrain_rock_mesh_buckets: self.terrain_rock_mesh_buckets,
             terrain_rock_mesh_cube_count: self.terrain_rock_mesh_cube_count,
@@ -880,6 +887,7 @@ impl RenderingQualitySettings {
         self.terrain_derived_roughness_saturation_radians =
             profile.terrain_derived_roughness_saturation_radians;
         self.terrain_derived_texture_anisotropy = profile.terrain_derived_texture_anisotropy;
+        self.terrain_regolith_detail_resolution = profile.terrain_regolith_detail_resolution;
         self.terrain_rock_max_instances = profile.terrain_rock_max_instances;
         self.terrain_rock_mesh_buckets = profile.terrain_rock_mesh_buckets;
         self.terrain_rock_mesh_cube_count = profile.terrain_rock_mesh_cube_count;
@@ -1082,6 +1090,12 @@ impl RenderingQualitySettings {
         {
             return Err("terrain derived-map resolution must be a power of two between 1 and 4096");
         }
+        if profile.terrain_regolith_detail_resolution < 64
+            || !profile.terrain_regolith_detail_resolution.is_power_of_two()
+            || profile.terrain_regolith_detail_resolution > 4096
+        {
+            return Err("terrain regolith detail resolution must be a power of two between 64 and 4096");
+        }
         if profile.terrain_derived_ao_directions == 0
             || profile.terrain_derived_ao_directions > 64
             || profile.terrain_derived_ao_steps == 0
@@ -1268,6 +1282,7 @@ impl Default for RenderingQualitySettings {
             terrain_derived_roughness_saturation_radians: profile
                 .terrain_derived_roughness_saturation_radians,
             terrain_derived_texture_anisotropy: profile.terrain_derived_texture_anisotropy,
+            terrain_regolith_detail_resolution: profile.terrain_regolith_detail_resolution,
             terrain_rock_max_instances: profile.terrain_rock_max_instances,
             terrain_rock_mesh_buckets: profile.terrain_rock_mesh_buckets,
             terrain_rock_mesh_cube_count: profile.terrain_rock_mesh_cube_count,
@@ -1435,6 +1450,7 @@ mod tests {
             terrain_derived_roughness_base: 0.6,
             terrain_derived_roughness_saturation_radians: 0.6,
             terrain_derived_texture_anisotropy: 1,
+            terrain_regolith_detail_resolution: 256,
             terrain_rock_max_instances: 2_000,
             terrain_rock_mesh_buckets: 3,
             terrain_rock_mesh_cube_count: 2,

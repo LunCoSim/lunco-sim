@@ -1359,7 +1359,8 @@ persistence plugins but does not re-export their APIs.
 Reusable per-Twin session-state capability stored in `<twin>/.lunco/workspace.json`.
 It owns persisted document, dock, runtime-surface, camera and graph view schemas,
 the domain codec registry, storage-backed load/save lifecycle, and the
-layout-provider contract. The concrete Workbench implements that contract for
+layout-provider contract. Isolated acceptance runs (`lunco-twin`) skip both
+the load and the save. The concrete Workbench implements that contract for
 `egui_dock`; state consumers import these APIs directly rather than through the
 shell.
 
@@ -1494,8 +1495,11 @@ shared library store. Tree nodes contain logical class/package identities;
 native filesystem paths stay at the asset/storage boundary. Lazy scan results
 carry success or a terminal diagnostic to the UI cache.
 
-Owns Modelica `CloseDocument` in every host: linked execution entities and the
-document registry are retired together, including during workspace replacement.
+Owns Modelica `CloseDocument` in every host: the document registry and the
+Modelica participation of linked entities are retired together, including during
+workspace replacement. Document-created `EditorModelicaActor`s are despawned;
+supplied scene actors keep their entity for the scene owner's teardown
+(`lunco_modelica_runtime::retire_modelica_participation`).
 The UI owns only tab, canvas, and unfinished editor-preparation cleanup.
 Live `SetModelInput` admission and fixed-tick commit both read the target's
 `ModelicaModel` identity; USD participants do not require editor registry links.

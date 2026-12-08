@@ -13,7 +13,7 @@ def Xform "World"
     {
     }
     def Scope "InitialCompositionTest" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"

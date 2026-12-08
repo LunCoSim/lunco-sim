@@ -3,31 +3,9 @@ import bevy_pbr::render::{
     mesh_view_bindings::lights,
     pbr_types,
 };
-@if((LUNCO_NOISE_2D || VERTEX_UVS_A))
-import super::lunco_noise::{fbm2d, fbm2d_gradient};
-@if((!(LUNCO_NOISE_2D || VERTEX_UVS_A)))
-import super::lunco_noise::{fbm_rot, fbm_rot_gradient};
-import super::lunco_noise::noise_footprint_weight;
 
-// Shared regolith SURFACE kernel for every terrain shader, via WESL import.
-//
-// This module is the single implementation of shared terrain surface operations.
-// UV-backed terrain has the exact planar input (x, 0, z), preserved by every
-// octave's rotation about Y. The 2D kernel hashes the same lattice corners and
-// yields the same height and XZ gradient without evaluating unused Y corners.
-// Non-UV native surfaces retain 3D noise; LUNCO_NOISE_2D selects the web kernel.
-
-
-
-
-// Footprint fade thresholds, in screen pixels per noise period.
-//
-// Filter each octave between two and four pixels per period. This retains
-// resolved close grain while removing subpixel slopes independently of the
-// coarser octaves. Unresolved slope energy moves into GGX roughness.
-const AA_CUT_PX: f32 = 2.0;
-const AA_RAMP_PX: f32 = 2.0;
-const BUMP_MAX_SLOPE: f32 = 0.65;
+// Shared terrain surface operations for every terrain shader, via WESL import.
+// This module is their single implementation.
 
 // Production and diagnostic vertices share the same camera-distance morph and
 // parent-edge stitch law in forward, prepass, and shadow views.
@@ -85,36 +63,13 @@ fn terrain_continuation_gradients(uv: vec2<f32>) -> mat2x2<f32> {
     return mat2x2(dx, dy);
 }
 
-/// Linear, clamped remap for authored colour layers. Relief applies its own
-/// smooth height remap in `layer_gradient` so its normal remains continuous.
-fn ramp(x: f32, lo: f32, hi: f32) -> f32 {
-    return saturate((x - lo) / (hi - lo));
-}
-
-/// Footprint-based detail fade. `pw` is the world width of one pixel at the shading
-/// point; `scale` is the layer's spatial frequency in 1/m. Returns 0 where the layer
-/// would alias, 1 where it is comfortably resolved.
-///
-/// Note this is a HIGH-pass on period, not a distance fade: up close `pw` is small,
-/// so the result saturates at 1 and every layer is fully on.
-fn aa_fade(scale: f32, pw: f32) -> f32 {
-    return noise_footprint_weight(scale * pw, vec2(AA_CUT_PX, AA_RAMP_PX));
-}
-
-/// The platform octave budget. Call sites pass the native octave count; the web
-/// path uses a reduced budget for its 2D noise implementation.
-fn oct(full: i32) -> i32 {
-    @if((LUNCO_NOISE_2D)) return max(1, full / 2);
-    @if((!(LUNCO_NOISE_2D))) return full;
-}
-
 /// Baked-map blend weights as a function of `r` — the ratio of one fragment's
 /// screen-space WORLD footprint to the derived map's physical TEXEL spacing.
 /// Returns `(weight_normal, weight_ao, weight_tone)`.
 ///
 ///   * normal fades IN when a pixel covers at least one map texel and OFF when the
 ///     view resolves below the map — blending a coarser normal there would only
-///     blur the geometry and close-range procedural detail.
+///     blur the geometry and close-range detail.
 ///   * AO and tone are physical surface data, so their weights are exactly one at
 ///     every distance. Texture mips filter their frequency; the camera must not
 ///     change their energy.
@@ -161,8 +116,7 @@ fn terrain_relief_residual(authored: vec3<f32>, fine: vec3<f32>, coarse: vec3<f3
 /// shared surface module prevents a path from silently treating a bound derived
 /// texture as authored (or ignoring it altogether). The returned lanes are
 /// `(normal, roughness, AO, relief-tone)` weights. Relief tone is a derived
-/// colour fallback, so an authored albedo suppresses it by the same amount as
-/// the procedural colour layers.
+/// colour fallback, so an authored albedo suppresses it.
 fn terrain_map_weights(
     map_footprint: f32,
     derived_surface_on: f32,
@@ -248,19 +202,10 @@ fn dem_normal_to_world(encoded: vec3<f32>, instance_index: u32) -> vec3<f32> {
         decode_dem_normal(encoded), instance_index);
 }
 
-/// Raw FBM at a terrain-stable position, platform-correct. Use this for the un-ramped
-/// tonal layers (dust wash, metre-scale grain) so they pick up the same noise
-/// family and octave budget as the bump layers instead of calling `fbm`/`fbm2d`
-/// directly, keeping all terrain materials on the same noise family and budget.
-fn surface_fbm(p: vec3<f32>, octaves: i32, gain: f32) -> f32 {
-    @if((LUNCO_NOISE_2D || VERTEX_UVS_A)) return fbm2d(p.xz, oct(octaves), gain);
-    @if((!(LUNCO_NOISE_2D || VERTEX_UVS_A))) return fbm_rot(p, oct(octaves), gain);
-}
-
-// Procedural terrain detail is anchored to the authored DEM frame, not to the
+// Repeatable terrain detail is anchored to the authored DEM frame, not to the
 // transient render-world frame. BigSpace rebases world positions as the camera
-// and body move; sampling FBM from `VertexOutput.world_position` therefore makes
-// the material slide and re-evaluate at different noise coordinates every frame.
+// and body move; sampling detail from `VertexOutput.world_position` therefore
+// makes the material slide across the ground.
 // UVs are the existing DEM-global coordinate carried by both terrain meshes, so
 // this stays batched and needs no per-tile material or new vertex attribute.
 fn terrain_detail_position(uv: vec2<f32>, half_extent: f32) -> vec3<f32> {
@@ -271,8 +216,8 @@ fn terrain_detail_position(uv: vec2<f32>, half_extent: f32) -> vec3<f32> {
     );
 }
 
-// The procedural detail coordinate is DEM-local. Transform the interpolated
-// render normal through the same mesh instance before bumping it, then cross the
+// The detail coordinate is DEM-local. Transform the interpolated render normal
+// through the same mesh instance before perturbing it, then cross the
 // one boundary back to render-world once the local perturbation is complete.
 fn terrain_detail_normal_to_local(world_normal: vec3<f32>, instance_index: u32) -> vec3<f32> {
     // Bevy maps local normals with inverse-transpose(M). Its inverse is
@@ -284,95 +229,6 @@ fn terrain_detail_normal_to_local(world_normal: vec3<f32>, instance_index: u32) 
 
 fn terrain_detail_normal_to_world(local_normal: vec3<f32>, instance_index: u32) -> vec3<f32> {
     return mesh_functions::mesh_normal_local_to_world(local_normal, instance_index);
-}
-
-/// One ramped FBM layer sampled at terrain-stable position `p`.
-fn layer_height(p: vec3<f32>, scale: f32, octaves: i32, gain: f32, lo: f32, hi: f32) -> f32 {
-    @if((LUNCO_NOISE_2D || VERTEX_UVS_A)) return ramp(fbm2d(p.xz * scale, oct(octaves), gain), lo, hi);
-    @if((!(LUNCO_NOISE_2D || VERTEX_UVS_A))) return ramp(fbm_rot(p * scale, oct(octaves), gain), lo, hi);
-}
-
-/// Value and gradient of a smooth, bounded FBM relief layer. The cubic height
-/// remap brings its slope continuously to zero at both clipping thresholds.
-/// Colour-only layers retain the linear `ramp`; relief needs a continuous normal.
-/// The gradient is with respect to the input position in inverse metres.
-fn layer_gradient(
-    p: vec3<f32>, scale: f32, octaves: i32, gain: f32, lo: f32, hi: f32, pw: f32,
-) -> vec4<f32> {
-    var raw_height = 0.0;
-    var raw_gradient = vec3<f32>(0.0);
-    @if((LUNCO_NOISE_2D || VERTEX_UVS_A)) let sample = fbm2d_gradient(p.xz * scale, oct(octaves), gain,
-        scale * pw, vec2(AA_CUT_PX, AA_RAMP_PX));
-    @if((LUNCO_NOISE_2D || VERTEX_UVS_A)) raw_height = sample.x;
-    @if((LUNCO_NOISE_2D || VERTEX_UVS_A)) raw_gradient = vec3(sample.y, 0.0, sample.z) * scale;
-    @if((!(LUNCO_NOISE_2D || VERTEX_UVS_A))) let sample = fbm_rot_gradient(p * scale, oct(octaves), gain,
-        scale * pw, vec2(AA_CUT_PX, AA_RAMP_PX));
-    @if((!(LUNCO_NOISE_2D || VERTEX_UVS_A))) raw_height = sample.x;
-    @if((!(LUNCO_NOISE_2D || VERTEX_UVS_A))) raw_gradient = sample.yzw * scale;
-    let t = ramp(raw_height, lo, hi);
-    let height = t * t * (3.0 - 2.0 * t);
-    let gradient = raw_gradient * (6.0 * t * (1.0 - t) / (hi - lo));
-    return vec4(height, gradient);
-}
-
-/// Fold an estimate of each octave's removed slope variance into GGX roughness.
-/// The squared resolution weight matches the explicit gradient's energy;
-/// normalization uses the complete authored spectrum, just like the FBM.
-fn filter_detail_roughness(
-    perceptual_roughness: f32, amplitude_m: f32, scale_per_m: f32,
-    octaves: i32, gain: f32, pw: f32,
-) -> f32 {
-    var variance = 0.0;
-    var amp = 1.0;
-    var frequency = 1.0;
-    var total = 0.0;
-    for (var o = 0; o < oct(octaves); o++) {
-        let weight = aa_fade(scale_per_m * frequency, pw);
-        let slope = amp * frequency;
-        variance += slope * slope * (1.0 - weight * weight);
-        total += amp;
-        amp *= gain;
-        frequency *= 2.0;
-    }
-    let unresolved_rms_slope = 0.5 * amplitude_m * scale_per_m * sqrt(variance) / total;
-    let alpha = clamp(perceptual_roughness, 0.05, 1.0);
-    let alpha_sq = alpha * alpha;
-    let filtered_alpha_sq = alpha_sq * alpha_sq
-        + unresolved_rms_slope * unresolved_rms_slope;
-    return sqrt(min(sqrt(filtered_alpha_sq), 1.0));
-}
-
-/// Perturb shading normal `n` by the gradient of one noise layer, and report that
-/// layer's height through `out_h` so the caller can reuse it for albedo/roughness
-/// without paying for a second FBM.
-///
-/// Uses the shared analytic gradient, so one noise-stack evaluation supplies
-/// both the height and its shading slope. Projecting onto the tangent plane
-/// keeps the perturbation perpendicular to the current surface normal.
-fn bump_layer(
-    n: vec3<f32>, p: vec3<f32>,
-    scale: f32, octaves: i32, gain: f32, lo: f32, hi: f32,
-    strength: f32, pw: f32, out_h: ptr<function, f32>,
-) -> vec3<f32> {
-    let sample = layer_gradient(p, scale, octaves, gain, lo, hi, pw);
-    *out_h = sample.x;
-    var surface_gradient = sample.yzw;
-    // UV-backed terrain detail uses a planar DEM-local xz parameterization.
-    // Do not add the unused 3D noise derivative along the constant local-y axis.
-    @if((VERTEX_UVS_A)) surface_gradient.y = 0.0;
-    let tangent_gradient = surface_gradient - n * dot(n, surface_gradient);
-    let bump_slope = strength * tangent_gradient;
-    // Smoothly saturate steep micro-relief slopes. Returning the base normal
-    // only where a gradient crossed the hemisphere boundary made the noise
-    // field break into visible patches under grazing light.
-    let slope_scale = inverseSqrt(
-        1.0 + dot(bump_slope, bump_slope) / (BUMP_MAX_SLOPE * BUMP_MAX_SLOPE),
-    );
-    let perturbed = n - bump_slope * slope_scale;
-    if (length(perturbed) < 1e-3 || dot(perturbed, n) <= 0.0) {
-        return n;
-    }
-    return normalize(perturbed);
 }
 
 // Sparse terrain-local stroke index. Header, cell lists and f64->f32 validation

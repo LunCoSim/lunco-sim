@@ -461,8 +461,9 @@ without rebuilding the renderer.
 - `mineral` composites **UNLIT after lighting**, so a slope/classification
   drape stays readable inside shadow — its entire job.
 - `albedo` is the terrain colour source at its authored `weight_albedo`; at
-  full weight the layered shader disables its procedural dust/mottle colour,
-  while relief normals, roughness, AO, and photometry remain active.
+  full weight it owns broad colour; the repeatable regolith detail only
+  modulates it around its mean, and relief normals, roughness, AO, and
+  photometry remain active.
 - The authored shader source and maps bind on both static and streamed terrain
   through the same `ShaderLook`; streamed LOD tiles add only their CDLOD
   geometry inputs, and the derived bake fills slots an authored map left empty.
