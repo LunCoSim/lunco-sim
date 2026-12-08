@@ -308,6 +308,7 @@ pub fn draw_billboard_overlay(
     >,
     theme: Option<Res<lunco_theme::Theme>>,
     occlusion: Option<Res<BillboardOcclusion>>,
+    ui_scale: Option<Res<UiScale>>,
 ) {
     if q_billboards.is_empty() {
         return;
@@ -473,12 +474,16 @@ pub fn draw_billboard_overlay(
     // egui chrome stays above retained HUDs, so its entire render pass also
     // sits above Bevy UI. Exclude the visible HUD rectangles from the lowest
     // label paint layer rather than moving HUDs above menus and dialogs.
+    // HUD rectangles are retained-UI points (they include the interface
+    // scale); this overlay context draws in unzoomed window points.
+    let ui_scale = ui_scale.map_or(UiScale(1.0), |scale| UiScale(scale.0));
     let occluders: Vec<_> = retained_surfaces
         .iter()
         .filter(|(surface, _, _, visibility)| visibility.get() && surface.occludes_scene_labels())
         .filter_map(|(_, node, transform, _)| {
             lunco_workbench_runtime_ui::runtime_ui_input_rect(node, transform)
         })
+        .map(|rect| lunco_workbench_runtime_ui::runtime_ui_rect_in_window_points(rect, &ui_scale))
         .collect();
     for label in placed {
         let mut visible = vec![label.bg.intersect(clip_rect)];

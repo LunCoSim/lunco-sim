@@ -140,7 +140,8 @@ without changing stored history or global UI scale.
 
 Use the native line plot toolbar's `Line` control to set curve thickness from
 0.5 to 8 logical pixels. It is saved per visualization in `LinePlotStyle` and
-uses the existing typed edit observer. Keep global UI zoom at the operator's
+uses the existing typed edit observer. Keep global UI zoom (the persisted
+interface scale, `workbench_appearance.interface_scale`) at the operator's
 preferred scale; curve width does not change typography or signal samples.
 Verify the saved width and rendered stroke in the actual plot panel.
 

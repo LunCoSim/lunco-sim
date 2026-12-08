@@ -796,6 +796,15 @@ Appearance. The shell synchronizes both light and dark styles on every context
 after context initialization and before egui begins a pass; widget-ID and
 alignment warning outlines must not appear during ordinary panel interaction.
 
+`WorkbenchAppearanceSettings::interface_scale` is the single interface-scale
+preference: a multiplier on the operating-system scale factor, default `1.0`
+(follow the system), range 0.5–3.0. Settings → Appearance offers presets, egui's
+Ctrl + / Ctrl − zoom edits the same value, and `SetInterfaceScale { scale }`
+sets it from the API. The shell applies it as the primary egui context's zoom
+and publishes `InterfaceScale`, which the retained runtime UI applies as Bevy's
+`UiScale`; see
+[runtime UI units](runtime-authored-ui.md#units-and-interface-scale).
+
 A panel's default slot derives from its `default_slot()` (and `id` substring conventions — e.g. an `id` containing `"inspector"` auto-docks right):
 
 | Category | Default slot | Examples |

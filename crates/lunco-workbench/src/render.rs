@@ -2639,6 +2639,10 @@ fn render_net_chip(ui: &mut egui::Ui, world: &World, theme: &lunco_theme::Theme,
     ui.separator();
 }
 
+/// Interface scales offered in Settings ▸ Appearance, as multipliers on the
+/// operating-system scale factor.
+const INTERFACE_SCALE_PRESETS: [f32; 7] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+
 pub(crate) fn register_workbench_appearance_settings_menu(world: &mut World) {
     use bevy_egui::egui;
     let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
@@ -2667,6 +2671,28 @@ pub(crate) fn register_workbench_appearance_settings_menu(world: &mut World) {
             .weak()
             .text_style(lunco_theme::TypographyRole::Body.text_style()),
         );
+        ui.separator();
+        ui.label("Interface scale");
+        ui.horizontal_wrapped(|ui| {
+            for preset in INTERFACE_SCALE_PRESETS {
+                ui.selectable_value(
+                    &mut settings.interface_scale,
+                    preset,
+                    format!("{:.0}%", preset * 100.0),
+                );
+            }
+        });
+        let system = ui.ctx().native_pixels_per_point().unwrap_or(1.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "Multiplies the system scale ({:.0}%), giving {:.0}% for menus, panels and scene HUDs alike. Ctrl + and Ctrl − change it too.",
+                system * 100.0,
+                system * settings.interface_scale * 100.0,
+            ))
+            .weak()
+            .text_style(lunco_theme::TypographyRole::Body.text_style()),
+        );
+        ui.separator();
         #[cfg(debug_assertions)]
         ui.checkbox(&mut settings.egui_debug_overlays, "Egui debug overlays")
             .on_hover_text("Show developer diagnostics for widget alignment and changing widget IDs.");

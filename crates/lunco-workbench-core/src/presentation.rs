@@ -19,6 +19,49 @@ pub const EGUI_HOST_CAMERA_ORDER: isize = 2;
 /// Retained overlays that stack above the dock shell.
 pub const RETAINED_OVERLAY_CAMERA_ORDER: isize = 3;
 
+/// Smallest and largest operator interface scale. The range keeps every
+/// shell control reachable on a laptop panel and every glyph above the
+/// rasteriser's legibility floor.
+pub const INTERFACE_SCALE_MIN: f32 = 0.5;
+/// See [`INTERFACE_SCALE_MIN`].
+pub const INTERFACE_SCALE_MAX: f32 = 3.0;
+
+/// The operator's interface scale: one multiplier on the operating-system
+/// scale factor, shared by every interface layer.
+///
+/// `1.0` follows the system. The workbench owns the persisted value
+/// (`workbench_appearance.interface_scale`) and writes this resource; the
+/// egui chrome applies it as egui's zoom factor and the retained runtime UI
+/// as Bevy's `UiScale`. Both layers therefore measure in the same logical
+/// points: one point is `window scale factor × interface scale` physical
+/// pixels. Hosts without a workbench (offscreen recording) do not insert it
+/// and keep the system scale.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct InterfaceScale(pub f32);
+
+impl Default for InterfaceScale {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+impl InterfaceScale {
+    /// Whether `value` is an admissible operator scale.
+    pub fn is_valid(value: f32) -> bool {
+        value.is_finite() && (INTERFACE_SCALE_MIN..=INTERFACE_SCALE_MAX).contains(&value)
+    }
+
+    /// Bring a scale produced by another owner (egui's keyboard zoom) into
+    /// the admissible range. Non-finite input yields the system scale.
+    pub fn clamped(value: f32) -> f32 {
+        if value.is_finite() {
+            value.clamp(INTERFACE_SCALE_MIN, INTERFACE_SCALE_MAX)
+        } else {
+            1.0
+        }
+    }
+}
+
 /// Screen-space rectangles of named UI landmarks, refreshed by their renderers.
 ///
 /// Guided overlays and other presentation adapters use these stable keys to
