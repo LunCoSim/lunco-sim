@@ -802,6 +802,10 @@ control that can be disabled chains `on_disabled_hover_text` with its reason,
 because egui hides `on_hover_text` on disabled widgets;
 `scripts/check_disabled_reasons.sh` enforces this.
 
+Use the shared `icon_button` and `icon_text_button` for painted controls.
+They expose a named button to assistive technology, draw a focus outline,
+and show the same help on keyboard focus and pointer hover.
+
 The center is empty when no center panel or document is open. Closing the last
 center tab leaves the scene or canvas area visible without a tab strip. Reopen a
 panel from View; its declared slot is restored while open documents remain

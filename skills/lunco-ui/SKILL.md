@@ -522,6 +522,11 @@ which draws it with the same widget. Every `ui.add_enabled(...)` control chains
 `.on_disabled_hover_text(...)` with the reason it is disabled; egui hides
 `on_hover_text` on disabled widgets. `scripts/check_disabled_reasons.sh`
 enforces this.
+For painted buttons use `icon_button` or `icon_text_button` from
+`lunco_workbench_widgets`. Give each icon-only action a meaningful tooltip
+that also serves as its accessible name. The shared buttons show their help on
+keyboard focus and pointer hover.
+
 The default Editor has no central tabs. Open documents and tools explicitly,
 or declare them in the owning perspective policy; do not seed empty editors.
 The center is empty when no center panel or document is open. Closing the last

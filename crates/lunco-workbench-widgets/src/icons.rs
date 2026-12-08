@@ -300,7 +300,7 @@ fn icon_drawing_rect(rect: egui::Rect) -> egui::Rect {
     egui::Rect::from_center_size(rect.center(), egui::vec2(side, side))
 }
 
-/// Allocate and paint a compact icon-only button with an accessible tooltip.
+/// Allocate a compact icon-only button with a label shown on hover or focus.
 pub fn icon_button(ui: &mut egui::Ui, icon: UiIcon, tooltip: &str) -> egui::Response {
     icon_button_sized(ui, icon, tooltip, egui::vec2(28.0, 24.0))
 }
@@ -327,7 +327,7 @@ pub fn icon_button_sized(
         rect.shrink(2.0),
         ui.visuals().widgets.inactive.fg_stroke.color,
     );
-    response.on_hover_text(tooltip)
+    icon_button_help(ui, response, tooltip, tooltip)
 }
 
 /// Allocate a normal text button with a painted semantic icon on its left.
@@ -369,12 +369,39 @@ pub fn icon_text_button(
         galley,
         color,
     );
-    response.on_hover_text(tooltip)
+    icon_button_help(ui, response, label, tooltip)
+}
+
+/// Give painted buttons the same accessible role as native buttons, and show help on focus.
+fn icon_button_help(
+    ui: &egui::Ui,
+    response: egui::Response,
+    label: &str,
+    tooltip: &str,
+) -> egui::Response {
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
+    });
+    if response.enabled() && response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect,
+            4.0,
+            ui.visuals().selection.stroke,
+            egui::StrokeKind::Inside,
+        );
+        egui::Tooltip::for_widget(&response).show(|ui| {
+            ui.set_max_width(ui.spacing().tooltip_width);
+            ui.label(tooltip);
+        });
+        response
+    } else {
+        response.on_hover_text(tooltip)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::icon_drawing_rect;
+    use super::{UiIcon, icon_button, icon_drawing_rect, icon_text_button};
     use egui;
 
     #[test]
@@ -384,5 +411,50 @@ mod tests {
 
         assert_eq!(canvas.size(), egui::vec2(20.0, 20.0));
         assert_eq!(canvas.center(), button.center());
+    }
+
+    #[test]
+    fn painted_buttons_show_labeled_help_and_activate_from_the_keyboard() {
+        let context = egui::Context::default();
+        let frame = |key: Option<egui::Key>| {
+            let events = key
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .into_iter()
+                .collect();
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    icon_button(ui, UiIcon::Info, "View help");
+                    icon_text_button(ui, UiIcon::Close, "Close", "Close the panel");
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        frame(None);
+        for (label, hint) in [("View help", "View help"), ("Close", "Close the panel")] {
+            let focused = frame(Some(egui::Key::Tab));
+            assert!(focused.platform_output.events.iter().any(|event| {
+                matches!(event, egui::output::OutputEvent::FocusGained(info)
+                    if info.typ == egui::WidgetType::Button && info.label.as_deref() == Some(label))
+            }));
+            let activated = frame(Some(egui::Key::Enter));
+            assert!(activated.platform_output.events.iter().any(|event| {
+                matches!(event, egui::output::OutputEvent::Clicked(info)
+                    if info.typ == egui::WidgetType::Button && info.label.as_deref() == Some(label))
+            }));
+            assert!(activated.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == hint)
+            }));
+        }
     }
 }
