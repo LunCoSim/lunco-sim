@@ -112,7 +112,7 @@ impl FileOpenAdmission {
                 "different-owner resident source was installed after file-open admission".into(),
             );
         }
-        if dirty && runtime != Some(incoming) {
+        if dirty && !runtime.is_some_and(|owner| owner.admits_unsaved_rebind(incoming)) {
             return Err("dirty resident source belongs to a different runtime owner".into());
         }
         Ok(())

@@ -20,6 +20,7 @@ use lunco_workbench_state::{
     DocumentSessionCodec, DocumentSnapshot, PreparedDocumentSnapshot, finalize_revision,
     revision_term,
 };
+use lunco_workspace::DocumentRuntimeOwner;
 
 const KIND: &str = "usd";
 const USD_VIEW_STATE_VERSION: u64 = 1;
@@ -37,20 +38,24 @@ struct SavedUsdPreviewView {
     settings: UsdPreviewViewSettings,
 }
 
-fn restore_usd_document(world: &mut World, snapshot: &DocumentSnapshot) -> Option<u64> {
+fn restore_usd_document(
+    world: &mut World,
+    snapshot: &DocumentSnapshot,
+    owner: &DocumentRuntimeOwner,
+) -> Option<u64> {
     if let DocumentOrigin::File { path, .. } = &snapshot.origin {
         let registry = world.get_resource::<DocumentRegistry<UsdDocument>>()?;
         if let Some(doc) = registry.doc_for_file(path)
             && world
                 .get_resource::<lunco_workspace::WorkspaceResource>()
                 .is_some_and(|workspace| {
-                    workspace.document(doc).is_none_or(|entry| {
-                        entry.runtime_context != lunco_workspace::DocumentRuntimeOwner::Application
-                    })
+                    workspace
+                        .document(doc)
+                        .is_none_or(|entry| !entry.runtime_context.admits_unsaved_rebind(owner))
                 })
         {
             warn!(
-                "[WorkspaceState] refusing to rebind admitted USD document {doc} to private Application restore"
+                "[WorkspaceState] USD document {doc} belongs to another runtime owner; not restoring over it"
             );
             return None;
         }
@@ -94,7 +99,7 @@ fn restore_usd_document(world: &mut World, snapshot: &DocumentSnapshot) -> Optio
             kind: lunco_workspace::DocumentKindId::new(KIND),
             title: origin.display_name(),
             origin,
-            runtime_context: lunco_workspace::DocumentRuntimeOwner::Application,
+            runtime_context: owner.clone(),
             dirty,
         });
     }
@@ -297,8 +302,13 @@ impl DocumentSessionCodec for UsdSessionCodec {
         })
     }
 
-    fn restore(&self, world: &mut World, snapshot: &DocumentSnapshot) -> Option<u64> {
-        restore_usd_document(world, snapshot)
+    fn restore(
+        &self,
+        world: &mut World,
+        snapshot: &DocumentSnapshot,
+        owner: &DocumentRuntimeOwner,
+    ) -> Option<u64> {
+        restore_usd_document(world, snapshot, owner)
     }
 
     fn restore_existing(
@@ -306,22 +316,22 @@ impl DocumentSessionCodec for UsdSessionCodec {
         world: &mut World,
         snapshot: &DocumentSnapshot,
         live_id: u64,
+        owner: &DocumentRuntimeOwner,
     ) -> Option<u64> {
         if !matches!(snapshot.origin, DocumentOrigin::File { .. }) {
             return Some(live_id);
         }
-        // View-state reconciliation must preserve an admitted scene's source
-        // and runtime owner. Only private Application buffers are restored.
-        if world
-            .get_resource::<lunco_workspace::WorkspaceResource>()
-            .and_then(|workspace| workspace.document(DocumentId::new(live_id)))
-            .is_some_and(|entry| {
-                entry.runtime_context != lunco_workspace::DocumentRuntimeOwner::Application
-            })
-        {
+        // A live unsaved buffer is newer than the saved one. A clean buffer
+        // takes the saved unsaved work, whether the scene loader or this
+        // restore reached the file first.
+        let live_dirty = world
+            .get_resource::<DocumentRegistry<UsdDocument>>()
+            .and_then(|registry| registry.host(DocumentId::new(live_id)))
+            .is_some_and(|host| host.document().is_dirty());
+        if live_dirty || !snapshot.dirty {
             return Some(live_id);
         }
-        let restored = restore_usd_document(world, snapshot)?;
+        let restored = restore_usd_document(world, snapshot, owner)?;
         (restored == live_id).then_some(restored)
     }
 
@@ -505,7 +515,11 @@ mod tests {
 
         let snapshot = snapshot(true);
         let id = UsdSessionCodec
-            .restore(app.world_mut(), &snapshot)
+            .restore(
+                app.world_mut(),
+                &snapshot,
+                &DocumentRuntimeOwner::Application,
+            )
             .expect("a local USD snapshot is restored");
         let host = app
             .world()
@@ -533,6 +547,7 @@ mod tests {
                     origin: DocumentOrigin::writable_file(path.clone()),
                     ..first.clone()
                 },
+                &DocumentRuntimeOwner::Application,
             )
             .expect("the saved USD document is restored");
         let second_path = temp.path().join(".").join("scene.usda");
@@ -541,7 +556,7 @@ mod tests {
         second.source = "#usda 1.0\ndef Xform \"Newer copy\" {}\n".into();
 
         let same_id = UsdSessionCodec
-            .restore(app.world_mut(), &second)
+            .restore(app.world_mut(), &second, &DocumentRuntimeOwner::Application)
             .expect("same-file restore reuses the document");
         let registry = app.world().resource::<DocumentRegistry<UsdDocument>>();
         let host = registry
@@ -567,10 +582,15 @@ mod tests {
             .open_file(path.clone(), "#usda 1.0\n".into());
         let mut snapshot = snapshot(true);
         snapshot.origin = DocumentOrigin::writable_file(path);
-        snapshot.source = "#usda 1.0\ndef Xform \"Saved edit\" {}\n".into();
+        snapshot.source = "#usda 1.0\ndef Xform \"SavedEdit\" {}\n".into();
 
         assert_eq!(
-            UsdSessionCodec.restore_existing(app.world_mut(), &snapshot, live.raw()),
+            UsdSessionCodec.restore_existing(
+                app.world_mut(),
+                &snapshot,
+                live.raw(),
+                &DocumentRuntimeOwner::Application,
+            ),
             Some(live.raw())
         );
         let registry = app.world().resource::<DocumentRegistry<UsdDocument>>();
@@ -581,7 +601,26 @@ mod tests {
 
         assert_eq!(registry.ids().count(), 1);
         assert!(document.is_dirty());
-        assert!(document.source().unwrap().contains("Saved edit"));
+        assert!(document.source().unwrap().contains("SavedEdit"));
+    }
+
+    #[test]
+    fn a_twin_session_restore_admits_the_document_under_that_twin() {
+        let mut app = App::new();
+        app.init_resource::<DocumentRegistry<UsdDocument>>();
+        app.init_resource::<lunco_workspace::WorkspaceResource>();
+        let owner = DocumentRuntimeOwner::LocalTwin(lunco_workspace::TwinId::new(1));
+
+        let id = UsdSessionCodec
+            .restore(app.world_mut(), &snapshot(true), &owner)
+            .expect("the Twin snapshot is restored");
+
+        let workspace = app.world().resource::<lunco_workspace::WorkspaceResource>();
+        let entry = workspace
+            .document(DocumentId::new(id))
+            .expect("the restored document is admitted");
+        assert_eq!(entry.runtime_context, owner);
+        assert!(entry.dirty);
     }
 
     #[test]
@@ -601,7 +640,11 @@ mod tests {
             ],
         });
         let id = UsdSessionCodec
-            .restore(app.world_mut(), &snapshot)
+            .restore(
+                app.world_mut(),
+                &snapshot,
+                &DocumentRuntimeOwner::Application,
+            )
             .expect("a local USD snapshot is restored");
 
         UsdSessionCodec.apply_view_state(app.world_mut(), id, &snapshot);
@@ -644,7 +687,11 @@ mod tests {
         snapshot.tab_instance = 0;
         snapshot.view_state = serde_json::Value::Null;
         let id = UsdSessionCodec
-            .restore(app.world_mut(), &snapshot)
+            .restore(
+                app.world_mut(),
+                &snapshot,
+                &DocumentRuntimeOwner::Application,
+            )
             .expect("legacy USD document restores");
 
         UsdSessionCodec.apply_view_state(app.world_mut(), id, &snapshot);
@@ -737,7 +784,11 @@ mod tests {
             "views": [],
         });
         let id = UsdSessionCodec
-            .restore(app.world_mut(), &snapshot)
+            .restore(
+                app.world_mut(),
+                &snapshot,
+                &DocumentRuntimeOwner::Application,
+            )
             .expect("saved USD document is restored");
 
         UsdSessionCodec.apply_view_state(app.world_mut(), id, &snapshot);

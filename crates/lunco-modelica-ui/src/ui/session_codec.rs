@@ -164,7 +164,12 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
             .collect()
     }
 
-    fn restore(&self, world: &mut World, snap: &DocumentSnapshot) -> Option<u64> {
+    fn restore(
+        &self,
+        world: &mut World,
+        snap: &DocumentSnapshot,
+        owner: &lunco_workspace::DocumentRuntimeOwner,
+    ) -> Option<u64> {
         // Generated USD documents are transient projection artifacts. Older
         // workspace-state files may still contain them from before the
         // persistence boundary was enforced; drop those snapshots during
@@ -172,9 +177,9 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
         if !is_persistable_snapshot(snap) {
             return None;
         }
-        // Private snapshots restore with explicit Application lifetime before
-        // their deferred document-open event. Restore the tab separately and
-        // apply its persisted camera through `apply_view_state`.
+        // Register the owning lifetime before the deferred document-open
+        // event. Restore the tab separately and apply its persisted camera
+        // through `apply_view_state`.
         let origin = restore_origin(&snap.origin);
         let new_id = world
             .get_resource_mut::<ModelicaDocuments>()?
@@ -185,7 +190,7 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
                 &mut workspace,
                 new_id,
                 origin,
-                lunco_workspace::DocumentRuntimeOwner::Application,
+                owner.clone(),
                 snap.dirty,
             );
         }

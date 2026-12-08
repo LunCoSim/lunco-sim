@@ -754,9 +754,11 @@ pub(crate) fn drain_pending_usd_file_loads(world: &mut World) {
                         .host(doc)
                         .is_some_and(|host| host.document().is_dirty())
                     && workspace.is_some_and(|workspace| {
-                        workspace
-                            .document(doc)
-                            .is_none_or(|entry| entry.runtime_context != resolved.runtime)
+                        workspace.document(doc).is_none_or(|entry| {
+                            !entry
+                                .runtime_context
+                                .admits_unsaved_rebind(&resolved.runtime)
+                        })
                     })
                 {
                     let error = format!(

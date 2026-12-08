@@ -916,9 +916,9 @@ pub(crate) fn drain_pending_twin_docs(
                             .host(doc)
                             .is_some_and(|host| host.document().is_dirty())
                         && workspace.as_deref().is_some_and(|workspace| {
-                            workspace
-                                .document(doc)
-                                .is_none_or(|entry| entry.runtime_context != runtime)
+                            workspace.document(doc).is_none_or(|entry| {
+                                !entry.runtime_context.admits_unsaved_rebind(&runtime)
+                            })
                         })
                     {
                         report_twin_doc_load_failed(
