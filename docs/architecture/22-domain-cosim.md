@@ -1260,7 +1260,12 @@ An initially discovered USD domain network owns a `UsdDomainProjection`
 progress key through member-source resolution, synthesis, and generated
 `SimComponent` publication. The shared fixed clock cannot advance while a
 network's endpoint surface is unknown, and the binding epoch remains open until
-that surface is published. The Modelica participant's compile key overlaps the
+that surface is published. Discovery is budgeted per update, so a root can be
+classified several frames after its entity appears; the epoch also stays open
+while `PendingDomainProjectionCandidates::discovery_open()` reports
+unclassified candidates. A wire to a port a root has not yet generated is
+therefore pending, while a port still missing after discovery, synthesis, and
+compilation are terminal is a terminal authoring fault. The Modelica participant's compile key overlaps the
 domain admission boundary before simulation resumes. For live edits, the
 installed network remains authoritative while its replacement is prepared and
 the new interface is admitted at the ordinary simulation boundary.
