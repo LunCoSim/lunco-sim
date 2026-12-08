@@ -2222,6 +2222,9 @@ impl Plugin for RuntimeUiPlugin {
         app.world_mut()
             .resource_mut::<UiPickingSettings>()
             .require_markers = true;
+        // The operator's interface scale reaches Bevy UI as `UiScale` before
+        // any placement or layout of this frame reads it.
+        app.add_systems(PreUpdate, sync_ui_scale_from_interface_scale);
         if !app.is_plugin_added::<bevy_ui_widgets::ScrollbarPlugin>() {
             app.add_plugins(bevy_ui_widgets::ScrollbarPlugin);
         }
@@ -2577,8 +2580,14 @@ fn on_inspect_runtime_huds(
     gates: Option<Res<RuntimeUiGates>>,
     workspace: Option<Res<WorkspaceResource>>,
     anchors: Option<Res<lunco_workbench_core::presentation::HelpAnchors>>,
-    roots: Query<(&RuntimeUiSurface, &Visibility)>,
+    ui_scale: Option<Res<UiScale>>,
+    roots: Query<(
+        &RuntimeUiSurface,
+        &Visibility,
+        Option<&ComputedUiRenderTargetInfo>,
+    )>,
 ) -> Result<Ack, String> {
+    let ui_scale = live_ui_scale(ui_scale.as_deref());
     let rows = [
         lunco_workbench_core::HudMenuGroup::BuiltIn,
         lunco_workbench_core::HudMenuGroup::Twin,
@@ -2594,19 +2603,31 @@ fn on_inspect_runtime_huds(
             workspace.as_deref(),
         );
         visibility.available &= state.hud_admitted(&surface.id);
-        let visible_root = roots.iter().find(|(root, rendered)| {
+        let visible_root = roots.iter().find(|(root, rendered, _)| {
             root.layout_id == surface.id && root.mounted && **rendered == Visibility::Visible
         });
+        let rect_value = |rect: egui::Rect| {
+            HookValue::Array(
+                [rect.min.x, rect.min.y, rect.width(), rect.height()]
+                    .into_iter()
+                    .map(|value| HookValue::Float(f64::from(value)))
+                    .collect(),
+            )
+        };
         let rect = visible_root
-            .and_then(|(root, _)| root.applied_placement)
-            .map_or(HookValue::Unit, |placement| {
-                let rect = placement.rect;
-                HookValue::Array(
-                    [rect.min.x, rect.min.y, rect.width(), rect.height()]
-                        .into_iter()
-                        .map(|value| HookValue::Float(f64::from(value)))
-                        .collect(),
-                )
+            .and_then(|(root, _, _)| root.applied_placement)
+            .map_or(HookValue::Unit, |placement| rect_value(placement.rect));
+        // Physical pixels per retained-UI point: window scale × UiScale. The
+        // physical rectangle is what a CaptureScreenshot `region` expects.
+        let scale = visible_root
+            .and_then(|(_, _, target)| target)
+            .map(ComputedUiRenderTargetInfo::scale_factor)
+            .filter(|scale| scale.is_finite() && *scale > 0.0);
+        let physical_rect = visible_root
+            .and_then(|(root, _, _)| root.applied_placement)
+            .zip(scale)
+            .map_or(HookValue::Unit, |(placement, scale)| {
+                rect_value(placement_physical_rect(placement.rect, scale))
             });
         let menu = anchors
             .as_ref()
@@ -2660,13 +2681,21 @@ fn on_inspect_runtime_huds(
             ("available", HookValue::Bool(visibility.available)),
             ("rendered", HookValue::Bool(visible_root.is_some())),
             ("rect", rect),
+            ("physical_rect", physical_rect),
+            (
+                "scale",
+                scale.map_or(HookValue::Unit, |scale| HookValue::Float(f64::from(scale))),
+            ),
             ("menu", menu),
         ])
     })
     .collect();
     Ok(Ack::with_data(
         OpId::new(),
-        HookValue::map([("huds", HookValue::Array(rows))]),
+        HookValue::map([
+            ("huds", HookValue::Array(rows)),
+            ("ui_scale", HookValue::Float(f64::from(ui_scale))),
+        ]),
     ))
 }
 
@@ -4114,6 +4143,7 @@ pub fn mount_runtime_ui_surfaces(
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     rects: Option<Res<PanelRects>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<UiScale>>,
     mut roots: Query<(
         Entity,
         &mut RuntimeUiSurface,
@@ -4123,6 +4153,7 @@ pub fn mount_runtime_ui_surfaces(
     if manifest_state.rebuild_pending {
         return;
     }
+    let ui_scale = live_ui_scale(ui_scale.as_deref());
 
     let Some(manifest) = manifest_state.manifest() else {
         return;
@@ -4182,6 +4213,7 @@ pub fn mount_runtime_ui_surfaces(
                 rects.as_deref(),
                 target,
                 window,
+                ui_scale,
             )
             .is_none()
         {
@@ -4687,6 +4719,7 @@ fn apply_runtime_ui_exposures(
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     rects: Option<Res<PanelRects>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<UiScale>>,
     theme: Option<Res<lunco_theme::Theme>>,
     mut roots: Query<(
         Entity,
@@ -4715,12 +4748,20 @@ fn apply_runtime_ui_exposures(
         .is_some_and(|workspace| workspace.is_changed());
     let theme_changed = theme.as_ref().is_some_and(|theme| theme.is_changed());
     let window = windows.iter().next();
+    let ui_scale = live_ui_scale(ui_scale.as_deref());
 
     for (entity, mut surface, mut node, mut visibility, properties, existing_style, target) in
         &mut roots
     {
         let placement =
-            resolve_surface_placement(&surface, &surface_layouts, rects.as_deref(), target, window);
+            resolve_surface_placement(
+                &surface,
+                &surface_layouts,
+                rects.as_deref(),
+                target,
+                window,
+                ui_scale,
+            );
         let placement_changed = surface.applied_placement != placement;
         let exposure = exposures.surfaces.get(&surface.namespace);
         let visibility_state = lunco_workbench_core::HudVisibility {
@@ -5253,6 +5294,7 @@ fn apply_runtime_ui_placement_after_style(
     rects: Option<Res<PanelRects>>,
     surface_layouts: Res<RuntimeSurfaceLayouts>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<UiScale>>,
     mut roots: Query<
         (
             &mut RuntimeUiSurface,
@@ -5263,9 +5305,17 @@ fn apply_runtime_ui_placement_after_style(
     >,
 ) {
     let window = windows.iter().next();
+    let ui_scale = live_ui_scale(ui_scale.as_deref());
     for (mut surface, mut node, target) in &mut roots {
         let placement =
-            resolve_surface_placement(&surface, &surface_layouts, rects.as_deref(), target, window);
+            resolve_surface_placement(
+                &surface,
+                &surface_layouts,
+                rects.as_deref(),
+                target,
+                window,
+                ui_scale,
+            );
         if surface.applied_placement != placement {
             surface.applied_placement = placement;
         }
@@ -5415,6 +5465,7 @@ fn apply_runtime_ui_surface_interactions(
     mut resets: MessageReader<RuntimeUiSurfaceReset>,
     mut layouts: ResMut<RuntimeSurfaceLayouts>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<UiScale>>,
     mut roots: Query<(
         &mut RuntimeUiSurface,
         &mut Node,
@@ -5422,6 +5473,7 @@ fn apply_runtime_ui_surface_interactions(
     )>,
 ) {
     let window = windows.iter().next();
+    let ui_scale = live_ui_scale(ui_scale.as_deref());
     for drag in drags.read() {
         let Ok((mut surface, mut node, target)) = roots.get_mut(drag.entity) else {
             continue;
@@ -5432,10 +5484,14 @@ fn apply_runtime_ui_surface_interactions(
         let Some(current) = surface.applied_placement else {
             continue;
         };
-        let Some((_, target_size)) = logical_target_dimensions(target, window) else {
+        let Some((_, target_size)) = logical_target_dimensions(target, window, ui_scale) else {
             continue;
         };
-        let rect = resolve_dragged_surface_rect(current.rect, drag.delta, target_size);
+        let rect = resolve_dragged_surface_rect(
+            current.rect,
+            pointer_delta_in_ui_points(drag.delta, ui_scale),
+            target_size,
+        );
         layouts.set(
             surface.layout_id.clone(),
             RuntimeSurfaceLayout {
@@ -5458,12 +5514,12 @@ fn apply_runtime_ui_surface_interactions(
         let Some(current) = surface.applied_placement else {
             continue;
         };
-        let Some((_, target_size)) = logical_target_dimensions(target, window) else {
+        let Some((_, target_size)) = logical_target_dimensions(target, window, ui_scale) else {
             continue;
         };
         let rect = resolve_resized_surface_rect(
             current.rect,
-            resize.delta,
+            pointer_delta_in_ui_points(resize.delta, ui_scale),
             surface.resize_min_size,
             target_size,
         );
@@ -5487,7 +5543,7 @@ fn apply_runtime_ui_surface_interactions(
             continue;
         }
         layouts.reset(&surface.layout_id);
-        let Some(placement) = resolve_surface_placement(&surface, &layouts, None, target, window)
+        let Some(placement) = resolve_surface_placement(&surface, &layouts, None, target, window, ui_scale)
         else {
             continue;
         };
@@ -5496,13 +5552,55 @@ fn apply_runtime_ui_surface_interactions(
     }
 }
 
+/// Mirror the workbench's interface scale into Bevy's `UiScale`, so CSS
+/// pixels, manifest geometry, text and borders scale with the egui chrome.
+/// Hosts without the workbench (offscreen recording) keep the system scale.
+fn sync_ui_scale_from_interface_scale(
+    interface: Option<Res<lunco_workbench_core::presentation::InterfaceScale>>,
+    ui_scale: Option<ResMut<UiScale>>,
+) {
+    let (Some(interface), Some(mut ui_scale)) = (interface, ui_scale) else {
+        return;
+    };
+    let wanted = live_ui_scale(Some(&UiScale(interface.0)));
+    if ui_scale.0 != wanted {
+        ui_scale.0 = wanted;
+    }
+}
+
+/// The live `UiScale`, or the system scale when the host has no Bevy UI
+/// scale resource. Invalid values never reach layout arithmetic.
+fn live_ui_scale(scale: Option<&UiScale>) -> f32 {
+    scale
+        .map(|scale| scale.0)
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .unwrap_or(1.0)
+}
+
+/// Bevy's pointer events report `Drag::delta` in logical *window* pixels
+/// (physical pixels / window scale factor). Retained-UI points additionally
+/// include `UiScale`, so divide by it once — and only by it: the window scale
+/// factor is already removed, and dividing by the full target scale would
+/// apply the DPI conversion twice.
+fn pointer_delta_in_ui_points(delta: Vec2, ui_scale: f32) -> Vec2 {
+    delta / ui_scale
+}
+
+/// Convert a retained-UI rectangle (see [`runtime_ui_input_rect`]) to logical
+/// *window* points — the space of an egui context that has no interface zoom,
+/// such as the scene-label overlay.
+pub fn runtime_ui_rect_in_window_points(rect: egui::Rect, ui_scale: &UiScale) -> egui::Rect {
+    let scale = live_ui_scale(Some(ui_scale));
+    egui::Rect::from_min_max(
+        (rect.min.to_vec2() * scale).to_pos2(),
+        (rect.max.to_vec2() * scale).to_pos2(),
+    )
+}
+
 /// Resolve one pointer drag in the surface's logical coordinate space.
 ///
-/// Bevy's pointer events report `Drag::delta` in the same logical window
-/// pixels used by `ComputedUiRenderTargetInfo` and the authored placement. Do
-/// not divide it by the render-target scale factor: doing so applies the DPI
-/// conversion twice and makes a drag move only a fraction of the pointer
-/// distance on high-DPI windows.
+/// `delta` is already in retained-UI points (see
+/// [`pointer_delta_in_ui_points`]), the space of the authored placement.
 fn resolve_dragged_surface_rect(current: egui::Rect, delta: Vec2, target_size: Vec2) -> egui::Rect {
     let size = Vec2::new(current.width(), current.height()).min(target_size);
     let max_origin = (target_size - size).max(Vec2::ZERO);
@@ -5594,6 +5692,7 @@ fn register_runtime_ui_input_regions(
     parents: Query<&ChildOf>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut gate: ResMut<ScenePickGate>,
+    ui_scale: Option<Res<UiScale>>,
 ) {
     let interactive_roots: HashSet<Entity> = roots
         .iter()
@@ -5621,14 +5720,15 @@ fn register_runtime_ui_input_regions(
     }
 
     if let Some(window) = windows.iter().next() {
+        // The pick gate measures in the primary egui context's points, which
+        // include the interface scale exactly as retained-UI points do.
+        let ui_scale = live_ui_scale(ui_scale.as_deref());
+        let size = Vec2::new(window.width(), window.height()) / ui_scale;
         for (entity, surface, visibility) in &roots {
             if !surface.modal || *visibility != Visibility::Visible {
                 continue;
             }
-            let rect = egui::Rect::from_min_max(
-                egui::pos2(0.0, 0.0),
-                egui::pos2(window.width(), window.height()),
-            );
+            let rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(size.x, size.y));
             if surface.overlay {
                 gate.record_overlay_region(entity, rect);
             } else {
@@ -5737,8 +5837,12 @@ fn is_descendant_of_runtime_surface(
     }
 }
 
-/// Computed node bounds in logical window coordinates, shared by input and
+/// Computed node bounds in retained-UI logical points, shared by input and
 /// scene-label occlusion so DPI and retained layout use the same geometry.
+///
+/// A point is `window scale factor × UiScale` physical pixels — the same unit
+/// as the primary egui context, whose zoom is the interface scale. Convert
+/// with [`runtime_ui_rect_in_window_points`] for a context without that zoom.
 pub fn runtime_ui_input_rect(
     node: &ComputedNode,
     transform: &UiGlobalTransform,
@@ -5797,15 +5901,16 @@ fn resolve_surface_placement(
     rects: Option<&PanelRects>,
     target: Option<&ComputedUiRenderTargetInfo>,
     window: Option<&Window>,
+    ui_scale: f32,
 ) -> Option<ResolvedRuntimeUiPlacement> {
-    let placement = resolve_placement(&surface.placement, rects, target, window)?;
+    let placement = resolve_placement(&surface.placement, rects, target, window, ui_scale)?;
     let Some(layout) = layouts.get(&surface.layout_id) else {
         return Some(placement);
     };
     if !surface.draggable && !surface.resizable {
         return Some(placement);
     }
-    let (scale, window_size) = logical_target_dimensions(target, window)?;
+    let (scale, window_size) = logical_target_dimensions(target, window, ui_scale)?;
     let region = match &surface.placement {
         RuntimeUiPlacement::Window { region, .. } => *region,
         _ => RuntimeUiWindowRegion::Application,
@@ -5830,9 +5935,18 @@ fn resolve_surface_placement(
     })
 }
 
+/// The live target in retained-UI logical points, with its physical pixels
+/// per point.
+///
+/// A point is `window scale factor × UiScale` physical pixels: Bevy already
+/// folds `UiScale` into `ComputedUiRenderTargetInfo::scale_factor`, and the
+/// window fallback applies the same `ui_scale` so both sources agree. The
+/// interface scale therefore enlarges CSS pixels and manifest geometry alike
+/// while every placement stays clamped to the real window.
 fn logical_target_dimensions(
     target: Option<&ComputedUiRenderTargetInfo>,
     window: Option<&Window>,
+    ui_scale: f32,
 ) -> Option<(f32, Vec2)> {
     // The UI target component is propagated before the camera has a live
     // viewport on the first frame, so its default is a valid-looking 1.0 scale
@@ -5844,8 +5958,9 @@ fn logical_target_dimensions(
         (scale.is_finite() && scale > 0.0 && physical_size.x > 0 && physical_size.y > 0)
             .then_some((scale, physical_size))
     });
-    let (scale, physical_size) = target_dimensions
-        .or_else(|| window.map(|window| (window.scale_factor(), window.physical_size())))?;
+    let (scale, physical_size) = target_dimensions.or_else(|| {
+        window.map(|window| (window.scale_factor() * ui_scale, window.physical_size()))
+    })?;
     if !scale.is_finite() || scale <= 0.0 || physical_size.x == 0 || physical_size.y == 0 {
         return None;
     }
@@ -5857,8 +5972,9 @@ fn resolve_placement(
     rects: Option<&PanelRects>,
     target: Option<&ComputedUiRenderTargetInfo>,
     window: Option<&Window>,
+    ui_scale: f32,
 ) -> Option<ResolvedRuntimeUiPlacement> {
-    let (scale, window_size) = logical_target_dimensions(target, window)?;
+    let (scale, window_size) = logical_target_dimensions(target, window, ui_scale)?;
     let egui_vec2 = |value: Vec2| egui::vec2(value.x, value.y);
     let egui_pos2 = |value: Vec2| egui::pos2(value.x, value.y);
 
@@ -5908,6 +6024,15 @@ fn resolve_placement(
             })
         }
     }
+}
+
+/// A placement in retained-UI points as whole physical pixels, rounded
+/// outward so a screenshot crop never cuts the surface's edge.
+fn placement_physical_rect(rect: egui::Rect, scale: f32) -> egui::Rect {
+    egui::Rect::from_min_max(
+        egui::pos2((rect.min.x * scale).floor(), (rect.min.y * scale).floor()),
+        egui::pos2((rect.max.x * scale).ceil(), (rect.max.y * scale).ceil()),
+    )
 }
 
 fn apply_placement(node: &mut Node, rect: egui::Rect) {
@@ -7750,7 +7875,7 @@ mod tests {
             },
         );
         let window = Window::default();
-        let placement = resolve_surface_placement(&surface, &layouts, None, None, Some(&window))
+        let placement = resolve_surface_placement(&surface, &layouts, None, None, Some(&window), 1.0)
             .expect("window placement should resolve");
 
         assert_eq!(placement.rect.size(), egui::vec2(240.0, 120.0));
@@ -7800,7 +7925,7 @@ mod tests {
             },
         );
         let window = Window::default();
-        let placement = resolve_surface_placement(&surface, &layouts, None, None, Some(&window))
+        let placement = resolve_surface_placement(&surface, &layouts, None, None, Some(&window), 1.0)
             .expect("window placement should resolve");
 
         assert_eq!(placement.rect.min, egui::pos2(30.0, 40.0));
@@ -8602,13 +8727,152 @@ mod tests {
             width: 240.0,
             height: 80.0,
         };
-        let resolved = resolve_placement(&placement, None, None, Some(&window))
+        let resolved = resolve_placement(&placement, None, None, Some(&window), 1.0)
             .expect("default window has a render size");
 
         assert_eq!(resolved.rect.width(), 240.0);
         assert_eq!(resolved.rect.height(), 80.0);
         assert!(resolved.rect.max.x <= window.width());
         assert!(resolved.rect.max.y <= window.height());
+    }
+
+    fn window_with(physical: (u32, u32), scale_factor: f32) -> Window {
+        Window {
+            resolution: bevy::window::WindowResolution::new(physical.0, physical.1)
+                .with_scale_factor_override(scale_factor),
+            ..default()
+        }
+    }
+
+    fn bottom_right_card() -> RuntimeUiPlacement {
+        RuntimeUiPlacement::Window {
+            anchor: RuntimeUiWindowAnchor::BottomRight,
+            region: RuntimeUiWindowRegion::Application,
+            offset: Vec2::new(-12.0, -12.0),
+            width: 380.0,
+            height: 480.0,
+        }
+    }
+
+    #[test]
+    fn interface_scale_makes_manifest_geometry_logical_points() {
+        // 2560x1568 physical at a 1.0 system scale and a 2.0 interface scale:
+        // a 1280x784-point target, and the card keeps its authored points.
+        let window = window_with((2560, 1568), 1.0);
+        let resolved = resolve_placement(&bottom_right_card(), None, None, Some(&window), 2.0)
+            .expect("the window is a valid target");
+        assert_eq!(resolved.rect.min, egui::pos2(888.0, 292.0));
+        assert_eq!(resolved.rect.size(), egui::vec2(380.0, 480.0));
+        assert_eq!(
+            placement_physical_rect(resolved.rect, 2.0),
+            egui::Rect::from_min_max(egui::pos2(1776.0, 584.0), egui::pos2(2536.0, 1544.0))
+        );
+    }
+
+    #[test]
+    fn system_scale_is_applied_once_at_interface_scale_one() {
+        // OS scale 2, interface scale 1: a 380-point card is 760 physical
+        // pixels, not 1520. UiScale carries only the operator multiplier.
+        let window = window_with((2560, 1568), 2.0);
+        let (scale, size) =
+            logical_target_dimensions(None, Some(&window), 1.0).expect("valid window");
+        assert_eq!(scale, 2.0);
+        assert_eq!(size, Vec2::new(1280.0, 784.0));
+        let resolved = resolve_placement(&bottom_right_card(), None, None, Some(&window), 1.0)
+            .expect("the window is a valid target");
+        assert_eq!(resolved.rect.size(), egui::vec2(380.0, 480.0));
+        let physical = placement_physical_rect(resolved.rect, scale);
+        assert_eq!(physical.size(), egui::vec2(760.0, 960.0));
+        assert_eq!(physical.max, egui::pos2(2536.0, 1544.0));
+    }
+
+    #[test]
+    fn system_and_interface_scale_compose_into_one_point_size() {
+        // A 2x system scale and a 2x interface scale with the same product
+        // resolve to identical points.
+        let card = bottom_right_card();
+        let system = resolve_placement(&card, None, None, Some(&window_with((2560, 1568), 2.0)), 1.0);
+        let interface =
+            resolve_placement(&card, None, None, Some(&window_with((2560, 1568), 1.0)), 2.0);
+        assert_eq!(system, interface);
+        let both = resolve_placement(&card, None, None, Some(&window_with((5120, 3136), 2.0)), 2.0);
+        assert_eq!(both, system);
+    }
+
+    #[test]
+    fn scaled_window_surface_shrinks_to_the_scaled_target() {
+        // 1000x900 physical at 2x is 500x450 points: the 480-point card
+        // shrinks to stay on screen instead of being clipped.
+        let window = window_with((1000, 900), 1.0);
+        let resolved = resolve_placement(&bottom_right_card(), None, None, Some(&window), 2.0)
+            .expect("the window is a valid target");
+        assert_eq!(resolved.rect.size(), egui::vec2(380.0, 450.0));
+        assert!(resolved.rect.max.x <= 500.0 && resolved.rect.max.y <= 450.0);
+        assert!(resolved.rect.min.x >= 0.0 && resolved.rect.min.y >= 0.0);
+    }
+
+    #[test]
+    fn dock_panel_placement_divides_physical_rects_by_the_full_scale() {
+        let mut rects = PanelRects::default();
+        let panel = PanelId("right_inspector");
+        rects.record(
+            panel,
+            lunco_viewport_core::PanelRect {
+                origin: UVec2::new(400, 200),
+                size: UVec2::new(1600, 1200),
+            },
+        );
+        let placement = RuntimeUiPlacement::DockPanel { panel, inset: 8.0 };
+        let window = window_with((2560, 1568), 1.0);
+        let resolved = resolve_placement(&placement, Some(&rects), None, Some(&window), 2.0)
+            .expect("the panel is measured");
+        assert_eq!(resolved.rect.min, egui::pos2(208.0, 108.0));
+        assert_eq!(resolved.rect.size(), egui::vec2(784.0, 584.0));
+    }
+
+    #[test]
+    fn scaled_hit_rect_and_pointer_delta_share_ui_points() {
+        // Bevy folds window scale (1) and UiScale (2) into one inverse scale.
+        let node = ComputedNode {
+            size: Vec2::new(200.0, 80.0),
+            inverse_scale_factor: 0.5,
+            ..Default::default()
+        };
+        let transform = UiGlobalTransform::from_xy(500.0, 300.0);
+        let rect = runtime_ui_input_rect(&node, &transform).expect("visible node");
+        assert_eq!(
+            rect,
+            egui::Rect::from_min_max(egui::pos2(200.0, 130.0), egui::pos2(300.0, 170.0))
+        );
+        // The unzoomed scene-label overlay sees the same control in window
+        // points, which are physical pixels / window scale.
+        assert_eq!(
+            runtime_ui_rect_in_window_points(rect, &UiScale(2.0)),
+            egui::Rect::from_min_max(egui::pos2(400.0, 260.0), egui::pos2(600.0, 340.0))
+        );
+        // A 100-window-point drag moves a surface 50 UI points: it follows
+        // the pointer exactly on screen.
+        assert_eq!(
+            pointer_delta_in_ui_points(Vec2::new(100.0, -40.0), 2.0),
+            Vec2::new(50.0, -20.0)
+        );
+    }
+
+    #[test]
+    fn interface_scale_reaches_bevy_ui_scale() {
+        let mut app = App::new();
+        app.insert_resource(UiScale(1.0))
+            .insert_resource(lunco_workbench_core::presentation::InterfaceScale(2.0))
+            .add_systems(Update, sync_ui_scale_from_interface_scale);
+        app.update();
+        assert_eq!(app.world().resource::<UiScale>().0, 2.0);
+        app.world_mut()
+            .resource_mut::<lunco_workbench_core::presentation::InterfaceScale>()
+            .0 = f32::NAN;
+        app.update();
+        assert_eq!(app.world().resource::<UiScale>().0, 1.0);
+        assert_eq!(live_ui_scale(None), 1.0);
+        assert_eq!(live_ui_scale(Some(&UiScale(0.0))), 1.0);
     }
 
     #[test]
@@ -8626,6 +8890,7 @@ mod tests {
             None,
             Some(&ComputedUiRenderTargetInfo::default()),
             Some(&window),
+            1.0,
         )
         .expect("the initialized window is a valid fallback target");
 
@@ -8646,7 +8911,7 @@ mod tests {
             width: 900.0,
             height: 232.0,
         };
-        let resolved = resolve_placement(&placement, None, None, Some(&window)).unwrap();
+        let resolved = resolve_placement(&placement, None, None, Some(&window), 1.0).unwrap();
 
         assert_eq!(
             resolved.rect,
@@ -8667,7 +8932,7 @@ mod tests {
             width: 120.0,
             height: 80.0,
         };
-        let resolved = resolve_placement(&placement, None, None, Some(&window)).unwrap();
+        let resolved = resolve_placement(&placement, None, None, Some(&window), 1.0).unwrap();
 
         assert!(resolved.rect.min.x >= 0.0);
         assert!(resolved.rect.min.y >= 0.0);
@@ -8701,7 +8966,7 @@ mod tests {
         );
         let window = Window::default();
         let placement = RuntimeUiPlacement::DockPanel { panel, inset: 10.0 };
-        let resolved = resolve_placement(&placement, Some(&rects), None, Some(&window))
+        let resolved = resolve_placement(&placement, Some(&rects), None, Some(&window), 1.0)
             .expect("recorded dock panel should resolve");
 
         assert_eq!(resolved.rect.min, egui::pos2(810.0, 110.0));
