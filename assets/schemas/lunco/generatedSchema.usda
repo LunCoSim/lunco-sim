@@ -299,6 +299,7 @@ class "LunCoBillboardAPI"
     string lunco:billboard:text = "{label}"
     float lunco:billboard:offsetY = 3.0
     float lunco:billboard:fadeEnd = 1200.0
+    bool lunco:billboard:occlude = false
 }
 
 class "LunCoNetAPI"

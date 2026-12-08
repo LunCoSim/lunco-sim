@@ -20,10 +20,16 @@
 //!
 //! **Depth.** egui paints over everything, so a label whose subject is behind a
 //! ridge would otherwise still be readable. Labels are drawn nearest-last, and
-//! each is dropped once its subject passes `fade_end`. True occlusion would
-//! need a depth read this overlay does not have; the honest mitigation is the
-//! distance cut plus a backdrop chip so text never dissolves into terrain. The
-//! layout pass gives nearer labels first choice of a bounded screen-space slot;
+//! each is dropped once its subject passes `fade_end`. A label that authors
+//! `lunco:billboard:occlude = true` is also dropped while drawn scene geometry
+//! lies between the camera and its anchor: [`compute_billboard_occlusion`]
+//! casts one ray per such label against the physics colliders (a BVH query, so
+//! a few microseconds a label) and accepts only colliders that are drawn (see
+//! [`collider_is_drawn`]). A hidden wall, an invisible collision proxy, a
+//! sensor or the camera's own body never hides a label, and a label whose prim
+//! or an ancestor is selected is always painted. The overlay has no depth read,
+//! so geometry without a collider does not hide labels. The layout pass gives
+//! nearer labels first choice of a bounded screen-space slot;
 //! labels that cannot be placed without colliding are omitted rather than
 //! painted on top of one another.
 //!
@@ -35,15 +41,21 @@
 //! layer in egui, while appending before `WorkbenchRenderSet` gives the real
 //! 3D → tags → UI sequence.
 
+use avian3d::prelude::{RigidBodyColliders, Sensor, SpatialQueryFilter};
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use big_space::prelude::{CellCoord, Grid};
+use lunco_physics::ColliderSourceEntity;
 use lunco_render::SceneCamera;
-use lunco_spatial::coords::{GridPos, GridRot, grid_absolute_pose_to_render, world_vector};
+use lunco_scene_selection::SelectedEntities;
+use lunco_spatial::coords::{
+    GridPos, GridRot, RenderPos, grid_absolute_pose_to_render, world_vector,
+};
 use lunco_spatial::world::ActivePhysicsFrame;
 use lunco_usd_bevy_scene::billboard::{
-    BillboardFacts, BillboardGeo, BillboardIndex, BillboardViewText, UsdBillboard,
-    billboard_view_template, render_billboard,
+    BillboardFacts, BillboardGeo, BillboardIndex, BillboardViewOcclusion, BillboardViewText,
+    UsdBillboard, billboard_occludes, billboard_view_template, render_billboard,
 };
 use lunco_workbench_core::viewport::{PanelRects, VIEWPORT_PANEL_ID};
 
@@ -84,6 +96,179 @@ fn render_anchor(gtf: &GlobalTransform, scene_up_render: Vec3, offset_y: f32) ->
     gtf.translation() + scene_up_render * offset_y
 }
 
+/// Scene up in render space: `offsetY` is metres along it, whatever the
+/// attitude of the labelled object. BigSpace rotates site frames as well as
+/// translating them; render-world Y is not lunar-site up.
+fn scene_up_render(grid: &Grid) -> Vec3 {
+    let (_, scene_rotation) = grid_absolute_pose_to_render(
+        grid,
+        GridPos(bevy::math::DVec3::ZERO),
+        GridRot(bevy::math::DQuat::IDENTITY),
+    );
+    (scene_rotation.0 * bevy::math::DVec3::Y).as_vec3()
+}
+
+/// Labels that scene geometry hides in the current frame. Written by
+/// [`compute_billboard_occlusion`] just before [`draw_billboard_overlay`]
+/// reads it, so a label never lags the camera by a frame.
+#[derive(Resource, Default, Debug)]
+pub struct BillboardOcclusion {
+    hidden: HashSet<Entity>,
+}
+
+impl BillboardOcclusion {
+    /// Whether the label on `entity` is hidden by scene geometry.
+    pub fn hides(&self, entity: Entity) -> bool {
+        self.hidden.contains(&entity)
+    }
+}
+
+/// Whether a collider takes part in hiding labels: it is not a sensor, and
+/// it is drawn. A collider is drawn when its own entity is visible in the
+/// hierarchy or, for a body's cooked collider that carries no visibility of
+/// its own, when the authored prim it was cooked from is. A collider with
+/// neither is an invisible collision proxy and hides nothing.
+pub fn collider_is_drawn(
+    collider: Entity,
+    sensors: &Query<(), With<Sensor>>,
+    visibility: &Query<&InheritedVisibility>,
+    sources: &Query<&ColliderSourceEntity>,
+) -> bool {
+    if sensors.contains(collider) {
+        return false;
+    }
+    if let Ok(own) = visibility.get(collider) {
+        return own.get();
+    }
+    sources
+        .get(collider)
+        .ok()
+        .and_then(|source| visibility.get(source.0).ok())
+        .is_some_and(|source| source.get())
+}
+
+/// Whether the label is selected or lies below a selected prim. Such a label
+/// is always painted: the user asked about that object.
+pub fn is_selected_or_below_selection(
+    label: Entity,
+    selected: &[Entity],
+    parent_of: impl Fn(Entity) -> Option<Entity>,
+) -> bool {
+    if selected.is_empty() {
+        return false;
+    }
+    let mut cursor = Some(label);
+    for _ in 0..256 {
+        let Some(entity) = cursor else {
+            return false;
+        };
+        if selected.contains(&entity) {
+            return true;
+        }
+        cursor = parent_of(entity);
+    }
+    false
+}
+
+/// Colliders of the body the camera rides on (an avatar, a vehicle): a ray
+/// from the eye starts inside them, and they must not hide every label.
+fn camera_body_colliders(
+    camera: Entity,
+    parents: &Query<&ChildOf>,
+    bodies: &Query<&RigidBodyColliders>,
+) -> Vec<Entity> {
+    let mut excluded = Vec::new();
+    let mut cursor = Some(camera);
+    for _ in 0..256 {
+        let Some(entity) = cursor else {
+            break;
+        };
+        excluded.push(entity);
+        if let Ok(colliders) = bodies.get(entity) {
+            excluded.extend(colliders.iter());
+        }
+        cursor = parents.get(entity).ok().map(ChildOf::parent);
+    }
+    excluded
+}
+
+/// Find the occluding labels that drawn scene geometry hides from the exposed
+/// camera. One ray per label that asks for occlusion, is visible and is within
+/// its fade range; labels that do not ask cost nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_billboard_occlusion(
+    q_billboards: Query<(
+        Entity,
+        &UsdBillboard,
+        Option<&BillboardViewOcclusion>,
+        Option<&ViewVisibility>,
+        &GlobalTransform,
+    )>,
+    q_camera: Query<&GlobalTransform, (With<Camera3d>, With<SceneCamera>)>,
+    scene_viewport: Res<lunco_viewport_core::SceneViewport>,
+    q_grids: Query<&Grid>,
+    active_frame: Res<ActivePhysicsFrame>,
+    q_parents: Query<&ChildOf>,
+    q_bodies: Query<&RigidBodyColliders>,
+    selected: Option<Res<SelectedEntities>>,
+    rays: lunco_physics::GridSpatialQuery,
+    sensors: Query<(), With<Sensor>>,
+    visibility: Query<&InheritedVisibility>,
+    sources: Query<&ColliderSourceEntity>,
+    mut occlusion: ResMut<BillboardOcclusion>,
+) {
+    occlusion.hidden.clear();
+    let Some(camera_entity) = scene_viewport.exposed_camera() else {
+        return;
+    };
+    let Ok(cam_gtf) = q_camera.get(camera_entity) else {
+        return;
+    };
+    let Ok(grid) = q_grids.get(active_frame.0) else {
+        return;
+    };
+    let up = scene_up_render(grid);
+    let eye = cam_gtf.translation();
+    let selected = selected.as_deref().map_or(&[][..], |s| s.entities.as_slice());
+    let mut filter = None;
+    for (entity, bb, live, vis, gtf) in &q_billboards {
+        if !billboard_occludes(bb, live) || vis.is_some_and(|v| !v.get()) {
+            continue;
+        }
+        if is_selected_or_below_selection(entity, selected, |e| {
+            q_parents.get(e).ok().map(ChildOf::parent)
+        }) {
+            continue;
+        }
+        let to_anchor = render_anchor(gtf, up, bb.offset_y) - eye;
+        let distance = to_anchor.length();
+        if !distance.is_finite() || distance > bb.fade_end {
+            continue;
+        }
+        let Ok(direction) = Dir3::new(to_anchor) else {
+            continue;
+        };
+        let filter = filter.get_or_insert_with(|| {
+            SpatialQueryFilter::from_excluded_entities(camera_body_colliders(
+                camera_entity,
+                &q_parents,
+                &q_bodies,
+            ))
+        });
+        let hit = rays.cast_ray_render_predicate(
+            RenderPos(eye.as_dvec3()),
+            direction,
+            f64::from(distance),
+            true,
+            filter,
+            &|collider| collider_is_drawn(collider, &sensors, &visibility, &sources),
+        );
+        if hit.is_some() {
+            occlusion.hidden.insert(entity);
+        }
+    }
+}
+
 /// Paint every visible [`UsdBillboard`].
 #[allow(clippy::too_many_arguments)]
 pub fn draw_billboard_overlay(
@@ -122,6 +307,7 @@ pub fn draw_billboard_overlay(
         With<lunco_workbench_core::SceneOverlayEguiContext>,
     >,
     theme: Option<Res<lunco_theme::Theme>>,
+    occlusion: Option<Res<BillboardOcclusion>>,
 ) {
     if q_billboards.is_empty() {
         return;
@@ -136,18 +322,10 @@ pub fn draw_billboard_overlay(
     if !camera.is_active {
         return;
     }
-    // offsetY is a metre-valued displacement along scene up, independent of
-    // the labelled object's attitude. BigSpace rotates site frames as well as
-    // translating them; render-world Y is not lunar-site up.
     let Ok(grid) = q_grids.get(active_frame.0) else {
         return;
     };
-    let (_, scene_rotation) = grid_absolute_pose_to_render(
-        grid,
-        GridPos(bevy::math::DVec3::ZERO),
-        GridRot(bevy::math::DQuat::IDENTITY),
-    );
-    let scene_up_render = (scene_rotation.0 * bevy::math::DVec3::Y).as_vec3();
+    let scene_up_render = scene_up_render(grid);
     // Labels follow the scene every frame, so they draw into the per-frame
     // scene-overlay context rather than the demand-driven chrome pass.
     let Ok(mut overlay) = overlay.single_mut() else {
@@ -188,6 +366,10 @@ pub fn draw_billboard_overlay(
     {
         // An entity culled or explicitly hidden must not keep a floating label.
         if vis.is_some_and(|v| !v.get()) {
+            continue;
+        }
+        // Drawn scene geometry stands between the camera and an occluding label.
+        if occlusion.as_ref().is_some_and(|o| o.hides(entity)) {
             continue;
         }
         // The render pose is the billboard's own GlobalTransform, not a
@@ -397,9 +579,95 @@ mod tests {
         assert_eq!(super::subtract_cover(label, outside), vec![label]);
     }
 
-    use super::{place_label, render_anchor};
+    use super::{collider_is_drawn, is_selected_or_below_selection, place_label, render_anchor};
+    use avian3d::prelude::*;
+    use bevy::ecs::system::SystemState;
     use bevy::prelude::*;
     use bevy_egui::egui;
+    use lunco_physics::ColliderSourceEntity;
+
+    #[test]
+    fn a_selected_label_or_one_below_a_selected_prim_is_exempt() {
+        let mut world = World::new();
+        let person = world.spawn_empty().id();
+        let caption = world.spawn(ChildOf(person)).id();
+        let other = world.spawn_empty().id();
+        let parent_of = |e: Entity| world.get::<ChildOf>(e).map(ChildOf::parent);
+        assert!(is_selected_or_below_selection(caption, &[person], parent_of));
+        assert!(is_selected_or_below_selection(caption, &[caption], parent_of));
+        assert!(!is_selected_or_below_selection(caption, &[other], parent_of));
+        assert!(!is_selected_or_below_selection(caption, &[], parent_of));
+        // Selecting the label does not exempt its parent's other labels.
+        assert!(!is_selected_or_below_selection(person, &[caption], parent_of));
+    }
+
+    /// One ray along +X through, in order: a hidden wall, an invisible
+    /// collision proxy, a visible sensor, a body's cooked collider whose
+    /// authored prim is visible, and a visible wall. Only drawn, non-sensor
+    /// colliders may stop it.
+    #[test]
+    fn only_drawn_colliders_hide_a_label() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            TransformPlugin,
+            PhysicsPlugins::default(),
+        ));
+        app.init_asset::<Mesh>();
+        app.finish();
+        app.cleanup();
+        let wall = |x: f32| (Collider::cuboid(0.2, 4.0, 4.0), Transform::from_xyz(x, 0.0, 0.0));
+        let world = app.world_mut();
+        world.spawn((RigidBody::Static, wall(2.0), InheritedVisibility::HIDDEN));
+        world.spawn((RigidBody::Static, wall(3.0)));
+        world.spawn((RigidBody::Static, Sensor, wall(4.0), InheritedVisibility::VISIBLE));
+        let source = world.spawn(InheritedVisibility::VISIBLE).id();
+        let body = world
+            .spawn((RigidBody::Kinematic, Transform::from_xyz(6.0, 0.0, 0.0)))
+            .id();
+        let cooked = world
+            .spawn((
+                Collider::cuboid(0.2, 4.0, 4.0),
+                Transform::default(),
+                ChildOf(body),
+                ColliderSourceEntity(source),
+            ))
+            .id();
+        let far = world
+            .spawn((RigidBody::Static, wall(8.0), InheritedVisibility::VISIBLE))
+            .id();
+        for _ in 0..4 {
+            app.update();
+        }
+
+        let first_drawn_hit = |world: &mut World, max: f32| {
+            let mut state: SystemState<(
+                SpatialQuery,
+                Query<(), With<Sensor>>,
+                Query<&InheritedVisibility>,
+                Query<&ColliderSourceEntity>,
+            )> = SystemState::new(world);
+            let (rays, sensors, visibility, sources) = state.get(world).expect("ray query parameters are valid");
+            rays.cast_ray_predicate(
+                bevy::math::DVec3::ZERO,
+                Dir3::X,
+                max,
+                true,
+                &SpatialQueryFilter::default(),
+                &|collider| collider_is_drawn(collider, &sensors, &visibility, &sources),
+            )
+            .map(|hit| hit.entity)
+        };
+        assert_eq!(first_drawn_hit(app.world_mut(), 20.0), Some(cooked));
+        // The authored prim hidden: its cooked collider no longer counts.
+        app.world_mut()
+            .entity_mut(source)
+            .insert(InheritedVisibility::HIDDEN);
+        assert_eq!(first_drawn_hit(app.world_mut(), 20.0), Some(far));
+        // Nothing drawn before the anchor: the label stays.
+        assert_eq!(first_drawn_hit(app.world_mut(), 7.5), None);
+    }
 
     #[test]
     fn billboard_anchor_is_derived_from_the_render_pose() {

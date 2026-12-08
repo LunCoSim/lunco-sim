@@ -657,7 +657,9 @@ has a lifecycle generation without a mounted payload; use `scene_mounted` to
 choose scene-dependent presentation. Definitions contain:
 
 - Required `id`, `title`, `description`, and `interaction` (`editor` or
-  `simulation`). Local ids use ASCII letters, digits, `_` and `-`.
+  `simulation`). Local ids use ASCII letters, digits, `_` and `-`. Start `title`
+  with a one-glyph icon from the UI font and a space (`⚙ Systems`), hidden
+  tasks included.
 - Optional `left`, `left_bottom`, `center`, `right`, `right_bottom`, and
   `bottom` arrays of exact singleton panel ids.
 - Optional `instances`: `{ kind, instance, slot }` records, with slots `left`,

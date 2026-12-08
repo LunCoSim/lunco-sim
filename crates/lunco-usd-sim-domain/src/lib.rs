@@ -438,14 +438,9 @@ pub struct DomainComponent {
 }
 
 /// Primitive scalar values that can be authored as Modelica component
-/// parameters in USD and emitted as typed Modelica modifications.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ModelicaParameterValue {
-    Real(f64),
-    Integer(i32),
-    Boolean(bool),
-    String(String),
-}
+/// parameters in USD and emitted as typed Modelica modifications. The type and
+/// its USD reader are shared with standalone Modelica programs.
+pub use lunco_usd_bevy_core::program::ModelicaParameterValue;
 
 #[derive(SystemParam)]
 pub struct GeneratedSourceAdmission<'w> {

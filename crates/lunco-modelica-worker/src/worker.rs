@@ -3392,12 +3392,16 @@ pub fn modelica_worker(
                         source,
                         doc_uri,
                         extra_sources,
+                        parameter_overrides,
                         cancel,
                         reply,
                     } => {
+                        let mut unit = assemble_compile_unit(&source, extra_sources);
+                        unit.parameter_overrides =
+                            canonical_parameter_overrides(&parameter_overrides);
                         match compiler.submit_batch(
                             model_name,
-                            assemble_compile_unit(&source, extra_sources),
+                            unit,
                             doc_uri,
                             library_gen,
                             cancel,
