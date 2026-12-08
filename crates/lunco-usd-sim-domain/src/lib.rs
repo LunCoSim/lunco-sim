@@ -184,10 +184,7 @@ pub fn reconcile_domain_projection_progress(
     // entity appears. Keep admission closed until every candidate has been
     // classified and its per-network preparation hold has been acquired.
     let key = lunco_core_runtime::SimulationProgressKey::usd_domain_discovery();
-    if candidates.initial_discovery
-        || !candidates.discovery.is_empty()
-        || !candidates.waiting_for_stage.is_empty()
-    {
+    if candidates.discovery_open() {
         progress.acquire(key, "Discover USD Modelica domain roots");
     } else {
         progress.release(key);
@@ -635,6 +632,15 @@ impl Default for PendingDomainProjectionCandidates {
 }
 
 impl PendingDomainProjectionCandidates {
+    /// Whether some USD prim is not yet classified as a domain-network root or
+    /// an ordinary prim. Batched discovery can classify a root several frames
+    /// after its entity appears, and only classification installs that root's
+    /// `DomainNetworkProjectionPending` marker. Until the backlog drains, a
+    /// missing port on such a root is not yet an authoring fact.
+    pub fn discovery_open(&self) -> bool {
+        self.initial_discovery || !self.discovery.is_empty() || !self.waiting_for_stage.is_empty()
+    }
+
     fn take_discovery_batch(&mut self, limit: usize) -> Vec<Entity> {
         let mut batch: Vec<_> = self.discovery.iter().copied().collect();
         batch.sort_unstable();
