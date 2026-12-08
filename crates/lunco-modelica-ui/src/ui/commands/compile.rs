@@ -394,6 +394,9 @@ pub(crate) fn render_fast_run_setup(
                             .on_hover_text(
                                 "Empty text retains the checked declaration default. \
                                  Overrides require numeric or Boolean scalars.",
+                            )
+                            .on_disabled_hover_text(
+                                "Only numeric or Boolean scalar inputs can be overridden",
                             );
                             ui.end_row();
                         }

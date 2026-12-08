@@ -804,9 +804,11 @@ fn render_docs_view(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
         .resource::<lunco_workspace::WorkspaceResource>()
         .and_then(|ws| ws.active_document);
     let Some(doc) = doc_id else {
-        ui.centered_and_justified(|ui| {
-            ui.label(egui::RichText::new("No model open").weak());
-        });
+        crate::ui::panels::no_model_open(
+            ui,
+            ctx,
+            "Open or create a model to read its documentation.",
+        );
         return;
     };
 
@@ -873,9 +875,7 @@ fn render_icon_view(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
         .resource::<lunco_workspace::WorkspaceResource>()
         .and_then(|ws| ws.active_document);
     let Some(doc) = active else {
-        ui.centered_and_justified(|ui| {
-            ui.label(egui::RichText::new("No model open").weak());
-        });
+        crate::ui::panels::no_model_open(ui, ctx, "Open or create a model to see its icon.");
         return;
     };
 

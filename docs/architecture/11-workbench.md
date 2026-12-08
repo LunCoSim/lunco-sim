@@ -784,6 +784,16 @@ pub trait Panel: Send + Sync + 'static {
 }
 ```
 
+A panel with nothing to show renders the shared
+`lunco_workbench_widgets::empty_state`: a painted icon, a title naming the
+state, one line of guidance, and up to three actions that dispatch typed
+commands (for example `OpenTwin` with an empty path, which opens the folder
+picker). An empty panel is a state, not an error, and never appears beside a
+loading spinner. Start surfaces use the same `action_row` buttons. Every
+control that can be disabled chains `on_disabled_hover_text` with its reason,
+because egui hides `on_hover_text` on disabled widgets;
+`scripts/check_disabled_reasons.sh` enforces this.
+
 The center is empty when no center panel or document is open. Closing the last
 center tab leaves the scene or canvas area visible without a tab strip. Reopen a
 panel from View; its declared slot is restored while open documents remain

@@ -331,6 +331,7 @@ pub fn authored_animation_section(
             });
             if ui
                 .add_enabled(removable, egui::Button::new("Remove key at playhead"))
+                .on_disabled_hover_text("No key at the playhead; move the playhead onto a key")
                 .clicked()
             {
                 let Some(edit_target) = view.edit_target.clone() else {

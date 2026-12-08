@@ -138,7 +138,11 @@ impl Panel for ExperimentsPanel {
         // open doc has its own run history (`twin_id_for_doc`), so
         // switching tabs flips the list automatically.
         let Some(doc_id) = crate::ui::doc_pin::resolved_experiments_doc_ctx(ctx) else {
-            ui.label("No active document.");
+            crate::ui::panels::no_model_open(
+                ui,
+                ctx,
+                "Open or create a model to run experiments and compare their results.",
+            );
             return;
         };
         let twin = crate::ui::doc_pin::twin_id_for_doc(doc_id);
@@ -1155,7 +1159,7 @@ impl ExperimentsPanel {
                                     }
                                     let resp = ui.add_enabled(ty.is_some(), edit);
                                     let resp = if ty.is_none() {
-                                        resp.on_hover_text(
+                                        resp.on_disabled_hover_text(
                                             "Run inputs require numeric or Boolean scalars",
                                         )
                                     } else if !parses {
@@ -1314,8 +1318,11 @@ impl ExperimentsPanel {
                                 )
                                 .desired_width(80.0),
                             )
-                            .on_hover_text(
-                                p.reason.clone().unwrap_or_else(|| "unsupported".into()),
+                            .on_disabled_hover_text(
+                                p.reason.clone().unwrap_or_else(|| {
+                                    "This parameter type cannot be overridden in an experiment"
+                                        .into()
+                                }),
                             );
                         } else {
                             // No-override state shows an *empty*

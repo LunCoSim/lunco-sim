@@ -1226,6 +1226,7 @@ fn entity_list_content(
     visible_rows_dirty: &mut bool,
 ) {
     ui.label("Click to select. Expand > to reach sub-parts (wheels, body).");
+    let mut open_twin = false;
     if let Some(view) = ctx.resource::<EntityTreeView>() {
         match view.scene_error.as_deref() {
             Some(error) => {
@@ -1238,9 +1239,24 @@ fn entity_list_content(
                 ui.label("Scene scope: Active scene");
             }
             None => {
-                ui.label("No active scene mounted.");
+                open_twin = lunco_workbench_widgets::empty_state(
+                    ui,
+                    lunco_workbench_widgets::UiIcon::Info,
+                    "No scene open",
+                    "Open a Twin to list its entities here.",
+                    &[lunco_workbench_widgets::EmptyAction::new(
+                        "Open Twin…",
+                        "Choose a Twin folder to open",
+                    )],
+                )
+                .is_some();
             }
         };
+    }
+    if open_twin {
+        ctx.trigger(lunco_workspace::open::OpenTwin {
+            path: String::new(),
+        });
     }
     ui.separator();
 

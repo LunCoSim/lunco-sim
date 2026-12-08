@@ -947,7 +947,8 @@ fn register_settings_submenu(world: &mut World) {
                 "Snap granularity in Modelica diagram-coordinate \
                  units (the 200-unit standard system). Common: 2 \
                  (fine), 5 (medium), 10 (coarse).",
-            );
+            )
+            .on_disabled_hover_text("Turn on Snap to grid on drag to set the grid step");
         });
         if snap_enabled != original_snap_enabled || snap_step != original_snap_step {
             ctx.set_resource(panels::canvas_diagram::CanvasSnapSettings {

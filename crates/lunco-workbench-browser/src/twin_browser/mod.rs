@@ -508,7 +508,9 @@ impl Panel for TwinBrowserPanel {
                             }
                         });
                     }
-                });
+                })
+                .response
+                .on_hover_text("More: open, find or reopen a Twin");
             });
             render_search_bar(ui, ctx, search_hint);
             ui.separator();

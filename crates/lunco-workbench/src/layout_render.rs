@@ -674,7 +674,8 @@ pub(super) fn render_layout(
                             let response = ui.add_enabled(
                                 closable || !is_open,
                                 egui::Checkbox::new(&mut checked, title),
-                            );
+                            )
+                            .on_disabled_hover_text("This panel is part of the layout and cannot be closed");
                             if response.clicked() {
                                 if checked && !is_open {
                                     if let Some((kind, instance)) = instance {

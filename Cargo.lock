@@ -12342,6 +12342,7 @@ dependencies = [
  "lunco-assets-datasets",
  "lunco-theme",
  "lunco-workbench-browser",
+ "lunco-workbench-widgets",
  "lunco-workspace",
 ]
 

@@ -407,7 +407,13 @@ fn render_preview_text(
     text_layer: UsdPreviewTextLayer,
 ) {
     let Some(doc) = doc else {
-        ui.centered_and_justified(|ui| ui.label("No USD document is open."));
+        lunco_workbench_widgets::empty_state(
+            ui,
+            lunco_workbench_widgets::UiIcon::Info,
+            "No USD document open",
+            "Open a USD file from File to read and edit its layer text here.",
+            &[],
+        );
         return;
     };
     let edit_target = ctx

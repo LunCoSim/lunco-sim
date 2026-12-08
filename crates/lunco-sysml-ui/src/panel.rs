@@ -91,6 +91,8 @@ impl SourceEditor {
 }
 
 enum PanelAction {
+    /// Ask the windowed host for a Twin folder to open.
+    PickTwin,
     OpenFile(String),
     OpenTwinSource {
         twin_root: String,
@@ -426,7 +428,11 @@ impl Panel for SysmlRequirementDetailsPanel {
         };
         match &view_model.state {
             AnalysisState::NoActiveTwin => {
-                ui.label("Open a Twin to inspect its requirements.");
+                if no_active_twin(ui, "Open a Twin to inspect its requirements.") {
+                    ctx.trigger(lunco_workspace::open::OpenTwin {
+                        path: String::new(),
+                    });
+                }
                 return;
             }
             AnalysisState::Waiting => {
@@ -529,9 +535,28 @@ pub(crate) fn retire_requirement_panel_state(
     }
 }
 
+/// Shared empty state for SysML views that need an open Twin. Returns whether
+/// the user asked to open one.
+fn no_active_twin(ui: &mut egui::Ui, guidance: &str) -> bool {
+    lunco_workbench_widgets::empty_state(
+        ui,
+        lunco_workbench_widgets::UiIcon::Info,
+        "No Twin open",
+        guidance,
+        &[lunco_workbench_widgets::EmptyAction::new(
+            "Open Twin…",
+            "Choose a Twin folder to open",
+        )],
+    )
+    .is_some()
+}
+
 fn dispatch_panel_actions(ctx: &mut PanelCtx, actions: Vec<PanelAction>) {
     for action in actions {
         match action {
+            PanelAction::PickTwin => ctx.trigger(lunco_workspace::open::OpenTwin {
+                path: String::new(),
+            }),
             PanelAction::OpenFile(path) => ctx.trigger_command(
                 OpenFile { path },
                 lunco_core::CommandOrigin::LocalUser {
@@ -628,7 +653,9 @@ impl SysmlRequirementsState {
 
         match &view_model.state {
             AnalysisState::NoActiveTwin => {
-                ui.label("Open a Twin to browse its SysML requirements.");
+                if no_active_twin(ui, "Open a Twin to browse its SysML requirements.") {
+                    actions.push(PanelAction::PickTwin);
+                }
                 return actions;
             }
             AnalysisState::Waiting => {
@@ -1040,18 +1067,14 @@ impl SysmlRequirementsState {
                                     theme,
                                 );
                                 ui.colored_label(color, label);
-                                let can_run = cfg!(not(target_arch = "wasm32"))
-                                    && !runs.is_some_and(SysmlVerificationRuns::has_active_run)
-                                    && !unsaved_source
-                                    && !view_model.analysis_has_errors
-                                    && view_model.verification_setup_errors.is_empty();
+                                let run_blocker =
+                                    verification_run_blocker(view_model, runs, unsaved_source);
                                 if ui
-                                    .add_enabled(can_run, egui::Button::new("Run test"))
-                                    .on_hover_text(if unsaved_source {
-                                        "Save or discard SysML edits before running saved Twin files."
-                                    } else {
-                                        "Run this mapped scene through the production scene-test runner."
-                                    })
+                                    .add_enabled(run_blocker.is_none(), egui::Button::new("Run test"))
+                                    .on_hover_text(
+                                        "Run this mapped scene through the production scene-test runner.",
+                                    )
+                                    .on_disabled_hover_text(run_blocker.unwrap_or_default())
                                     .clicked()
                                     && let (Some(twin_id), Some(source_revision)) =
                                         (view_model.twin_id, view_model.source_revision)
@@ -1538,11 +1561,8 @@ impl SysmlRequirementsState {
                     actions.push(PanelAction::CancelVerificationSuite { twin_id });
                 }
             } else {
-                let can_run = cfg!(not(target_arch = "wasm32"))
-                    && !runs.is_some_and(SysmlVerificationRuns::has_active_run)
-                    && !unsaved_source
-                    && !view_model.analysis_has_errors
-                    && view_model.verification_setup_errors.is_empty();
+                let run_blocker = verification_run_blocker(view_model, runs, unsaved_source);
+                let can_run = run_blocker.is_none();
                 let selected_names = self
                     .selected_requirement
                     .as_deref()
@@ -1567,6 +1587,9 @@ impl SysmlRequirementsState {
                         .on_hover_text(
                             "Runs the distinct Twin-mapped cases linked from the selected requirement.",
                         )
+                        .on_disabled_hover_text(run_blocker.unwrap_or(
+                            "Select a requirement with Twin-mapped verification cases",
+                        ))
                         .clicked()
                         && let (Some(twin_id), Some(source_revision)) =
                             (view_model.twin_id, view_model.source_revision)
@@ -1581,19 +1604,12 @@ impl SysmlRequirementsState {
                     let label = format!("Run mapped ({})", names.len());
                     if ui
                         .add_enabled(can_run && !names.is_empty(), egui::Button::new(label))
-                        .on_hover_text(if unsaved_source {
-                            "Save or discard SysML edits before running the saved Twin source."
-                        } else if cfg!(target_arch = "wasm32") {
-                            "Run tests from the desktop application."
-                        } else if names.is_empty() {
-                            "No Twin-mapped verification cases are linked from a requirement."
-                        } else if runs.is_some_and(SysmlVerificationRuns::has_active_run) {
-                            "Wait for the active Twin test or suite to finish."
-                        } else if !view_model.verification_setup_errors.is_empty() {
-                            "Fix the Twin test setup issues above first."
-                        } else {
-                            "Runs each distinct mapped case once. One test case can verify several requirements."
-                        })
+                        .on_hover_text(
+                            "Runs each distinct mapped case once. One test case can verify several requirements.",
+                        )
+                        .on_disabled_hover_text(run_blocker.unwrap_or(
+                            "No Twin-mapped verification cases are linked from a requirement.",
+                        ))
                         .clicked()
                         && let (Some(twin_id), Some(source_revision)) =
                             (view_model.twin_id, view_model.source_revision)
@@ -1664,11 +1680,8 @@ impl SysmlRequirementsState {
                 .map(|case| case.name.clone())
                 .filter(|name| verification_case_is_mapped(name, view_model))
                 .collect();
-            let can_run = cfg!(not(target_arch = "wasm32"))
-                && !runs.is_some_and(SysmlVerificationRuns::has_active_run)
-                && !unsaved_source
-                && !view_model.analysis_has_errors
-                && view_model.verification_setup_errors.is_empty();
+            let run_blocker = verification_run_blocker(view_model, runs, unsaved_source);
+            let can_run = run_blocker.is_none();
             ui.horizontal_wrapped(|ui| {
                 ui.strong(if stale {
                     "Previous suite report"
@@ -1711,6 +1724,9 @@ impl SysmlRequirementsState {
                         .add_enabled(
                             can_run && !failed_names.is_empty(),
                             egui::Button::new(format!("Rerun failed ({})", failed_names.len())),
+                        )
+                        .on_disabled_hover_text(
+                            run_blocker.unwrap_or("No failed case is mapped to this Twin"),
                         )
                         .clicked()
                     && let (Some(twin_id), Some(source_revision)) =
@@ -2027,6 +2043,7 @@ impl SysmlRequirementsState {
                         || self.filters != RequirementFilters::default(),
                     egui::Button::new("Clear filters"),
                 )
+                .on_disabled_hover_text("No search, source or filter is applied")
                 .clicked()
             {
                 self.search.clear();
@@ -2488,13 +2505,10 @@ impl SysmlRequirementsState {
                                 RequirementRole::Definition => "Open definition source",
                                 RequirementRole::Usage => "Open usage source",
                             }),
-                        );
+                        )
+                        .on_disabled_hover_text("Save or discard the open source draft first");
                         if button.clicked() {
                             selected_source = Some((source_file.clone(), source_line));
-                        }
-                        if blocked {
-                            let _ = button
-                                .on_hover_text("Save or discard the open source draft first");
                         }
                     } else {
                         muted(ui, theme, "Source file is not in the current Twin index.");
@@ -2522,14 +2536,10 @@ impl SysmlRequirementsState {
                             let button = ui.add_enabled(
                                 !blocked,
                                 egui::Button::new("Open definition source"),
-                            );
+                            )
+                            .on_disabled_hover_text("Save or discard the open source draft first");
                             if button.clicked() {
                                 selected_source = Some((source_file.clone(), definition_line));
-                            }
-                            if blocked {
-                                let _ = button.on_hover_text(
-                                    "Save or discard the open source draft first",
-                                );
                             }
                         }
                     });
@@ -2835,26 +2845,17 @@ impl SysmlRequirementsState {
                                 } else if case_is_queued {
                                     muted(ui, theme, "Waiting for the earlier linked tests to finish.");
                                 } else {
-                                    let can_run = cfg!(not(target_arch = "wasm32"))
-                                        && !runs.is_some_and(SysmlVerificationRuns::has_active_run)
-                                        && !unsaved_source
-                                        && !view_model.analysis_has_errors
-                                        && view_model.verification_setup_errors.is_empty();
+                                    let run_blocker =
+                                        verification_run_blocker(view_model, runs, unsaved_source);
                                     if ui
-                                        .add_enabled(can_run, egui::Button::new("Run mapped test"))
-                                        .on_hover_text(if view_model.analysis_has_errors {
-                                            "Fix SysML syntax, name-resolution, and package-collision diagnostics before running."
-                                        } else if unsaved_source {
-                                            "Save or discard SysML edits before running the saved Twin source."
-                                        } else if cfg!(target_arch = "wasm32") {
-                                            "Run tests from the desktop application."
-                                        } else if runs.is_some_and(SysmlVerificationRuns::has_active_run) {
-                                            "Wait for the active Twin test to finish."
-                                        } else if !view_model.verification_setup_errors.is_empty() {
-                                            "Fix the Twin test setup issues above first."
-                                        } else {
-                                            "Run this requirement's mapped Twin scene test through the headless runner."
-                                        })
+                                        .add_enabled(
+                                            run_blocker.is_none(),
+                                            egui::Button::new("Run mapped test"),
+                                        )
+                                        .on_hover_text(
+                                            "Run this requirement's mapped Twin scene test through the headless runner.",
+                                        )
+                                        .on_disabled_hover_text(run_blocker.unwrap_or_default())
                                         .clicked()
                                     {
                                         if let (Some(twin_id), Some(source_revision)) =
@@ -3164,6 +3165,13 @@ impl SysmlRequirementsState {
             let can_save = document.writable && !editor.conflict && (local_draft || document.dirty);
             if ui
                 .add_enabled(can_save, egui::Button::new("Save source"))
+                .on_disabled_hover_text(if !document.writable {
+                    "This source file is read-only"
+                } else if editor.conflict {
+                    "The source changed elsewhere; reload it before saving"
+                } else {
+                    "No unsaved changes"
+                })
                 .clicked()
             {
                 if local_draft {
@@ -3264,6 +3272,30 @@ impl SysmlRequirementsState {
             self.editor =
                 Some(self.editor_for_source(view_model.twin_id, &source, Some(line), documents));
         }
+    }
+}
+
+/// Why a Twin verification run cannot start now, or `None` when it can.
+///
+/// Every run button is enabled exactly when this returns `None` and shows
+/// the returned reason while disabled.
+fn verification_run_blocker(
+    view_model: &SysmlRequirementsViewModel,
+    runs: Option<&SysmlVerificationRuns>,
+    unsaved_source: bool,
+) -> Option<&'static str> {
+    if view_model.analysis_has_errors {
+        Some("Fix SysML syntax, name-resolution, and package-collision diagnostics before running.")
+    } else if unsaved_source {
+        Some("Save or discard SysML edits before running the saved Twin source.")
+    } else if cfg!(target_arch = "wasm32") {
+        Some("Run tests from the desktop application.")
+    } else if runs.is_some_and(SysmlVerificationRuns::has_active_run) {
+        Some("Wait for the active Twin test or suite to finish.")
+    } else if !view_model.verification_setup_errors.is_empty() {
+        Some("Fix the Twin test setup issues above first.")
+    } else {
+        None
     }
 }
 

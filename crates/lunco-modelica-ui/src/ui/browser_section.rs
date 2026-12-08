@@ -715,6 +715,7 @@ fn render_generated_network_row(
                 if ui
                     .add_enabled(can_open, egui::Button::new("Source"))
                     .on_hover_text(format!("Open read-only generated file: {}", entry.uri))
+                    .on_disabled_hover_text("This generated model has no source document yet")
                     .clicked()
                 {
                     action = Some(BrowserAction::OpenLoadedClass {

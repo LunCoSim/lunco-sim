@@ -2004,6 +2004,7 @@ pub(crate) fn render_status_bar_inner(
                             .on_hover_text(
                                 "Copy all retained events, including complete diagnostics",
                             )
+                            .on_disabled_hover_text("No events yet")
                             .clicked()
                         {
                             ui.ctx().copy_text(history_text.clone());
