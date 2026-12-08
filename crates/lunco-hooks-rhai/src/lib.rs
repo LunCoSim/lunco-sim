@@ -178,15 +178,6 @@ impl RhaiHook {
         // MULTIPLAYER/untrusted-source concern: they bound what a peer-supplied
         // policy can spend. Single-user is the current target.
         //
-        // Parser expression depth is pinned to the shared constants instead:
-        // Rhai's defaults halve in builds with debug assertions, so leaving them
-        // implicit makes an authored policy parse in a release build and fail in
-        // a development one.
-        engine.set_max_expr_depths(
-            rhai_limits::MAX_GLOBAL_EXPR_DEPTH,
-            rhai_limits::MAX_FUNCTION_EXPR_DEPTH,
-        );
-        //
         // The resolver above stays: file access is a different question from
         // resource budget, and closing it costs authored content nothing (no
         // shipped hook uses `import`).

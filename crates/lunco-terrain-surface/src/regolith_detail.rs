@@ -29,6 +29,8 @@ use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 struct RegolithDetailLibrary {
     current_key: Option<u64>,
     pending: Option<PendingRegolithBake>,
+    /// Work admission refused the bake; ask again on the next update.
+    awaiting_admission: bool,
 }
 
 struct PendingRegolithBake {
@@ -146,6 +148,10 @@ fn start_regolith_bake(
     if images.is_none() {
         return; // headless: no render assets, nothing to shade.
     }
+    if !quality.is_changed() && !library.awaiting_admission {
+        return;
+    }
+    library.awaiting_admission = false;
     let profile = match quality.validated_profile() {
         Ok(profile) => profile,
         Err(reason) => {
@@ -157,21 +163,28 @@ fn start_regolith_bake(
     };
     let spec = RegolithDetailSpec::lunar(profile.terrain_regolith_detail_resolution);
     let key = RegolithBake::spec_key(&spec);
-    if library.current_key == Some(key)
-        || library
-            .pending
-            .as_ref()
-            .is_some_and(|pending| pending.key == key)
+    if library.current_key == Some(key) {
+        // The choice returned to the published bake: drop any other one.
+        library.pending = None;
+        return;
+    }
+    if library
+        .pending
+        .as_ref()
+        .is_some_and(|pending| pending.key == key)
     {
         return;
     }
     let work_key = AsyncWorkKey::new(AsyncWorkKind::VisualizationPreparation, 0, 0, key, 0);
     let Ok(permit) = admission.admit_external(AsyncWorkPriority::Interactive, work_key) else {
+        library.awaiting_admission = true;
         return;
     };
     let tile_size_m = spec.tile_size_m as f32;
     #[cfg(not(target_arch = "wasm32"))]
     let root = lunco_assets_core::cache_dir();
+    // TODO(web): the wasm task pool runs on the page thread, so the uncached
+    // bake stalls the UI. Move it to a web worker or split it into slices.
     let task = AsyncComputeTaskPool::get().spawn(async move {
         let bake = RegolithBake { spec };
         #[cfg(not(target_arch = "wasm32"))]

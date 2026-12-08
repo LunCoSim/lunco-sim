@@ -1433,10 +1433,8 @@ pub(crate) fn render_perspective_menu(
 ) {
     // Keeps the wrapped hints to a readable column inside the menu popup.
     const HINT_WIDTH: f32 = 300.0;
-    let muted = world.get_resource::<lunco_theme::Theme>().map_or_else(
-        || ui.visuals().weak_text_color(),
-        |theme| theme.tokens.text_subdued,
-    );
+    let theme = lunco_theme::active(ui.ctx());
+    let muted = theme.tokens.text_subdued;
     let help_shortcut = configured_command_shortcut(world, "workbench.help");
     ui.set_max_width(HINT_WIDTH);
     for (pinned, heading) in [(true, "Tasks"), (false, "Specialist")] {
@@ -1482,7 +1480,7 @@ pub(crate) fn render_perspective_menu(
                 )
                 .wrap(),
             );
-            ui.add_space(4.0);
+            ui.add_space(theme.spacing.item_spacing);
         }
         ui.separator();
     }

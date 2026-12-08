@@ -27,6 +27,8 @@ import super::terrain_surface::{terrain_set_sun_response, terrain_detail_normal_
 //!
 //! Detail is sampled in the DEM frame when a heightfield is available. A moving
 //! mesh can select object space, which needs no UVs; otherwise world space.
+//! The heightfield projects the tile from above. Other meshes blend the three
+//! axis projections by their normal, so walls carry detail without streaks.
 //!
 //! This feeds a full `PbrInput` into `apply_pbr_lighting`, so the regolith is
 //! lit by the scene sun, with the lunar photometry reshaping only the sun term.
@@ -146,11 +148,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
             local_detail = false;
         }
     }
+    var heightfield = false;
     // Ordinary pads and mesh props also have UVs. Only a sampled terrain
     // heightfield gives those UVs an extent in metres.
     @if((VERTEX_UVS_A)) if (mat.hf_res >= 2.0) {
         detail_p = terrain_detail_position(in.uv, mat.hf_size.x * 0.5);
         local_detail = true;
+        heightfield = true;
     }
     var detail_n = normalize(in.world_normal);
     if (local_detail) {
@@ -158,9 +162,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     }
 
     // Derivatives in uniform control flow, before any detail branch.
-    let detail_uv = vec2(detail_p.x, -detail_p.z) / max(mat.detail_tile_size_m, 0.001);
-    let detail_dx = dpdx(detail_uv);
-    let detail_dy = dpdy(detail_uv);
+    let tile_m = max(mat.detail_tile_size_m, 0.001);
+    let tile_p = detail_p / tile_m;
+    let tile_dx = dpdx(detail_p) / tile_m;
+    let tile_dy = dpdy(detail_p) / tile_m;
     let regolith = mat.regolith_detail_on > 0.5;
     let detail_albedo_weight = select(clamp(mat.detail_albedo_weight, 0.0, 1.0), 1.0, regolith);
     let detail_normal_strength = select(mat.detail_normal_strength, 1.0, regolith);
@@ -171,28 +176,73 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let sw = mat.sun_dir_world;
     var detail_sun_vis = 1.0;
     if (detail_albedo_weight > 0.0 || with_normal || with_surface) {
-        let detail = sample_regolith_detail(detail_albedo_tex, detail_normal_tex,
-            detail_surface_tex, detail_sampler, detail_uv, detail_dx, detail_dy,
-            with_normal, with_surface);
-        albedo *= regolith_detail_tone(detail, mat.detail_albedo_mean, detail_albedo_weight);
-        if (with_surface) {
-            roughness = clamp(mix(roughness, detail.surface.r, detail_rough_weight), 0.05, 1.0);
-            occlusion = mix(1.0, detail.surface.g, detail_ao_weight);
-            if (dot(sw, sw) > 0.25) {
-                // The detail frame is metric: local metres for object-space
-                // and terrain detail, world metres otherwise.
-                var detail_sun = normalize(sw);
-                if (local_detail) {
-                    detail_sun = normalize((mesh_functions::get_local_from_world(in.instance_index)
-                        * vec4(detail_sun, 0.0)).xyz);
-                }
-                detail_sun_vis = mix(1.0, regolith_detail_sun_visibility(
-                    detail, detail_n, vec3(1.0, 0.0, 0.0), detail_sun), detail_ao_weight);
+        // The detail frame is metric: local metres for object-space and
+        // terrain detail, world metres otherwise.
+        var detail_sun = vec3(0.0);
+        // Only the synthesized regolith stores a horizon in the surface raster.
+        let with_horizon = regolith && dot(sw, sw) > 0.25;
+        if (with_horizon) {
+            detail_sun = normalize(sw);
+            if (local_detail) {
+                detail_sun = normalize((mesh_functions::get_local_from_world(in.instance_index)
+                    * vec4(detail_sun, 0.0)).xyz);
             }
         }
+        // Plane weights: a level face keeps the single top projection, and a
+        // plane with a negligible share is not sampled.
+        var plane_w = vec3(0.0, 1.0, 0.0);
+        if (!heightfield) {
+            let share = pow(abs(detail_n), vec3(4.0));
+            plane_w = max(share / (share.x + share.y + share.z) - vec3(0.02), vec3(0.0));
+            plane_w /= plane_w.x + plane_w.y + plane_w.z;
+        }
+        let facing = select(vec3(-1.0), vec3(1.0), detail_n >= vec3(0.0));
+        var tone = 0.0;
+        var surface = vec2(0.0);
+        var visibility = 0.0;
+        var normal = vec3(0.0);
+        for (var plane = 0u; plane < 3u; plane++) {
+            let weight = plane_w[plane];
+            if (weight <= 0.0) {
+                continue;
+            }
+            // The tile's +U and +V on this plane, with cross(normal, U) = V.
+            var axis_u = vec3(1.0, 0.0, 0.0);
+            var axis_v = vec3(0.0, 0.0, -facing.y);
+            if (plane == 0u) {
+                axis_u = vec3(0.0, 0.0, -facing.x);
+                axis_v = vec3(0.0, 1.0, 0.0);
+            } else if (plane == 2u) {
+                axis_u = vec3(facing.z, 0.0, 0.0);
+                axis_v = vec3(0.0, 1.0, 0.0);
+            }
+            let detail = sample_regolith_detail(detail_albedo_tex, detail_normal_tex,
+                detail_surface_tex, detail_sampler,
+                vec2(dot(tile_p, axis_u), dot(tile_p, axis_v)),
+                vec2(dot(tile_dx, axis_u), dot(tile_dx, axis_v)),
+                vec2(dot(tile_dy, axis_u), dot(tile_dy, axis_v)),
+                with_normal, with_surface);
+            tone += weight * regolith_detail_tone(detail, mat.detail_albedo_mean, detail_albedo_weight);
+            surface += weight * detail.surface.rg;
+            if (with_horizon) {
+                visibility += weight * regolith_detail_sun_visibility(
+                    detail, detail_n, axis_u, detail_sun);
+            }
+            if (with_normal) {
+                normal += weight * apply_regolith_detail_normal(
+                    detail_n, axis_u, detail.normal, detail_normal_strength);
+            }
+        }
+        albedo *= tone;
+        if (with_surface) {
+            roughness = clamp(mix(roughness, surface.x, detail_rough_weight), 0.05, 1.0);
+            occlusion = mix(1.0, surface.y, detail_ao_weight);
+        }
+        if (with_horizon) {
+            detail_sun_vis = visibility;
+        }
         if (with_normal) {
-            detail_n = apply_regolith_detail_normal(
-                detail_n, vec3(1.0, 0.0, 0.0), detail.normal, detail_normal_strength);
+            detail_n = normalize(normal);
         }
     }
 

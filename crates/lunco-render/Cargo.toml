@@ -16,5 +16,8 @@ lunco-settings = { path = "../lunco-settings" }
 lunco-hooks = { path = "../lunco-hooks" }
 serde = { workspace = true }
 
+[dev-dependencies]
+serde_json = { workspace = true }
+
 [lints]
 workspace = true

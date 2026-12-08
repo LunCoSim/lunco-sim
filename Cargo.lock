@@ -10313,6 +10313,7 @@ dependencies = [
  "lunco-hooks",
  "lunco-settings",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

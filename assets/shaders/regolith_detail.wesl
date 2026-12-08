@@ -14,8 +14,8 @@
 //! registered. Explicit rotated derivatives keep native mip and anisotropic
 //! filtering across cell boundaries.
 //!
-//! The surface raster's B/A channels carry the detail's directional horizon,
-//! from which `regolith_detail_sun_visibility` casts the sun shadows of crater
+//! The synthesized surface raster's B/A channels carry the detail's directional
+//! horizon, from which `regolith_detail_sun_visibility` casts the sun shadows of crater
 //! walls and clods that a normal map alone cannot show at a low sun.
 
 struct DetailSample {
@@ -25,8 +25,8 @@ struct DetailSample {
     // R = roughness, G = ambient occlusion.
     surface: vec4<f32>,
     // First azimuthal harmonic (a, b) of the horizon sine in the caller's
-    // detail frame: h(φ) ≈ h₀ + a·cos φ + b·sin φ. Decoded from surface B/A;
-    // an authored scan stores 0.5 there for an isotropic horizon.
+    // detail frame: h(φ) ≈ h₀ + a·cos φ + b·sin φ. Decoded from surface B/A,
+    // and meaningful only for the synthesized regolith.
     horizon: vec2<f32>,
 }
 
@@ -118,6 +118,17 @@ fn sample_regolith_detail(
     return out;
 }
 
+// The detail frame's +U projected into the surface. A face whose normal is +U
+// itself (the side of a box) has no projection, so another axis stands in.
+fn detail_tangent(n: vec3<f32>, axis_x: vec3<f32>) -> vec3<f32> {
+    var t = axis_x - n * dot(axis_x, n);
+    if (dot(t, t) < 1e-6) {
+        let other = select(vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), abs(n.z) > 0.7);
+        t = other - n * dot(other, n);
+    }
+    return normalize(t);
+}
+
 /// Fraction of the sun that clears the detail's own horizon: the small-scale
 /// cast shadows of crater walls and clods. `n` is the surface normal the detail
 /// sits on (before the detail normal), `axis_x` the detail frame's +U and
@@ -125,7 +136,7 @@ fn sample_regolith_detail(
 /// horizon term is recovered from the occlusion, which the bake stores as
 /// `mean(1 - h²) = 1 - h₀² - (a² + b²)/2`.
 fn regolith_detail_sun_visibility(detail: DetailSample, n: vec3<f32>, axis_x: vec3<f32>, sun: vec3<f32>) -> f32 {
-    let tangent = normalize(axis_x - n * dot(axis_x, n));
+    let tangent = detail_tangent(n, axis_x);
     let bitangent = cross(n, tangent);
     let sun_ts = vec3(dot(sun, tangent), dot(sun, bitangent), dot(sun, n));
     let azimuth = sun_ts.xy / max(length(sun_ts.xy), 1e-4);
@@ -148,7 +159,7 @@ fn regolith_detail_tone(detail: DetailSample, albedo_mean: f32, weight: f32) -> 
 /// Perturb `n` by a tangent-space detail normal. `axis_x` is the detail
 /// frame's +U direction in the same space as `n`.
 fn apply_regolith_detail_normal(n: vec3<f32>, axis_x: vec3<f32>, ts: vec3<f32>, strength: f32) -> vec3<f32> {
-    let tangent = normalize(axis_x - n * dot(axis_x, n));
+    let tangent = detail_tangent(n, axis_x);
     let bitangent = normalize(cross(n, tangent));
     return normalize(tangent * ts.x * strength + bitangent * ts.y * strength + n * max(ts.z, 0.05));
 }

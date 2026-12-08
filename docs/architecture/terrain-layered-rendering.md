@@ -31,14 +31,17 @@ remain stable as tiles and the camera move; explicit gradients select mip levels
 across wrap boundaries. Detail normals use +X/-Z tangent axes and perturb the
 existing DEM/procedural normal, fading below the resolved pixel footprint.
 They never replace the DEM normal map or change height queries and colliders.
-The scalar detail map uses R=roughness, G=ambient occlusion and B/A=the first
-azimuthal harmonic `(a, b)` of the detail's horizon sine, encoded as
-`x · 0.5 + 0.5` in the detail's +U/+V frame. The shaders recover the isotropic
+The scalar detail map uses R=roughness and G=ambient occlusion. The synthesized
+regolith also stores in B/A the first azimuthal harmonic `(a, b)` of the
+detail's horizon sine, encoded as `x · 0.5 + 0.5` in the detail's +U/+V frame;
+an authored scan's B and A are not read. For synthesized detail the shaders recover the isotropic
 horizon from the occlusion (`mean(1 - h²) = 1 - h₀² - (a² + b²)/2`) and dim the
 Sun term by the fraction of the solar direction above `h₀ + a·cos φ + b·sin φ`,
-so crater walls and clods cast their own shadows at a low Sun; the shadow is
-scaled by `detail_ao_weight`. An authored scan without horizon data stores 0.5
-in B and A. A single-channel roughness image requires `detail_ao_weight = 0`.
+so crater walls and clods cast their own shadows at a low Sun. A single-channel
+roughness image requires `detail_ao_weight = 0`.
+
+`regolith.wesl` meshes without a heightfield blend the three axis projections of
+the tile by their normal, so steep and vertical faces keep unstretched detail.
 
 Color detail multiplies the site albedo by scan luminance relative to the
 USD-authored `detail_albedo_mean` in linear light. This preserves the site's
