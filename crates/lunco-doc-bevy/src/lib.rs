@@ -1152,12 +1152,17 @@ where
 
     /// Install `document` as a read-only replica of another World's document,
     /// replacing the replica of the same id. The replica keeps no undo
-    /// history: edits go to the owning World, which sends the next state.
-    pub fn mirror(&mut self, document: D) {
+    /// history: it reports the owning host's `undo_depth` and `redo_depth`,
+    /// and edits, undo and redo go to the owning World, which sends the next
+    /// state.
+    pub fn mirror(&mut self, document: D, undo_depth: usize, redo_depth: usize) {
         let id = document.id();
         if self
             .hosts
-            .insert(id, lunco_doc::DocumentHost::new(document))
+            .insert(
+                id,
+                lunco_doc::DocumentHost::mirror(document, undo_depth, redo_depth),
+            )
             .is_none()
         {
             self.pending_opened.push(id);
@@ -1196,6 +1201,35 @@ where
             changed: std::mem::take(&mut self.pending_changes),
             closed: std::mem::take(&mut self.pending_closed),
         }
+    }
+}
+
+/// Each update, drain `DocumentRegistry<D>`'s lifecycle rings into the
+/// [`DocumentOpened`], [`DocumentChanged`] and [`DocumentClosed`] triggers, in
+/// that order, so a subscriber has seen a document open before it changes.
+/// The domain that owns a registry installs this, and a World that holds a
+/// mirrored replica installs it for the replica.
+///
+/// Borrows the rings before admitting a mutable drain, so an idle update
+/// preserves the registry's change detection.
+pub fn drain_document_events<D: lunco_doc::Document>(
+    mut registry: ResMut<DocumentRegistry<D>>,
+    mut commands: Commands,
+) where
+    D::Op: lunco_twin_journal::OpPayload,
+{
+    if !registry.has_pending_events() {
+        return;
+    }
+    let pending = registry.drain_pending();
+    for doc in pending.opened {
+        commands.trigger(DocumentOpened::local(doc));
+    }
+    for doc in pending.changed {
+        commands.trigger(DocumentChanged::local(doc));
+    }
+    for doc in pending.closed {
+        commands.trigger(DocumentClosed::local(doc));
     }
 }
 

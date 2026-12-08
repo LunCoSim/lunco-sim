@@ -372,7 +372,7 @@ fn export_graph_to_csv(world: &mut World, viz_id: VizId) {
             let visible = states.visible(viz_id);
             let picked = states.picked(viz_id);
             let doc_id = crate::ui::doc_pin::resolved_experiments_doc(world);
-            let twin = doc_id.map(crate::ui::doc_pin::twin_id_for_doc);
+            let twin = doc_id.map(lunco_modelica_core::sim_target::twin_id_for_doc);
 
             if let Some(twin) = twin {
                 for exp in reg.list_for_twin(&twin) {

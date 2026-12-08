@@ -8,8 +8,10 @@
 //!   source inventory used by authored validation. Modelica-specific; lives here
 //!   because that's where the data lives.
 
+pub mod document;
 /// Transport-free Modelica document edit commands and their observers.
 pub mod edit;
+pub mod experiments;
 pub mod run;
 pub mod run_control;
 
@@ -65,6 +67,12 @@ impl Plugin for ModelicaApiQueriesPlugin {
         }
         if !app.is_plugin_added::<run_control::ModelicaRunControlPlugin>() {
             app.add_plugins(run_control::ModelicaRunControlPlugin);
+        }
+        if !app.is_plugin_added::<experiments::ModelicaExperimentCommandsPlugin>() {
+            app.add_plugins(experiments::ModelicaExperimentCommandsPlugin);
+        }
+        if !app.is_plugin_added::<document::ModelicaDocumentCommandsPlugin>() {
+            app.add_plugins(document::ModelicaDocumentCommandsPlugin);
         }
         // Idempotent init: `LunCoApiPlugin::ApiQueryRegistryPlugin`
         // installs this resource too, but plugin ordering is not
@@ -428,11 +436,14 @@ impl ApiQueryProvider for ListCompileCandidatesProvider {
 ///
 /// Params: `{doc_id}` (required), `{class}` (optional — short or qualified
 /// name; default = every non-package class).
+///
+/// The setup drafts it reports are view state, so the World that shows the
+/// run-setup views serves it.
 struct QueryExperimentBoundsProvider;
 
 impl ApiQueryProvider for QueryExperimentBoundsProvider {
     fn owner(&self) -> lunco_api::WorldOwner {
-        lunco_api::WorldOwner::Simulation
+        lunco_api::WorldOwner::Window
     }
 
     fn name(&self) -> &'static str {

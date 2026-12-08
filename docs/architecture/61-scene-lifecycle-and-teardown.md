@@ -373,7 +373,7 @@ document-to-signal attribution outlives live producer removal within the scene;
 without clearing channels owned by another document or producer.
 
 Completed experiment trajectories remain in the experiment registry, while
-their active playback is scene-owned. The runner registers `PlaybackEntities`
+their active playback is scene-owned. The Modelica workbench registers `PlaybackEntities`
 as a scene resource and the UI publisher tags each playback entity `SceneOwned`.
 Reload drops both the map and entities; a later completed run publishes through
 a fresh entity. `DocumentClosed`, `TwinClosed`, and replication retirement use

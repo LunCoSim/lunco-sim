@@ -330,26 +330,6 @@ pub(crate) fn release_twin_sysml_sources(
     pending.release_twin(trigger.event().twin);
 }
 
-/// Drain the SysML registry's lifecycle ring into the shared document events.
-pub(crate) fn drain_sysml_document_events(
-    mut registry: ResMut<DocumentRegistry<SysmlDocument>>,
-    mut commands: Commands,
-) {
-    if !registry.has_pending_events() {
-        return;
-    }
-    let pending = registry.drain_pending();
-    for document in pending.opened {
-        commands.trigger(DocumentOpened::local(document));
-    }
-    for document in pending.changed {
-        commands.trigger(DocumentChanged::local(document));
-    }
-    for document in pending.closed {
-        commands.trigger(DocumentClosed::local(document));
-    }
-}
-
 pub(crate) fn sync_workspace_on_sysml_doc_opened(
     trigger: On<DocumentOpened>,
     registry: Res<DocumentRegistry<SysmlDocument>>,
@@ -424,7 +404,10 @@ mod lifecycle_tests {
     fn document_notifications_preserve_idle_change_detection() {
         let mut app = App::new();
         app.init_resource::<DocumentRegistry<SysmlDocument>>()
-            .add_systems(Update, drain_sysml_document_events);
+            .add_systems(
+                Update,
+                lunco_doc_bevy::drain_document_events::<SysmlDocument>,
+            );
         app.update();
         app.world_mut().clear_trackers();
         app.update();

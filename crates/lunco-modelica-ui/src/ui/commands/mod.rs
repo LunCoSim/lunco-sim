@@ -27,17 +27,19 @@ pub use compile::{
     CompileClassPickerEntry, CompileClassPickerState, CompileFromView, FastRunActiveModel,
     FastRunInput, FastRunSetupEntry, FastRunSetupState, PickerPurpose,
 };
-pub use lunco_modelica_api::run_control::{
-    CompileModel, PauseActiveModel, ResetActiveModel, RestartActiveModel, ResumeActiveModel,
-    RunActiveModel,
-};
 pub use diagram::{AddCanvasPlot, MoveComponent};
-pub use doc::{FormatDocument, Redo, SaveActiveDocument, SaveActiveDocumentAs, Undo};
 pub use inspect::InspectActiveDoc;
 pub use lifecycle::drain_open_file_results;
 pub use lifecycle::{
     CloseDialogState, CreateNewScratchModel, DuplicateModelFromReadOnly, GetFile, Open,
     OpenInNewView, PendingCloseAfterSave, PendingTabCloseScopes, TabCloseScope,
+};
+pub use lunco_modelica_api::document::{
+    FormatDocument, Redo, SaveActiveDocument, SaveActiveDocumentAs, Undo,
+};
+pub use lunco_modelica_api::run_control::{
+    CompileModel, PauseActiveModel, ResetActiveModel, RestartActiveModel, ResumeActiveModel,
+    RunActiveModel,
 };
 pub use nav::{AutoArrangeDiagram, FitCanvas, FocusComponent, PanCanvas, SetViewMode, SetZoom};
 pub use plot::{AddSignalToPlot, NewPlotPanel, SetPlotScrubTime, SetPlotSignals};
@@ -104,12 +106,7 @@ impl Plugin for ModelicaCommandsPlugin {
         // All typed commands, collected by the `register_commands!`
         // invocation below (path form supports the split submodules).
         register_all_commands(app);
-        #[cfg(feature = "api")]
-        {
-            use lunco_api::DeferredCommandAppExt;
-            app.register_deferred_command::<SaveActiveDocument>()
-                .register_deferred_command::<SaveActiveDocumentAs>();
-        }
+        doc::install_save_adapters(app);
     }
 }
 
@@ -126,7 +123,6 @@ register_commands!(
     nav::on_fit_canvas,
     nav::on_focus_component,
     nav::on_focus_document_by_name,
-    doc::on_format_document,
     lifecycle::on_get_file,
     inspect::on_inspect_active_doc,
     diagram::on_move_component,
@@ -138,16 +134,8 @@ register_commands!(
     lifecycle::on_open_modelica_source,
     lifecycle::on_open_in_new_view,
     nav::on_pan_canvas,
-    doc::on_redo,
-    doc::on_redo_document,
-    doc::on_save_active_document,
-    doc::on_save_active_document_as,
-    doc::on_save_as_document,
-    doc::on_save_document,
     nav::on_set_view_mode,
     nav::on_set_zoom,
-    doc::on_undo,
-    doc::on_undo_document,
 );
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────

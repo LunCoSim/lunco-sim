@@ -26,10 +26,9 @@ pub use run_bounds::{bounds_from_annotation, resolve_setup_bounds, resolve_setup
 pub use runner::pump_wasm_forwarders;
 pub use runner::{
     DEFAULT_TOLERANCE, DetectedInput, DetectedParam, ExperimentDraft, ExperimentDrafts,
-    ModelSource, ModelicaRunner, PendingHandles, PendingRun, PlaybackEntities,
-    RunConfigurationError, RunSink, apply_experiment_settings, apply_run_values,
-    drain_pending_handles, drive_run, input_rows, parameter_rows, parse_scalar_run_value,
-    stepper_options_from_bounds,
+    ModelSource, ModelicaRunner, PendingHandles, PendingRun, RunConfigurationError, RunSink,
+    apply_experiment_settings, apply_run_values, drain_pending_handles, drive_run, input_rows,
+    parameter_rows, parse_scalar_run_value, stepper_options_from_bounds,
 };
 
 /// Bevy resource wrapping the singleton [`ModelicaRunner`].
@@ -95,7 +94,6 @@ pub struct ModelicaRunnerPlugin;
 
 impl Plugin for ModelicaRunnerPlugin {
     fn build(&self, app: &mut App) {
-        use lunco_core::AppSceneExt;
         app.add_plugins(lunco_experiments::ExperimentsPlugin);
         let runner = ModelicaRunner::new(
             #[cfg(not(target_arch = "wasm32"))]
@@ -105,9 +103,7 @@ impl Plugin for ModelicaRunnerPlugin {
                 .clone(),
         );
         app.insert_resource(ModelicaRunnerResource(Arc::new(runner)));
-        app.init_resource::<ExperimentDrafts>();
         app.init_resource::<PendingHandles>();
-        app.init_scene_resource::<PlaybackEntities>();
         app.add_observer(cancel_closed_twin_runs);
         app.add_observer(cancel_retired_replication_runs);
         app.add_systems(

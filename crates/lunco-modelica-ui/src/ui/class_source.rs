@@ -142,12 +142,3 @@ pub(crate) fn find_open_doc_with_class(
         qualified,
     )
 }
-
-/// Optional bundled-source lookup for canvas and compile enrichment.
-pub(crate) fn bundled_source_for(qualified: &str) -> Option<String> {
-    let parts = lunco_modelica_ast::modelica_path_parts(qualified);
-    let head = parts.first().map(String::as_str).unwrap_or(qualified);
-    crate::models::get_model(&format!("{head}.mo"))
-        .ok()
-        .flatten()
-}

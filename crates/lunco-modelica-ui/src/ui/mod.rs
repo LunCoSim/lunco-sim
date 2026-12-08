@@ -198,7 +198,7 @@ fn close_drilled_tabs_on_class_removed(
             .as_mut()
             .map(|r| {
                 r.rename_model_ref(
-                    &crate::ui::doc_pin::twin_id_for_doc(doc),
+                    &lunco_modelica_core::sim_target::twin_id_for_doc(doc),
                     &lunco_experiments::ModelRef(old.clone()),
                     &lunco_experiments::ModelRef(new.clone()),
                 )
@@ -514,11 +514,13 @@ impl Plugin for ModelicaUiPlugin {
         // fires — drives the progress dots on the example paths.
         app.add_plugins(welcome_progress::WelcomeProgressPlugin);
 
-        // The document registry, journal wire, and `drain_document_changes`
+        // The document registry, journal wire and document event drain
         // live in `ModelicaCorePlugin`; the transport-free edit commands are
         // supplied by `lunco-modelica-api` and installed by `ModelicaPlugin`.
 
+        lunco_core::AppSceneExt::init_scene_resource::<core_observers::PlaybackEntities>(app);
         app.init_resource::<WorkbenchState>()
+            .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
             .init_resource::<DocumentDiagnostics>()
             .init_resource::<crate::model_tabs::ModelTabs>()
@@ -635,8 +637,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::package_browser::on_source_root_changed)
             .add_systems(Update, cleanup_removed_simulators)
             .add_systems(Update, link_added_simulators)
-            // `drain_document_changes` + the A3 journal-wire auto-bridge moved
-            // to `ModelicaCorePlugin` (so headless journals too).
             .add_systems(Update, commands::drain_open_file_results)
             // Coarse cache invalidation: any doc edit can shift
             // cross-file inheritance chains, so every source-derived

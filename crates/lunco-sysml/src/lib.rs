@@ -46,7 +46,7 @@ impl Plugin for SysmlPlugin {
                 (
                     twin_source::mark_pending_sysml_sources,
                     twin_source::drain_pending_sysml_sources,
-                    twin_source::drain_sysml_document_events,
+                    lunco_doc_bevy::drain_document_events::<SysmlDocument>,
                 )
                     .chain(),
             )

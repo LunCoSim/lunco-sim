@@ -1290,16 +1290,6 @@ pub fn commit_pending_buffer(world: &mut World, doc: lunco_doc::DocumentId) -> b
     wrote
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Previously this module exported `dispatch_compile_from_buffer`,
-// `apply_document_undo`, and `apply_document_redo` — ad-hoc helpers the
-// ModelViewPanel toolbar called directly. All of that logic now lives in
-// command observers in `crate::ui::commands` (`on_compile_model`,
-// `on_undo_document`, `on_redo_document`). Buttons fire the corresponding
-// `#[Command]` events instead of calling helpers, so keyboard shortcuts,
-// scripting, and the remote API share one write path. This comment is
-// the only thing left of them — the observers *are* the documentation.
-
 // Modelica keyword categories — each gets its own colour so declaration
 // intent (`parameter`, `input`, …) reads at a glance against structural
 // keywords (`model`, `equation`, …) and control flow (`if`, `when`, …).

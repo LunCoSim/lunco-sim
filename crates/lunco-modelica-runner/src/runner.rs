@@ -1146,7 +1146,8 @@ pub fn parse_scalar_run_value(
 /// `(DocumentId, ModelRef)` so two open tabs of different copies of
 /// the same class don't clobber each other's setup.
 ///
-/// Cleared per-doc on `CloseDocument` (lifecycle.rs cleanup).
+/// Cleared per-doc on `CloseDocument` (lifecycle.rs cleanup). It is view
+/// state, installed by the Modelica workbench.
 #[derive(Resource, Default, Debug)]
 pub struct ExperimentDrafts {
     drafts: std::collections::HashMap<(lunco_doc::DocumentId, ModelRef), ExperimentDraft>,
@@ -1216,23 +1217,6 @@ impl std::ops::Deref for PendingRun {
         &self.handle
     }
 }
-
-/// Per-document playback entity: holds the latest completed run's
-/// time-series in `SignalRegistry` so canvas plot tiles can resolve
-/// `(entity, path)` lookups without a live cosim entity.
-///
-/// One playback entity per doc; refilled in place each time a run
-/// finishes (drop old signals, push new ones). When live cosim is
-/// active for the same doc, the live entity wins in
-/// `doc_to_entity` — playback is selected when no live cosim entity is active.
-/// The map resets with the scene; publishers tag its entities `SceneOwned`.
-/// Document closure releases its playback while completed run history survives.
-#[derive(Resource, Default)]
-pub struct PlaybackEntities(
-    pub std::collections::HashMap<lunco_doc::DocumentId, bevy::prelude::Entity>,
-);
-
-impl lunco_core::SceneResource for PlaybackEntities {}
 
 /// Bevy system: drain RunUpdate messages from each pending handle,
 /// update the registry status, and emit lifecycle Bevy messages

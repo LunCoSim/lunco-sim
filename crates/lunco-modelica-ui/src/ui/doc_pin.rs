@@ -13,7 +13,6 @@
 
 use bevy::prelude::*;
 use lunco_doc::DocumentId;
-use lunco_experiments::TwinId;
 
 #[derive(Resource, Default, Debug, Clone)]
 pub struct DocPinState {
@@ -40,15 +39,6 @@ impl DocPinState {
             self.experiments = None;
         }
     }
-}
-
-/// Stable per-document scoping key for [`lunco_experiments::ExperimentRegistry`].
-/// Each open document owns its own list of runs — opening Model A
-/// and Model B side-by-side gives two independent experiment streams
-/// instead of one mixed pile (different variable namespaces, no
-/// useful cross-comparison).
-pub fn twin_id_for_doc(doc: DocumentId) -> TwinId {
-    TwinId(format!("doc:{}", doc.raw()))
 }
 
 /// Active document from the workspace (most-recently-focused tab).

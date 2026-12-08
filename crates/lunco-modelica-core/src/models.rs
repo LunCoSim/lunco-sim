@@ -73,6 +73,15 @@ pub fn get_model(filename: &str) -> Result<Option<String>, String> {
     lunco_assets_runtime::models::model_source(filename)
 }
 
+/// The bundled source of the top-level package that holds `qualified`, when
+/// that package is bundled. Compiles of an editable copy that keeps the
+/// package's `within` scope read sibling declarations from it.
+pub fn bundled_package_source(qualified: &str) -> Result<Option<String>, String> {
+    let parts = lunco_modelica_ast::modelica_path_parts(qualified);
+    let head = parts.first().map(String::as_str).unwrap_or(qualified);
+    get_model(&format!("{head}.mo"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::extract_tagline;

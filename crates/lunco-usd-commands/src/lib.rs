@@ -329,7 +329,7 @@ impl Plugin for UsdCommandsPlugin {
             .register_deferred_command::<CommitUsdProposal>()
             .register_deferred_command::<DiscardDocument>();
 
-        app.add_systems(Update, drain_usd_pending_events);
+        app.add_systems(Update, lunco_doc_bevy::drain_document_events::<UsdDocument>);
         app.add_observer(sync_workspace_on_doc_opened);
         app.add_observer(sync_workspace_on_doc_changed);
         app.add_observer(sync_workspace_on_doc_saved);
@@ -1981,7 +1981,7 @@ fn on_apply_usd_op(
 //
 // The VERB is generic and lives in `lunco-doc-bevy`; each domain observes it and acts
 // only on documents its own registry owns (a Modelica document is handled by Modelica's
-// observer in `lunco-modelica-ui/src/ui/commands/doc.rs`). These are USD's half, and they
+// observer in `lunco-modelica-api/src/document.rs`). These are USD's half, and they
 // live HERE — in the crate that owns `DocumentRegistry<UsdDocument>` — not in the editor, so a
 // headless binary with documents but no 3D editor can still undo.
 //
@@ -3733,34 +3733,6 @@ fn wire_usd_journal_handle(
     journal: Res<lunco_doc_bevy::JournalResource>,
 ) {
     registry.set_journal(journal.clone());
-}
-
-// ─────────────────────────────────────────────────────────────────────
-// Pending-event drain — registry rings → trigger events
-// ─────────────────────────────────────────────────────────────────────
-
-/// Each frame, drain the registry's pending-event rings into the
-/// canonical [`lunco_doc_bevy`] notification triggers.
-///
-/// Borrow the lifecycle rings before admitting a mutable drain so an idle
-/// frame preserves the registry’s change detection.
-fn drain_usd_pending_events(
-    mut registry: ResMut<DocumentRegistry<UsdDocument>>,
-    mut commands: Commands,
-) {
-    if !registry.has_pending_events() {
-        return;
-    }
-    let pending = registry.drain_pending();
-    for doc in pending.opened {
-        commands.trigger(DocumentOpened::local(doc));
-    }
-    for doc in pending.changed {
-        commands.trigger(DocumentChanged::local(doc));
-    }
-    for doc in pending.closed {
-        commands.trigger(DocumentClosed::local(doc));
-    }
 }
 
 // ─────────────────────────────────────────────────────────────────────

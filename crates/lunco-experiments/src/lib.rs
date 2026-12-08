@@ -314,7 +314,7 @@ pub const REGISTRY_CAP_PER_TWIN: usize = 20;
 
 /// Process-wide experiment store, keyed by twin.
 #[cfg_attr(feature = "bevy", derive(Resource))]
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct ExperimentRegistry {
     by_twin: BTreeMap<TwinId, Vec<Experiment>>,
     /// Monotonic counter for auto-name suffixes per (twin, model).

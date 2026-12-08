@@ -141,7 +141,7 @@ impl Panel for ExperimentsPanel {
             ui.label("No active document.");
             return;
         };
-        let twin = crate::ui::doc_pin::twin_id_for_doc(doc_id);
+        let twin = lunco_modelica_core::sim_target::twin_id_for_doc(doc_id);
         // Semantic colours from the theme. ThemePlugin is mandatory
         // (installed by WorkbenchPlugin), so this resource is always
         // present.
@@ -621,7 +621,7 @@ impl Panel for ExperimentsPanel {
             // Route the registry mutation through the typed command so the
             // panel doesn't mutate `ExperimentRegistry` inline (R3) and the
             // rename is reachable via API/MCP too.
-            ctx.trigger(crate::ui::commands::compile::RenameExperiment {
+            ctx.trigger(lunco_modelica_api::experiments::RenameExperiment {
                 experiment_id: id.0.to_string(),
                 name: new_name,
             });
@@ -663,7 +663,7 @@ impl Panel for ExperimentsPanel {
             // observer deletes from the registry AND purges doc-mapping +
             // per-plot visibility in lockstep, so the panel no longer
             // mutates the registry inline (R3) or duplicates the purge.
-            ctx.trigger(crate::ui::commands::compile::DeleteExperiment {
+            ctx.trigger(lunco_modelica_api::experiments::DeleteExperiment {
                 experiment_id: Some(id.0.to_string()),
                 doc_id: None,
                 all: false,
@@ -1465,7 +1465,7 @@ impl ExperimentsPanel {
 /// Host adapter for the shared experiment trajectory cache.
 pub fn populate_experiments_view_model(world: &mut World) {
     let twin = crate::ui::doc_pin::resolved_experiments_doc(world)
-        .map(crate::ui::doc_pin::twin_id_for_doc);
+        .map(lunco_modelica_core::sim_target::twin_id_for_doc);
     let eligible = twin
         .as_ref()
         .and_then(|twin| {
@@ -1565,7 +1565,7 @@ fn render_experiments_plot_inner(
         let _ = render_multi_series_plot(ui, &[], extras, &options);
         return ExpPlotSummary::default();
     };
-    let twin = crate::ui::doc_pin::twin_id_for_doc(doc_id);
+    let twin = lunco_modelica_core::sim_target::twin_id_for_doc(doc_id);
     let t = ctx.resource_expect::<lunco_theme::Theme>();
     let (col_warning, col_accent, col_muted) =
         (t.tokens.warning, t.tokens.accent, t.tokens.text_subdued);
@@ -2392,7 +2392,7 @@ pub fn has_experiment_runs(ctx: &mut PanelCtx) -> bool {
     if live_exists {
         return true;
     }
-    let twin = crate::ui::doc_pin::twin_id_for_doc(doc_id);
+    let twin = lunco_modelica_core::sim_target::twin_id_for_doc(doc_id);
     ctx.resource::<ExperimentRegistry>()
         .map(|reg| !reg.list_for_twin(&twin).is_empty())
         .unwrap_or(false)
@@ -2416,7 +2416,7 @@ pub fn all_experiment_variables_for_doc(
     doc_id: DocumentId,
 ) -> std::collections::BTreeSet<String> {
     let mut out: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let twin = crate::ui::doc_pin::twin_id_for_doc(doc_id);
+    let twin = lunco_modelica_core::sim_target::twin_id_for_doc(doc_id);
     if let Some(reg) = world.get_resource::<ExperimentRegistry>() {
         for exp in reg.list_for_twin(&twin) {
             if let Some(result) = &exp.result {
@@ -2435,7 +2435,7 @@ pub fn all_experiment_variables_for_doc_ctx(
     doc_id: DocumentId,
 ) -> std::collections::BTreeSet<String> {
     let mut out: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let twin = crate::ui::doc_pin::twin_id_for_doc(doc_id);
+    let twin = lunco_modelica_core::sim_target::twin_id_for_doc(doc_id);
     if let Some(reg) = ctx.resource::<ExperimentRegistry>() {
         for exp in reg.list_for_twin(&twin) {
             if let Some(result) = &exp.result {

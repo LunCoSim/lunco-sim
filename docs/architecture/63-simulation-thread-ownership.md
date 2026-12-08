@@ -572,24 +572,30 @@ the stage that moves it.
       simulation's `ScriptUiRequest`s (asset-lifecycle menus, script context
       menus) to the window's workbench.
 
+      The Modelica workbench (`ModelicaWorkbenchPlugin`) runs in the window
+      over replicas. The simulation mirrors the engine's `ModelicaDocument`
+      registry (with each host's undo and redo depths, so a replica offers
+      history it cannot apply), `LibraryLoadState`, the source-root
+      `ResourceContextHandle`, `ExperimentRegistry` and `ExperimentOrigins`,
+      and forwards `ModelicaSessionStarted`, `ModelicaNotice`, `RunCompleted`,
+      `RunFailed`, `RunCancelled`, `ExperimentRemoved`, `DocumentSaved` and
+      `DocumentSaveFailed`. The engine owns the document commands
+      (`lunco-modelica-api`: undo, redo, format, save, Save-As and the
+      experiment verbs); `ExperimentDrafts` is view state, so the window's
+      `FastRunActiveModel` resolves class and draft and sends an explicit
+      `RunExperiment`. A save without a destination is refused by the engine
+      and answered in the window by the shared Save picker.
+
       Not yet in the window World: the celestial, terrain and environment
-      presentation driven by the simulation clock, and the Modelica
-      workbench, which acts on the Modelica engine that only the simulation
-      installs; the single-World host composition adds it. Installed in the
-      window, the workbench needs: the engine's `ModelicaSessionStarted`,
-      `RunCompleted` and `ModelicaNotice` messages, its `LibraryLoadState`,
-      the source-root resource context and the experiment registry that run
-      results are read from, in the window; `ExperimentDrafts` owned by the
-      simulation and edited through commands, since Fast Run reads them; and
-      the Modelica document, compile and lifecycle command handlers (undo,
-      redo, save, format, Fast Run, open, new and scratch models), now in
-      `lunco-modelica-ui`, split into the document operation installed with
-      the simulation's document registry and the window's follow-up (save
-      picker, console, tabs), with editors reading the registry's replica.
-      The native library indexer (`lunco-modelica-assets`) and the
-      parse-pacing focus hint (`ModelicaEnginePlugin`) run with the engine.
-      The single-World GUI stays the default until the window World serves
-      all of these, and is then deleted with `--split-worlds`.
+      presentation driven by the simulation clock, and the Modelica commands
+      that still mutate the document registry from `lunco-modelica-ui`
+      (`MoveComponent`, `AutoArrangeDiagram`, new, scratch and duplicate
+      models, `.mo` open, class drill-in loads, session restore and package
+      installs). Each splits into an engine operation and a window follow-up
+      (tabs, console). The single-World GUI stays the default until the
+      window World serves all of these, and is then deleted with
+      `--split-worlds`.
+
 7. **More consumers.** Network thread, several in-process worlds and device I/O.
 
 The `!Send` stage, the prim projector and Rhai lanes carry the most risk.

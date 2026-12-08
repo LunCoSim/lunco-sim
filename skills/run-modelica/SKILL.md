@@ -335,7 +335,7 @@ curl -s -X POST http://127.0.0.1:4101/api/commands -H "Content-Type: application
   `RunModelicaSolve` takes an explicit `doc_id`, `class`, `source_generation`,
   `t_start`, `t_end`, `dt`, and `label`; optional `inputs` is a map of finite
   constant Real bindings and `tolerance` sets the integration tolerance.
-  Workbench `RunExperiment` also supports UI drafts and parameter sweeps.
+  `RunExperiment` (explicit overrides and bounds) runs parameter sweeps.
   `GetExperimentResult`/`SnapshotVariables` give full numeric results headless.
 - Use production `luncosim` for scene-test and visual evidence. Use
   `luncosim-server` or `luncosim --no-ui` for numeric/API evidence only, and
@@ -990,9 +990,10 @@ Production regression: attach
 host. It checks rejected explicit and authored bounds leave no experiment
 rows, then requires a valid successor to complete.
 
-`FastRunActiveModel` is the same batch engine but reads bounds from the UI
-"Simulation Setup" draft instead of the command — prefer `RunExperiment` for
-scripted/agent runs so everything is explicit.
+`FastRunActiveModel` is a window verb: it reads the class picker and the UI
+"Simulation Setup" draft and sends the same explicit `RunExperiment`. Prefer
+`RunExperiment` for scripted/agent runs. Without `class`, `RunExperiment` runs the
+document's only runnable class and rejects a document with several.
 
 For Rhai callers, `cmd("RunExperiment", ...)` can return a pending command
 record while the deferred acknowledgement is being assembled. Poll
@@ -1131,7 +1132,7 @@ curl -s -X POST $API -H "Content-Type: application/json" \
 | `RunActiveModel` | `{doc_id, class?}` | resume a clean target or complete after checked compilation/initialization; an ambiguous document without `class` rejects with its candidates |
 | `PauseActiveModel` / `ResumeActiveModel` / `ResetActiveModel` | `{doc_id}` | checked live stepping control with terminal outcomes |
 | `RestartActiveModel` | `{doc_id}` | checked reset t=0 and running intent; terminal outcome after replacement installation |
-| `FastRunActiveModel` | `{doc, class?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?}` | batch, bounds from UI draft |
+| `FastRunActiveModel` | `{doc, class?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?}` | window verb; draft bounds, then sends `RunExperiment` |
 | `RunExperiment` | `{doc, class?, overrides[], inputs[], t_start?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?, label?}` | dispatch a batch run; acknowledgement returns exact `experiment_id` |
 | `SetModelInput` | `{doc_id, target_gid?, name, value, producer_id?}` | select an editor model by `doc_id` or a live Twin participant by `target_gid`; live API, direct typed, and actorless Rhai callers need a stable nonzero `producer_id` |
 | `CompileFromView` | `{doc_id, run}` | window gesture: drilled class or class picker, then `CompileModel`/`RunActiveModel`; automation sends those directly |

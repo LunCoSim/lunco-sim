@@ -656,40 +656,79 @@ fn run_split_gui(
             return AppExit::error();
         }
     };
-    let simulation =
-        match lunco_luncosim_runtime::SimulationThread::spawn(startup_scene, end, move |app| {
+    let simulation = match lunco_luncosim_runtime::SimulationThread::spawn(
+        startup_scene,
+        end,
+        move |app| {
             app.insert_resource(scene_loading_cli);
             apply_render_quality_override(app, render_quality);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_environment::Gravity>(app);
-            lunco_luncosim_runtime::mirror_documents_to_presentation::<lunco_usd_document::document::UsdDocument>(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_usd_core::edit_session::UsdEditSessions>(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_usd_core::commands::EmptyViewportReason>(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_readiness::SceneLoading>(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::SessionRegistry>(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::SessionProfiles>(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_environment::Gravity>(
+                app,
+            );
+            lunco_luncosim_runtime::mirror_documents_to_presentation::<
+                lunco_usd_document::document::UsdDocument,
+            >(app);
+            // Save outcomes release the window's dirty markers and close flows.
+            lunco_luncosim_runtime::forward_event_to_presentation::<lunco_doc_bevy::DocumentSaved>(
+                app,
+            );
+            lunco_luncosim_runtime::forward_event_to_presentation::<
+                lunco_doc_bevy::DocumentSaveFailed,
+            >(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_usd_core::edit_session::UsdEditSessions,
+            >(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_usd_core::commands::EmptyViewportReason,
+            >(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_readiness::SceneLoading>(
+                app,
+            );
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_core_session::SessionRegistry,
+            >(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_core_session::SessionProfiles,
+            >(app);
             // The window publishes the presentation facts (frame health and
             // camera selection) with the physics and Modelica health it
             // mirrors; the simulation publishes the rest.
             app.insert_resource(lunco_luncosim_exposures::PresentationExposuresDelegated);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_runtime::PhysicsHealthSnapshot>(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_runtime::ModelicaHealthSnapshot>(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_core_runtime::PhysicsHealthSnapshot,
+            >(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_core_runtime::ModelicaHealthSnapshot,
+            >(app);
             lunco_luncosim_runtime::mirror_exposures_to_presentation(app);
             // Datasets are provisioned in the simulation; the window's
             // provisioning surface reads the registry and its scope edges.
             lunco_luncosim_runtime::install_dataset_provisioning(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_assets_datasets::DatasetRegistry>(app);
-            lunco_luncosim_runtime::forward_event_to_presentation::<lunco_assets_datasets::DatasetScopeReady>(app);
-            lunco_luncosim_runtime::forward_event_to_presentation::<lunco_assets_datasets::DatasetScopeRemoved>(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_assets_datasets::DatasetRegistry,
+            >(app);
+            lunco_luncosim_runtime::forward_event_to_presentation::<
+                lunco_assets_datasets::DatasetScopeReady,
+            >(app);
+            lunco_luncosim_runtime::forward_event_to_presentation::<
+                lunco_assets_datasets::DatasetScopeRemoved,
+            >(app);
             // Asset-lifecycle menus and script context menus are composed by
             // the simulation's Rhai and drawn by the window's workbench.
-            lunco_luncosim_runtime::forward_event_to_presentation::<lunco_scripting_rhai_core::ui_bridge::ScriptUiRequest>(app);
-        }) {
-            Ok(simulation) => simulation,
-            Err(error) => {
-                eprintln!("luncosim: the simulation did not start: {error}");
-                return AppExit::error();
-            }
-        };
+            lunco_luncosim_runtime::forward_event_to_presentation::<
+                lunco_scripting_rhai_core::ui_bridge::ScriptUiRequest,
+            >(app);
+            // The Modelica workbench presents the engine's documents, source
+            // library, experiments and run edges.
+            mirror_modelica_engine_to_presentation(app);
+        },
+    ) {
+        Ok(simulation) => simulation,
+        Err(error) => {
+            eprintln!("luncosim: the simulation did not start: {error}");
+            return AppExit::error();
+        }
+    };
     // The window's first update reads what the simulation first published.
     if let Err(error) = simulation_ready.wait(SIMULATION_READY_TIMEOUT) {
         eprintln!("luncosim: {error}");
@@ -698,6 +737,30 @@ fn run_split_gui(
     let exit = lunco_assets_runtime::run_asset_app(&mut app);
     drop(simulation);
     exit
+}
+
+/// Feed the window's Modelica workbench from the simulation's engine: its
+/// document replica, source-library and resource state, the experiment
+/// registry run results are read from, and the engine's session, run and
+/// notice messages.
+fn mirror_modelica_engine_to_presentation(app: &mut App) {
+    use lunco_luncosim_runtime::{
+        forward_message_to_presentation, mirror_documents_to_presentation,
+        mirror_resource_to_presentation,
+    };
+    mirror_documents_to_presentation::<lunco_modelica_document::ModelicaDocument>(app);
+    mirror_resource_to_presentation::<lunco_assets_runtime::library::LibraryLoadState>(app);
+    mirror_resource_to_presentation::<lunco_modelica_source_roots::resources::ResourceContextHandle>(
+        app,
+    );
+    mirror_resource_to_presentation::<lunco_experiments::ExperimentRegistry>(app);
+    mirror_resource_to_presentation::<lunco_experiments::ExperimentOrigins>(app);
+    forward_message_to_presentation::<lunco_modelica_runtime::ModelicaSessionStarted>(app);
+    forward_message_to_presentation::<lunco_modelica_runtime::ModelicaNotice>(app);
+    forward_message_to_presentation::<lunco_experiments::RunCompleted>(app);
+    forward_message_to_presentation::<lunco_experiments::RunFailed>(app);
+    forward_message_to_presentation::<lunco_experiments::RunCancelled>(app);
+    forward_message_to_presentation::<lunco_experiments::ExperimentRemoved>(app);
 }
 
 fn build_split_window_app(
@@ -743,6 +806,25 @@ fn build_split_window_app(
             initial_scene,
         },
     });
+    // Lunica's panels present the simulation's Modelica engine from its
+    // mirrored documents, experiments and forwarded run edges, and edit
+    // through routed commands.
+    app.init_resource::<lunco_doc_bevy::DocumentRegistry<lunco_modelica_document::ModelicaDocument>>()
+        .add_systems(
+            Update,
+            lunco_doc_bevy::drain_document_events::<lunco_modelica_document::ModelicaDocument>,
+        )
+        .init_resource::<lunco_assets_runtime::library::LibraryLoadState>()
+        .init_resource::<lunco_modelica_source_roots::resources::ResourceContextHandle>()
+        .init_resource::<lunco_experiments::ExperimentRegistry>()
+        .init_resource::<lunco_experiments::ExperimentOrigins>()
+        .add_message::<lunco_modelica_runtime::ModelicaSessionStarted>()
+        .add_message::<lunco_modelica_runtime::ModelicaNotice>()
+        .add_message::<lunco_experiments::RunCompleted>()
+        .add_message::<lunco_experiments::RunFailed>()
+        .add_message::<lunco_experiments::RunCancelled>()
+        .add_message::<lunco_experiments::ExperimentRemoved>();
+    app.add_plugins(lunco_modelica_ui::ModelicaWorkbenchPlugin);
     crate::render_shutdown::install(&mut app);
     // This World renders the frames `EnginePerformance` reports.
     if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {

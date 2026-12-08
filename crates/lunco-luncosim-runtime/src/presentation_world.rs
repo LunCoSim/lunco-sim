@@ -55,8 +55,8 @@ use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInt
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::{GlobalEntityId, SceneMountState, SceneTransitionCoordinator};
 use lunco_physics::snapshot::{SimSnapshot, SimSnapshots, SnapshotFrame};
-use lunco_spatial::ActivePhysicsFrame;
 use lunco_render::{RenderingQualityProfiles, RenderingQualitySettings};
+use lunco_spatial::ActivePhysicsFrame;
 use lunco_usd_bevy_runtime_core::StageEditLog;
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_bevy_stage::UsdStageAsset;
@@ -237,8 +237,35 @@ where
     app.add_observer(|event: On<E>, mut feed: ResMut<PresentationFeed>| {
         let event = event.event().clone();
         feed.events
-            .push(FeedApply(Box::new(move |world: &mut World| world.trigger(event))));
+            .push(FeedApply(Box::new(move |world: &mut World| {
+                world.trigger(event)
+            })));
     });
+}
+
+/// Send every `M` the simulation World writes to the presentation World,
+/// which writes it in feed order, with the update that wrote it and after
+/// its mirrored resources and documents. The presentation World registers
+/// `M` itself, as its readers do. Call it after
+/// [`install_presentation_feed`].
+pub fn forward_message_to_presentation<M: Message + Clone>(app: &mut App) {
+    app.add_systems(
+        Last,
+        send_forwarded_messages::<M>.before(publish_presentation_feed),
+    );
+}
+
+fn send_forwarded_messages<M: Message + Clone>(
+    mut messages: MessageReader<M>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    for message in messages.read() {
+        let message = message.clone();
+        feed.events
+            .push(FeedApply(Box::new(move |world: &mut World| {
+                world.write_message(message);
+            })));
+    }
 }
 
 /// Mirror the simulation's `R` into the presentation World: each change is
@@ -321,16 +348,21 @@ fn send_mirrored_documents<D>(
         return;
     }
     sent.revision = Some(registry.revision());
-    let changed: Vec<D> = registry
+    // Each replica carries its owner's undo and redo depths.
+    let replica = |host: &lunco_doc::DocumentHost<D>| {
+        (
+            host.document().clone(),
+            host.undo_depth(),
+            host.redo_depth(),
+        )
+    };
+    let changed: Vec<(D, usize, usize)> = registry
         .docs()
         .filter(|(id, host)| sent.generations.get(id) != Some(&host.document().generation()))
-        .map(|(_, host)| host.document().clone())
+        .map(|(_, host)| replica(host))
         .collect();
     let documents = if changed.is_empty() {
-        registry
-            .docs()
-            .map(|(_, host)| host.document().clone())
-            .collect()
+        registry.docs().map(|(_, host)| replica(host)).collect()
     } else {
         changed
     };
@@ -343,18 +375,18 @@ fn send_mirrored_documents<D>(
     for id in &closed {
         sent.generations.remove(id);
     }
-    for document in &documents {
-        sent.generations.insert(document.id(), document.generation());
+    for (document, _, _) in &documents {
+        sent.generations
+            .insert(document.id(), document.generation());
     }
     feed.send(FeedMessage::Apply(FeedApply(Box::new(
         move |world: &mut World| {
-            let mut replica =
-                world.get_resource_or_init::<lunco_doc_bevy::DocumentRegistry<D>>();
+            let mut replica = world.get_resource_or_init::<lunco_doc_bevy::DocumentRegistry<D>>();
             for id in closed {
                 replica.remove_document(id);
             }
-            for document in documents {
-                replica.mirror(document);
+            for (document, undo_depth, redo_depth) in documents {
+                replica.mirror(document, undo_depth, redo_depth);
             }
         },
     ))));
@@ -395,15 +427,13 @@ fn send_mirrored_exposures(
         .map(|(namespace, surface)| {
             (
                 namespace,
-                (
-                    surface,
-                    exposures.is_application_surface(namespace),
-                ),
+                (surface, exposures.is_application_surface(namespace)),
             )
         })
         .filter(|(namespace, (surface, application))| {
-            sent.get(*namespace)
-                .is_none_or(|(old, old_application)| old != *surface || old_application != application)
+            sent.get(*namespace).is_none_or(|(old, old_application)| {
+                old != *surface || old_application != application
+            })
         })
         .map(|(namespace, (surface, application))| {
             (namespace.clone(), (surface.clone(), application))
@@ -796,7 +826,11 @@ fn set_mirrored_frame(world: &mut World, frame: Result<Entity, String>) {
         Ok(entity) => (entity, None),
         Err(error) => (lunco_spatial::ensure_world_root(world), Some(error)),
     };
-    if world.get_resource::<ActivePhysicsFrame>().map(|frame| frame.0) != Some(entity) {
+    if world
+        .get_resource::<ActivePhysicsFrame>()
+        .map(|frame| frame.0)
+        != Some(entity)
+    {
         world.insert_resource(ActivePhysicsFrame(entity));
     }
     if world.resource::<MirroredFrameError>().0 != error {
@@ -1002,9 +1036,9 @@ impl SimulationReady {
     pub fn wait(&self, timeout: Duration) -> Result<(), String> {
         match self.0.recv_timeout(timeout) {
             Ok(()) => Ok(()),
-            Err(RecvTimeoutError::Timeout) => Err(format!(
-                "the simulation did not publish within {timeout:?}"
-            )),
+            Err(RecvTimeoutError::Timeout) => {
+                Err(format!("the simulation did not publish within {timeout:?}"))
+            }
             Err(RecvTimeoutError::Disconnected) => {
                 Err("the simulation stopped before its first publication".to_owned())
             }
@@ -1075,7 +1109,9 @@ impl Plugin for PresentationPlugin {
             return;
         };
         if link.route.is_some() || !app.world().contains_resource::<lunco_api::CommandRoute>() {
-            error!("[presentation] install the window route with `PresentationLink::install_route` before the presentation");
+            error!(
+                "[presentation] install the window route with `PresentationLink::install_route` before the presentation"
+            );
             return;
         }
         register_all_commands(app);
@@ -1369,7 +1405,12 @@ impl FeedFollower {
         world.resource_mut::<FollowedStage>().0 = None;
     }
 
-    fn mount_scene(&mut self, world: &mut World, generation: u64, scene: Result<Option<SceneHandover>, String>) {
+    fn mount_scene(
+        &mut self,
+        world: &mut World,
+        generation: u64,
+        scene: Result<Option<SceneHandover>, String>,
+    ) {
         let mut followed = FollowedScene {
             generation,
             root: None,
@@ -1383,11 +1424,18 @@ impl FeedFollower {
             warn!("[presentation] cannot follow scene generation {generation}: {error}");
             self.follow_error = Some(error);
         }
-        with_snapshot_mirror(world, |mirror, snapshots| mirror.follow(Some(generation), snapshots));
+        with_snapshot_mirror(world, |mirror, snapshots| {
+            mirror.follow(Some(generation), snapshots)
+        });
         self.followed = Some(followed);
     }
 
-    fn mount(&mut self, world: &mut World, scene: SceneHandover, followed: &mut FollowedScene) -> Result<(), String> {
+    fn mount(
+        &mut self,
+        world: &mut World,
+        scene: SceneHandover,
+        followed: &mut FollowedScene,
+    ) -> Result<(), String> {
         let recipe = scene
             .stage
             .recipe
@@ -1437,7 +1485,12 @@ impl FeedFollower {
     }
 
     /// Replay the simulation's incremental edits on the presentation stage.
-    fn replay_stage_ops(&mut self, world: &mut World, stage: AssetId<UsdStageAsset>, ops: &[UsdOp]) {
+    fn replay_stage_ops(
+        &mut self,
+        world: &mut World,
+        stage: AssetId<UsdStageAsset>,
+        ops: &[UsdOp],
+    ) {
         for op in ops {
             if let Err(error) = lunco_usd_bevy_runtime_core::replay_stage_op(world, stage, op) {
                 self.report_stage_error(error);
@@ -1696,7 +1749,11 @@ impl lunco_api::ApiQueryProvider for PresentationWorldStatusProvider {
         "PresentationWorldStatus"
     }
 
-    fn execute(&self, world: &World, _params: &lunco_api_core::ApiValue) -> lunco_api::ApiQueryResult {
+    fn execute(
+        &self,
+        world: &World,
+        _params: &lunco_api_core::ApiValue,
+    ) -> lunco_api::ApiQueryResult {
         use lunco_api_core::ApiValue;
         let Some(status) = world
             .get_resource::<PresentationFeed>()

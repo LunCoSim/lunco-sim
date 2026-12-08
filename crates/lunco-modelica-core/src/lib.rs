@@ -265,7 +265,10 @@ fn build_modelica_core(app: &mut App) {
     // catches up. The queue and its drain are document mechanics, so headless
     // hosts need the same lifecycle as the editor UI.
     app.init_resource::<crate::doc_ops::PendingStructuralOps>();
-    app.add_systems(Update, crate::doc_ops::drain_document_changes);
+    app.add_systems(
+        Update,
+        lunco_doc_bevy::drain_document_events::<lunco_modelica_document::ModelicaDocument>,
+    );
     app.add_systems(Update, crate::doc_ops::drain_pending_structural_ops);
     app.add_systems(
         Update,

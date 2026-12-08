@@ -143,7 +143,7 @@ pub fn on_set_plot_signals(trigger: On<SetPlotSignals>, mut commands: Commands) 
             })
             .unwrap_or_default();
         let twin = crate::ui::doc_pin::resolved_experiments_doc(world)
-            .map(crate::ui::doc_pin::twin_id_for_doc);
+            .map(lunco_modelica_core::sim_target::twin_id_for_doc);
         if let Some(mut states) = world.get_resource_mut::<lunco_experiments_ui::PlotPanelStates>()
         {
             if let Some(twin) = twin {
@@ -257,7 +257,7 @@ pub fn on_new_plot_panel(trigger: On<NewPlotPanel>, mut commands: Commands) {
         picked.extend(ev.signals.iter().cloned());
         if !picked.is_empty() {
             let twin = crate::ui::doc_pin::resolved_experiments_doc(world)
-                .map(crate::ui::doc_pin::twin_id_for_doc);
+                .map(lunco_modelica_core::sim_target::twin_id_for_doc);
             if let Some(mut states) =
                 world.get_resource_mut::<lunco_experiments_ui::PlotPanelStates>()
             {
@@ -314,7 +314,7 @@ pub fn on_add_signal_to_plot(trigger: On<AddSignalToPlot>, mut commands: Command
             }
         }
         let twin = crate::ui::doc_pin::resolved_experiments_doc(world)
-            .map(crate::ui::doc_pin::twin_id_for_doc);
+            .map(lunco_modelica_core::sim_target::twin_id_for_doc);
         if let Some(mut states) = world.get_resource_mut::<lunco_experiments_ui::PlotPanelStates>()
         {
             if let Some(twin) = twin {

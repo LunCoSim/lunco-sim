@@ -20,17 +20,14 @@ mod presentation_world;
 mod simulation_thread;
 pub use simulation_thread::SimulationThread;
 mod save_scenario;
-pub use save_scenario::SaveScenario;
 pub use presentation_world::{
     MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin, PresentationStep,
-    PresentationThread,
-    PresentationWorld, PresentationWorldStatus, SimulationEnd, SimulationReady,
-    StallPresentationWorld,
-    add_presentation, forward_event_to_presentation, install_presentation_feed,
-    mirror_documents_to_presentation, mirror_exposures_to_presentation,
-    mirror_resource_to_presentation,
-    presentation_channel,
+    PresentationThread, PresentationWorld, PresentationWorldStatus, SimulationEnd, SimulationReady,
+    StallPresentationWorld, add_presentation, forward_event_to_presentation,
+    forward_message_to_presentation, install_presentation_feed, mirror_documents_to_presentation,
+    mirror_exposures_to_presentation, mirror_resource_to_presentation, presentation_channel,
 };
+pub use save_scenario::SaveScenario;
 
 const TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET: &str = "celestial.globe_lod.max_resident_mesh_bytes";
 
