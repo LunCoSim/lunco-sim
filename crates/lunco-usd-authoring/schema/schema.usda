@@ -779,6 +779,9 @@ class "LunCoBillboardAPI" (
     float lunco:billboard:fadeEnd = 1200.0 (
         doc = "Camera distance at which the label has fully faded out, metres."
     )
+    bool lunco:billboard:occlude = false (
+        doc = "Whether drawn scene geometry hides the label: a visible collider\n        between the camera and the anchor stops it from being painted. Hidden\n        prims, invisible collision proxies, sensors and the camera's own body\n        do not hide it. A selected label, or one below a selected prim, is\n        always painted; a scenario lifts the rule for one label with the\n        `billboard.occlude` view property."
+    )
 }
 
 class "LunCoNetAPI" (

@@ -6,7 +6,7 @@ use lunco_core::{ActiveCommandId, CommandOrigin, GlobalEntityId, SceneMountState
 use lunco_render::{PbrLook, PbrViewColor, ViewColorChannel};
 use lunco_scene_command_contracts::{SceneViewBatch, SceneViewValue, SetSceneView};
 use lunco_scripting_bridge_core::ScriptInstanceRetired;
-use lunco_usd_bevy_scene::billboard::{BillboardViewText, UsdBillboard};
+use lunco_usd_bevy_scene::billboard::{BillboardViewOcclusion, BillboardViewText, UsdBillboard};
 use lunco_usd_bevy_scene::{
     RuntimeVisibilityOverride,
     visibility::{prepare_runtime_visibility, presentation_actor, reconcile_runtime_visibility},
@@ -66,11 +66,13 @@ pub(crate) fn install(app: &mut App) {
         .add_observer(retire_script_colors)
         .add_observer(transfer_split_color)
         .add_observer(retire_script_billboards)
+        .add_observer(retire_script_billboard_occlusion)
         .add_observer(retire_script_visibility)
         .add_systems(
             lunco_core::SceneTeardown,
             (
                 clear_billboard_views,
+                clear_billboard_occlusion_views,
                 clear_visibility_views,
                 clear_color_views,
             ),
@@ -81,6 +83,13 @@ pub(crate) fn install(app: &mut App) {
             "billboard.text",
             validate_billboard_text,
             PropertyOwner::Component(apply_billboard_text),
+        );
+    app.world_mut()
+        .resource_mut::<SceneViewProperties>()
+        .register(
+            "billboard.occlude",
+            validate_billboard_occlusion,
+            PropertyOwner::Component(apply_billboard_occlusion),
         );
     app.world_mut()
         .resource_mut::<SceneViewProperties>()
@@ -273,6 +282,86 @@ fn clear_billboard_views(mut commands: Commands, targets: Query<Entity, With<Bil
     }
 }
 
+fn validate_billboard_occlusion(
+    world: &World,
+    target: Entity,
+    value: &SceneViewValue,
+) -> Result<(), String> {
+    if world.get::<UsdBillboard>(target).is_none() {
+        return Err(format!("{target:?} has no enabled billboard"));
+    }
+    if !matches!(value, SceneViewValue::Bool { .. } | SceneViewValue::Clear) {
+        return Err("billboard.occlude requires Bool or Clear".into());
+    }
+    Ok(())
+}
+
+/// Publish or withdraw the runtime occlusion rule of one label. As with the
+/// runtime text, a scenario may clear only the value it published itself.
+fn apply_billboard_occlusion(
+    world: &mut World,
+    target: Entity,
+    value: SceneViewValue,
+    script: Option<GlobalEntityId>,
+) -> bool {
+    let mut entity = world.entity_mut(target);
+    match value {
+        SceneViewValue::Bool { value } => {
+            let next = BillboardViewOcclusion {
+                occlude: value,
+                script,
+            };
+            if let Some(mut current) = entity.get_mut::<BillboardViewOcclusion>() {
+                current.set_if_neq(next)
+            } else {
+                entity.insert(next);
+                true
+            }
+        }
+        SceneViewValue::Text { .. } | SceneViewValue::LinearRgb { .. } => {
+            unreachable!("validated billboard occlusion")
+        }
+        SceneViewValue::Clear => {
+            if script.is_none()
+                || entity
+                    .get::<BillboardViewOcclusion>()
+                    .is_some_and(|current| current.script == script)
+            {
+                let changed = entity.contains::<BillboardViewOcclusion>();
+                entity.remove::<BillboardViewOcclusion>();
+                changed
+            } else {
+                false
+            }
+        }
+    }
+}
+
+fn retire_script_billboard_occlusion(
+    retired: On<ScriptInstanceRetired>,
+    targets: Query<(Entity, &BillboardViewOcclusion)>,
+    mut commands: Commands,
+) {
+    for (entity, value) in &targets {
+        if value.script == Some(retired.script) {
+            commands
+                .entity(entity)
+                .try_remove::<BillboardViewOcclusion>();
+        }
+    }
+}
+
+fn clear_billboard_occlusion_views(
+    mut commands: Commands,
+    targets: Query<Entity, With<BillboardViewOcclusion>>,
+) {
+    for target in &targets {
+        commands
+            .entity(target)
+            .try_remove::<BillboardViewOcclusion>();
+    }
+}
+
 /// Validate a local presentation visibility write without admitting new geometry.
 fn validate_visibility(
     _world: &World,
@@ -453,5 +542,76 @@ fn retire_script_colors(
 fn clear_color_views(targets: Query<Entity, With<PbrViewColor>>, mut commands: Commands) {
     for target in &targets {
         commands.entity(target).try_remove::<PbrViewColor>();
+    }
+}
+
+#[cfg(test)]
+mod billboard_occlusion_tests {
+    use super::*;
+
+    fn label(world: &mut World, occlude: bool) -> Entity {
+        world
+            .spawn(UsdBillboard {
+                occlude,
+                ..UsdBillboard::default()
+            })
+            .id()
+    }
+
+    #[test]
+    fn only_enabled_billboards_take_a_boolean_occlusion() {
+        let mut world = World::new();
+        let target = label(&mut world, true);
+        let plain = world.spawn_empty().id();
+        let on = SceneViewValue::Bool { value: false };
+        assert!(validate_billboard_occlusion(&world, target, &on).is_ok());
+        assert!(validate_billboard_occlusion(&world, target, &SceneViewValue::Clear).is_ok());
+        assert!(validate_billboard_occlusion(&world, plain, &on).is_err());
+        let text = SceneViewValue::Text {
+            value: "no".into(),
+        };
+        assert!(validate_billboard_occlusion(&world, target, &text).is_err());
+    }
+
+    #[test]
+    fn a_scenario_clears_only_its_own_occlusion_value() {
+        let mut world = World::new();
+        let target = label(&mut world, true);
+        let owner = Some(GlobalEntityId::from_raw(7));
+        let other = Some(GlobalEntityId::from_raw(8));
+        assert!(apply_billboard_occlusion(
+            &mut world,
+            target,
+            SceneViewValue::Bool { value: false },
+            owner
+        ));
+        assert_eq!(
+            world.get::<BillboardViewOcclusion>(target),
+            Some(&BillboardViewOcclusion {
+                occlude: false,
+                script: owner
+            })
+        );
+        // Writing the same value again changes nothing.
+        assert!(!apply_billboard_occlusion(
+            &mut world,
+            target,
+            SceneViewValue::Bool { value: false },
+            owner
+        ));
+        assert!(!apply_billboard_occlusion(
+            &mut world,
+            target,
+            SceneViewValue::Clear,
+            other
+        ));
+        assert!(world.get::<BillboardViewOcclusion>(target).is_some());
+        assert!(apply_billboard_occlusion(
+            &mut world,
+            target,
+            SceneViewValue::Clear,
+            owner
+        ));
+        assert!(world.get::<BillboardViewOcclusion>(target).is_none());
     }
 }
