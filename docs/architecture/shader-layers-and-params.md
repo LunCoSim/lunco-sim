@@ -198,9 +198,9 @@ second lighting compensation.
 pipeline. It must not be bound directly as `inputs:albedo_map`. A calibrated
 reflectance raster may use the `texture` pipeline instead, but its colour-space
 contract must be declared by the authored asset. When `weight_albedo` is fully
-authored, that raster owns terrain colour variation: the layered static path
-attenuates its procedural dust/mottle term by `1 - weight_albedo`, while normal,
-roughness, ambient occlusion, and lunar photometry remain independent. Heavy
+authored, that raster owns terrain colour variation; the repeatable regolith
+detail only modulates it around its mean, while normal, roughness, ambient
+occlusion, and lunar photometry remain independent. Heavy
 decode/filter math stays in the offline Rust asset pipeline; Rhai assembly
 policy chooses the produced asset and authors the standard USD inputs.
 

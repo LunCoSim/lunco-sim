@@ -141,8 +141,15 @@ pub struct UsdCanvasSessionState {
     /// the panel's first render, which alone knows the real widget size (the
     /// producer only has a nominal guess).
     frame_request: Option<navigation::FrameTarget>,
+    /// Viewport produced by the last automatic system fit. A completed layout
+    /// refits only while the viewport still equals it, so an explicit frame,
+    /// pan or zoom made before the layout lands is never overwritten.
+    system_fit: Option<(lunco_canvas::Pos, f32)>,
     layout_revision: u64,
     layout_request: Option<lunco_hooks::HookValue>,
+    /// True from a layout request until its result (or failure) is applied;
+    /// card positions are provisional while it is set.
+    layout_pending: bool,
     navigation_history: Vec<navigation::NavigationEntry>,
     navigation_restore: Option<(lunco_canvas::Pos, f32)>,
     details_open: bool,
@@ -217,8 +224,10 @@ impl Default for UsdCanvasSessionState {
             topo_hash: 0,
             built: false,
             frame_request: None,
+            system_fit: None,
             layout_revision: 0,
             layout_request: None,
+            layout_pending: false,
             navigation_history: Vec::new(),
             navigation_restore: None,
             details_open: false,
@@ -283,6 +292,11 @@ impl UsdCanvasSessionState {
             .scene
             .bounds()
             .map(|_| navigation::FrameTarget::System);
+    }
+
+    /// True while the viewport is still the last automatic system fit.
+    fn viewport_is_system_fit(&self) -> bool {
+        self.system_fit == Some((self.canvas.viewport.center, self.canvas.viewport.zoom))
     }
 
     fn restore_placements(&mut self) {
@@ -1236,6 +1250,7 @@ impl Panel for UsdCanvasPanel {
             // Consume a pending frame-to-fit now that the real widget size is
             // known (the producer can only guess it).
             if let Some(target) = state.frame_request.take() {
+                let system = matches!(target, navigation::FrameTarget::System);
                 let (bounds, natural_scale) = match target {
                     navigation::FrameTarget::Viewport(center, zoom) => { state.canvas.viewport.snap_to(center, zoom); (None, false) },
                     navigation::FrameTarget::System => (state.canvas.scene.bounds(), false),
@@ -1247,6 +1262,7 @@ impl Panel for UsdCanvasPanel {
                     // One diagram unit per UI point is the natural card scale.
                     state.canvas.viewport.snap_to(center, if natural_scale { zoom.min(1.0) } else { zoom });
                 }
+                state.system_fit = system.then(|| (state.canvas.viewport.center, state.canvas.viewport.zoom));
             }
 
             state.inspection.refresh(&state.canvas.scene);

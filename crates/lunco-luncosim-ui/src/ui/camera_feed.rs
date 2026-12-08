@@ -1008,7 +1008,8 @@ pub(super) fn draw_camera_feed(
                 ui.horizontal(|ui| {ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
                     if ui.small_button("×").on_hover_text("Close this HUD").clicked(){open=false;}
                     if ui.add_enabled(feeds.instances.len()<MAX_CAMERA_FEEDS,egui::Button::new("+").small())
-                        .on_hover_text("New independent camera HUD (up to eight)").clicked(){commands.trigger(CreateCameraFeed{});}
+                        .on_hover_text("New independent camera HUD (up to eight)")
+                        .on_disabled_hover_text("All camera HUDs are open; close one first").clicked(){commands.trigger(CreateCameraFeed{});}
                     let mut effects=feed.effects.clone();
                     ui.menu_button("Style",|ui| {
                         let draft=state.shader_drafts.entry((false,*id)).or_insert_with(||effects.shader.clone());

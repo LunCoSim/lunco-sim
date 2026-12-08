@@ -2758,7 +2758,7 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `CloseScratchModelicaDocument`
 
  Cancel owned experiments and close an untitled API scratch document through
- the shared document lifecycle, including its linked execution entities.
+ the shared document lifecycle, which despawns its document-created actors.
  Completed results remain under the experiment history owner. Saved documents
  continue through the ordinary document close flow.
 

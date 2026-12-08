@@ -63,7 +63,11 @@ BigSpace frame transport, ordered multi-body gear relations, and typed telemetry
 Contact provenance and impulses come from native `ContactGraph` pairs.
 Native XPBD passes order each joint type by ascending live entity index, so
 unrelated component changes and disable/re-enable operations cannot change the
-order of corrections to shared bodies. This world-local ordering still relies
+order of corrections to shared bodies. Island sleeping uses the same key:
+identical bodies that settle together reach equal sleep timers, and the
+one-per-step island split chooses the lowest live entity index among them, so
+ECS table packing (which follows spawn and projection timing) cannot change
+the step on which each island sleeps. This world-local ordering still relies
 on deterministic application entity creation and topology admission; it is not
 a source identity or a cross-platform numerical guarantee. During each
 coupled velocity-relaxation substep, Avian selects the contact constraints
@@ -1595,7 +1599,10 @@ The whole-simulation guarantee remains open because:
    are gone before accepting the scenario's verdict.
    A terminal runtime fault is accepted on this path only when its kind,
    subject and diagnostic match the declared failure and observed transition;
-   unrelated faults remain failures.
+   unrelated faults remain failures. The runner compares the transition in the
+   same stable source form as the `scene-load-failed` fault, through
+   `scene::stable_scene_transition_failure`, so mount-local Twin authorities
+   never reach the match.
    Scene tests pump materialization, participant compilation, and physical
    admission with a zero-duration manual clock. Compilation publishes each
    Modelica solver's initialized time-zero state; preparation does not run a

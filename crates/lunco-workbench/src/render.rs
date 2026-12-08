@@ -1413,6 +1413,93 @@ pub(crate) fn perspective_help_anchor(id: PerspectiveId) -> String {
     format!("menu.perspective.{}", id.as_str())
 }
 
+/// One-line menu hint for a perspective: the first sentence of its authored
+/// description. The help popup shows the full description.
+pub(crate) fn perspective_hint(description: &str) -> &str {
+    let description = description.trim();
+    description
+        .match_indices(". ")
+        .next()
+        .map_or(description, |(end, _)| &description[..=end])
+}
+
+/// Perspective picker shared by View → Perspectives and the compact title-bar
+/// picker. Each entry shows its one-line hint and a help action; pinned tasks
+/// come first, specialist perspectives (hidden from the switcher) follow.
+pub(crate) fn render_perspective_menu(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    layout: &WorkbenchLayout,
+) {
+    // Keeps the wrapped hints to a readable column inside the menu popup.
+    const HINT_WIDTH: f32 = 300.0;
+    let muted = world.get_resource::<lunco_theme::Theme>().map_or_else(
+        || ui.visuals().weak_text_color(),
+        |theme| theme.tokens.text_subdued,
+    );
+    let help_shortcut = configured_command_shortcut(world, "workbench.help");
+    ui.set_max_width(HINT_WIDTH);
+    for (pinned, heading) in [(true, "Tasks"), (false, "Specialist")] {
+        let mut entries = layout
+            .perspectives
+            .iter()
+            .filter(|perspective| perspective.show_in_switcher() == pinned)
+            .peekable();
+        if entries.peek().is_none() {
+            continue;
+        }
+        ui.label(egui::RichText::new(heading).small().color(muted));
+        for perspective in entries {
+            let id = perspective.id();
+            let title = perspective.title();
+            let active = layout.active_perspective.as_ref() == Some(&id);
+            ui.horizontal(|ui| {
+                let activate = ui
+                    .selectable_label(active, title.as_str())
+                    .on_hover_text(perspective.description());
+                let help = lunco_workbench_widgets::icon_button(
+                    ui,
+                    lunco_workbench_widgets::UiIcon::Info,
+                    &format!("What can I do in {title}?"),
+                );
+                if activate.clicked() {
+                    world
+                        .resource_mut::<PendingLayoutRequests>()
+                        .0
+                        .push(LayoutRequest::ActivatePerspective(id.as_str().to_owned()));
+                    ui.close();
+                }
+                if help.clicked() {
+                    world.insert_resource(lunco_workbench_help_ui::HelpPopup(Some(id.clone())));
+                    ui.close();
+                }
+            });
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(perspective_hint(perspective.description()))
+                        .small()
+                        .color(muted),
+                )
+                .wrap(),
+            );
+            ui.add_space(4.0);
+        }
+        ui.separator();
+    }
+    if menu_item(
+        ui,
+        layout.active_perspective.is_some(),
+        "Help for this view",
+        &help_shortcut,
+        "No perspective is active yet",
+    )
+    .clicked()
+    {
+        trigger_or_defer(world, lunco_workbench_help_ui::OpenPerspectiveHelp {});
+        ui.close();
+    }
+}
+
 /// Render the bottom status strip, its active-progress notice, and the
 /// recent-history popup. The progress notice is a non-exclusive overlay so it
 /// never occupies egui's single open-popup slot: menus and other user-opened
@@ -1917,6 +2004,7 @@ pub(crate) fn render_status_bar_inner(
                             .on_hover_text(
                                 "Copy all retained events, including complete diagnostics",
                             )
+                            .on_disabled_hover_text("No events yet")
                             .clicked()
                         {
                             ui.ctx().copy_text(history_text.clone());
@@ -2222,12 +2310,12 @@ fn status_progress_visible_for_scene_lifecycle(
 ) -> bool {
     !runtime_faulted
         && (scene_transition_active
-        || ![
-            lunco_status_core::status_bus::TERRAIN_SOURCE,
-            lunco_status_core::status_bus::TERRAIN_DERIVED_SOURCE,
-            lunco_status_core::status_bus::SCENE_VISUAL_SOURCE,
-        ]
-        .contains(&event.source))
+            || ![
+                lunco_status_core::status_bus::TERRAIN_SOURCE,
+                lunco_status_core::status_bus::TERRAIN_DERIVED_SOURCE,
+                lunco_status_core::status_bus::SCENE_VISUAL_SOURCE,
+            ]
+            .contains(&event.source))
 }
 
 fn discrete_status_event_key(
@@ -4071,8 +4159,12 @@ mod tests {
             "Simulation stopped: EnvironmentProbe Sun [environment-sun-unavailable]",
         );
         let progress = bus.active_progress().next().unwrap().clone();
-        assert!(status_progress_visible_for_scene_lifecycle(&progress, true, false));
-        assert!(!status_progress_visible_for_scene_lifecycle(&progress, true, true));
+        assert!(status_progress_visible_for_scene_lifecycle(
+            &progress, true, false
+        ));
+        assert!(!status_progress_visible_for_scene_lifecycle(
+            &progress, true, true
+        ));
         let StatusBarNotificationSnapshot::Event(event) =
             status_bar_notification_snapshot(&bus, false, true, true)
         else {
@@ -4634,6 +4726,19 @@ mod tests {
                 lunco_workbench_core::VIEW_PERSPECTIVE_ID,
             )),
             "menu.perspective.sandbox_view"
+        );
+    }
+
+    #[test]
+    fn perspective_hint_is_the_first_sentence_of_the_description() {
+        assert_eq!(
+            perspective_hint("Observe the running Twin. Right-drag to orbit."),
+            "Observe the running Twin."
+        );
+        assert_eq!(perspective_hint("  Single sentence  "), "Single sentence");
+        assert_eq!(
+            perspective_hint("Ends with a period."),
+            "Ends with a period."
         );
     }
 

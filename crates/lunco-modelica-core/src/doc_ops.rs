@@ -16,18 +16,24 @@ use lunco_modelica_document::{ModelicaDocument, ModelicaOp};
 
 type ModelicaDocuments = lunco_doc_bevy::DocumentRegistry<ModelicaDocument>;
 
-/// Retire a Modelica document and linked execution entities in every host.
-/// Scene-only despawns leave editable sources resident; an explicit document
-/// close, including Twin teardown, releases both through this owner.
+/// Retire a Modelica document and the participation of its linked entities
+/// in every host. Scene-only despawns leave editable sources resident; an
+/// explicit document close, including Twin teardown, releases the document
+/// here. Document-created actors are despawned; supplied scene actors keep
+/// their entities for the scene owner's teardown.
 #[on_command(CloseDocument)]
 fn close_document(
     trigger: On<CloseDocument>,
     mut registry: ResMut<ModelicaDocuments>,
+    actors: Query<Has<lunco_modelica_runtime::EditorModelicaActor>>,
     mut commands: Commands,
 ) {
     let doc = trigger.event().doc_id;
     for entity in registry.entities_linked_to(doc) {
-        commands.entity(entity).try_despawn();
+        let Ok(editor_actor) = actors.get(entity) else {
+            continue;
+        };
+        lunco_modelica_runtime::retire_modelica_participation(&mut commands, entity, editor_actor);
     }
     registry.remove_document(doc);
 }
@@ -468,4 +474,58 @@ pub fn apply_ops_as(
     }
 
     any_applied
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lunco_modelica_runtime::{EditorModelicaActor, ModelicaModel};
+
+    #[derive(Component)]
+    struct SceneGeometry;
+
+    #[test]
+    fn closing_a_document_despawns_only_document_created_actors() {
+        let mut app = App::new();
+        app.init_resource::<ModelicaDocuments>()
+            .add_observer(close_document);
+        let doc = app
+            .world_mut()
+            .resource_mut::<ModelicaDocuments>()
+            .allocate(
+                "model Probe end Probe;".into(),
+                lunco_doc::PathlessOrigin::untitled("Probe"),
+            );
+        let model = || ModelicaModel {
+            document: doc,
+            ..Default::default()
+        };
+        let pin = || lunco_workspace::PinnedDocumentRuntimeOwner {
+            document: doc,
+            runtime: lunco_workspace::DocumentRuntimeOwner::Application,
+        };
+        let supplied = app.world_mut().spawn((SceneGeometry, model(), pin())).id();
+        let editor = app
+            .world_mut()
+            .spawn((EditorModelicaActor, model(), pin()))
+            .id();
+        for entity in [supplied, editor] {
+            app.world_mut()
+                .resource_mut::<ModelicaDocuments>()
+                .link(entity, doc)
+                .unwrap();
+        }
+
+        app.world_mut().trigger(CloseDocument { doc_id: doc });
+        app.world_mut().flush();
+
+        assert!(app.world().get_entity(editor).is_err());
+        let supplied = app.world().entity(supplied);
+        assert!(supplied.contains::<SceneGeometry>());
+        assert!(!supplied.contains::<ModelicaModel>());
+        assert!(!supplied.contains::<lunco_workspace::PinnedDocumentRuntimeOwner>());
+        let documents = app.world().resource::<ModelicaDocuments>();
+        assert!(documents.host(doc).is_none());
+        assert!(documents.entities_linked_to(doc).is_empty());
+    }
 }

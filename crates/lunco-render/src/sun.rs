@@ -175,10 +175,9 @@ mod tests {
     }
 
     #[test]
-    fn balanced_cascade_settings_build() {
-        let config = test_sun()
-            .cascade_config()
-            .expect("valid test shadow settings");
-        assert_eq!(config.bounds.len(), 2);
+    fn valid_cascade_settings_build_one_bound_per_cascade() {
+        let sun = test_sun();
+        let config = sun.cascade_config().expect("valid test shadow settings");
+        assert_eq!(config.bounds.len(), sun.num_cascades);
     }
 }

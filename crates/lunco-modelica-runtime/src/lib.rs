@@ -1143,6 +1143,20 @@ impl ModelicaSignalLayout {
 #[derive(Component)]
 pub struct EditorModelicaActor;
 
+/// Retire one entity's Modelica participation. A document-created
+/// [`EditorModelicaActor`] is despawned in full; a supplied actor is owned by
+/// its scene, so it keeps its geometry and loses only the model and its
+/// runtime pin. Scene teardown remains the only owner that despawns it.
+pub fn retire_modelica_participation(commands: &mut Commands, entity: Entity, editor_actor: bool) {
+    if editor_actor {
+        commands.entity(entity).try_despawn();
+    } else {
+        commands
+            .entity(entity)
+            .try_remove::<(ModelicaModel, lunco_workspace::PinnedDocumentRuntimeOwner)>();
+    }
+}
+
 /// Last admitted or retired Modelica session for a reusable ECS actor.
 /// Component removal preserves this epoch; entity despawn ends its lifetime.
 #[derive(Component, Debug, Clone, Copy, Default)]

@@ -239,6 +239,14 @@
       "command": "ShowOpenFilePicker",
       "arguments": [],
       "allow_in_text": true
+    },
+    "workbench.help": {
+      "keys": [
+        "F1"
+      ],
+      "command": "OpenPerspectiveHelp",
+      "arguments": [],
+      "allow_in_text": true
     }
   }
 }

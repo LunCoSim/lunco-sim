@@ -985,7 +985,9 @@ fn render_card_content(
         ui.push_id(actions.binding, |ui| {
             ui.horizontal_wrapped(|ui| {
                 for action in &actions.items {
-                    let response = ui.add_enabled(action.enabled, egui::Button::new(&action.label));
+                    let response = ui
+                        .add_enabled(action.enabled, egui::Button::new(&action.label))
+                        .on_disabled_hover_text("Not available yet in this step");
                     if response.clicked() {
                         dispatch(GuidedHudActionRequested {
                             binding: actions.binding,

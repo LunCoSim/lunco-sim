@@ -1256,7 +1256,8 @@ pub fn render_appearance_menu(
             }
     let mut window = current_time_span_s;
     if ui.add_enabled(follow, egui::DragValue::new(&mut window).range(0.0..=86400.0).prefix("Time window ").suffix(" s"))
-                .on_hover_text("Positive seconds sets a new visible span; zero follows with the current span. Later zoom changes are retained.").changed() {
+                .on_hover_text("Positive seconds sets a new visible span; zero follows with the current span. Later zoom changes are retained.")
+                .on_disabled_hover_text("Turn on Follow latest data to set a time window").changed() {
                 request.time_window_s = Some(window);
             }
     if request.show_legend.is_some()

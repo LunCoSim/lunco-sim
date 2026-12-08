@@ -468,7 +468,13 @@ fn prim_tree_content(ui: &mut egui::Ui, ctx: &mut PanelCtx, rows: &mut VisiblePr
             return;
         };
         if !view.built || view.roots.is_empty() {
-            ui.label(egui::RichText::new("No USD scene loaded.").weak());
+            lunco_workbench_widgets::empty_state(
+                ui,
+                lunco_workbench_widgets::UiIcon::Info,
+                "No USD scene loaded",
+                "Open a Twin or a USD file from File; its prims appear here.",
+                &[],
+            );
             return;
         }
         let scroll_id = ui.make_persistent_id(("usd_prim_tree_scroll", preview.0));

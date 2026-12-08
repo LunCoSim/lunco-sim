@@ -28,7 +28,15 @@ fn on_tick(me, ctx) {
     let sampled = vec3(cache.sampled_sun_local[0], cache.sampled_sun_local[1], cache.sampled_sun_local[2]);
     let current = vlen(direction - sampled) < 0.001 && !cache.pending;
     if this.phase == 0 {
-        if !current { return; }
+        // Upload counters are published by the render world after the bake is
+        // installed; hold the baseline until the current cache has settled.
+        if !current { this.settled_at = (); return; }
+        if this.settled_at == () || batches != this.settled_batches {
+            this.settled_at = now.world_sim_s;
+            this.settled_batches = batches;
+            return;
+        }
+        if now.world_sim_s - this.settled_at < 0.25 { return; }
         this.before = now;
         this.image = cache.image;
         this.batches = batches;
@@ -70,7 +78,8 @@ fn on_tick(me, ctx) {
         cmd("SetEnvironmentLight", #{sun_pitch: -0.00001});
         this.phase = 5;
     } else if this.phase == 5 {
-        if !current || batches <= this.batches { return; }
+        // The light command applies on a later frame; judge the risen Sun.
+        if direction.y <= 0.0 || !current || batches <= this.batches { return; }
         this.done = true;
         this.failures.push(t_true(direction.y > 0.0 && cache.bound == 1.0 && cache.image == this.image
             && cache.uploads.texture_allocations.to_int() == 1,

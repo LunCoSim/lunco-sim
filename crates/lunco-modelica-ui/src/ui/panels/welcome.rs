@@ -415,11 +415,17 @@ impl Panel for WelcomePanel {
                 } else {
                     ("Open Folder", "Pick a folder of .mo files to browse")
                 };
-                let (create_clicked, open_clicked) = super::render_start_actions(
+                let clicked = lunco_workbench_widgets::action_row(
                     ui,
-                    ("➕  New Model", "Create a new untitled model (Ctrl+N)"),
-                    secondary,
+                    &[
+                        lunco_workbench_widgets::EmptyAction::new(
+                            "➕  New Model",
+                            "Create a new untitled model (Ctrl+N)",
+                        ),
+                        lunco_workbench_widgets::EmptyAction::new(secondary.0, secondary.1),
+                    ],
                 );
+                let (create_clicked, open_clicked) = (clicked == Some(0), clicked == Some(1));
                 create_new = create_clicked;
                 if open_clicked {
                     if cfg!(target_arch = "wasm32") {

@@ -396,6 +396,10 @@ dock (`RETAINED_OVERLAY_CAMERA_ORDER`). Both egui cameras share the scene's main
 texture through the same framebuffer synchronization. Theme publication and
 fallback fonts are context state applied in `ThemeApplySet` (`PostUpdate`, before
 any pass) to every egui context, so the two contexts always agree.
+The workbench's chrome capture hit uses the egui host order. Over an offscreen
+USD preview it sits instead just above `SCENE_OVERLAY_CAMERA_ORDER`: it still
+masks the live scene behind the panel, while each preview camera (order equal
+to its render layer, starting at 1) keeps its gizmo hits above it.
 
 Interface code follows egui's contract: content that changes without input asks
 for it — `ctx.request_repaint()` while it animates (a fading toast),
@@ -614,7 +618,16 @@ dock without changing the active perspective or replacing the central model
 workspace. Analyze continues to open Graphs with Telemetry and Ports for signal
 inspection and comparison.
 **Help → Perspective help** reads the current registry, including Twin-defined
-tasks. **View → Reset Layout** reapplies the current definition.
+tasks. View → Perspectives and the compact title-bar picker share one renderer:
+pinned tasks, then specialist presets, each with the first sentence of its
+description as a hint and an info button that opens its help. The
+`OpenPerspectiveHelp` command, bound to `workbench.help` (F1 by default),
+opens help for the active task. Every application perspective registers a
+`PerspectiveHelp` control reference at the owner of its panels;
+`InspectWorkbench` reports `help` per perspective and `help_open`, and
+`scripts/api/test_perspective_help.py` runs the authored coverage gate. A Twin
+task without a reference shows its description only.
+**View → Reset Layout** reapplies the current definition.
 Selecting the active task is idempotent. Reopening an authored initial instance
 uses its declared slot and preserves other tools. The adapter recreates a
 missing region with `egui_dock` splits beside its surviving semantic peers.
@@ -776,6 +789,16 @@ pub trait Panel: Send + Sync + 'static {
     // Optional: closable(), transparent_background(), dynamic_title().
 }
 ```
+
+A panel with nothing to show renders the shared
+`lunco_workbench_widgets::empty_state`: a painted icon, a title naming the
+state, one line of guidance, and up to three actions that dispatch typed
+commands (for example `OpenTwin` with an empty path, which opens the folder
+picker). An empty panel is a state, not an error, and never appears beside a
+loading spinner. Start surfaces use the same `action_row` buttons. Every
+control that can be disabled chains `on_disabled_hover_text` with its reason,
+because egui hides `on_hover_text` on disabled widgets;
+`scripts/check_disabled_reasons.sh` enforces this.
 
 The center is empty when no center panel or document is open. Closing the last
 center tab leaves the scene or canvas area visible without a tab strip. Reopen a
@@ -1088,6 +1111,10 @@ the dock adapter and the UI host supplies the typed camera/graph adapter.
 Snapshot reads, serialization, and writes run on Bevy's task pool through the
 existing `lunco-storage` boundary, so disk work does not block the UI thread.
 Shutdown waits for an in-flight workspace write before honoring `AppExit`.
+An isolated acceptance run (`LUNCOSIM_ISOLATED_RUN` or
+`lunco_twin::request_isolated_run`) starts from a fresh workspace and neither
+loads nor saves the Twin's `workspace.json`, so one run's session cannot
+reshape the next.
 Runtime-authored `window` surfaces that declare `draggable` store only their
 validated logical top-left override there; the manifest remains the default
 geometry and visibility authority, and stale surface ids are discarded during

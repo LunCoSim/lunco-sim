@@ -290,10 +290,13 @@ GPU acceptance still require the rendered fixture and a clean process log.
    Check crater rims and LOD motion at the authored map's texel scale as well
    as far-view landforms; an authored weight of one must not flatten geometry
    below the raster resolution.
-   The layered material allows filtered `micro_albedo` grain only below an authored
-   raster's texel size; broad procedural colour is suppressed by raster weight.
-   Check the clump, micro and fine colour bands independently: each reuses its
-   relief sample and filters against both pixel footprint and raster spacing.
+   Sub-DEM ground detail comes from the repeatable detail maps: an authored
+   scan or the synthesized regolith (`lunco-terrain-surface` `regolith_detail`).
+   Its tone multiplies the authored albedo around its mean; mipmaps filter it.
+   The binder fills it into every `ShaderMaterial` whose shader declares
+   `regolith_detail_on` (`terrain_layered.wesl`, `regolith.wesl`). Check that
+   the bound material carries `regolith_detail_on = 1` before tuning detail, and
+   compare near and far views for hex-tile seams or a visible 8 m repeat.
    Lunar powder uses diffuse scattering without a separate smooth dielectric
    lobe; a bright grazing sheen can hide a correctly loaded colour map. Verify
    with a temporary raw-albedo diagnostic, then restore production lighting and

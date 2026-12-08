@@ -194,6 +194,14 @@ impl EngineParams {
                     doc: "Whether the continuation surface map is authored rather than derived.",
                 },
                 EngineParam {
+                    name: "regolith_detail_on",
+                    ty: ParamType::F32,
+                    source: Runtime,
+                    prop_fillable: false,
+                    doc: "1 when the engine's synthesized regolith occupies the detail \
+                          roles (no authored detail scan); written with those textures.",
+                },
+                EngineParam {
                     name: "sun_dir",
                     ty: ParamType::Vec3,
                     source: Runtime,

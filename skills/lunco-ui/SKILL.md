@@ -423,7 +423,11 @@ Mouse port connections use journaled `ApplyUsdOps`, retain declared types and
 unrelated links, and Save/Undo stay source-document-owned. Layout Undo/Redo
 belongs to the view document. `Canvas.movable_layout` permits node arrangement
 in read-only scene views. Consume `InspectConnectionDiagram` for exact source,
-view IDs, layouts, rendered ports, and logical screen coordinates. Verify scene
+view IDs, layouts, rendered ports, and logical screen coordinates. Card
+positions and screen coordinates are provisional while `layout_pending` is
+true; wait for it to clear before framing a node or deriving gesture points.
+An automatic layout completion refits only an untouched System overview, so an
+explicit frame, pan or zoom survives it. Verify scene
 inspection retains same-prim bindings in the full graph and local-binding rows;
 explicit Local wires reveals their routes. Drilling into a system
 shows input/output/acausal interface terminals and child prims. `nodes[].key`
@@ -502,6 +506,19 @@ Rust validates and applies `PerspectiveLayoutPlan`; do not add a Rust preset for
 presentation policy. See [Twin perspectives](../../docs/tutorials/05-twin-perspectives.md)
 for the return schema, namespace, lifecycle and production acceptance. Policy
 updates preserve visited user layouts; explicit Reset Layout uses the new plan.
+Write the first sentence of each `description` as its menu hint: View →
+Perspectives shows it under the title. A new application perspective also
+needs a `register_perspective_help` entry at the owner of its panels;
+`scripts/api/test_perspective_help.py` fails when `InspectWorkbench` reports
+`help: false` for one.
+A panel with nothing to show renders `lunco_workbench_widgets::empty_state`:
+an icon, a title that names the state, one line on how to fill the panel, and
+up to three actions that dispatch real typed commands (for example `OpenTwin`
+with an empty path for the folder picker). Do not show it beside a loading
+spinner. Every `ui.add_enabled(...)` control chains
+`.on_disabled_hover_text(...)` with the reason it is disabled; egui hides
+`on_hover_text` on disabled widgets. `scripts/check_disabled_reasons.sh`
+enforces this.
 The default Editor has no central tabs. Open documents and tools explicitly,
 or declare them in the owning perspective policy; do not seed empty editors.
 The center is empty when no center panel or document is open. Closing the last

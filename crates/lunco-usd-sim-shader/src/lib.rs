@@ -367,11 +367,6 @@ fn apply_usd_shader_material_read(
             detail,
         ));
     }
-    // No platform swap: the terrain shaders are one file per family now. What used
-    // to justify a `_web` twin — 2D vs 3D noise and a halved octave budget — lives
-    // in `lunco::terrain` (terrain_surface.wesl) behind the `LUNCO_NOISE_2D`
-    // shader_def that `shader_material.rs::specialize` sets on wasm. The twins were
-    // 88-92% identical and had already drifted apart twice; a shader_def cannot.
     debug!("[shader] applied {} to {}", shader_path, prim_path.path);
     let shader = shader_path;
     // `primvars:doNotCastShadows` — read on the GPRIM, not on the shader, because

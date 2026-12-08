@@ -12342,6 +12342,7 @@ dependencies = [
  "lunco-assets-datasets",
  "lunco-theme",
  "lunco-workbench-browser",
+ "lunco-workbench-widgets",
  "lunco-workspace",
 ]
 
@@ -12405,6 +12406,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "bevy_egui",
+ "lunco-core",
  "lunco-theme",
  "lunco-workbench-core",
  "lunco-workbench-layout",
@@ -12476,6 +12478,7 @@ dependencies = [
  "lunco-doc",
  "lunco-settings",
  "lunco-storage",
+ "lunco-twin",
  "lunco-workbench-core",
  "lunco-workspace",
  "serde",

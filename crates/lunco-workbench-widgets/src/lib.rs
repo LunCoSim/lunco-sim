@@ -10,10 +10,12 @@
 //! second widget setup. Panels own any containing `ScrollArea` needed to bound
 //! multiline editors or long result lists.
 
+pub mod empty_state;
 pub mod icons;
 pub mod text_editor;
 pub mod tree;
 
+pub use empty_state::{EmptyAction, action_row, empty_state};
 pub use icons::{UiIcon, icon_button, icon_button_sized, icon_text_button, paint_icon};
 
 /// Edit an optional photographic exposure, starting from or resetting to the inherited EV100.
@@ -39,6 +41,7 @@ pub fn fixed_exposure_ev100(
                 .on_hover_text(format!(
                     "Restore the inherited default ({inherited:.1} EV100)"
                 ))
+                .on_disabled_hover_text("Already at the inherited default")
                 .clicked()
             {
                 *ev100 = inherited;

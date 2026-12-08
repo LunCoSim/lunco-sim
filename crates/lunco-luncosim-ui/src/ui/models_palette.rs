@@ -491,7 +491,8 @@ fn models_palette_content(
                     .min_size(egui::vec2(ui.available_width(), row_height));
                 let response = ui
                     .add_enabled(enabled, button)
-                    .on_hover_text(&choice.display_path);
+                    .on_hover_text(&choice.display_path)
+                    .on_disabled_hover_text("Python programs need a build with the Python backend");
                 if enabled {
                     response.dnd_set_drag_payload(choice.attachment_spec("{host}"));
                 }

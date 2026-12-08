@@ -326,6 +326,13 @@ impl Panel for RhaiEditorPanel {
             if ui.add_enabled(!draft.dirty && draft.pending.is_none() && draft.pending_apply.is_none() && state == CompileState::Ready,
                 egui::Button::new("Apply running source to document"))
                 .on_hover_text("Copy the compiled source into the scene document. Use File → Save to save the document to disk.")
+                .on_disabled_hover_text(if draft.dirty {
+                    "Run the draft first; only the running source can be applied"
+                } else if draft.pending.is_some() || draft.pending_apply.is_some() {
+                    "Wait for the current compile or apply to finish"
+                } else {
+                    "The running source has not compiled successfully"
+                })
                 .clicked() {
                 ctx.trigger(BehaviourEditorAction { target: entity, document: doc_id, source: None, diagnostic_revision });
             }

@@ -23,6 +23,7 @@
 //! OPTIONS:
 //!   -d, --duration SECS    Simulation duration in seconds [default: 10.0]
 //!   -t, --dt SECS          Fixed-step timestep [default: 0.01]
+//!       --tolerance REL    Integrator relative tolerance [default: 0.1]
 //!       --output PATH      Write per-step CSV (header + one row per step)
 //!       --input NAME=VAL   Set a runtime input value before step 0 (repeatable)
 //!       --record VAR,VAR   Comma-separated variables to record (default: all observables)
@@ -66,6 +67,7 @@ mod native {
         class: String,
         duration: f64,
         dt: f64,
+        tolerance: f64,
         output: Option<PathBuf>,
         inputs: Vec<(String, f64)>,
         record: Option<Vec<String>>,
@@ -78,6 +80,7 @@ mod native {
             let mut positional: Vec<String> = Vec::new();
             let mut duration = 10.0f64;
             let mut dt = 0.01f64;
+            let mut tolerance = 1e-1f64;
             let mut output: Option<PathBuf> = None;
             let mut inputs: Vec<(String, f64)> = Vec::new();
             let mut record: Option<Vec<String>> = None;
@@ -95,6 +98,9 @@ mod native {
                     }
                     "-t" | "--dt" => {
                         dt = parse_f64_arg("--dt", &mut iter);
+                    }
+                    "--tolerance" => {
+                        tolerance = parse_f64_arg("--tolerance", &mut iter);
                     }
                     "--output" => {
                         let v = iter
@@ -152,12 +158,16 @@ mod native {
             if dt <= 0.0 {
                 die("--dt must be > 0");
             }
+            if !(tolerance > 0.0 && tolerance < 1.0) {
+                die("--tolerance must be in (0, 1)");
+            }
 
             Self {
                 file,
                 class: positional[1].clone(),
                 duration,
                 dt,
+                tolerance,
                 output,
                 inputs,
                 record,
@@ -192,6 +202,7 @@ mod native {
         println!("OPTIONS:");
         println!("  -d, --duration SECS  Simulation duration in seconds [default: 10.0]");
         println!("  -t, --dt SECS        Fixed-step timestep [default: 0.01]");
+        println!("      --tolerance REL  Integrator relative tolerance [default: 0.1]");
         println!("      --output PATH    Write per-step CSV (header + one row per step)");
         println!("      --input N=V      Set runtime input N to V before stepping (repeatable)");
         println!("      --record VARS    Comma-separated variables to record [default: all]");
@@ -238,11 +249,12 @@ mod native {
         // (`stepper_options_from_bounds`), never hand-rolled here: it is what keeps
         // this headless runner numerically identical to the workbench, and it is the
         // one place that carries the run's real horizon into `SimOptions::t_end`
-        // for batch execution. The CLI tolerance below is an explicit probe setting.
+        // for batch execution. The default tolerance is a coarse probe setting; use
+        // --tolerance 1e-6 (the workbench default) to check physical results.
         let bounds = lunco_experiments::RunBounds {
             t_start: 0.0,
             t_end: opts.duration,
-            tolerance: Some(1e-1),
+            tolerance: Some(opts.tolerance),
             ..Default::default()
         };
         let mut stepper_opts = match lunco_modelica_runner::stepper_options_from_bounds(&bounds) {

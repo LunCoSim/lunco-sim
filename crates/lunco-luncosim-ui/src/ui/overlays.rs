@@ -145,11 +145,12 @@ fn register_hud_settings_menu(world: &mut World) {
                     egui::Button::new("+ Add camera view"),
                 );
                 if add_view
-                    .on_hover_text(if camera_view_count < MAX_CAMERA_FEEDS {
-                        "Open another independent camera view. Choose its camera from the view toolbar."
-                    } else {
-                        "All camera views are in use. Close a view before adding another."
-                    })
+                    .on_hover_text(
+                        "Open another independent camera view. Choose its camera from the view toolbar.",
+                    )
+                    .on_disabled_hover_text(
+                        "All camera views are in use. Close a view before adding another.",
+                    )
                     .clicked()
                 {
                     ctx.trigger(CreateCameraFeed {});
@@ -175,6 +176,7 @@ fn register_hud_settings_menu(world: &mut World) {
             if ui
                 .add_enabled(has_surface_override, egui::Button::new("Reset position"))
                 .on_hover_text("Restore the authored top-centre position for this Twin.")
+                .on_disabled_hover_text("The switcher is already at its authored position")
                 .clicked()
             {
                 reset_surface_position = surface_layouts.reset(CELESTIAL_VIEW_SURFACE_ID);

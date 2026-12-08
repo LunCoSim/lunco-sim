@@ -45,8 +45,10 @@ Choose a task from the title-bar tabs or **View → Perspectives**:
 
 Optional panels live in the corresponding **View** submenus. The **Help →
 LunCoSim documentation** link opens the [published guide](https://luncosim.github.io/luncosim-docs/#current-status).
-**Help → Perspective help** explains the selected workflow; **View → Reset
-Layout** restores its authored default. Switching tasks preserves the Twin and
+**View → Perspectives** shows a one-line hint under each task and an info
+button that opens its help. Press **F1** (or choose **Help for this view**) to
+explain the current task; **Help → Perspective help** explains any task.
+**View → Reset Layout** restores its authored default. Switching tasks preserves the Twin and
 simulation.
 
 Perspectives are assembled by Rhai over the installed capabilities. A Twin may
