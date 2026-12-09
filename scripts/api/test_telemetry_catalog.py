@@ -120,14 +120,23 @@ def main() -> None:
         else:
             raise RuntimeError("measured entity/source port was not admitted by the scene")
         execute(session, "ReadPorts", {"api_id": args.entity, "port_names": [args.source_port]})
+        execute(session, "SetTimeTransport", {"playing": True, "rate": 0.1})
+        # Scene admission and first fixed ticks can publish additional
+        # descriptors. The browser is still hidden: the index is preloaded.
+        initial = startup_catalog(session)
+        evidence["initial"] = initial
         execute(session, "ActivatePerspective", {"id": "rover_build"})
         execute(session, "FocusPanel", {"id": "telemetry_browser"})
         execute(session, "SetTelemetryBrowserView", {"filter": "", "signal": ""})
-        execute(session, "SetTimeTransport", {"playing": True, "rate": 0.1})
-        # Scene admission and first fixed ticks can publish additional descriptors.
-        initial = startup_catalog(session)
-        evidence["initial"] = initial
-        verdict(session, initial, "", 0, 0, "", [initial["preparing"]])
+        deadline = time.monotonic() + 15
+        while not any(panel["id"] == "telemetry_browser" for panel in execute(session, "InspectWorkbench")["rendered_panels"]):
+            if time.monotonic() > deadline:
+                raise RuntimeError("telemetry browser was not rendered")
+            time.sleep(0.05)
+        opened = execute(session, "InspectTelemetryCatalog")
+        evidence["opened"] = opened
+        # Opening the browser reuses the preloaded index: no rescan, no new rows.
+        verdict(session, initial, "", 0, 0, "", [opened["preparing"]])
         signal = f"__catalog_probe_{session.process.pid}"
         before = settled(session)
         execute(session, "ControlTelemetry", {"channel": signal, "entity": args.entity, "port": args.source_port, "unit": "W", "rate_hz": 60.0})
