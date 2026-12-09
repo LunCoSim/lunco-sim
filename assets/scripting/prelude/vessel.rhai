@@ -31,10 +31,7 @@ fn vessel_descendants(root) {
     let out = [];
     let stack = [];
     for child in children(root) { stack.push(child); }
-    let visits = 0;
     while stack.len() > 0 {
-        visits += 1;
-        if visits > 512 { break; }
         let entity = stack.pop();
         out.push(entity);
         for child in children(entity) { stack.push(child); }

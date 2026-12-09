@@ -154,9 +154,8 @@ one. The window binds the sim's id to its own entity by a key both Worlds
 share: the prim path, or the `Provenance::Content` of an entity both Worlds
 build without a prim (the world grid, a celestial body by its ephemeris id).
 An entity that outlives a scene is named again by the next generation and
-keeps its binding. Runtime spawns, authored collider parts and globe contact
-tiles exist only in the sim; their ids derive from their owner's
-(`Provenance::Derived`). Raw `Entity` values never cross.
+keeps its binding. Runtime spawns exist only in the sim and receive their id
+there. Raw `Entity` values never cross.
 
 **USD.** The sim owns the editable stage. The window composes its own read-only
 stage from the same admitted source and applies the sim's committed operations
@@ -556,19 +555,18 @@ the stage that moves it.
       `mirror_query_colliders_to_presentation` serves the window's camera
       and placement casts. The window runs no physics: the simulation sends
       each queryable collider's shape (a shared `Collider`), layers, tree and
-      pose by `GlobalEntityId`, and the window keeps Avian's own
+      pose, and the window keeps Avian's own
       `ColliderTrees` from them through the tree proxy API, so Avian's
       `SpatialQuery` and `GridSpatialQuery` work there unchanged. Only
       dynamic colliders' poses cross each publication; a shape crosses
       when it appears or changes. A collider with a prim lands on its
-      projected prim entity; an authored collider part lands on an entity
-      of its own under its body, so vessel filters that walk the hierarchy
-      exclude it. Collider parts are addressable because
-      `lunco-usd-avian` derives their identity from their body's
-      (`Provenance::Derived`, role `usd-collider:<source prim>`).
-      Celestial bodies' picking colliders land on the window's own body
-      entities, and the globe contact tiles the sim cooks near dynamic
-      bodies cross like any other static collider.
+      projected prim entity, and a celestial body's picking collider on
+      the window's own body entity, both by `GlobalEntityId`. A collider
+      part the simulation keeps unregistered (an authored collider child, a
+      globe contact tile) stays unregistered, so scripts, sensors and
+      contacts still address its body; the mirror names it with an opaque
+      part key of its own, and the window gives it an entity under its
+      body, so vessel filters that walk the hierarchy exclude it.
    3. Workspace and documents: one `WorkspaceResource` owner with a replica;
       the USD editors and prim tree read the window's read-only stage and
       edit through routed commands; Modelica, Rhai and SysML documents are
