@@ -18,8 +18,8 @@
 
 use super::{FeedApply, FeedMessage, PresentationFeed, publish_presentation_feed};
 use avian3d::collider_tree::{
-    ColliderTreeProxy, ColliderTreeProxyFlags, ColliderTreeProxyKey, ColliderTreeType,
-    ColliderTrees,
+    ColliderTree, ColliderTreeProxy, ColliderTreeProxyFlags, ColliderTreeProxyKey,
+    ColliderTreeType, ColliderTrees,
 };
 use avian3d::prelude::{
     Collider, ColliderAabb, ColliderOf, CollisionLayers, Position, Rotation, SimpleCollider,
@@ -246,11 +246,7 @@ fn present_collider(
         .filter(|replica| world.get_entity(replica.entity).is_ok());
     let (entity, standalone) = match existing {
         Some(replica) => {
-            world
-                .resource_mut::<ColliderTrees>()
-                .tree_for_type_mut(replica.key.tree_type())
-                .remove_proxy(replica.key.id());
-            edits.restructured.insert(replica.key.tree_type());
+            restructure(world, replica.key.tree_type(), edits).remove_proxy(replica.key.id());
             (replica.entity, replica.standalone)
         }
         None if shape.keyed => match registered(id).and_then(|id| resolve(world, &id)) {
@@ -287,11 +283,7 @@ fn present_collider(
         layers: shape.layers,
         flags: ColliderTreeProxyFlags::default(),
     };
-    let proxy_id = world
-        .resource_mut::<ColliderTrees>()
-        .tree_for_type_mut(shape.tree)
-        .add_proxy(aabb.into(), proxy);
-    edits.restructured.insert(shape.tree);
+    let proxy_id = restructure(world, shape.tree, edits).add_proxy(aabb.into(), proxy);
     let key = ColliderTreeProxyKey::new(proxy_id, shape.tree);
     world.entity_mut(entity).insert((
         shape.collider,
@@ -354,11 +346,7 @@ fn retire_collider(world: &mut World, id: ColliderKey, edits: &mut TreeEdits) {
     else {
         return;
     };
-    world
-        .resource_mut::<ColliderTrees>()
-        .tree_for_type_mut(replica.key.tree_type())
-        .remove_proxy(replica.key.id());
-    edits.restructured.insert(replica.key.tree_type());
+    restructure(world, replica.key.tree_type(), edits).remove_proxy(replica.key.id());
     let Ok(mut entity) = world.get_entity_mut(replica.entity) else {
         return;
     };
@@ -367,6 +355,24 @@ fn retire_collider(world: &mut World, id: ColliderKey, edits: &mut TreeEdits) {
     } else {
         entity.remove::<(Collider, Position, Rotation, ColliderAabb)>();
     }
+}
+
+/// The tree a proxy is added to or removed from in this pass. Inserting or
+/// removing a leaf refits its ancestors, which needs every AABB the pass
+/// already moved in that tree refit first.
+fn restructure<'w>(
+    world: &'w mut World,
+    tree_type: ColliderTreeType,
+    edits: &mut TreeEdits,
+) -> Mut<'w, ColliderTree> {
+    let mut tree = world
+        .resource_mut::<ColliderTrees>()
+        .map_unchanged(|trees| trees.tree_for_type_mut(tree_type));
+    if edits.moved.remove(&tree_type) {
+        tree.refit_all();
+    }
+    edits.restructured.insert(tree_type);
+    tree
 }
 
 /// Rebuild each tree whose proxies changed and refit each whose proxies only
@@ -511,6 +517,54 @@ mod tests {
         publish(&mut simulation, &mut window, &receiver);
         assert!(window.world().get_entity(first.unwrap()).is_err());
         assert_eq!(hit(&mut window), second);
+    }
+
+    #[test]
+    fn a_structural_edit_after_a_move_in_one_pass_keeps_the_tree_fitted() {
+        // A pass poses a run of leaves and then reshapes a leaf outside the
+        // run: its proxy leaves and rejoins the tree. Every split of the run,
+        // each on a freshly built tree.
+        const LEAVES: usize = 24;
+        // Coincident leaves: removing one leaves every ancestor's bounds
+        // unchanged up to one that holds a moved leaf.
+        let leaf = |lift: f64| ColliderAabb::new(DVec3::new(0.0, lift, 0.0), Vec3::splat(0.5));
+        for moved in 1..LEAVES {
+            for edited in moved..LEAVES {
+                let mut world = World::new();
+                world.init_resource::<ColliderTrees>();
+                let proxies: Vec<_> = {
+                    let mut trees = world.resource_mut::<ColliderTrees>();
+                    let tree = trees.tree_for_type_mut(ColliderTreeType::Dynamic);
+                    let proxies = (0..LEAVES)
+                        .map(|_| {
+                            tree.add_proxy(
+                                leaf(0.0).into(),
+                                ColliderTreeProxy {
+                                    collider: Entity::PLACEHOLDER,
+                                    body: None,
+                                    layers: CollisionLayers::default(),
+                                    flags: ColliderTreeProxyFlags::default(),
+                                },
+                            )
+                        })
+                        .collect();
+                    tree.rebuild_full();
+                    proxies
+                };
+                let mut edits = TreeEdits::default();
+                for proxy in proxies.iter().take(moved) {
+                    world
+                        .resource_mut::<ColliderTrees>()
+                        .tree_for_type_mut(ColliderTreeType::Dynamic)
+                        .set_proxy_aabb(*proxy, leaf(0.25).into());
+                }
+                edits.moved.insert(ColliderTreeType::Dynamic);
+                let mut tree = restructure(&mut world, ColliderTreeType::Dynamic, &mut edits);
+                let proxy = tree.remove_proxy(proxies[edited]).unwrap();
+                tree.add_proxy(leaf(0.0).into(), proxy);
+                finish_tree_edits(&mut world, edits);
+            }
+        }
     }
 
     #[test]

@@ -367,10 +367,10 @@ the stage that moves it.
    - Gate. The deterministic profiles pass against the single-World
      reference with the presentation World live, and the headless scene
      suite is unchanged.
-6. **Simulation thread.** Give the sim App the headless runner, then remove
-   simulation service from `native_simulation_host.rs`. Gate: tick cadence holds
-   while the window is stalled, frame times lose the two-group pattern, and the
-   stage 5 states are unchanged.
+6. **Simulation thread.** Give the sim App the headless runner and run the
+   native GUI as two Worlds. Gate: tick cadence holds while the window is
+   stalled, frame times lose the two-group pattern, and the stage 5 states
+   are unchanged.
 
    Done in the scene-test host:
 
@@ -576,11 +576,10 @@ the stage that moves it.
       with their document registries, since each acts on a document and on
       the editor buffer that shows it.
    4. Cutover: the GUI builds the window World with `add_presentation` and
-      the window, render and UI plugins, runs the simulation `App` on its own
-      thread with the headless runner, and deletes the simulation service in
-      `native_simulation_host.rs`.
+      the window, render and UI plugins, and runs the simulation `App` on its
+      own thread with the headless runner.
 
-      In progress: `luncosim --split-worlds` builds the window `App` first
+      Done: every native `luncosim` window builds the window `App` first
       (logger, panic hook and task pools), then `SimulationThread::spawn`
       builds the headless simulation on the secondary substrate with the
       presentation feed and the production realtime runner. The API is
@@ -725,8 +724,33 @@ the stage that moves it.
       `TerrainStaticVisual` in the window, which builds its static mesh from
       the mirrored oracle off-thread.
 
-      The single-World GUI stays the default until the cutover deletes it
-      with `--split-worlds`.
+      One World both simulates and renders in two hosts only: the windowless
+      `--offscreen` recorder, which has no window to keep responsive, and the
+      browser page, which has one thread.
+
+      Recording. `--record-offline` captures in the window World and drives
+      the simulation's clock through `lunco-time`'s recording clock. The
+      recorder holds it with `HoldRecordingClock` while a take is armed,
+      which freezes virtual time and runs the simulation host at maximum
+      speed, and grants `1/fps` per landed image with
+      `AdvanceRecordingClock`; both commands are simulation-owned, so the
+      window's triggers cross the command route in order. The clock applies
+      one grant per simulation update and publishes `RecordingClockState`
+      (grants applied, seconds advanced, settled, completed tick) in `Last`;
+      it is settled once no grant is queued, the fixed cycles it admitted
+      have run and no causal participant or progress hold keeps the interval
+      open. The presentation feed mirrors that state. While it is held the
+      window advances its own virtual time by exactly the seconds the
+      simulation advanced, presents the latest snapshot unblended
+      (`PresentCompletedTick`) and the recorder captures only a settled
+      clock whose tick the window presents. The same commands drive a
+      single-World recorder, so both hosts capture identical frame times.
+
+      Collider trees. Inserting or removing a proxy refits the ancestors of
+      the edited leaf, which requires every AABB moved earlier in the same
+      apply pass to be refit first; the window refits a tree before each
+      structural edit in a pass that moved it and rebuilds it once at the
+      end.
 
 7. **More consumers.** Network thread, several in-process worlds and device I/O.
 

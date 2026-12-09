@@ -1,7 +1,7 @@
 // Offline shot sequencing through the shared native behavior-task interpreter.
 // Import this module from a scenario with `// @timing presentation`.
-// The recorder's frame index owns shot boundaries; physics, Modelica and
-// mission timers advance together only through admitted simulation cycles.
+// The recording clock's frame count owns shot boundaries; physics, Modelica
+// and mission timers advance together only through admitted simulation cycles.
 
 /// One shot, as a task node: open it, run it for `frames` captured frames, close it.
 ///
@@ -29,7 +29,7 @@
 ///   overlay  — show the key-press readout; only true on beats being FLOWN, since
 ///              over a motionless shot it is an empty keyboard burnt into the frame
 ///   begin    — optional `|m|` run once when the shot opens
-///   frame    — optional `|m, f|` run every tick with the recorder's frame index
+///   frame    — optional `|m, f|` run once per frame index `f` (`shot_frame()`)
 ///
 /// The shot closes after exactly `frames` completed captures.
 ///
@@ -64,16 +64,16 @@ fn shot(spec) {
 
         // Run. `act` fires every tick while the leaf is live; `done` ends it.
         //
-        // Timing is the RECORDER's `frame_index`, never a tick counter — several
-        // fixed/render ticks can elapse per captured frame, so counting ticks would
-        // end every shot early and desync the voiceover (see
-        // `prelude/recording.rhai`). The callback is also edge-triggered on that
-        // index: a capture may take several engine ticks, and advancing physics on
-        // every one of those ticks would silently apply the same commanded step
-        // repeatedly. The recorder's frame index is the shared clock boundary.
-        // `shot_frame()` reads -1 until the recorder is actually capturing, which is
-        // why the per-frame callback is gated on `f >= 0` rather than assuming the
-        // `StartOfflineRecording` above has already landed.
+        // Timing is the recording clock's frame count (`shot_frame()`), never a
+        // tick counter — several fixed/render ticks can elapse per captured
+        // frame, so counting ticks would end every shot early and desync the
+        // voiceover (see `prelude/recording.rhai`). The callback is also
+        // edge-triggered on that count: a capture may take several engine ticks,
+        // and advancing physics on every one of those ticks would silently apply
+        // the same commanded step repeatedly. `shot_frame()` reads -1 until the
+        // recorder holds the clock, which is why the per-frame callback is gated
+        // on `f >= 0` rather than assuming the `StartOfflineRecording` above has
+        // already landed.
         #{
             kind: "step",
             act: |m| {

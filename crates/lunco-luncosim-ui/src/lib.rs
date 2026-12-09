@@ -12,8 +12,6 @@ mod debug_console;
 #[cfg(all(feature = "package-icons", any(target_os = "linux", test)))]
 mod desktop_launcher;
 mod frame_schedules;
-#[cfg(not(target_arch = "wasm32"))]
-mod native_simulation_host;
 #[cfg(feature = "api-transport")]
 mod offscreen;
 mod render_settings;

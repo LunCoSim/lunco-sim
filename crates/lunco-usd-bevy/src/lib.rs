@@ -2856,9 +2856,12 @@ fn poll_pending_usd_meshes(
             || stage_generation != pending.canonical_generation
             || current_profile != pending.profile;
         if stale {
+            // The projection queue admits only unprojected prims, so a stale
+            // build re-enters it as an unprojected prim and is rebuilt from the
+            // current stage generation and profile.
             commands
                 .entity(entity)
-                .try_remove::<(PendingUsdMesh, UsdSceneGeometryPending)>()
+                .try_remove::<(PendingUsdMesh, UsdSceneGeometryPending, UsdSceneProjected)>()
                 .try_insert(UsdSceneProjectionQueued);
             continue;
         }

@@ -1067,15 +1067,16 @@ fn safe_screenshot_path(requested: &std::path::Path) -> Result<String, String> {
     Ok(requested.to_string_lossy().into_owned())
 }
 
-use bevy::time::TimeUpdateStrategy;
-
 // ─── Offline Frame-by-Frame recording mode ───────────────────────────────────
 //
 // Recording controls three independent resources:
 //
-// * **How far virtual time advances** — `TimeUpdateStrategy`, written only by
-//   `drive_offline_clock` during a take. It supplies `1/fps` through the shared
-//   transport; holds and explicit cycle requests remain owned by `lunco-time`.
+// * **How far simulation time advances** — the `lunco-time` recording clock.
+//   The recorder holds it while a take is armed and grants `1/fps` per image
+//   through `HoldRecordingClock` and `AdvanceRecordingClock`; it captures only
+//   once the clock reports that grant settled at the tick this World presents.
+//   The commands are simulation-owned, so a window recorder drives the
+//   simulation it presents.
 // * **Whether the app may sleep** — `WinitSettings`, written only by the pacer
 //   (`lunco-modelica-core`'s `sim_focus_pace`). Recording states intent by holding a
 //   continuous `lunco_core_runtime::FramePacingDemand` request; it never writes
@@ -1112,11 +1113,11 @@ pub struct OfflineRecordingState {
     /// Primary window present mode as it was before recording uncapped it,
     /// restored on stop.
     pub prev_present_mode: Option<bevy::window::PresentMode>,
-    /// Host execution policy as it was before this deterministic take.
-    pub prev_execution_mode: Option<lunco_core_runtime::SimulationExecutionMode>,
-    /// Native update source before the request was armed, restored even when
-    /// the request is cancelled before visual readiness.
-    pub prev_time_update_strategy: Option<TimeUpdateStrategy>,
+    /// This recorder holds the recording clock: from arming until the take
+    /// stops or is cancelled.
+    pub clock_held: bool,
+    /// Frames granted to the recording clock since this recorder held it.
+    pub clock_grants: u64,
     /// Encode straight to a video file via a spawned `ffmpeg` instead of a PNG
     /// sequence (destination named a video file — see [`output_is_video`]).
     /// Demoted back to a PNG sequence at activation if `ffmpeg` is not
@@ -1397,8 +1398,7 @@ impl VideoSink {
 #[on_command(StartOfflineRecording)]
 fn on_start_offline_recording(
     trigger: On<StartOfflineRecording>,
-    mut state: ResMut<OfflineRecordingState>,
-    time_strategy: Res<TimeUpdateStrategy>,
+    state: Res<OfflineRecordingState>,
     pending: Option<Res<PendingShotStart>>,
     startup: Option<Res<OfflineRecordingRequest>>,
     mut commands: Commands,
@@ -1454,18 +1454,6 @@ fn on_start_offline_recording(
         dir.display(),
         cmd.fps.max(1)
     );
-    if state.prev_time_update_strategy.is_none() {
-        state.prev_time_update_strategy = Some(match *time_strategy {
-            TimeUpdateStrategy::Automatic => TimeUpdateStrategy::Automatic,
-            TimeUpdateStrategy::ManualInstant(instant) => {
-                TimeUpdateStrategy::ManualInstant(instant)
-            }
-            TimeUpdateStrategy::ManualDuration(duration) => {
-                TimeUpdateStrategy::ManualDuration(duration)
-            }
-            TimeUpdateStrategy::FixedTimesteps(count) => TimeUpdateStrategy::FixedTimesteps(count),
-        });
-    }
     commands.insert_resource(PendingShotStart {
         output_dir: dir,
         fps: cmd.fps.max(1),
@@ -1480,7 +1468,6 @@ fn on_start_offline_recording(
 fn activate_recording(
     pending: &PendingShotStart,
     state: &mut OfflineRecordingState,
-    execution_mode: &mut lunco_core_runtime::SimulationExecutionMode,
     pacing_demand: &mut lunco_core_runtime::FramePacingDemand,
     windows: &mut Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     commands: &mut Commands,
@@ -1499,11 +1486,10 @@ fn activate_recording(
     // time by exactly one frame before requesting the next capture.
     state.frame_just_captured = false;
     state.sampling_started = false;
-    // Recording is an explicit max-speed host policy. The recorder still owns
-    // the deterministic per-frame clock below; this mode only tells the host
-    // not to wait between render/update iterations.
-    state.prev_execution_mode = Some(*execution_mode);
-    *execution_mode = lunco_core_runtime::SimulationExecutionMode::MaxSpeed;
+    // The clock is normally held since arming; a take that activates without
+    // a held clock holds it now. Holding also runs the simulation host at
+    // maximum speed.
+    hold_recording_clock(state, commands);
 
     // Ask to stay awake for the duration of the recording. An unattended capture
     // has no focused window, so the `reactive_low_power` throttle would otherwise
@@ -1527,18 +1513,11 @@ fn activate_recording(
         window.present_mode = bevy::window::PresentMode::AutoNoVsync;
     }
 
-    // Freeze time initially by setting manual duration to 0.
-    // This allows guarded simulation systems to execute but see a 0 delta.
-    // `drive_offline_clock` owns the strategy from the next frame onward.
-    commands.insert_resource(TimeUpdateStrategy::ManualDuration(
-        std::time::Duration::ZERO,
-    ));
-
     // THE diagnostic line for "why does frame 0 look wrong?". It names the wait
     // duration and the last thing the gate was blocked on, so the next occurrence
     // is read off the log instead of guessed at.
     info!(
-        "[offline-record] started recording to {} at {} FPS using TimeUpdateStrategy \
+        "[offline-record] started recording to {} at {} FPS on the held recording clock \
          (waited {:.2}s for scene visuals; last blocker: {})",
         state.output_dir.display(),
         state.fps,
@@ -1551,13 +1530,12 @@ fn activate_recording(
 }
 
 /// Wind an active recording down: release the wake token, restore the present
-/// mode, and restore the saved clock source. Every path that ends a recording
-/// — the stop command and the failed-write abort alike — must run this; skipping
-/// it leaves the last-written `ManualDuration(ZERO)` in place with nothing to
-/// replace it, freezing virtual time until the process restarts.
+/// mode, and release the recording clock. Every path that ends a recording
+/// — the stop command and the failed-write abort alike — must run this;
+/// skipping it leaves the simulation clock held, freezing simulation time
+/// until the process restarts.
 fn teardown_recording(
     state: &mut OfflineRecordingState,
-    execution_mode: &mut lunco_core_runtime::SimulationExecutionMode,
     pacing_demand: &mut lunco_core_runtime::FramePacingDemand,
     windows: &mut Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     video_sink: &mut OfflineVideoSink,
@@ -1586,10 +1564,7 @@ fn teardown_recording(
     if let (Ok(mut window), Some(prev)) = (windows.single_mut(), state.prev_present_mode.take()) {
         window.present_mode = prev;
     }
-    if let Some(prev) = state.prev_execution_mode.take() {
-        *execution_mode = prev;
-    }
-    restore_recording_clock(state, commands);
+    release_recording_clock(state, commands);
 }
 
 /// Cancel only a request that has not been submitted to Bevy's window screenshot
@@ -1607,11 +1582,21 @@ fn retire_numbered_request(commands: &mut Commands, request: Entity) {
     });
 }
 
-fn restore_recording_clock(state: &mut OfflineRecordingState, commands: &mut Commands) {
-    if let Some(strategy) = state.prev_time_update_strategy.take() {
-        commands.queue(move |world: &mut World| {
-            lunco_time::set_time_update_strategy(world, strategy);
-        });
+/// Hold the recording clock for this recorder, once.
+fn hold_recording_clock(state: &mut OfflineRecordingState, commands: &mut Commands) {
+    if !state.clock_held {
+        state.clock_held = true;
+        state.clock_grants = 0;
+        commands.trigger(lunco_time::HoldRecordingClock { held: true });
+    }
+}
+
+/// Release the recording clock this recorder holds, restoring the host's
+/// clock source and execution policy.
+fn release_recording_clock(state: &mut OfflineRecordingState, commands: &mut Commands) {
+    if state.clock_held {
+        state.clock_held = false;
+        commands.trigger(lunco_time::HoldRecordingClock { held: false });
     }
 }
 
@@ -1619,7 +1604,6 @@ fn restore_recording_clock(state: &mut OfflineRecordingState, commands: &mut Com
 fn on_stop_offline_recording(
     _trigger: On<StopOfflineRecording>,
     mut state: ResMut<OfflineRecordingState>,
-    mut execution_mode: ResMut<lunco_core_runtime::SimulationExecutionMode>,
     mut pacing_demand: ResMut<lunco_core_runtime::FramePacingDemand>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     mut video_sink: ResMut<OfflineVideoSink>,
@@ -1633,7 +1617,6 @@ fn on_stop_offline_recording(
     if state.active {
         teardown_recording(
             &mut state,
-            &mut execution_mode,
             &mut pacing_demand,
             &mut windows,
             &mut video_sink,
@@ -1641,7 +1624,7 @@ fn on_stop_offline_recording(
         );
         info!("[offline-record] stopped recording");
     } else {
-        restore_recording_clock(&mut state, &mut commands);
+        release_recording_clock(&mut state, &mut commands);
     }
 }
 
@@ -1855,7 +1838,6 @@ fn scene_visuals_ready(
 fn start_recording_when_scene_ready(
     pending: Option<ResMut<PendingShotStart>>,
     mut state: ResMut<OfflineRecordingState>,
-    mut execution_mode: ResMut<lunco_core_runtime::SimulationExecutionMode>,
     mut pacing_demand: ResMut<lunco_core_runtime::FramePacingDemand>,
     window_capture: (
         Query<&mut Window, With<bevy::window::PrimaryWindow>>,
@@ -1931,7 +1913,6 @@ fn start_recording_when_scene_ready(
     activate_recording(
         &pending,
         &mut state,
-        &mut execution_mode,
         &mut pacing_demand,
         &mut windows,
         &mut commands,
@@ -1945,20 +1926,22 @@ fn start_recording_when_scene_ready(
     commands.remove_resource::<PendingShotStart>();
 }
 
-/// Sole owner of `TimeUpdateStrategy` while recording, and the only place that
+/// The recording clock's only grantor while recording, and the only place that
 /// requests a capture.
 ///
-/// Runs in `Last` so it writes the strategy that Bevy's `TimeSystem` (in `First`)
-/// will read at the top of the NEXT frame. That ordering is what makes the
-/// lock-step deterministic: exactly one strategy write per frame, decided after
-/// every other system — including the `deliver_offline_frame` observer — has run.
+/// Runs in `Last`, after every other system — including the
+/// `deliver_offline_frame` observer — has run, so each frame makes exactly one
+/// decision: grant, capture, or wait.
 ///
-/// The cycle alternates two render frames per captured frame:
-///   1. **advance** — supply `1/fps` through the shared transport, then render.
-///   2. **capture** — request the screenshot, clock frozen until it lands.
+/// The cycle per captured frame:
+///   1. **grant** — once the previous image landed, grant the recording clock
+///      exactly `1/fps`.
+///   2. **capture** — once that grant settled and this World presents its
+///      tick, request the image; nothing is granted until it lands.
 ///
-/// Freezing while a capture is in flight is what keeps a slow (multi-frame)
+/// Waiting while a capture is in flight is what keeps a slow (multi-frame)
 /// readback from advancing time more than once per saved frame.
+#[allow(clippy::too_many_arguments)]
 fn drive_offline_clock(
     mut state: ResMut<OfflineRecordingState>,
     // Armed-but-not-started is a clock phase like any other, so it is owned HERE.
@@ -1968,20 +1951,15 @@ fn drive_offline_clock(
     // (nonexistent) primary window.
     capture_target: Option<Res<OfflineCaptureTarget>>,
     cameras: Query<(&bevy::camera::Camera, &bevy::camera::RenderTarget)>,
-    // A live Modelica worker is a fixed-step barrier. Keep the recording clock
-    // frozen after a capture until the worker releases the next physics step;
-    // otherwise a slow worker produces duplicate frames at the same simulation
-    // time and the captured sequence outruns its force state.
-    coupling: Option<Res<lunco_core_runtime::SimulationBarrier>>,
+    // What the held clock applied and whether its last grant settled: every
+    // admitted fixed cycle run and every causal participant released.
+    clock: Option<Res<lunco_time::RecordingClockState>>,
+    // The tick this World presents.
+    presented_tick: Option<Res<lunco_core_runtime::SimTick>>,
     // Visual refinement is independent work. Keep the logical frame fixed while
     // its active readiness projection is present on the shared status bus.
     status_bus: Option<Res<lunco_status_core::status_bus::StatusBus>>,
     ui_presentation: Option<Res<crate::presentation::CaptureUiPresentation>>,
-    fixed_time: Res<Time<bevy::time::Fixed>>,
-    transport: Res<lunco_time::TimeTransport>,
-    progress: Option<Res<lunco_core_runtime::SimulationProgress>>,
-    step_control: Option<Res<lunco_time::SimulationStepControl>>,
-    sim_tick: Option<Res<lunco_core_runtime::SimTick>>,
     mut sampling: ResMut<lunco_render::OfflineImageSampling>,
     renderer: Option<Res<lunco_render::RendererStatus>>,
     mut commands: Commands,
@@ -1990,8 +1968,8 @@ fn drive_offline_clock(
     // the startup scene and its Rhai scenario have had a frame to bind the
     // authored presentation camera. Keep ordinary time in that one case so
     // the startup lifecycle can select its camera; once an offscreen camera is
-    // active, freeze virtual time while the visual readiness gate waits for
-    // meshes, materials, and GPU pipelines.
+    // active, hold the recording clock while the visual readiness gate waits
+    // for meshes, materials, and GPU pipelines.
     //
     // The wait costs real time only, and the
     // captured sequence starts from the state the scene was in when the shot was
@@ -1999,19 +1977,17 @@ fn drive_offline_clock(
     //
     // An incomplete scene stays visibly armed until the caller stops it or the
     // outer production gate reports failure. For an in-process/API shot, the
-    // existing simulation is already running and this branch freezes it. For a
+    // existing simulation is already running and this branch holds it. For a
     // CLI shot at startup, the absence of an image camera is the one explicit
-    // signal that startup authorship still needs a frame, so Automatic time is
-    // retained until that camera is bound.
+    // signal that startup authorship still needs a frame, so the clock stays
+    // free until that camera is bound.
     if pending.is_some() && !state.active {
         let startup_camera_bound = capture_target.as_ref().is_none_or(|capture_target| cameras.iter().any(|(camera, target)| {
             camera.is_active && matches!(camera.output_mode, bevy::camera::CameraOutputMode::Write { .. })
                 && matches!(target, bevy::camera::RenderTarget::Image(image) if image.handle == capture_target.0)
         }));
         if startup_camera_bound {
-            commands.insert_resource(TimeUpdateStrategy::ManualDuration(
-                std::time::Duration::ZERO,
-            ));
+            hold_recording_clock(&mut state, &mut commands);
         }
         return;
     }
@@ -2020,117 +1996,76 @@ fn drive_offline_clock(
         return;
     }
 
+    // Renderer faults, visual refinement and the rendered loading-overlay
+    // acknowledgement keep this logical image fixed: the held clock receives
+    // no grant and no dirty image is numbered.
     if renderer
         .as_ref()
         .is_some_and(|renderer| renderer.error.is_some() || renderer.pending_reason.is_some())
-    {
-        commands.insert_resource(TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::ZERO,
-        ));
-        return;
-    }
-
-    // Readiness can change after activation, including during the UI lifecycle.
-    // Keep this logical image fixed until both domain work and the rendered
-    // loading-overlay acknowledgement are clear. No dirty image is numbered.
-    if visual_work_pending(status_bus.as_deref())
-        || progress
-            .as_deref()
-            .is_some_and(lunco_core_runtime::SimulationProgress::is_held)
+        || visual_work_pending(status_bus.as_deref())
         || ui_presentation.as_ref().is_some_and(|ui| !ui.ready())
     {
-        commands.insert_resource(TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::ZERO,
-        ));
         return;
     }
 
-    let frame_dur = std::time::Duration::from_secs_f64(1.0 / state.fps as f64);
+    // The clock has applied every grant of this take and its cycles and
+    // participants have settled.
+    let Some(clock) =
+        clock.filter(|clock| clock.held && clock.advances >= state.clock_grants && clock.settled)
+    else {
+        return;
+    };
 
     if state.pending_frame.is_some() {
-        // Capture in flight — hold the clock so the pending frame stays the one
+        // Capture in flight — grant nothing, so the pending frame stays the one
         // that was rendered when it was requested.
-        commands.insert_resource(TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::ZERO,
-        ));
-    } else if state.frame_just_captured {
-        if coupling
-            .as_deref()
-            .is_some_and(|coupling| coupling.held && coupling.active_participants > 0)
-        {
-            commands.insert_resource(TimeUpdateStrategy::ManualDuration(
-                std::time::Duration::ZERO,
-            ));
-            return;
-        }
+        return;
+    }
+    if state.frame_just_captured {
         // A frame landed: let the next frame advance by exactly one step.
         state.frame_just_captured = false;
         state.sampling_started = false;
         sampling.clear();
-        commands.insert_resource(TimeUpdateStrategy::ManualDuration(frame_dur));
-    } else {
-        // Drain every whole fixed cycle admitted for this logical frame before
-        // capture. Budget or causal holds keep that duration in the time owner's
-        // accumulator; no further frame duration is admitted while it drains.
-        let manual_pending = step_control
-            .as_ref()
-            .is_some_and(|control| control.remaining() > 0);
-        // Admission can pause the effective virtual clock after only part of
-        // this image's duration completed. User transport intent still owns
-        // the remaining cycles after that causal hold releases.
-        let automatic_pending = transport.is_running()
-            && !step_control
-                .as_ref()
-                .is_some_and(|control| control.is_held())
-            && fixed_time.overstep() >= fixed_time.timestep();
-        let participant_pending = coupling
-            .as_ref()
-            .is_some_and(|state| state.held && state.active_participants > 0);
-        if manual_pending || automatic_pending || participant_pending {
-            commands.insert_resource(TimeUpdateStrategy::ManualDuration(
-                std::time::Duration::ZERO,
-            ));
+        state.clock_grants += 1;
+        commands.trigger(lunco_time::AdvanceRecordingClock {
+            seconds: 1.0 / state.fps as f64,
+        });
+        return;
+    }
+    // This World presents the settled tick: in a presentation World, the
+    // snapshot of that tick has been taken.
+    if presented_tick.as_ref().map(|tick| tick.0) != Some(clock.tick) {
+        return;
+    }
+    // A path-traced output image can require many GPU render passes. Keep
+    // the completed physics state fixed until this image's own ticket has
+    // enough samples; rendering throughput never changes the time quantum.
+    let path_traced = renderer
+        .as_ref()
+        .is_some_and(|renderer| renderer.requested == lunco_render::RenderingBackend::PathTracer);
+    if path_traced {
+        if !state.sampling_started {
+            sampling.begin_image();
+            state.sampling_started = true;
+        }
+        if !sampling.ready {
             return;
         }
-        // A path-traced output image can require many GPU render passes. Keep
-        // the completed physics state fixed until this image's own ticket has
-        // enough samples; rendering throughput never changes the time quantum.
-        if renderer.as_ref().is_some_and(|renderer| {
-            renderer.requested == lunco_render::RenderingBackend::PathTracer
-        }) {
-            if !state.sampling_started {
-                sampling.begin_image();
-                state.sampling_started = true;
-            }
-            if !sampling.ready {
-                commands.insert_resource(TimeUpdateStrategy::ManualDuration(
-                    std::time::Duration::ZERO,
-                ));
-                return;
-            }
-        }
-        // The frame is presentable — capture it, then hold the clock until the
-        // readback delivers.
-        state.last_capture_sim_tick = sim_tick.as_ref().map(|tick| tick.0);
-        state.last_capture_samples = Some(
-            if renderer.as_ref().is_some_and(|renderer| {
-                renderer.requested == lunco_render::RenderingBackend::PathTracer
-            }) {
-                sampling.completed_samples
-            } else {
-                1
-            },
-        );
-        let request = if let Some(target) = &capture_target {
-            commands.spawn(Readback::texture(target.0.clone())).id()
-        } else {
-            commands.spawn(Screenshot::primary_window()).id()
-        };
-        state.pending_frame = Some(request);
-        commands.insert_resource(TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::ZERO,
-        ));
     }
+    // The frame is presentable — capture it, then grant nothing until the
+    // readback delivers.
+    state.last_capture_sim_tick = Some(clock.tick);
+    state.last_capture_samples = Some(if path_traced {
+        sampling.completed_samples
+    } else {
+        1
+    });
+    let request = if let Some(target) = &capture_target {
+        commands.spawn(Readback::texture(target.0.clone())).id()
+    } else {
+        commands.spawn(Screenshot::primary_window()).id()
+    };
+    state.pending_frame = Some(request);
 }
 
 fn visual_work_pending(bus: Option<&lunco_status_core::status_bus::StatusBus>) -> bool {
@@ -2412,97 +2347,102 @@ impl lunco_api::queries::ApiQueryProvider for GetOfflineRecordingStatusProvider 
 mod recording_readiness_tests {
     use super::*;
 
-    #[test]
-    fn offline_readback_waits_for_admitted_cycles_after_a_causal_hold() {
-        use bevy::ecs::system::RunSystemOnce;
-        use lunco_core_runtime::{SimulationProgress, SimulationProgressKey};
-
+    /// A recorder World with an active take and the clock state it reads.
+    fn recorder(clock: lunco_time::RecordingClockState, presented_tick: u64) -> World {
         let mut world = World::new();
         world.insert_resource(OfflineRecordingState {
             active: true,
             fps: 30,
+            clock_held: true,
             ..Default::default()
         });
         world.init_resource::<lunco_render::OfflineImageSampling>();
-        world.init_resource::<Time<bevy::time::Fixed>>();
-        world.init_resource::<Time<bevy::time::Virtual>>();
-        world.init_resource::<lunco_time::TimeTransport>();
-        world.init_resource::<SimulationProgress>();
-        world.resource_mut::<Time<bevy::time::Virtual>>().pause();
-        let quantum = world.resource::<Time<bevy::time::Fixed>>().timestep();
+        world.insert_resource(clock);
+        world.insert_resource(lunco_core_runtime::SimTick(presented_tick));
         world
-            .resource_mut::<Time<bevy::time::Fixed>>()
-            .accumulate_overstep(quantum);
-        let key = SimulationProgressKey::physics_integration();
+    }
+
+    fn settled(advances: u64, tick: u64) -> lunco_time::RecordingClockState {
+        lunco_time::RecordingClockState {
+            held: true,
+            advances,
+            advanced_secs: advances as f64 / 30.0,
+            settled: true,
+            tick,
+        }
+    }
+
+    fn image_requested(world: &World) -> bool {
         world
-            .resource_mut::<SimulationProgress>()
-            .acquire(key, "terrain support pending");
+            .resource::<OfflineRecordingState>()
+            .pending_frame
+            .is_some()
+    }
+
+    #[test]
+    fn a_take_captures_only_a_settled_clock_at_the_presented_tick() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut unsettled = settled(0, 10);
+        unsettled.settled = false;
+        let mut world = recorder(unsettled, 10);
         world.run_system_once(drive_offline_clock).unwrap();
         assert!(
-            !world
-                .resource::<OfflineRecordingState>()
-                .pending_frame
-                .is_some()
+            !image_requested(&world),
+            "an unsettled clock is not captured"
         );
 
-        world.resource_mut::<SimulationProgress>().release(key);
+        // Settled, but this World still presents an earlier tick.
+        let mut world = recorder(settled(0, 10), 9);
         world.run_system_once(drive_offline_clock).unwrap();
         assert!(
-            !world
-                .resource::<OfflineRecordingState>()
-                .pending_frame
-                .is_some(),
-            "releasing the hold cannot admit an image before the queued cycle completes"
-        );
-        assert!(
-            matches!(world.resource::<TimeUpdateStrategy>(), TimeUpdateStrategy::ManualDuration(d) if d.is_zero())
+            !image_requested(&world),
+            "the settled tick is not presented yet"
         );
 
-        world
-            .resource_mut::<Time<bevy::time::Fixed>>()
-            .discard_overstep(quantum);
+        let mut world = recorder(settled(0, 10), 10);
         world.run_system_once(drive_offline_clock).unwrap();
-        assert!(
+        assert!(image_requested(&world));
+        assert_eq!(
             world
                 .resource::<OfflineRecordingState>()
-                .pending_frame
-                .is_some()
+                .last_capture_sim_tick,
+            Some(10)
         );
     }
 
     #[test]
-    fn offline_held_shots_do_not_wait_for_unadmitted_automatic_cycles() {
+    fn a_landed_image_grants_one_frame_and_waits_for_it_to_apply() {
         use bevy::ecs::system::RunSystemOnce;
-        for (mode, rate, held) in [
-            (lunco_time::TransportMode::Paused, 1.0, false),
-            (lunco_time::TransportMode::Playing, 0.0, false),
-            (lunco_time::TransportMode::Playing, 1.0, true),
-        ] {
-            let mut world = World::new();
-            world.insert_resource(OfflineRecordingState {
-                active: true,
-                fps: 30,
-                ..Default::default()
-            });
-            world.init_resource::<lunco_render::OfflineImageSampling>();
-            world.init_resource::<Time<bevy::time::Fixed>>();
-            world.insert_resource(lunco_time::TimeTransport { mode, rate });
-            let mut control = lunco_time::SimulationStepControl::default();
-            control.request(Some(held), None, false).unwrap();
-            world.insert_resource(control);
-            let quantum = world.resource::<Time<bevy::time::Fixed>>().timestep();
-            world
-                .resource_mut::<Time<bevy::time::Fixed>>()
-                .accumulate_overstep(quantum);
-            world.run_system_once(drive_offline_clock).unwrap();
-            assert!(
-                world
-                    .resource::<OfflineRecordingState>()
-                    .pending_frame
-                    .is_some(),
-                "an explicit pause or hold must allow a stationary shot"
-            );
-        }
+        #[derive(Resource, Default)]
+        struct Grants(Vec<f64>);
+        let mut world = recorder(settled(0, 10), 10);
+        world.init_resource::<Grants>();
+        world.add_observer(
+            |grant: On<lunco_time::AdvanceRecordingClock>, mut grants: ResMut<Grants>| {
+                grants.0.push(grant.event().seconds);
+            },
+        );
+        world
+            .resource_mut::<OfflineRecordingState>()
+            .frame_just_captured = true;
+        world.run_system_once(drive_offline_clock).unwrap();
+        world.flush();
+        assert_eq!(world.resource::<Grants>().0, vec![1.0 / 30.0]);
+        assert!(
+            !image_requested(&world),
+            "a grant and a capture never share a frame"
+        );
+
+        // The clock has not applied the grant yet: no image, no second grant.
+        world.run_system_once(drive_offline_clock).unwrap();
+        world.flush();
+        assert!(!image_requested(&world));
+        assert_eq!(world.resource::<Grants>().0.len(), 1);
+
+        world.insert_resource(settled(1, 12));
+        world.insert_resource(lunco_core_runtime::SimTick(12));
+        world.run_system_once(drive_offline_clock).unwrap();
+        assert!(image_requested(&world));
     }
 
     #[test]

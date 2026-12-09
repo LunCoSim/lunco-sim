@@ -40,6 +40,8 @@
 //!   accepted snapshots. The presentation World's fixed clock steps at the
 //!   simulation's tick interval and takes one snapshot per fixed step; the
 //!   plugin's overstep fraction places each presented pose between them.
+//!   While a recording holds the simulation clock, the World presents the
+//!   latest snapshot exactly on every update instead, at its completed tick.
 //! - Order. Ordered messages are drained before the snapshot ring, so a
 //!   snapshot never refers to a scene the presentation World has not been
 //!   offered.
@@ -1293,9 +1295,11 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
 /// affine map. The presentation World takes each snapshot's tick as its own
 /// `SimTick`, so its time spine derives the `WorldTime`, `CelestialTime` and
 /// `SimulationPresentationTime` the simulation derives at that tick, eased
-/// with the poses it presents.
+/// with the poses it presents. The recording clock's state lets a window
+/// recorder grant frames and capture each settled tick.
 fn mirror_clocks_to_presentation(app: &mut App) {
     mirror_resource_to_presentation::<lunco_time::MissionClock>(app);
+    mirror_resource_to_presentation::<lunco_time::RecordingClockState>(app);
     mirror_resource_to_presentation::<lunco_core_runtime::SimulationTimeline>(app);
     mirror_resource_to_presentation::<lunco_time::SceneTimeState>(app);
     app.add_systems(
@@ -1634,6 +1638,10 @@ struct MirroredPoses {
     failure: Option<String>,
 }
 
+fn presents_completed_tick(completed: Option<Res<lunco_time::PresentCompletedTick>>) -> bool {
+    completed.is_some_and(|completed| completed.0)
+}
+
 /// Fixed-step order of the presentation World: take the latest snapshot,
 /// pose its bodies, then check the poses. `bevy_transform_interpolation`
 /// captures each posed `Transform` as an easing endpoint around this step and
@@ -1960,7 +1968,12 @@ impl Plugin for PresentationPlugin {
                 .chain(),
         )
         .add_systems(Startup, bind_world_grid_frame)
-        .add_systems(First, drain_presentation_feed)
+        // The feed carries the simulation's recording clock state, which this
+        // World's clock follows.
+        .add_systems(
+            First,
+            drain_presentation_feed.before(lunco_time::RecordingClockSet),
+        )
         .add_systems(
             FixedUpdate,
             (
@@ -1968,6 +1981,19 @@ impl Plugin for PresentationPlugin {
                 pose_mirrored_bodies.in_set(MirrorSystems::Pose),
                 check_mirrored_poses.in_set(MirrorSystems::Check),
             ),
+        )
+        // While a recording holds the simulation clock, each update presents
+        // the latest snapshot exactly, before the fixed loop: easing starts
+        // and ends on that pose and presentation time is its completed tick.
+        .add_systems(
+            PreUpdate,
+            (
+                take_latest_snapshot,
+                pose_mirrored_bodies,
+                check_mirrored_poses,
+            )
+                .chain()
+                .run_if(presents_completed_tick),
         )
         .add_systems(Last, report_presentation_status);
     }

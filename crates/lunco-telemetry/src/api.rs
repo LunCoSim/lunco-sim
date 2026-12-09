@@ -574,6 +574,47 @@ impl ApiQueryProvider for SimulationTimingProfileProvider {
     }
 }
 
+/// The simulation's recording clock: whether a recorder holds it, the grants
+/// it applied (one per landed image) and the seconds they advanced. A
+/// simulation script that sequences a take reads it synchronously; the
+/// recorder's own status is `GetOfflineRecordingStatus`, served where the
+/// recorder renders.
+pub(crate) struct RecordingClockStatusProvider;
+
+impl ApiQueryProvider for RecordingClockStatusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
+    fn name(&self) -> &'static str {
+        "RecordingClockStatus"
+    }
+
+    fn execute(&self, world: &World, params: &ApiValue) -> ApiQueryResult {
+        match params {
+            ApiValue::Unit => {}
+            ApiValue::Map(options) if options.is_empty() => {}
+            _ => {
+                return Err(ApiQueryError::new(
+                    ApiErrorCode::DeserializationError,
+                    "RecordingClockStatus: this query accepts no options",
+                ));
+            }
+        }
+        let Some(clock) = world.get_resource::<lunco_time::RecordingClock>() else {
+            return Err(ApiQueryError::new(
+                ApiErrorCode::InternalError,
+                "RecordingClockStatus: the recording clock is unavailable",
+            ));
+        };
+        Ok(Some(api_value!({
+            "held": clock.held(),
+            "grants": clock.advances(),
+            "advanced_secs": clock.advanced_secs(),
+        })))
+    }
+}
+
 fn optional_float(value: Option<f64>) -> ApiValue {
     value.map_or(ApiValue::Unit, ApiValue::Float)
 }
@@ -617,6 +658,7 @@ pub(crate) fn build(app: &mut App) {
     registry.register(QueryTelemetryHistoryProvider);
     registry.register(ExportTelemetryRecordingProvider);
     registry.register(SimulationTimingProfileProvider);
+    registry.register(RecordingClockStatusProvider);
 }
 
 #[cfg(test)]

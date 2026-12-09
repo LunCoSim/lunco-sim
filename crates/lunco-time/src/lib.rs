@@ -36,6 +36,12 @@ pub use lifecycle::{SimulationLifecycleChanged, SimulationLifecycleTransition};
 pub mod stepping;
 pub use stepping::{SimulationStepControl, StepSimulation, fixed_cycle_integrated};
 
+pub mod recording_clock;
+pub use recording_clock::{
+    AdvanceRecordingClock, HoldRecordingClock, PresentCompletedTick, RecordingClock,
+    RecordingClockSet, RecordingClockState,
+};
+
 mod realtime;
 pub use realtime::set_time_update_strategy;
 
@@ -1081,22 +1087,26 @@ fn interpolated_sim_tick(completed_tick: u64, mission_tick0: u64, alpha: f64) ->
 
 /// Publish one bounded, monotonic sample for every physical presentation reader.
 /// Coupling readiness admits fixed steps; it does not select the render phase.
-/// Pause presents the completed endpoint, which remains displayed on resume
-/// until a newer completed interval is available. No pacing demand is consumed.
+/// Pause, or a presentation World following a held recording clock
+/// ([`PresentCompletedTick`]), presents the completed endpoint, which remains
+/// displayed on resume until a newer completed interval is available. No
+/// pacing demand is consumed.
 pub fn update_simulation_presentation_time(
     tick: Res<SimTick>,
     mission: Res<MissionClock>,
     timeline: Res<SimulationTimeline>,
     fixed: Res<Time<Fixed>>,
     virtual_time: Res<Time<Virtual>>,
+    completed: Option<Res<PresentCompletedTick>>,
     mut presentation: ResMut<SimulationPresentationTime>,
 ) {
     let reset = mission.is_changed();
-    let requested_alpha = if virtual_time.is_paused() {
-        1.0
-    } else {
-        fixed.overstep_fraction_f64().clamp(0.0, 1.0)
-    };
+    let requested_alpha =
+        if virtual_time.is_paused() || completed.is_some_and(|completed| completed.0) {
+            1.0
+        } else {
+            fixed.overstep_fraction_f64().clamp(0.0, 1.0)
+        };
     let interval_start = tick.0.saturating_sub(1) as f64;
     let sim_tick = if reset {
         tick.0 as f64
@@ -1372,6 +1382,7 @@ impl Plugin for TimePlugin {
         );
 
         stepping::install(app);
+        recording_clock::install(app);
         lifecycle::install(app);
         // The clock tree (T5): TimeDomain/Playback/TimeBinding + the per-frame
         // resolve into `ResolvedDomains` (in `DomainResolveSet`, `Update`).

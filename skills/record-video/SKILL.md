@@ -108,15 +108,19 @@ contract: [`docs/offline-recording.md`](../../docs/offline-recording.md) §5–�
 
 ## Check progress / diagnose
 
-Use `GetOfflineRecordingStatus` and measurement queries during a take.
+Use `GetOfflineRecordingStatus` and measurement queries during a take. From a
+scenario (simulation World) request it and read the answer on a later update;
+sequence frames with the synchronous `RecordingClockStatus` (`shot_frame()`).
 `CaptureScreenshot` rejects while recording is pending or active because the
 recorder owns the capture target. For visual QA, capture before recording or
 extract a frame from the finished video.
 
 ```rhai
-query("GetOfflineRecordingStatus")
+let id = request_query("GetOfflineRecordingStatus", #{});
+query_answer(id).data   // once its status is "ok"
 // #{ active, pending, frame_index, is_waiting_for_frame, last_capture_sim_tick,
 //    ui_presentation_required, ui_presentation_ready }
+query("RecordingClockStatus")   // #{ held, grants, advanced_secs }
 ```
 
 - **Stalled?** Check `active`, `frame_index`, `is_waiting_for_frame`,
@@ -132,14 +136,20 @@ query("GetOfflineRecordingStatus")
 - A killed run may leave `.tmp` files next to frames — litter, not corruption;
   writes are atomic.
 - Stop through `StopOfflineRecording`, including an armed request still waiting
-  for visuals. It restores the prior native update source through `lunco-time`;
-  returning to realtime admits no capture wall-time gap.
+  for visuals. It releases the simulation's recording clock, which restores
+  the prior update source and execution mode; returning to realtime admits no
+  capture wall-time gap.
+- A native window records in its own World while the simulation runs on its
+  thread: the recorder holds and grants the simulation's recording clock and
+  captures each settled tick once the window presents it (doc §2), so a
+  windowed take and an `--offscreen` take advance identical frame times.
 
 ## Rules
 
 - NEVER "fix" slowness by freezing the clock for readback or writing
   `TimeUpdateStrategy`/`WinitSettings` anywhere new — each knob has exactly one
-  writer (doc §2).
+  writer (doc §2); the recorder advances time only through
+  `AdvanceRecordingClock`.
 - Uncapped presentation (the windowed default) does NOT speed up recording
   (measured slower: presenting flat-out starves the save workers).
 - Frame pacing, capture, and saving live in `lunco-capture`; the workbench and

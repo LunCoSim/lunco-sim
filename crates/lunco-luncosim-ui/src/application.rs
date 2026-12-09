@@ -379,10 +379,6 @@ PERFORMANCE:
         --vsync          Pace presentation to the display refresh (FIFO vsync).
                          Without it the window presents uncapped.
         --no-throttle    Keep running at full rate while unfocused.
-        --split-worlds   Run the simulation on its own thread and present it in a
-                         separate window World (architecture doc 63, stage 6).
-                         The window shows the mirrored scene only; the
-                         workbench UI is not installed in this mode yet.
         --headless-max-speed
                          With --no-ui, run the fixed simulation lattice as fast
                          as CPU and causal participants permit. This changes
@@ -427,106 +423,125 @@ fn print_help_if_requested() -> bool {
 /// filtering and precede `LogPlugin` — a build identity that a log level can suppress is
 /// exactly as useless as none.
 pub fn run_gui() -> AppExit {
+    // Answer `--help` without building an app (see `print_help_if_requested`).
+    // The headless server owns its own no-build help path in
+    // `lunco-luncosim-core`.
+    #[cfg(not(target_family = "wasm"))]
+    if print_help_if_requested() {
+        return AppExit::Success;
+    }
     // `--offscreen`: GPU-FULL windowless recording mode. Real render stack and
     // visuals, no window/winit/egui — the scene renders into an offscreen target
     // image and the offline recorder captures that. It is only meaningful in a
     // `ui` build because it is provided by this UI package.
     let offscreen = cfg!(feature = "api-transport") && std::env::args().any(|a| a == "--offscreen");
     let args: Vec<String> = std::env::args().collect();
-    let scene_loading_cli = match lunco_workspace::scene_settings::parse_scene_loading_cli(&args) {
-        Ok(value) => value,
-        Err(error) => {
-            eprintln!("luncosim: {error}");
-            return AppExit::error();
-        }
-    };
-    if !offscreen && args.iter().any(|arg| arg == "--split-worlds") {
-        let render_profile = match parse_render_profile(&args) {
-            Ok(profile) => profile,
-            Err(error) => {
-                eprintln!("luncosim: {error}");
-                return AppExit::error();
-            }
-        };
-        let render_quality = match parse_render_quality(&args) {
-            Ok(quality) => quality,
-            Err(error) => {
-                eprintln!("luncosim: {error}");
-                return AppExit::error();
-            }
-        };
-        lunco_luncosim_core::log_build_identity("windowed-split");
-        return run_split_gui(
-            render_profile,
-            render_quality,
-            lunco_luncosim_runtime::startup_scene_arg(&args),
-            scene_loading_cli,
-        );
-    }
-    let max_speed_requested = args.iter().any(|arg| arg == "--headless-max-speed");
-    if max_speed_requested {
+    if args.iter().any(|arg| arg == "--headless-max-speed") {
         eprintln!(
             "luncosim: --headless-max-speed requires --no-ui or the luncosim-server launcher"
         );
         return AppExit::error();
     }
-    let render_profile = match parse_render_profile(&args) {
-        Ok(profile) => profile,
+    let options = match GuiOptions::parse(&args) {
+        Ok(options) => options,
         Err(error) => {
             eprintln!("luncosim: {error}");
             return AppExit::error();
         }
     };
-    let render_quality = match parse_render_quality(&args) {
-        Ok(quality) => quality,
-        Err(error) => {
-            eprintln!("luncosim: {error}");
-            return AppExit::error();
-        }
-    };
-    let record_preset = match parse_record_preset(&args) {
-        Ok(preset) => preset,
-        Err(error) => {
-            eprintln!("luncosim: {error}");
-            return AppExit::error();
-        }
-    };
-    let (recording_request, record_limit) = match parse_recording_args(&args) {
-        Ok(value) => value,
-        Err(error) => {
-            eprintln!("luncosim: {error}");
-            return AppExit::error();
-        }
-    };
-    lunco_luncosim_core::log_build_identity(if offscreen { "offscreen" } else { "windowed" });
-    // Answer GUI `--help` without building an app (see
-    // `print_help_if_requested`). The headless server owns its own no-build
-    // help path in `lunco-luncosim-core`.
-    #[cfg(not(target_family = "wasm"))]
-    if print_help_if_requested() {
-        return AppExit::Success;
+    if offscreen {
+        lunco_luncosim_core::log_build_identity("offscreen");
+        return run_single_world(true, options);
     }
-    // Native deep-link single-instance gate (GUI only). Register the
-    // `luncosim://` scheme handler (desktop integration, this crate), then decide
-    // whether THIS process is the app or just a courier forwarding a clicked link
-    // to an already-running instance. Must happen before building the app so a
-    // forward exits without opening a window. The returned inbox is inserted
-    // below; a Bevy system drains it into the confirm prompt.
+    lunco_luncosim_core::log_build_identity("windowed");
+    // Native deep-link single-instance gate. Register the `luncosim://` scheme
+    // handler (desktop integration, this crate), then decide whether THIS
+    // process is the app or just a courier forwarding a clicked link to an
+    // already-running instance. Must happen before building the app so a
+    // forward exits without opening a window. The simulation, which owns the
+    // networking session, drains the returned inbox into the confirm prompt.
     #[cfg(all(feature = "networking", not(target_family = "wasm")))]
-    let deeplink_inbox = if !offscreen {
+    let deeplink_inbox = {
         use lunco_networking::single_instance::{LaunchOutcome, acquire};
         crate::url_scheme::register_best_effort();
         match acquire() {
             // This process is just a courier — it forwarded the link to the
             // running instance and has nothing to run, so exit cleanly.
             LaunchOutcome::Forwarded => return AppExit::Success,
-            LaunchOutcome::Primary(inbox) => Some(inbox),
+            LaunchOutcome::Primary(inbox) => inbox,
         }
-    } else {
-        None
     };
+    #[cfg(not(all(feature = "networking", not(target_family = "wasm"))))]
+    let deeplink_inbox = ();
+    #[cfg(not(target_family = "wasm"))]
+    {
+        run_split_gui(options, deeplink_inbox)
+    }
+    // A browser page has one thread: the window and the simulation share its
+    // World.
+    #[cfg(target_family = "wasm")]
+    {
+        let () = deeplink_inbox;
+        run_single_world(false, options)
+    }
+}
 
-    let startup_scene = lunco_luncosim_runtime::startup_scene_arg(&args);
+/// What the command line asks of a GUI process, parsed before any app is
+/// built so a malformed flag exits without opening a window.
+struct GuiOptions {
+    scene_loading: lunco_workspace::scene_settings::SceneLoadingCli,
+    render_profile: LunCoSimRenderProfile,
+    render_quality: Option<lunco_render::RenderingQuality>,
+    record_preset: lunco_capture::screenshot::OfflineVideoPreset,
+    recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
+    record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
+    startup_scene: Option<String>,
+}
+
+impl GuiOptions {
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let (recording, record_limit) = parse_recording_args(args)?;
+        Ok(Self {
+            scene_loading: lunco_workspace::scene_settings::parse_scene_loading_cli(args)?,
+            render_profile: parse_render_profile(args)?,
+            render_quality: parse_render_quality(args)?,
+            record_preset: parse_record_preset(args)?,
+            recording,
+            record_limit,
+            startup_scene: lunco_luncosim_runtime::startup_scene_arg(args),
+        })
+    }
+
+    /// Install the recording the command line requested in the World that
+    /// renders and captures it.
+    fn install_recording(
+        preset: lunco_capture::screenshot::OfflineVideoPreset,
+        recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
+        record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
+        app: &mut App,
+    ) {
+        app.insert_resource(lunco_capture::screenshot::OfflineVideoSettings { preset });
+        if let Some(request) = recording {
+            app.insert_resource(request);
+        }
+        if let Some(limit) = record_limit {
+            app.insert_resource(limit);
+        }
+    }
+}
+
+/// One World that simulates and renders: the windowless `--offscreen`
+/// recorder, and the browser page, which has no second thread.
+fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
+    let GuiOptions {
+        scene_loading,
+        render_profile,
+        render_quality,
+        record_preset,
+        recording,
+        record_limit,
+        startup_scene,
+    } = options;
     let mut app = match build_gui_app_with_profile(offscreen, render_profile, startup_scene) {
         Ok(app) => app,
         Err(error) => {
@@ -534,11 +549,7 @@ pub fn run_gui() -> AppExit {
             return AppExit::error();
         }
     };
-    #[cfg(all(target_os = "linux", feature = "package-icons"))]
-    if !offscreen {
-        crate::desktop_launcher::register_appimage_launcher();
-    }
-    app.insert_resource(scene_loading_cli);
+    app.insert_resource(scene_loading);
 
     #[cfg(all(
         feature = "api-transport",
@@ -558,28 +569,9 @@ pub fn run_gui() -> AppExit {
         return AppExit::error();
     }
 
-    app.insert_resource(lunco_capture::screenshot::OfflineVideoSettings {
-        preset: record_preset,
-    });
-    if let Some(request) = recording_request {
-        app.insert_resource(request);
-    }
-    if let Some(limit) = record_limit {
-        app.insert_resource(limit);
-    }
-
-    #[cfg(all(feature = "networking", not(target_family = "wasm")))]
-    if let Some(inbox) = deeplink_inbox {
-        app.insert_resource(inbox);
-    }
+    GuiOptions::install_recording(record_preset, recording, record_limit, &mut app);
 
     if !offscreen {
-        // The window and the simulation share this World, so the window's
-        // frame loop services its coupled ticks.
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::native_simulation_host::install(&mut app);
-        #[cfg(feature = "package-icons")]
-        app.insert_resource(crate::WindowIconBytes(crate::window_icon_bytes()));
         app.add_plugins(crate::LunCoSimUiPlugin {
             config: crate::LunCoSimUiConfig {
                 product_version: lunco_luncosim_core::PRODUCT_VERSION,
@@ -632,21 +624,33 @@ fn apply_render_quality_override(app: &mut App, quality: Option<lunco_render::Re
     );
 }
 
-/// The window and the simulation as two `App`s (architecture doc 63, stage 6).
-/// The window `App` is built first and owns the logger, the panic hook and the
-/// task pools; the headless simulation then runs on its own thread and feeds
-/// the window through the presentation boundary. The window presents the
-/// mirrored scene with the LunCoSim workbench.
 /// How long the window waits for the simulation's first publication,
 /// which follows its startup scene composition.
+#[cfg(not(target_family = "wasm"))]
 const SIMULATION_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
-fn run_split_gui(
-    render_profile: LunCoSimRenderProfile,
-    render_quality: Option<lunco_render::RenderingQuality>,
-    startup_scene: Option<String>,
-    scene_loading_cli: lunco_workspace::scene_settings::SceneLoadingCli,
-) -> AppExit {
+/// The deep-link inbox a native networking build hands to the simulation.
+#[cfg(all(feature = "networking", not(target_family = "wasm")))]
+type DeepLinkInbox = lunco_networking::single_instance::DeepLinkInbox;
+#[cfg(not(all(feature = "networking", not(target_family = "wasm"))))]
+type DeepLinkInbox = ();
+
+/// The window and the simulation as two `App`s (architecture doc 63). The
+/// window `App` is built first and owns the logger, the panic hook and the
+/// task pools; the headless simulation then runs on its own thread and feeds
+/// the window through the presentation boundary. The window presents the
+/// mirrored scene with the LunCoSim workbench, renders and records it.
+#[cfg(not(target_family = "wasm"))]
+fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit {
+    let GuiOptions {
+        scene_loading: scene_loading_cli,
+        render_profile,
+        render_quality,
+        record_preset,
+        recording,
+        record_limit,
+        startup_scene,
+    } = options;
     let (end, link) = lunco_luncosim_runtime::presentation_channel();
     let simulation_ready = link.simulation_ready();
     let mut app = match build_split_window_app(render_profile, link, startup_scene.clone()) {
@@ -656,6 +660,13 @@ fn run_split_gui(
             return AppExit::error();
         }
     };
+    #[cfg(all(target_os = "linux", feature = "package-icons"))]
+    crate::desktop_launcher::register_appimage_launcher();
+    // The window World renders, so it applies the render quality and captures
+    // the recording; the recorder grants the simulation's held clock.
+    apply_render_quality_override(&mut app, render_quality);
+    GuiOptions::install_recording(record_preset, recording, record_limit, &mut app);
+    crate::frame_schedules::install(&mut app);
     // One Twin mount registry per process: the window's asset reader serves
     // the Twins the simulation mounts.
     let twin_roots = app
@@ -668,7 +679,10 @@ fn run_split_gui(
         end,
         move |app| {
             app.insert_resource(scene_loading_cli);
-            apply_render_quality_override(app, render_quality);
+            #[cfg(all(feature = "networking", not(target_family = "wasm")))]
+            app.insert_resource(deeplink_inbox);
+            #[cfg(not(all(feature = "networking", not(target_family = "wasm"))))]
+            let () = deeplink_inbox;
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_environment::Gravity>(
                 app,
             );
@@ -831,6 +845,7 @@ fn run_split_gui(
 /// document replica, source-library and resource state, the experiment
 /// registry run results are read from, and the engine's session, run and
 /// notice messages.
+#[cfg(not(target_family = "wasm"))]
 fn mirror_modelica_engine_to_presentation(app: &mut App) {
     use lunco_luncosim_runtime::{
         forward_message_to_presentation, mirror_documents_to_presentation,
@@ -865,6 +880,7 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     >(app);
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn build_split_window_app(
     render_profile: LunCoSimRenderProfile,
     mut link: lunco_luncosim_runtime::PresentationLink,
@@ -885,6 +901,9 @@ fn build_split_window_app(
         app.insert_resource(lunco_render_bevy::RenderProfile::Fast);
     }
     app.add_plugins(lunco_render_bevy::LuncoRenderPlugin);
+    app.add_plugins(lunco_render_api::RenderApiQueriesPlugin);
+    // The renderer follows the active Twin's settings the simulation mirrors.
+    crate::render_settings::register(&mut app);
     lunco_luncosim_runtime::add_presentation(&mut app, link);
     // The window samples authored `timeSamples` animation itself; bodies keep
     // the poses the simulation snapshot mirrors.
@@ -973,6 +992,8 @@ fn build_split_window_app(
         .add_message::<lunco_experiments::RunCancelled>()
         .add_message::<lunco_experiments::ExperimentRemoved>();
     app.add_plugins(lunco_modelica_ui::ModelicaWorkbenchPlugin);
+    #[cfg(feature = "package-icons")]
+    app.insert_resource(crate::WindowIconBytes(crate::window_icon_bytes()));
     crate::render_shutdown::install(&mut app);
     // This World renders the frames `EnginePerformance` reports.
     if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
