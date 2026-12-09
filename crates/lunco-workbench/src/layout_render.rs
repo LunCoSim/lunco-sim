@@ -963,7 +963,6 @@ pub(super) fn render_layout(
         .translucent_tab_content;
     let panel_surface = panel_content_surface_style(theme, translucent_tab_content);
 
-    let vacant_center = !layout.has_central_content();
     let task_guidance = layout
         .active_perspective
         .as_ref()
@@ -1081,30 +1080,23 @@ pub(super) fn render_layout(
             DockArea::new(dock)
                 .style(style)
                 .show_inside(&mut viewport_ui, &mut viewer);
-            if vacant_center && let Some((title, description)) = &task_guidance {
-                let (left, right, bottom_rect) =
-                    dock_group_rects(dock, side_browser, right_inspector, bottom);
-                let rect = egui::Rect::from_min_max(
-                    egui::pos2(
-                        left.map_or(dock_rect.left(), |rect| rect.right()),
-                        dock_rect.top(),
-                    ),
-                    egui::pos2(
-                        right.map_or(dock_rect.right(), |rect| rect.left()),
-                        bottom_rect.map_or(dock_rect.bottom(), |rect| rect.top()),
-                    ),
-                )
-                .shrink(theme.spacing.window_padding);
-                if rect.is_positive() {
-                    egui::Area::new(egui::Id::new("empty_work_area"))
-                        .fixed_pos(rect.left_top())
-                        .interactable(false)
-                        .show(ctx, |ui| {
-                            ui.set_width(rect.width().min(560.0));
-                            ui.heading(title);
-                            ui.label(description);
-                        });
-                }
+            // Guidance occupies only a tab-less leaf, so it never paints over a
+            // panel wherever that panel is docked, and is clipped to the leaf.
+            if let Some((title, description)) = &task_guidance
+                && let Some(rect) =
+                    vacant_leaf_rect(dock).map(|leaf| leaf.shrink(theme.spacing.window_padding))
+                && rect.is_positive()
+            {
+                egui::Area::new(egui::Id::new("empty_work_area"))
+                    .fixed_pos(rect.left_top())
+                    .constrain_to(rect)
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        ui.set_clip_rect(rect);
+                        ui.set_width(rect.width().min(560.0));
+                        ui.heading(title);
+                        ui.label(description);
+                    });
             }
             // The scene viewport LEAF's rect, straight from egui_dock's post-layout
             // tree. `LeafNode::rect` persists even when the leaf is COLLAPSED or the

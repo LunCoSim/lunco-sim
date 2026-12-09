@@ -1732,7 +1732,9 @@ launches LunCoSim) is a later task — see task #90.
 
 All populated slots use the same dock tree and active-tab contract, including
 Editor before its first document opens. An empty center remains a valid leaf
-and shows the active task's authored guidance. Editor interactions admit new
+and shows the active task's authored guidance. The guidance is drawn only in
+the largest tab-less leaf and clipped to it, so a panel docked anywhere is
+never painted over; with no tab-less leaf it is not shown. Editor interactions admit new
 center document instances without requiring a seeded instance. Scene-only
 perspectives keep parked document instances out of presentation. Reset and
 restoration validate every declared registered slot, including side-only plans.
