@@ -375,7 +375,8 @@ hook once when the desktop engine catalog is published. It sends an
 `Array<Map>` of dataset IDs, scope kinds, groups, keys and lifecycle states.
 The hook runs in Application/Lifecycle/Start with no simulation clock and
 returns an ordered array of declared dataset IDs. The shipped
-`startup_assets.rhai` policy selects the Earth and Moon engine declarations.
+`startup_assets.rhai` policy selects the Earth and Moon engine declarations
+and the DejaVu Sans UI fallback font.
 Change that policy to select other resources on the next launch.
 
 Rust validates the complete returned list for unknown or repeated IDs before

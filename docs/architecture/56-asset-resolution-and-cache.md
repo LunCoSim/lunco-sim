@@ -680,11 +680,11 @@ never enter a release by accident.
 Package-only manifest inputs (`package_only = true`) are fetched and integrity-
 checked by the existing CI bundle download/staging commands. They require a
 bundle target and cannot be recommended downloads. The runtime registry does
-not admit them. DejaVu Sans is a runtime catalog entry for explicit download or
-retry, and is bundled for offline use by every native and web application
-target. The egui theme and USD diagnostic labels wait until the registry reports
-the font installed, then load it through `lunco-assets-runtime`. Earth and Moon
-imagery is prepared on desktop startup. Source libraries are provisioned on request.
+not admit them. DejaVu Sans is a runtime catalog entry, bundled for offline use
+by every native and web application target. The egui theme and USD diagnostic
+labels wait until the registry reports the font installed, then load it through
+`lunco-assets-runtime`. Desktop startup prepares the font with Earth and Moon
+imagery, so a source checkout without the bundle fetches it once. Source libraries are provisioned on request.
 
 Target names distinguish delivery profiles where the same binary has different
 packaging owners: `lunica-native`, `luncosim-native`, `lunica-web`, and
