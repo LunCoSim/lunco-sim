@@ -149,8 +149,9 @@ The telemetry browser owns a persistent presentation index. `SignalRegistryPlugi
 coalesced `SignalDescriptorsChanged` notifications for channel admission, metadata changes,
 activation/archive transitions, and removal. Samples and API owner association do not dirty
 browser descriptors. Readers consume notifications independently, including while their panels
-are hidden. On first visibility the browser enumerates scalar identities once; subsequent work
-comes from changed identities and a reverse index of affected owner ancestors. Changes to owner
+are hidden. After scene admission the browser enumerates scalar identities once and prepares
+the index in the background whether or not its panel is visible, so opening Analyze shows
+ready rows without a second scan; subsequent work comes from changed identities and a reverse index of affected owner ancestors. Changes to owner
 labels, hierarchy, or USD paths enqueue only dependent channels after comparing consumed
 facts against committed and in-flight snapshots; rewriting unchanged facts does no work.
 

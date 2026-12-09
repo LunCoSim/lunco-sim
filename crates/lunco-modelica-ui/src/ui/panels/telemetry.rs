@@ -746,7 +746,7 @@ fn render_selected_components_inspector(
     // Collect SetParameter ops while painting; apply via the canvas
     // pipeline (needs `&mut World`) deferred after the egui pass.
     let mut collected_ops: Vec<ModelicaOp> = Vec::new();
-    egui::CollapsingHeader::new(format!("🧩 Selected components ({})", rows.len()))
+    egui::CollapsingHeader::new(format!("Selected components ({})", rows.len()))
         .default_open(true)
         .show(ui, |ui| {
             if editing_class.is_none() {

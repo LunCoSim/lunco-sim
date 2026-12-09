@@ -734,6 +734,7 @@ impl Plugin for LunCoSimUiPlugin {
 fn update_runtime_ui_gates(
     layout: Option<Res<WorkbenchSnapshot>>,
     viewport: Option<Res<lunco_viewport_core::SceneViewport>>,
+    placeholder: Option<Res<ViewportPlaceholder>>,
     overlays: Option<Res<overlays::OverlaySettings>>,
     recording: Option<Res<lunco_capture::screenshot::OfflineRecordingState>>,
     mut gates: ResMut<runtime_ui::RuntimeUiGates>,
@@ -742,13 +743,18 @@ fn update_runtime_ui_gates(
     let changed = !*initialized
         || layout.as_ref().is_some_and(|value| value.is_changed())
         || viewport.as_ref().is_some_and(|value| value.is_changed())
+        || placeholder.as_ref().is_some_and(|value| value.is_changed())
         || overlays.as_ref().is_some_and(|value| value.is_changed())
         || recording.as_ref().is_some_and(|value| value.is_changed());
     if !changed {
         return;
     }
     *initialized = true;
-    let scene_visible = interactive_scene_view(layout.as_deref(), viewport.as_deref());
+    let scene_visible = interactive_scene_view(
+        layout.as_deref(),
+        viewport.as_deref(),
+        placeholder.as_deref(),
+    );
     gates.set("interactive_scene_view", scene_visible);
     let overlay_enabled = overlays.is_some_and(|value| value.view_switcher.unwrap_or(false));
     let recording = recording.is_some_and(|value| value.active);
@@ -765,19 +771,29 @@ fn recording_offline(
 }
 
 /// Shared availability for native and retained scene HUDs, independent of
-/// the identifier of a built-in or Twin-authored perspective.
+/// the identifier of a built-in or Twin-authored perspective. Scene HUDs
+/// appear with the exposed scene: not over the loading backdrop, which the
+/// status bar reports, and not over the empty-scene card.
 fn interactive_scene_view(
     layout: Option<&WorkbenchSnapshot>,
     viewport: Option<&lunco_viewport_core::SceneViewport>,
+    placeholder: Option<&ViewportPlaceholder>,
 ) -> bool {
-    layout.is_some() && viewport.is_some_and(|viewport| viewport.visible)
+    layout.is_some()
+        && viewport.is_some_and(|viewport| viewport.visible && !viewport.is_loading())
+        && placeholder.is_none_or(|placeholder| placeholder.message.is_none())
 }
 
 fn interactive_scene_view_visible(
     layout: Option<Res<WorkbenchSnapshot>>,
     viewport: Option<Res<lunco_viewport_core::SceneViewport>>,
+    placeholder: Option<Res<ViewportPlaceholder>>,
 ) -> bool {
-    interactive_scene_view(layout.as_deref(), viewport.as_deref())
+    interactive_scene_view(
+        layout.as_deref(),
+        viewport.as_deref(),
+        placeholder.as_deref(),
+    )
 }
 
 fn on_runtime_ui_action(

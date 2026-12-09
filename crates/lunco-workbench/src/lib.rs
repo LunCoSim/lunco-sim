@@ -90,7 +90,7 @@ pub(crate) use render::{
     perspective_help_anchor, perspective_switcher_tabs, render_custom_menus, render_edit_menu,
     render_help_menu, render_network_menu, render_perspective_menu, render_settings_menu,
     render_status_bar_inner, render_time_menu, run_menu_callback, scene_camera_is_exposed,
-    top_menu_mode, truncate_title_to_width,
+    top_menu_mode, truncate_title_to_width, vacant_leaf_rect,
 };
 use render::{
     register_graphics_settings_menu, register_workbench_appearance_settings_menu, render_workbench,

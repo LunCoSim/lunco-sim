@@ -89,6 +89,7 @@ fn scene_view_available(ctx: &MenuCtx<'_>) -> bool {
     super::interactive_scene_view(
         ctx.resource::<WorkbenchSnapshot>(),
         ctx.resource::<lunco_viewport_core::SceneViewport>(),
+        ctx.resource::<lunco_workbench_core::presentation::ViewportPlaceholder>(),
     )
 }
 

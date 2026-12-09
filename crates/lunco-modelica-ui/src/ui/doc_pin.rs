@@ -126,12 +126,15 @@ pub fn run_is_in_active_scope<R: lunco_modelica_core::sim_default::ResourceRead>
         .is_some_and(|origin| origin.is_in_active_scope(workspace, replication.as_ref()))
 }
 
-/// `PanelCtx` sibling of [`doc_display_name`].
-pub fn doc_display_name_ctx(ctx: &lunco_workbench_core::PanelCtx, doc: DocumentId) -> String {
+/// Display name of `doc` when it is an open Modelica document. Other
+/// workspace documents (USD, SysML, …) are not Modelica models and have none.
+pub fn modelica_doc_name_ctx(
+    ctx: &lunco_workbench_core::PanelCtx,
+    doc: DocumentId,
+) -> Option<String> {
     ctx.resource::<crate::ui::document_context::ModelicaDocuments>()
         .and_then(|reg| reg.host(doc))
         .map(|host| host.document().origin().display_name())
-        .unwrap_or_else(|| format!("doc#{:?}", doc))
 }
 
 /// Which slot of [`DocPinState`] a header widget toggles.
@@ -167,10 +170,9 @@ pub fn render_pin_header(
         .tokens
         .text_subdued;
 
-    let label = match target {
-        Some(doc) => doc_display_name_ctx(ctx, doc),
-        None => "no document".to_string(),
-    };
+    let label = target
+        .and_then(|doc| modelica_doc_name_ctx(ctx, doc))
+        .unwrap_or_else(|| "no Modelica model".to_string());
     let (icon, hover) = match current_pin {
         Some(_) => (
             "Pinned",
@@ -213,12 +215,4 @@ pub fn render_pin_header(
         };
         ctx.set_resource(state);
     }
-}
-
-pub fn doc_display_name(world: &World, doc: DocumentId) -> String {
-    world
-        .get_resource::<crate::ui::document_context::ModelicaDocuments>()
-        .and_then(|reg| reg.host(doc))
-        .map(|host| host.document().origin().display_name())
-        .unwrap_or_else(|| format!("doc#{:?}", doc))
 }

@@ -285,6 +285,20 @@ pub(crate) fn dock_group_rects(
     (side_rect, right_rect, bottom_rect)
 }
 
+/// The largest laid-out dock leaf that holds no tab: the only work area no
+/// panel paints. Perspective guidance is drawn there and nowhere else.
+pub(crate) fn vacant_leaf_rect(dock: &egui_dock::DockState<TabId>) -> Option<egui::Rect> {
+    dock.main_surface()
+        .iter()
+        .filter_map(|node| match node {
+            egui_dock::Node::Leaf(leaf) if leaf.tabs.is_empty() && leaf.rect.is_positive() => {
+                Some(leaf.rect)
+            }
+            _ => None,
+        })
+        .max_by(|a, b| a.area().total_cmp(&b.area()))
+}
+
 /// Record a docked panel's blocked region into the scene-pick gate.
 ///
 /// `body` is the whole leaf content area the panel was given. What it *blocks*

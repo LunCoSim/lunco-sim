@@ -994,13 +994,13 @@ fn capture_entity_catalog_facts(
     }
 }
 
-/// Notifications are consumed even for hidden tabs. Only changed descriptors
-/// and channels depending on changed hierarchy facts are queued for preparation.
+/// The index is prepared from scene admission whether or not the browser is
+/// visible, so opening it shows ready rows. Only changed descriptors and
+/// channels depending on changed hierarchy facts are queued for preparation.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn prepare_telemetry_catalog(
     mut build: ResMut<TelemetryCatalogBuildState>,
     registry: Option<Res<SignalRegistry>>,
-    workbench: Option<Res<lunco_workbench_core::WorkbenchSnapshot>>,
     mut changes: MessageReader<lunco_signal::SignalDescriptorsChanged>,
     entity_info: Query<(
         Option<&Name>,
@@ -1071,12 +1071,6 @@ pub(crate) fn prepare_telemetry_catalog(
     build.metrics.hierarchy_invalidations += hierarchy_channels.len() as u64;
     for signal in hierarchy_channels {
         build.enqueue(signal);
-    }
-    if workbench
-        .as_deref()
-        .is_some_and(|snapshot| !snapshot.is_panel_visible(TELEMETRY_BROWSER_PANEL_ID))
-    {
-        return;
     }
     if !build.initialized {
         let mut signals: Vec<_> = registry
