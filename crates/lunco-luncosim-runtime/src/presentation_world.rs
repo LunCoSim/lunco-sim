@@ -498,6 +498,303 @@ where
     mirror_component_to_presentation(app, copy::<C>, apply::<C>);
 }
 
+/// One signal's change since the simulation last sent it, keyed by the stable
+/// identity of its owner (`None` for a global signal) and its path.
+struct MirroredSignal {
+    owner: Option<GlobalEntityId>,
+    path: String,
+    change: MirroredSignalChange,
+}
+
+enum MirroredSignalChange {
+    /// The recorder is live: append `samples`, after clearing the window's
+    /// history when the simulation restarted it.
+    Recorded {
+        reset: bool,
+        meta: Option<lunco_signal::SignalMeta>,
+        capacity: usize,
+        samples: Vec<lunco_signal::ScalarSample>,
+    },
+    /// The simulation retired the recorder.
+    Removed,
+}
+
+impl MirroredSignal {
+    /// Fold a later change of the same signal into this one.
+    fn merge(&mut self, later: MirroredSignalChange) {
+        let merged = match (
+            std::mem::replace(&mut self.change, MirroredSignalChange::Removed),
+            later,
+        ) {
+            (
+                MirroredSignalChange::Recorded {
+                    reset,
+                    meta,
+                    mut samples,
+                    ..
+                },
+                MirroredSignalChange::Recorded {
+                    reset: later_reset,
+                    meta: later_meta,
+                    capacity,
+                    samples: later_samples,
+                },
+            ) if !later_reset => {
+                samples.extend(later_samples);
+                let excess = samples.len().saturating_sub(capacity);
+                samples.drain(..excess);
+                MirroredSignalChange::Recorded {
+                    reset,
+                    meta: later_meta.or(meta),
+                    capacity,
+                    samples,
+                }
+            }
+            (MirroredSignalChange::Recorded { .. } | MirroredSignalChange::Removed, later) => {
+                match later {
+                    MirroredSignalChange::Recorded {
+                        meta,
+                        capacity,
+                        samples,
+                        ..
+                    } => MirroredSignalChange::Recorded {
+                        reset: true,
+                        meta,
+                        capacity,
+                        samples,
+                    },
+                    MirroredSignalChange::Removed => MirroredSignalChange::Removed,
+                }
+            }
+        };
+        self.change = merged;
+    }
+}
+
+/// What the simulation last sent for one of its signals.
+struct SentSignal {
+    owner: Option<GlobalEntityId>,
+    last_time: Option<f64>,
+    meta: Option<lunco_signal::SignalMeta>,
+    seen: bool,
+}
+
+/// Mirror the simulation's live scalar recorders into the presentation
+/// World's [`lunco_signal::SignalRegistry`], so its plots read the histories
+/// the simulation records. Each publication carries the samples recorded
+/// since the last one, metadata changes and retired recorders; the window
+/// resolves owners by [`GlobalEntityId`].
+pub fn mirror_signals_to_presentation(app: &mut App) {
+    app.add_systems(
+        Last,
+        send_mirrored_signals.before(publish_presentation_feed),
+    );
+}
+
+fn send_mirrored_signals(
+    registry: Res<lunco_signal::SignalRegistry>,
+    ids: Query<&GlobalEntityId>,
+    mut sent: Local<HashMap<lunco_signal::SignalRef, SentSignal>>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    if !registry.is_changed() {
+        return;
+    }
+    let mut rows = Vec::new();
+    for state in sent.values_mut() {
+        state.seen = false;
+    }
+    for (signal, history) in registry.iter_scalar() {
+        if !registry.is_active(signal) {
+            continue;
+        }
+        let owner = if signal.entity == Entity::PLACEHOLDER {
+            None
+        } else {
+            // A recorder on an entity with no stable identity has no
+            // presentation counterpart.
+            let Ok(id) = ids.get(signal.entity) else {
+                continue;
+            };
+            Some(*id)
+        };
+        let state = sent.entry(signal.clone()).or_insert_with(|| SentSignal {
+            owner,
+            last_time: None,
+            meta: None,
+            seen: false,
+        });
+        state.seen = true;
+        if state.owner != owner {
+            rows.push(MirroredSignal {
+                owner: state.owner,
+                path: signal.path.clone(),
+                change: MirroredSignalChange::Removed,
+            });
+            state.owner = owner;
+            state.last_time = None;
+        }
+        let back = history.back().map(|sample| sample.time);
+        let reset = state.last_time.is_none()
+            || match (state.last_time, back) {
+                (Some(last), Some(back)) => back < last,
+                (Some(last), None) => last > f64::NEG_INFINITY,
+                _ => false,
+            };
+        let samples: Vec<_> = if reset {
+            history.iter().copied().collect()
+        } else if back > state.last_time {
+            let last = state.last_time.unwrap_or(f64::NEG_INFINITY);
+            history
+                .iter()
+                .filter(|sample| sample.time > last)
+                .copied()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let meta = registry.meta(signal).cloned();
+        let meta_changed = meta.is_some() && meta != state.meta;
+        if !reset && samples.is_empty() && !meta_changed {
+            continue;
+        }
+        if let Some(sample) = samples.last() {
+            state.last_time = Some(sample.time);
+        } else if reset {
+            state.last_time = Some(f64::NEG_INFINITY);
+        }
+        if meta_changed {
+            state.meta = meta.clone();
+        }
+        rows.push(MirroredSignal {
+            owner,
+            path: signal.path.clone(),
+            change: MirroredSignalChange::Recorded {
+                reset,
+                meta: meta.filter(|_| meta_changed),
+                capacity: history.capacity,
+                samples,
+            },
+        });
+    }
+    sent.retain(|signal, state| {
+        if !state.seen {
+            rows.push(MirroredSignal {
+                owner: state.owner,
+                path: signal.path.clone(),
+                change: MirroredSignalChange::Removed,
+            });
+        }
+        state.seen
+    });
+    if rows.is_empty() {
+        return;
+    }
+    feed.send(FeedMessage::Apply(FeedApply(Box::new(
+        move |world: &mut World| apply_mirrored_signals(world, rows),
+    ))));
+}
+
+/// Mirrored signal changes whose owner the presentation World has not bound
+/// yet, merged per signal so they stay within its recorder capacity.
+#[derive(Resource, Default)]
+struct PendingMirroredSignals(HashMap<(GlobalEntityId, String), MirroredSignal>);
+
+fn apply_mirrored_signals(world: &mut World, rows: Vec<MirroredSignal>) {
+    if !world.contains_resource::<PendingMirroredSignals>() {
+        world.init_resource::<PendingMirroredSignals>();
+        world.add_observer(apply_mirrored_signals_on_bind);
+    }
+    if !world.contains_resource::<lunco_signal::SignalRegistry>() {
+        error!("[presentation] mirrored signals arrived without a SignalRegistry");
+        return;
+    }
+    world.resource_scope(|world, mut registry: Mut<lunco_signal::SignalRegistry>| {
+        for row in rows {
+            let Some(id) = row.owner else {
+                apply_mirrored_signal(&mut registry, Entity::PLACEHOLDER, row);
+                continue;
+            };
+            match world
+                .resource::<lunco_api::ApiEntityRegistry>()
+                .resolve(&id)
+            {
+                Some(entity) => apply_mirrored_signal(&mut registry, entity, row),
+                None => {
+                    let mut pending = world.resource_mut::<PendingMirroredSignals>();
+                    match pending.0.entry((id, row.path.clone())) {
+                        std::collections::hash_map::Entry::Occupied(mut held) => {
+                            held.get_mut().merge(row.change)
+                        }
+                        std::collections::hash_map::Entry::Vacant(slot) => {
+                            slot.insert(row);
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn apply_mirrored_signal(
+    registry: &mut lunco_signal::SignalRegistry,
+    entity: Entity,
+    row: MirroredSignal,
+) {
+    let signal = lunco_signal::SignalRef::new(entity, row.path);
+    match row.change {
+        MirroredSignalChange::Recorded {
+            reset,
+            meta,
+            capacity,
+            samples,
+        } => {
+            registry.admit_scalar(&signal, capacity, usize::MAX);
+            if reset {
+                registry.clear_history(&signal);
+            }
+            if let Some(meta) = meta {
+                registry.update_meta(signal.clone(), meta);
+            }
+            if let Some(owner) = row.owner {
+                registry.associate_global_owner(&signal, owner);
+            }
+            for sample in samples {
+                registry.push_scalar_with_capacity(
+                    signal.clone(),
+                    sample.time,
+                    sample.value,
+                    capacity,
+                );
+            }
+        }
+        MirroredSignalChange::Removed => registry.remove_signal(&signal),
+    }
+}
+
+fn apply_mirrored_signals_on_bind(bound: On<Insert<GlobalEntityId>>, mut commands: Commands) {
+    let entity = bound.entity;
+    commands.queue(move |world: &mut World| {
+        let Some(id) = world.get::<GlobalEntityId>(entity).copied() else {
+            return;
+        };
+        let mut pending = world.resource_mut::<PendingMirroredSignals>();
+        let held: Vec<_> = pending
+            .0
+            .extract_if(|(owner, _), _| *owner == id)
+            .map(|(_, row)| row)
+            .collect();
+        if held.is_empty() {
+            return;
+        }
+        let Some(mut registry) = world.get_resource_mut::<lunco_signal::SignalRegistry>() else {
+            return;
+        };
+        for row in held {
+            apply_mirrored_signal(&mut registry, entity, row);
+        }
+    });
+}
 /// Rows of a mirrored component whose identity the presentation World has
 /// not bound yet, and how to apply them.
 #[derive(Resource)]

@@ -519,7 +519,7 @@ the stage that moves it.
       while none is mirrored. Remaining: readiness, fault and
       script-retirement events (the guided HUD retires a script's card when
       its `ScriptedModel` is removed), forwarded by the GUI host for its
-      window consumers; clocks; Modelica rows and telemetry signals;
+      window consumers; clocks; Modelica rows;
       celestial bodies and mirrored collider shapes for camera and placement
       casts. Until the collider shapes arrive, the spawn and terrain-brush
       ghosts run only in a World with `ColliderTrees`
@@ -638,6 +638,10 @@ the stage that moves it.
       looks. The application presentation (`lunco_luncosim_presentation`)
       runs in the window with replicas of the simulation's
       `SceneTransitionCoordinator`, `RuntimeFaults` and `TerrainGenStatus`.
+      `mirror_signals_to_presentation` carries each live scalar recorder's
+      new samples, metadata and retirement, keyed by its owner's
+      `GlobalEntityId`, into the window's `SignalRegistry`, which its plots
+      read.
       The host states how it presents a simulation
       (`SimulationPresentation`): the split simulation is presented by a
       window, so its scenarios run attended and their presentation commands

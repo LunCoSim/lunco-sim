@@ -743,6 +743,8 @@ fn run_split_gui(
             );
             // The Behaviour Editor presents the simulation's scripts.
             lunco_luncosim_runtime::mirror_scripts_to_presentation(app);
+            // The window's plots read the histories the simulation records.
+            lunco_luncosim_runtime::mirror_signals_to_presentation(app);
             // The window draws the terrain surfaces the simulation built.
             lunco_luncosim_runtime::mirror_component_to_presentation(
                 app,

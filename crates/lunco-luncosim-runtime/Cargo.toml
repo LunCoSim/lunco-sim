@@ -46,6 +46,7 @@ lunco-settings = { path = "../lunco-settings" }
 lunco-telemetry = { path = "../lunco-telemetry" }
 lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }
 lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core" }
+lunco-signal = { path = "../lunco-signal" }
 lunco-scripting-rhai = { path = "../lunco-scripting-rhai" }
 lunco-scripting-rhai-runtime = { path = "../lunco-scripting-rhai-runtime" }
 lunco-scripting-rhai-world = { path = "../lunco-scripting-rhai-world" }

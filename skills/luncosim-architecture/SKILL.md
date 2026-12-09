@@ -582,7 +582,8 @@ Simulation facts a window projection reads cross the feed in order:
 `forward_event_to_presentation` for an event, and
 `mirror_component_to_presentation` (or `mirror_component_copy_to_presentation`)
 for a component, sent to the window entity with the same `GlobalEntityId`
-and held until that prim is projected. A plugin whose systems read no
+and held until that prim is projected. `mirror_signals_to_presentation` carries
+recorded signal samples into the window's `SignalRegistry` the same way. A plugin whose systems read no
 simulation input (`CelestialScenePlugin`, `EnvironmentLightingPlugin`,
 `UsdShaderPlugin`) runs in the window from those replicas; its simulation
 half (`CelestialPlugin`, `EnvironmentPlugin`, `ShaderPortsPlugin`) stays in
