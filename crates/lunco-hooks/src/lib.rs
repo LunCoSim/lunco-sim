@@ -897,6 +897,14 @@ pub struct HookRegistry {
     inner: Arc<HookRegistryState>,
 }
 
+/// The registry that holds the active Twin's installed policy hooks. The App
+/// that loads Twin policies publishes its own [`HookRegistry`] handle here; a
+/// presentation World that presents another World's Twin holds that World's
+/// handle, so its presentation consumers invoke the Twin's hooks.
+#[derive(Clone)]
+#[cfg_attr(feature = "bevy", derive(bevy_ecs::resource::Resource))]
+pub struct TwinHookRegistry(pub HookRegistry);
+
 #[derive(Default)]
 struct HookRegistryState {
     hooks: RwLock<HashMap<String, Arc<RegisteredHook>>>,

@@ -360,8 +360,8 @@ fn scenario_owner_is_held(world: &World, entity: Entity, held_roots: &[Entity]) 
 pub struct ScriptAuthority(pub Option<SessionId>);
 
 /// Resolve whether this run is [`Attended`](ScenarioAudience::Attended) from
-/// application facts. The UI adapter supplies window presence; headless hosts
-/// can pass `false` without depending on Bevy's window subsystem.
+/// application facts. The host states whether a window presents the run,
+/// from its own App or from a presentation World.
 pub fn scenario_audience(window_present: bool, override_value: Option<&str>) -> ScenarioAudience {
     match override_value {
         Some("1") | Some("true") => ScenarioAudience::Unattended,
@@ -369,21 +369,6 @@ pub fn scenario_audience(window_present: bool, override_value: Option<&str>) -> 
         _ if !window_present => ScenarioAudience::Unattended,
         _ => ScenarioAudience::Attended,
     }
-}
-
-/// Resolve the audience at startup for windowed hosts. The `window-audience`
-/// feature is opt-in so the generic scripting host remains window-free in
-/// headless builds.
-#[cfg(feature = "window-audience")]
-pub fn resolve_scenario_audience(
-    windows: Query<(), With<Window>>,
-    mut audience: ResMut<ScenarioAudience>,
-) {
-    *audience = scenario_audience(
-        !windows.is_empty(),
-        std::env::var("LUNCO_SCENARIO_UNATTENDED").ok().as_deref(),
-    );
-    info!("[scenario] audience: {:?}", *audience);
 }
 
 /// Which network peers execute a scenario's lifecycle hooks. Default

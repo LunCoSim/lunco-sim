@@ -59,6 +59,12 @@ impl Plugin for LunCoScriptingRhaiRuntimePlugin {
             .get_resource_or_init::<lunco_tools::ToolRegistry>()
             .clone();
         lunco_scripting_rhai_world::tool_libs::register_native_builtins(&tools);
+        // Twin policies install into this App's registry.
+        let hooks = app
+            .world_mut()
+            .get_resource_or_init::<lunco_hooks::HookRegistry>()
+            .clone();
+        app.insert_resource(lunco_hooks::TwinHookRegistry(hooks));
         app.init_resource::<lunco_doc_bevy::DocumentDiagnostics>()
             .init_resource::<lunco_scripting_rhai_world::policy::PendingTwinPolicyLoad>()
             .init_resource::<lunco_scripting_rhai_world::policy::PendingTwinAssetMounted>()
@@ -69,27 +75,29 @@ impl Plugin for LunCoScriptingRhaiRuntimePlugin {
         #[cfg(feature = "native-plugins")]
         app.init_resource::<lunco_scripting_rhai_world::native_plugins::NativeTwinPlugins>();
         app.add_observer(lunco_scripting_rhai_world::policy::handle_application_json_scope_loading)
-        .add_observer(lunco_scripting_rhai_world::policy::handle_application_json_scope_changed)
-        .add_observer(lunco_scripting_rhai_world::policy::handle_application_scene_asset_lifecycle)
-        .add_observer(lunco_scripting_rhai_world::policy::sync_policies_on_twin_added)
-        .add_observer(lunco_scripting_rhai_world::policy::plan_twin_asset_loading)
-        .add_observer(lunco_scripting_rhai_world::policy::wind_down_policies_on_twin_closed)
-        .add_systems(
-            PreUpdate,
-            lunco_scripting_rhai_world::policy::poll_pending_twin_policy_load
-                .in_set(lunco_core::RuntimeCycleSet::Lifecycle),
-        )
-        .register_deferred_command::<commands::RunRhai>()
-        .register_deferred_command::<commands::RunRhaiTool>()
-        .register_deferred_command::<commands::RunRhaiToolHook>()
-        .insert_resource(lunco_scripting::scenario::ScenarioDriver::with_runtime(
-            lunco_scripting_rhai_world::world_bridge::RhaiScenarioRuntime::new(tools),
-        ))
-        .add_observer(
-            lunco_scripting::scenario::ScenarioDriver::<
-                lunco_scripting_rhai_world::world_bridge::RhaiScenarioRuntime,
-            >::retire_removed_model,
-        );
+            .add_observer(lunco_scripting_rhai_world::policy::handle_application_json_scope_changed)
+            .add_observer(
+                lunco_scripting_rhai_world::policy::handle_application_scene_asset_lifecycle,
+            )
+            .add_observer(lunco_scripting_rhai_world::policy::sync_policies_on_twin_added)
+            .add_observer(lunco_scripting_rhai_world::policy::plan_twin_asset_loading)
+            .add_observer(lunco_scripting_rhai_world::policy::wind_down_policies_on_twin_closed)
+            .add_systems(
+                PreUpdate,
+                lunco_scripting_rhai_world::policy::poll_pending_twin_policy_load
+                    .in_set(lunco_core::RuntimeCycleSet::Lifecycle),
+            )
+            .register_deferred_command::<commands::RunRhai>()
+            .register_deferred_command::<commands::RunRhaiTool>()
+            .register_deferred_command::<commands::RunRhaiToolHook>()
+            .insert_resource(lunco_scripting::scenario::ScenarioDriver::with_runtime(
+                lunco_scripting_rhai_world::world_bridge::RhaiScenarioRuntime::new(tools),
+            ))
+            .add_observer(
+                lunco_scripting::scenario::ScenarioDriver::<
+                    lunco_scripting_rhai_world::world_bridge::RhaiScenarioRuntime,
+                >::retire_removed_model,
+            );
 
         let sources = app
             .world()

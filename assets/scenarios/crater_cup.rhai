@@ -258,6 +258,7 @@ fn on_start(me, ctx) {
     this.scored = [];
     this.start_time = ();
     this.time = ();
+    this.grid_read = ();
     this.mode = "overview";
     this.sunward = false;
     this.running = true;
@@ -265,7 +266,7 @@ fn on_start(me, ctx) {
     this.drive_hint_seen = false;
     this.inspection=""; this.last_hint="";
     for event in ["scene.activate","crater_relay.phase","cmd:AcquireControl","cmd:ReleaseControlSource",
-                  "cmd:ReleaseControlClaim","SENSOR_ENTER","crater_cup.graph_opened","tutorial.action"] {subscribe(event);}
+                  "cmd:ReleaseControlClaim","SENSOR_ENTER","crater_cup.graph_opened","tutorial.action","query_answered"] {subscribe(event);}
     this.subjects = #{mine:find_path("/World/Miner"),tail:find_path("/World/Tailings"),fuel:find_path("/World/Tanker"),
         lander:find_path("/World/HopperLander"),scout:find_path(SCOUT),comet:find_path(COMET),
         works:find_path(LINE),overview:find_path("/World/RelayPlant")};
@@ -334,7 +335,15 @@ fn on_event(me, evt, ctx) {
         return;
     }
     if evt.name == "crater_cup.graph_opened" && this.plots_visible && evt.value == this.mode {
-        for grid in query("InspectSignalGrid", #{}).grids {
+        // The window serves the grid's plot identities.
+        this.grid_read = request_query("InspectSignalGrid", #{});
+        return;
+    }
+    if evt.name == "query_answered" && evt.value == this.grid_read {
+        this.grid_read = ();
+        let answer = query_answer(evt.value);
+        if answer.ok != true { throw "InspectSignalGrid failed: " + answer; }
+        for grid in answer.data.grids {
             if grid.grid != 1 { continue; }
             for plot in grid.plots {
                 required(cmd("ConfigureLinePlot", #{plot:plot, line_width:2.0, text_size:13.0,

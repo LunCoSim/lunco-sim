@@ -43,7 +43,6 @@ lunco-api = { path = "../lunco-api", optional = true }
 
 [features]
 default = []
-window-audience = ["bevy/bevy_window"]
 rhai = [
     "dep:serde_json",
     "dep:lunco-hooks",

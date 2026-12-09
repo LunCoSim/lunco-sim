@@ -375,9 +375,25 @@ fn answer_query(world: &mut World, caller: QueryCaller, result: ApiQueryResult) 
             world
                 .get_resource_or_init::<QueryAnswers>()
                 .insert(id, QueryAnswer::Answered(result));
+            // Scripts wait on the `query_answered` event rather than polling.
+            world.trigger(lunco_telemetry_core::OrderedTelemetryEvent(
+                lunco_telemetry_core::TelemetryEvent {
+                    name: QUERY_ANSWERED_EVENT.to_owned(),
+                    source: 0,
+                    severity: lunco_telemetry_core::Severity::Info,
+                    data: lunco_telemetry_core::TelemetryValue::U64(id),
+                    timestamp: 0.0,
+                    sim_secs: 0.0,
+                    sim_tick: 0,
+                },
+            ));
         }
     }
 }
+
+/// The ordered telemetry event raised when an in-process query request is
+/// answered; its value is the request id from [`request_query`].
+pub const QUERY_ANSWERED_EVENT: &str = "query_answered";
 
 /// The World that owns a registered command.
 pub fn command_owner(registration: &bevy::reflect::TypeRegistration) -> Option<WorldOwner> {

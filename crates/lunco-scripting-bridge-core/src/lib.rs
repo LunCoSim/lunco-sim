@@ -40,7 +40,7 @@ use std::{
     collections::HashSet,
 };
 
-use lunco_api::discovery::find_api_command;
+use lunco_api::discovery::{ApiCommandLookupError, find_api_command};
 use lunco_api::executor::{
     ApiCommandEvent, authz_target_gids_value, command_result_value, validate_command_params_value,
 };
@@ -1162,33 +1162,53 @@ pub fn cmd_value(name: &str, params: ApiValue) -> ApiValue {
         let type_registry = world.resource::<AppTypeRegistry>().clone();
         let type_reg = type_registry.read();
         let visibility = world.get_resource::<ApiVisibility>();
-        let registration = match find_api_command(&type_reg, name, visibility) {
-            Ok(registration) => registration,
+        // A window-owned command this World has no type for is dispatched to
+        // the window World that serves it, which validates its parameters.
+        let routed = world
+            .get_resource::<lunco_api::route::CommandRoute>()
+            .is_some_and(|route| route.routes_window_command(name));
+        let (params, target_gids) = match find_api_command(&type_reg, name, visibility) {
+            Ok(registration) => {
+                let params = match bind_execution_twin_identity(params, registration) {
+                    Ok(params) => params,
+                    Err(error) => return command_result_error(id, "rejected", error),
+                };
+                let Some(entity_registry) = world.get_resource::<ApiEntityRegistry>() else {
+                    return command_result_error(
+                        id,
+                        "failed",
+                        "API entity registry is unavailable",
+                    );
+                };
+                if let Err(error) = validate_command_params_value(
+                    name,
+                    &params,
+                    registration,
+                    &type_reg,
+                    entity_registry,
+                ) {
+                    return command_result_error(id, "rejected", error);
+                }
+                drop(type_reg);
+                let target_gids = match command_target_gids(world, name, &params) {
+                    Ok(target_gids) => target_gids,
+                    Err(error) => return command_result_error(id, "rejected", error),
+                };
+                if let Err(error) = validate_simulation_target_dependency(world, &target_gids, name)
+                {
+                    return command_result_error(id, "rejected", error);
+                }
+                (params, target_gids)
+            }
+            Err(ApiCommandLookupError::NotFound | ApiCommandLookupError::NotApiCommand)
+                if routed =>
+            {
+                (params, Vec::new())
+            }
             Err(error) => {
                 return command_result_error(id, "rejected", error.message(name));
             }
         };
-        let params = match bind_execution_twin_identity(params, registration) {
-            Ok(params) => params,
-            Err(error) => return command_result_error(id, "rejected", error),
-        };
-        let Some(entity_registry) = world.get_resource::<ApiEntityRegistry>() else {
-            return command_result_error(id, "failed", "API entity registry is unavailable");
-        };
-        if let Err(error) =
-            validate_command_params_value(name, &params, registration, &type_reg, entity_registry)
-        {
-            return command_result_error(id, "rejected", error);
-        }
-        drop(type_reg);
-
-        let target_gids = match command_target_gids(world, name, &params) {
-            Ok(target_gids) => target_gids,
-            Err(error) => return command_result_error(id, "rejected", error),
-        };
-        if let Err(error) = validate_simulation_target_dependency(world, &target_gids, name) {
-            return command_result_error(id, "rejected", error);
-        }
 
         // Client-targeted scenario on a predicting client: allow ONLY the
         // client-local surface (HUD / notifications / camera). Anything else is

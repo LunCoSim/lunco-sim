@@ -596,7 +596,8 @@ list, or it keeps running in the simulation App. The same list names the
 queries the window World serves; the window end routes any query it has no
 provider for. Routed queries are answered asynchronously: transports on their
 correlation, in-process callers through `request_query`/`QueryAnswers` (Rhai
-`request_query`/`query_answer`). The blocking `query()` rejects them.
+`request_query`/`query_answer`, announced by the `query_answered` event). The
+blocking `query()` rejects them.
 See [`63`](../../docs/architecture/63-simulation-thread-ownership.md) §6.
 
 ### Runtime scopes, cycles, and publication boundaries

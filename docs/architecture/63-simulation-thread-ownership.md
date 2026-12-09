@@ -412,8 +412,12 @@ the stage that moves it.
      with `lunco_api::request_query` and reads `QueryAnswers`, bounded like
      `CommandResults`, under its own id; Rhai uses `request_query(name,
      params)` and `query_answer(id)`, which is `pending` until the answer
-     arrives. The blocking `query()` rejects a routed query because it cannot
-     wait for the other World. A closed route fails waiting queries.
+     arrives; the `query_answered` event, whose value is the request id,
+     announces it, so a script subscribes instead of polling. The blocking
+     `query()` rejects a routed query because it cannot wait for the other
+     World. A closed route fails waiting queries. A script's `cmd()` of a
+     window command the simulation has no type for routes it like an API
+     call, and the window validates its parameters.
    - Stall. The window-owned `StallPresentationWorld { seconds }` command
      is handled by the presentation World, which validates it and holds its
      thread for up to ten seconds; the simulation only routes it. The status
@@ -634,6 +638,11 @@ the stage that moves it.
       looks. The application presentation (`lunco_luncosim_presentation`)
       runs in the window with replicas of the simulation's
       `SceneTransitionCoordinator`, `RuntimeFaults` and `TerrainGenStatus`.
+      The host states how it presents a simulation
+      (`SimulationPresentation`): the split simulation is presented by a
+      window, so its scenarios run attended and their presentation commands
+      reach the window; a headless host acknowledges them without effect,
+      and offscreen recording runs them unattended.
 
       Not yet in the window World: USD `timeSamples` animation, whose sampler
       would share an animated body's pose with the snapshot mirror; scattered

@@ -644,7 +644,9 @@ internal typed presentation intent.
 `workbench.perspectives.twin(facts)` returns additional Twin tasks. Install the
 latter through the existing indexed `scope = "twin"` policy manifest. Its
 local ids are registered as `twin/<id>` and may be selected by the manifest's
-`default_perspective`. Personal saved selection takes precedence over that
+`default_perspective`. The workbench invokes the Twin hook through
+`TwinHookRegistry`, the registry of the App that loads Twin policies; a
+presentation World holds the simulation's handle. Personal saved selection takes precedence over that
 authored default; an explicit host launch selection takes precedence over both.
 An explicit task navigation issued during startup takes precedence over late
 restoration and preserves its current dock.

@@ -7,7 +7,7 @@
 use bevy::asset::{AssetMetaCheck, AssetPlugin};
 use bevy::prelude::*;
 use lunco_luncosim_core::AppExit;
-use lunco_luncosim_runtime::LunCoSimRuntimePlugin;
+use lunco_luncosim_runtime::{LunCoSimRuntimePlugin, SimulationPresentation};
 use lunco_luncosim_services::ScenePath;
 use lunco_luncosim_simulation::LunCoSimSimulationPlugin;
 
@@ -731,6 +731,16 @@ fn run_split_gui(
             >(app);
             // The simulation owns the Twins and documents the window lists.
             lunco_luncosim_runtime::mirror_workspace_to_presentation(app);
+            // Window surfaces bind authored actions to the simulation's
+            // script tools; the handle shares its registry.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_tools::ToolRegistry>(
+                app,
+            );
+            // Window consumers such as the workbench's Twin perspectives
+            // invoke the hooks the simulation's Twin policies installed.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_hooks::TwinHookRegistry>(
+                app,
+            );
             // The Behaviour Editor presents the simulation's scripts.
             lunco_luncosim_runtime::mirror_scripts_to_presentation(app);
             // The window draws the terrain surfaces the simulation built.
@@ -747,6 +757,9 @@ fn run_split_gui(
             // The window draws the labels and markers the simulation projected.
             lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
                 lunco_usd_bevy_scene::billboard::UsdBillboard,
+            >(app);
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_usd_bevy_scene::billboard::BillboardViewText,
             >(app);
             lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
                 lunco_render::ScreenConstantMarker,
@@ -958,6 +971,11 @@ fn build_gui_app_with_profile(
     app.insert_resource(ClearColor(Color::srgb_u8(0x1a, 0x1a, 0x1a)));
     app.add_plugins(LunCoSimRuntimePlugin {
         headless: false,
+        presentation: if offscreen {
+            SimulationPresentation::Recorded
+        } else {
+            SimulationPresentation::Window
+        },
         startup_scene,
     });
     crate::render_settings::register(&mut app);

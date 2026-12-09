@@ -254,7 +254,8 @@ other World serves cannot be read with the blocking `query()`, which rejects
 it: `let id = request_query(name, #{ ... })`, then poll `query_answer(id)`
 until `status` is no longer `pending` (`ok`/`data` on success, the `query()`
 failure value otherwise). `request_query` also answers a query this World
-serves, at once.
+serves, at once. Production scenarios do not poll: they subscribe to
+`query_answered`, whose value is the request id, and read the answer there.
 The simulation outruns it, so bound presentation waits
 with `clock_snapshot().wall_elapsed_s`, not ticks. The `presentation_world`
 gate covers follow, stall, recovery, mirrored runtime edits (replayed op and

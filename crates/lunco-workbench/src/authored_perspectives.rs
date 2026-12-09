@@ -35,6 +35,7 @@ lunco_hooks::declare_hook! {
 struct Revision {
     capabilities: u64,
     policy: u64,
+    twin_policy: Option<u64>,
     twin: Option<u64>,
     document: Option<u64>,
     scene: Option<u64>,
@@ -202,10 +203,12 @@ fn compose(
     mut status: ResMut<lunco_status_core::status_bus::StatusBus>,
     mut admission: ResMut<PerspectiveAdmission>,
     hooks: Res<lunco_hooks::HookRegistry>,
+    twin_hooks: Option<Res<lunco_hooks::TwinHookRegistry>>,
 ) {
     let revision = Revision {
         capabilities: layout.capability_revision,
         policy: hooks.generation(),
+        twin_policy: twin_hooks.as_ref().map(|twin| twin.0.generation()),
         twin: workspace
             .as_ref()
             .and_then(|w| w.active_twin)
@@ -229,7 +232,10 @@ fn compose(
     // Dropping a task cannot interrupt an invocation already running on a pool.
     if state.observed.as_ref() != Some(&revision) && state.job.is_none() {
         let defaults = hooks.get(DEFAULTS);
-        let twin = revision.twin.and_then(|_| hooks.get(TWIN));
+        let twin = revision
+            .twin
+            .and(twin_hooks.as_ref())
+            .and_then(|twin| twin.0.get(TWIN));
         let input = facts(&layout, &revision);
         let twin_id = revision.twin;
         let scene_generation = revision.scene;
@@ -686,6 +692,9 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
         let revision = Revision {
             capabilities: layout.capability_revision,
             policy: world.resource::<lunco_hooks::HookRegistry>().generation(),
+            twin_policy: world
+                .get_resource::<lunco_hooks::TwinHookRegistry>()
+                .map(|twin| twin.0.generation()),
             twin: workspace.and_then(|w| w.active_twin).map(|id| id.raw()),
             document: workspace.and_then(|w| w.active_document).map(|id| id.raw()),
             scene: world

@@ -146,7 +146,7 @@ lunco-scene-commands = { path = "../lunco-scene-commands", optional = true }
 lunco-scene-camera = { path = "../lunco-scene-camera", optional = true }
 lunco-scene-selection = { path = "../lunco-scene-selection" }
 lunco-scene-catalog = { path = "../lunco-scene-catalog" }
-lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["window-audience", "rhai"] }
+lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }
 lunco-scripting-rhai-core = { path = "../lunco-scripting-rhai-core" }
 lunco-scripting-rhai-runtime = { path = "../lunco-scripting-rhai-runtime" }
 lunco-scripting-rhai-world = { path = "../lunco-scripting-rhai-world" }
