@@ -303,7 +303,8 @@ normalized collision gets an ordinal. The full USD path remains the typed
 selection value and hover/diagnostic text. Rhai owns selection policy
 (`set_camera(name)`) and can read the fact with `get_exposure(...)`; HUI/CSS
 owns rendering. Camera status uses the `interactive_scene_view` host gate,
-which follows the main viewport rather than a fixed perspective ID. Native camera windows, image controls and graph HUDs share that visibility condition. Keep
+which follows the main viewport rather than a fixed perspective ID and stays
+closed during the loading backdrop and the empty-scene card. Native camera windows, image controls and graph HUDs share that visibility condition. Keep
 Twin-authored floating panels clear of the selector. Camera status emits `CameraSelectionStatusChanged` after its
 camera/viewport lifecycle projection changes, and the exposure observer
 consumes that event. The UI is revision-gated. Do not add a Rhai `on_tick`
