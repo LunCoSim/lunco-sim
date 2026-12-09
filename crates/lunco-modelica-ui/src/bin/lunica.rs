@@ -85,7 +85,10 @@ fn main() {
     let headless = false;
 
     let mut app = App::new();
-    if let Err(error) = lunco_assets_runtime::register_lunco_asset_sources(&mut app) {
+    if let Err(error) = lunco_assets_runtime::register_lunco_asset_sources(
+        &mut app,
+        lunco_assets_core::TwinRoots::default(),
+    ) {
         eprintln!("lunica startup failed: {error}");
         std::process::exit(1);
     }

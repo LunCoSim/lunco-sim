@@ -952,7 +952,8 @@ pub(crate) struct DemVisualTargetRes(pub(crate) usize);
 /// built: the composed surface oracle and its visual settings. A World that
 /// renders but builds no DEM installs it on the terrain prim, and
 /// [`TerrainSurfaceVisualizationPlugin`](crate::TerrainSurfaceVisualizationPlugin)
-/// streams the visual tiles from it.
+/// streams the visual tiles from it, or builds the static visual mesh of a
+/// terrain that does not stream.
 #[derive(Clone)]
 pub struct TerrainVisualSource {
     oracle: std::sync::Arc<crate::oracle::SurfaceOracle>,
@@ -979,9 +980,8 @@ impl TerrainVisualSource {
     }
 
     /// Install `source` on a presentation terrain, or retire the terrain's
-    /// visual products when it is `None`. A terrain the simulation built
-    /// without streamed tiles carries its visual mesh in the simulation
-    /// World only, so the presentation World reports it.
+    /// visual products when it is `None`. A streaming terrain streams its
+    /// tiles; any other builds its static visual mesh off-thread.
     pub fn apply(terrain: &mut EntityWorldMut, source: Option<Self>) {
         let Some(source) = source else {
             terrain.remove::<(
@@ -989,23 +989,22 @@ impl TerrainVisualSource {
                 DemVisualTargetRes,
                 DemTerrainSurface,
                 crate::stream_viz::TerrainLodViz,
+                TerrainStaticVisual,
+                TerrainStaticVisualTask,
+                Mesh3d,
             )>();
             return;
         };
-        if !source.lod_viz {
-            error!(
-                "[dem-terrain] terrain {} does not stream visual tiles; its static mesh \
-                 exists only in the simulation World and is not drawn",
-                terrain.id()
-            );
-            return;
-        }
         terrain.insert((
             DemTerrainSurface,
             crate::oracle::DemHeightField(source.oracle),
         ));
         if let Some(res) = source.visual_target_res {
             terrain.insert(DemVisualTargetRes(res));
+        }
+        if !source.lod_viz {
+            terrain.insert(TerrainStaticVisual);
+            return;
         }
         if !terrain.contains::<crate::stream_viz::TerrainLodViz>() {
             terrain.insert((
@@ -1015,6 +1014,76 @@ impl TerrainVisualSource {
                 crate::stream_viz::TerrainNodeGeometry::default(),
             ));
         }
+    }
+}
+
+/// A presentation terrain drawn with one static visual mesh, built from its
+/// mirrored oracle.
+#[derive(Component)]
+pub(crate) struct TerrainStaticVisual;
+
+/// The static visual mesh of a [`TerrainStaticVisual`] terrain, in flight.
+#[derive(Component)]
+pub(crate) struct TerrainStaticVisualTask(Task<MeshData>);
+
+/// Build the static visual mesh of each presentation terrain whose oracle
+/// changed, off-thread; a newer oracle replaces (and cancels) the build.
+pub(crate) fn start_static_terrain_visuals(
+    mut commands: Commands,
+    terrains: Query<
+        (
+            Entity,
+            &crate::oracle::DemHeightField,
+            Option<&DemVisualTargetRes>,
+        ),
+        (
+            With<TerrainStaticVisual>,
+            Or<(
+                Changed<crate::oracle::DemHeightField>,
+                Added<TerrainStaticVisual>,
+            )>,
+        ),
+    >,
+) {
+    for (entity, height_field, target) in &terrains {
+        let oracle = height_field.0.clone();
+        let target_res = target.map_or(0, |target| target.0);
+        let task = AsyncComputeTaskPool::get()
+            .spawn(async move { static_visual_mesh(oracle.as_ref(), target_res) });
+        commands
+            .entity(entity)
+            .try_insert(TerrainStaticVisualTask(task));
+    }
+}
+
+/// Install each finished static visual mesh on its terrain.
+pub(crate) fn finish_static_terrain_visuals(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut tasks: Query<(Entity, &mut TerrainStaticVisualTask)>,
+) {
+    use bevy::tasks::futures_lite::future;
+    for (entity, mut task) in &mut tasks {
+        let Some(MeshData {
+            positions,
+            normals,
+            uvs,
+            indices,
+        }) = future::block_on(future::poll_once(&mut task.0))
+        else {
+            continue;
+        };
+        let handle = meshes.add(lunco_obstacle_field::grid_mesh(
+            positions,
+            normals,
+            uvs,
+            indices,
+            bevy::asset::RenderAssetUsages::default(),
+        ));
+        commands
+            .entity(entity)
+            .try_remove::<TerrainStaticVisualTask>()
+            .try_insert(Mesh3d(handle));
     }
 }
 

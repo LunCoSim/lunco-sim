@@ -41,6 +41,11 @@ struct ProceduralRockBundle {
     system_managed: lunco_core::SystemManaged,
     transform: Transform,
     visibility: Visibility,
+}
+
+/// The static body of a generated rock, spawned where the World simulates it.
+#[derive(Bundle)]
+struct ProceduralRockPhysics {
     rigid_body: RigidBody,
     collider: Collider,
     order_key: lunco_physics::PhysicsOrderKey,
@@ -59,6 +64,7 @@ struct PendingRockBody {
     terrain: Entity,
     existing: Option<Entity>,
     body: ProceduralRockBundle,
+    physics: Option<ProceduralRockPhysics>,
     visuals: Option<ProceduralRockVisuals>,
 }
 
@@ -203,6 +209,8 @@ impl bevy::ecs::system::Command for ApplyRockBodyBatch {
         let mut spawn_bodies = Vec::with_capacity(capacity);
         let mut spawn_visuals = Vec::with_capacity(capacity);
         let mut update_bodies = Vec::with_capacity(capacity);
+        let mut spawn_physics = Vec::with_capacity(capacity);
+        let mut update_physics = Vec::with_capacity(capacity);
         let mut queued_visuals = Vec::with_capacity(capacity);
         let mut completed_bodies = Vec::with_capacity(capacity);
         let mut skipped_visuals = Vec::with_capacity(capacity);
@@ -218,6 +226,9 @@ impl bevy::ecs::system::Command for ApplyRockBodyBatch {
             if let Some(entity) = pending.existing {
                 if world.get_entity(entity).is_ok() {
                     update_bodies.push((entity, pending.body));
+                    if let Some(physics) = pending.physics {
+                        update_physics.push((entity, physics));
+                    }
                     completed_bodies.push(pending.terrain);
                     if let Some(visuals) = pending.visuals {
                         queued_visuals.push(PendingRockVisual {
@@ -234,6 +245,7 @@ impl bevy::ecs::system::Command for ApplyRockBodyBatch {
                 }
             } else {
                 spawn_bodies.push(pending.body);
+                spawn_physics.push(pending.physics);
                 spawn_visuals.push((pending.terrain, pending.visuals));
                 completed_bodies.push(pending.terrain);
             }
@@ -241,6 +253,12 @@ impl bevy::ecs::system::Command for ApplyRockBodyBatch {
 
         let spawned = bevy::log::info_span!("terrain_rock_spawn_batch", count = spawn_bodies.len())
             .in_scope(|| world.spawn_batch(spawn_bodies).collect::<Vec<_>>());
+        update_physics.extend(
+            spawned
+                .iter()
+                .zip(spawn_physics)
+                .filter_map(|(entity, physics)| physics.map(|physics| (*entity, physics))),
+        );
         for ((terrain, visuals), entity) in spawn_visuals.into_iter().zip(spawned) {
             if let Some(visuals) = visuals {
                 queued_visuals.push(PendingRockVisual {
@@ -258,6 +276,17 @@ impl bevy::ecs::system::Command for ApplyRockBodyBatch {
                 warn!(
                     count = error.entities.len(),
                     "terrain rock body batch referenced entities that were already removed"
+                );
+            }
+        }
+        if !update_physics.is_empty() {
+            if let Err(error) =
+                bevy::log::info_span!("terrain_rock_physics_batch", count = update_physics.len())
+                    .in_scope(|| world.try_insert_batch(update_physics))
+            {
+                warn!(
+                    count = error.entities.len(),
+                    "terrain rock physics batch referenced entities that were already removed"
                 );
             }
         }
@@ -611,13 +640,15 @@ impl TerrainLayer for RockScatterLayer {
                 } else {
                     Visibility::Inherited
                 },
+            };
+            let physics = cx.bodies.then(|| ProceduralRockPhysics {
                 rigid_body: RigidBody::Static,
                 collider: Collider::sphere(r_vis * 0.6),
                 order_key: lunco_physics::PhysicsOrderKey(format!(
                     "{}|rock/{index}",
                     cx.physics_identity
                 )),
-            };
+            });
             let visuals = bucket_handles.as_ref().map(|handles| {
                 ProceduralRockVisuals {
                     mesh: Mesh3d(handles[bucket].clone()),
@@ -639,6 +670,7 @@ impl TerrainLayer for RockScatterLayer {
                 terrain: cx.terrain,
                 existing: recycled,
                 body: rock,
+                physics,
                 visuals,
             });
         }
@@ -740,10 +772,14 @@ impl TerrainLayer for RockInstanceLayer {
                 )
                 .with_rotation(Quat::from_rotation_y(yaw)),
                 Visibility::Inherited,
-                RigidBody::Static,
-                Collider::sphere(r * 0.6),
-                lunco_physics::PhysicsOrderKey(format!("{}|rock/0", cx.physics_identity)),
             ));
+            if cx.bodies {
+                rock.try_insert((
+                    RigidBody::Static,
+                    Collider::sphere(r * 0.6),
+                    lunco_physics::PhysicsOrderKey(format!("{}|rock/0", cx.physics_identity)),
+                ));
+            }
             if let Some(mesh) = mesh {
                 rock.try_insert((Mesh3d(mesh), look));
             }

@@ -1891,8 +1891,13 @@ impl PresentationWorld {
     /// simulation `App` first. Each presentation update advances its clock by
     /// `update_duration`. Each fixed step of its clock takes the latest
     /// snapshot; the fixed timestep follows the simulation's tick interval.
-    pub fn new(mut link: PresentationLink, update_duration: Duration) -> std::io::Result<Self> {
-        let mut app = lunco_luncosim_core::build_secondary_core_app()?;
+    /// `twin_roots` is the simulation's Twin mount registry.
+    pub fn new(
+        mut link: PresentationLink,
+        update_duration: Duration,
+        twin_roots: lunco_assets_core::TwinRoots,
+    ) -> std::io::Result<Self> {
+        let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots)?;
         link.install_route(&mut app);
         add_presentation(&mut app, link);
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -2278,14 +2283,19 @@ pub struct PresentationThread {
 impl PresentationThread {
     /// Build the presentation World on a new thread and step it once per
     /// `update_duration` of wall-clock time until the feed closes or the
-    /// handle drops. Returns once the World is built.
-    pub fn spawn(link: PresentationLink, update_duration: Duration) -> std::io::Result<Self> {
+    /// handle drops. It shares the simulation's Twin mount registry
+    /// `twin_roots`. Returns once the World is built.
+    pub fn spawn(
+        link: PresentationLink,
+        update_duration: Duration,
+        twin_roots: lunco_assets_core::TwinRoots,
+    ) -> std::io::Result<Self> {
         let (stop, stopped) = crossbeam_channel::bounded::<()>(0);
         let (built, startup) = crossbeam_channel::bounded::<std::io::Result<()>>(1);
         let handle = std::thread::Builder::new()
             .name("lunco-presentation".into())
             .spawn(move || {
-                let mut world = match PresentationWorld::new(link, update_duration) {
+                let mut world = match PresentationWorld::new(link, update_duration, twin_roots) {
                     Ok(world) => {
                         let _ = built.send(Ok(()));
                         world

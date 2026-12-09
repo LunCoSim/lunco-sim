@@ -800,10 +800,7 @@ fn install_scene_test_queries(
     }
 
     let mut registry = app.world_mut().resource_mut::<ApiQueryRegistry>();
-    for name in [
-        "SceneTestParameters",
-        "ReadDeterminismReference",
-    ] {
+    for name in ["SceneTestParameters", "ReadDeterminismReference"] {
         if registry.get(name).is_some() {
             return Err(format!("scene-test query `{name}` is already registered"));
         }
@@ -2105,7 +2102,13 @@ pub fn run() -> u8 {
     // presentation channel. The simulation never waits for it. It is built
     // after the simulation App, which owns the logger and the task pools,
     // and is stopped and joined before the simulation App drops.
-    let _presentation = match lunco_luncosim_runtime::PresentationThread::spawn(link, dt) {
+    let _presentation = match lunco_luncosim_runtime::PresentationThread::spawn(
+        link,
+        dt,
+        app.world()
+            .resource::<lunco_assets_core::TwinRoots>()
+            .clone(),
+    ) {
         Ok(presentation) => presentation,
         Err(error) => {
             eprintln!("scene-test presentation World startup failed: {error}");

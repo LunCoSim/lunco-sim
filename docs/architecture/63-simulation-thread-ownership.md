@@ -666,11 +666,28 @@ the stage that moves it.
       prims without a body. A mirrored body carries `UsdPoseExternal`, so the
       sampler leaves its pose to the snapshot.
 
-      Not yet in the window World: scattered terrain rocks, which the
-      simulation spawns without a prim; and the
-      static mesh of a terrain that does not stream visual tiles. The
-      single-World GUI stays the default until the window World serves these,
-      and is then deleted with `--split-worlds`.
+      Both Worlds share one Twin mount registry: the window's `TwinRoots`
+      passes through `SimulationThread::spawn` into the simulation's asset
+      sources, so `twin://` assets the simulation mounts resolve in the
+      window. The simulation's USD projection assigns the avatar role
+      (`Embodiment`, `LocalEmbodiment`); the window mirrors it, so its camera
+      policy seats the view on the authored avatar camera. The window
+      installs `TerrainFramePosePlugin` and the occlusion budget through
+      `TerrainSurfaceVisualizationPlugin`, so its tile publication and
+      terrain picking resolve terrains in the mirrored active frame.
+
+      Terrain scatter is deterministic in the layer stack and the oracle.
+      The simulation scatters with bodies
+      (`TerrainScatterProducts::BodiesAndVisuals`); the window installs
+      `TerrainScatterPlugin` with `TerrainScatterProducts::Visuals` and
+      mirrors `TerrainScatterSource` (stack, physics identity and scatter
+      fingerprint), so it draws the rocks the simulation collides with. A
+      terrain that does not stream visual tiles carries
+      `TerrainStaticVisual` in the window, which builds its static mesh from
+      the mirrored oracle off-thread.
+
+      The single-World GUI stays the default until the cutover deletes it
+      with `--split-worlds`.
 
 7. **More consumers.** Network thread, several in-process worlds and device I/O.
 

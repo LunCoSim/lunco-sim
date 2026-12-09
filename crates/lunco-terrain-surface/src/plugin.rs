@@ -78,12 +78,9 @@ impl Plugin for TerrainSurfacePlugin {
         // `query("TerrainHeight", #{x, z})` — analytic height/normal/slope, no
         // raycast. See `crate::query`.
         crate::query::register_terrain_queries(app);
-        // Publish the terrain oracle's complete rigid pose in the active
-        // physics frame before any Update-stage input/tool consumer runs.
-        app.add_systems(
-            PreUpdate,
-            crate::surface_query::update_terrain_physics_frame_poses,
-        );
+        if !app.is_plugin_added::<TerrainFramePosePlugin>() {
+            app.add_plugins(TerrainFramePosePlugin);
+        }
         // The active physics support contract is inspectable at RUNTIME: the ring
         // component is reflected and registered, so the Inspector and reflection
         // API can inspect or retune the authored physics lattice live.
@@ -110,32 +107,14 @@ impl Plugin for TerrainSurfacePlugin {
         // each `lunco:layer` type → a parser; register more with `App::add_terrain_layer`
         // — no changes to the build/scatter/regen systems. See `crate::terrain_layers`.
         app.init_resource::<crate::terrain_layers::TerrainLayerParserRegistry>();
-        // Boulder meshes + the single boulder material, shared by every rock layer
-        // (procedural scatter AND `PlaceRock`) so rocks batch instead of each one
-        // adding a draw call + a bind group.
-        app.init_resource::<crate::terrain_layers::SharedRockAssets>();
-        app.init_resource::<crate::terrain_layers::PendingTerrainRockAdmission>()
-            .add_systems(
-                lunco_core::SceneTeardown,
-                crate::terrain_layers::clear_pending_terrain_rocks,
-            );
-        app.init_resource::<crate::terrain_layers::TerrainScatterQualitySignature>();
-        app.add_systems(
+        app.add_plugins(TerrainScatterPlugin {
+            products: crate::terrain_layers::TerrainScatterProducts::BodiesAndVisuals,
+        });
+        app.configure_sets(
             Update,
-            crate::terrain_layers::mark_terrain_scatter_quality_changed
-                .run_if(resource_changed::<lunco_render::RenderingQualitySettings>)
-                .before(crate::terrain_layers::scatter_terrain_layers),
-        );
-        app.add_systems(
-            Update,
-            crate::terrain_layers::scatter_terrain_layers
+            TerrainScatterSet
                 .after(crate::terrain::start_dem_restamp)
                 .after(crate::terrain::finish_dem_restamp),
-        );
-        app.add_systems(
-            Update,
-            crate::terrain_layers::admit_pending_terrain_rocks
-                .after(crate::terrain_layers::scatter_terrain_layers),
         );
         // The frame contract the whole analytic surface rests on: a DEM terrain
         // is grid-direct at the origin cell, so oracle coordinates ARE world-grid
@@ -204,6 +183,60 @@ impl Plugin for TerrainSurfacePlugin {
     }
 }
 
+/// Publish each terrain oracle's complete rigid pose in the active physics
+/// frame before any Update-stage input or tool consumer runs. Surface queries
+/// read it in every World that holds the terrain.
+pub struct TerrainFramePosePlugin;
+
+impl Plugin for TerrainFramePosePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            PreUpdate,
+            crate::surface_query::update_terrain_physics_frame_poses,
+        );
+    }
+}
+
+/// Scatter layer content (rocks) onto built terrains. [`TerrainSurfacePlugin`]
+/// installs it with bodies; a presentation World that mirrors a simulation
+/// installs it with [`TerrainScatterProducts::Visuals`](crate::terrain_layers::TerrainScatterProducts).
+pub struct TerrainScatterPlugin {
+    pub products: crate::terrain_layers::TerrainScatterProducts,
+}
+
+/// The scatter and its bounded admission run in this set, after the terrain's
+/// height field settles for the frame.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TerrainScatterSet;
+
+impl Plugin for TerrainScatterPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<lunco_render::RenderingQualitySettings>();
+        app.insert_resource(self.products);
+        // Boulder meshes + the single boulder material, shared by every rock layer
+        // (procedural scatter AND `PlaceRock`) so rocks batch instead of each one
+        // adding a draw call + a bind group.
+        app.init_resource::<crate::terrain_layers::SharedRockAssets>();
+        app.init_resource::<crate::terrain_layers::PendingTerrainRockAdmission>()
+            .add_systems(
+                lunco_core::SceneTeardown,
+                crate::terrain_layers::clear_pending_terrain_rocks,
+            );
+        app.init_resource::<crate::terrain_layers::TerrainScatterQualitySignature>();
+        app.add_systems(
+            Update,
+            (
+                crate::terrain_layers::mark_terrain_scatter_quality_changed
+                    .run_if(resource_changed::<lunco_render::RenderingQualitySettings>),
+                crate::terrain_layers::scatter_terrain_layers,
+                crate::terrain_layers::admit_pending_terrain_rocks,
+            )
+                .chain()
+                .in_set(TerrainScatterSet),
+        );
+    }
+}
+
 /// Camera-driven terrain products for applications with a visual surface.
 ///
 /// Keep this plugin out of headless/server compositions. Physics terrain and
@@ -216,6 +249,12 @@ impl Plugin for TerrainSurfaceVisualizationPlugin {
             app.add_plugins(lunco_core_runtime::AsyncWorkAdmissionPlugin);
         }
         app.register_type::<crate::stream_viz::TerrainVisualFocus>();
+        if !app.is_plugin_added::<TerrainFramePosePlugin>() {
+            app.add_plugins(TerrainFramePosePlugin);
+        }
+        // Tile publication certifies the navigating camera against the surface
+        // within this work budget, in whichever World presents the terrain.
+        app.init_resource::<crate::SurfaceOcclusionBudget>();
         app.init_resource::<lunco_core::RuntimeFaults>();
         app.init_resource::<lunco_render::RenderingQualitySettings>();
         crate::stream_viz::register_all_commands(app);
@@ -273,6 +312,11 @@ impl Plugin for TerrainSurfaceVisualizationPlugin {
                 crate::stream_viz::sync_terrain_visual_continuations,
                 crate::stream_viz::sync_removed_terrain_maps_to_materials,
                 crate::stream_viz::despawn_orphaned_lod_tiles,
+                (
+                    crate::terrain::start_static_terrain_visuals,
+                    crate::terrain::finish_static_terrain_visuals,
+                )
+                    .chain(),
             )
                 .in_set(lunco_core::RuntimeCycleSet::Visualization),
         );

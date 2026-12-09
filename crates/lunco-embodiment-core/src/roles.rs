@@ -7,7 +7,7 @@ use bevy::prelude::*;
 /// and input eligibility are separate qualifiers: [`LocalEmbodiment`] marks
 /// this process's interactive embodiment and [`RemoteEmbodiment`] marks
 /// another session's replicated embodiment.
-#[derive(Component)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Embodiment;
 
 /// **The one local interactive embodiment, when a client has one.**
@@ -23,7 +23,7 @@ pub struct Embodiment;
 /// cannot forget the single-claim rule. The newest claimant wins and the
 /// previous holder loses both markers, so it stops being the local interactive
 /// embodiment rather than lingering as a second one.
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[component(on_insert = local_embodiment_claimed, on_remove = local_embodiment_released)]
 pub struct LocalEmbodiment;
 

@@ -28,8 +28,7 @@ pub use presentation_world::{
     mirror_component_copy_to_presentation, mirror_component_to_presentation,
     mirror_documents_to_presentation, mirror_exposures_to_presentation,
     mirror_resource_to_presentation, mirror_scripts_to_presentation,
-    mirror_signals_to_presentation,
-    mirror_workspace_to_presentation, presentation_channel,
+    mirror_signals_to_presentation, mirror_workspace_to_presentation, presentation_channel,
 };
 pub use save_scenario::SaveScenario;
 
@@ -390,9 +389,13 @@ pub fn build_headless_app_with_scene(
 }
 
 /// Build the headless simulation app in a process whose window `App` already
-/// owns the logger, the panic hook and the task pools, and presents it.
-pub fn build_secondary_headless_app(startup_scene: Option<String>) -> std::io::Result<App> {
-    let mut app = lunco_luncosim_core::build_secondary_core_app()?;
+/// owns the logger, the panic hook, the task pools and the Twin mount
+/// registry `twin_roots`, and presents it.
+pub fn build_secondary_headless_app(
+    startup_scene: Option<String>,
+    twin_roots: lunco_assets_core::TwinRoots,
+) -> std::io::Result<App> {
+    let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots)?;
     add_headless_simulation(&mut app, startup_scene, SimulationPresentation::Window);
     Ok(app)
 }

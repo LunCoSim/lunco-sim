@@ -436,9 +436,10 @@ fn unregister_twin_root(
 /// loading and the asset owner's stable logical source for content provenance.
 /// Mount histories cannot change `Provenance::Content`-derived ids.
 ///
-/// Returns the [`TwinRoots`] handle (already inserted as a resource) for callers
-/// that want to pre-register a root before the first scene load.
-pub fn register_lunco_asset_sources(app: &mut App) -> std::io::Result<TwinRoots> {
+/// `twin_roots` is the process's Twin mount registry: a host passes a new one,
+/// and a second World in the same process passes the host's, so both read the
+/// Twins the host mounts. It is inserted as a resource.
+pub fn register_lunco_asset_sources(app: &mut App, twin_roots: TwinRoots) -> std::io::Result<()> {
     let assets_dir = lunco_assets_core::assets_dir_abs()?;
     app.register_asset_source(
         crate::library::LIBRARY_SCHEME,
@@ -465,7 +466,6 @@ pub fn register_lunco_asset_sources(app: &mut App) -> std::io::Result<TwinRoots>
     // `twin://` — a root keyed by mount authority: an open Twin's directory, or a
     // downloaded scenario's cache dir. Registered on EVERY platform; the reader
     // goes through `lunco_storage`, so on web it reads the OPFS tree.
-    let twin_roots = TwinRoots::default();
     app.register_asset_source(
         lunco_assets_core::TWIN_SCHEME,
         twin_asset_source(&twin_roots),
@@ -519,7 +519,7 @@ pub fn register_lunco_asset_sources(app: &mut App) -> std::io::Result<TwinRoots>
     // `lunco-assets` runtime package so this source library stays lightweight.
     app.add_plugins(crate::discovery::AssetDiscoveryPlugin);
 
-    Ok(twin_roots)
+    Ok(())
 }
 
 /// Run the application while retaining native asset-event receivers through

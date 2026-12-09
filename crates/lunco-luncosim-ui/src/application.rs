@@ -656,8 +656,15 @@ fn run_split_gui(
             return AppExit::error();
         }
     };
+    // One Twin mount registry per process: the window's asset reader serves
+    // the Twins the simulation mounts.
+    let twin_roots = app
+        .world()
+        .resource::<lunco_assets_core::TwinRoots>()
+        .clone();
     let simulation = match lunco_luncosim_runtime::SimulationThread::spawn(
         startup_scene,
+        twin_roots,
         end,
         move |app| {
             app.insert_resource(scene_loading_cli);
@@ -751,12 +758,26 @@ fn run_split_gui(
                 lunco_terrain_surface::TerrainVisualSource::of,
                 lunco_terrain_surface::TerrainVisualSource::apply,
             );
+            // ...and scatters the rocks the simulation scattered.
+            lunco_luncosim_runtime::mirror_component_to_presentation(
+                app,
+                lunco_terrain_surface::TerrainScatterSource::of,
+                lunco_terrain_surface::TerrainScatterSource::apply,
+            );
             lunco_luncosim_runtime::mirror_component_to_presentation(
                 app,
                 lunco_usd_sim_shader::ports::MirroredShaderLive::of,
                 lunco_usd_sim_shader::ports::MirroredShaderLive::apply,
             );
             // The window draws the labels and markers the simulation projected.
+            // The window's camera policy seats the view on the authored
+            // avatar the simulation's USD projection assigns the local role.
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_embodiment_core::roles::Embodiment,
+            >(app);
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_embodiment_core::roles::LocalEmbodiment,
+            >(app);
             lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
                 lunco_usd_bevy_scene::billboard::UsdBillboard,
             >(app);
@@ -834,7 +855,10 @@ fn build_split_window_app(
     // Before any plugin registers command handlers: this World routes the
     // simulation-owned ones.
     link.install_route(&mut app);
-    lunco_assets_runtime::register_lunco_asset_sources(&mut app)?;
+    lunco_assets_runtime::register_lunco_asset_sources(
+        &mut app,
+        lunco_assets_core::TwinRoots::default(),
+    )?;
     app.add_plugins(default_plugins_with_profile(false, render_profile)?);
     lunco_assets_runtime::register_lunco_asset_types(&mut app);
     app.add_plugins(lunco_luncosim_core::log_dedup::LogDedupPlugin);
@@ -877,6 +901,11 @@ fn build_split_window_app(
         lunco_usd_sim_shader::ports::ShaderLivePresentationPlugin,
         lunco_usd_sim::ScreenConstantMarkerPlugin,
     ));
+    // The window draws the rocks the simulation scatters, from the same
+    // deterministic placements; their bodies stay in the simulation.
+    app.add_plugins(lunco_terrain_surface::TerrainScatterPlugin {
+        products: lunco_terrain_surface::TerrainScatterProducts::Visuals,
+    });
     // This World owns the window and its devices: it serves injected window
     // input and sends the local user's held intents to the simulation.
     app.add_plugins((
@@ -960,7 +989,10 @@ fn build_gui_app_with_profile(
     // the shared `TwinRoots` resource in ONE shared place (`lunco-assets-core`), so all
     // binaries get identical schemes. MUST run before `DefaultPlugins`/`AssetPlugin`
     // snapshots the source registry.
-    lunco_assets_runtime::register_lunco_asset_sources(&mut app)?;
+    lunco_assets_runtime::register_lunco_asset_sources(
+        &mut app,
+        lunco_assets_core::TwinRoots::default(),
+    )?;
     let plugins = default_plugins_with_profile(offscreen, render_profile)?;
     app.add_plugins(plugins);
     lunco_assets_runtime::register_lunco_asset_types(&mut app);

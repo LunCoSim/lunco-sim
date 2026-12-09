@@ -120,7 +120,10 @@ pub fn default_plugins() -> std::io::Result<bevy::app::PluginGroupBuilder> {
 /// on those domains.
 pub fn build_core_app(compute_threads: Option<usize>) -> std::io::Result<App> {
     let mut app = App::new();
-    lunco_assets_runtime::register_lunco_asset_sources(&mut app)?;
+    lunco_assets_runtime::register_lunco_asset_sources(
+        &mut app,
+        lunco_assets_core::TwinRoots::default(),
+    )?;
 
     let task_pool_options = if let Some(threads) = compute_threads {
         assert!(threads > 0, "compute_threads must be positive");
@@ -148,10 +151,11 @@ pub fn build_core_app(compute_threads: Option<usize>) -> std::io::Result<App> {
 /// built one with [`build_core_app`].
 ///
 /// The process host owns the global logger, the panic hook and the task pools,
-/// so this substrate leaves them out and shares the existing pools.
-pub fn build_secondary_core_app() -> std::io::Result<App> {
+/// so this substrate leaves them out and shares the existing pools. The
+/// process also has one Twin mount registry: pass the host's `twin_roots`.
+pub fn build_secondary_core_app(twin_roots: lunco_assets_core::TwinRoots) -> std::io::Result<App> {
     let mut app = App::new();
-    lunco_assets_runtime::register_lunco_asset_sources(&mut app)?;
+    lunco_assets_runtime::register_lunco_asset_sources(&mut app, twin_roots)?;
     app.add_plugins(
         default_plugins()?
             .disable::<bevy::app::PanicHandlerPlugin>()

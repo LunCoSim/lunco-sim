@@ -268,7 +268,7 @@ re-derives that mapping:
 | Validate a relative read address | `lunco-assets-path::{is_safe_relative_path, relative_path}` |
 | Validate transferable filenames and a materialized tree | `lunco-assets-path::{is_portable_relative_path, PortablePathSet}` |
 | Native destination overlap identity | `lunco-storage::FilePathIdentity` (prepare on the scan worker, compare without I/O) |
-| Register the sources | `lunco-assets-runtime::asset_sources::register_lunco_asset_sources` |
+| Register the sources (one `TwinRoots` per process, shared by its Worlds) | `lunco-assets-runtime::asset_sources::register_lunco_asset_sources` |
 | Build a Twin URI | `twin_uri(name, rel)` |
 | Parse a Twin URI | `parse_twin_uri` |
 | "already addressable?" | `lunco-assets-path::has_scheme` / `is_anchored` |

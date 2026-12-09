@@ -716,7 +716,10 @@ logging observers inline with fixed physics; report queue loss through the
 telemetry status query and keep simulation progress independent.
 The GUI installs `TerrainSurfaceVisualizationPlugin`; server and scene-test
 compositions keep terrain physics/query support but omit camera-driven LOD,
-visual-map baking, and overlays entirely. A system hidden behind a server-mode
+visual-map baking, and overlays entirely. Terrain scatter is `TerrainScatterPlugin`:
+the simulating World spawns rock bodies and visuals; a split presentation
+World installs it with `TerrainScatterProducts::Visuals` and draws the same
+deterministic placements. A system hidden behind a server-mode
 `run_if` still exists in that schedule and is not equivalent to omitting it.
 Application builders install the selected capabilities automatically; authors
 should not assemble Bevy schedules by hand. Rhai currently declares peer-role
