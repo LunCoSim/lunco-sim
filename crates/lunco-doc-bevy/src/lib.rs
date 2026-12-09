@@ -427,7 +427,7 @@ pub enum EditorIntent {
 }
 
 /// Invoke a document intent through the shared configurable command keymap.
-#[lunco_core::Command(simulation)]
+#[lunco_core::Command(window)]
 pub struct InvokeEditorIntent {
     pub intent: EditorIntent,
 }

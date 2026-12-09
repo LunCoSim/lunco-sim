@@ -46,7 +46,7 @@ pub struct OpenTwinSource {
 }
 
 /// Persist an editable source buffer, optionally refreshing its owning domain.
-#[Command(default, simulation)]
+#[Command(default, window)]
 pub struct SaveSourceText {
     /// Absolute root of the already-open Twin.
     pub twin_root: String,

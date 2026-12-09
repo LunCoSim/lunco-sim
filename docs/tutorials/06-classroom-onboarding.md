@@ -86,8 +86,8 @@ cannot pass the save assessment. The completed report is an ordinary USD
 program with `double` input values for measured
 speeds, masses, the prediction code, and the practice flag. The report program
 reads those authored values; it does not fabricate missing results. **Save as
-Twin…** uses the existing `SaveAsTwin` document-promotion workflow and asks for
-a new folder. Cancelling leaves the save step unfinished.
+Twin…** (`ShowSaveAsTwinPicker`) asks for a new folder and promotes the session
+with the existing `SaveAsTwin` workflow. Cancelling leaves the save step unfinished.
 
 Reopening the saved Twin displays the recorded measurements and the next lesson
 from the installed application catalog. Its full continuation path is retained

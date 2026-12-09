@@ -608,7 +608,20 @@ the stage that moves it.
       through the dispatcher, so
       it crosses like an API call; `#[on_command]` installs no handler for a
       simulation-owned command there. `publish_window_served` fails if the
-      window registered such a handler before its route. Scene commands,
+      window registered such a handler before its route. It also publishes
+      the contracts of the window-owned commands and queries the window
+      serves, which the simulation lists with its own in `DiscoverSchema`.
+      A command projects its `cmd:` occurrence in the World that runs it; the
+      window sends each of its occurrences to the simulation, whose scripts
+      (tours, tutorials) sequence on them, so the simulation's bus sees every
+      command once. The workspace and document verbs (`RenameOpenDocument`,
+      `RenameTwinEntry`, `SaveAll`, `SaveAsTwin`, the default-kind
+      `NewDocument`) are `DocumentCommandsPlugin`, which the simulation
+      installs; the window keeps the pickers. A picker seam is a plain window
+      observer that answers an empty path the window itself triggers, and
+      `ShowSaveAsTwinPicker` asks for the folder `SaveAsTwin` requires. Editor
+      buffer and keymap commands (`SaveSourceText`, `InvokeEditorIntent`) and
+      guided navigation are window-owned. Scene commands,
       scene cameras and selection are part of `LunCoSimSimulationPlugin`;
       the editor adds cameras and selection only where they are missing.
       Dataset provisioning runs in the simulation; the window's provisioning

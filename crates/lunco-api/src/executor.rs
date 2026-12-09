@@ -1274,8 +1274,20 @@ fn execute_request(
             ])))
         }
         ApiRequest::DiscoverSchema => {
-            let cmds = discover_commands(type_registry, Some(visibility));
-            let queries = discover_queries(Some(query_registry));
+            let mut cmds = discover_commands(type_registry, Some(visibility));
+            let mut queries = discover_queries(Some(query_registry));
+            // A two-World host lists the window World's contracts too: they
+            // are called through this API and routed to it.
+            if let Some((window_cmds, window_queries)) =
+                route.and_then(crate::route::CommandRoute::window_schema)
+            {
+                cmds.extend(window_cmds.iter().cloned());
+                cmds.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+                cmds.dedup_by(|a, b| a.name == b.name);
+                queries.extend(window_queries.iter().cloned());
+                queries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+                queries.dedup_by(|a, b| a.name == b.name);
+            }
             match api_value_from_serializable(&ApiSchema {
                 commands: cmds,
                 queries,

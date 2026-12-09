@@ -108,14 +108,18 @@ pub struct SaveAll {}
 /// Promote the current session into a Twin at `folder`.
 ///
 /// Writes `twin.toml`, saves documents in the admitted active source scope, and
-/// declares the first open USD document as the default scene. Empty
-/// `folder` triggers a folder picker.
+/// declares the first open USD document as the default scene. A window asks
+/// the user for the folder with [`ShowSaveAsTwinPicker`].
 #[Command(default, simulation)]
 pub struct SaveAsTwin {
-    /// Target folder for the new Twin's `twin.toml`. Empty triggers
-    /// the picker.
+    /// Target folder for the new Twin's `twin.toml`.
     pub folder: String,
 }
+
+/// Ask the user for a folder and promote the current session into a Twin
+/// there: the chosen folder returns as [`SaveAsTwin`].
+#[Command(default, window)]
+pub struct ShowSaveAsTwinPicker {}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Save coordination
@@ -200,8 +204,8 @@ fn on_show_open_folder_picker(_trigger: On<ShowOpenFolderPicker>, mut commands: 
 }
 
 /// Empty path means "ask the windowed workbench for a folder". A non-empty
-/// path is handled by the workspace-owned creation observer.
-#[on_command(CreateTwin)]
+/// path is handled by the workspace-owned creation observer. The window
+/// answers a request it triggers; the command itself is the workspace's.
 fn on_create_twin_pick(trigger: On<CreateTwin>, mut commands: Commands) {
     let event = trigger.event();
     if event.path.is_empty() {
@@ -227,7 +231,6 @@ fn on_create_twin_pick(trigger: On<CreateTwin>, mut commands: Commands) {
 /// empty-`path` case, meaning "ask the user": show the folder picker, which
 /// fires this same command back with a resolved path and lands in the workspace
 /// observer. A non-empty path is not this crate's business and is ignored here.
-#[on_command(OpenTwin)]
 fn on_open_twin_pick(trigger: On<OpenTwin>, mut commands: Commands) {
     use lunco_workbench_file_dialog::PickMode;
     if !trigger.event().path.is_empty() {
@@ -242,7 +245,6 @@ fn on_open_twin_pick(trigger: On<OpenTwin>, mut commands: Commands) {
 }
 
 /// Picker seam for [`AddFolderToWorkspace`] — see [`on_open_twin_pick`].
-#[on_command(AddFolderToWorkspace)]
 fn on_add_folder_to_workspace_pick(trigger: On<AddFolderToWorkspace>, mut commands: Commands) {
     use lunco_workbench_file_dialog::PickMode;
     if !trigger.event().path.is_empty() {
@@ -257,7 +259,6 @@ fn on_add_folder_to_workspace_pick(trigger: On<AddFolderToWorkspace>, mut comman
 }
 
 /// Picker seam for [`AddTwin`] — see [`on_open_twin_pick`].
-#[on_command(AddTwin)]
 fn on_add_twin_pick(trigger: On<AddTwin>, mut commands: Commands) {
     use lunco_workbench_file_dialog::PickMode;
     if !trigger.event().path.is_empty() {
@@ -623,6 +624,38 @@ fn on_save_all(
     Ok(Ack::new(OpId::new()))
 }
 
+#[on_command(ShowSaveAsTwinPicker)]
+fn on_show_save_as_twin_picker(
+    _trigger: On<ShowSaveAsTwinPicker>,
+    workspace: Option<Res<WorkspaceResource>>,
+    connection: Option<Res<lunco_core_session::ClientConnection>>,
+    replica: Option<Res<lunco_core_session::ReplicatedScene>>,
+    mut commands: Commands,
+) -> Result<Ack, Reject> {
+    let Some(workspace) = workspace else {
+        return rejected_file_command(&mut commands, "no workspace is installed".into());
+    };
+    let replication =
+        lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
+    if replica.as_deref().is_some_and(|scene| scene.0.is_some()) && replication.is_none() {
+        return rejected_file_command(
+            &mut commands,
+            "Save As Twin has no live owner for its replicated scene".into(),
+        );
+    }
+    let intent = match PromotionIntent::capture(&workspace, replication.as_ref()) {
+        Ok(intent) => intent,
+        Err(reason) => return rejected_file_command(&mut commands, reason),
+    };
+    request_pick(
+        &mut commands,
+        PickMode::OpenFolder,
+        PickFollowUp::SaveAsTwin,
+        intent,
+    );
+    Ok(Ack::new(OpId::new()))
+}
+
 #[on_command(SaveAsTwin)]
 fn on_save_as_twin(
     trigger: On<SaveAsTwin>,
@@ -631,8 +664,13 @@ fn on_save_as_twin(
     replica: Option<Res<lunco_core_session::ReplicatedScene>>,
     mut commands: Commands,
 ) -> Result<Ack, Reject> {
-    use lunco_workbench_file_dialog::PickMode;
     let folder = trigger.event().folder.clone();
+    if folder.is_empty() {
+        return rejected_file_command(
+            &mut commands,
+            "SaveAsTwin needs a folder; ShowSaveAsTwinPicker asks the user for one".into(),
+        );
+    }
     let Some(workspace) = workspace else {
         return rejected_file_command(&mut commands, "no workspace is installed".into());
     };
@@ -650,15 +688,6 @@ fn on_save_as_twin(
             return rejected_file_command(&mut commands, reason);
         }
     };
-    if folder.is_empty() {
-        request_pick(
-            &mut commands,
-            PickMode::OpenFolder,
-            PickFollowUp::SaveAsTwin,
-            intent,
-        );
-        return Ok(Ack::new(OpId::new()));
-    }
     let entries = match intent.documents(&workspace, replication.as_ref()) {
         Ok(entries) => entries,
         Err(reason) => {
@@ -1372,14 +1401,14 @@ fn on_pick_resolved(
                 );
                 return;
             };
-            let entries = workspace
+            // The session the user chose a folder for must still be the
+            // current one; the workspace owner promotes it.
+            let current = workspace
                 .as_deref()
                 .ok_or_else(|| "Save As Twin source workspace has retired".to_owned())
                 .and_then(|workspace| intent.documents(&workspace.0, replication.as_ref()));
-            match entries {
-                Ok(entries) => {
-                    let _ = promote_documents(path, entries, &mut commands);
-                }
+            match current {
+                Ok(_) => commands.trigger(SaveAsTwin { folder: path }),
                 Err(reason) => reject_pick(&mut commands, reason),
             }
         }
@@ -1407,18 +1436,39 @@ fn on_pick_resolved(
 // loads `.mo` content lives in `lunco-modelica-core` and registers itself
 // there; the workbench owns only the picker entry point.
 register_commands!(
-    on_add_folder_to_workspace_pick,
-    on_add_twin_pick,
-    on_create_twin_pick,
-    on_new_document,
-    on_open_twin_pick,
-    on_rename_open_document,
-    on_rename_twin_entry,
-    on_save_all,
-    on_save_as_twin,
     on_show_open_file_picker,
-    on_show_open_folder_picker
+    on_show_open_folder_picker,
+    on_show_save_as_twin_picker
 );
+
+/// The workspace and document verbs, which run where the workspace and the
+/// document registries live: the simulation World of a two-World host, the
+/// only World otherwise.
+pub mod document_commands {
+    use super::*;
+
+    register_commands!(
+        super::on_new_document,
+        super::on_rename_open_document,
+        super::on_rename_twin_entry,
+        super::on_save_all,
+        super::on_save_as_twin
+    );
+
+    /// Install the workspace and document verbs.
+    pub struct DocumentCommandsPlugin;
+
+    impl Plugin for DocumentCommandsPlugin {
+        fn build(&self, app: &mut App) {
+            app.init_resource::<lunco_core::CommandResults>()
+                .init_resource::<lunco_core::ActiveCommandId>();
+            register_all_commands(app);
+            if !app.is_plugin_added::<lunco_workspace::WorkspacePlugin>() {
+                app.add_plugins(lunco_workspace::WorkspacePlugin);
+            }
+        }
+    }
+}
 
 /// Plugin that registers shell-level file-workflow commands.
 ///
@@ -1438,6 +1488,17 @@ impl Plugin for FileOpsPlugin {
             app.add_plugins(lunco_workbench_file_dialog::PickerPlugin);
         }
         register_all_commands(app);
+        // A World that routes the document verbs to the simulation installs
+        // no handler for them.
+        if !app.is_plugin_added::<document_commands::DocumentCommandsPlugin>() {
+            app.add_plugins(document_commands::DocumentCommandsPlugin);
+        }
+        // The picker seams answer an empty path the window triggers; the
+        // commands themselves belong to the workspace.
+        app.add_observer(on_create_twin_pick)
+            .add_observer(on_open_twin_pick)
+            .add_observer(on_add_folder_to_workspace_pick)
+            .add_observer(on_add_twin_pick);
         // OpenFile is defined by lunco-doc-bevy, but the shell registers its
         // reflected type so a GUI-only host advertises the shared picker
         // command before a domain-specific observer is installed. No bytes
@@ -1589,7 +1650,7 @@ mod picker_admission_tests {
             .init_resource::<Rejections>()
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
-            .add_observer(on_save_as_twin)
+            .add_observer(on_show_save_as_twin_picker)
             .add_observer(admit_source_pick)
             .add_observer(observe_error)
             .add_observer(observe_cancel);
@@ -1613,9 +1674,7 @@ mod picker_admission_tests {
                 });
             },
         );
-        app.world_mut().trigger(SaveAsTwin {
-            folder: String::new(),
-        });
+        app.world_mut().trigger(ShowSaveAsTwinPicker {});
         app.world_mut().flush();
         let observed = app.world().resource::<Rejections>();
         assert_eq!(observed.original, Some(first));

@@ -435,7 +435,15 @@ mod tests {
         assert!(parameters.iter().all(|parameter| !parameter.required));
         assert_eq!(
             parameters[1].allowed_values.as_deref(),
-            Some(["loaded_stages".to_owned(), "twin".to_owned()].as_slice())
+            Some(
+                [
+                    "loaded_stages".to_owned(),
+                    "twin".to_owned(),
+                    "physics".to_owned(),
+                    "runtime".to_owned()
+                ]
+                .as_slice()
+            )
         );
         let response = schema.response.expect("response contract is discoverable");
         assert!(response.contains("diagnostics[]"));

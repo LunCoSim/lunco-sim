@@ -5,7 +5,8 @@
 //! that runs two installs one [`CommandRoute`] end in each ([`command_route`]).
 //! The window World serves the window-owned commands it handles and the
 //! window-owned queries it provides, published with [`publish_window_served`];
-//! the simulation end routes exactly those. The window end
+//! the simulation end routes exactly those and lists their contracts in its
+//! `DiscoverSchema` ([`CommandRoute::window_schema`]). The window end
 //! routes every simulation-owned command, and every query it does not serve
 //! itself. It installs no handler for a simulation-owned command; a window
 //! system that triggers one sends it through the dispatcher
@@ -70,6 +71,9 @@ enum RouteMessage {
     },
     /// The provider result of a routed query, under its route-local id.
     Answer { id: u64, result: ApiQueryResult },
+    /// A command the window World ran, raised again in the simulation World,
+    /// whose scripts sequence on command occurrences.
+    Occurred(lunco_core::CommandOccurred),
 }
 
 /// Who waits for the answer of a routed query.
@@ -81,11 +85,14 @@ pub enum QueryCaller {
     InProcess(u64),
 }
 
-/// The window-owned commands and queries the window World serves.
+/// The window-owned commands and queries the window World serves, with their
+/// discoverable contracts.
 #[derive(Default)]
 struct WindowServed {
     commands: HashSet<String>,
     queries: HashSet<String>,
+    command_schemas: Vec<lunco_api_core::CommandSchema>,
+    query_schemas: Vec<lunco_api_core::ApiQuerySchema>,
 }
 
 /// One World's end of a command route.
@@ -181,6 +188,18 @@ pub fn publish_window_served(world: &World) -> Result<(), String> {
                 .map(str::to_owned),
         );
     }
+    served.command_schemas = crate::discovery::discover_commands(
+        &world.resource::<AppTypeRegistry>().read(),
+        world.get_resource::<crate::queries::ApiVisibility>(),
+    )
+    .into_iter()
+    .filter(|schema| served.commands.contains(&schema.name))
+    .collect();
+    served.query_schemas =
+        crate::discovery::discover_queries(world.get_resource::<ApiQueryRegistry>())
+            .into_iter()
+            .filter(|schema| served.queries.contains(&schema.name))
+            .collect();
     route
         .window_served
         .set(served)
@@ -208,6 +227,26 @@ impl CommandRoute {
             )),
             None => Ok(false),
         }
+    }
+
+    /// The contracts of the commands and queries the window World serves,
+    /// which the simulation end lists alongside its own in `DiscoverSchema`.
+    /// `None` at the window end and before the window publishes.
+    pub fn window_schema(
+        &self,
+    ) -> Option<(
+        &[lunco_api_core::CommandSchema],
+        &[lunco_api_core::ApiQuerySchema],
+    )> {
+        if self.owner != WorldOwner::Simulation {
+            return None;
+        }
+        self.window_served.get().map(|served| {
+            (
+                served.command_schemas.as_slice(),
+                served.query_schemas.as_slice(),
+            )
+        })
     }
 
     /// Whether this World sends `command`, owned by `owner`, to the other
@@ -248,6 +287,7 @@ impl CommandRoute {
 pub fn install_command_route(app: &mut App, route: CommandRoute) {
     if route.owner == WorldOwner::Window {
         lunco_core::LocalCommandRoute::install(app, forward_local_command);
+        app.add_observer(forward_command_occurrence);
     }
     app.insert_resource(route)
         .init_resource::<QueryAnswers>()
@@ -407,6 +447,25 @@ pub fn command_owner(registration: &bevy::reflect::TypeRegistration) -> Option<W
 
 /// Send a simulation-owned command triggered in the window World through the
 /// dispatcher, which routes it as it routes an API call of the command.
+/// A command runs in one World, and only that World projects its occurrence:
+/// the window sends each of its occurrences to the simulation, so the
+/// simulation's script bus sees every command once.
+fn forward_command_occurrence(
+    trigger: On<lunco_core::CommandOccurred>,
+    mut route: ResMut<CommandRoute>,
+) {
+    if route.closed {
+        return;
+    }
+    if route
+        .sender
+        .send(RouteMessage::Occurred(trigger.event().clone()))
+        .is_err()
+    {
+        route.closed = true;
+    }
+}
+
 fn forward_local_command(
     world: &mut World,
     name: &'static str,
@@ -536,6 +595,7 @@ fn admit_routed_messages(world: &mut World) {
                 };
                 answer_query(world, caller, result);
             }
+            RouteMessage::Occurred(occurred) => world.trigger(occurred),
         }
     }
 }
@@ -858,6 +918,65 @@ mod tests {
             outcome(&simulation, 9),
             Some(CommandOutcome::Succeeded(_))
         ));
+    }
+
+    #[test]
+    fn the_simulation_end_lists_the_contracts_the_window_serves() {
+        let (simulation, window) = command_route();
+        let simulation = host(simulation);
+        let window = host(window);
+        let schema_names = |app: &App| {
+            app.world()
+                .resource::<CommandRoute>()
+                .window_schema()
+                .map(|(commands, _)| {
+                    commands
+                        .iter()
+                        .map(|schema| schema.name.clone())
+                        .collect::<Vec<_>>()
+                })
+        };
+        assert_eq!(schema_names(&simulation), None);
+        publish_window_served(window.world()).unwrap();
+
+        let commands = schema_names(&simulation).expect("the window published");
+        assert!(commands.iter().any(|name| name == "WindowOnlyProbe"));
+        assert!(!commands.iter().any(|name| name == "TickProbe"));
+        assert_eq!(schema_names(&window), None);
+
+        let (simulation, window) = command_route();
+        let simulation = query_host(simulation);
+        let window = query_host(window);
+        publish_window_served(window.world()).unwrap();
+        let (_, queries) = simulation
+            .world()
+            .resource::<CommandRoute>()
+            .window_schema()
+            .expect("the window published");
+        let queries: Vec<_> = queries.iter().map(|schema| schema.name.as_str()).collect();
+        assert_eq!(queries, ["WindowQuery"]);
+    }
+
+    #[test]
+    fn a_window_command_occurrence_reaches_the_simulation_once() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<String>);
+        let (simulation, window) = command_route();
+        let mut simulation = host(simulation);
+        let mut window = host(window);
+        publish_window_served(window.world()).unwrap();
+        simulation.init_resource::<Seen>().add_observer(
+            |trigger: On<lunco_core::CommandOccurred>, mut seen: ResMut<Seen>| {
+                seen.0.push(trigger.event().name.clone());
+            },
+        );
+
+        // A window command the simulation calls runs, and is projected, in
+        // the window only; its occurrence returns with its outcome.
+        send(&mut simulation, "WindowOnlyProbe", api_value!({}), 4);
+        window.update();
+        simulation.update();
+        assert_eq!(simulation.world().resource::<Seen>().0, ["WindowOnlyProbe"]);
     }
 
     #[test]

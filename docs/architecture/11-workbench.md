@@ -558,8 +558,11 @@ Workspace reports failures through `TWIN_OPEN_FAILED`. `ReadActiveTwinContract` 
 document's exact owner without reading manifest bytes or guessing from the
 file index.
 
-`SaveAsTwin` dispatches domain Save-As writes before creating the manifest and
-starting the workspace scan, so the admitted index includes the saved scene.
+`SaveAsTwin { folder }` dispatches domain Save-As writes before creating the
+manifest and starting the workspace scan, so the admitted index includes the
+saved scene. It requires a folder; the window's `ShowSaveAsTwinPicker` asks the
+user for one, pins the session it was asked for, and sends `SaveAsTwin` with
+the chosen folder while that session is still current.
 An empty `ReplicatedScene` resource represents a local session; only a populated
 replica requires a live replication owner. Authored completion checks match the
 saved document's exact path against the active Twin index as well as its owner.

@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**350 commands** across **63** crates. All documented.
+**357 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -34,7 +34,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (21 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (20 commands)
 
 **Co-simulation**
 
@@ -42,7 +42,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Vessels, mobility & control**
 
-- [`lunco-controller`](#lunco-controller) (4 commands)
+- [`lunco-controller`](#lunco-controller) (5 commands)
 
 **Embodiment & possession**
 
@@ -67,7 +67,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Time & clock**
 
-- [`lunco-time`](#lunco-time) (7 commands)
+- [`lunco-time`](#lunco-time) (9 commands)
 
 **Celestial, environment & comms**
 
@@ -101,10 +101,10 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-cosim-core`](#lunco-cosim-core) (4 commands)
 - [`lunco-fmi`](#lunco-fmi) (2 commands)
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
-- [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (2 commands)
+- [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
 - [`lunco-luncosim-ui`](#lunco-luncosim-ui) (6 commands)
-- [`lunco-modelica-api`](#lunco-modelica-api) (26 commands)
+- [`lunco-modelica-api`](#lunco-modelica-api) (29 commands)
 - [`lunco-modelica-assets`](#lunco-modelica-assets) (1 command)
 - [`lunco-modelica-runtime`](#lunco-modelica-runtime) (1 command)
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
@@ -128,7 +128,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-viz`](#lunco-viz) (7 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
 - [`lunco-workbench-core`](#lunco-workbench-core) (18 commands)
-- [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (6 commands)
+- [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (7 commands)
 - [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (14 commands)
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
 - [`lunco-workbench-runtime-ui`](#lunco-workbench-runtime-ui) (6 commands)
@@ -739,6 +739,8 @@ actually call, with the fields the deserializer actually accepts. See the
  positions as one undo-able batch of `SetPlacement` ops — Dymola's
  **Edit → Auto Arrange**. The passive open-time fallback stacks components at
  the origin, so this is how an imported model gets a readable diagram.
+ The window plans the grid from its canvas and sends the placements to the
+ engine.
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/commands/nav.rs`
 
@@ -780,25 +782,6 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `qualified` | `Option < String >` |  Class to pick. `None` = the dialog's pre-selected candidate. |
 | `cancel` | `bool` |  Dismiss the picker without running (same as the Cancel button). |
-
-#### `CreateNewScratchModel`
-
- Request to create a new untitled Modelica model and open its tab.
-
- Both fields default to `None` for the plain "New model" entry points
- (File ▸ New, the package browser, the welcome screen). The URL-share
- loader (`crate::model_share`) fires this with `source`/`name`
- populated so a shared model reuses this exact creation + tab-open
- path instead of duplicating it.
- Programmatic calls receive the allocated `doc_id` in the command result;
- opening the corresponding workbench tab remains queued on the UI thread.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/lifecycle.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `source` | `Option < String >` |  Initial source. `None` → a minimal `model <name> end <name>;` stub. |
-| `name` | `Option < String >` |  Display name, deduplicated against existing in-memory models.  `None` → the model name parsed from `source`, else an  auto-incremented "Untitled". |
 
 #### `DuplicateModelFromReadOnly`
 
@@ -883,7 +866,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `MoveComponent`
 
- Move a component instance in the diagram.
+ Move a component instance in the diagram. The window resolves the class
+ and the node size from its canvas and sends the placement to the engine.
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/commands/diagram.rs`
 
@@ -1031,11 +1015,23 @@ actually call, with the fields the deserializer actually accepts. See the
  Hold the configured look button to rotate; cursor positioning alone does
  not rotate the camera. Input coordinates and deltas must be finite.
 
-- *defined in:* `crates/lunco-controller/src/lib.rs`
+- *defined in:* `crates/lunco-controller/src/window_input.rs`
 
 | Field | Type | Description |
 |---|---|---|
 | `event` | `WindowInputEvent` |   |
+
+#### `PresentLocalIntents`
+
+ Replace the set of intents the presenting World holds for the local
+ embodiment. Names use the canonical intent vocabulary (`forward`, `brake`,
+ …); an empty set releases every presented intent.
+
+- *defined in:* `crates/lunco-controller/src/lib.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `held` | `Vec < String >` |  Canonical names of the held intents. |
 
 #### `SetControlPath`
 
@@ -1453,6 +1449,16 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-time` <a id="lunco-time"></a>
 
+#### `AdvanceRecordingClock`
+
+ Advance the held clock by one recorded frame.
+
+- *defined in:* `crates/lunco-time/src/recording_clock.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `seconds` | `f64` |  Frame duration in seconds; positive and finite. |
+
 #### `ControlAnimation`
 
  Drive the [`AnimationPreview`] transport. Each field is optional so one verb
@@ -1476,6 +1482,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | `seek_secs` | `Option < f64 >` |  Seek the playhead to this time in **seconds**; `None` leaves it. |
 | `rate` | `Option < f64 >` |  Playback rate (1.0 = realtime); `None` leaves it. |
 | `looping` | `Option < bool >` |  Wrap at the range end instead of clamping (`None` leaves it). Honoured by  [`step_playhead`], and only meaningful once the range is bounded — an  unbounded `Playback` ignores it, so a looping camera path needs an authored  clip span from its camera-track binding. |
+
+#### `HoldRecordingClock`
+
+ Hold the simulation clock for a recording, or release it. Holding freezes
+ virtual time and runs the host at maximum speed; releasing restores both.
+
+- *defined in:* `crates/lunco-time/src/recording_clock.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `held` | `bool` |   |
 
 #### `SetCelestialClock`
 
@@ -2465,6 +2482,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `source` | `String` |  The Rhai source defining `entry` and its helpers. |
 | `deterministic` | `bool` |  Whether the policy is deterministic. |
 
+#### `StallPresentationWorld`
+
+ Hold the presentation World's updates for a while. The command is owned
+ by the window World: the simulation routes it to the presentation World,
+ which validates and serves it. Scene tests use it to show that simulation
+ ticks do not wait for presentation.
+
+- *defined in:* `crates/lunco-luncosim-runtime/src/presentation_world.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `seconds` | `f64` |  Stall length in seconds, greater than zero and at most ten. |
+
 ### `lunco-luncosim-services` <a id="lunco-luncosim-services"></a>
 
 #### `ExportSessionInputCapture`
@@ -2644,6 +2674,22 @@ actually call, with the fields the deserializer actually accepts. See the
 | `to` | `String` |   |
 | `animation_ms` | `u32` |  Edge-flash duration in ms. `0` = no animation. |
 
+#### `CreateNewScratchModel`
+
+ Create a new untitled Modelica model.
+
+ Both fields default to `None` for the plain "New model" entry points
+ (File ▸ New, the package browser, the welcome screen). The URL-share
+ loader supplies `source` and `name`. The result carries the allocated
+ `doc_id`.
+
+- *defined in:* `crates/lunco-modelica-api/src/untitled.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | `Option < String >` |  Initial source. `None` → a minimal `model <name> end <name>;` stub. |
+| `name` | `Option < String >` |  Display name, made unique among the untitled documents.  `None` → the model name parsed from `source`, else "Untitled". |
+
 #### `CreateScratchModelicaDocument`
 
  Create an untitled Modelica document without requiring the workbench UI.
@@ -2696,6 +2742,20 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `doc_id` | `DocumentId` |   |
+
+#### `LoadModelicaDocument`
+
+ Load a Modelica document under the reserved identity `doc`.
+
+ A file whose canonical path is already resident reuses that document:
+ a clean one reloads from disk, a dirty one keeps its edits.
+
+- *defined in:* `crates/lunco-modelica-api/src/load.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc` | `DocumentId` |   |
+| `source` | `ModelicaLoadSource` |   |
 
 #### `PauseActiveModel`
 
@@ -2782,6 +2842,20 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `doc_id` | `DocumentId` |   |
+
+#### `RestoreModelicaDocument`
+
+ Recreate a document from a saved buffer under the reserved identity
+ `doc`, with Application lifetime. `dirty` records unsaved edits.
+
+- *defined in:* `crates/lunco-modelica-api/src/load.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc` | `DocumentId` |   |
+| `source` | `String` |   |
+| `origin` | `RestoredOrigin` |   |
+| `dirty` | `bool` |   |
 
 #### `ResumeActiveModel`
 
@@ -3609,7 +3683,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `binding` | `Option < Entity >` |  Explicit UI callback lease. Retired/replaced bindings reject at admission  and again before queued execution. Omitted for ordinary tool calls. |
+| `binding` | `Option < bridge_core :: ToolHookBinding >` |  Explicit UI callback lease, checked live by its publishing surface  before dispatch. Its endpoint, registration scope and lifetime are  validated at admission and again before queued execution. Omitted for  ordinary tool calls. |
 | `tool` | `String` |  Registered tool namespace, for example `waypoint_editor`. |
 | `hook` | `String` |  One-argument function in that namespace, without `/1`. |
 | `args` | `TelemetryValue` |  Structured argument passed to the hook. |
@@ -4663,14 +4737,14 @@ actually call, with the fields the deserializer actually accepts. See the
  Promote the current session into a Twin at `folder`.
 
  Writes `twin.toml`, saves documents in the admitted active source scope, and
- declares the first open USD document as the default scene. Empty
- `folder` triggers a folder picker.
+ declares the first open USD document as the default scene. A window asks
+ the user for the folder with [`ShowSaveAsTwinPicker`].
 
 - *defined in:* `crates/lunco-workbench-file-ops/src/lib.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `folder` | `String` |  Target folder for the new Twin's `twin.toml`. Empty triggers  the picker. |
+| `folder` | `String` |  Target folder for the new Twin's `twin.toml`. |
 
 #### `ShowOpenFilePicker`
 
@@ -4693,6 +4767,14 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-workbench-file-ops/src/lib.rs`
 - *fields:* none — call with `ShowOpenFolderPicker` (no params)
+
+#### `ShowSaveAsTwinPicker`
+
+ Ask the user for a folder and promote the current session into a Twin
+ there: the chosen folder returns as [`SaveAsTwin`].
+
+- *defined in:* `crates/lunco-workbench-file-ops/src/lib.rs`
+- *fields:* none — call with `ShowSaveAsTwinPicker` (no params)
 
 ### `lunco-workbench-guided-ui` <a id="lunco-workbench-guided-ui"></a>
 
@@ -5111,7 +5193,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 350 commands from the runtime schema; scanned 1153 .rs files for docs (0 parse failure(s) skipped).
+<!-- 357 commands from the runtime schema; scanned 1160 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
-     (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, StallPresentationWorld, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand, TickProbe
+     (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
 -->

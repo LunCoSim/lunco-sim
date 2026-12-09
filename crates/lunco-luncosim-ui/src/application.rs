@@ -679,6 +679,9 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         end,
         move |app| {
             app.insert_resource(scene_loading_cli);
+            // The workspace and document verbs run where the workspace and
+            // document registries live; the window keeps their pickers.
+            app.add_plugins(lunco_workbench_file_ops::document_commands::DocumentCommandsPlugin);
             #[cfg(all(feature = "networking", not(target_family = "wasm")))]
             app.insert_resource(deeplink_inbox);
             #[cfg(not(all(feature = "networking", not(target_family = "wasm"))))]

@@ -9592,6 +9592,7 @@ dependencies = [
  "lunco-workbench",
  "lunco-workbench-browser",
  "lunco-workbench-core",
+ "lunco-workbench-file-ops",
  "lunco-workbench-guided-ui",
  "lunco-workbench-perf-ui",
  "lunco-workbench-runtime-ui",

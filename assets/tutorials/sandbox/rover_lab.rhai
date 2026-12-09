@@ -221,7 +221,7 @@ fn on_event(me, evt, ctx) {
         } else { this.message = "Compare the two measured speeds again. Your initial prediction can be wrong; your explanation should match the evidence."; }
     } else if action == "build" && this.phase == 4 {
         if !is_unattended() { lab_require(cmd("ActivatePerspective", #{id: "rover_build"})); }
-    } else if action == "save" && this.phase == 5 { lab_require(cmd("SaveAsTwin", #{})); }
+    } else if action == "save" && this.phase == 5 { lab_require(cmd("ShowSaveAsTwinPicker", #{})); }
     else if action == "help" {
         this.message = "Driving: click Take control of rover, then use the displayed keys. Minimize or hide this card at any time; reopen it using View → HUDs. Lost view: Return camera. Rolled over: Right rover. Build: enter X 9, Y 0.5, Z 3 in the block's translation. Saving: choose a new empty folder.";
     } else if action == "checkpoints" && !this.running {

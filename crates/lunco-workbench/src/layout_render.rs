@@ -413,9 +413,7 @@ pub(super) fn render_layout(
                     ui.close();
                 }
                 if ui.button("Save as Twin…").clicked() {
-                    trigger_or_defer(world, lunco_workbench_file_ops::SaveAsTwin {
-                        folder: String::new(),
-                    });
+                    trigger_or_defer(world, lunco_workbench_file_ops::ShowSaveAsTwinPicker {});
                     ui.close();
                 }
                 ui.separator();
