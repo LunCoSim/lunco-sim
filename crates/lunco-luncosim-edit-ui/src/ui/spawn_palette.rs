@@ -100,6 +100,7 @@ fn spawn_palette_content(
     // snapshot on every Builder frame. Entry rows are borrowed only when their
     // category is expanded.
     let metadata = ctx.resource::<AssetMetaStore>();
+    let mut shown_any = false;
     if let Some(catalog) = ctx.resource::<SpawnCatalog>() {
         if panel.catalog_revision != Some(catalog.revision()) {
             panel.catalog_revision = Some(catalog.revision());
@@ -117,6 +118,7 @@ fn spawn_palette_content(
             if !entry_indices.iter().any(matches) {
                 continue;
             }
+            shown_any = true;
             egui::CollapsingHeader::new(category)
                 .open((!search.is_empty()).then_some(true))
                 .show(ui, |ui| {
@@ -178,6 +180,33 @@ fn spawn_palette_content(
     }
     for requested_state in requested_states {
         ctx.trigger(requested_state);
+    }
+
+    if !shown_any {
+        use lunco_workbench_widgets::{EmptyAction, UiIcon, empty_state};
+        if search.is_empty() {
+            empty_state(
+                ui,
+                UiIcon::Info,
+                "No components to place",
+                "Open a Twin whose library includes USD components.",
+                &[],
+            );
+        } else if empty_state(
+            ui,
+            UiIcon::Info,
+            "No matching components",
+            "No component name or category matches the search.",
+            &[EmptyAction::new(
+                "Clear search",
+                "Show every component again",
+            )],
+        )
+        .is_some()
+        {
+            panel.filter.clear();
+        }
+        return;
     }
 
     ui.separator();

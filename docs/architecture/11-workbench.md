@@ -795,7 +795,9 @@ A panel with nothing to show renders the shared
 state, one line of guidance, and up to three actions that dispatch typed
 commands (for example `OpenTwin` with an empty path, which opens the folder
 picker). An empty panel is a state, not an error, and never appears beside a
-loading spinner. Start surfaces use the same `action_row` buttons. Every
+loading spinner. Log panels pass a `LogEmptyState` to
+`lunco_ui::log::render_log_view`, which draws it with the same widget. Start
+surfaces use the same `action_row` buttons. Every
 control that can be disabled chains `on_disabled_hover_text` with its reason,
 because egui hides `on_hover_text` on disabled widgets;
 `scripts/check_disabled_reasons.sh` enforces this.

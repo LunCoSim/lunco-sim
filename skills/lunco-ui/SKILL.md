@@ -515,7 +515,8 @@ A panel with nothing to show renders `lunco_workbench_widgets::empty_state`:
 an icon, a title that names the state, one line on how to fill the panel, and
 up to three actions that dispatch real typed commands (for example `OpenTwin`
 with an empty path for the folder picker). Do not show it beside a loading
-spinner. Every `ui.add_enabled(...)` control chains
+spinner. Log panels pass a `LogEmptyState` to `lunco_ui::log::render_log_view`,
+which draws it with the same widget. Every `ui.add_enabled(...)` control chains
 `.on_disabled_hover_text(...)` with the reason it is disabled; egui hides
 `on_hover_text` on disabled widgets. `scripts/check_disabled_reasons.sh`
 enforces this.

@@ -94,7 +94,11 @@ impl BrowserSection for LuncoLibrarySection {
         }
         self.refresh(manifest);
         if self.tree.files.is_empty() && self.tree.subdirs.is_empty() {
-            ui.label(egui::RichText::new("(empty)").weak().italics());
+            ui.label(
+                egui::RichText::new("The library has no items.")
+                    .weak()
+                    .italics(),
+            );
             return;
         }
 

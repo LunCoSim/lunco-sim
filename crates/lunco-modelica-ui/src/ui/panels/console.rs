@@ -7,8 +7,9 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use lunco_ui::log::{LogBuffer, render_log_view};
+use lunco_ui::log::{LogBuffer, LogEmptyState, render_log_view};
 use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
+use lunco_workbench_widgets::UiIcon;
 
 /// Panel id.
 pub const CONSOLE_PANEL_ID: PanelId = PanelId("modelica_console");
@@ -58,7 +59,11 @@ impl Panel for ConsolePanel {
         let _ = render_log_view(
             ui,
             &snapshot,
-            "(no messages yet — compile a model, save, or open a folder)",
+            LogEmptyState {
+                icon: UiIcon::Info,
+                title: "No messages yet",
+                guidance: "Compile, save or open a model to see its messages here.",
+            },
             &mut clear_requested,
             muted,
             &theme,
