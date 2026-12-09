@@ -479,6 +479,14 @@ pub fn api_command_dispatcher(
     let registration = match find_api_command(&type_reg, &event.command, None) {
         Ok(registration) => registration,
         Err(error) => {
+            if route
+                .as_deref()
+                .is_some_and(|route| route.routes_window_command(&event.command))
+            {
+                let event = event.clone();
+                commands.queue(move |world: &mut World| crate::route::route_command(world, event));
+                return;
+            }
             let message = error.message(&event.command);
             warn!("[lunco-api] {message}");
             let id = event.id;
@@ -1142,7 +1150,10 @@ fn execute_request(
                     ));
                 }
             };
-            let is_public_command = registration.is_some();
+            // A window-owned command this World has no type for is still a
+            // command: the dispatcher routes it, and the window validates it.
+            let is_public_command = registration.is_some()
+                || route.is_some_and(|route| route.routes_window_command(command));
 
             // Query registry — read-only endpoints that return data. Domain
             // crates register providers via `ApiQueryRegistry::register`. The

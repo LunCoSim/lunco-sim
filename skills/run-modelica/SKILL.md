@@ -1169,8 +1169,10 @@ curl -s -X POST $API -H "Content-Type: application/json" \
   class through the source-aware document/library path; `OpenFile` resolves a
   filesystem URI or registered `.mo` asset URI. Registered assets admit their
   stable identity through `load_source_uri` before `SchemeRegistry` resolves
-  the captured load address on the file worker. Twin source opens must retain
-  that exact admitted Twin lifetime. Use `OpenModelicaSource` for an attached
+  the captured load address on the file worker; the engine's
+  `LoadModelicaDocument` installs the result and announces
+  `ModelicaDocumentLoaded`. Twin source opens must retain that exact admitted
+  Twin lifetime. Use `OpenModelicaSource` for an attached
   USD program's source URI and exact `info:sourceAsset:subIdentifier`; the same
   class selection drives standalone USD co-simulation.
 - **File lifetime**: native file opens pin canonical local/replicated root ownership

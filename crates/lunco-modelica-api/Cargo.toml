@@ -26,6 +26,7 @@ lunco-modelica-index = { path = "../lunco-modelica-index" }
 lunco-modelica-runner = { path = "../lunco-modelica-runner" }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-modelica-source-roots = { path = "../lunco-modelica-source-roots" }
+lunco-modelica-ui-core = { path = "../lunco-modelica-ui-core" }
 rumoca-compile = { workspace = true }
 rumoca-tool-fmt = { workspace = true }
 lunco-twin-journal = { path = "../lunco-twin-journal" }

@@ -300,6 +300,40 @@ fn send_mirrored_resource<R: Resource + Clone>(
     feed.send(FeedMessage::Apply(FeedApply(apply)));
 }
 
+/// Mirror the simulation's `WorkspaceResource` into the presentation World,
+/// in feed order. The simulation owns the Twins, the documents and their
+/// runtime owners. The window keeps its own `active_document`, which follows
+/// its focused tab, and its own `active_perspective`, which follows its
+/// layout.
+pub fn mirror_workspace_to_presentation(app: &mut App) {
+    app.add_systems(
+        Last,
+        send_mirrored_workspace.before(publish_presentation_feed),
+    );
+}
+
+fn send_mirrored_workspace(
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let Some(workspace) = workspace else {
+        return;
+    };
+    if !workspace.is_changed() {
+        return;
+    }
+    let mut replica = workspace.0.clone();
+    feed.send(FeedMessage::Apply(FeedApply(Box::new(
+        move |world: &mut World| {
+            if let Some(window) = world.get_resource::<lunco_workspace::WorkspaceResource>() {
+                replica.active_document = window.active_document;
+                replica.active_perspective = window.active_perspective.clone();
+            }
+            world.insert_resource(lunco_workspace::WorkspaceResource(replica));
+        },
+    ))));
+}
+
 /// Mirror the simulation's `DocumentRegistry<D>` into a read-only replica in
 /// the presentation World, in feed order. On each registry revision the
 /// simulation sends every document whose generation changed, or every

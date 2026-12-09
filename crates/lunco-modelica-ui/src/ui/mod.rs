@@ -637,7 +637,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::package_browser::on_source_root_changed)
             .add_systems(Update, cleanup_removed_simulators)
             .add_systems(Update, link_added_simulators)
-            .add_systems(Update, commands::drain_open_file_results)
             // Coarse cache invalidation: any doc edit can shift
             // cross-file inheritance chains, so every source-derived
             // memo flushes wholesale. Re-fills lazily on next paint
@@ -707,11 +706,13 @@ impl Plugin for ModelicaUiPlugin {
             .init_resource::<document_openings::CompileBusyHandles>()
             .init_resource::<document_openings::SimulateBusyHandle>()
             .init_resource::<panels::canvas_diagram::CanvasSnapSettings>()
-            .add_systems(Update, document_openings::drive_file_load_openings)
+            .add_systems(Update, document_openings::repaint_while_opening)
+            .add_observer(document_openings::on_modelica_document_loaded)
+            .add_observer(document_openings::on_modelica_document_load_failed)
             .add_systems(Update, document_openings::track_ast_reparse_busy)
             .add_systems(Update, document_openings::track_compile_busy)
             .add_systems(Update, document_openings::track_simulate_busy)
-            .add_systems(Update, panels::canvas_diagram::drive_drill_in_loads)
+            .init_resource::<panels::canvas_diagram::PendingDuplicates>()
             .add_systems(Update, panels::canvas_diagram::drive_duplicate_loads)
             // Flip `cancel` on every non-active tab's in-flight
             // canvas projection. On wasm `AsyncCompute` runs

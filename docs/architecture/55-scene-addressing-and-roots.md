@@ -251,7 +251,8 @@ Browser file selection carries exact request-owned bytes through `PickedPath::Br
 USD and SysML prepare those bytes through their existing asynchronous pipelines and install a fresh
 pathless Application document using the registry's reserved identity and
 `install_prebuilt`. The selected filename is presentation only; it never becomes
-a native path, Twin address, or browser storage key. Repeated names retain
+a native path, Twin address, or browser storage key. A Modelica pick opens as
+an Untitled model through `CreateNewScratchModel`. Repeated names retain
 separate identities. Invalid UTF-8 produces a terminal diagnostic without
 installing a document. Native picker results retain typed storage paths. Source
 Save-As pickers capture the exact stored owner before backend dispatch; completion

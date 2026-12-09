@@ -11,7 +11,9 @@ use lunco_modelica_ui_core::FocusDocumentByName;
 /// positions as one undo-able batch of `SetPlacement` ops — Dymola's
 /// **Edit → Auto Arrange**. The passive open-time fallback stacks components at
 /// the origin, so this is how an imported model gets a readable diagram.
-#[Command(default, simulation)]
+/// The window plans the grid from its canvas and sends the placements to the
+/// engine.
+#[Command(default, window)]
 pub struct AutoArrangeDiagram {
     /// Document to arrange; unassigned (`0` over the API) = active.
     pub doc_id: DocumentId,

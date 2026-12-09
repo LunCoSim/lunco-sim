@@ -478,7 +478,7 @@ impl DocumentEntry {
 ///
 /// `Default` is an empty workspace — no Twins, no documents. Populate
 /// via [`add_twin`](Self::add_twin) / [`add_document`](Self::add_document).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Workspace {
     /// Tracked Twins, keyed by the [`TwinId`]s this Workspace minted.
     /// Ordered by registration time so the Twin Browser renders them

@@ -33,7 +33,7 @@ use std::sync::{Arc, OnceLock};
 
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
-use lunco_api_core::{ApiErrorCode, ApiValue};
+use lunco_api_core::{ApiErrorCode, ApiResponse, ApiValue};
 use lunco_core::{CommandOrigin, CommandOutcome, CommandResults, WorldOwner};
 
 use crate::discovery::find_api_command;
@@ -58,6 +58,10 @@ enum RouteMessage {
         id: u64,
         outcome: Option<CommandOutcome>,
     },
+    /// The answer of a routed deferred command, which responds on its
+    /// request's correlation rather than through its outcome, under the
+    /// caller's id.
+    Response { id: u64, response: ApiResponse },
     /// A query the sending World does not serve, under a route-local id.
     Query {
         name: String,
@@ -77,6 +81,13 @@ pub enum QueryCaller {
     InProcess(u64),
 }
 
+/// The window-owned commands and queries the window World serves.
+#[derive(Default)]
+struct WindowServed {
+    commands: HashSet<String>,
+    queries: HashSet<String>,
+}
+
 /// One World's end of a command route.
 #[derive(Resource)]
 pub struct CommandRoute {
@@ -84,7 +95,7 @@ pub struct CommandRoute {
     /// Window-owned commands and queries the window World serves, published
     /// once by the window end when its App is built. The simulation end
     /// routes these; the window end runs them.
-    window_served: Arc<OnceLock<HashSet<String>>>,
+    window_served: Arc<OnceLock<WindowServed>>,
     sender: Sender<RouteMessage>,
     receiver: Receiver<RouteMessage>,
     /// Commands this World routed, by caller id, with the transport request
@@ -92,6 +103,9 @@ pub struct CommandRoute {
     sent: HashMap<u64, Option<u64>>,
     /// Commands this World runs for the other World: local id to caller id.
     running: HashMap<u64, u64>,
+    /// Deferred commands this World runs for the other World: the local
+    /// correlation each answers on, to the caller's id.
+    answering: HashMap<u64, u64>,
     /// Queries this World routed, by route-local id.
     asked: HashMap<u64, QueryCaller>,
     next_query: u64,
@@ -111,6 +125,7 @@ pub fn command_route() -> (CommandRoute, CommandRoute) {
         receiver,
         sent: HashMap::new(),
         running: HashMap::new(),
+        answering: HashMap::new(),
         asked: HashMap::new(),
         next_query: 0,
         closed: false,
@@ -132,14 +147,17 @@ pub fn publish_window_served(world: &World) -> Result<(), String> {
     if route.owner != WorldOwner::Window {
         return Err("only the window end of a route publishes what it serves".into());
     }
-    let mut served = HashSet::new();
+    let mut served = WindowServed::default();
     if let Some(handled) = world.get_resource::<lunco_core::HandledCommands>() {
         let registry = world.resource::<AppTypeRegistry>().read();
         let mut simulation = Vec::new();
         for name in handled.iter() {
-            match registry.get_with_short_type_path(name).and_then(command_owner) {
+            match registry
+                .get_with_short_type_path(name)
+                .and_then(command_owner)
+            {
                 Some(WorldOwner::Window) => {
-                    served.insert(name.to_owned());
+                    served.commands.insert(name.to_owned());
                 }
                 Some(WorldOwner::Simulation) => simulation.push(name),
                 None => {}
@@ -154,7 +172,7 @@ pub fn publish_window_served(world: &World) -> Result<(), String> {
         }
     }
     if let Some(queries) = world.get_resource::<ApiQueryRegistry>() {
-        served.extend(
+        served.queries.extend(
             queries
                 .names()
                 .filter(|name| {
@@ -177,9 +195,14 @@ impl CommandRoute {
 
     /// The published window-served set, or why a window-owned call cannot be
     /// routed yet.
-    fn served(&self, name: &str, owner: Option<WorldOwner>) -> Result<bool, String> {
+    fn served(
+        &self,
+        name: &str,
+        owner: Option<WorldOwner>,
+        set: fn(&WindowServed) -> &HashSet<String>,
+    ) -> Result<bool, String> {
         match self.window_served.get() {
-            Some(served) => Ok(served.contains(name)),
+            Some(served) => Ok(set(served).contains(name)),
             None if owner == Some(WorldOwner::Window) => Err(format!(
                 "'{name}' is window-owned and the window World has not published what it serves"
             )),
@@ -191,9 +214,20 @@ impl CommandRoute {
     /// World.
     pub fn routes(&self, command: &str, owner: Option<WorldOwner>) -> Result<bool, String> {
         Ok(match self.owner {
-            WorldOwner::Simulation => self.served(command, owner)?,
+            WorldOwner::Simulation => self.served(command, owner, |served| &served.commands)?,
             WorldOwner::Window => owner == Some(WorldOwner::Simulation),
         })
+    }
+
+    /// Whether the simulation end sends `command`, a window-owned command
+    /// this World has no type for, to the window World that serves it. The
+    /// window validates its parameters.
+    pub fn routes_window_command(&self, command: &str) -> bool {
+        self.owner == WorldOwner::Simulation
+            && self
+                .window_served
+                .get()
+                .is_some_and(|served| served.commands.contains(command))
     }
 
     /// Whether this World sends query `name` to the other World. `provider`
@@ -202,7 +236,7 @@ impl CommandRoute {
     /// any query it has no window-owned provider for.
     pub fn routes_query(&self, name: &str, provider: Option<WorldOwner>) -> Result<bool, String> {
         Ok(match self.owner {
-            WorldOwner::Simulation => self.served(name, provider)?,
+            WorldOwner::Simulation => self.served(name, provider, |served| &served.queries)?,
             WorldOwner::Window => provider != Some(WorldOwner::Window),
         })
     }
@@ -218,7 +252,8 @@ pub fn install_command_route(app: &mut App, route: CommandRoute) {
     app.insert_resource(route)
         .init_resource::<QueryAnswers>()
         .add_systems(First, admit_routed_messages)
-        .add_systems(Last, return_routed_outcomes);
+        .add_systems(Last, return_routed_outcomes)
+        .add_observer(forward_routed_answer);
 }
 
 /// Whether this World sends query `name` to the other World. A World without
@@ -462,6 +497,23 @@ fn admit_routed_messages(world: &mut World) {
                     close_route(world);
                 }
             }
+            RouteMessage::Response { id, response } => {
+                let Some(correlation_id) = world.resource_mut::<CommandRoute>().sent.remove(&id)
+                else {
+                    continue;
+                };
+                let outcome = match &response {
+                    ApiResponse::Error { message, .. } => CommandOutcome::Failed(message.clone()),
+                    _ => CommandOutcome::Succeeded(lunco_command_contracts::Ack::default()),
+                };
+                world.resource_mut::<CommandResults>().insert(id, outcome);
+                if let Some(correlation_id) = correlation_id {
+                    world.commands().trigger(ApiResponseEvent {
+                        response,
+                        correlation_id,
+                    });
+                }
+            }
             RouteMessage::Answer { id, result } => {
                 let Some(caller) = world.resource_mut::<CommandRoute>().asked.remove(&id) else {
                     continue;
@@ -489,14 +541,25 @@ fn run_routed_command(
                 .is_some_and(|commands| commands.contains(registration.type_id()))
         })
     };
+    // A deferred command answers on its request's correlation; the answer
+    // crosses back through `forward_routed_answer`.
+    if deferred {
+        world
+            .resource_mut::<CommandRoute>()
+            .answering
+            .insert(local, caller);
+    }
     world.trigger(ApiCommandEvent {
         command,
         params,
         id: local,
-        correlation_id: None,
+        correlation_id: deferred.then_some(local),
         origin,
     });
     world.flush();
+    if deferred {
+        return;
+    }
     let outcome = world.resource::<CommandResults>().get(local).cloned();
     let finished = match &outcome {
         Some(CommandOutcome::Pending) => false,
@@ -510,6 +573,27 @@ fn run_routed_command(
             .resource_mut::<CommandRoute>()
             .running
             .insert(local, caller);
+    }
+}
+
+/// Send the answer of a deferred command run for the other World.
+fn forward_routed_answer(trigger: On<ApiResponseEvent>, mut route: ResMut<CommandRoute>) {
+    let event = trigger.event();
+    let Some(caller) = route.answering.remove(&event.correlation_id) else {
+        return;
+    };
+    if route.closed {
+        return;
+    }
+    let sent = route
+        .sender
+        .send(RouteMessage::Response {
+            id: caller,
+            response: event.response.clone(),
+        })
+        .is_ok();
+    if !sent {
+        route.closed = true;
     }
 }
 
@@ -562,6 +646,7 @@ fn close_route(world: &mut World) {
     }
     route.closed = true;
     route.running.clear();
+    route.answering.clear();
     let waiting: Vec<(u64, Option<u64>)> = route.sent.drain().collect();
     let asked: Vec<QueryCaller> = route.asked.drain().map(|(_, caller)| caller).collect();
     warn!("[lunco-api] the other World closed its command route");
@@ -606,6 +691,35 @@ mod tests {
     #[Command(default, simulation)]
     struct TickProbe {}
 
+    /// Window-owned and deferred: it answers on its request's correlation.
+    #[Command(default, window)]
+    struct DeferredProbe {}
+
+    #[on_command(DeferredProbe)]
+    fn on_deferred_probe(
+        trigger: On<DeferredProbe>,
+        pending: Res<crate::executor::PendingApiRequest>,
+        mut commands: Commands,
+    ) {
+        let _ = cmd;
+        commands.trigger(ApiResponseEvent {
+            response: ApiResponse::Ok {
+                data: Some(api_value!({ "answered": true })),
+            },
+            correlation_id: pending.correlation_id,
+        });
+    }
+
+    /// Window-owned, and its type is known only to the window World.
+    #[Command(default, window)]
+    struct WindowOnlyProbe {}
+
+    #[on_command(WindowOnlyProbe)]
+    fn on_window_only_probe(trigger: On<WindowOnlyProbe>) -> Result<Ack, String> {
+        let _ = cmd;
+        Ok(Ack::default())
+    }
+
     #[on_command(RoutedProbe)]
     fn on_routed_probe(trigger: On<RoutedProbe>) -> Result<CommandOutcome, String> {
         Ok(if cmd.reject {
@@ -636,13 +750,22 @@ mod tests {
             .init_resource::<ApiEntityRegistry>()
             .register_type::<RoutedProbe>()
             .register_type::<LocalProbe>()
-            .register_type::<TickProbe>();
+            .register_type::<TickProbe>()
+            .register_type::<DeferredProbe>();
         match route.owner() {
             WorldOwner::Simulation => {
                 __register_on_local_probe(&mut app);
                 __register_on_tick_probe(&mut app);
             }
-            WorldOwner::Window => __register_on_routed_probe(&mut app),
+            WorldOwner::Window => {
+                __register_on_routed_probe(&mut app);
+                app.register_type::<WindowOnlyProbe>();
+                __register_on_window_only_probe(&mut app);
+                crate::executor::DeferredCommandAppExt::register_deferred_command::<DeferredProbe>(
+                    &mut app,
+                );
+                __register_on_deferred_probe(&mut app);
+            }
         }
         install_command_route(&mut app, route);
         app
@@ -722,10 +845,68 @@ mod tests {
     }
 
     #[test]
+    fn a_window_command_the_simulation_has_no_type_for_runs_in_the_window() {
+        let (simulation, window) = command_route();
+        let mut simulation = host(simulation);
+        let mut window = host(window);
+        publish_window_served(window.world()).unwrap();
+
+        send(&mut simulation, "WindowOnlyProbe", api_value!({}), 4);
+        assert!(matches!(
+            outcome(&simulation, 4),
+            Some(CommandOutcome::Pending)
+        ));
+        window.update();
+        simulation.update();
+        assert!(matches!(
+            outcome(&simulation, 4),
+            Some(CommandOutcome::Succeeded(_))
+        ));
+    }
+
+    #[test]
+    fn a_deferred_window_command_answers_the_simulation_caller() {
+        #[derive(Resource, Default)]
+        struct Answers(Vec<(u64, bool)>);
+        let (simulation, window) = command_route();
+        let mut simulation = host(simulation);
+        let mut window = host(window);
+        publish_window_served(window.world()).unwrap();
+        simulation.init_resource::<Answers>();
+        simulation.add_observer(
+            |trigger: On<ApiResponseEvent>, mut answers: ResMut<Answers>| {
+                let ok = matches!(trigger.event().response, ApiResponse::Ok { .. });
+                answers.0.push((trigger.event().correlation_id, ok));
+            },
+        );
+
+        simulation.world_mut().trigger(ApiCommandEvent {
+            command: "DeferredProbe".into(),
+            params: api_value!({}),
+            id: 5,
+            correlation_id: Some(55),
+            origin: None,
+        });
+        simulation.world_mut().flush();
+        window.update();
+        simulation.update();
+        assert_eq!(simulation.world().resource::<Answers>().0, vec![(55, true)]);
+        assert!(matches!(
+            outcome(&simulation, 5),
+            Some(CommandOutcome::Succeeded(_))
+        ));
+    }
+
+    #[test]
     fn window_owned_calls_wait_for_the_window_to_publish_what_it_serves() {
         let (simulation, _window) = command_route();
         let mut simulation = host(simulation);
-        send(&mut simulation, "RoutedProbe", api_value!({ "reject": false }), 3);
+        send(
+            &mut simulation,
+            "RoutedProbe",
+            api_value!({ "reject": false }),
+            3,
+        );
         assert!(matches!(
             outcome(&simulation, 3),
             Some(CommandOutcome::Rejected(_))

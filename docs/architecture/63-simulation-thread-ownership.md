@@ -387,7 +387,9 @@ the stage that moves it.
      handlers record in `HandledCommands` and its window-owned query
      providers. Until then the simulation end rejects window-owned calls.
      The simulation end routes the published names, and the window end
-     routes every simulation-owned command.
+     routes every simulation-owned command. A window-owned command whose
+     type only the window World registers is routed by name, and the window
+     validates its parameters.
      Every other command runs where it is dispatched, so window
      handlers still installed in the simulation App keep working until they
      move. A routed command crosses with its typed params and origin over an
@@ -585,15 +587,33 @@ the stage that moves it.
       `FastRunActiveModel` resolves class and draft and sends an explicit
       `RunExperiment`. A save without a destination is refused by the engine
       and answered in the window by the shared Save picker.
+      `mirror_workspace_to_presentation` sends the engine's
+      `WorkspaceResource` (Twins, documents and their runtime owners); the
+      window keeps its own active document and perspective. The window
+      projects diagrams through the simulation's `ModelicaEngineHandle`, a
+      shared engine service that only the simulation syncs. Diagram edits
+      are planned from the window's canvas: `MoveComponent`,
+      `AutoArrangeDiagram` and every canvas and inspector gesture send their
+      operations to the engine as one `ApplyModelicaOps`. The engine's
+      `CreateNewScratchModel` (and the Modelica `NewDocument`) allocates the
+      untitled document and announces it with `ScratchModelCreated`, which the
+      window answers by listing the model and opening its tab. A duplicate
+      (`DuplicateModelFromReadOnly`, the class browser's Duplicate) is window
+      work: the window rewrites the selected class on the task pool and sends
+      the copy as `CreateNewScratchModel`; its tab opens in Canvas view on the
+      copied class. Every document load is the engine's
+      `LoadModelicaDocument` (a source file, library class slice or bundled
+      model) under an identity the window reserved for the tab it opened; the
+      engine reuses the resident document of the same file and announces
+      `ModelicaDocumentLoaded` or `ModelicaDocumentLoadFailed`, on which the
+      window binds or closes that tab. The Modelica `OpenFile` is an engine
+      load; a tree id or `mem://` name it receives is sent on as the window's
+      `OpenModelicaSource`. Session restore reserves the identity, opens the
+      tab and sends the saved buffer as `RestoreModelicaDocument`.
 
       Not yet in the window World: the celestial, terrain and environment
-      presentation driven by the simulation clock, and the Modelica commands
-      that still mutate the document registry from `lunco-modelica-ui`
-      (`MoveComponent`, `AutoArrangeDiagram`, new, scratch and duplicate
-      models, `.mo` open, class drill-in loads, session restore and package
-      installs). Each splits into an engine operation and a window follow-up
-      (tabs, console). The single-World GUI stays the default until the
-      window World serves all of these, and is then deleted with
+      presentation driven by the simulation clock. The single-World GUI stays
+      the default until the window World serves it, and is then deleted with
       `--split-worlds`.
 
 7. **More consumers.** Network thread, several in-process worlds and device I/O.

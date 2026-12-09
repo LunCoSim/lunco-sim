@@ -630,6 +630,13 @@ pub(super) fn apply_ops(
     // (not just canvas render) gets logged for the next 5 seconds —
     // catches main-thread blocks anywhere in the schedule.
     crate::frame_time_probe_stamp_edit(world);
+    // A window World holds a mirror of the engine's documents: the edit is
+    // sent to the engine, and the mirror publishes the result back.
+    #[cfg(feature = "api")]
+    if world.contains_resource::<lunco_core::LocalCommandRoute>() {
+        lunco_modelica_api::edit::trigger_apply_ops(world, doc_id, ops);
+        return;
+    }
     // Capture before the core consumes `ops`: did this batch include a
     // drag-style op whose visual was already applied to the scene?
     // See the `canvas_acked_gen` block below.
@@ -796,6 +803,7 @@ pub fn on_auto_arrange_diagram(trigger: On<AutoArrangeDiagram>, mut commands: Co
 
 pub(super) fn auto_arrange_now(world: &mut World, doc_id: lunco_doc::DocumentId) {
     let Some(class) = active_class_for_doc(world, doc_id) else {
+        bevy::log::warn!("[CanvasDiagram] Auto-Arrange: no class to arrange in doc {doc_id}");
         return;
     };
     let layout = world
@@ -808,6 +816,7 @@ pub(super) fn auto_arrange_now(world: &mut World, doc_id: lunco_doc::DocumentId)
     // back to the default 20×20, undoing the user's authored sizes.
     let mut named_with_size: Vec<(String, f32, f32)> = {
         let Some(tab_id) = crate::ui::commands::nav::visible_tab_for_doc(world, doc_id) else {
+            bevy::log::warn!("[CanvasDiagram] Auto-Arrange: doc {doc_id} has no visible tab");
             return;
         };
         let Some(state) = world.get_resource::<CanvasDiagramState>() else {
@@ -830,6 +839,9 @@ pub(super) fn auto_arrange_now(world: &mut World, doc_id: lunco_doc::DocumentId)
     named_with_size.sort_by(|a, b| a.0.cmp(&b.0));
     named_with_size.dedup_by(|a, b| a.0 == b.0);
     if named_with_size.is_empty() {
+        bevy::log::warn!(
+            "[CanvasDiagram] Auto-Arrange: the canvas of doc {doc_id} shows no components"
+        );
         return;
     }
 
@@ -870,9 +882,6 @@ pub(super) fn auto_arrange_now(world: &mut World, doc_id: lunco_doc::DocumentId)
         "[CanvasDiagram] Auto-Arrange: emitting {} SetPlacement ops",
         ops.len()
     );
-    #[cfg(feature = "api")]
-    lunco_modelica_api::edit::trigger_apply_ops(world, doc_id, ops);
-    #[cfg(not(feature = "api"))]
     apply_ops_public(world, doc_id, ops);
 }
 

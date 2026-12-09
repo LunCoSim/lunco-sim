@@ -6,11 +6,9 @@
 //! Twin-local `.lunco/workspace.json` and recreate it on next launch — the
 //! buffer is the source of truth, so unsaved edits survive a restart.
 //!
-//! Restore replays [`ModelicaDocuments::restore`],
-//! which pushes `pending_opened` → the existing open pipeline registers
-//! the Workspace entry and opens the tab. So this codec stays tiny: read
-//! buffers out, push buffers back in, let the normal machinery do the
-//! rest.
+//! Restore reserves the document identity, opens its tab and sends the
+//! buffer to the engine as `RestoreModelicaDocument`, which installs it with
+//! Application lifetime.
 
 use std::collections::HashMap;
 
@@ -172,23 +170,29 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
         if !is_persistable_snapshot(snap) {
             return None;
         }
-        // Private snapshots restore with explicit Application lifetime before
-        // their deferred document-open event. Restore the tab separately and
-        // apply its persisted camera through `apply_view_state`.
-        let origin = restore_origin(&snap.origin);
-        let new_id = world
-            .get_resource_mut::<ModelicaDocuments>()?
-            .restore(snap.source.clone(), origin.clone());
-        if let Some(mut workspace) = world.get_resource_mut::<lunco_workspace::WorkspaceResource>()
-        {
-            lunco_modelica_core::doc_ops::register_document_context(
-                &mut workspace,
-                new_id,
+        // The engine installs the buffer with Application lifetime under the
+        // identity reserved here. The tab opens now; `apply_view_state`
+        // applies its persisted camera.
+        let Some(origin) =
+            lunco_modelica_api::load::RestoredOrigin::of(&restore_origin(&snap.origin))
+        else {
+            let message = format!("Session document `{}` has a non-UTF-8 path", snap.title);
+            warn!("[ModelicaSession] {message}");
+            world.commands().trigger(lunco_core::RuntimeError {
+                name: "modelica-session-restore-failed".into(),
+                message,
+            });
+            return None;
+        };
+        let new_id = world.get_resource::<ModelicaDocuments>()?.reserve_id();
+        world
+            .commands()
+            .trigger(lunco_modelica_api::load::RestoreModelicaDocument {
+                doc: new_id,
+                source: snap.source.clone(),
                 origin,
-                lunco_workspace::DocumentRuntimeOwner::Application,
-                snap.dirty,
-            );
-        }
+                dirty: snap.dirty,
+            });
         let tab_id = world.resource_mut::<ModelTabs>().ensure_for(new_id, None);
         world.commands().trigger(OpenTab {
             kind: MODEL_VIEW_KIND.as_str().to_owned(),

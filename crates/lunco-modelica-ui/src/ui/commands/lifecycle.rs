@@ -3,8 +3,9 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
 use lunco_core::{Command, on_command};
-use lunco_doc::{DocumentId, DocumentOrigin};
-use lunco_doc_bevy::{CloseDocument, DocumentSaved, NewDocument, OpenFile};
+use lunco_doc::DocumentId;
+use lunco_doc_bevy::{CloseDocument, DocumentSaved, OpenFile};
+use lunco_modelica_api::untitled::{ScratchModelCreated, modelica_name_with_suffix};
 use lunco_modelica_ui_core::{ClassAction, OpenClass, OpenModelicaSource};
 use std::sync::Arc;
 
@@ -13,40 +14,19 @@ use crate::package_tree::PackageTreeCache;
 use crate::ui::MODEL_VIEW_KIND;
 use crate::ui::class_source::{ClassSourcePlan, ResolvedClassSource};
 use crate::ui::document_context::ModelicaDocuments;
-use crate::ui::panels::canvas_diagram::loads::PreparedDuplicate;
+use crate::ui::panels::canvas_diagram::duplicates::{
+    DuplicateBinding, PendingDuplicates, PreparedDuplicate,
+};
 use crate::ui::workbench_state::WorkbenchState;
 
 use lunco_command_contracts::{Ack, OpId};
-#[cfg(feature = "api")]
-use lunco_core::ActiveCommandId;
-#[cfg(feature = "api")]
-use lunco_hooks::HookValue;
 
 // ─── Command Structs ─────────────────────────────────────────────────────────
-
-/// Request to create a new untitled Modelica model and open its tab.
-///
-/// Both fields default to `None` for the plain "New model" entry points
-/// (File ▸ New, the package browser, the welcome screen). The URL-share
-/// loader (`crate::model_share`) fires this with `source`/`name`
-/// populated so a shared model reuses this exact creation + tab-open
-/// path instead of duplicating it.
-/// Programmatic calls receive the allocated `doc_id` in the command result;
-/// opening the corresponding workbench tab remains queued on the UI thread.
-#[Command(default, simulation)]
-pub struct CreateNewScratchModel {
-    /// Initial source. `None` → a minimal `model <name> end <name>;` stub.
-    pub source: Option<String>,
-    /// Display name, deduplicated against existing in-memory models.
-    /// `None` → the model name parsed from `source`, else an
-    /// auto-incremented "Untitled".
-    pub name: Option<String>,
-}
 
 /// Duplicate a read-only (library) model into a new editable Untitled
 /// document. Unassigned `source_doc_id` (`0` over the API) means the active
 /// document.
-#[Command(default, simulation)]
+#[Command(default, window)]
 pub struct DuplicateModelFromReadOnly {
     pub source_doc_id: DocumentId,
 }
@@ -407,18 +387,6 @@ pub fn finalize_app_close(
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/// Append a suffix inside a quoted Modelica token. The parser validates the
-/// resulting class declaration; explicit unquoted input is never normalized.
-fn modelica_name_with_suffix(name: &str, suffix: &str) -> String {
-    match name
-        .strip_prefix('\'')
-        .and_then(|_| name.strip_suffix('\''))
-    {
-        Some(prefix) => format!("{prefix}{suffix}'"),
-        None => format!("{name}{suffix}"),
-    }
-}
-
 /// CQ-111: pick a workspace-unique display name. Starts from `base`; while
 /// the name collides with an existing in-memory model it appends a numeric
 /// suffix (`Base`, `Base2`, `Base3`, …), matching the historic dedup scheme.
@@ -461,142 +429,66 @@ fn close_model_tab(world: &mut World, tab_id: u64) {
 
 // ─── Observers ───────────────────────────────────────────────────────────────
 
-fn create_new_scratch_model(
-    request: &CreateNewScratchModel,
-    replication: Option<&lunco_workspace::ReplicationOwner>,
-    registry: &mut ModelicaDocuments,
-    cache: &mut PackageTreeCache,
-    model_tabs: &mut ModelTabs,
-    workbench: &mut WorkbenchState,
-    workspace: &mut lunco_workspace::WorkspaceResource,
-    commands: &mut Commands,
-) -> DocumentId {
-    let req_source = request.source.clone();
-    let req_name = request.name.clone();
-
-    // Base name: explicit request name → else the model name parsed from
-    // the supplied source → else "Untitled". Then dedup with a numeric
-    // suffix ("Untitled", "Untitled2", … — matching the prior scheme).
-    let base = req_name
-        .or_else(|| {
-            req_source
-                .as_deref()
-                .and_then(lunco_modelica_ast::ast_extract::extract_model_name)
-        })
-        .unwrap_or_else(|| "Untitled".to_string());
-    let name = unique_in_memory_name(&cache, &base);
-
-    let source = req_source.unwrap_or_else(|| format!("model {name}\nend {name};\n"));
+/// List an untitled model the engine created and open its tab.
+pub fn open_scratch_model_tab(
+    trigger: On<ScratchModelCreated>,
+    registry: Res<ModelicaDocuments>,
+    mut cache: ResMut<PackageTreeCache>,
+    mut model_tabs: ResMut<ModelTabs>,
+    mut workbench: ResMut<WorkbenchState>,
+    mut pending_duplicates: ResMut<PendingDuplicates>,
+    mut workspace: ResMut<lunco_workspace::WorkspaceResource>,
+    mut commands: Commands,
+) {
+    let ScratchModelCreated {
+        doc,
+        name,
+        requested,
+    } = trigger.event().clone();
+    let Some(host) = registry.host(doc) else {
+        warn!("[CreateNewScratchModel] created document {doc} is not resident");
+        return;
+    };
+    workbench.editor_buffer = host.document().source().to_owned();
     let mem_id = format!("mem://{name}");
-    let doc_id = lunco_modelica_core::doc_ops::allocate_scratch_document(
-        registry,
-        Some(&mut workspace.0),
-        replication,
-        source.clone(),
-        name.clone(),
-    );
-
     cache.in_memory_models.retain(|e| e.id != mem_id);
     cache
         .in_memory_models
         .push(lunco_modelica_index::package_tree::types::InMemoryEntry {
             display_name: name,
             id: mem_id,
-            doc: doc_id,
+            doc,
         });
-
-    let source_arc: Arc<str> = source.into();
-    workbench.editor_buffer = source_arc.to_string();
-
-    workspace.active_document = Some(doc_id);
-
-    let tab_id = model_tabs.ensure_for(doc_id, None);
+    workspace.active_document = Some(doc);
+    // A duplicate opens in Canvas view on the class it copied.
+    let duplicate_view = requested.and_then(|requested| pending_duplicates.take_view(&requested));
+    let tab_id = match duplicate_view {
+        Some(drilled) => {
+            let tab_id = model_tabs.ensure_for(doc, drilled);
+            if let Some(tab) = model_tabs.get_mut(tab_id) {
+                tab.view_mode = crate::model_tabs_types::ModelViewMode::Canvas;
+            }
+            tab_id
+        }
+        None => model_tabs.ensure_for(doc, None),
+    };
     commands.trigger(lunco_workbench_core::commands::OpenTab {
         kind: MODEL_VIEW_KIND.as_str().to_owned(),
         instance: tab_id,
     });
-    doc_id
-}
-
-#[cfg(feature = "api")]
-#[on_command(CreateNewScratchModel)]
-pub fn on_create_new_scratch_model(
-    trigger: On<CreateNewScratchModel>,
-    mut registry: ResMut<ModelicaDocuments>,
-    connection: Option<Res<lunco_core_session::ClientConnection>>,
-    replica: Option<Res<lunco_core_session::ReplicatedScene>>,
-    mut cache: ResMut<PackageTreeCache>,
-    mut model_tabs: ResMut<ModelTabs>,
-    mut workbench: ResMut<WorkbenchState>,
-    mut workspace: ResMut<lunco_workspace::WorkspaceResource>,
-    mut commands: Commands,
-    active_id: Option<Res<ActiveCommandId>>,
-    results: Option<ResMut<lunco_core::CommandResults>>,
-) {
-    let replication =
-        lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
-    let doc_id = create_new_scratch_model(
-        trigger.event(),
-        replication.as_ref(),
-        &mut registry,
-        &mut cache,
-        &mut model_tabs,
-        &mut workbench,
-        &mut workspace,
-        &mut commands,
-    );
-    if let (Some(command_id), Some(mut results)) =
-        (active_id.as_ref().and_then(|active| active.get()), results)
-    {
-        results.record(
-            command_id,
-            Ok(Ack::with_data(
-                OpId::new(),
-                HookValue::map([("doc_id", HookValue::Int(doc_id.raw() as i64))]),
-            )),
-        );
-    }
-}
-
-#[cfg(not(feature = "api"))]
-#[on_command(CreateNewScratchModel)]
-pub fn on_create_new_scratch_model(
-    trigger: On<CreateNewScratchModel>,
-    mut registry: ResMut<ModelicaDocuments>,
-    connection: Option<Res<lunco_core_session::ClientConnection>>,
-    replica: Option<Res<lunco_core_session::ReplicatedScene>>,
-    mut cache: ResMut<PackageTreeCache>,
-    mut model_tabs: ResMut<ModelTabs>,
-    mut workbench: ResMut<WorkbenchState>,
-    mut workspace: ResMut<lunco_workspace::WorkspaceResource>,
-    mut commands: Commands,
-) {
-    let replication =
-        lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
-    create_new_scratch_model(
-        trigger.event(),
-        replication.as_ref(),
-        &mut registry,
-        &mut cache,
-        &mut model_tabs,
-        &mut workbench,
-        &mut workspace,
-        &mut commands,
-    );
 }
 
 #[on_command(DuplicateModelFromReadOnly)]
 pub fn on_duplicate_model_from_read_only(
     trigger: On<DuplicateModelFromReadOnly>,
-    registry: ResMut<ModelicaDocuments>,
-    mut cache: ResMut<PackageTreeCache>,
-    mut model_tabs: ResMut<ModelTabs>,
-    mut openings: ResMut<crate::ui::document_openings::DocumentOpenings>,
+    registry: Res<ModelicaDocuments>,
+    cache: Res<PackageTreeCache>,
+    model_tabs: Res<ModelTabs>,
+    mut pending: ResMut<PendingDuplicates>,
     mut bus: ResMut<lunco_status_core::status_bus::StatusBus>,
     mut console: ResMut<lunco_ui::log::LogBuffer>,
     mut commands: Commands,
-    mut egui_q: Query<&mut bevy_egui::EguiContext>,
-    mut workspace: Option<ResMut<lunco_workspace::WorkspaceResource>>,
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     connection: Option<Res<lunco_core_session::ClientConnection>>,
     replica: Option<Res<lunco_core_session::ReplicatedScene>>,
 ) {
@@ -691,66 +583,27 @@ pub fn on_duplicate_model_from_read_only(
             _ => lunco_workspace::DocumentRuntimeOwner::Application,
         },
     };
-    let doc_id = registry.reserve_id();
-    if let Some(workspace) = workspace.as_deref_mut() {
-        lunco_modelica_core::doc_ops::register_document_context(
-            &mut workspace.0,
-            doc_id,
-            DocumentOrigin::untitled(name.clone()),
-            target.clone(),
-            false,
-        );
-    }
-
-    let mem_id = format!("mem://{name}");
-    cache.in_memory_models.retain(|e| e.id != mem_id);
-    cache
-        .in_memory_models
-        .push(lunco_modelica_index::package_tree::types::InMemoryEntry {
-            display_name: name.clone(),
-            id: mem_id,
-            doc: doc_id,
-        });
-    let tab_id = model_tabs.ensure_for(doc_id, None);
-    if let Some(tab) = model_tabs.get_mut(tab_id) {
-        tab.view_mode = crate::model_tabs_types::ModelViewMode::Canvas;
-    }
-    commands.trigger(lunco_workbench_core::commands::OpenTab {
-        kind: MODEL_VIEW_KIND.as_str().to_owned(),
-        instance: tab_id,
-    });
-
     let name_for_task = name.clone();
-    let origin_fqn_for_task = origin_fqn;
     let source_for_task = ResolvedClassSource::from_resident(source_full, source_pin.clone());
     let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
-        PreparedDuplicate::build(doc_id, name_for_task, &origin_fqn_for_task, source_for_task)
+        PreparedDuplicate::build(&name_for_task, &origin_fqn, source_for_task)
     });
-
     let busy = bus.begin(
-        lunco_status_core::status_bus::BusyScope::Document(doc_id.0),
+        lunco_status_core::status_bus::BusyScope::Global,
         "duplicate",
         format!("Duplicating {origin_class_short} → {name}"),
     );
-    openings.insert(
-        doc_id,
-        crate::ui::document_openings::OpeningState::Duplicate(
-            crate::ui::panels::canvas_diagram::DuplicateBinding {
-                display_name: name.clone(),
-                origin_short: origin_class_short.clone(),
-                task,
-                target,
-                source_pin: Some(source_pin),
-                busy,
-            },
-        ),
-    );
+    pending.insert(DuplicateBinding {
+        display_name: name.clone(),
+        origin_short: origin_class_short.clone(),
+        task,
+        target,
+        source_pin: Some(source_pin),
+        busy,
+    });
     console.info(format!(
         "Duplicating `{origin_class_short}` -> `{name}` (building...)"
     ));
-    for mut ctx in egui_q.iter_mut() {
-        ctx.get_mut().request_repaint();
-    }
 }
 
 #[on_command(OpenClass)]
@@ -768,10 +621,8 @@ pub fn on_open_class(
     let qualified = trigger.qualified.clone();
     match &trigger.action {
         ClassAction::View => {
-            let admission =
-                lunco_workspace::FileDocumentAdmission::capture(workspace, replication.as_ref());
             commands.queue(move |world: &mut World| {
-                crate::ui::panels::canvas_diagram::drill_into_class(world, &qualified, admission);
+                crate::ui::panels::canvas_diagram::drill_into_class(world, &qualified);
             });
         }
         ClassAction::Duplicate { name } => {
@@ -824,72 +675,30 @@ fn spawn_duplicate_class_task(
     };
     let name = unique_in_memory_name(world.resource::<PackageTreeCache>(), &base_name);
 
-    let doc_id = world.resource_mut::<ModelicaDocuments>().reserve_id();
-    if let Some(mut workspace) = world.get_resource_mut::<lunco_workspace::WorkspaceResource>() {
-        lunco_modelica_core::doc_ops::register_document_context(
-            &mut workspace.0,
-            doc_id,
-            DocumentOrigin::untitled(name.clone()),
-            target.clone(),
-            false,
-        );
-    }
-    let mem_id = format!("mem://{name}");
-    {
-        let mut cache = world.resource_mut::<PackageTreeCache>();
-        cache.in_memory_models.retain(|e| e.id != mem_id);
-        cache
-            .in_memory_models
-            .push(lunco_modelica_index::package_tree::types::InMemoryEntry {
-                display_name: name.clone(),
-                id: mem_id,
-                doc: doc_id,
-            });
-    }
-    let tab_id = {
-        let mut model_tabs = world.resource_mut::<ModelTabs>();
-        let tab_id = model_tabs.ensure_for(doc_id, None);
-        if let Some(tab) = model_tabs.get_mut(tab_id) {
-            tab.view_mode = crate::model_tabs_types::ModelViewMode::Canvas;
-        }
-        tab_id
-    };
-    world
-        .commands()
-        .trigger(lunco_workbench_core::commands::OpenTab {
-            kind: MODEL_VIEW_KIND.as_str().to_owned(),
-            instance: tab_id,
-        });
-
     let qualified_for_task = qualified.clone();
     let name_for_task = name.clone();
     let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
         let source = plan.resolve().await?;
-        PreparedDuplicate::build(doc_id, name_for_task, &qualified_for_task, source)
+        PreparedDuplicate::build(&name_for_task, &qualified_for_task, source)
     });
 
     let busy = world
         .resource_mut::<lunco_status_core::status_bus::StatusBus>()
         .begin(
-            lunco_status_core::status_bus::BusyScope::Document(doc_id.0),
+            lunco_status_core::status_bus::BusyScope::Global,
             "duplicate",
             format!("Opening {qualified} → {name}"),
         );
     world
-        .resource_mut::<crate::ui::document_openings::DocumentOpenings>()
-        .insert(
-            doc_id,
-            crate::ui::document_openings::OpeningState::Duplicate(
-                crate::ui::panels::canvas_diagram::DuplicateBinding {
-                    display_name: name.clone(),
-                    origin_short,
-                    task,
-                    target,
-                    source_pin: None,
-                    busy,
-                },
-            ),
-        );
+        .resource_mut::<PendingDuplicates>()
+        .insert(DuplicateBinding {
+            display_name: name.clone(),
+            origin_short,
+            task,
+            target,
+            source_pin: None,
+            busy,
+        });
     world
         .resource_mut::<lunco_ui::log::LogBuffer>()
         .info(format!(
@@ -914,214 +723,73 @@ pub fn on_open_in_new_view(trigger: On<OpenInNewView>, mut commands: Commands) {
     });
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct ModelicaFileOpenContext<'w> {
-    registry: Res<'w, ModelicaDocuments>,
-    workspace: Option<Res<'w, lunco_workspace::WorkspaceResource>>,
-    connection: Option<Res<'w, lunco_core_session::ClientConnection>>,
-    replica: Option<Res<'w, lunco_core_session::ReplicatedScene>>,
-    schemes: Option<Res<'w, lunco_assets_core::SchemeRegistry>>,
-    roots: Option<Res<'w, lunco_assets_core::TwinRoots>>,
-}
-
-#[on_command(OpenFile)]
-pub(super) fn on_open_file(
-    trigger: On<OpenFile>,
-    mut commands: Commands,
-    context: ModelicaFileOpenContext,
-) {
-    queue_open_modelica_file(trigger.path.clone(), None, &mut commands, context);
-}
-
+/// Open a Modelica source in the editor: a `mem://` name focuses its
+/// Untitled model, a Modelica tree id opens its class, and a source file
+/// loads through the engine into a Canvas tab on the selected class.
 #[on_command(OpenModelicaSource)]
-pub(super) fn on_open_modelica_source(
-    trigger: On<OpenModelicaSource>,
-    mut commands: Commands,
-    context: ModelicaFileOpenContext,
-) {
-    queue_open_modelica_file(
-        trigger.source.clone(),
-        trigger.class.clone(),
-        &mut commands,
-        context,
-    );
+pub(super) fn on_open_modelica_source(trigger: On<OpenModelicaSource>, mut commands: Commands) {
+    let OpenModelicaSource { source, class } = trigger.event().clone();
+    commands.queue(move |world: &mut World| open_modelica_source(world, source, class));
 }
 
-fn queue_open_modelica_file(
-    path: String,
-    class: Option<String>,
-    commands: &mut Commands,
-    context: ModelicaFileOpenContext,
-) {
-    let schemes = context.schemes.as_deref().cloned();
-    let roots = context.roots.as_deref().cloned();
-    let replication = lunco_core_session::current_replication_owner(
-        context.connection.as_deref(),
-        context.replica.as_deref(),
-    );
-    let admission = crate::ui::document_openings::FileOpenAdmission::capture(
-        &context.registry,
-        context.workspace.as_deref().map(|workspace| &workspace.0),
-        replication.as_ref(),
-    );
-    commands.queue(move |world: &mut World| {
-        // `mem://` lookups need the in-memory cache to resolve a
-        // DocumentId; tree-id parser can't see it, so handle here.
-        if let Some(name) = path.strip_prefix("mem://") {
-            focus_in_memory_doc(world, name);
-            return;
-        }
-        let native_file_path = match lunco_storage::file_uri_to_path(&path) {
-            Ok(path) => path,
-            Err(error) => {
-                let message = format!("Modelica file open refused: {error}");
-                bevy::log::warn!("[OpenFile] {message}");
-                world.commands().trigger(lunco_core::RuntimeError {
-                    name: "modelica-file-open-failed".to_owned(),
-                    message,
-                });
-                return;
-            }
-        };
-        let filesystem_path = native_file_path
-            .as_deref()
-            .unwrap_or_else(|| std::path::Path::new(&path));
-        // A filesystem USD path can look like a Modelica tree id to the
-        // permissive ClassRef parser (especially when it contains slashes).
-        // Let the USD OpenFile observer own those extensions; otherwise an
-        // assembly inspection opens a bogus Modelica document, switches the
-        // active editor, and reports a misleading parse/reload failure.
-        let is_usd = filesystem_path
-            .extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|ext| {
-                ["usda", "usd", "usdc"]
-                    .iter()
-                    .any(|usd| ext.eq_ignore_ascii_case(usd))
+fn open_modelica_source(world: &mut World, source: String, class: Option<String>) {
+    if let Some(name) = source.strip_prefix("mem://") {
+        focus_in_memory_doc(world, name);
+        return;
+    }
+    let native = match lunco_storage::file_uri_to_path(&source) {
+        Ok(native) => native,
+        Err(error) => {
+            let message = format!("Modelica file open refused: {error}");
+            bevy::log::warn!("[OpenModelicaSource] {message}");
+            world.commands().trigger(lunco_core::RuntimeError {
+                name: "modelica-file-open-failed".to_owned(),
+                message,
             });
-        if is_usd {
             return;
         }
-
-        // Native file URIs and class-tree identities use the class owner.
-        // Registered asset references use the admitted file worker below.
-        if let Some(native_path) = native_file_path.as_ref().filter(|_| class.is_none()) {
-            if !native_path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("mo"))
-            {
-                return;
-            }
-            crate::ui::panels::package_browser::open_class(
-                world,
-                crate::class_ref::ClassRef::user_file(native_path.clone(), Vec::<String>::new()),
-                true,
-                admission,
-            );
+    };
+    if native.is_none() && class.is_none() {
+        let registered = world
+            .get_resource::<lunco_assets_core::SchemeRegistry>()
+            .and_then(|schemes| schemes.recognizes(&source).ok())
+            .unwrap_or(false);
+        if !registered && let Some(class) = crate::class_ref::ClassRef::parse_tree_id(&source) {
+            crate::ui::panels::package_browser::open_class(world, class, true);
             return;
         }
-        let registered_asset = match schemes
-            .as_ref()
-            .map(|registry| registry.recognizes(&path))
-            .transpose()
-        {
-            Ok(registered) => registered.unwrap_or(false),
-            Err(error) => {
-                world.commands().trigger(lunco_core::RuntimeError {
-                    name: "modelica-file-open-failed".into(),
-                    message: format!("Modelica source `{path}` could not be admitted: {error}"),
-                });
-                return;
-            }
-        } && filesystem_path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("mo"));
-        if class.is_none()
-            && !registered_asset
-            && let Some(class) = crate::class_ref::ClassRef::parse_tree_id(&path)
-        {
-            crate::ui::panels::package_browser::open_class(world, class, true, admission);
-            return;
+    }
+    let named = native.unwrap_or_else(|| std::path::PathBuf::from(&source));
+    let display_name = named
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("Opened")
+        .to_owned();
+    let doc = world.resource::<ModelicaDocuments>().reserve_id();
+    let tab_id = {
+        let mut tabs = world.resource_mut::<ModelTabs>();
+        let tab_id = tabs.ensure_for(doc, class);
+        if let Some(tab) = tabs.get_mut(tab_id) {
+            tab.view_mode = crate::model_tabs_types::ModelViewMode::Canvas;
         }
-
-        let is_modelica = filesystem_path
-            .extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("mo"));
-        if !is_modelica {
-            return;
-        }
-
-        let path_buf = native_file_path.unwrap_or_else(|| std::path::PathBuf::from(&path));
-        let asset_address = if registered_asset {
-            match lunco_assets_core::asset_path::load_source_uri(&path, roots.as_ref()) {
-                Ok(address) => Some(lunco_assets_core::asset_path::anchor_of(&address)),
-                Err(error) => {
-                    world.commands().trigger(lunco_core::RuntimeError {
-                        name: "modelica-file-open-failed".into(),
-                        message: format!("Modelica source `{path}` could not be admitted: {error}"),
-                    });
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-
-        bevy::tasks::AsyncComputeTaskPool::get()
-            .spawn(async move {
-                let mut admission = admission;
-                admission.resolve_residents();
-                let read_result = async {
-                    let native = if let Some(address) = asset_address {
-                        schemes
-                            .ok_or("Modelica asset scheme registry is unavailable")?
-                            .local_path(&address)
-                            .map_err(|error| error.to_string())?
-                            .ok_or_else(|| {
-                                format!(
-                                    "Modelica source `{path}` has no admitted local asset source"
-                                )
-                            })?
-                    } else {
-                        path_buf.clone()
-                    };
-                    let (resolved, source) =
-                        lunco_modelica_runtime::source_asset::read_admitted_file(
-                            &native,
-                            admission.file.clone(),
-                        )
-                        .await?;
-                    if lunco_assets_core::parse_twin_uri(&path).is_some()
-                        && matches!(
-                            resolved.runtime,
-                            lunco_workspace::DocumentRuntimeOwner::Application
-                        )
-                    {
-                        return Err(
-                            "Modelica Twin source no longer belongs to the admitted Twin lifetime"
-                                .into(),
-                        );
-                    }
-                    Ok((resolved, source))
-                }
-                .await;
-                let _ = open_file_result_tx().send(OpenFileResult {
-                    requested_path: path_buf,
-                    class,
-                    admission,
-                    read_result,
-                });
-            })
-            .detach();
-    });
+        tab_id
+    };
+    world
+        .commands()
+        .trigger(lunco_workbench_core::commands::OpenTab {
+            kind: MODEL_VIEW_KIND.as_str().to_owned(),
+            instance: tab_id,
+        });
+    crate::ui::panels::package_browser::begin_document_load(
+        world,
+        doc,
+        display_name,
+        lunco_modelica_api::load::ModelicaLoadSource::File { path: source },
+    );
 }
 
-/// Admit an exact browser payload through the same per-document preparation
-/// pipeline as file loads. The name is display only; every pick gets a fresh
-/// pathless Application document and never reopens a filename identity.
+/// Open a browser-picked `.mo` payload as an Untitled model. The file name is
+/// display only; every pick gets a fresh pathless document.
 #[cfg(target_arch = "wasm32")]
 pub fn on_browser_modelica_file(
     trigger: On<lunco_workbench_file_dialog::PickResolved>,
@@ -1148,271 +816,25 @@ pub fn on_browser_modelica_file(
     {
         return;
     }
-    let display_name = display_name.clone();
-    let bytes = Arc::clone(bytes);
-    commands.queue(move |world: &mut World| {
-        let base = std::path::Path::new(&display_name)
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or(&display_name);
-        let name = unique_in_memory_name(world.resource::<PackageTreeCache>(), base);
-        let document = world.resource_mut::<ModelicaDocuments>().reserve_id();
-        let origin = DocumentOrigin::untitled(name.clone());
-        lunco_modelica_core::doc_ops::register_document_context(
-            &mut world.resource_mut::<lunco_workspace::WorkspaceResource>(),
-            document,
-            origin.clone(),
-            lunco_workspace::DocumentRuntimeOwner::Application,
-            true,
-        );
-        world
-            .resource_mut::<PackageTreeCache>()
-            .in_memory_models
-            .push(lunco_modelica_index::package_tree::types::InMemoryEntry {
-                display_name: name.clone(),
-                id: format!("mem://{name}"),
-                doc: document,
+    let source = match std::str::from_utf8(bytes) {
+        Ok(source) => source.to_owned(),
+        Err(error) => {
+            commands.trigger(lunco_core::RuntimeError {
+                name: "modelica-file-open-failed".to_owned(),
+                message: format!("Modelica file `{display_name}` is not UTF-8: {error}"),
             });
-        let tab = world.resource_mut::<ModelTabs>().ensure_for(document, None);
-        world
-            .commands()
-            .trigger(lunco_workbench_core::commands::OpenTab {
-                kind: MODEL_VIEW_KIND.as_str().to_owned(),
-                instance: tab,
-            });
-        let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
-            let result = std::str::from_utf8(&bytes)
-                .map_err(|error| format!("Modelica file `{display_name}` is not UTF-8: {error}"))
-                .map(|source| {
-                    (
-                        lunco_modelica_document::ModelicaDocument::with_origin(
-                            document, source, origin,
-                        ),
-                        lunco_workspace::DocumentRuntimeOwner::Application,
-                    )
-                });
-            (
-                crate::package_tree::cache::FileLoadResult {
-                    doc_id: document,
-                    result,
-                },
-                None,
-            )
-        });
-        let busy = world
-            .resource_mut::<lunco_status_core::status_bus::StatusBus>()
-            .begin(
-                lunco_status_core::status_bus::BusyScope::Document(document.0),
-                "opening",
-                format!("Loading {name}…"),
-            );
-        world
-            .resource_mut::<crate::ui::document_openings::DocumentOpenings>()
-            .insert(
-                document,
-                crate::ui::document_openings::OpeningState::FileLoad {
-                    display_name: name,
-                    task,
-                    busy,
-                },
-            );
-    });
-}
-
-/// Lazily-initialised sender for the `OpenFile` read-result channel.
-/// Direct path reads funnel results
-/// here; [`drain_open_file_results`] consumes them on the Update tick.
-fn open_file_result_tx() -> &'static std::sync::mpsc::Sender<OpenFileResult> {
-    OPEN_FILE_RESULT_TX.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<OpenFileResult>();
-        let _ = OPEN_FILE_RESULT_RX.set(std::sync::Mutex::new(rx));
-        tx
-    })
-}
-
-struct OpenFileResult {
-    admission: crate::ui::document_openings::FileOpenAdmission,
-    requested_path: std::path::PathBuf,
-    class: Option<String>,
-    read_result: Result<(lunco_workspace::ResolvedFileDocument, String), String>,
-}
-
-static OPEN_FILE_RESULT_TX: std::sync::OnceLock<std::sync::mpsc::Sender<OpenFileResult>> =
-    std::sync::OnceLock::new();
-static OPEN_FILE_RESULT_RX: std::sync::OnceLock<
-    std::sync::Mutex<std::sync::mpsc::Receiver<OpenFileResult>>,
-> = std::sync::OnceLock::new();
-
-/// Drain pending `OpenFile` reads and install them as documents.
-/// Runs each tick; cheap when the queue is empty.
-pub fn drain_open_file_results(world: &mut bevy::prelude::World) {
-    let Some(rx_mutex) = OPEN_FILE_RESULT_RX.get() else {
-        return;
-    };
-    let pending: Vec<OpenFileResult> = {
-        let Ok(rx) = rx_mutex.lock() else {
             return;
-        };
-        rx.try_iter().collect()
+        }
     };
-    for result in pending {
-        let (resolved, source) = match result.read_result {
-            Ok(result) => result,
-            Err(e) => {
-                let message = format!("{} read failed: {e}", result.requested_path.display());
-                bevy::log::warn!("[OpenFile] {message}");
-                world.commands().trigger(lunco_core::RuntimeError {
-                    name: "modelica-file-open-failed".to_owned(),
-                    message,
-                });
-                continue;
-            }
-        };
-        let replication = lunco_core_session::current_replication_owner_in(world);
-        if !resolved.runtime.is_current(
-            world
-                .get_resource::<lunco_workspace::WorkspaceResource>()
-                .map(|workspace| &workspace.0),
-            replication.as_ref(),
-        ) {
-            let message = format!(
-                "{} file open cancelled: its admitted runtime owner retired",
-                resolved.path.display()
-            );
-            bevy::log::warn!("[OpenFile] {message}");
-            world.commands().trigger(lunco_core::RuntimeError {
-                name: "modelica-file-open-cancelled".to_owned(),
-                message,
-            });
-            continue;
-        }
-        let path = resolved.path;
-        let read_only_library = lunco_assets_runtime::library::owns_filesystem_path(&path);
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Opened")
-            .to_string();
-        let resident = world
-            .resource::<ModelicaDocuments>()
-            .iter()
-            .find_map(|(id, host)| {
-                (host.document().origin().canonical_path() == Some(path.as_path())).then_some(id)
-            })
-            .or_else(|| {
-                result
-                    .admission
-                    .resident_for_path(&path)
-                    .filter(|id| world.resource::<ModelicaDocuments>().host(*id).is_some())
-            });
-        if let Some(document) = resident {
-            let Some(host) = world.resource::<ModelicaDocuments>().host(document) else {
-                continue;
-            };
-            let source = host.document();
-            let dirty = source.is_dirty();
-            let generation = source.generation_owned();
-            let resident_path = source
-                .origin()
-                .canonical_path()
-                .map(std::path::Path::to_path_buf);
-            let owner = world
-                .get_resource::<lunco_workspace::WorkspaceResource>()
-                .and_then(|workspace| {
-                    workspace
-                        .document(document)
-                        .map(|entry| workspace.runtime_owner_for(entry))
-                });
-            if let Err(reason) = result.admission.validate_resident(
-                document,
-                resident_path.as_deref(),
-                owner.as_ref(),
-                generation,
-                dirty,
-                &resolved.runtime,
-            ) {
-                let message = format!("File reopen {document} refused: {reason}");
-                bevy::log::warn!("[OpenFile] {message}");
-                world.commands().trigger(lunco_core::RuntimeError {
-                    name: "modelica-file-open-failed".to_owned(),
-                    message,
-                });
-                continue;
-            }
-        }
-        let mut registry = world.resource_mut::<ModelicaDocuments>();
-        // Canonical source identity reuses one document. Same-owner dirty
-        // source is preserved; a clean reopen installs the newly read revision.
-        let doc_id = match resident {
-            Some(doc) => {
-                let dirty = registry.host(doc).is_some_and(|h| h.document().is_dirty());
-                if dirty {
-                    // Unsaved edits outrank disk — reloading would destroy work
-                    // undo cannot recover. The user keeps theirs; disk and memory
-                    // now disagree and that MUST reach the user, not just a log.
-                    bevy::log::warn!(
-                        "[OpenFile] {} has unsaved edits — keeping them; disk NOT reloaded",
-                        path.display()
-                    );
-                } else if let Some(host) = registry.host_mut(doc) {
-                    // `reload_base`, NOT `checkpoint_source`: a disk re-read is not
-                    // a user edit. `checkpoint_source` routes through
-                    // `DocumentHost::apply`, which pushes an inverse onto the UNDO
-                    // STACK and journals it — so Ctrl+Z after a re-open would
-                    // "undo" the reload and hand back pre-reload text that no
-                    // longer matches disk, leaving the document dirty with stale
-                    // content. `reload_base` uses the document's typed source
-                    // lowering without the user-edit origin guard, keeps the
-                    // generation/op ring coherent, and does not touch host undo.
-                    // Same semantics as USD's re-open.
-                    lunco_doc::FileBacked::reload_base(host.document_mut(), &source);
-                    if read_only_library {
-                        host.document_mut().set_origin(DocumentOrigin::File {
-                            path: path.clone(),
-                            writable: false,
-                        });
-                    }
-                    registry.mark_changed(doc);
-                }
-                doc
-            }
-            None => {
-                registry
-                    .open_file_with_writable(path.clone(), source, !read_only_library)
-                    .0
-            }
-        };
-        let resident_dirty = registry
-            .host(doc_id)
-            .is_some_and(|host| host.document().is_dirty());
-        drop(registry);
-        if let Some(mut workspace) = world.get_resource_mut::<lunco_workspace::WorkspaceResource>()
-        {
-            let origin = DocumentOrigin::File {
-                path: path.clone(),
-                writable: !read_only_library,
-            };
-            lunco_modelica_core::doc_ops::register_document_context(
-                &mut workspace,
-                doc_id,
-                origin,
-                resolved.runtime,
-                resident_dirty,
-            );
-        }
-        let mut tabs = world.resource_mut::<ModelTabs>();
-        let tab_id = tabs.ensure_for(doc_id, result.class);
-        if let Some(tab) = tabs.get_mut(tab_id) {
-            tab.view_mode = crate::model_tabs_types::ModelViewMode::Canvas;
-        }
-        world
-            .commands()
-            .trigger(lunco_workbench_core::commands::OpenTab {
-                kind: MODEL_VIEW_KIND.as_str().to_owned(),
-                instance: tab_id,
-            });
-        bevy::log::info!("[OpenFile] opened `{}` as `{}`", path.display(), stem);
-    }
+    let name = std::path::Path::new(display_name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(display_name)
+        .to_owned();
+    commands.trigger(lunco_modelica_api::untitled::CreateNewScratchModel {
+        source: Some(source),
+        name: Some(name),
+    });
 }
 
 pub fn focus_in_memory_doc(world: &mut World, name: &str) {
@@ -1926,35 +1348,6 @@ pub fn render_close_dialogs(
     dialogs.pending = survivors;
 }
 
-#[on_command(NewDocument)]
-pub fn on_new_modelica_document(
-    trigger: On<lunco_doc_bevy::NewDocument>,
-    mut registry: ResMut<ModelicaDocuments>,
-    mut cache: ResMut<PackageTreeCache>,
-    mut model_tabs: ResMut<ModelTabs>,
-    mut workbench: ResMut<WorkbenchState>,
-    mut workspace: ResMut<lunco_workspace::WorkspaceResource>,
-    connection: Option<Res<lunco_core_session::ClientConnection>>,
-    replica: Option<Res<lunco_core_session::ReplicatedScene>>,
-    mut commands: Commands,
-) {
-    if trigger.event().kind != "modelica" {
-        return;
-    }
-    let replication =
-        lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
-    create_new_scratch_model(
-        &CreateNewScratchModel::default(),
-        replication.as_ref(),
-        &mut registry,
-        &mut cache,
-        &mut model_tabs,
-        &mut workbench,
-        &mut workspace,
-        &mut commands,
-    );
-}
-
 /// Read a file's text and echo it to the log between `-- BEGIN --` /
 /// `-- END --` markers. A diagnostic for API callers that cannot see the host
 /// filesystem. The admitted asynchronous read uses the same native/OPFS
@@ -2290,18 +1683,10 @@ mod lifecycle_retirement_tests {
         let foreign = DocumentId::fresh();
         let mut openings = DocumentOpenings::default();
         let mut bus = StatusBus::default();
-        let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async {
-            std::future::pending::<(
-                crate::package_tree::cache::FileLoadResult,
-                Option<crate::ui::document_openings::FileOpenAdmission>,
-            )>()
-            .await
-        });
         openings.insert(
             doc,
             OpeningState::FileLoad {
                 display_name: "pending".into(),
-                task,
                 busy: bus.begin(BusyScope::Document(doc.0), "opening", "Opening"),
             },
         );

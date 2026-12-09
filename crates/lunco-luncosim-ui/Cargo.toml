@@ -123,6 +123,8 @@ lunco-luncosim-simulation = { path = "../lunco-luncosim-simulation", default-fea
 lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false, features = ["datasets"] }
 lunco-luncosim-services = { path = "../lunco-luncosim-services", default-features = false }
 lunco-usd-prim-tree-ui = { path = "../lunco-usd-prim-tree-ui" }
+lunco-modelica-api = { path = "../lunco-modelica-api", default-features = false }
+lunco-modelica-core = { path = "../lunco-modelica-core", default-features = false }
 lunco-modelica-document = { path = "../lunco-modelica-document" }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-modelica-source-roots = { path = "../lunco-modelica-source-roots" }

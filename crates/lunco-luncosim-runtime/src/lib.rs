@@ -25,7 +25,8 @@ pub use presentation_world::{
     PresentationThread, PresentationWorld, PresentationWorldStatus, SimulationEnd, SimulationReady,
     StallPresentationWorld, add_presentation, forward_event_to_presentation,
     forward_message_to_presentation, install_presentation_feed, mirror_documents_to_presentation,
-    mirror_exposures_to_presentation, mirror_resource_to_presentation, presentation_channel,
+    mirror_exposures_to_presentation, mirror_resource_to_presentation,
+    mirror_workspace_to_presentation, presentation_channel,
 };
 pub use save_scenario::SaveScenario;
 

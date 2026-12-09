@@ -27,24 +27,13 @@ pub(crate) struct OpenPackageClassRequested {
 pub(crate) fn on_open_package_class_requested(
     trigger: On<OpenPackageClassRequested>,
     mut commands: Commands,
-    registry: Res<ModelicaDocuments>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    connection: Option<Res<lunco_core_session::ClientConnection>>,
-    replica: Option<Res<lunco_core_session::ReplicatedScene>>,
 ) {
     let tree_id = trigger.tree_id.clone();
     let pinned = trigger.pinned;
-    let replication =
-        lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
-    let admission = crate::ui::document_openings::FileOpenAdmission::capture(
-        &registry,
-        workspace.as_deref().map(|workspace| &workspace.0),
-        replication.as_ref(),
-    );
     commands.queue(move |world: &mut World| {
         let class = ClassRef::parse_tree_id(&tree_id).or_else(|| resolve_mem_id(world, &tree_id));
         if let Some(class) = class {
-            open_class(world, class, pinned, admission);
+            open_class(world, class, pinned);
         } else {
             bevy::log::warn!("[PackageBrowser] unparseable tree id `{tree_id}`");
         }
@@ -541,25 +530,7 @@ fn collect_package_tree_ids(node: &PackageNode, out: &mut Vec<String>) {
 ///   sibling-class references.
 /// - [`Library::Untitled`]: focus the existing tab for the doc id;
 ///   there's no source to load.
-pub(crate) fn capture_file_admission(
-    world: &World,
-) -> crate::ui::document_openings::FileOpenAdmission {
-    let replication = lunco_core_session::current_replication_owner_in(world);
-    crate::ui::document_openings::FileOpenAdmission::capture(
-        world.resource::<ModelicaDocuments>(),
-        world
-            .get_resource::<lunco_workspace::WorkspaceResource>()
-            .map(|workspace| &workspace.0),
-        replication.as_ref(),
-    )
-}
-
-pub(crate) fn open_class(
-    world: &mut World,
-    class: ClassRef,
-    pinned: bool,
-    admission: crate::ui::document_openings::FileOpenAdmission,
-) {
+pub(crate) fn open_class(world: &mut World, class: ClassRef, pinned: bool) {
     let _ = pinned; // VS Code preview/pin semantics — wired through later.
     match &class.library {
         Library::Source { .. } => {
@@ -569,17 +540,13 @@ pub(crate) fn open_class(
             // `DocumentOpenings` busy state. Pass the absolute qualified
             // name so its `package_paths::resolve_class_path_indexed`
             // can find the owning .mo file.
-            crate::ui::panels::canvas_diagram::drill_into_class(
-                world,
-                &class.qualified(),
-                admission.file,
-            );
+            crate::ui::panels::canvas_diagram::drill_into_class(world, &class.qualified());
         }
         Library::Bundled => {
             open_bundled_class(world, &class);
         }
         Library::UserFile { path } => {
-            open_user_file_class(world, path.clone(), &class, admission);
+            open_user_file_class(world, path.clone(), &class);
         }
         Library::Untitled(doc_id) => {
             focus_existing_doc_tab(world, *doc_id, class.qualified());
@@ -604,7 +571,6 @@ pub(crate) fn resolve_mem_id(world: &World, id: &str) -> Option<ClassRef> {
 
 fn open_bundled_class(world: &mut World, class: &ClassRef) {
     use crate::ui::MODEL_VIEW_KIND;
-    use bevy::tasks::AsyncComputeTaskPool;
 
     let filename = match class.path.first() {
         Some(stem) => format!("{stem}.mo"),
@@ -642,70 +608,71 @@ fn open_bundled_class(world: &mut World, class: &ClassRef) {
         });
 
     let display_name = class.short_name().to_string();
-    let filename_for_task = filename;
-    let task = AsyncComputeTaskPool::get().spawn(async move {
-        let origin = lunco_doc::DocumentOrigin::Bundled {
-            filename: filename_for_task.clone(),
-        };
-        let result = match crate::models::get_model(&filename_for_task) {
-            Ok(Some(source_text)) => Ok((
-                lunco_modelica_document::ModelicaDocument::with_origin(
-                    reserved_doc_id,
-                    source_text,
-                    origin,
-                ),
-                lunco_workspace::DocumentRuntimeOwner::Application,
-            )),
-            Ok(None) => Err(format!("Bundled model not found: {filename_for_task}")),
-            Err(error) => Err(error),
-        };
-        (
-            crate::package_tree::cache::FileLoadResult {
-                doc_id: reserved_doc_id,
-                result,
-            },
-            None,
-        )
-    });
-    // Mint a `StatusBus` handle BEFORE inserting into `DocumentOpenings`
-    // so the canvas overlay sees the doc as busy from the very first
-    // frame after the user clicked open. Handed off to the projection
-    // stage by `drive_file_load_openings` (see that fn).
+    begin_document_load(
+        world,
+        reserved_doc_id,
+        display_name,
+        lunco_modelica_api::load::ModelicaLoadSource::Bundled { filename },
+    );
+}
+
+/// `path` as load-command text. A path that is not UTF-8 text is reported
+/// and yields `None`.
+pub(crate) fn load_path_text(world: &mut World, path: &std::path::Path) -> Option<String> {
+    let text = path.to_str().map(str::to_owned);
+    if text.is_none() {
+        let message = format!("Modelica source `{}` has a non-UTF-8 path", path.display());
+        bevy::log::warn!("[ModelicaOpen] {message}");
+        world.commands().trigger(lunco_core::RuntimeError {
+            name: "modelica-file-open-failed".into(),
+            message,
+        });
+    }
+    text
+}
+
+/// Record a load the engine will announce for `document`, and send it.
+pub(crate) fn begin_document_load(
+    world: &mut World,
+    document: lunco_doc::DocumentId,
+    display_name: String,
+    source: lunco_modelica_api::load::ModelicaLoadSource,
+) {
+    // Mint the `StatusBus` handle before the load so the canvas overlay
+    // sees the document as busy from the first frame after the click.
     let busy = world
         .resource_mut::<lunco_status_core::status_bus::StatusBus>()
         .begin(
-            lunco_status_core::status_bus::BusyScope::Document(reserved_doc_id.0),
+            lunco_status_core::status_bus::BusyScope::Document(document.0),
             "opening",
             format!("Loading {display_name}…"),
         );
     world
         .resource_mut::<crate::ui::document_openings::DocumentOpenings>()
         .insert(
-            reserved_doc_id,
-            crate::ui::document_openings::OpeningState::FileLoad {
-                display_name,
-                task,
-                busy,
-            },
+            document,
+            crate::ui::document_openings::OpeningState::FileLoad { display_name, busy },
         );
+    world
+        .commands()
+        .trigger(lunco_modelica_api::load::LoadModelicaDocument {
+            doc: document,
+            source,
+        });
 }
 
-fn open_user_file_class(
-    world: &mut World,
-    path: PathBuf,
-    class: &ClassRef,
-    admission: crate::ui::document_openings::FileOpenAdmission,
-) {
+fn open_user_file_class(world: &mut World, path: PathBuf, class: &ClassRef) {
     use crate::model_tabs_types::ModelViewMode;
     use crate::ui::MODEL_VIEW_KIND;
-    use bevy::tasks::AsyncComputeTaskPool;
 
+    let Some(path_text) = load_path_text(world, &path) else {
+        return;
+    };
     let drilled = if class.path.is_empty() {
         None
     } else {
         Some(class.qualified())
     };
-    let read_only_library = lunco_assets_runtime::library::owns_filesystem_path(&path);
     // Non-`.mo` files have no Modelica classes to render in Canvas
     // mode — default the tab to Text mode so the user sees the raw
     // file contents instead of an empty diagram.
@@ -746,58 +713,12 @@ fn open_user_file_class(
         .and_then(|s| s.to_str())
         .unwrap_or("Opened")
         .to_string();
-    let path_for_task = path;
-    let mut admission = admission;
-    let task = AsyncComputeTaskPool::get().spawn(async move {
-        admission.resolve_residents();
-        let file_admission = admission.file.clone();
-        let result = lunco_modelica_runtime::source_asset::read_admitted_file(
-            &path_for_task,
-            file_admission,
-        )
-        .await
-        .map(|(resolved, source_text)| {
-            let origin = lunco_doc::DocumentOrigin::File {
-                path: resolved.path,
-                writable: !read_only_library,
-            };
-            (
-                lunco_modelica_document::ModelicaDocument::with_origin(
-                    reserved_doc_id,
-                    source_text,
-                    origin,
-                ),
-                resolved.runtime,
-            )
-        });
-        (
-            crate::package_tree::cache::FileLoadResult {
-                doc_id: reserved_doc_id,
-                result,
-            },
-            Some(admission),
-        )
-    });
-    // Mint a `StatusBus` handle BEFORE inserting; handed off to the
-    // projection stage in `drive_file_load_openings`. See the matching
-    // block in `open_bundled_file_class`.
-    let busy = world
-        .resource_mut::<lunco_status_core::status_bus::StatusBus>()
-        .begin(
-            lunco_status_core::status_bus::BusyScope::Document(reserved_doc_id.0),
-            "opening",
-            format!("Loading {display_name}…"),
-        );
-    world
-        .resource_mut::<crate::ui::document_openings::DocumentOpenings>()
-        .insert(
-            reserved_doc_id,
-            crate::ui::document_openings::OpeningState::FileLoad {
-                display_name,
-                task,
-                busy,
-            },
-        );
+    begin_document_load(
+        world,
+        reserved_doc_id,
+        display_name,
+        lunco_modelica_api::load::ModelicaLoadSource::File { path: path_text },
+    );
 }
 
 fn focus_existing_doc_tab(world: &mut World, doc: lunco_doc::DocumentId, qualified: String) {

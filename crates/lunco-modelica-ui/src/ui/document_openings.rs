@@ -1,11 +1,11 @@
-//! Per-document container for in-flight parse tasks.
+//! Per-document record of loads the workbench requested.
 //!
-//! Holds one [`OpeningState`] per [`DocumentId`] until the parse
-//! resolves and the driver hands the document to
-//! [`crate::ui::document_context::ModelicaDocuments`]. Each variant
-//! owns its own typed `Task<...>` plus a [`lunco_status_core::status_bus::BusyHandle`]
-//! that keeps a `(BusyScope::Document, "opening"|"drill-in"|"duplicate")`
-//! entry on the bus for the parse lifetime.
+//! The workbench reserves a document identity, opens its tab and sends
+//! `LoadModelicaDocument` to the engine. It holds one [`OpeningState`] per
+//! reserved [`DocumentId`] until the engine announces
+//! `ModelicaDocumentLoaded` or `ModelicaDocumentLoadFailed`. Each entry owns a
+//! [`lunco_status_core::status_bus::BusyHandle`] that keeps a
+//! `(BusyScope::Document, "opening"|"drill-in")` entry on the bus meanwhile.
 //!
 //! **This is not the loading-state authority.** UI panels query the
 //! [`lunco_status_core::status_bus::StatusBus`] directly
@@ -13,140 +13,47 @@
 //! `bus.lifecycle(...)`) so a single predicate covers every async
 //! stage that contributes to a doc's view (parse, projection,
 //! reparse, future fetch/index/etc.). The accessors here (`detail`,
-//! `progress`, `drill_in_qualified`, `duplicate_display`) return
-//! metadata *about* the in-flight task — display name, drill-in
-//! target, elapsed time — used by tab-title / placeholder-snapshot
+//! `progress`, `drill_in_qualified`) return
+//! metadata *about* the in-flight load — display name, drill-in
+//! target — used by tab-title / placeholder-snapshot
 //! code that needs to know what the doc *will be* before it's
 //! installed.
 
 use bevy::prelude::*;
-use bevy::tasks::Task;
 use lunco_doc::DocumentId;
 use std::collections::HashMap;
 
-use crate::package_tree::cache::FileLoadResult;
-use crate::ui::panels::canvas_diagram::loads::{DrillInBinding, DuplicateBinding};
+use lunco_modelica_api::load::{ModelicaDocumentLoadFailed, ModelicaDocumentLoaded};
 
-/// File-open facts captured before dispatch, without filesystem identity reads.
-/// Canonical worker results use these pins to distinguish an explicit resident
-/// reload from source that another request installed after admission.
-#[derive(Clone, Debug)]
-pub struct FileOpenAdmission {
-    pub(crate) file: lunco_workspace::FileDocumentAdmission,
-    residents: Vec<ResidentFileSource>,
-}
-
-#[derive(Clone, Debug)]
-struct ResidentFileSource {
-    document: DocumentId,
-    path: std::path::PathBuf,
-    canonical: Option<std::path::PathBuf>,
-    runtime: Option<lunco_workspace::DocumentRuntimeOwner>,
-    generation: u64,
-}
-
-impl FileOpenAdmission {
-    pub(crate) fn capture(
-        registry: &crate::ui::document_context::ModelicaDocuments,
-        workspace: Option<&lunco_workspace::Workspace>,
-        replication: Option<&lunco_workspace::ReplicationOwner>,
-    ) -> Self {
-        let residents = registry
-            .iter()
-            .filter_map(|(document, host)| {
-                let source = host.document();
-                Some(ResidentFileSource {
-                    document,
-                    path: source.origin().canonical_path()?.to_path_buf(),
-                    canonical: None,
-                    runtime: workspace
-                        .and_then(|workspace| workspace.document(document))
-                        .map(|entry| entry.runtime_context.clone()),
-                    generation: source.generation_owned(),
-                })
-            })
-            .collect();
-        Self {
-            file: lunco_workspace::FileDocumentAdmission::capture(workspace, replication),
-            residents,
-        }
-    }
-
-    /// Resolve captured aliases on the same file-loading worker. A vanished
-    /// unrelated resident cannot match the successfully read source identity.
-    pub(crate) fn resolve_residents(&mut self) {
-        for resident in &mut self.residents {
-            resident.canonical = lunco_storage::canonicalize_file_path(&resident.path).ok();
-        }
-    }
-
-    pub(crate) fn resident_for_path(&self, path: &std::path::Path) -> Option<DocumentId> {
-        self.residents
-            .iter()
-            .find(|resident| resident.canonical.as_deref() == Some(path))
-            .map(|resident| resident.document)
-    }
-
-    pub(crate) fn validate_resident(
-        &self,
-        document: DocumentId,
-        path: Option<&std::path::Path>,
-        runtime: Option<&lunco_workspace::DocumentRuntimeOwner>,
-        generation: u64,
-        dirty: bool,
-        incoming: &lunco_workspace::DocumentRuntimeOwner,
-    ) -> Result<(), String> {
-        let admitted = self
-            .residents
-            .iter()
-            .find(|resident| resident.document == document);
-        if let Some(admitted) = admitted {
-            if Some(admitted.path.as_path()) != path
-                || admitted.runtime.as_ref() != runtime
-                || admitted.generation != generation
-            {
-                return Err("resident source changed after file-open admission".into());
-            }
-        } else if runtime != Some(incoming) {
-            return Err(
-                "different-owner resident source was installed after file-open admission".into(),
-            );
-        }
-        if dirty && runtime != Some(incoming) {
-            return Err("dirty resident source belongs to a different runtime owner".into());
-        }
-        Ok(())
-    }
-}
-
-/// One in-flight document open. Each variant carries the typed
-/// `Task<...>` plus the metadata that variant's driver needs to
-/// finish the install (drilled-class name, display name, busy
-/// handle for the status bus, etc.).
+/// One requested document load.
 pub enum OpeningState {
-    /// Bundled or user-file read driven by the Package Browser. The
-    /// Task returns a fully-built [`FileLoadResult`] and resolved resident
-    /// source pins for user files; bundled sources have Application lifetime.
+    /// A file or bundled model.
     FileLoad {
         display_name: String,
-        task: Task<(FileLoadResult, Option<FileOpenAdmission>)>,
-        /// RAII guard registered with [`lunco_status_core::status_bus::StatusBus`]
-        /// at insert time. Same role as [`DrillInBinding::busy`] and
-        /// [`DuplicateBinding::busy`]: keeps a `(Document(doc_id),
-        /// "opening")` entry on the bus until the loaded document is installed.
-        /// Rendering a diagram is a separate, demand-driven operation.
+        /// Keeps a `(Document(doc_id), "opening")` entry on the
+        /// [`lunco_status_core::status_bus::StatusBus`] until the engine
+        /// announces the load. Rendering a diagram is a separate,
+        /// demand-driven operation.
         busy: lunco_status_core::status_bus::BusyHandle,
     },
-    /// source library drill-in slim-slice load. Built by
-    /// [`crate::ui::panels::canvas_diagram::drill_into_class`].
-    DrillIn(DrillInBinding),
-    /// `Duplicate to Workspace` bg parse. Built by
-    /// [`crate::ui::commands::lifecycle::on_duplicate_model_from_read_only`].
-    Duplicate(DuplicateBinding),
+    /// A library class slice, opened by
+    /// [`crate::ui::panels::canvas_diagram::drill_into_class`]; keeps a
+    /// `(Document(doc_id), "drill-in")` bus entry.
+    DrillIn {
+        qualified: String,
+        busy: lunco_status_core::status_bus::BusyHandle,
+    },
 }
 
-/// Per-document task container. Drivers iterate its entries
-/// filtered to their own variant; panels that need *metadata about*
+impl OpeningState {
+    fn busy(&mut self) -> &mut lunco_status_core::status_bus::BusyHandle {
+        match self {
+            OpeningState::FileLoad { busy, .. } | OpeningState::DrillIn { busy, .. } => busy,
+        }
+    }
+}
+
+/// Per-document load record. Panels that need *metadata about*
 /// an in-flight open (tab title, placeholder snapshot) read via the
 /// accessors below. "Is this doc busy?" queries belong on the
 /// [`lunco_status_core::status_bus::StatusBus`], not here.
@@ -161,16 +68,7 @@ impl DocumentOpenings {
     /// to construct tab titles + URIs before the doc is installed.
     pub fn drill_in_qualified(&self, doc: DocumentId) -> Option<&str> {
         match self.in_flight.get(&doc)? {
-            OpeningState::DrillIn(b) => Some(b.qualified.as_str()),
-            _ => None,
-        }
-    }
-
-    /// Display name of an in-flight duplicate for `doc`, if any.
-    /// Same placeholder-snapshot role as [`Self::drill_in_qualified`].
-    pub fn duplicate_display(&self, doc: DocumentId) -> Option<&str> {
-        match self.in_flight.get(&doc)? {
-            OpeningState::Duplicate(b) => Some(b.display_name.as_str()),
+            OpeningState::DrillIn { qualified, .. } => Some(qualified.as_str()),
             _ => None,
         }
     }
@@ -186,11 +84,7 @@ impl DocumentOpenings {
     /// End admitted work and return its owned state for reservation cleanup.
     pub fn cancel(&mut self, doc: DocumentId) -> Option<OpeningState> {
         let mut opening = self.remove(doc)?;
-        let busy = match &mut opening {
-            OpeningState::FileLoad { busy, .. } => busy,
-            OpeningState::DrillIn(binding) => &mut binding.busy,
-            OpeningState::Duplicate(binding) => &mut binding.busy,
-        };
+        let busy = opening.busy();
         busy.set_outcome(lunco_status_core::status_bus::BusyOutcome::Cancelled);
         Some(opening)
     }
@@ -202,23 +96,11 @@ impl DocumentOpenings {
     pub fn doc_ids(&self) -> Vec<DocumentId> {
         self.in_flight.keys().copied().collect()
     }
-
-    pub fn has_any_drill_in(&self) -> bool {
-        self.in_flight
-            .values()
-            .any(|s| matches!(s, OpeningState::DrillIn(_)))
-    }
-
-    pub fn has_any_duplicate(&self) -> bool {
-        self.in_flight
-            .values()
-            .any(|s| matches!(s, OpeningState::Duplicate(_)))
-    }
 }
 
 /// In-flight per-document `StatusBus` handles for AST reparse —
 /// the debounced background parse that runs after a free-form source
-/// edit. Distinct from file-load / drill-in / duplicate openings
+/// edit. Distinct from file-load / drill-in openings
 /// because reparse doesn't have its own typed `Task<...>` we can
 /// hang a handle off (parse is dispatched through
 /// `ModelicaEngineHandle::upsert_document_async`, which takes a
@@ -372,200 +254,83 @@ pub fn track_simulate_busy(
     }
 }
 
-/// Drive [`OpeningState::FileLoad`] entries: poll each pending
-/// file-read task, install the resulting document into the registry,
-/// and clear the entry after validating its admitted runtime lifetime.
-pub fn drive_file_load_openings(
-    mut openings: ResMut<DocumentOpenings>,
-    mut registry: ResMut<crate::ui::document_context::ModelicaDocuments>,
-    mut workspace: ResMut<lunco_workspace::WorkspaceResource>,
-    mut tabs: ResMut<crate::model_tabs::ModelTabs>,
-    mut bus: ResMut<lunco_status_core::status_bus::StatusBus>,
-    mut commands: Commands,
-    connection: Option<Res<lunco_core_session::ClientConnection>>,
-    replica: Option<Res<lunco_core_session::ReplicatedScene>>,
-    mut cache: ResMut<crate::package_tree::PackageTreeCache>,
+/// Keep egui painting while loads are in flight, so the loading overlay
+/// animates.
+pub fn repaint_while_opening(
+    openings: Res<DocumentOpenings>,
+    mut egui: Query<&mut bevy_egui::EguiContext>,
 ) {
-    use bevy::tasks::futures_lite::future;
-    let replication =
-        lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
-    let doc_ids = openings.doc_ids();
-    for doc_id in doc_ids {
-        let ready = match openings.get_mut(doc_id) {
-            Some(OpeningState::FileLoad { task, .. }) => future::block_on(future::poll_once(task)),
-            _ => None,
-        };
-        let Some((ready, admission)) = ready else {
-            continue;
-        };
-        let Some(OpeningState::FileLoad { busy, .. }) = openings.remove(doc_id) else {
-            continue;
-        };
-        match ready.result {
-            Ok((doc, runtime)) => {
-                if !runtime.is_current(Some(&workspace.0), replication.as_ref()) {
-                    let message = format!(
-                        "File open {} cancelled: its admitted runtime owner retired",
-                        ready.doc_id
-                    );
-                    bevy::log::warn!("[ModelicaOpen] {message}");
-                    bus.push(
-                        "open",
-                        lunco_status_core::status_bus::StatusLevel::Warn,
-                        message,
-                    );
-                    let mut busy = busy;
-                    busy.set_outcome(lunco_status_core::status_bus::BusyOutcome::Cancelled);
-                    if registry.host(ready.doc_id).is_none() {
-                        close_pending_file_tabs(ready.doc_id, &mut tabs, &mut commands);
-                    }
-                    continue;
-                }
-                let origin = doc.origin().clone();
-                // Worker outcomes carry canonical file paths, so another pending
-                // open of the same file can reuse its newly installed identity.
-                let actual_id = origin
-                    .canonical_path()
-                    .and_then(|path| {
-                        registry.ids().find(|id| {
-                            registry.host(*id).is_some_and(|host| {
-                                host.document().origin().canonical_path() == Some(path)
-                            })
-                        })
-                    })
-                    .or_else(|| {
-                        origin.canonical_path().and_then(|path| {
-                            admission
-                                .as_ref()
-                                .and_then(|admission| admission.resident_for_path(path))
-                                .filter(|id| registry.host(*id).is_some())
-                        })
-                    })
-                    .unwrap_or(ready.doc_id);
-                if let Some(host) = registry.host(actual_id) {
-                    let resident_owner = workspace
-                        .document(actual_id)
-                        .map(|entry| workspace.runtime_owner_for(entry));
-                    let conflict = admission.as_ref().and_then(|admission| {
-                        admission
-                            .validate_resident(
-                                actual_id,
-                                host.document().origin().canonical_path(),
-                                resident_owner.as_ref(),
-                                host.document().generation_owned(),
-                                host.document().is_dirty(),
-                                &runtime,
-                            )
-                            .err()
-                    });
-                    if let Some(reason) = conflict {
-                        let message = format!("File reopen {actual_id} refused: {reason}");
-                        bevy::log::warn!("[ModelicaOpen] {message}");
-                        bus.push(
-                            "open",
-                            lunco_status_core::status_bus::StatusLevel::Error,
-                            message.clone(),
-                        );
-                        let mut busy = busy;
-                        busy.set_outcome(lunco_status_core::status_bus::BusyOutcome::Failed(
-                            message,
-                        ));
-                        if registry.host(ready.doc_id).is_none() {
-                            close_pending_file_tabs(ready.doc_id, &mut tabs, &mut commands);
-                        }
-                        continue;
-                    }
-                }
-                if let Some(host) = registry.host_mut(actual_id) {
-                    if host.document().is_dirty() {
-                        let message = format!(
-                            "Document {actual_id} has unsaved edits; file reload kept its resident source"
-                        );
-                        bevy::log::warn!("[ModelicaOpen] {message}");
-                        bus.push(
-                            "open",
-                            lunco_status_core::status_bus::StatusLevel::Warn,
-                            message,
-                        );
-                    } else {
-                        lunco_doc::FileBacked::reload_base(host.document_mut(), doc.source());
-                        host.document_mut().set_origin(origin.clone());
-                        registry.mark_changed(actual_id);
-                    }
-                } else if let Err(error) = registry.install_prebuilt(actual_id, doc) {
-                    let message = format!("Failed to install file document {actual_id}: {error}");
-                    bevy::log::warn!("[ModelicaOpen] {message}");
-                    bus.push(
-                        "open",
-                        lunco_status_core::status_bus::StatusLevel::Error,
-                        message.clone(),
-                    );
-                    let mut busy = busy;
-                    busy.set_outcome(lunco_status_core::status_bus::BusyOutcome::Failed(message));
-                    if registry.host(ready.doc_id).is_none() {
-                        close_pending_file_tabs(ready.doc_id, &mut tabs, &mut commands);
-                    }
-                    continue;
-                }
-                lunco_modelica_core::doc_ops::register_document_context(
-                    &mut workspace,
-                    actual_id,
-                    origin,
-                    runtime,
-                    registry
-                        .host(actual_id)
-                        .is_some_and(|host| host.document().is_dirty()),
-                );
-                for (_, tab) in tabs.iter_mut_for_doc(ready.doc_id) {
-                    tab.doc = actual_id;
-                }
-                // Installation completes opening even when this document's
-                // diagram is hidden, already projected, or never requested.
-                drop(busy);
-                workspace.active_document = Some(actual_id);
-            }
-            Err(msg) => {
-                // Failure: surface the error to the user via the
-                // status bar's history popover (`bus.push`) and
-                // record `Failed` on the bus entry's outcome.
-                // Close every tab pre-emptively opened against
-                // the reserved doc id — without this, the user
-                // is left with orphan tabs pointing at a doc
-                // that was never installed (registry lookups
-                // return `None` and the canvas would show the
-                // load-failed overlay indefinitely). The reserved
-                // id itself is just a `u64` counter bump; no
-                // memory leak beyond that.
-                bevy::log::warn!(
-                    "[DocumentOpenings] file-load failed doc={} err={msg}",
-                    ready.doc_id.raw(),
-                );
-                bus.push(
-                    "open",
-                    lunco_status_core::status_bus::StatusLevel::Error,
-                    msg.clone(),
-                );
-                let mut busy = busy;
-                busy.set_outcome(lunco_status_core::status_bus::BusyOutcome::Failed(msg));
-                drop(busy);
-                if registry.host(ready.doc_id).is_none() {
-                    cache
-                        .in_memory_models
-                        .retain(|entry| entry.doc != ready.doc_id);
-                    workspace.close_document(ready.doc_id);
-                    close_pending_file_tabs(ready.doc_id, &mut tabs, &mut commands);
-                }
-            }
+    if !openings.in_flight.is_empty() {
+        for mut context in &mut egui {
+            context.get_mut().request_repaint();
         }
     }
 }
 
-fn close_pending_file_tabs(
-    document: DocumentId,
-    tabs: &mut crate::model_tabs::ModelTabs,
-    commands: &mut Commands,
+/// Bind the tabs opened on a reserved identity to the document the engine
+/// installed, which is a resident document of the same file when it differs.
+/// A load nobody here requested (the engine's `OpenFile`) opens its tab.
+pub fn on_modelica_document_loaded(
+    trigger: On<ModelicaDocumentLoaded>,
+    mut openings: ResMut<DocumentOpenings>,
+    mut tabs: ResMut<crate::model_tabs::ModelTabs>,
+    mut workspace: ResMut<lunco_workspace::WorkspaceResource>,
+    mut commands: Commands,
 ) {
-    let tab_ids: Vec<_> = tabs.iter_mut_for_doc(document).map(|(id, _)| id).collect();
+    let ModelicaDocumentLoaded {
+        requested,
+        document,
+    } = *trigger.event();
+    let requested_here = openings.remove(requested).is_some();
+    for (_, tab) in tabs.iter_mut_for_doc(requested) {
+        tab.doc = document;
+    }
+    if !requested_here && tabs.iter_mut_for_doc(document).next().is_none() {
+        let tab_id = tabs.ensure_for(document, None);
+        if let Some(tab) = tabs.get_mut(tab_id) {
+            tab.view_mode = crate::model_tabs_types::ModelViewMode::Canvas;
+        }
+        commands.trigger(lunco_workbench_core::commands::OpenTab {
+            kind: crate::ui::MODEL_VIEW_KIND.as_str().to_owned(),
+            instance: tab_id,
+        });
+    }
+    workspace.active_document = Some(document);
+}
+
+/// Report a failed load and close the tabs opened on its reserved identity.
+pub fn on_modelica_document_load_failed(
+    trigger: On<ModelicaDocumentLoadFailed>,
+    mut openings: ResMut<DocumentOpenings>,
+    mut tabs: ResMut<crate::model_tabs::ModelTabs>,
+    mut bus: ResMut<lunco_status_core::status_bus::StatusBus>,
+    mut cache: ResMut<crate::package_tree::PackageTreeCache>,
+    mut commands: Commands,
+) {
+    let failure = trigger.event();
+    bus.push(
+        "open",
+        if failure.cancelled {
+            lunco_status_core::status_bus::StatusLevel::Warn
+        } else {
+            lunco_status_core::status_bus::StatusLevel::Error
+        },
+        failure.message.clone(),
+    );
+    if let Some(mut opening) = openings.remove(failure.requested) {
+        opening.busy().set_outcome(if failure.cancelled {
+            lunco_status_core::status_bus::BusyOutcome::Cancelled
+        } else {
+            lunco_status_core::status_bus::BusyOutcome::Failed(failure.message.clone())
+        });
+    }
+    cache
+        .in_memory_models
+        .retain(|entry| entry.doc != failure.requested);
+    let tab_ids: Vec<_> = tabs
+        .iter_mut_for_doc(failure.requested)
+        .map(|(id, _)| id)
+        .collect();
     for tab_id in tab_ids {
         commands.trigger(lunco_workbench_core::commands::CloseTab {
             kind: crate::ui::MODEL_VIEW_KIND.as_str().to_owned(),
@@ -576,154 +341,62 @@ fn close_pending_file_tabs(
 }
 
 #[cfg(test)]
-mod file_open_admission_tests {
+mod loaded_document_tests {
     use super::*;
-    use lunco_workspace::{DocumentRuntimeOwner, TwinId};
 
     #[test]
-    fn installed_file_finishes_opening_without_rendering_a_canvas() {
+    fn a_loaded_document_finishes_opening_and_binds_its_tabs() {
         use lunco_status_core::status_bus::{BusyScope, StatusBus, drain_busy_drops};
 
         let mut app = App::new();
         app.init_resource::<DocumentOpenings>()
-            .init_resource::<crate::ui::document_context::ModelicaDocuments>()
             .insert_resource(lunco_workspace::WorkspaceResource::new())
             .init_resource::<crate::model_tabs::ModelTabs>()
             .init_resource::<StatusBus>()
-            .insert_resource(crate::package_tree::PackageTreeCache {
-                roots: vec![],
-                tasks: vec![],
-                scan_errors: std::collections::HashMap::new(),
-                in_memory_models: vec![],
-                bundled_tree_indexed: false,
-                library_roots_synced: true,
-            })
-            .add_systems(Update, (drive_file_load_openings, drain_busy_drops).chain());
-        let id = DocumentId::new(1);
+            .add_observer(on_modelica_document_loaded)
+            .add_systems(Update, drain_busy_drops);
+        let requested = DocumentId::new(1);
+        let resident = DocumentId::new(2);
         let busy = StatusBus::begin(
             &mut app.world_mut().resource_mut::<StatusBus>(),
-            BusyScope::Document(id.0),
+            BusyScope::Document(requested.0),
             "opening",
             "Loading hidden document…",
         );
-        let task =
-            bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new).spawn(async move {
-                (
-                    FileLoadResult {
-                        doc_id: id,
-                        result: Ok((
-                            lunco_modelica_document::ModelicaDocument::new(
-                                id,
-                                "model Hidden end Hidden;",
-                            ),
-                            DocumentRuntimeOwner::Application,
-                        )),
-                    },
-                    None,
-                )
-            });
         app.world_mut().resource_mut::<DocumentOpenings>().insert(
-            id,
+            requested,
             OpeningState::FileLoad {
                 display_name: "Hidden".into(),
-                task,
                 busy,
             },
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while app
-            .world()
-            .resource::<crate::ui::document_context::ModelicaDocuments>()
-            .host(id)
-            .is_none()
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "file load did not install"
-            );
-            app.update();
-            std::thread::yield_now();
-        }
+        let tab = app
+            .world_mut()
+            .resource_mut::<crate::model_tabs::ModelTabs>()
+            .ensure_for(requested, None);
+        app.world_mut().trigger(ModelicaDocumentLoaded {
+            requested,
+            document: resident,
+        });
         app.update();
         assert!(
             !app.world()
                 .resource::<StatusBus>()
-                .is_busy(BusyScope::Document(id.0)),
+                .is_busy(BusyScope::Document(requested.0)),
             "a hidden or text-only document must not wait for diagram rendering"
         );
-    }
-
-    #[test]
-    fn canonical_file_reopen_keeps_admitted_source_fences() {
-        let old = DocumentRuntimeOwner::LocalTwin(TwinId::new(1));
-        let incoming = DocumentRuntimeOwner::LocalTwin(TwinId::new(2));
-        let id = DocumentId::new(1);
-        let stored = std::path::PathBuf::from("alias/model.mo");
-        let canonical = std::path::PathBuf::from("canonical/model.mo");
-        let admission = FileOpenAdmission {
-            file: lunco_workspace::FileDocumentAdmission::capture(None, None),
-            residents: vec![ResidentFileSource {
-                document: id,
-                path: stored.clone(),
-                canonical: Some(canonical.clone()),
-                runtime: Some(old.clone()),
-                generation: 7,
-            }],
-        };
-        assert_eq!(admission.resident_for_path(&canonical), Some(id));
-        assert!(
-            admission
-                .validate_resident(id, Some(&stored), Some(&old), 7, false, &incoming)
-                .is_ok()
+        assert_eq!(
+            app.world()
+                .resource::<crate::model_tabs::ModelTabs>()
+                .get(tab)
+                .map(|state| state.doc),
+            Some(resident)
         );
-        assert!(
-            admission
-                .validate_resident(id, Some(&stored), Some(&old), 7, true, &incoming)
-                .unwrap_err()
-                .contains("dirty resident")
-        );
-        assert!(
-            admission
-                .validate_resident(id, Some(&stored), Some(&old), 8, false, &incoming)
-                .unwrap_err()
-                .contains("changed after")
-        );
-        assert!(
-            admission
-                .validate_resident(id, Some(&stored), Some(&incoming), 7, false, &incoming)
-                .unwrap_err()
-                .contains("changed after")
-        );
-        assert!(
-            admission
-                .validate_resident(id, None, Some(&old), 7, false, &incoming)
-                .unwrap_err()
-                .contains("changed after")
-        );
-        assert!(
-            admission
-                .validate_resident(
-                    DocumentId::new(2),
-                    Some(&canonical),
-                    Some(&old),
-                    0,
-                    false,
-                    &incoming
-                )
-                .unwrap_err()
-                .contains("installed after")
-        );
-        assert!(
-            admission
-                .validate_resident(
-                    DocumentId::new(2),
-                    Some(&canonical),
-                    Some(&incoming),
-                    0,
-                    false,
-                    &incoming
-                )
-                .is_ok()
+        assert_eq!(
+            app.world()
+                .resource::<lunco_workspace::WorkspaceResource>()
+                .active_document,
+            Some(resident)
         );
     }
 }

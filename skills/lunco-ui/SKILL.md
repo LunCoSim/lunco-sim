@@ -365,8 +365,9 @@ Back and searchable Find system share cached USD ancestry. Double-click uses
 `OpenConnectionNode` and `diagram.open.plan`: systems open USD child topology,
 leaf Modelica programs use the existing schema editor, and Rhai/Python use
 source. Navigation must preserve exact source identity and reject missing cards.
-Modelica `OpenFile` resolves registered asset URIs on its worker through
-`SchemeRegistry`, preserving the document owner and read-only library state.
+Modelica `OpenFile` is the engine's `LoadModelicaDocument`: it resolves
+registered asset URIs on its worker through `SchemeRegistry`, preserving the
+document owner and read-only library state.
 Exercise the installed policy with `assets/scripting/tests/test_diagram_layout.rhai`.
 For system-diagram acceptance and model/view ownership, read
 [Usable USD system models](../compose-multidomain-twin/references/inspectable-usd-systems.md).

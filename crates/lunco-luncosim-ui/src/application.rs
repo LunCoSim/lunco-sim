@@ -718,6 +718,8 @@ fn run_split_gui(
             lunco_luncosim_runtime::forward_event_to_presentation::<
                 lunco_scripting_rhai_core::ui_bridge::ScriptUiRequest,
             >(app);
+            // The simulation owns the Twins and documents the window lists.
+            lunco_luncosim_runtime::mirror_workspace_to_presentation(app);
             // The Modelica workbench presents the engine's documents, source
             // library, experiments and run edges.
             mirror_modelica_engine_to_presentation(app);
@@ -753,6 +755,11 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     mirror_resource_to_presentation::<lunco_modelica_source_roots::resources::ResourceContextHandle>(
         app,
     );
+    // The window projects diagrams through the engine service the
+    // simulation owns; the handle shares it, and only the simulation syncs it.
+    mirror_resource_to_presentation::<lunco_modelica_core::engine_resource::ModelicaEngineHandle>(
+        app,
+    );
     mirror_resource_to_presentation::<lunco_experiments::ExperimentRegistry>(app);
     mirror_resource_to_presentation::<lunco_experiments::ExperimentOrigins>(app);
     forward_message_to_presentation::<lunco_modelica_runtime::ModelicaSessionStarted>(app);
@@ -761,6 +768,15 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     forward_message_to_presentation::<lunco_experiments::RunFailed>(app);
     forward_message_to_presentation::<lunco_experiments::RunCancelled>(app);
     forward_message_to_presentation::<lunco_experiments::ExperimentRemoved>(app);
+    lunco_luncosim_runtime::forward_event_to_presentation::<
+        lunco_modelica_api::untitled::ScratchModelCreated,
+    >(app);
+    lunco_luncosim_runtime::forward_event_to_presentation::<
+        lunco_modelica_api::load::ModelicaDocumentLoaded,
+    >(app);
+    lunco_luncosim_runtime::forward_event_to_presentation::<
+        lunco_modelica_api::load::ModelicaDocumentLoadFailed,
+    >(app);
 }
 
 fn build_split_window_app(

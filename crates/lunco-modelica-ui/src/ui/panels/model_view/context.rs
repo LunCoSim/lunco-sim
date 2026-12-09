@@ -170,17 +170,6 @@ pub fn sync_active_tab_to_doc(world: &mut World, doc: DocumentId, _drilled_class
                 Some(short),
             ));
         }
-        if let Some(display) = openings.duplicate_display(doc) {
-            let display = display.to_string();
-            return Some((
-                format!("mem://{display}"),
-                display.clone(),
-                String::new(),
-                false,
-                lunco_modelica_index::package_tree::types::ModelSource::InMemory,
-                Some(display),
-            ));
-        }
         None
     });
     let Some((path_str, display_name, source, read_only, library, detected_name)) = snapshot else {
