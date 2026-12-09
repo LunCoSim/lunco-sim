@@ -483,6 +483,33 @@ impl ScalarHistory {
             .chain(self.tail.iter())
     }
 
+    /// Append the retained samples recorded after `time` to `out`, oldest
+    /// first. Sample times increase, so the walk starts at the newest sample
+    /// and stops at the first one at or before `time`: its cost follows the
+    /// samples appended, not the retention depth.
+    pub fn samples_after_into(&self, time: f64, out: &mut Vec<ScalarSample>) {
+        let start = out.len();
+        let first_chunk_offset = self.first_chunk_offset;
+        let chunks = self
+            .chunks
+            .iter()
+            .enumerate()
+            .rev()
+            .flat_map(move |(index, chunk)| {
+                let offset = if index == 0 { first_chunk_offset } else { 0 };
+                chunk.iter().skip(offset).rev()
+            });
+        out.extend(
+            self.tail
+                .iter()
+                .rev()
+                .chain(chunks)
+                .take_while(|sample| sample.time > time)
+                .copied(),
+        );
+        out[start..].reverse();
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }
@@ -535,6 +562,49 @@ struct SignalEntry {
     global_owner: Option<GlobalEntityId>,
     active: bool,
     application: bool,
+}
+
+/// One scalar recorder as [`SignalRegistry::iter_scalar_entries`] reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct ScalarEntryView<'a> {
+    pub signal: &'a SignalRef,
+    pub history: &'a ScalarHistory,
+    pub meta: Option<&'a SignalMeta>,
+    /// Whether the recorder is live, as [`SignalRegistry::is_active`] reports.
+    pub active: bool,
+    slot: usize,
+    lease: &'a Arc<()>,
+}
+
+impl ScalarEntryView<'_> {
+    /// The registry slot holding this recorder. A removed signal's slot is
+    /// reused by a later one; [`Self::is_recorder`] tells them apart.
+    pub fn slot(&self) -> usize {
+        self.slot
+    }
+
+    /// The identity of this recorder, which outlives a reuse of its slot.
+    pub fn recorder_id(&self) -> ScalarRecorderId {
+        ScalarRecorderId {
+            slot: self.slot,
+            lease: Arc::downgrade(self.lease),
+        }
+    }
+
+    /// Whether this entry is still the recorder `id` names, not a later
+    /// signal admitted into the same slot.
+    pub fn is_recorder(&self, id: &ScalarRecorderId) -> bool {
+        id.slot == self.slot && std::ptr::eq(id.lease.as_ptr(), Arc::as_ptr(self.lease))
+    }
+}
+
+/// Identity of one scalar recorder in one registry: its slot and the lease
+/// that a reuse of the slot replaces. Holding it keeps the lease allocation,
+/// so a later recorder can never share its address.
+#[derive(Clone, Debug)]
+pub struct ScalarRecorderId {
+    slot: usize,
+    lease: std::sync::Weak<()>,
 }
 
 /// Global signal owner. Text resolves at admission/inspection; numerical
@@ -929,6 +999,21 @@ impl SignalRegistry {
             .iter()
             .flatten()
             .filter_map(|entry| Some((&entry.signal, entry.history.as_ref()?)))
+    }
+    /// Every scalar recorder with its metadata and recording state, read in
+    /// one pass without a name lookup per signal.
+    pub fn iter_scalar_entries(&self) -> impl Iterator<Item = ScalarEntryView<'_>> {
+        self.entries.iter().enumerate().filter_map(|(slot, entry)| {
+            let entry = entry.as_ref()?;
+            Some(ScalarEntryView {
+                signal: &entry.signal,
+                history: entry.history.as_ref()?,
+                meta: entry.meta.as_ref(),
+                active: entry.active,
+                slot,
+                lease: &entry.lease,
+            })
+        })
     }
     pub fn scalar_count(&self) -> usize {
         self.scalar_count
@@ -1514,6 +1599,66 @@ mod tests {
         h.set_capacity(4);
         assert_eq!(h.len(), 4);
         assert_eq!(h.iter().next().unwrap().time, 6.0);
+    }
+
+    /// `samples_after_into` matches a full filtered scan across sealed chunks, the
+    /// open tail and a wrapped retention window.
+    #[test]
+    fn samples_after_matches_the_filtered_history() {
+        let capacity = SCALAR_HISTORY_CHUNK_SIZE * 2 + 37;
+        let mut h = ScalarHistory::new(capacity);
+        for i in 0..capacity * 3 + 11 {
+            h.push(ScalarSample {
+                time: i as f64,
+                value: i as f64,
+            });
+        }
+        let first = h.front().unwrap().time;
+        let last = h.back().unwrap().time;
+        for after in [
+            f64::NEG_INFINITY,
+            first - 1.0,
+            first,
+            first + 300.5,
+            last - 1.0,
+            last,
+        ] {
+            let expected: Vec<_> = h
+                .iter()
+                .filter(|s| s.time > after)
+                .map(|s| s.time)
+                .collect();
+            let mut out = vec![ScalarSample {
+                time: -1.0,
+                value: 0.0,
+            }];
+            h.samples_after_into(after, &mut out);
+            let found: Vec<_> = out[1..].iter().map(|s| s.time).collect();
+            assert_eq!(out[0].time, -1.0, "existing contents stay in place");
+            assert_eq!(found, expected, "after {after}");
+        }
+    }
+
+    /// A signal admitted into a removed signal's slot is a different recorder.
+    #[test]
+    fn a_reused_slot_is_a_different_recorder() {
+        let mut registry = SignalRegistry::default();
+        let first = SignalRef::new(Entity::PLACEHOLDER, "first");
+        registry.push_scalar(first.clone(), 0.0, 1.0);
+        let id = registry.iter_scalar_entries().next().unwrap().recorder_id();
+        assert!(
+            registry
+                .iter_scalar_entries()
+                .next()
+                .unwrap()
+                .is_recorder(&id)
+        );
+
+        registry.remove_signal(&first);
+        registry.push_scalar(SignalRef::new(Entity::PLACEHOLDER, "second"), 0.0, 1.0);
+        let reused = registry.iter_scalar_entries().next().unwrap();
+        assert_eq!(reused.slot(), id.slot);
+        assert!(!reused.is_recorder(&id));
     }
 
     /// A zero capacity would make `push` spin forever popping an empty deque.

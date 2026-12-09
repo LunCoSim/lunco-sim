@@ -498,92 +498,49 @@ where
     mirror_component_to_presentation(app, copy::<C>, apply::<C>);
 }
 
-/// One signal's change since the simulation last sent it, keyed by the stable
-/// identity of its owner (`None` for a global signal) and its path.
-struct MirroredSignal {
+/// One publication of the simulation's scalar recorders, keyed by the
+/// simulation's registry slot. A recorder is described once, when it appears
+/// or its owner, metadata or capacity changes; afterwards each publication
+/// carries only its new samples.
+struct MirroredSignalBatch {
+    /// Slots whose recorder the simulation retired, applied first so a
+    /// reused slot's new descriptor follows its removal.
+    removed: Vec<usize>,
+    descriptors: Vec<MirroredSignalDescriptor>,
+    /// New samples since the last publication, in recording order per slot.
+    samples: Vec<(usize, lunco_signal::ScalarSample)>,
+}
+
+/// One recorder as the presentation World should hold it.
+struct MirroredSignalDescriptor {
+    slot: usize,
+    /// The stable identity of the recorder's owner, `None` for a global signal.
     owner: Option<GlobalEntityId>,
     path: String,
-    change: MirroredSignalChange,
+    /// Changed metadata, when it changed.
+    meta: Option<lunco_signal::SignalMeta>,
+    capacity: usize,
+    /// The replica's history restarts with `history`; otherwise `history`
+    /// is empty and the recorder keeps its samples.
+    reset: bool,
+    history: Vec<lunco_signal::ScalarSample>,
 }
 
-enum MirroredSignalChange {
-    /// The recorder is live: append `samples`, after clearing the window's
-    /// history when the simulation restarted it.
-    Recorded {
-        reset: bool,
-        meta: Option<lunco_signal::SignalMeta>,
-        capacity: usize,
-        samples: Vec<lunco_signal::ScalarSample>,
-    },
-    /// The simulation retired the recorder.
-    Removed,
-}
-
-impl MirroredSignal {
-    /// Fold a later change of the same signal into this one.
-    fn merge(&mut self, later: MirroredSignalChange) {
-        let merged = match (
-            std::mem::replace(&mut self.change, MirroredSignalChange::Removed),
-            later,
-        ) {
-            (
-                MirroredSignalChange::Recorded {
-                    reset,
-                    meta,
-                    mut samples,
-                    ..
-                },
-                MirroredSignalChange::Recorded {
-                    reset: later_reset,
-                    meta: later_meta,
-                    capacity,
-                    samples: later_samples,
-                },
-            ) if !later_reset => {
-                samples.extend(later_samples);
-                let excess = samples.len().saturating_sub(capacity);
-                samples.drain(..excess);
-                MirroredSignalChange::Recorded {
-                    reset,
-                    meta: later_meta.or(meta),
-                    capacity,
-                    samples,
-                }
-            }
-            (MirroredSignalChange::Recorded { .. } | MirroredSignalChange::Removed, later) => {
-                match later {
-                    MirroredSignalChange::Recorded {
-                        meta,
-                        capacity,
-                        samples,
-                        ..
-                    } => MirroredSignalChange::Recorded {
-                        reset: true,
-                        meta,
-                        capacity,
-                        samples,
-                    },
-                    MirroredSignalChange::Removed => MirroredSignalChange::Removed,
-                }
-            }
-        };
-        self.change = merged;
-    }
-}
-
-/// What the simulation last sent for one of its signals.
+/// What the simulation last sent for the recorder in one registry slot.
 struct SentSignal {
+    recorder: lunco_signal::ScalarRecorderId,
     owner: Option<GlobalEntityId>,
     last_time: Option<f64>,
     meta: Option<lunco_signal::SignalMeta>,
+    capacity: usize,
     seen: bool,
 }
 
 /// Mirror the simulation's live scalar recorders into the presentation
 /// World's [`lunco_signal::SignalRegistry`], so its plots read the histories
-/// the simulation records. Each publication carries the samples recorded
-/// since the last one, metadata changes and retired recorders; the window
-/// resolves owners by [`GlobalEntityId`].
+/// the simulation records. The window resolves owners by [`GlobalEntityId`]
+/// and appends through recording bindings, so a publication costs one
+/// lookup per new sample rather than one per signal name.
 pub fn mirror_signals_to_presentation(app: &mut App) {
     app.add_systems(
         Last,
@@ -594,20 +551,31 @@ pub fn mirror_signals_to_presentation(app: &mut App) {
 fn send_mirrored_signals(
     registry: Res<lunco_signal::SignalRegistry>,
     ids: Query<&GlobalEntityId>,
-    mut sent: Local<HashMap<lunco_signal::SignalRef, SentSignal>>,
+    mut sent: Local<Vec<Option<SentSignal>>>,
+    mut sent_catalog: Local<Option<u64>>,
     mut feed: ResMut<PresentationFeed>,
 ) {
     if !registry.is_changed() {
         return;
     }
-    let mut rows = Vec::new();
-    for state in sent.values_mut() {
+    // Metadata changes only with the catalog revision, so the per-signal
+    // comparison runs only after one.
+    let catalog_changed = *sent_catalog != Some(registry.catalog_revision());
+    *sent_catalog = Some(registry.catalog_revision());
+    let mut batch = MirroredSignalBatch {
+        removed: Vec::new(),
+        descriptors: Vec::new(),
+        samples: Vec::new(),
+    };
+    let mut fresh = Vec::new();
+    for state in sent.iter_mut().flatten() {
         state.seen = false;
     }
-    for (signal, history) in registry.iter_scalar() {
-        if !registry.is_active(signal) {
+    for entry in registry.iter_scalar_entries() {
+        if !entry.active {
             continue;
         }
+        let signal = entry.signal;
         let owner = if signal.entity == Entity::PLACEHOLDER {
             None
         } else {
@@ -618,181 +586,320 @@ fn send_mirrored_signals(
             };
             Some(*id)
         };
-        let state = sent.entry(signal.clone()).or_insert_with(|| SentSignal {
-            owner,
-            last_time: None,
-            meta: None,
-            seen: false,
-        });
-        state.seen = true;
-        if state.owner != owner {
-            rows.push(MirroredSignal {
-                owner: state.owner,
-                path: signal.path.clone(),
-                change: MirroredSignalChange::Removed,
-            });
-            state.owner = owner;
-            state.last_time = None;
+        let slot = entry.slot();
+        if sent.len() <= slot {
+            sent.resize_with(slot + 1, || None);
         }
-        let back = history.back().map(|sample| sample.time);
-        let reset = state.last_time.is_none()
-            || match (state.last_time, back) {
-                (Some(last), Some(back)) => back < last,
-                (Some(last), None) => last > f64::NEG_INFINITY,
-                _ => false,
-            };
-        let samples: Vec<_> = if reset {
-            history.iter().copied().collect()
-        } else if back > state.last_time {
-            let last = state.last_time.unwrap_or(f64::NEG_INFINITY);
-            history
-                .iter()
-                .filter(|sample| sample.time > last)
-                .copied()
-                .collect()
-        } else {
-            Vec::new()
+        // A new recorder in the slot, or a new owner for it, replaces what
+        // the window holds there.
+        let replaced = match &sent[slot] {
+            Some(state) => !entry.is_recorder(&state.recorder) || state.owner != owner,
+            None => true,
         };
-        let meta = registry.meta(signal).cloned();
-        let meta_changed = meta.is_some() && meta != state.meta;
-        if !reset && samples.is_empty() && !meta_changed {
-            continue;
-        }
-        if let Some(sample) = samples.last() {
-            state.last_time = Some(sample.time);
-        } else if reset {
-            state.last_time = Some(f64::NEG_INFINITY);
-        }
-        if meta_changed {
-            state.meta = meta.clone();
-        }
-        rows.push(MirroredSignal {
-            owner,
-            path: signal.path.clone(),
-            change: MirroredSignalChange::Recorded {
-                reset,
-                meta: meta.filter(|_| meta_changed),
-                capacity: history.capacity,
-                samples,
-            },
-        });
-    }
-    sent.retain(|signal, state| {
-        if !state.seen {
-            rows.push(MirroredSignal {
-                owner: state.owner,
-                path: signal.path.clone(),
-                change: MirroredSignalChange::Removed,
+        if replaced {
+            if sent[slot].is_some() {
+                batch.removed.push(slot);
+            }
+            sent[slot] = Some(SentSignal {
+                recorder: entry.recorder_id(),
+                owner,
+                last_time: None,
+                meta: None,
+                capacity: entry.history.capacity,
+                seen: false,
             });
         }
-        state.seen
-    });
-    if rows.is_empty() {
+        let state = sent[slot].as_mut().expect("tracked above");
+        state.seen = true;
+        let back = entry.history.back().map(|sample| sample.time);
+        let reset = match (state.last_time, back) {
+            (None, _) => true,
+            (Some(last), Some(back)) => back < last,
+            (Some(last), None) => last > f64::NEG_INFINITY,
+        };
+        let meta_changed = (catalog_changed || replaced)
+            && entry.meta.is_some()
+            && entry.meta != state.meta.as_ref();
+        let capacity_changed = entry.history.capacity != state.capacity;
+        if reset || meta_changed || capacity_changed {
+            let mut history = Vec::new();
+            if reset {
+                history.extend(entry.history.iter().copied());
+            } else if back > state.last_time {
+                entry
+                    .history
+                    .samples_after_into(state.last_time.unwrap_or(f64::NEG_INFINITY), &mut history);
+            }
+            state.last_time = Some(history.last().map_or_else(
+                || {
+                    state
+                        .last_time
+                        .filter(|_| !reset)
+                        .unwrap_or(f64::NEG_INFINITY)
+                },
+                |sample| sample.time,
+            ));
+            let meta = entry.meta.cloned().filter(|_| meta_changed);
+            if meta.is_some() {
+                state.meta = meta.clone();
+            }
+            state.capacity = entry.history.capacity;
+            batch.descriptors.push(MirroredSignalDescriptor {
+                slot,
+                owner,
+                path: signal.path.clone(),
+                meta,
+                capacity: state.capacity,
+                reset,
+                history,
+            });
+        } else if back > state.last_time {
+            fresh.clear();
+            entry
+                .history
+                .samples_after_into(state.last_time.unwrap_or(f64::NEG_INFINITY), &mut fresh);
+            if let Some(sample) = fresh.last() {
+                state.last_time = Some(sample.time);
+            }
+            batch
+                .samples
+                .extend(fresh.iter().map(|sample| (slot, *sample)));
+        }
+    }
+    for (slot, state) in sent.iter_mut().enumerate() {
+        if state.as_ref().is_some_and(|state| !state.seen) {
+            *state = None;
+            batch.removed.push(slot);
+        }
+    }
+    if batch.removed.is_empty() && batch.descriptors.is_empty() && batch.samples.is_empty() {
         return;
     }
     feed.send(FeedMessage::Apply(FeedApply(Box::new(
-        move |world: &mut World| apply_mirrored_signals(world, rows),
+        move |world: &mut World| apply_mirrored_signals(world, batch),
     ))));
 }
 
-/// Mirrored signal changes whose owner the presentation World has not bound
-/// yet, merged per signal so they stay within its recorder capacity.
+/// The presentation World's replica of each simulation recorder slot.
 #[derive(Resource, Default)]
-struct PendingMirroredSignals(HashMap<(GlobalEntityId, String), MirroredSignal>);
+struct MirroredSignalSlots(HashMap<usize, MirroredSignalSlot>);
 
-fn apply_mirrored_signals(world: &mut World, rows: Vec<MirroredSignal>) {
-    if !world.contains_resource::<PendingMirroredSignals>() {
-        world.init_resource::<PendingMirroredSignals>();
+struct MirroredSignalSlot {
+    owner: Option<GlobalEntityId>,
+    path: String,
+    capacity: usize,
+    target: MirroredSignalTarget,
+}
+
+enum MirroredSignalTarget {
+    /// The replica recorder in this World's registry.
+    Bound {
+        signal: lunco_signal::SignalRef,
+        binding: lunco_signal::ScalarRecordingBinding,
+    },
+    /// The owner is not bound yet: what arrived for it, within its capacity.
+    Pending {
+        reset: bool,
+        meta: Option<lunco_signal::SignalMeta>,
+        samples: std::collections::VecDeque<lunco_signal::ScalarSample>,
+    },
+}
+
+impl MirroredSignalSlot {
+    /// Admit the replica recorder for `entity` and apply what was held for it.
+    fn bind(
+        &mut self,
+        registry: &mut lunco_signal::SignalRegistry,
+        entity: Entity,
+        reset: bool,
+        meta: Option<lunco_signal::SignalMeta>,
+        samples: impl IntoIterator<Item = lunco_signal::ScalarSample>,
+    ) {
+        let signal = lunco_signal::SignalRef::new(entity, self.path.clone());
+        let Some(binding) = registry.admit_scalar(&signal, self.capacity, usize::MAX) else {
+            error!(
+                "[presentation] the window registry refused the mirrored signal '{}'",
+                self.path
+            );
+            return;
+        };
+        if reset && let Err(error) = registry.clear_bound_history(&binding) {
+            error!("[presentation] mirrored signal '{}': {error}", self.path);
+        }
+        if let Some(meta) = meta {
+            registry.update_meta(signal.clone(), meta);
+        }
+        if let Some(owner) = self.owner {
+            registry.associate_global_owner(&signal, owner);
+        }
+        self.target = MirroredSignalTarget::Bound { signal, binding };
+        for sample in samples {
+            self.append(registry, sample);
+        }
+    }
+
+    fn append(
+        &mut self,
+        registry: &mut lunco_signal::SignalRegistry,
+        sample: lunco_signal::ScalarSample,
+    ) {
+        match &mut self.target {
+            MirroredSignalTarget::Bound { signal, binding } => {
+                // This World's scene teardown retires its replica recorders;
+                // the next sample re-admits the replica the simulation still
+                // records.
+                if !registry.recording_is_current(binding) {
+                    let entity = signal.entity;
+                    self.bind(registry, entity, true, None, [sample]);
+                    return;
+                }
+                if let Err(error) =
+                    registry.append_bound_scalar(binding, sample.time, sample.value, self.capacity)
+                {
+                    error!("[presentation] mirrored signal '{}': {error}", self.path);
+                }
+            }
+            MirroredSignalTarget::Pending { samples, .. } => {
+                samples.push_back(sample);
+                if samples.len() > self.capacity {
+                    samples.pop_front();
+                }
+            }
+        }
+    }
+}
+
+fn apply_mirrored_signals(world: &mut World, batch: MirroredSignalBatch) {
+    if !world.contains_resource::<MirroredSignalSlots>() {
+        world.init_resource::<MirroredSignalSlots>();
         world.add_observer(apply_mirrored_signals_on_bind);
     }
     if !world.contains_resource::<lunco_signal::SignalRegistry>() {
         error!("[presentation] mirrored signals arrived without a SignalRegistry");
         return;
     }
-    world.resource_scope(|world, mut registry: Mut<lunco_signal::SignalRegistry>| {
-        for row in rows {
-            let Some(id) = row.owner else {
-                apply_mirrored_signal(&mut registry, Entity::PLACEHOLDER, row);
-                continue;
-            };
-            match world
-                .resource::<lunco_api::ApiEntityRegistry>()
-                .resolve(&id)
-            {
-                Some(entity) => apply_mirrored_signal(&mut registry, entity, row),
-                None => {
-                    let mut pending = world.resource_mut::<PendingMirroredSignals>();
-                    match pending.0.entry((id, row.path.clone())) {
-                        std::collections::hash_map::Entry::Occupied(mut held) => {
-                            held.get_mut().merge(row.change)
+    world.resource_scope(|world, mut slots: Mut<MirroredSignalSlots>| {
+        world.resource_scope(|world, mut registry: Mut<lunco_signal::SignalRegistry>| {
+            for slot in batch.removed {
+                if let Some(MirroredSignalSlot {
+                    target: MirroredSignalTarget::Bound { signal, .. },
+                    ..
+                }) = slots.0.remove(&slot)
+                {
+                    registry.remove_signal(&signal);
+                }
+            }
+            let api = world.resource::<lunco_api::ApiEntityRegistry>();
+            for descriptor in batch.descriptors {
+                let MirroredSignalDescriptor {
+                    slot,
+                    owner,
+                    path,
+                    meta,
+                    capacity,
+                    reset,
+                    history,
+                } = descriptor;
+                let entity = match owner {
+                    None => Some(Entity::PLACEHOLDER),
+                    Some(id) => api.resolve(&id),
+                };
+                let mirrored = slots.0.entry(slot).or_insert_with(|| MirroredSignalSlot {
+                    owner,
+                    path: path.clone(),
+                    capacity,
+                    target: MirroredSignalTarget::Pending {
+                        reset: true,
+                        meta: None,
+                        samples: Default::default(),
+                    },
+                });
+                mirrored.owner = owner;
+                mirrored.path = path;
+                mirrored.capacity = capacity;
+                match &mut mirrored.target {
+                    MirroredSignalTarget::Pending {
+                        reset: held_reset,
+                        meta: held_meta,
+                        samples,
+                    } => {
+                        // A reset replaces whatever was held for the slot.
+                        if reset {
+                            *held_reset = true;
+                            samples.clear();
                         }
-                        std::collections::hash_map::Entry::Vacant(slot) => {
-                            slot.insert(row);
+                        if meta.is_some() {
+                            *held_meta = meta;
+                        }
+                        if let Some(entity) = entity {
+                            let (reset, meta, held) =
+                                (*held_reset, held_meta.take(), std::mem::take(samples));
+                            mirrored.bind(
+                                &mut registry,
+                                entity,
+                                reset,
+                                meta,
+                                held.into_iter().chain(history),
+                            );
+                            continue;
+                        }
+                    }
+                    MirroredSignalTarget::Bound { signal, binding } => {
+                        if reset && let Err(error) = registry.clear_bound_history(binding) {
+                            error!(
+                                "[presentation] mirrored signal '{}': {error}",
+                                mirrored.path
+                            );
+                        }
+                        if let Some(meta) = meta {
+                            registry.update_meta(signal.clone(), meta);
                         }
                     }
                 }
+                for sample in history {
+                    mirrored.append(&mut registry, sample);
+                }
             }
-        }
+            for (slot, sample) in batch.samples {
+                match slots.0.get_mut(&slot) {
+                    Some(mirrored) => mirrored.append(&mut registry, sample),
+                    None => error!(
+                        "[presentation] a mirrored sample names undescribed simulation slot {slot}"
+                    ),
+                }
+            }
+        });
     });
 }
 
-fn apply_mirrored_signal(
-    registry: &mut lunco_signal::SignalRegistry,
-    entity: Entity,
-    row: MirroredSignal,
-) {
-    let signal = lunco_signal::SignalRef::new(entity, row.path);
-    match row.change {
-        MirroredSignalChange::Recorded {
-            reset,
-            meta,
-            capacity,
-            samples,
-        } => {
-            registry.admit_scalar(&signal, capacity, usize::MAX);
-            if reset {
-                registry.clear_history(&signal);
-            }
-            if let Some(meta) = meta {
-                registry.update_meta(signal.clone(), meta);
-            }
-            if let Some(owner) = row.owner {
-                registry.associate_global_owner(&signal, owner);
-            }
-            for sample in samples {
-                registry.push_scalar_with_capacity(
-                    signal.clone(),
-                    sample.time,
-                    sample.value,
-                    capacity,
-                );
-            }
-        }
-        MirroredSignalChange::Removed => registry.remove_signal(&signal),
-    }
-}
-
+/// Bind the mirrored recorders held for an owner when its identity binds.
 fn apply_mirrored_signals_on_bind(bound: On<Insert<GlobalEntityId>>, mut commands: Commands) {
     let entity = bound.entity;
     commands.queue(move |world: &mut World| {
         let Some(id) = world.get::<GlobalEntityId>(entity).copied() else {
             return;
         };
-        let mut pending = world.resource_mut::<PendingMirroredSignals>();
-        let held: Vec<_> = pending
-            .0
-            .extract_if(|(owner, _), _| *owner == id)
-            .map(|(_, row)| row)
-            .collect();
-        if held.is_empty() {
-            return;
-        }
-        let Some(mut registry) = world.get_resource_mut::<lunco_signal::SignalRegistry>() else {
-            return;
-        };
-        for row in held {
-            apply_mirrored_signal(&mut registry, entity, row);
-        }
+        world.resource_scope(|world, mut slots: Mut<MirroredSignalSlots>| {
+            let Some(mut registry) = world.get_resource_mut::<lunco_signal::SignalRegistry>()
+            else {
+                return;
+            };
+            for mirrored in slots.0.values_mut() {
+                if mirrored.owner != Some(id) {
+                    continue;
+                }
+                let MirroredSignalTarget::Pending {
+                    reset,
+                    meta,
+                    samples,
+                } = &mut mirrored.target
+                else {
+                    continue;
+                };
+                let (reset, meta, samples) = (*reset, meta.take(), std::mem::take(samples));
+                mirrored.bind(&mut registry, entity, reset, meta, samples);
+            }
+        });
     });
 }
 /// Rows of a mirrored component whose identity the presentation World has
@@ -2556,3 +2663,110 @@ impl lunco_api::ApiQueryProvider for ReadPresentationAttribute {
 }
 
 lunco_core::register_commands!(on_stall_presentation_world);
+
+#[cfg(test)]
+mod signal_mirror_tests {
+    use super::*;
+    use lunco_signal::{SignalRef, SignalRegistry};
+
+    /// A simulation App that mirrors its signals and a window World that
+    /// applies what the feed carries.
+    fn mirror() -> (App, World, Receiver<FeedMessage>) {
+        let (end, link) = presentation_channel();
+        let mut simulation = App::new();
+        simulation
+            .insert_resource(end.feed)
+            .init_resource::<SignalRegistry>()
+            .add_systems(Update, send_mirrored_signals);
+        let mut window = World::new();
+        window.init_resource::<SignalRegistry>();
+        window.init_resource::<lunco_api::ApiEntityRegistry>();
+        (simulation, window, link.receiver)
+    }
+
+    fn publish(simulation: &mut App, window: &mut World, receiver: &Receiver<FeedMessage>) {
+        simulation.update();
+        while let Ok(message) = receiver.try_recv() {
+            if let FeedMessage::Apply(apply) = message {
+                (apply.0)(window);
+            }
+        }
+        window.flush();
+    }
+
+    fn times(window: &World, signal: &SignalRef) -> Option<Vec<f64>> {
+        let history = window.resource::<SignalRegistry>().scalar_history(signal)?;
+        Some(history.iter().map(|sample| sample.time).collect())
+    }
+
+    fn record(simulation: &mut App, signal: &SignalRef, time: f64) {
+        simulation
+            .world_mut()
+            .resource_mut::<SignalRegistry>()
+            .push_scalar(signal.clone(), time, time * 10.0);
+    }
+
+    #[test]
+    fn the_window_replica_follows_appends_removal_and_slot_reuse() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let first = SignalRef::new(Entity::PLACEHOLDER, "first");
+        record(&mut simulation, &first, 0.0);
+        record(&mut simulation, &first, 1.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &first), Some(vec![0.0, 1.0]));
+
+        record(&mut simulation, &first, 2.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &first), Some(vec![0.0, 1.0, 2.0]));
+
+        // A restarted recorder replaces the replica's history.
+        simulation
+            .world_mut()
+            .resource_mut::<SignalRegistry>()
+            .clear_history(&first);
+        record(&mut simulation, &first, 0.5);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &first), Some(vec![0.5]));
+
+        // A removed signal's slot is reused by the next one admitted.
+        simulation
+            .world_mut()
+            .resource_mut::<SignalRegistry>()
+            .remove_signal(&first);
+        let second = SignalRef::new(Entity::PLACEHOLDER, "second");
+        record(&mut simulation, &second, 3.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &first), None);
+        assert_eq!(times(&window, &second), Some(vec![3.0]));
+    }
+
+    #[test]
+    fn an_owned_signal_waits_for_its_owner_to_bind() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let id = GlobalEntityId::from_raw(42);
+        let owner = simulation.world_mut().spawn(id).id();
+        let signal = SignalRef::new(owner, "speed");
+        record(&mut simulation, &signal, 0.0);
+        publish(&mut simulation, &mut window, &receiver);
+        record(&mut simulation, &signal, 1.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(
+            window.resource::<SignalRegistry>().iter_scalar().count(),
+            0,
+            "no replica before the owner binds"
+        );
+
+        let bound = window.spawn(id).id();
+        window.flush();
+        let replica = SignalRef::new(bound, "speed");
+        assert_eq!(times(&window, &replica), Some(vec![0.0, 1.0]));
+        assert_eq!(
+            window.resource::<SignalRegistry>().global_owner(&replica),
+            Some(id)
+        );
+
+        record(&mut simulation, &signal, 2.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &replica), Some(vec![0.0, 1.0, 2.0]));
+    }
+}

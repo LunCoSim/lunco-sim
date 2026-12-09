@@ -770,8 +770,10 @@ fn on_tick(me, ctx) {
     this.last_observed_tick = current_tick;
     if this.phase == "done" { return; }
     let scenario_tick = sim_tick();
+    // Drive phases follow the authoritative fixed step, which a GUI run has
+    // as well as a scene-test run.
     let elapsed_s = (scenario_tick - this.on_start_tick).to_float()
-        / this.capture_parameters.tick_hz;
+        * clock_snapshot().fixed_dt_s;
 
     if !this.early_determinism_trace_captured {
         this.early_determinism_trace_captured = true;

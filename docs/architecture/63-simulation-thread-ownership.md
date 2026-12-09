@@ -653,10 +653,19 @@ the stage that moves it.
       looks. The application presentation (`lunco_luncosim_presentation`)
       runs in the window with replicas of the simulation's
       `SceneTransitionCoordinator`, `RuntimeFaults` and `TerrainGenStatus`.
-      `mirror_signals_to_presentation` carries each live scalar recorder's
-      new samples, metadata and retirement, keyed by its owner's
-      `GlobalEntityId`, into the window's `SignalRegistry`, which its plots
-      read.
+      `mirror_signals_to_presentation` carries the simulation's live scalar
+      recorders into the window's `SignalRegistry`, which its plots read.
+      Each publication is one batch keyed by the simulation's registry slot:
+      a recorder is described (owner `GlobalEntityId`, path, metadata,
+      capacity, retained history) only when it appears, restarts, or changes
+      owner, metadata or capacity, and otherwise contributes only its new
+      `(slot, sample)` pairs. `ScalarRecorderId` tells a reused slot from its
+      previous recorder, metadata is compared only after the registry's
+      `catalog_revision` moves, and `ScalarHistory::samples_after_into` walks
+      back from the newest sample, so a publication costs the new samples,
+      not the retained depth or a name lookup per signal. The window appends
+      through `ScalarRecordingBinding`s and holds a recorder whose owner has
+      not bound yet.
       The host states how it presents a simulation
       (`SimulationPresentation`): the split simulation is presented by a
       window, so its scenarios run attended and their presentation commands
