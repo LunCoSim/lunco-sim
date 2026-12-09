@@ -675,8 +675,8 @@ closure and preview removal retire them without painting; an unrelated scene
 reload preserves drafts for surviving document previews. Live readouts use
 the shared scene-resource lifetime, and shared shader-schema entries expire
 with their assets. Queued gestures and menus pin the committed scene generation.
-Callback commands also carry their exact `ToolHookBinding`; retired or replaced
-bindings reject before execution. Registration scope remains application/Twin
+Callback commands carry their `ToolHookBinding` value; the surface dispatches
+only a live lease and the queue rejects a stale scope, Twin, or scene. Registration scope remains application/Twin
 owned, independently of an invocation's scene and callback leases. See the
 [invocation ownership contract](../../docs/architecture/rhai-integration.md#how-to-load--run-a-scenario).
 

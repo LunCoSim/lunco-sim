@@ -1,9 +1,9 @@
-//! Explicit callback endpoints with an ECS lifetime and scene ownership.
+//! Explicit callback endpoints with a scene or owner lifetime.
 
 use bevy::prelude::*;
 
 /// The owner of a callback lease after it has been selected.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ToolHookBindingRetention {
     /// The publishing surface retains the lease until replacement or teardown.
     Surface,
@@ -11,9 +11,13 @@ pub enum ToolHookBindingRetention {
     Invocation,
 }
 
-/// A callback lease retired by its surface or selected invocation. Queued tool
-/// work retains the exact entity and endpoint, never a name-only lookup.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+/// A callback lease published by a UI surface. The surface keeps it on its own
+/// entity and checks it is still live before dispatching; the dispatched
+/// value travels with the tool call, whose executor validates the endpoint,
+/// registration scope and lifetime at admission and again before execution.
+#[derive(Component, Reflect, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[reflect(opaque)]
+#[reflect(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct ToolHookBinding {
     /// Whether the publishing surface or the selected invocation owns retirement.
     pub retention: ToolHookBindingRetention,
@@ -96,9 +100,7 @@ impl ToolHookBinding {
         })
     }
 
-    /// Transfer a retained owner endpoint to one invocation.
-    /// The host parents this lease to the installed endpoint so replacement
-    /// also revokes work that has not reached the execution queue yet.
+    /// Select a retained owner endpoint for one invocation.
     pub fn select_for_owner(&self, owner_twin_id: Option<u64>) -> Result<Self, String> {
         if self.lifetime != lunco_core::InteractionLifetime::Owner
             || self.retention != ToolHookBindingRetention::Surface
@@ -118,15 +120,6 @@ impl ToolHookBinding {
             owner_twin_id,
             ..self.clone()
         })
-    }
-
-    /// Release an exact one-shot lease on every terminal admission/queue path.
-    pub fn retire_invocation(&self, entity: Entity, world: &mut World) {
-        if self.retention == ToolHookBindingRetention::Invocation
-            && world.get::<Self>(entity) == Some(self)
-        {
-            world.despawn(entity);
-        }
     }
 
     /// Validate target lifetime without requiring simulation readiness.

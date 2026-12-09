@@ -469,11 +469,12 @@ allowlist; `[]` explicitly allows all. Unknown ids reject atomically. Scope
 covers the whole card before rendering or input creation. Switching perspective
 preserves content. Coach, spotlight, and recovery presentation remains separate.
 
-`SetGuidedHudActions` validates the endpoint and action ids, creates an explicit
-`ToolHookBinding` entity, and retires the prior binding. The UI carries that
-entity into `RunRhaiToolHook.binding`; the shared scripting queue validates its
-exact endpoint, registered owner, Twin, and scene generation at admission and
-again at execution. The immutable action row's widget identity includes its
+`SetGuidedHudActions` validates the endpoint and action ids, stores an explicit
+`ToolHookBinding` lease on the card's entity, and retires the prior binding. A
+click dispatches only while that lease is live and carries its value in
+`RunRhaiToolHook.binding`; the shared scripting queue validates its endpoint,
+registered owner, Twin, and scene generation at admission and again at
+execution. The immutable action row's widget identity includes its
 binding entity, so replacement also retires in-progress input. Empty actions
 retire the binding. Script removal immediately clears its card,
 including while the driver is paused or preparing. Script-instance retirement
@@ -492,10 +493,10 @@ report exposes the active coach's exact Twin/script owner, step and anchor.
 Script-opened scene menus retain the same captured scope while open and clear
 on scene transition or owning Twin close; stop hooks cannot open menus. Each
 popup has its own widget identity and child callback leases. Replacement or
-dismissal retires unselected leases; selection transfers one `Invocation`
-binding to the queue, which releases it on execution or rejection. HUD rows
+dismissal retires unselected leases; selection dispatches one `Invocation`
+binding value to the queue and the popup retires. HUD rows
 use `Surface` retention. Scene transitions retire scene-bound queued work even
-while the interpreter is preparing; owner-bound application tools stay available. Never leave a selected popup endpoint unowned.
+while the interpreter is preparing; owner-bound application tools stay available.
 Run `python3 scripts/api/test_guided_ui_callbacks.py --port PORT` for the
 production popup/menu input, replacement, dismissal, reset, and Twin-replacement
 gate. Installed workbench menus retain typed action descriptions beneath a

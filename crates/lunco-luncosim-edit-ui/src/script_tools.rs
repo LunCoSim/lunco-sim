@@ -2105,7 +2105,6 @@ pub(crate) fn on_scene_pointer_event(
             return;
         }
     };
-    let binding = commands.spawn((binding, lunco_core::SceneOwned)).id();
     commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
         binding: Some(binding),
         tool: "scene_interaction".to_string(),
@@ -2493,7 +2492,7 @@ pub(crate) fn flush_scene_pointer_moves(
         };
         let args = merge_pointer_move_context(context.args, &subscription.context);
         commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
-            binding: Some(subscription.binding),
+            binding: Some(binding.clone()),
             tool: binding.tool.clone(),
             hook: binding.hook.clone(),
             args,

@@ -416,11 +416,8 @@ pub(crate) fn invoke_scripted_menu(
             lunco_scripting_bridge_core::ToolHookBindingRetention::Surface,
         )?;
         let selected = binding.select_for_owner(invocation.scope.owner_twin_id)?;
-        let entity = commands
-            .spawn((selected, ChildOf(invocation.provider_root)))
-            .id();
         commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
-            binding: Some(entity),
+            binding: Some(selected),
             tool: invocation.action.tool.clone(),
             hook: invocation.action.hook.clone(),
             args: invocation.action.args.clone(),

@@ -343,9 +343,10 @@ Hidden cards create neither paint nor input areas. Visible cards stack by stable
 owner identity using their measured height. Coach, spotlight, and recovery
 surfaces retain their own layout-anchor contracts.
 
-Action sets carry explicit `ToolHookBinding` entity leases, validated by the
-shared scripting queue at admission and execution. Replacement and teardown
-despawn leases, so queued callbacks cannot bind to a new same-name card or Twin.
+Action sets carry explicit `ToolHookBinding` leases. The card dispatches a
+click only while its lease is live, and the shared scripting queue validates
+the dispatched lease at admission and execution. Replacement and teardown
+despawn leases, so a click cannot bind to a new same-name card or Twin.
 See [runtime-authored UI](runtime-authored-ui.md#script-driven-hud-cards).
 
 Application surfaces stack, top to bottom: menus, popups (egui `Foreground`),

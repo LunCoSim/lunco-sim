@@ -82,11 +82,13 @@ pub struct RunRhaiTool {
 #[cfg(feature = "rhai")]
 #[Command(default, simulation)]
 pub struct RunRhaiToolHook {
-    /// Explicit UI callback lease. Retired/replaced bindings reject at admission
-    /// and again before queued execution. Omitted for ordinary tool calls.
+    /// Explicit UI callback lease, checked live by its publishing surface
+    /// before dispatch. Its endpoint, registration scope and lifetime are
+    /// validated at admission and again before queued execution. Omitted for
+    /// ordinary tool calls.
     #[serde(default)]
     #[reflect(default)]
-    pub binding: Option<Entity>,
+    pub binding: Option<bridge_core::ToolHookBinding>,
     /// Registered tool namespace, for example `waypoint_editor`.
     pub tool: String,
     /// One-argument function in that namespace, without `/1`.
@@ -302,37 +304,22 @@ fn on_run_rhai_tool_hook(
     limits: Res<WorldScriptExecutionLimits>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     guard: Option<Res<lunco_core_session::SyncApplyGuard>>,
-    bindings: Query<&lunco_scripting_bridge_core::ToolHookBinding>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     tools: Res<lunco_tools::ToolRegistry>,
-    mut commands: Commands,
 ) -> Result<lunco_core::CommandOutcome, String> {
     let cmd = trigger.event();
-    // Resolve the lease once. Omitted request ownership is supplied by the
-    // binding, never compared as an unrelated optional field during cleanup.
-    let binding = cmd
-        .binding
-        .and_then(|entity| bindings.get(entity).ok().map(|b| (entity, b)));
-    let retirement = binding
-        .filter(|(_, binding)| {
-            binding.retention == bridge_core::ToolHookBindingRetention::Invocation
-                && binding.tool == cmd.tool
-                && binding.hook == cmd.hook
-        })
-        .map(|(entity, binding)| (entity, binding.clone()));
+    // Omitted request ownership is supplied by the binding.
+    let binding = cmd.binding.as_ref();
     let execution = WorldScriptExecution::for_command(active.origin(), guard.and_then(|g| g.0));
-    let result = (|| {
+    (|| {
         execution.validate_target(scene.as_deref())?;
-        if cmd.binding.is_some() && binding.is_none() {
-            return Err("UI callback binding has been retired".to_owned());
-        }
         let owner = WorldToolOwner::capture(
             &tools,
             &cmd.tool,
             &cmd.hook,
             execution.twin_owner(
                 cmd.owner_twin_id
-                    .or_else(|| binding.and_then(|(_, b)| b.owner_twin_id)),
+                    .or_else(|| binding.and_then(|b| b.owner_twin_id)),
             )?,
             workspace.as_deref(),
             scene.as_deref(),
@@ -355,13 +342,7 @@ fn on_run_rhai_tool_hook(
             *limits,
         )?;
         Ok(lunco_core::CommandOutcome::Pending)
-    })();
-    if result.is_err() {
-        if let Some((entity, binding)) = retirement {
-            commands.queue(move |world: &mut World| binding.retire_invocation(entity, world));
-        }
-    }
-    result
+    })()
 }
 
 /// Attach a persistent rhai scenario to an entity — the scenario-loading entry
@@ -2036,7 +2017,7 @@ mod tests {
     //! Rhai scene-test gate; this module checks generic reflection and admission seams.
 
     #[test]
-    fn deferred_bound_invocation_rejection_releases_lease_with_inferred_twin_owner() {
+    fn bound_invocation_supplies_twin_owner_and_rejects_mismatched_endpoint() {
         use super::*;
         let root = tempfile::tempdir().unwrap();
         let mut workspace = lunco_workspace::WorkspaceResource::new();
@@ -2070,32 +2051,40 @@ mod tests {
             None,
         )
         .unwrap();
-        // First invocation consumes the only queue slot. The second has no
-        // redundant owner field: its exact binding supplies that identity.
-        let first = app.world_mut().spawn(binding.clone()).id();
-        let second = app.world_mut().spawn(binding).id();
-        for entity in [first, second] {
-            app.world_mut().trigger(RunRhaiToolHook {
-                binding: Some(entity),
-                tool: tool.into(),
-                hook: "apply".into(),
-                args: TelemetryValue::Bool(true),
-                owner_twin_id: None,
-            });
-            app.world_mut().flush();
-        }
+        // The invocation carries no owner field: the binding supplies the Twin
+        // that owns the Twin-scoped tool.
+        app.world_mut().trigger(RunRhaiToolHook {
+            binding: Some(binding.clone()),
+            tool: tool.into(),
+            hook: "apply".into(),
+            args: TelemetryValue::Bool(true),
+            owner_twin_id: None,
+        });
+        app.world_mut().flush();
         assert!(
             app.world()
                 .resource::<PendingWorldScripts>()
                 .has_ui_pending()
         );
-        assert!(app.world().get_entity(first).is_ok());
-        assert!(
-            app.world().get_entity(second).is_err(),
-            "admission rejection must release the selected lease"
-        );
         lunco_scripting_rhai_world::world_bridge::retire_scene_world_scripts(app.world_mut());
-        assert!(app.world().get_entity(first).is_err());
+        let mismatched = bridge_core::ToolHookBinding {
+            hook: "other".into(),
+            ..binding
+        };
+        app.world_mut().trigger(RunRhaiToolHook {
+            binding: Some(mismatched),
+            tool: tool.into(),
+            hook: "apply".into(),
+            args: TelemetryValue::Bool(true),
+            owner_twin_id: None,
+        });
+        app.world_mut().flush();
+        assert!(
+            !app.world()
+                .resource::<PendingWorldScripts>()
+                .has_ui_pending(),
+            "an endpoint that differs from its binding is rejected"
+        );
     }
 
     #[test]

@@ -177,22 +177,22 @@ A scenario is a `.rhai` program with lifecycle hooks. Attach it to any entity:
   transitions retire them along with queued tools.
   `TwinClosed` removes its queued tool calls and snippets immediately, without
   waiting for Rhai readiness, and completes deferred results as
-  `CommandRejected`. Callback invocations carry the exact `ToolHookBinding`;
-  retired or replaced surface and invocation bindings reject before execution.
+  `CommandRejected`. Callback invocations carry their `ToolHookBinding`
+  value; its scene lifetime, Twin, and tool scope are checked before execution.
   `SceneTeardown` retires queued tools and nested Twin-route snippets through
   the same terminal-result owner. The registration itself keeps its declared
   application or Twin lifetime.
   Drain-time ownership rejection uses the same terminal
   result and a concise warning. Application-owned calls retain their own
   lifetime within their admitted scene. Persistent UI callbacks supply an explicit
-  `RunRhaiToolHook.binding` entity lease (`ToolHookBinding`). Admission checks its
-  endpoint, tool scope, Twin, and scene; an omitted request owner is supplied
-  by the binding. Every terminal rejection releases an exact invocation lease,
-  including queue overload before admission. Execution also requires the exact entity
-  and binding value to remain live. Replacing or tearing down a UI binding
-  despawns that lease. Surface bindings are retained by their publisher; a
-  popup selection transfers an invocation binding to the queue for terminal
-  cleanup. `SceneTransitionStarted` retires queued tools without waiting for
+  `RunRhaiToolHook.binding` lease (`ToolHookBinding`), carried by value so it
+  crosses between Worlds. The publishing surface keeps the lease on its own
+  entity and dispatches only while it is live; replacing or tearing down the
+  surface despawns it. Admission checks the binding's endpoint, tool scope,
+  Twin, and scene lifetime; an omitted request owner is supplied by the
+  binding. Execution revalidates the tool scope, Twin, and lifetime. A popup
+  selection dispatches an `Invocation` binding selected from its surface
+  lease. `SceneTransitionStarted` retires queued tools without waiting for
   interpreter readiness. Ordinary tool calls omit the binding and retain the same
   scene/registration/ownership checks. General
   `RunRhai` remains in the bounded FIFO `Repl` cycle in `Update`. Tool
@@ -216,10 +216,10 @@ A scenario is a `.rhai` program with lifecycle hooks. Attach it to any entity:
   commit placement; idle clicks do not discover interactions by traversing USD.
   `ClearScenePointerMoveHook { doc_id, interaction_id }`
   cannot clear a different interaction. Each subscription owns a scene-bound
-  `ToolHookBinding` surface lease; every queued sample retains that exact lease.
-  Refreshing its context replaces the lease, and clearing or retiring the
-  subscription despawns it, revoking samples already queued. Twin cleanup uses
-  the admitted subscription owner even after workspace documents are removed.
+  `ToolHookBinding` surface lease and dispatches each sample only while that
+  lease is live. Refreshing its context replaces the lease, and clearing or
+  retiring the subscription despawns it, so later samples stop. Twin cleanup
+  uses the admitted subscription owner even after workspace documents are removed.
   New subscriptions reject during stop hooks or scene transitions; cleanup
   remains idempotent. With no active subscriptions, the
   viewport drops pending samples before resolving scene identity. When another

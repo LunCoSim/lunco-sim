@@ -36,7 +36,9 @@ use std::sync::{Arc, RwLock};
 /// and the active Twin has the narrowest scope. The registry stores every
 /// layer separately, so closing a Twin cannot restore a stale snapshot over a
 /// newer application or core registration.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub enum ToolScope {
     /// Shared assets shipped by the engine (`lunco://`).
     Standard,

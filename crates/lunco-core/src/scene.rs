@@ -9,7 +9,7 @@ use bevy::prelude::*;
 
 /// Target lifetime of non-authoritative interaction work. Readiness is checked
 /// by the operation owner, independently of whether this target is still live.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum InteractionLifetime {
     /// The publishing application, Twin or provider owns retirement.
     Owner,

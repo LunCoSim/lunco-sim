@@ -224,9 +224,9 @@ fallback terrain raycast runs at most once per pointer per picking frame;
 direct analytic surface hits do not need that fallback. Treat a terrain query
 error as unresolved input, not a clear ray: hide stale placement previews,
 reject the commit, and report the owning diagnostic. Queue one typed hook
-after resolution with the subscription's exact scene-bound `ToolHookBinding`
-lease. Refreshing context replaces that lease; clear and teardown despawn it so
-already queued samples also reject. Do not dispatch retained subscriptions by
+after resolution with the subscription's scene-bound `ToolHookBinding`
+lease, dispatched only while it is live. Refreshing context replaces that lease;
+clear and teardown despawn it so later samples stop. Do not dispatch retained subscriptions by
 tool name alone. New subscriptions reject during stop hooks and scene
 transitions. Clear the subscription when the interaction ends; document
 close, Twin close, and scene teardown own cleanup.

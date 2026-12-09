@@ -13,6 +13,7 @@ license.workspace = true
 
 [dependencies]
 bevy_ecs = { workspace = true, optional = true }
+serde = { workspace = true }
 
 [features]
 bevy = ["dep:bevy_ecs"]

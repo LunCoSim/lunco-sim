@@ -141,8 +141,9 @@ transfer, preparation and failure. UI actions
 validate owner and target lifetime independently of simulation readiness.
 `InteractionLifetime::Owner` pins the application/Twin/provider; `Scene` pins
 an exact live scene lifecycle, including its load. Only simulation work requires
-a committed scene. Source-node callback leases remain parented to their publisher
-and are validated again before queued execution. Registered tool ownership
+a committed scene. Source nodes dispatch their callback leases only while the
+publisher is live, and the queue validates them again before execution.
+Registered tool ownership
 selects the default execution route; naming a target Twin does not change an
 application tool into Twin code. An inherited caller retains its route, clock,
 phase and exact target.
@@ -1068,11 +1069,12 @@ appropriate when a scenario and a callback tool update the same presentation.
 There is no tutorial classification, current-writer selection, or asset-name
 policy in the engine.
 
-Action sets are validated and stored with a required `ToolHookBinding` entity
-lease. Replacing or clearing actions despawns the previous lease. Clicks carry
-that exact entity to `RunRhaiToolHook.binding`, alongside typed action data.
-The shared tool queue checks the lease, immutable endpoint, registered tool
-scope, active Twin, and scene generation before admitting and executing work.
+Action sets are validated and stored with a required `ToolHookBinding`
+lease on the card's own entity. Replacing or clearing actions despawns the
+previous lease. A click is dispatched only while its lease is live and carries
+the lease value in `RunRhaiToolHook.binding`, alongside typed action data.
+The shared tool queue checks the immutable endpoint, registered tool scope,
+active Twin, and scene generation before admitting and executing work.
 All queued tool calls pin their admitted scene transaction, including menu
 callbacks. A callback queued before a reset cannot execute against the next
 instance of the same scene or Twin.
@@ -1113,10 +1115,10 @@ Each popup owns a fresh ECS root and child `ToolHookBinding` leases. Its root
 scopes egui widget identity, so replacing a popup also retires any held gesture.
 Dismissal arms after the opening pointer transaction ends and uses egui's
 layer-aware outside-click contract.
-Replacement and dismissal despawn all unselected endpoints. Selection transfers
-only its endpoint to the shared tool queue with `ToolHookBindingRetention::Invocation`;
-the queue retires it after execution or rejection. HUD rows use `Surface`
-retention and keep their binding until their owner replaces or clears it.
+Replacement and dismissal despawn all unselected endpoints. Selection
+dispatches the lease value with `ToolHookBindingRetention::Invocation` and the
+popup then retires. HUD rows use `Surface` retention and keep their binding
+until their owner replaces or clears it.
 Scene transitions retire scene-targeted queued calls, including while the
 interpreter is preparing. Owner-scoped application/Twin UI work remains live;
 Twin closure and source/provider retirement revoke their own calls. Stop hooks

@@ -145,6 +145,9 @@ in `PresentedLocalIntents`; the controller samples it for the local
 embodiment where it samples that World's own device `ActionState`, so vessel
 driving and the free avatar take the same `PhysicalIntentFrame` path in both
 hosts. No `Entity` crosses: the target is the simulation's local embodiment.
+UI callback leases (`ToolHookBinding`) cross the same way: the window surface
+keeps its lease and dispatches `RunRhaiToolHook` with the lease value, which the
+simulation validates against its tool registry, Twin and scene generation.
 
 **Identity.** Authored content derives the same `GlobalEntityId` from its asset
 and prim path in both Worlds. Runtime spawns receive their id from the sim; the

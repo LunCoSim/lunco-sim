@@ -1310,9 +1310,9 @@ publish empty-state guidance and typed actions without making the shell depend
 on a tutorial implementation. Script-owned and explicitly named scene HUD cards
 apply one perspective scope to hints, objectives, actions, and input. Their
 callback leases retire with card replacement, script retirement, scene reset,
-and Twin close; the shared scripting queue revalidates leases and scene
-generations before execution. The shell defers its actions until layout render
-scope ends.
+and Twin close; a click dispatches only a live lease, and the shared scripting
+queue revalidates its scope and scene generation before execution. The shell
+defers its actions until layout render scope ends.
 
 **`lunco-workbench-file-dialog`**
 The production file-dialog capability used by the workbench and domain UI.
@@ -1426,9 +1426,9 @@ consumers. It depends on
 `lunco-luncosim-edit-gizmo-ui` package; the core package does not depend back on
 either UI package.
 Scene context menus consume `lunco-scripting-bridge-core` callback leases and
-transfer selected invocation ownership to the shared scripting queue.
+dispatch the selected invocation lease to the shared scripting queue.
 Document-scoped pointer-move subscriptions retain surface leases from the same
-owner; context replacement and teardown revoke queued samples by lease identity.
+owner; context replacement and teardown retire the lease, so later samples stop.
 
 **`lunco-luncosim-edit-gizmo-ui`**
 Focused transform-gizmo capability. It owns the published Git-pinned
@@ -1634,8 +1634,8 @@ Production Rhai authoring/query package. It owns catalog discovery, script diagn
 Language-neutral, interpreter-free world bridge for scripting backends. It owns
 native value construction, reflected ECS reads/writes, typed `HookValue`
 command/query dispatch, hierarchy, authority, capabilities, and the resolved
-scenario audience. It also defines explicit `ToolHookBinding` callback leases
-with surface or invocation retention
+scenario audience. It also defines explicit `ToolHookBinding` callback leases,
+carried by value in tool calls, with surface or invocation retention
 and the `ScriptInstanceRetired` lifecycle edge. Scene transaction validation
 remains owned by `lunco-core`. It has no JSON transport dependency. Rhai and Python
 provide only their native value builders and language bindings. Clock,

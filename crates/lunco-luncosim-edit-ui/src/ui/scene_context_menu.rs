@@ -239,9 +239,13 @@ pub fn draw_scene_context_menu(
     scene_pick.record_chrome_panel(menu_rect, menu_rect);
 
     if let Some((binding, item)) = selected {
-        // Transfer only the selected lease to the queue before retiring the popup.
-        commands.entity(binding).remove::<ChildOf>();
+        // The selected lease travels with the call; the popup then retires.
+        let binding = bindings.get(binding).ok().cloned();
         state.clear(&mut commands);
+        let Some(binding) = binding else {
+            warn!("[scene-menu] selected item binding has been retired");
+            return;
+        };
         commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
             binding: Some(binding),
             tool: item.tool,

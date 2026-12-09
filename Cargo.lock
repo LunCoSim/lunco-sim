@@ -10733,6 +10733,7 @@ dependencies = [
  "lunco-time",
  "lunco-tools",
  "lunco-workspace",
+ "serde",
 ]
 
 [[package]]
@@ -11212,6 +11213,7 @@ name = "lunco-tools"
 version = "0.1.0"
 dependencies = [
  "bevy_ecs",
+ "serde",
 ]
 
 [[package]]

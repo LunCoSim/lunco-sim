@@ -5644,7 +5644,6 @@ impl WorldScriptWorkspace {
 pub struct WorldToolOwner {
     scope: lunco_tools::ToolScope,
     twin: Option<lunco_workspace::TwinId>,
-    callback: Option<(Entity, bridge_core::ToolHookBinding)>,
     lifetime: lunco_core::InteractionLifetime,
 }
 
@@ -5656,12 +5655,12 @@ impl WorldToolOwner {
         requested_twin: Option<u64>,
         workspace: Option<&lunco_workspace::WorkspaceResource>,
         scene: Option<&lunco_core::SceneTransitionCoordinator>,
-        binding: Option<(Entity, &bridge_core::ToolHookBinding)>,
+        binding: Option<&bridge_core::ToolHookBinding>,
     ) -> Result<Self, String> {
         let scope = tools.resolve_hook(tool, hook)?;
         let mut owner = Self::from_scope(scope, requested_twin, workspace)?;
-        if let Some((entity, binding)) = binding {
-            owner.bind_callback(entity, binding, tool, hook, scene)?;
+        if let Some(binding) = binding {
+            owner.bind_callback(binding, tool, hook, scene)?;
         }
         owner.validate_lifetime(scene)?;
         Ok(owner)
@@ -5691,7 +5690,6 @@ impl WorldToolOwner {
         }
         let owner = Self {
             scope,
-            callback: None,
             lifetime: lunco_core::InteractionLifetime::Owner,
             twin: registered_twin
                 .or(requested_twin)
@@ -5720,8 +5718,7 @@ impl WorldToolOwner {
                 .and_then(|tools| tools.active_scope(tool))
                 .as_ref(),
         )?;
-        self.validate_lifetime(world.get_resource::<lunco_core::SceneTransitionCoordinator>())?;
-        self.validate_callback(world)
+        self.validate_lifetime(world.get_resource::<lunco_core::SceneTransitionCoordinator>())
     }
 
     fn validate_lifetime(
@@ -5731,29 +5728,10 @@ impl WorldToolOwner {
         self.lifetime.validate(scene)
     }
 
-    fn validate_callback(&self, world: &World) -> Result<(), String> {
-        if let Some((entity, admitted)) = &self.callback {
-            if world.get::<bridge_core::ToolHookBinding>(*entity) != Some(admitted) {
-                return Err("UI callback binding has been retired or replaced".into());
-            }
-            admitted.validate_lifetime(
-                world.get_resource::<lunco_core::SceneTransitionCoordinator>(),
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Release a selected one-shot endpoint on every terminal queue path.
-    pub fn retire_invocation(&self, world: &mut World) {
-        if let Some((entity, binding)) = &self.callback {
-            binding.retire_invocation(*entity, world);
-        }
-    }
-
-    /// Pin the exact callback lease before placing work on the interaction queue.
+    /// Pin the exact callback lease before placing work on the interaction
+    /// queue. Its lifetime becomes the queued work's lifetime.
     pub fn bind_callback(
         &mut self,
-        entity: Entity,
         binding: &bridge_core::ToolHookBinding,
         tool: &str,
         hook: &str,
@@ -5768,7 +5746,6 @@ impl WorldToolOwner {
         }
         binding.validate_lifetime(scene)?;
         self.lifetime = binding.lifetime;
-        self.callback = Some((entity, binding.clone()));
         Ok(())
     }
 
@@ -6029,9 +6006,6 @@ fn finish_retired_world_scripts(
     }
     for request in retired {
         let (id, correlation_id) = request.request_ids();
-        if let PendingWorldScript::Tool { owner, .. } = &request {
-            owner.retire_invocation(world);
-        }
         lunco_api::executor::finish_command_result(
             world,
             (id != 0).then_some(id),
@@ -6173,9 +6147,6 @@ fn drain_world_script_queue(world: &mut World, ui: bool) {
         if let Err(error) = ownership {
             warn!("[rhai] {error}");
             let (id, correlation_id) = request.request_ids();
-            if let PendingWorldScript::Tool { owner, .. } = &request {
-                owner.retire_invocation(world);
-            }
             lunco_api::executor::finish_command_result(
                 world,
                 (id != 0).then_some(id),
@@ -6241,7 +6212,6 @@ fn drain_world_script_queue(world: &mut World, ui: bool) {
                     }
                     Err(error) => Err(error.clone()),
                 };
-                owner.retire_invocation(world);
                 (id, correlation_id, outcome)
             }
         };
@@ -6984,10 +6954,9 @@ mod tests {
     }
 
     #[test]
-    fn deferred_callback_binding_fences_provider_selection_and_replacement() {
-        use super::{World, WorldToolOwner, bridge_core};
+    fn callback_binding_pins_endpoint_scope_and_lifetime() {
+        use super::{WorldToolOwner, bridge_core};
 
-        let mut world = World::new();
         let binding = bridge_core::ToolHookBinding {
             retention: bridge_core::ToolHookBindingRetention::Surface,
             tool: "probe".into(),
@@ -6996,88 +6965,62 @@ mod tests {
             lifetime: lunco_core::InteractionLifetime::Scene(None),
             tool_scope: lunco_tools::ToolScope::Application,
         };
-        let entity = world.spawn(binding.clone()).id();
-        let mut owner =
-            WorldToolOwner::from_scope(lunco_tools::ToolScope::Application, None, None).unwrap();
+        let application =
+            || WorldToolOwner::from_scope(lunco_tools::ToolScope::Application, None, None).unwrap();
+        let mut owner = application();
         owner
-            .bind_callback(entity, &binding, "probe", "apply", None)
+            .bind_callback(&binding, "probe", "apply", None)
             .unwrap();
-        assert!(owner.validate_callback(&world).is_ok());
-        owner.retire_invocation(&mut world);
         assert!(
-            world.get_entity(entity).is_ok(),
-            "surface owns a persistent lease"
+            application()
+                .bind_callback(&binding, "other", "apply", None)
+                .is_err(),
+            "the dispatched endpoint must match its binding"
         );
+        let foreign = bridge_core::ToolHookBinding {
+            tool_scope: lunco_tools::ToolScope::Core,
+            ..binding.clone()
+        };
         assert!(
-            owner
-                .bind_callback(entity, &binding, "other", "apply", None)
-                .is_err()
+            application()
+                .bind_callback(&foreign, "probe", "apply", None)
+                .is_err(),
+            "a binding pinned to another registration scope is rejected"
         );
-        world
-            .get_mut::<bridge_core::ToolHookBinding>(entity)
-            .unwrap()
-            .hook = "changed".into();
-        assert!(owner.validate_callback(&world).is_err());
-        world.entity_mut(entity).insert(binding.clone());
-        assert!(owner.validate_callback(&world).is_ok());
-        world.despawn(entity);
-        world.spawn(binding.clone());
+
+        let mut scene = lunco_core::SceneTransitionCoordinator::default();
+        let generation = scene.start(lunco_core::SceneTransition::Clear);
+        assert!(scene.complete(generation));
+        assert!(
+            owner.validate_lifetime(Some(&scene)).is_err(),
+            "scene replacement retires work bound to the previous scene"
+        );
 
         let provider = bridge_core::ToolHookBinding {
             lifetime: lunco_core::InteractionLifetime::Owner,
             ..binding.clone()
         };
-        let root = world.spawn(provider.clone()).id();
         let selected = provider.select_for_owner(None).unwrap();
-        let mut scene = lunco_core::SceneTransitionCoordinator::default();
-        let generation = scene.start(lunco_core::SceneTransition::Clear);
-        assert!(scene.complete(generation));
+        assert_eq!(
+            selected.retention,
+            bridge_core::ToolHookBindingRetention::Invocation
+        );
         assert!(
             provider.validate_lifetime(Some(&scene)).is_ok(),
             "installation survives scene replacement"
         );
+        let mut owner = application();
+        owner
+            .bind_callback(&selected, "probe", "apply", Some(&scene))
+            .unwrap();
         assert!(
-            selected.validate_lifetime(Some(&scene)).is_ok(),
+            owner.validate_lifetime(Some(&scene)).is_ok(),
             "owner selection remains independent of scene replacement"
         );
         assert!(
-            provider
-                .select_for_owner(None)
-                .unwrap()
-                .validate_lifetime(Some(&scene))
-                .is_ok(),
-            "fresh owner selection does not require reinstalling the provider"
+            selected.select_for_owner(None).is_err(),
+            "only a retained endpoint creates selections"
         );
-        let child = world
-            .spawn((selected.clone(), bevy::prelude::ChildOf(root)))
-            .id();
-        owner
-            .bind_callback(child, &selected, "probe", "apply", None)
-            .unwrap();
-        provider.retire_invocation(root, &mut world);
-        assert!(
-            owner.validate_callback(&world).is_ok(),
-            "provider retains its installed endpoint"
-        );
-        owner.retire_invocation(&mut world);
-        assert!(world.get_entity(child).is_err());
-        assert!(
-            world.get_entity(root).is_ok(),
-            "selection completion leaves the provider reusable"
-        );
-        let child = world
-            .spawn((selected.clone(), bevy::prelude::ChildOf(root)))
-            .id();
-        owner
-            .bind_callback(child, &selected, "probe", "apply", None)
-            .unwrap();
-        world.despawn(root);
-        assert!(
-            world.get_entity(child).is_err(),
-            "provider replacement revokes selected children before admission"
-        );
-        assert!(owner.validate_callback(&world).is_err());
-        owner.retire_invocation(&mut world);
         let twin_provider = bridge_core::ToolHookBinding {
             owner_twin_id: Some(7),
             ..provider
@@ -7085,8 +7028,6 @@ mod tests {
         assert!(twin_provider.select_for_owner(Some(8)).is_err());
         assert!(twin_provider.select_for_owner(None).is_err());
         assert!(twin_provider.select_for_owner(Some(7)).is_ok());
-
-        assert!(owner.validate_callback(&world).is_err());
     }
 
     #[test]
@@ -7104,13 +7045,11 @@ mod tests {
             lifetime: lunco_core::InteractionLifetime::Scene(None),
             tool_scope: lunco_tools::ToolScope::Application,
         };
-        let entity = world.spawn(binding.clone()).id();
         let mut owner =
             WorldToolOwner::from_scope(lunco_tools::ToolScope::Application, None, None).unwrap();
         owner
-            .bind_callback(entity, &binding, "probe", "apply", None)
+            .bind_callback(&binding, "probe", "apply", None)
             .unwrap();
-        let duplicate = owner.clone();
         world
             .resource_mut::<PendingWorldScripts>()
             .enqueue_ui(
@@ -7196,8 +7135,6 @@ mod tests {
             )
             .unwrap();
         super::retire_scene_world_scripts(&mut world);
-        assert!(world.get_entity(entity).is_err());
-        assert!(duplicate.validate_callback(&world).is_err());
         let pending = world.resource::<PendingWorldScripts>();
         assert!(!pending.has_ui_pending());
         assert!(
@@ -7220,7 +7157,6 @@ mod tests {
                 PendingWorldScript::Code { id: 44, .. }
             ]
         ));
-        duplicate.retire_invocation(&mut world);
         super::retire_scene_world_scripts(&mut world);
     }
 

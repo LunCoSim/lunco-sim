@@ -901,15 +901,8 @@ fn on_runtime_ui_action(
                     return;
                 }
             };
-            let entity = commands.spawn(binding).id();
-            if trigger.event().source != Entity::PLACEHOLDER {
-                commands
-                    .entity(entity)
-                    .insert(ChildOf(trigger.event().source));
-            }
-            let binding = Some(entity);
             commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
-                binding,
+                binding: Some(binding),
                 tool: "runtime_ui".to_owned(),
                 hook: "on_action".to_owned(),
                 args: action_args,
@@ -933,7 +926,7 @@ fn on_guided_hud_action(
         return;
     };
     commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
-        binding: Some(action.binding),
+        binding: Some(binding.clone()),
         tool: binding.tool.clone(),
         hook: binding.hook.clone(),
         args: lunco_telemetry_core::TelemetryValue::String(action.action.clone()),
