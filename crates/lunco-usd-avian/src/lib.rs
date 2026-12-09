@@ -637,6 +637,12 @@ impl Plugin for UsdAvianPlugin {
         );
         app.add_systems(
             PreUpdate,
+            derive_usd_collider_identities
+                .after(lunco_core::RuntimeCycleSet::Lifecycle)
+                .before(lunco_core::RuntimeCycleSet::IdentityAdmission),
+        );
+        app.add_systems(
+            PreUpdate,
             joint_frames::refresh_joint_frames
                 .after(lunco_core::RuntimeCycleSet::Lifecycle)
                 .before(lunco_physics::body_mass::PhysicsGeometryAdmission)
@@ -1912,6 +1918,41 @@ fn local_vector_to_world(
 /// Detects physics joints (PhysicsRevoluteJoint, PhysicsPrismaticJoint, …) and
 /// stamps the deferred [`PendingUsdJoint`] carrier from the standard composed
 /// UsdPhysics joint attributes through the shared reader boundary.
+/// Give each authored collider a deterministic identity derived from its
+/// body's: a body holds at most one collider per authored source prim, so
+/// the body identity and the source path name it uniquely. Identity
+/// admission then assigns its `GlobalEntityId`, which presentation and
+/// replication address it by. The query is empty once the colliders of the
+/// projected bodies have their provenance.
+#[allow(clippy::type_complexity)]
+fn derive_usd_collider_identities(
+    mut commands: Commands,
+    colliders: Query<
+        (
+            Entity,
+            &ColliderOf,
+            &lunco_usd_avian_contracts::UsdColliderSource,
+        ),
+        (
+            Without<lunco_core::GlobalEntityId>,
+            Without<lunco_core::Provenance>,
+        ),
+    >,
+    bodies: Query<&lunco_core::GlobalEntityId>,
+) {
+    for (entity, collider_of, source) in &colliders {
+        let Ok(body) = bodies.get(collider_of.body) else {
+            continue;
+        };
+        commands
+            .entity(entity)
+            .try_insert(lunco_core::Provenance::Derived {
+                parent: body.get(),
+                role: format!("usd-collider:{}", source.0),
+            });
+    }
+}
+
 fn on_add_usd_prim(
     trigger: On<Add<UsdPrimPath>>,
     query: Query<&UsdPrimPath>,

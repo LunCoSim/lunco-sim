@@ -587,7 +587,9 @@ recorded signal samples into the window's `SignalRegistry` as per-slot batches:
 a recorder is described once, then only its new samples cross.
 `mirror_modelica_rows_to_presentation` gives the window an inert `ModelicaModel`
 and `ModelicaVariables` replica per participant (names once per layout, then
-values in order). A plugin whose systems read no
+values in order).
+`mirror_query_colliders_to_presentation` keeps Avian `ColliderTrees` in the window from
+the simulation's collider shapes and poses, so window casts use `SpatialQuery` unchanged. A plugin whose systems read no
 simulation input (`CelestialScenePlugin`, `EnvironmentLightingPlugin`,
 `UsdShaderPlugin`) runs in the window from those replicas; its simulation
 half (`CelestialPlugin`, `EnvironmentPlugin`, `ShaderPortsPlugin`) stays in

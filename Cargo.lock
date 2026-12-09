@@ -9327,6 +9327,7 @@ dependencies = [
 name = "lunco-luncosim-runtime"
 version = "0.1.0-dev"
 dependencies = [
+ "avian3d",
  "bevy",
  "bevy_transform_interpolation",
  "big_space",

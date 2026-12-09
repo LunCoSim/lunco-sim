@@ -26,6 +26,7 @@ lunco-api-transport = { path = "../lunco-api-transport", default-features = fals
 lunco-core = { path = "../lunco-core" }
 lunco-time = { path = "../lunco-time" }
 lunco-spatial = { path = "../lunco-spatial" }
+avian3d = { workspace = true }
 big_space = { workspace = true }
 bevy_transform_interpolation = { workspace = true }
 crossbeam-channel = { workspace = true }

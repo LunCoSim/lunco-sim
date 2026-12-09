@@ -547,11 +547,20 @@ the stage that moves it.
       replica is inert: the window installs no Modelica stepping, and a class
       rename reaches the simulation's participants and experiments through
       `follow_class_renames` in the simulation.
-      Remaining: celestial bodies and mirrored collider shapes for camera and placement
-      casts. Until the collider shapes arrive, spawn and terrain-brush
-      placement in the window (ghosts and clicks) resolves against the
-      analytic terrain surface only; the collider probe is an optional
-      `GridSpatialQuery`, present only in a World with collider trees.
+      `mirror_query_colliders_to_presentation` serves the window's camera
+      and placement casts. The window runs no physics: the simulation sends
+      each queryable collider's shape (a shared `Collider`), layers, tree and
+      pose by `GlobalEntityId`, and the window keeps Avian's own
+      `ColliderTrees` from them through the tree proxy API, so Avian's
+      `SpatialQuery` and `GridSpatialQuery` work there unchanged. Only
+      dynamic colliders' poses cross each publication; a shape crosses
+      when it appears or changes. A collider with a prim lands on its
+      projected prim entity; an authored collider part lands on an entity
+      of its own under its body, so vessel filters that walk the hierarchy
+      exclude it. Collider parts are addressable because
+      `lunco-usd-avian` derives their identity from their body's
+      (`Provenance::Derived`, role `usd-collider:<source prim>`).
+      Remaining: celestial bodies for camera and placement casts.
    3. Workspace and documents: one `WorkspaceResource` owner with a replica;
       the USD editors and prim tree read the window's read-only stage and
       edit through routed commands; Modelica, Rhai and SysML documents are
