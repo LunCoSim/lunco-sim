@@ -577,6 +577,16 @@ incrementally applied op to `StageEditLog`; the feed forwards ops that satisfy
 `recipe_snapshot` committed with `replace_stage`. Both Worlds share
 `UsdStageReplayPlugin`. A new op projection that reads the document layer
 must be listed in `replays_without_document`.
+Simulation facts a window projection reads cross the feed in order:
+`mirror_resource_to_presentation` for a `Clone` resource,
+`forward_event_to_presentation` for an event, and
+`mirror_component_to_presentation` (or `mirror_component_copy_to_presentation`)
+for a component, sent to the window entity with the same `GlobalEntityId`
+and held until that prim is projected. A plugin whose systems read no
+simulation input (`CelestialScenePlugin`, `EnvironmentLightingPlugin`,
+`UsdShaderPlugin`) runs in the window from those replicas; its simulation
+half (`CelestialPlugin`, `EnvironmentPlugin`, `ShaderPortsPlugin`) stays in
+the simulation World.
 Commands cross between Worlds through a `lunco_api::CommandRoute`: the host
 lists the window-owned commands its window World serves, the simulation end
 routes those and the window end routes simulation-owned ones; the owner

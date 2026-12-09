@@ -197,7 +197,7 @@ pub enum SceneTransitionAdmission {
 /// transaction's completed/failed edge. Explicit owner retirement discards
 /// unstarted requests and closes its active transaction through a failure edge.
 /// There is no frame polling or retry path.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Clone)]
 pub struct SceneTransitionCoordinator {
     active: Option<(SceneTransitionId, SceneTransition)>,
     admitted: Option<SceneTransitionRequest>,

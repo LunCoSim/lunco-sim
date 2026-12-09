@@ -4,6 +4,12 @@
 //! frame values. This package owns the scene/runtime boundary: BigSpace grids,
 //! ECS placement, gravity projection, terrain/visual integration, links, and
 //! runtime scheduling.
+//!
+//! [`CelestialScenePlugin`] builds and places the celestial scene from the
+//! shared `CelestialTime` sample; every World that presents a scene installs
+//! it. [`CelestialPlugin`] adds the simulation side: site physics binding,
+//! gravity, physical sampling, globe collision, terrain curvature, solar poses,
+//! links and the celestial queries.
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
@@ -82,6 +88,18 @@ impl Default for CelestialConfig {
 #[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone)]
 pub struct CelestialEpochSet;
 
+/// The celestial scene: the solar-system BigSpace hierarchy that a scene's body
+/// declarations build, the site scene's mount on its body's surface grid, the
+/// placement of bodies and bound entities and the semantic sun at the shared
+/// [`CelestialTime`](lunco_time::CelestialTime) sample, and the body visuals,
+/// imagery and camera-driven globe LOD. It reads no simulation input, so a
+/// presentation World installs it and places the same scene from the
+/// simulation's mirrored clock.
+pub struct CelestialScenePlugin;
+
+/// The celestial simulation: [`CelestialScenePlugin`] plus the site physics
+/// binding, gravity, physical boundary sampling, globe collision, terrain
+/// curvature, solar-frame poses, links and the celestial queries.
 pub struct CelestialPlugin;
 
 /// Update phase that publishes the body-curvature input consumed by DEM
@@ -115,7 +133,7 @@ fn tag_existing_world_reference_frame(
     }
 }
 
-impl Plugin for CelestialPlugin {
+impl Plugin for CelestialScenePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<lunco_hooks::HookRegistry>();
         if app.world().contains_resource::<AssetServer>()
@@ -126,20 +144,15 @@ impl Plugin for CelestialPlugin {
         if !app.is_plugin_added::<lunco_embodiment_core::roles::EmbodimentCorePlugin>() {
             app.add_plugins(lunco_embodiment_core::roles::EmbodimentCorePlugin);
         }
-        // Terrain is now in lunco-terrain crate — register it here (guarded:
-        // the sandbox adds it directly as well).
         if !app.is_plugin_added::<lunco_terrain_globe::TerrainPlugin>() {
             app.add_plugins(lunco_terrain_globe::TerrainPlugin);
         }
-
         // Shared simulation time and its derived `WorldTime` view. Guarded so a
         // context that also adds it through another plugin can compose safely.
         if !app.is_plugin_added::<lunco_time::TimePlugin>() {
             app.add_plugins(lunco_time::TimePlugin);
         }
         app.init_resource::<CelestialConfig>();
-        app.init_resource::<lunco_port_core::ports::PortTopologyRevision>()
-            .init_resource::<lunco_port_core::ports::PortTopologyState>();
         // Globe LOD consumes the shared presentation binding, not Bevy's
         // render activation flag. Keep the binding substrate available in
         // standalone celestial hosts as well as the full USD application.
@@ -155,98 +168,10 @@ impl Plugin for CelestialPlugin {
         if !app.is_plugin_added::<lunco_spatial::WorldShellPlugin>() {
             app.add_plugins(lunco_spatial::WorldShellPlugin);
         }
-        // Generic celestial geometry queries (Occultation / BodyPosition /
-        // SolarPose) — the domain-free substrate authored subsystems compose
-        // over (docs 10/12) — plus the solar-pose tracking system that feeds
-        // the sole `SolarFramePose` reader path, including scene-local prims.
-        queries::register_celestial_queries(app);
-        globe_collision::install(app);
-        app.register_type::<lunco_celestial_spatial_core::SolarTracked>();
         app.register_type::<lunco_celestial::CelestialBody>();
-        // Generic connectivity kernel: cadence-gated pairwise link solving in
-        // Rust, verdict via the language-neutral `link.connected` hook, cadence
-        // tunable live via `SetLinkCadence` (docs 10/12). Domain-free.
-        app.init_resource::<link::LinkConfig>();
-        app.init_resource::<link::LinkSolverState>();
-        app.init_resource::<link::LinkClassCatalog>();
-        app.init_resource::<lunco_port_core::ports::PortTopologyRevision>();
-        app.init_resource::<lunco_port_core::ports::PortTopologyState>();
-        app.register_type::<link::LinkConfig>();
-        app.register_type::<lunco_celestial_spatial_core::LinkNode>();
-        app.register_type::<lunco_celestial_spatial_core::LinkOccluder>();
-        app.register_type::<lunco_celestial_spatial_core::LinkOcclusion>()
-            .register_type_data::<lunco_celestial_spatial_core::LinkOcclusion, lunco_core::ReflectReadOnly>();
-        app.register_type::<lunco_celestial_spatial_core::LinkState>();
-        app.register_type::<lunco_celestial_spatial_core::LinkGeometryState>();
-        app.register_type::<lunco_celestial_spatial_core::WifiNode>();
-        app.register_type::<lunco_celestial_spatial_core::WifiState>();
-        link::register_all_commands(app);
-        app.add_observer(
-            lunco_port_core::ports::bump_port_topology_on_add::<
-                lunco_celestial_spatial_core::LinkNode,
-            >,
-        )
-        .add_observer(
-            lunco_port_core::ports::bump_port_topology_on_remove::<
-                lunco_celestial_spatial_core::LinkNode,
-            >,
-        )
-        .add_observer(
-            lunco_port_core::ports::bump_port_topology_on_add::<
-                lunco_celestial_spatial_core::LinkState,
-            >,
-        )
-        .add_observer(
-            lunco_port_core::ports::bump_port_topology_on_remove::<
-                lunco_celestial_spatial_core::LinkState,
-            >,
-        );
-        app.add_systems(PreUpdate, link::refresh_link_class_catalog);
-        // Source projection can create link nodes later in the frame. Publish
-        // their declared class ports before admitting connected Modelica inputs.
-        app.init_schedule(lunco_cosim_core::schedule::InitializationSampling);
-        app.add_systems(
-            lunco_cosim_core::schedule::InitializationSampling,
-            link::refresh_link_class_catalog,
-        );
-        app.add_systems(PostUpdate, link::check_link_state_structure);
-        // `update_links` is a REGULAR (non-exclusive) system — it writes through
-        // Commands and adds no extra command-flush sync point. (An earlier
-        // exclusive version, needed to call the TerrainRaycast provider with
-        // `&mut World`, inserted a sync point that interleaved with the
-        // twin/terrain despawns and tripped avian's island bookkeeping.)
-        app.add_systems(Update, link::update_links.run_if(link::link_solve_due));
-        app.add_systems(
-            Update,
-            wifi::update_wifi_links
-                .run_if(wifi::wifi_links_due)
-                .after(link::update_links),
-        );
-        // Expose the working peer's range + verdict as PORTS, so an authored RF model
-        // (`assets/models/LunCo/Comms/CommsLink.mo`) can turn metres into bits/s off an ordinary
-        // output→input wire.
-        //
-        // Registered as a backend rather than pushed into `SimComponent.outputs` by a
-        // system: ports are read on demand, so there is no publish tick to get wrong.
-        // The previous bridge needed `FixedUpdate` + `.before(CosimSet::Propagate)` to
-        // be correct at all — see `link::LINK_PORT_BACKEND` for what that cost.
-        //
-        // Registration order is resolution precedence, and cosim's builtins (Modelica
-        // first) are already in by now, so a model that authors its own `link_*`
-        // variable keeps it.
-        app.world_mut()
-            .get_resource_or_init::<lunco_port_core::ports::PortRegistry>()
-            .register(link::LINK_PORT_BACKEND);
-        app.add_observer(link::mark_link_port_surface_ready);
-        // Keep a host-app gravity choice (e.g. the sandbox's flat gravity);
-        // default to surface gravity for the full client.
-        if app.world().get_resource::<Gravity>().is_none() {
-            app.insert_resource(Gravity::surface());
-        }
         app.register_type::<ReferenceFrame>();
         app.init_resource::<ReferenceFrameIndex>();
-        app.add_observer(tag_world_reference_frame)
-            .add_observer(placement::withdraw_site_physics_domain);
+        app.add_observer(tag_world_reference_frame);
         app.add_systems(
             First,
             (
@@ -259,10 +184,6 @@ impl Plugin for CelestialPlugin {
 
         // big_space::prelude::BigSpaceDefaultPlugins should be added by the application entry point
         // after disabling TransformPlugin.
-
-        if !app.is_plugin_added::<GravityPlugin>() {
-            app.add_plugins(GravityPlugin);
-        }
 
         // Hierarchy spawn is gated by what the SCENE declares (`LunCoCelestialBodyAPI`
         // prims → `CelestialBodyDecl`), not by a host boolean, and is idempotent
@@ -283,15 +204,6 @@ impl Plugin for CelestialPlugin {
             )
                 .chain(),
         );
-        // A USD PhysicsScene is projected through deferred commands while the
-        // scene prims are materialised.  Those commands may land after the
-        // ordinary Update systems and restore stage-frame Gravity::Flat.  A
-        // site scene has a different live contract: its root is migrated onto
-        // a body-fixed tangent frame, so gravity must be derived from the
-        // body's frame, not from the pre-migration USD stage axis.  Run this
-        // finalisation in PostUpdate, after the USD projection has flushed,
-        // before the next FixedUpdate computes LocalGravity and applies force.
-        app.add_systems(PostUpdate, big_space_setup::sync_site_gravity);
 
         // Teardown is the first phase of the scene replacement transaction.
         // It cannot be inferred from a frame where declarations happen to be
@@ -299,15 +211,11 @@ impl Plugin for CelestialPlugin {
         // same frame, so that state is never observable. Retire the old sky and
         // restore the persistent physics frame exactly once at the lifecycle
         // boundary, before any replacement prim is projected.
-        app.add_systems(
-            lunco_core::SceneTeardown,
-            (teardown_celestial_scene, link::reset_link_solver_state),
-        );
+        app.add_systems(lunco_core::SceneTeardown, teardown_celestial_scene);
 
         // --- LEAD-PHASE SYNCHRONIZATION ---
         // Core celestial updates in PreUpdate for Coordinate Stability
         // for Gizmos (Update) and Physics (FixedUpdate).
-        // Gravity is handled by GravityPlugin (see above).
         //
         // The celestial affine domain supplies exact physical boundary samples
         // and a cadence-gated presentation snapshot. Physical model inputs never
@@ -317,31 +225,6 @@ impl Plugin for CelestialPlugin {
         // world is never re-posed for viewing (see `OrbitalViewPin`).
         app.init_resource::<OrbitalViewPin>();
         app.init_resource::<lunco_environment::SunState>();
-        app.add_observer(sampling::claim_body)
-            .add_observer(sampling::release_body)
-            .add_systems(
-                FixedUpdate,
-                sampling::publish_inputs
-                    .after(lunco_core_runtime::SimTickSet)
-                    .before(lunco_environment::EnvironmentSet::Compute)
-                    .run_if(lunco_time::scene_time_ready),
-            )
-            .add_systems(
-                FixedPostUpdate,
-                sampling::publish_endpoint
-                    .after(avian3d::prelude::PhysicsSystems::Writeback)
-                    .run_if(lunco_time::scene_time_ready),
-            )
-            .add_systems(
-                PreUpdate,
-                sampling::publish_endpoint
-                    .after(CelestialEpochSet)
-                    .run_if(lunco_time::scene_time_ready),
-            )
-            .add_systems(
-                lunco_cosim_core::schedule::InitializationSampling,
-                sampling::publish_endpoint.before(lunco_environment::EnvironmentSet::Compute),
-            );
         if !app.is_plugin_added::<lunco_input_core::InputBindingsPlugin>() {
             app.add_plugins(lunco_input_core::InputBindingsPlugin);
         }
@@ -396,7 +279,6 @@ impl Plugin for CelestialPlugin {
                 // re-posed to make a site coincide with the world origin.
                 placement::attach_site_scene_to_surface_grid.run_if(cadence::tracked_needs_solve()),
                 placement::place_celestial_bound_entities.run_if(cadence::tracked_needs_solve()),
-                pose::update_solar_poses.run_if(cadence::tracked_needs_solve()),
                 update_sun_light_system.run_if(cadence::tracked_needs_solve()),
                 soi_transition_system,
             )
@@ -437,16 +319,6 @@ impl Plugin for CelestialPlugin {
                 .after(lunco_core::RuntimeCycleSet::Ui)
                 .after(lunco_terrain_surface::TerrainSurfaceSet::Build),
         );
-        // Curvature is consumed by DEM construction and stays on that
-        // authoritative boundary. Shared handoff preparation consumes the
-        // built surface; appearance and camera LOD remain presentation work.
-        app.add_systems(
-            Update,
-            placement::sync_terrain_body_curvature
-                .in_set(CelestialTerrainSet::Curvature)
-                .before(lunco_terrain_surface::TerrainSurfaceSet::Build)
-                .run_if(lunco_time::scene_time_ready),
-        );
         app.add_systems(
             Update,
             (
@@ -461,9 +333,166 @@ impl Plugin for CelestialPlugin {
                 .chain()
                 .in_set(lunco_core::RuntimeCycleSet::Visualization),
         );
+    }
+}
 
-        // Terrain spawning is now handled by lunco-terrain plugin
-        // Systems like terrain_spawn_system run in that crate
+impl Plugin for CelestialPlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<CelestialScenePlugin>() {
+            app.add_plugins(CelestialScenePlugin);
+        }
+        app.init_resource::<lunco_port_core::ports::PortTopologyRevision>()
+            .init_resource::<lunco_port_core::ports::PortTopologyState>();
+        // Generic celestial geometry queries (Occultation / BodyPosition /
+        // SolarPose) — the domain-free substrate authored subsystems compose
+        // over (docs 10/12) — plus the solar-pose tracking system that feeds
+        // the sole `SolarFramePose` reader path, including scene-local prims.
+        queries::register_celestial_queries(app);
+        globe_collision::install(app);
+        app.register_type::<lunco_celestial_spatial_core::SolarTracked>();
+        // Generic connectivity kernel: cadence-gated pairwise link solving in
+        // Rust, verdict via the language-neutral `link.connected` hook, cadence
+        // tunable live via `SetLinkCadence` (docs 10/12). Domain-free.
+        app.init_resource::<link::LinkConfig>();
+        app.init_resource::<link::LinkSolverState>();
+        app.init_resource::<link::LinkClassCatalog>();
+        app.register_type::<link::LinkConfig>();
+        app.register_type::<lunco_celestial_spatial_core::LinkNode>();
+        app.register_type::<lunco_celestial_spatial_core::LinkOccluder>();
+        app.register_type::<lunco_celestial_spatial_core::LinkOcclusion>()
+            .register_type_data::<lunco_celestial_spatial_core::LinkOcclusion, lunco_core::ReflectReadOnly>();
+        app.register_type::<lunco_celestial_spatial_core::LinkState>();
+        app.register_type::<lunco_celestial_spatial_core::LinkGeometryState>();
+        app.register_type::<lunco_celestial_spatial_core::WifiNode>();
+        app.register_type::<lunco_celestial_spatial_core::WifiState>();
+        link::register_all_commands(app);
+        app.add_observer(
+            lunco_port_core::ports::bump_port_topology_on_add::<
+                lunco_celestial_spatial_core::LinkNode,
+            >,
+        )
+        .add_observer(
+            lunco_port_core::ports::bump_port_topology_on_remove::<
+                lunco_celestial_spatial_core::LinkNode,
+            >,
+        )
+        .add_observer(
+            lunco_port_core::ports::bump_port_topology_on_add::<
+                lunco_celestial_spatial_core::LinkState,
+            >,
+        )
+        .add_observer(
+            lunco_port_core::ports::bump_port_topology_on_remove::<
+                lunco_celestial_spatial_core::LinkState,
+            >,
+        );
+        app.add_systems(PreUpdate, link::refresh_link_class_catalog);
+        // Source projection can create link nodes later in the frame. Publish
+        // their declared class ports before admitting connected Modelica inputs.
+        app.init_schedule(lunco_cosim_core::schedule::InitializationSampling);
+        app.add_systems(
+            lunco_cosim_core::schedule::InitializationSampling,
+            link::refresh_link_class_catalog,
+        );
+        app.add_systems(PostUpdate, link::check_link_state_structure);
+        // `update_links` is a REGULAR (non-exclusive) system — it writes through
+        // Commands and adds no extra command-flush sync point.
+        app.add_systems(Update, link::update_links.run_if(link::link_solve_due));
+        app.add_systems(
+            Update,
+            wifi::update_wifi_links
+                .run_if(wifi::wifi_links_due)
+                .after(link::update_links),
+        );
+        // Expose the working peer's range + verdict as PORTS, so an authored RF model
+        // (`assets/models/LunCo/Comms/CommsLink.mo`) can turn metres into bits/s off an ordinary
+        // output→input wire.
+        //
+        // Registered as a backend rather than pushed into `SimComponent.outputs` by a
+        // system: ports are read on demand, so there is no publish tick to get wrong.
+        //
+        // Registration order is resolution precedence, and cosim's builtins (Modelica
+        // first) are already in by now, so a model that authors its own `link_*`
+        // variable keeps it.
+        app.world_mut()
+            .get_resource_or_init::<lunco_port_core::ports::PortRegistry>()
+            .register(link::LINK_PORT_BACKEND);
+        app.add_observer(link::mark_link_port_surface_ready);
+        // Keep a host-app gravity choice (e.g. the sandbox's flat gravity);
+        // default to surface gravity for the full client.
+        if app.world().get_resource::<Gravity>().is_none() {
+            app.insert_resource(Gravity::surface());
+        }
+        app.add_observer(placement::withdraw_site_physics_domain);
+        if !app.is_plugin_added::<GravityPlugin>() {
+            app.add_plugins(GravityPlugin);
+        }
+        // A USD PhysicsScene is projected through deferred commands while the
+        // scene prims are materialised.  Those commands may land after the
+        // ordinary Update systems and restore stage-frame Gravity::Flat.  A
+        // site scene has a different live contract: its root is migrated onto
+        // a body-fixed tangent frame, so gravity must be derived from the
+        // body's frame, not from the pre-migration USD stage axis.  Run this
+        // finalisation in PostUpdate, after the USD projection has flushed,
+        // before the next FixedUpdate computes LocalGravity and applies force.
+        app.add_systems(PostUpdate, big_space_setup::sync_site_gravity);
+        app.add_systems(lunco_core::SceneTeardown, link::reset_link_solver_state);
+
+        // The site root is the simulation's physics frame, bound in the same
+        // command flush in which the scene plugin makes it the site Grid.
+        // Solar-frame poses feed the physical consumers (comms, solar power).
+        app.add_systems(
+            PreUpdate,
+            (
+                placement::bind_site_physics
+                    .run_if(cadence::tracked_needs_solve())
+                    .after(placement::attach_site_scene_to_surface_grid)
+                    .before(placement::place_celestial_bound_entities),
+                pose::update_solar_poses
+                    .run_if(cadence::tracked_needs_solve())
+                    .after(placement::place_celestial_bound_entities)
+                    .before(update_sun_light_system),
+            )
+                .in_set(CelestialEpochSet)
+                .run_if(lunco_time::scene_time_ready)
+                .after(lunco_time::SimulationAdmissionSet)
+                .after(lunco_time::CelestialTimeSet),
+        );
+        app.add_observer(sampling::claim_body)
+            .add_observer(sampling::release_body)
+            .add_systems(
+                FixedUpdate,
+                sampling::publish_inputs
+                    .after(lunco_core_runtime::SimTickSet)
+                    .before(lunco_environment::EnvironmentSet::Compute)
+                    .run_if(lunco_time::scene_time_ready),
+            )
+            .add_systems(
+                FixedPostUpdate,
+                sampling::publish_endpoint
+                    .after(avian3d::prelude::PhysicsSystems::Writeback)
+                    .run_if(lunco_time::scene_time_ready),
+            )
+            .add_systems(
+                PreUpdate,
+                sampling::publish_endpoint
+                    .after(CelestialEpochSet)
+                    .run_if(lunco_time::scene_time_ready),
+            )
+            .add_systems(
+                lunco_cosim_core::schedule::InitializationSampling,
+                sampling::publish_endpoint.before(lunco_environment::EnvironmentSet::Compute),
+            );
+
+        // Curvature is consumed by DEM construction and stays on that
+        // authoritative boundary.
+        app.add_systems(
+            Update,
+            placement::sync_terrain_body_curvature
+                .in_set(CelestialTerrainSet::Curvature)
+                .before(lunco_terrain_surface::TerrainSurfaceSet::Build)
+                .run_if(lunco_time::scene_time_ready),
+        );
     }
 }
 

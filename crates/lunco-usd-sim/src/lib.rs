@@ -1171,20 +1171,47 @@ impl Plugin for UsdSimPlugin {
                 .in_set(lunco_core_runtime::SimulationProgressAdmissionSet)
                 .before(lunco_physics::apply_physics_holds),
         );
-        // Screen-constant markers. `PostUpdate` before transform propagation:
-        // the scale is a function of the camera's position THIS frame, and the
-        // markers sit on other bodies' grids, which `place_celestial_bound_entities`
-        // may have just re-parented.
-        app.add_systems(
-            PostUpdate,
-            marker::scale_screen_constant_markers.before(TransformSystems::Propagate),
-        );
+        if !app.is_plugin_added::<ScreenConstantMarkerPlugin>() {
+            app.add_plugins(ScreenConstantMarkerPlugin);
+        }
         // The authored light's `Transform` is installed during Update, while
         // its composed world rotation is produced by Bevy/big_space transform
         // propagation. Read that world fact only after propagation; sampling it
         // in Update sees the default identity GlobalTransform for a newly
         // admitted light and would publish a horizontal semantic sun on the
         // following frame.
+        if !app.is_plugin_added::<AuthoredSunPlugin>() {
+            app.add_plugins(AuthoredSunPlugin);
+        }
+    }
+}
+
+/// Scales every [`ScreenConstantMarker`](lunco_render::ScreenConstantMarker)
+/// to its authored apparent size from the scene camera. A presentation World
+/// installs it to draw the markers the simulation projected.
+pub struct ScreenConstantMarkerPlugin;
+
+impl Plugin for ScreenConstantMarkerPlugin {
+    fn build(&self, app: &mut App) {
+        // `PostUpdate` before transform propagation: the scale is a function
+        // of the camera's position THIS frame, and the markers sit on other
+        // bodies' grids, which `place_celestial_bound_entities` may have just
+        // re-parented.
+        app.add_systems(
+            PostUpdate,
+            marker::scale_screen_constant_markers.before(TransformSystems::Propagate),
+        );
+    }
+}
+
+/// Publishes the semantic sun of a scene without a celestial source from its
+/// authored `DistantLight`: the light's illuminance and its composed direction
+/// in the active physics frame. A presentation World installs it beside
+/// `lunco_environment::EnvironmentLightingPlugin`, which projects that sun.
+pub struct AuthoredSunPlugin;
+
+impl Plugin for AuthoredSunPlugin {
+    fn build(&self, app: &mut App) {
         install_authored_sun_projection(app);
     }
 }

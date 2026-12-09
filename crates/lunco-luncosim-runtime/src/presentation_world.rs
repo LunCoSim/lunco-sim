@@ -426,6 +426,257 @@ fn send_mirrored_documents<D>(
     ))));
 }
 
+/// Mirror a World-portable projection `P` of the simulation's component `C`
+/// onto the presentation entity with the same [`GlobalEntityId`], in feed
+/// order. `project` reads `C` and the rest of its entity. The simulation
+/// sends a row when an identified entity's `C` changes to a new projection or
+/// is removed. The presentation World applies a row with `apply` at once when
+/// the identity is bound, and otherwise when the prim that carries it is
+/// projected there.
+pub fn mirror_component_to_presentation<C, P>(
+    app: &mut App,
+    project: fn(&C, EntityRef) -> P,
+    apply: fn(&mut EntityWorldMut, Option<P>),
+) where
+    C: Component,
+    P: Clone + PartialEq + Send + Sync + 'static,
+{
+    let send = move |changed: Query<
+        (Entity, &GlobalEntityId, &C, EntityRef),
+        (Changed<C>, Without<bevy::ecs::resource::IsResource>),
+    >,
+                     mut removed: RemovedComponents<C>,
+                     mut sent: Local<HashMap<Entity, (GlobalEntityId, P)>>,
+                     mut feed: ResMut<PresentationFeed>| {
+        let mut rows = Vec::new();
+        for entity in removed.read() {
+            if let Some((id, _)) = sent.remove(&entity) {
+                rows.push((id, None));
+            }
+        }
+        for (entity, id, component, entity_ref) in &changed {
+            let value = project(component, entity_ref);
+            if sent
+                .get(&entity)
+                .is_some_and(|(sent_id, sent_value)| sent_id == id && *sent_value == value)
+            {
+                continue;
+            }
+            sent.insert(entity, (*id, value.clone()));
+            rows.push((*id, Some(value)));
+        }
+        if rows.is_empty() {
+            return;
+        }
+        feed.send(FeedMessage::Apply(FeedApply(Box::new(
+            move |world: &mut World| apply_mirrored_rows(world, rows, apply),
+        ))));
+    };
+    app.add_systems(Last, send.before(publish_presentation_feed));
+}
+
+/// Mirror the simulation's component `C` onto the presentation entity with
+/// the same [`GlobalEntityId`] unchanged; see
+/// [`mirror_component_to_presentation`].
+pub fn mirror_component_copy_to_presentation<C>(app: &mut App)
+where
+    C: Component + Clone + PartialEq,
+{
+    fn copy<C: Clone>(component: &C, _: EntityRef) -> C {
+        component.clone()
+    }
+    fn apply<C: Component>(entity: &mut EntityWorldMut, component: Option<C>) {
+        match component {
+            Some(component) => {
+                entity.insert(component);
+            }
+            None => {
+                entity.remove::<C>();
+            }
+        }
+    }
+    mirror_component_to_presentation(app, copy::<C>, apply::<C>);
+}
+
+/// Rows of a mirrored component whose identity the presentation World has
+/// not bound yet, and how to apply them.
+#[derive(Resource)]
+struct PendingMirroredRows<P: Send + Sync + 'static> {
+    rows: HashMap<GlobalEntityId, Option<P>>,
+    apply: fn(&mut EntityWorldMut, Option<P>),
+}
+
+fn apply_mirrored_rows<P: Clone + Send + Sync + 'static>(
+    world: &mut World,
+    rows: Vec<(GlobalEntityId, Option<P>)>,
+    apply: fn(&mut EntityWorldMut, Option<P>),
+) {
+    if !world.contains_resource::<PendingMirroredRows<P>>() {
+        world.insert_resource(PendingMirroredRows::<P> {
+            rows: HashMap::new(),
+            apply,
+        });
+        world.add_observer(apply_mirrored_rows_on_bind::<P>);
+    }
+    for (id, value) in rows {
+        let entity = world
+            .resource::<lunco_api::ApiEntityRegistry>()
+            .resolve(&id);
+        match entity.and_then(|entity| world.get_entity_mut(entity).ok()) {
+            Some(mut entity) => apply(&mut entity, value),
+            None => {
+                world
+                    .resource_mut::<PendingMirroredRows<P>>()
+                    .rows
+                    .insert(id, value);
+            }
+        }
+    }
+}
+
+fn apply_mirrored_rows_on_bind<P: Clone + Send + Sync + 'static>(
+    bound: On<Insert<GlobalEntityId>>,
+    mut commands: Commands,
+) {
+    let entity = bound.entity;
+    commands.queue(move |world: &mut World| {
+        let Some(id) = world.get::<GlobalEntityId>(entity).copied() else {
+            return;
+        };
+        let mut pending = world.resource_mut::<PendingMirroredRows<P>>();
+        let Some(value) = pending.rows.remove(&id) else {
+            return;
+        };
+        let apply = pending.apply;
+        if let Ok(mut entity) = world.get_entity_mut(entity) {
+            apply(&mut entity, value);
+        }
+    });
+}
+
+/// The document binding of a scripted entity, as the presentation World
+/// shows it.
+#[derive(Clone, PartialEq)]
+struct ScriptBinding {
+    document_id: Option<u64>,
+    language: Option<lunco_scripting::doc::ScriptLanguage>,
+}
+
+impl ScriptBinding {
+    fn of(model: &lunco_scripting::ScriptedModel, _: EntityRef) -> Self {
+        Self {
+            document_id: model.document_id,
+            language: model.language,
+        }
+    }
+
+    fn apply(entity: &mut EntityWorldMut, binding: Option<Self>) {
+        match binding {
+            Some(binding) => {
+                entity.insert(lunco_scripting::ScriptedModel {
+                    document_id: binding.document_id,
+                    language: binding.language,
+                    ..default()
+                });
+            }
+            None => {
+                entity.remove::<lunco_scripting::ScriptedModel>();
+            }
+        }
+    }
+}
+
+/// Mirror the simulation's script documents, each scripted entity's document
+/// binding and the documents' compile diagnostics into the presentation World,
+/// in feed order. The Behaviour Editor reads the replicas and runs or saves a
+/// script through routed commands.
+pub fn mirror_scripts_to_presentation(app: &mut App) {
+    app.add_systems(
+        Last,
+        send_mirrored_scripts.before(publish_presentation_feed),
+    );
+    mirror_component_to_presentation(app, ScriptBinding::of, ScriptBinding::apply);
+}
+
+/// The script document generations and diagnostics revisions already sent.
+#[derive(Default)]
+struct SentScripts {
+    generations: HashMap<lunco_doc::DocumentId, u64>,
+    diagnostics: HashMap<lunco_doc::DocumentId, u64>,
+}
+
+type ScriptRows = (
+    Vec<lunco_scripting::ScriptDocument>,
+    Vec<lunco_doc::DocumentId>,
+    Vec<(lunco_doc::DocumentId, Option<lunco_doc::DocDiagnostics>)>,
+);
+
+fn send_mirrored_scripts(
+    registry: Option<Res<lunco_scripting::ScriptRegistry>>,
+    diagnostics: Option<Res<lunco_doc_bevy::DocumentDiagnostics>>,
+    mut sent: Local<SentScripts>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let Some(registry) = registry else {
+        return;
+    };
+    let diagnostics_changed = diagnostics.as_ref().is_some_and(|d| d.is_changed());
+    if !registry.is_changed() && !diagnostics_changed {
+        return;
+    }
+    let (mut documents, mut closed, mut reports): ScriptRows = Default::default();
+    for (id, host) in &registry.documents {
+        let document = host.document();
+        if sent.generations.get(id) != Some(&document.generation) {
+            sent.generations.insert(*id, document.generation);
+            documents.push(document.clone());
+        }
+    }
+    sent.generations.retain(|id, _| {
+        let open = registry.documents.contains_key(id);
+        if !open {
+            closed.push(*id);
+        }
+        open
+    });
+    if let Some(diagnostics) = diagnostics.as_deref() {
+        for id in registry.documents.keys() {
+            let report = diagnostics.get(*id);
+            let revision = report.map(|report| report.revision);
+            if sent.diagnostics.get(id).copied() != revision {
+                match revision {
+                    Some(revision) => sent.diagnostics.insert(*id, revision),
+                    None => sent.diagnostics.remove(id),
+                };
+                reports.push((*id, report.cloned()));
+            }
+        }
+    }
+    for id in &closed {
+        if sent.diagnostics.remove(id).is_some() {
+            reports.push((*id, None));
+        }
+    }
+    if documents.is_empty() && closed.is_empty() && reports.is_empty() {
+        return;
+    }
+    feed.send(FeedMessage::Apply(FeedApply(Box::new(
+        move |world: &mut World| {
+            let mut replica = world.get_resource_or_init::<lunco_scripting::ScriptRegistry>();
+            for id in closed {
+                replica.documents.remove(&id);
+            }
+            for document in documents {
+                replica.insert_document(lunco_doc::DocumentId::new(document.id), document);
+            }
+            let mut replica = world.get_resource_or_init::<lunco_doc_bevy::DocumentDiagnostics>();
+            for (id, report) in reports {
+                replica.mirror(id, report);
+            }
+        },
+    ))));
+}
+
 /// Mirror the simulation's exposure surfaces into the presentation World's
 /// `EngineExposures`, in feed order. On each revision the simulation sends
 /// every surface that changed since its last send, the namespaces it
@@ -613,6 +864,7 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
     // runtime; the presentation World presents with its validated result.
     mirror_resource_to_presentation::<RenderingQualityProfiles>(app);
     mirror_resource_to_presentation::<RenderingQualitySettings>(app);
+    mirror_clocks_to_presentation(app);
     app.add_systems(
         Last,
         (
@@ -622,6 +874,59 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
         )
             .chain(),
     );
+}
+
+/// Mirror the simulation's clock mapping: the mission clock, the
+/// tick-to-seconds timeline, the scene-time gate and the celestial clock's
+/// affine map. The presentation World takes each snapshot's tick as its own
+/// `SimTick`, so its time spine derives the `WorldTime`, `CelestialTime` and
+/// `SimulationPresentationTime` the simulation derives at that tick, eased
+/// with the poses it presents.
+fn mirror_clocks_to_presentation(app: &mut App) {
+    mirror_resource_to_presentation::<lunco_time::MissionClock>(app);
+    mirror_resource_to_presentation::<lunco_core_runtime::SimulationTimeline>(app);
+    mirror_resource_to_presentation::<lunco_time::SceneTimeState>(app);
+    app.add_systems(
+        Last,
+        send_celestial_clock_map.before(publish_presentation_feed),
+    );
+}
+
+/// Send the celestial clock's affine map over the simulation root whenever it
+/// changes. The celestial clock is always a child of the simulation root, so
+/// the presentation World applies the map to its own celestial clock.
+fn send_celestial_clock_map(
+    clocks: Option<Res<lunco_time::Clocks>>,
+    domains: Query<Ref<lunco_time::TimeDomain>>,
+    mut sent: Local<bool>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let Some(clocks) = clocks else {
+        return;
+    };
+    let Ok(domain) = domains.get(clocks.celestial) else {
+        return;
+    };
+    if *sent && !domain.is_changed() {
+        return;
+    }
+    *sent = true;
+    let (offset, scale, regime) = (domain.offset, domain.scale, domain.regime);
+    feed.send(FeedMessage::Apply(FeedApply(Box::new(
+        move |world: &mut World| {
+            // A presentation World without a clock tree presents no clock.
+            let Some(clocks) = world.get_resource::<lunco_time::Clocks>().copied() else {
+                return;
+            };
+            let Some(mut domain) = world.get_mut::<lunco_time::TimeDomain>(clocks.celestial) else {
+                error!("[presentation] the celestial clock has no time domain");
+                return;
+            };
+            domain.offset = offset;
+            domain.scale = scale;
+            domain.regime = regime;
+        },
+    ))));
 }
 
 fn publish_presentation_feed(world: &mut World) {
@@ -914,6 +1219,8 @@ fn take_latest_snapshot(world: &mut World) {
     if snapshot.scene_generation != followed || Some(snapshot.tick) == taken {
         return;
     }
+    // The presented tick: this World's time spine derives its clocks from it.
+    world.resource_mut::<lunco_core_runtime::SimTick>().0 = snapshot.tick;
     let mut entities = world.query::<(Entity, &GlobalEntityId)>();
     let by_id: HashMap<GlobalEntityId, Entity> = entities
         .iter(world)
@@ -1162,6 +1469,7 @@ impl Plugin for PresentationPlugin {
             unmatched: 0,
         })
         .init_resource::<SimSnapshots>()
+        .init_resource::<lunco_core_runtime::SimTick>()
         .insert_resource(FeedFollower {
             receiver: link.receiver,
             status: link.status,

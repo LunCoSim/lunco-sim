@@ -60,14 +60,97 @@ fn site_enu_to_body_fixed_pose(
 ///
 /// The scene is initially mounted under `WorldGrid` because the USD loader has
 /// no celestial knowledge at mount time. As soon as the root's `SiteAnchor` is
-/// projected, it becomes a nested BigSpace [`Grid`] and Avian's one stable
-/// [`lunco_spatial::ActivePhysicsFrame`]. When the body's rotating surface grid is
-/// ready, the same root is atomically migrated beneath it; the active frame
-/// does not change. The Moon/Earth rotation remains above it, so celestial
-/// motion changes rendering but never rewrites local physics position,
-/// velocity, contacts, or joints.
+/// projected, it becomes a nested BigSpace [`Grid`]. When the body's rotating
+/// surface grid is ready, the same root is atomically migrated beneath it. The
+/// Moon/Earth rotation remains above it, so celestial motion changes rendering
+/// but never rewrites local physics position, velocity, contacts, or joints.
+/// Every World that presents the scene mounts it here; the simulation also
+/// binds the root as its physics frame with [`bind_site_physics`].
 pub fn attach_site_scene_to_surface_grid(
     q_site: Query<(Entity, &GeodeticAnchor, &ChildOf), With<SiteAnchor>>,
+    q_bodies: Query<(&CelestialBody, &crate::globe_lod::GlobeLod)>,
+    q_parents: Query<&ChildOf>,
+    q_children: Query<&Children>,
+    q_grids: Query<&Grid>,
+    q_spatial: Query<(Option<&CellCoord>, &Transform)>,
+    q_desc_spatial: Query<
+        (),
+        (
+            With<Transform>,
+            With<GlobalTransform>,
+            Without<CellCoord>,
+            Without<Grid>,
+        ),
+    >,
+    grid_config: Res<lunco_spatial::WorldGridConfig>,
+    mut commands: Commands,
+) {
+    let Ok((scene_root, anchor, child_of)) = q_site.single() else {
+        return;
+    };
+    let make_site_grid = || grid_config.grid();
+    // Establish the authored scene frame as soon as its SiteAnchor is
+    // projected. The celestial hierarchy is itself staged: the USD scene can
+    // materialise physical descendants before the SolarSystem payload has
+    // finished projecting its body declarations. Leaving the root under the
+    // WorldGrid during that window lets Avian seed early bodies in a different
+    // frame from later bodies, which makes an otherwise valid joint start with
+    // astronomical-scale error. The root Grid is the stable semantic frame;
+    // its parent is upgraded to the body's surface Grid below when that Grid
+    // becomes available.
+    if q_grids.get(scene_root).is_err() {
+        commands.entity(scene_root).try_insert(make_site_grid());
+        stamp_low_precision_roots(scene_root, &q_children, &q_desc_spatial, &mut commands);
+    }
+
+    let Some((body, lod)) = q_bodies
+        .iter()
+        .find(|(body, _)| body.ephemeris_id == anchor.body)
+    else {
+        return;
+    };
+    let body_surface_grid = lod.surface_grid;
+    let Ok(body_surface_grid_component) = q_grids.get(body_surface_grid) else {
+        return;
+    };
+    if child_of.parent() == body_surface_grid {
+        return;
+    }
+    let Some((scene_position, scene_rotation)) = lunco_spatial::coords::grid_relative_pose(
+        scene_root,
+        child_of.parent(),
+        &q_parents,
+        &q_grids,
+        &q_spatial,
+    ) else {
+        return;
+    };
+    let (body_position, body_rotation) =
+        site_enu_to_body_fixed_pose(anchor, body.radius_m, scene_position, scene_rotation);
+    let (cell, translation) = body_surface_grid_component.translation_to_grid(body_position);
+    lunco_spatial::attach::migrate_to_grid(
+        &mut commands,
+        scene_root,
+        body_surface_grid,
+        cell,
+        Transform::from_translation(translation).with_rotation(body_rotation.as_quat()),
+    );
+    info!(
+        "[celestial] site scene mounted as ENU physics grid {:?} on body surface grid {:?} (body {})",
+        scene_root, body_surface_grid, anchor.body
+    );
+}
+
+/// Bind the site scene to the simulation: its root is Avian's one stable
+/// [`lunco_spatial::ActivePhysicsFrame`] and an unbounded physics domain from
+/// the moment its `SiteAnchor` is projected, in the same command flush in
+/// which [`attach_site_scene_to_surface_grid`] makes it the site Grid; its
+/// later mount on the body's surface grid does not change the active frame.
+/// Once that surface grid exists, every physical body and environment probe
+/// beneath the root takes the site body as its gravitational parent.
+#[allow(clippy::type_complexity)]
+pub fn bind_site_physics(
+    q_site: Query<(Entity, &GeodeticAnchor), With<SiteAnchor>>,
     q_bodies: Query<(Entity, &CelestialBody, &crate::globe_lod::GlobeLod)>,
     // Environment probes are physical assembly consumers too: a probe nested
     // under a rigid body samples that body's local environment. Keep the
@@ -81,89 +164,31 @@ pub fn attach_site_scene_to_surface_grid(
         )>,
     >,
     q_parents: Query<&ChildOf>,
-    q_children: Query<&Children>,
     q_grids: Query<&Grid>,
     q_unbounded: Query<(), With<lunco_physics::UnboundedPhysicsDomain>>,
-    q_spatial: Query<(Option<&CellCoord>, &Transform)>,
-    q_desc_spatial: Query<
-        (),
-        (
-            With<Transform>,
-            With<GlobalTransform>,
-            Without<CellCoord>,
-            Without<Grid>,
-        ),
-    >,
-    grid_config: Res<lunco_spatial::WorldGridConfig>,
     active_physics_frame: Option<Res<lunco_spatial::ActivePhysicsFrame>>,
     mut commands: Commands,
 ) {
-    let Ok((scene_root, anchor, child_of)) = q_site.single() else {
+    let Ok((scene_root, anchor)) = q_site.single() else {
         return;
     };
-    let make_site_grid = || grid_config.grid();
     if !q_unbounded.contains(scene_root) {
         commands
             .entity(scene_root)
             .try_insert(lunco_physics::UnboundedPhysicsDomain);
     }
-    // Establish the authored scene frame as soon as its SiteAnchor is
-    // projected. The celestial hierarchy is itself staged: the USD scene can
-    // materialise physical descendants before the SolarSystem payload has
-    // finished projecting its body declarations. Leaving the root under the
-    // WorldGrid during that window lets Avian seed early bodies in a different
-    // frame from later bodies, which makes an otherwise valid joint start with
-    // astronomical-scale error. The root Grid is the stable semantic frame;
-    // its parent is upgraded to the body's surface Grid below when that Grid
-    // becomes available, without changing ActivePhysicsFrame.
-    if q_grids.get(scene_root).is_err() {
-        commands.entity(scene_root).try_insert(make_site_grid());
-        stamp_low_precision_roots(scene_root, &q_children, &q_desc_spatial, &mut commands);
-    }
     if active_physics_frame.is_none_or(|frame| frame.0 != scene_root) {
         commands.insert_resource(lunco_spatial::ActivePhysicsFrame(scene_root));
     }
-
-    let Some((body_entity, body, lod)) = q_bodies
+    let Some((body_entity, _, lod)) = q_bodies
         .iter()
         .find(|(_, body, _)| body.ephemeris_id == anchor.body)
     else {
         return;
     };
-    let body_surface_grid = lod.surface_grid;
-    let Ok(body_surface_grid_component) = q_grids.get(body_surface_grid) else {
+    if q_grids.get(lod.surface_grid).is_err() {
         return;
-    };
-    let needs_surface_mount = child_of.parent() != body_surface_grid;
-    if needs_surface_mount {
-        let Some((scene_position, scene_rotation)) = lunco_spatial::coords::grid_relative_pose(
-            scene_root,
-            child_of.parent(),
-            &q_parents,
-            &q_grids,
-            &q_spatial,
-        ) else {
-            return;
-        };
-        let (body_position, body_rotation) =
-            site_enu_to_body_fixed_pose(anchor, body.radius_m, scene_position, scene_rotation);
-        let (cell, translation) = body_surface_grid_component.translation_to_grid(body_position);
-        lunco_spatial::attach::migrate_to_grid(
-            &mut commands,
-            scene_root,
-            body_surface_grid,
-            cell,
-            Transform::from_translation(translation).with_rotation(body_rotation.as_quat()),
-        );
     }
-
-    if needs_surface_mount {
-        info!(
-            "[celestial] site scene mounted as ENU physics grid {:?} on body surface grid {:?} (body {})",
-            scene_root, body_surface_grid, anchor.body
-        );
-    }
-
     // Surface gravity is a property of every physical body mounted under the
     // site scene, not only of the camera. The USD physics projection owns the
     // rigid bodies; this celestial projection only supplies their explicit
@@ -1237,8 +1262,11 @@ mod tests {
     fn site_scene_and_globe_lod_share_the_body_fixed_surface_grid() {
         let mut app = App::new();
         app.insert_resource(lunco_spatial::WorldGridConfig::default());
-        app.add_systems(Update, attach_site_scene_to_surface_grid)
-            .add_observer(withdraw_site_physics_domain);
+        app.add_systems(
+            Update,
+            (attach_site_scene_to_surface_grid, bind_site_physics),
+        )
+        .add_observer(withdraw_site_physics_domain);
 
         let world_grid = app
             .world_mut()
@@ -1373,7 +1401,10 @@ mod tests {
     fn site_frame_is_stable_while_celestial_hierarchy_loads() {
         let mut app = App::new();
         app.insert_resource(lunco_spatial::WorldGridConfig::default());
-        app.add_systems(Update, attach_site_scene_to_surface_grid);
+        app.add_systems(
+            Update,
+            (attach_site_scene_to_surface_grid, bind_site_physics),
+        );
 
         let world_grid = app
             .world_mut()
@@ -1467,7 +1498,10 @@ mod tests {
     fn site_frame_is_published_before_declared_surface_grid_is_ready() {
         let mut app = App::new();
         app.insert_resource(lunco_spatial::WorldGridConfig::default());
-        app.add_systems(Update, attach_site_scene_to_surface_grid);
+        app.add_systems(
+            Update,
+            (attach_site_scene_to_surface_grid, bind_site_physics),
+        );
 
         let world_grid = app
             .world_mut()
@@ -1547,7 +1581,10 @@ mod tests {
     fn site_placement_leaves_camera_frame_ownership_alone() {
         let mut app = App::new();
         app.insert_resource(lunco_spatial::WorldGridConfig::default());
-        app.add_systems(Update, attach_site_scene_to_surface_grid);
+        app.add_systems(
+            Update,
+            (attach_site_scene_to_surface_grid, bind_site_physics),
+        );
 
         let world_grid = app.world_mut().spawn(lunco_spatial::WorldGrid).id();
         let body_fixed_grid = app

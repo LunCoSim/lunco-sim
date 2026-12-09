@@ -890,12 +890,21 @@ pub fn update_environment_light(
 // Plugin
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Registers environment components, computation, and consumption systems.
+/// Registers environment components, computation, and consumption systems:
+/// [`EnvironmentLightingPlugin`] plus gravity and the solar, sight-line and
+/// probe sources the simulation publishes to cosimulation.
 ///
 /// Add after [`lunco_celestial_spatial::GravityPlugin`]. Ordering in `FixedUpdate`:
 /// 1. [`EnvironmentSet::Compute`] — writes `LocalGravity`
 /// 2. [`EnvironmentSet::Apply`] — applies gravity and publishes environment cosim outputs
 pub struct EnvironmentPlugin;
+
+/// Scene lighting from the semantic sun: the active scene's sun calibration,
+/// framed directions, the projection of the sun onto the scene's authored
+/// `DirectionalLight`, the earthshine phase and the horizon-shadow bake. It
+/// reads no simulation input, so a presentation World installs it beside the
+/// celestial scene that publishes the sun it projects.
+pub struct EnvironmentLightingPlugin;
 
 fn clear_environment_sun_state(
     mut sun: ResMut<SunState>,
@@ -917,17 +926,71 @@ fn clear_environment_sun_state(
 // sun. A wasm build must therefore not compose a body fill — the gate now lives
 // where the light is instantiated rather than where it used to be spawned.
 
-impl Plugin for EnvironmentPlugin {
+impl Plugin for EnvironmentLightingPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<LocalGravity>();
-        app.init_scene_resource::<GravityProviderPoseCache>();
-
         // The one active-scene sun (lux + matched camera EV). Pure data
         // (no render types), so it's available even on a headless server —
         // `lunco-usd-sim` reads it as an `Option<Res<LunarSun>>`. Canonical
         // lunar default unless a scene `insert_resource`d its own studio
         // values first (`init_resource` is a no-op when already present).
         app.init_resource::<LunarSun>();
+
+        // RENDER-FREE: `DirectionalLight` is `bevy_light` and `RenderLayers` is
+        // `bevy_camera`; neither depends on `bevy_render`, so the earthshine
+        // fill and generic target-direction publication run headless too (a
+        // sun-tracking Modelica model on the `--no-ui` server needs them).
+        app.register_type::<Earthshine>();
+        // Direction samples are source-identified and frame-tagged; providers
+        // publish Sun, Earth, Moon, and other bodies into this one store.
+        app.init_resource::<EnvironmentDirections>();
+        app.init_resource::<SunState>();
+        app.init_resource::<SunRenderState>();
+
+        // SunState is scene-owned semantic state. Clear it at the same
+        // lifecycle edge as the authored light entities so a replacement
+        // scene cannot inherit the outgoing scene's direction.
+        app.add_systems(lunco_core::SceneTeardown, clear_environment_sun_state);
+
+        // Semantic sun state is the provider boundary. The light's local pose
+        // is projected before BigSpace propagation; its finalized world
+        // direction is published afterwards for render consumers.
+        app.add_systems(
+            PostUpdate,
+            project_environment_sun_to_light
+                .run_if(tracked_sun_light_projection())
+                .before(big_space::prelude::BigSpaceSystems::RecenterLargeTransforms)
+                .before(bevy::transform::TransformSystems::Propagate),
+        );
+        app.add_systems(
+            PostUpdate,
+            finalize_sun_render_state
+                .after(big_space::prelude::BigSpaceSystems::PropagateLowPrecision)
+                .run_if(sun_render_finalize_needed),
+        );
+
+        // Earthshine follows Earth's phase — the ONE writer of the fill's
+        // illuminance. In `Update` rather than `FixedUpdate`: it is a render
+        // quantity read by the extract, not something a physics step consumes,
+        // and the phase moves ~0.5°/day so it is nowhere near rate-sensitive.
+        app.add_systems(Update, lighting::drive_earthshine_from_phase);
+
+        // Horizon-map terrain self-shadowing — the BAKE half (heightfield +
+        // sun-visibility cache). Render-free: it produces `Image` assets and CPU
+        // fields, and never names a material. The wiring that feeds them into the
+        // terrain shader is `lunco_render_bevy::LuncoRenderPlugin`'s job, and it
+        // is simply absent headless. Inert until a terrain carries the
+        // `HorizonShadowTerrain` marker (USD-stamped).
+        app.add_plugins(HorizonShadowPlugin);
+    }
+}
+
+impl Plugin for EnvironmentPlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<EnvironmentLightingPlugin>() {
+            app.add_plugins(EnvironmentLightingPlugin);
+        }
+        app.register_type::<LocalGravity>();
+        app.init_scene_resource::<GravityProviderPoseCache>();
 
         app.configure_sets(
             FixedUpdate,
@@ -973,45 +1036,7 @@ impl Plugin for EnvironmentPlugin {
             ),
         );
 
-        // Lighting half — RENDER-FREE. `DirectionalLight` is `bevy_light` and
-        // `RenderLayers` is `bevy_camera`; neither depends on `bevy_render`, so
-        // the earthshine fill and generic target-direction publication run headless too
-        // (a sun-tracking Modelica model on the `--no-ui` server needs them).
         app.register_type::<EnvironmentProbe>();
-        app.register_type::<Earthshine>();
-        // Direction samples are source-identified and frame-tagged; providers
-        // publish Sun, Earth, Moon, and other bodies into this one store.
-        app.init_resource::<EnvironmentDirections>();
-        app.init_resource::<SunState>();
-        app.init_resource::<SunRenderState>();
-
-        // SunState is scene-owned semantic state. Clear it at the same
-        // lifecycle edge as the authored light entities so a replacement
-        // scene cannot inherit the outgoing scene's direction.
-        app.add_systems(lunco_core::SceneTeardown, clear_environment_sun_state);
-
-        // Semantic sun state is the provider boundary. The light's local pose
-        // is projected before BigSpace propagation; its finalized world
-        // direction is published afterwards for render consumers.
-        app.add_systems(
-            PostUpdate,
-            project_environment_sun_to_light
-                .run_if(tracked_sun_light_projection())
-                .before(big_space::prelude::BigSpaceSystems::RecenterLargeTransforms)
-                .before(bevy::transform::TransformSystems::Propagate),
-        );
-        app.add_systems(
-            PostUpdate,
-            finalize_sun_render_state
-                .after(big_space::prelude::BigSpaceSystems::PropagateLowPrecision)
-                .run_if(sun_render_finalize_needed),
-        );
-
-        // Earthshine follows Earth's phase — the ONE writer of the fill's
-        // illuminance. In `Update` rather than `FixedUpdate`: it is a render
-        // quantity read by the extract, not something a physics step consumes,
-        // and the phase moves ~0.5°/day so it is nowhere near rate-sensitive.
-        app.add_systems(Update, lighting::drive_earthshine_from_phase);
 
         // Solar source: convert the latest semantic sun sample into each probe's
         // mount frame and publish it directly to cosim outputs before propagation.
@@ -1027,14 +1052,6 @@ impl Plugin for EnvironmentPlugin {
                     .before(lunco_cosim_core::schedule::CosimSet::Propagate),
             ),
         );
-
-        // Horizon-map terrain self-shadowing — the BAKE half (heightfield +
-        // sun-visibility cache). Render-free: it produces `Image` assets and CPU
-        // fields, and never names a material. The wiring that feeds them into the
-        // terrain shader is `lunco_render_bevy::LuncoRenderPlugin`'s job, and it
-        // is simply absent headless. Inert until a terrain carries the
-        // `HorizonShadowTerrain` marker (USD-stamped).
-        app.add_plugins(HorizonShadowPlugin);
     }
 }
 

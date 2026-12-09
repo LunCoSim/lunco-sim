@@ -948,6 +948,76 @@ struct DemBuild {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct DemVisualTargetRes(pub(crate) usize);
 
+/// The products a presentation World needs to draw a terrain the simulation
+/// built: the composed surface oracle and its visual settings. A World that
+/// renders but builds no DEM installs it on the terrain prim, and
+/// [`TerrainSurfaceVisualizationPlugin`](crate::TerrainSurfaceVisualizationPlugin)
+/// streams the visual tiles from it.
+#[derive(Clone)]
+pub struct TerrainVisualSource {
+    oracle: std::sync::Arc<crate::oracle::SurfaceOracle>,
+    visual_target_res: Option<usize>,
+    lod_viz: bool,
+}
+
+impl PartialEq for TerrainVisualSource {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.oracle, &other.oracle)
+            && self.visual_target_res == other.visual_target_res
+            && self.lod_viz == other.lod_viz
+    }
+}
+
+impl TerrainVisualSource {
+    /// The visual source of a built terrain.
+    pub fn of(height_field: &crate::oracle::DemHeightField, terrain: EntityRef) -> Self {
+        Self {
+            oracle: height_field.0.clone(),
+            visual_target_res: terrain.get::<DemVisualTargetRes>().map(|res| res.0),
+            lod_viz: terrain.contains::<crate::stream_viz::TerrainLodViz>(),
+        }
+    }
+
+    /// Install `source` on a presentation terrain, or retire the terrain's
+    /// visual products when it is `None`. A terrain the simulation built
+    /// without streamed tiles carries its visual mesh in the simulation
+    /// World only, so the presentation World reports it.
+    pub fn apply(terrain: &mut EntityWorldMut, source: Option<Self>) {
+        let Some(source) = source else {
+            terrain.remove::<(
+                crate::oracle::DemHeightField,
+                DemVisualTargetRes,
+                DemTerrainSurface,
+                crate::stream_viz::TerrainLodViz,
+            )>();
+            return;
+        };
+        if !source.lod_viz {
+            error!(
+                "[dem-terrain] terrain {} does not stream visual tiles; its static mesh \
+                 exists only in the simulation World and is not drawn",
+                terrain.id()
+            );
+            return;
+        }
+        terrain.insert((
+            DemTerrainSurface,
+            crate::oracle::DemHeightField(source.oracle),
+        ));
+        if let Some(res) = source.visual_target_res {
+            terrain.insert(DemVisualTargetRes(res));
+        }
+        if !terrain.contains::<crate::stream_viz::TerrainLodViz>() {
+            terrain.insert((
+                crate::stream_viz::TerrainLodViz,
+                crate::stream_viz::LodTiles::default(),
+                crate::stream_viz::PendingTileBakes::default(),
+                crate::stream_viz::TerrainNodeGeometry::default(),
+            ));
+        }
+    }
+}
+
 /// Build the optional static visual product from the composed oracle. The
 /// collider and retained base never pass through this function: `targetRes` is
 /// deliberately a visual-only projection.

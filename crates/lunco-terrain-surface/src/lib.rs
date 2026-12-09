@@ -106,7 +106,7 @@ pub use terrain::{
     BrushTerrain, DemBaseGrid, DemTerrainRequest, DemTerrainSource, DemTerrainSurface,
     DocBackedTerrain, FlattenTerrain, PlaceCrater, PlaceRock, RegenerateTerrainLayers,
     RegionalDemRequest, RemoveTerrainLayer, SpawnDemTerrain, TERRAIN_BUILD_FAULT_KIND,
-    TerrainGenPhase, TerrainGenStatus, resolve_dem_request_parameters,
+    TerrainGenPhase, TerrainGenStatus, TerrainVisualSource, resolve_dem_request_parameters,
 };
 pub use terrain_layers::{
     EDITS_LAYER_ID, EditKind, EditsLayer, LayerAttrSource, LayerEntry, LayerId, LayerScatterCx,

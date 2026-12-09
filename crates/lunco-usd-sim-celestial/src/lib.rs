@@ -53,8 +53,21 @@ pub enum CelestialProjectionSet {
 }
 
 /// Projects authored celestial and link facts independently of vehicle and
-/// cosimulation projection.
+/// cosimulation projection. It waits for the scene epoch that the simulation's
+/// [`SceneTimeSelectionPlugin`] selects; a presentation World mirrors that
+/// selection.
 pub struct CelestialProjectionPlugin;
+
+/// Selects the scene epoch through the `scene.time.select` policy when a scene
+/// transition completes. Only the simulation selects; it owns the scene clock.
+pub struct SceneTimeSelectionPlugin;
+
+impl Plugin for SceneTimeSelectionPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<lunco_time::SceneTimeState>()
+            .add_observer(select_scene_time_on_transition_completed);
+    }
+}
 
 impl Plugin for CelestialProjectionPlugin {
     fn build(&self, app: &mut App) {
@@ -66,7 +79,6 @@ impl Plugin for CelestialProjectionPlugin {
             .add_observer(forget_removed_celestial_projection_prim)
             .add_observer(queue_celestial_projection_after_root_invalidation)
             .add_systems(lunco_core::SceneTeardown, reset_celestial_projection_work)
-            .add_observer(select_scene_time_on_transition_completed)
             .add_systems(
                 Update,
                 project_celestial_comms_prims

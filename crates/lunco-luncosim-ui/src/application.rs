@@ -665,6 +665,17 @@ fn run_split_gui(
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_environment::Gravity>(
                 app,
             );
+            // The window reports the simulation's scene transitions, faults
+            // and terrain build.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_core::SceneTransitionCoordinator,
+            >(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core::RuntimeFaults>(
+                app,
+            );
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_terrain_surface::TerrainGenStatus,
+            >(app);
             lunco_luncosim_runtime::mirror_documents_to_presentation::<
                 lunco_usd_document::document::UsdDocument,
             >(app);
@@ -720,6 +731,26 @@ fn run_split_gui(
             >(app);
             // The simulation owns the Twins and documents the window lists.
             lunco_luncosim_runtime::mirror_workspace_to_presentation(app);
+            // The Behaviour Editor presents the simulation's scripts.
+            lunco_luncosim_runtime::mirror_scripts_to_presentation(app);
+            // The window draws the terrain surfaces the simulation built.
+            lunco_luncosim_runtime::mirror_component_to_presentation(
+                app,
+                lunco_terrain_surface::TerrainVisualSource::of,
+                lunco_terrain_surface::TerrainVisualSource::apply,
+            );
+            lunco_luncosim_runtime::mirror_component_to_presentation(
+                app,
+                lunco_usd_sim_shader::ports::MirroredShaderLive::of,
+                lunco_usd_sim_shader::ports::MirroredShaderLive::apply,
+            );
+            // The window draws the labels and markers the simulation projected.
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_usd_bevy_scene::billboard::UsdBillboard,
+            >(app);
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_render::ScreenConstantMarker,
+            >(app);
             // The Modelica workbench presents the engine's documents, source
             // library, experiments and run edges.
             mirror_modelica_engine_to_presentation(app);
@@ -806,6 +837,26 @@ fn build_split_window_app(
     // The avatar camera stack reads the local gravity field, which the window
     // World derives from the simulation's mirrored `Gravity`.
     app.add_plugins(lunco_celestial_spatial::GravityPlugin);
+    // The window builds, places and lights the celestial scene from the
+    // clock it follows: the simulation's mirrored mission clock and the tick
+    // of each snapshot it presents. The interactive camera owns the view.
+    app.insert_resource(lunco_celestial_spatial::CelestialConfig {
+        spawn_observer_camera: false,
+    });
+    app.add_plugins((
+        lunco_celestial_ephemeris::EphemerisPlugin,
+        lunco_usd_sim_celestial::CelestialProjectionPlugin,
+        lunco_celestial_spatial::CelestialScenePlugin,
+        lunco_environment::EnvironmentLightingPlugin,
+        lunco_usd_sim::AuthoredSunPlugin,
+    ));
+    // The window resolves the scene's materials and draws the live shader
+    // values and screen-constant markers the simulation drives.
+    app.add_plugins((
+        lunco_usd_sim_shader::UsdShaderPlugin,
+        lunco_usd_sim_shader::ports::ShaderLivePresentationPlugin,
+        lunco_usd_sim::ScreenConstantMarkerPlugin,
+    ));
     crate::camera::install_interactive_camera(&mut app);
     // Presentation hooks such as `camera.scene_avatar` run in this World
     // with its own application policy set; scenario scripts stay in the
@@ -813,6 +864,13 @@ fn build_split_window_app(
     app.add_plugins(lunco_scripting_rhai_world::policy::ApplicationPolicyPlugin);
     // Window panels read a replica of the simulation's USD documents.
     app.init_resource::<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>();
+    // Status reporting reads replicas of the simulation's scene transitions
+    // and terrain build.
+    app.init_resource::<lunco_core::SceneTransitionCoordinator>()
+        .init_resource::<lunco_terrain_surface::TerrainGenStatus>();
+    // The Behaviour Editor reads a replica of the simulation's scripts.
+    app.init_resource::<lunco_scripting::ScriptRegistry>()
+        .init_resource::<lunco_doc_bevy::DocumentDiagnostics>();
     // The workbench, which also sets the window's presentation contract.
     app.add_plugins(crate::LunCoSimUiPlugin {
         config: crate::LunCoSimUiConfig {
@@ -857,6 +915,9 @@ fn build_split_window_app(
     app.world_mut()
         .resource_mut::<lunco_api::ApiQueryRegistry>()
         .register(lunco_api::queries::ReadExposuresProvider);
+    // Terrain tiles stream from the surface the simulation built; the
+    // application's status, environment and horizon projections run here.
+    lunco_luncosim_presentation::register(&mut app);
     // The simulation routes what this World serves once it is built, and the
     // simulation starts after it.
     lunco_api::publish_window_served(app.world()).map_err(std::io::Error::other)?;

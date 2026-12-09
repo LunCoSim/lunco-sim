@@ -36,7 +36,9 @@ impl Plugin for UsdPlugins {
         #[cfg(feature = "simulation")]
         app.add_plugins((
             lunco_usd_sim_shader::UsdShaderPlugin,
+            lunco_usd_sim_shader::ShaderPortsPlugin,
             lunco_usd_sim_celestial::CelestialProjectionPlugin,
+            lunco_usd_sim_celestial::SceneTimeSelectionPlugin,
             lunco_usd_sim::UsdSimPlugin,
             lunco_usd_sim_telemetry::PhysicsTelemetryPlugin,
         ));

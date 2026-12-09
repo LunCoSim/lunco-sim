@@ -46,7 +46,7 @@ use lunco_core::ReflectReadOnly;
 /// Data only — the renderer lives with the other viewport overlays, because
 /// drawing needs the camera and an egui painter, and this crate must stay
 /// usable headless.
-#[derive(Component, Reflect, Clone, Debug)]
+#[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, ReadOnly)]
 pub struct UsdBillboard {
     /// Template with `{...}` placeholders; see the module docs.

@@ -611,10 +611,36 @@ the stage that moves it.
       `OpenModelicaSource`. Session restore reserves the identity, opens the
       tab and sends the saved buffer as `RestoreModelicaDocument`.
 
-      Not yet in the window World: the celestial, terrain and environment
-      presentation driven by the simulation clock. The single-World GUI stays
-      the default until the window World serves it, and is then deleted with
-      `--split-worlds`.
+      The window runs its own clock from the mirrored `SimTick`,
+      `MissionClock`, `SimulationTimeline` and `SceneTimeState`; the
+      simulation also sends the celestial clock's offset, scale and regime.
+      `SceneTimeSelectionPlugin` runs only in the simulation. From that
+      `CelestialTime` the window places the scene with
+      `CelestialScenePlugin`, lights it with `EnvironmentLightingPlugin` and
+      `AuthoredSunPlugin`, and keeps its camera tracks. Site physics binding,
+      gravity and sampling stay in `CelestialPlugin` and `EnvironmentPlugin`.
+      `mirror_component_to_presentation` sends a World-portable projection of
+      a component to the presentation entity with the same `GlobalEntityId`,
+      holding rows until the prim is projected there. Through it the window
+      receives each terrain's `TerrainVisualSource` (the surface oracle and
+      its visual settings) and streams its own tiles without a second DEM
+      build, the projected `UsdBillboard` and `ScreenConstantMarker`, and
+      each scripted entity's document binding. `mirror_scripts_to_presentation`
+      sends the script documents and their diagnostics, so the Behaviour
+      Editor presents them and runs or saves a draft with routed commands.
+      The window resolves the scene's materials with `UsdShaderPlugin`; the
+      simulation's `ShaderPortsPlugin` drives live shader values, which reach
+      the window as `MirroredShaderLive` and are written onto its resolved
+      looks. The application presentation (`lunco_luncosim_presentation`)
+      runs in the window with replicas of the simulation's
+      `SceneTransitionCoordinator`, `RuntimeFaults` and `TerrainGenStatus`.
+
+      Not yet in the window World: USD `timeSamples` animation, whose sampler
+      would share an animated body's pose with the snapshot mirror; scattered
+      terrain rocks, which the simulation spawns without a prim; and the
+      static mesh of a terrain that does not stream visual tiles. The
+      single-World GUI stays the default until the window World serves these,
+      and is then deleted with `--split-worlds`.
 
 7. **More consumers.** Network thread, several in-process worlds and device I/O.
 
