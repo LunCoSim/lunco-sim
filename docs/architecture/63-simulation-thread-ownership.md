@@ -149,9 +149,14 @@ UI callback leases (`ToolHookBinding`) cross the same way: the window surface
 keeps its lease and dispatches `RunRhaiToolHook` with the lease value, which the
 simulation validates against its tool registry, Twin and scene generation.
 
-**Identity.** Authored content derives the same `GlobalEntityId` from its asset
-and prim path in both Worlds. Runtime spawns receive their id from the sim; the
-window never mints one. Raw `Entity` values never cross.
+**Identity.** The sim assigns every `GlobalEntityId`; the window never mints
+one. The window binds the sim's id to its own entity by a key both Worlds
+share: the prim path, or the `Provenance::Content` of an entity both Worlds
+build without a prim (the world grid, a celestial body by its ephemeris id).
+An entity that outlives a scene is named again by the next generation and
+keeps its binding. Runtime spawns, authored collider parts and globe contact
+tiles exist only in the sim; their ids derive from their owner's
+(`Provenance::Derived`). Raw `Entity` values never cross.
 
 **USD.** The sim owns the editable stage. The window composes its own read-only
 stage from the same admitted source and applies the sim's committed operations
@@ -352,7 +357,8 @@ the stage that moves it.
      recipe and announces the stage as loaded, so the projector admits its
      descendants. A cleared scene mounts nothing.
    - Identity. The presentation World never mints a `GlobalEntityId`. It
-     binds each simulation id to its own entity at the same prim path.
+     binds each simulation id to its own entity with the same prim path or
+     content provenance.
    - State. `SimSnapshot::scene_generation` names the scene that owns the
      rows. A snapshot of another generation is ignored; each matching row
      becomes a `MirroredBody` with f64 pose and velocities.
@@ -560,7 +566,9 @@ the stage that moves it.
       exclude it. Collider parts are addressable because
       `lunco-usd-avian` derives their identity from their body's
       (`Provenance::Derived`, role `usd-collider:<source prim>`).
-      Remaining: celestial bodies for camera and placement casts.
+      Celestial bodies' picking colliders land on the window's own body
+      entities, and the globe contact tiles the sim cooks near dynamic
+      bodies cross like any other static collider.
    3. Workspace and documents: one `WorkspaceResource` owner with a replica;
       the USD editors and prim tree read the window's read-only stage and
       edit through routed commands; Modelica, Rhai and SysML documents are

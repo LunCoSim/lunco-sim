@@ -491,7 +491,7 @@ pub fn setup_big_space_hierarchy(
     // geometry to the local mesh renderer.
     let _sun_body = commands
         .spawn((
-            sun.body_component(),
+            celestial_body(&sun),
             direction_target(&sun),
             CellCoord::default(),
             Transform::default(),
@@ -599,7 +599,7 @@ pub fn setup_big_space_hierarchy(
     // frame rotation and the cell owns the high-magnitude translation.
     let earth_body = commands
         .spawn((
-            earth.body_component(),
+            celestial_body(&earth),
             direction_target(&earth),
             CellCoord::default(),
             Transform::default(),
@@ -696,7 +696,7 @@ pub fn setup_big_space_hierarchy(
     // ── Moon Body (visual/physical centre in the rotating body-fixed Grid) ─
     let moon_body = commands
         .spawn((
-            moon.body_component(),
+            celestial_body(&moon),
             direction_target(&moon),
             CellCoord::default(),
             Transform::default(),
@@ -760,7 +760,7 @@ pub fn setup_big_space_hierarchy(
             continue;
         }
         commands.spawn((
-            body_desc.body_component(),
+            celestial_body(body_desc),
             direction_target(body_desc),
             CellCoord::default(),
             Transform::default(),
@@ -793,6 +793,22 @@ pub fn setup_big_space_hierarchy(
             ChildOf(solar_grid),
         ));
     }
+}
+
+/// A celestial body built from its catalog entry. Its ephemeris id is its
+/// content identity: every World that builds the scene builds the same body,
+/// so the simulation's `GlobalEntityId` binds to each World's own entity.
+fn celestial_body(
+    descriptor: &lunco_celestial::BodyDescriptor,
+) -> (lunco_celestial::CelestialBody, lunco_core::Provenance) {
+    (
+        descriptor.body_component(),
+        lunco_core::identity::content(
+            "celestial",
+            "ephemeris",
+            &format!("/{}", descriptor.ephemeris_id),
+        ),
+    )
 }
 
 pub(super) fn observer_camera_needed(

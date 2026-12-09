@@ -268,6 +268,7 @@ fn prepare_globe_collision(
             With<lunco_terrain_surface::FlatSiteSurface>,
         )>,
     >,
+    identities: Query<&lunco_core::GlobalEntityId>,
 ) {
     let Some(active) = active else { return };
     let mut waiting = false;
@@ -514,22 +515,30 @@ fn prepare_globe_collision(
                             prepared.center,
                             prepared.rotation,
                         );
-                        commands
-                            .spawn((
-                                RigidBody::Static,
-                                prepared.collider,
-                                cell,
-                                pose,
-                                GlobalTransform::default(),
-                                ChildOf(lod.surface_grid),
-                                SceneOwned,
-                                lunco_physics::PhysicsOrderKey(format!(
-                                    "celestial:{}/surface:{}/{key:?}",
-                                    descriptor.ephemeris_id, cover.generation
-                                )),
-                                Name::new(format!("Globe contact {body:?} {key:?}")),
-                            ))
-                            .id()
+                        let mut contact = commands.spawn((
+                            RigidBody::Static,
+                            prepared.collider,
+                            cell,
+                            pose,
+                            GlobalTransform::default(),
+                            ChildOf(lod.surface_grid),
+                            SceneOwned,
+                            lunco_physics::PhysicsOrderKey(format!(
+                                "celestial:{}/surface:{}/{key:?}",
+                                descriptor.ephemeris_id, cover.generation
+                            )),
+                            Name::new(format!("Globe contact {body:?} {key:?}")),
+                        ));
+                        // A tile of a body with an identity is addressable by
+                        // one derived from it, so presentation can serve
+                        // casts against it.
+                        if let Ok(identity) = identities.get(body) {
+                            contact.insert(lunco_core::Provenance::Derived {
+                                parent: identity.get(),
+                                role: format!("globe-contact:{}/{key:?}", cover.generation),
+                            });
+                        }
+                        contact.id()
                     });
                     cover.resident.insert(key, entity);
                 }

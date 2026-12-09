@@ -5,8 +5,9 @@
 //! which reads `Position`, `Rotation`, `Collider` and the [`ColliderTrees`].
 //! The window runs no physics: the simulation sends each collider's shape,
 //! layers and pose, and the window keeps Avian's trees itself through their
-//! proxy API. A collider lands on the presentation entity with its
-//! [`GlobalEntityId`]; a collider without a prim lands on an entity of its
+//! proxy API. A collider whose entity the window also builds (a prim, or a
+//! content entity such as a celestial body) lands on that entity once its
+//! [`GlobalEntityId`] binds; any other collider lands on an entity of its
 //! own, under its body, so vessel filters that walk the hierarchy still
 //! exclude it.
 
@@ -20,17 +21,19 @@ use avian3d::prelude::{
 };
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
-use lunco_core::GlobalEntityId;
+use lunco_core::{GlobalEntityId, Provenance};
 use lunco_usd_bevy_scene::UsdPrimPath;
 
 /// A collider's shape and membership, sent when it appears or changes.
 #[derive(Clone)]
 struct ColliderShapeRow {
-    /// The body the collider is attached to, when the collider has no prim
-    /// and the body is another entity: the window parents it there.
+    /// The body the collider is attached to, when the window builds no
+    /// entity for the collider and the body is another entity: the window
+    /// parents it there.
     parent: Option<GlobalEntityId>,
-    /// The collider has a prim: the window waits for its projected entity.
-    prim: bool,
+    /// The window builds the collider's entity itself (a prim, or a content
+    /// entity) and binds its identity: the window waits for that entity.
+    keyed: bool,
     tree: ColliderTreeType,
     layers: CollisionLayers,
     collider: Collider,
@@ -67,6 +70,7 @@ fn send_query_colliders(
         Ref<ColliderTreeProxyKey>,
         Option<&ColliderOf>,
         Has<UsdPrimPath>,
+        Option<&Provenance>,
     )>,
     ids: Query<&GlobalEntityId>,
     mut removed: RemovedComponents<Collider>,
@@ -79,7 +83,10 @@ fn send_query_colliders(
             rows.push((previous.id, ColliderRow::Removed));
         }
     }
-    for (entity, id, collider, position, rotation, layers, key, body, prim) in &colliders {
+    for (entity, id, collider, position, rotation, layers, key, body, prim, provenance) in
+        &colliders
+    {
+        let keyed = prim || matches!(provenance, Some(Provenance::Content { .. }));
         // A collider outside every tree is not queryable in the simulation
         // either.
         if *key == ColliderTreeProxyKey::PLACEHOLDER {
@@ -107,14 +114,14 @@ fn send_query_colliders(
             }
             let parent = body
                 .map(|body| body.body)
-                .filter(|body| *body != entity && !prim)
+                .filter(|body| *body != entity && !keyed)
                 .and_then(|body| ids.get(body).ok().copied());
             sent.insert(entity, SentCollider { id: *id, tree });
             rows.push((
                 *id,
                 ColliderRow::Shape(ColliderShapeRow {
                     parent,
-                    prim,
+                    keyed,
                     tree,
                     layers: *layers,
                     collider: Collider::clone(&collider),
@@ -138,7 +145,7 @@ fn send_query_colliders(
 struct Replica {
     entity: Entity,
     key: ColliderTreeProxyKey,
-    /// The window created the entity for a collider without a prim.
+    /// The window created the entity for a collider it builds no entity for.
     standalone: bool,
 }
 
@@ -149,7 +156,7 @@ struct QueryColliderReplicas {
     pending: HashMap<GlobalEntityId, ColliderShapeRow>,
 }
 
-/// An entity the window created for a collider without a prim.
+/// An entity the window created for a collider it builds no entity for.
 #[derive(Component)]
 struct StandaloneQueryCollider;
 
@@ -214,7 +221,7 @@ fn present_collider(
             edits.restructured.insert(replica.key.tree_type());
             (replica.entity, replica.standalone)
         }
-        None if shape.prim => match resolve(world, &id) {
+        None if shape.keyed => match resolve(world, &id) {
             Some(entity) => (entity, false),
             None => {
                 world
@@ -350,7 +357,7 @@ fn finish_tree_edits(world: &mut World, edits: TreeEdits) {
 }
 
 /// Present the colliders that waited for an entity bound to this identity:
-/// their own prim, or the body a collider without a prim hangs under.
+/// their own entity, or the body a collider without one hangs under.
 fn apply_query_colliders_on_bind(bound: On<Insert<GlobalEntityId>>, mut commands: Commands) {
     let entity = bound.entity;
     commands.queue(move |world: &mut World| {
@@ -470,6 +477,22 @@ mod tests {
         publish(&mut simulation, &mut window, &receiver);
         assert!(window.world().get_entity(first.unwrap()).is_err());
         assert_eq!(hit(&mut window), second);
+    }
+
+    #[test]
+    fn a_content_collider_waits_for_the_window_entity_built_from_that_content() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let moon = lunco_core::identity::content("celestial", "ephemeris", "/301");
+        simulation.world_mut().spawn((cube(4, 5.0), moon.clone()));
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(hit(&mut window), None, "no stand-in entity is created");
+
+        let body = window
+            .world_mut()
+            .spawn((moon, GlobalEntityId::from_raw(4)))
+            .id();
+        window.world_mut().flush();
+        assert_eq!(hit(&mut window), Some(body));
     }
 
     #[test]

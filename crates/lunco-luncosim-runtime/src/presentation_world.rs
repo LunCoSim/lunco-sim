@@ -28,8 +28,11 @@
 //!   it, after that update's mirrored resources and documents; the
 //!   presentation World triggers it in feed order.
 //! - Identity. The presentation World never mints a `GlobalEntityId`. The feed
-//!   sends the simulation's id of each prim of the followed stage, and the
-//!   presentation World binds it to its own entity at the same prim path.
+//!   sends the simulation's id of each prim of the followed stage, and of each
+//!   entity both Worlds build from the same content without a prim (its
+//!   `Provenance::Content`, such as a celestial body's ephemeris id). The
+//!   presentation World binds it to its own entity with the same prim path or
+//!   content provenance.
 //! - State. Snapshots are latest-wins. A snapshot is accepted only when its
 //!   scene generation is the followed one; every matching entity receives a
 //!   [`MirroredBody`] and its `Transform` is posed from the f64 state.
@@ -53,7 +56,7 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInterpolationPlugin};
 use big_space::prelude::{CellCoord, Grid};
-use lunco_core::{GlobalEntityId, SceneMountState, SceneTransitionCoordinator};
+use lunco_core::{GlobalEntityId, Provenance, SceneMountState, SceneTransitionCoordinator};
 use lunco_physics::snapshot::{SimSnapshot, SimSnapshots, SnapshotFrame};
 use lunco_render::{RenderingQualityProfiles, RenderingQualitySettings};
 use lunco_spatial::ActivePhysicsFrame;
@@ -205,10 +208,10 @@ enum FeedMessage {
         generation: u64,
         scene: Result<Option<SceneHandover>, String>,
     },
-    /// Simulation identities of prims of the generation's stage.
+    /// Simulation identities of the generation's prims and content entities.
     Identities {
         generation: u64,
-        rows: Vec<(String, GlobalEntityId)>,
+        rows: Vec<(IdentityKey, GlobalEntityId)>,
     },
     /// Document edit ops the simulation applied incrementally to the
     /// generation's stage, in order.
@@ -1396,18 +1399,41 @@ fn publish_presentation_feed(world: &mut World) {
     }
 }
 
+/// The key both Worlds share for an entity, which binds the simulation's
+/// identity to the presentation entity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum IdentityKey {
+    /// A prim of the followed stage, by path.
+    Prim(String),
+    /// An entity without a prim that both Worlds build from the same
+    /// content, by its `Provenance::Content`.
+    Content(Provenance),
+}
+
+impl IdentityKey {
+    fn of_content(provenance: &Provenance) -> Option<Self> {
+        matches!(provenance, Provenance::Content { .. })
+            .then(|| IdentityKey::Content(provenance.clone()))
+    }
+}
+
 /// Identities assigned or upgraded after the commit, for the followed stage.
+#[allow(clippy::type_complexity)]
 fn publish_presentation_identities(
     mut feed: ResMut<PresentationFeed>,
     changed: Query<(&GlobalEntityId, &UsdPrimPath), Changed<GlobalEntityId>>,
+    content: Query<(&GlobalEntityId, &Provenance), (Changed<GlobalEntityId>, Without<UsdPrimPath>)>,
 ) {
     let Some((generation, Some(stage))) = feed.followed else {
         return;
     };
-    let rows: Vec<(String, GlobalEntityId)> = changed
+    let rows: Vec<(IdentityKey, GlobalEntityId)> = changed
         .iter()
         .filter(|(_, prim)| prim.stage_handle.id() == stage)
-        .map(|(id, prim)| (prim.path.clone(), *id))
+        .map(|(id, prim)| (IdentityKey::Prim(prim.path.clone()), *id))
+        .chain(content.iter().filter_map(|(id, provenance)| {
+            IdentityKey::of_content(provenance).map(|key| (key, *id))
+        }))
         .collect();
     if !rows.is_empty() {
         feed.send(FeedMessage::Identities { generation, rows });
@@ -1504,13 +1530,21 @@ fn scene_handover(
 fn stage_identities(
     world: &mut World,
     stage: AssetId<UsdStageAsset>,
-) -> Vec<(String, GlobalEntityId)> {
+) -> Vec<(IdentityKey, GlobalEntityId)> {
     let mut prims = world.query::<(&GlobalEntityId, &UsdPrimPath)>();
-    prims
+    let mut rows: Vec<(IdentityKey, GlobalEntityId)> = prims
         .iter(world)
         .filter(|(_, prim)| prim.stage_handle.id() == stage)
-        .map(|(id, prim)| (prim.path.clone(), *id))
-        .collect()
+        .map(|(id, prim)| (IdentityKey::Prim(prim.path.clone()), *id))
+        .collect();
+    let mut content =
+        world.query_filtered::<(&GlobalEntityId, &Provenance), Without<UsdPrimPath>>();
+    rows.extend(
+        content.iter(world).filter_map(|(id, provenance)| {
+            IdentityKey::of_content(provenance).map(|key| (key, *id))
+        }),
+    );
+    rows
 }
 
 /// The snapshot source of the presentation World and what it took from it.
@@ -1890,6 +1924,7 @@ impl Plugin for PresentationPlugin {
             followed: None,
             follow_error: None,
             pending: HashMap::new(),
+            pending_content: HashMap::new(),
             updates: 0,
             stalls_completed: 0,
             reported_pose_failure: None,
@@ -2081,6 +2116,9 @@ struct FeedFollower {
     /// Simulation identity of each prim path of the followed stage that is not
     /// bound to a presentation entity yet.
     pending: HashMap<String, GlobalEntityId>,
+    /// Simulation identity of each content entity of the followed scene that
+    /// is not bound to a presentation entity yet.
+    pending_content: HashMap<Provenance, GlobalEntityId>,
     updates: u64,
     stalls_completed: u64,
     /// Pose failure last reported to the log.
@@ -2101,7 +2139,16 @@ impl FeedFollower {
             }
             FeedMessage::Identities { generation, rows } => {
                 if self.followed.as_ref().map(|scene| scene.generation) == Some(generation) {
-                    self.pending.extend(rows);
+                    for (key, id) in rows {
+                        match key {
+                            IdentityKey::Prim(path) => {
+                                self.pending.insert(path, id);
+                            }
+                            IdentityKey::Content(provenance) => {
+                                self.pending_content.insert(provenance, id);
+                            }
+                        }
+                    }
                 }
             }
             FeedMessage::StageOps { generation, ops } => {
@@ -2159,6 +2206,7 @@ impl FeedFollower {
         bind_world_grid_frame(world);
         *world.resource_mut::<MirroredPoses>() = MirroredPoses::default();
         self.pending.clear();
+        self.pending_content.clear();
         self.follow_error = None;
         self.stage_error = None;
         world.resource_mut::<FollowedStage>().0 = None;
@@ -2296,15 +2344,36 @@ impl FeedFollower {
         else {
             return;
         };
-        if self.pending.is_empty() {
-            return;
+        let mut bound: Vec<(Entity, GlobalEntityId)> = Vec::new();
+        if !self.pending.is_empty() {
+            let mut prims = world.query::<(Entity, &UsdPrimPath)>();
+            bound.extend(
+                prims
+                    .iter(world)
+                    .filter(|(_, prim)| prim.stage_handle.id() == stage)
+                    .filter_map(|(entity, prim)| {
+                        self.pending.remove(&prim.path).map(|id| (entity, id))
+                    }),
+            );
         }
-        let mut prims = world.query::<(Entity, &UsdPrimPath)>();
-        let bound: Vec<(Entity, GlobalEntityId)> = prims
-            .iter(world)
-            .filter(|(_, prim)| prim.stage_handle.id() == stage)
-            .filter_map(|(entity, prim)| self.pending.remove(&prim.path).map(|id| (entity, id)))
-            .collect();
+        if !self.pending_content.is_empty() {
+            // A content entity can outlive a scene, so a later generation
+            // names it again with the identity it already carries.
+            let mut content = world.query_filtered::<
+                (Entity, &Provenance, Option<&GlobalEntityId>),
+                Without<UsdPrimPath>,
+            >();
+            bound.extend(
+                content
+                    .iter(world)
+                    .filter_map(|(entity, provenance, current)| {
+                        self.pending_content
+                            .remove(provenance)
+                            .filter(|id| current != Some(id))
+                            .map(|id| (entity, id))
+                    }),
+            );
+        }
         for (entity, id) in bound {
             world.entity_mut(entity).insert(id);
         }
@@ -2360,7 +2429,7 @@ impl FeedFollower {
             scene_roots,
             projected_prims,
             identities_bound,
-            identities_pending: self.pending.len(),
+            identities_pending: self.pending.len() + self.pending_content.len(),
             snapshot_tick: mirror.tick,
             snapshot_bodies: mirror.bodies,
             mirrored_bodies: mirror.mirrored,
