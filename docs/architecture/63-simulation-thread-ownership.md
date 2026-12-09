@@ -528,10 +528,12 @@ the stage that moves it.
       readiness and fault state, and the window's loading cover follows it.
       The window's `ActivePhysicsFrame` is the presentation entity of the
       snapshot's physics frame, and, as in the simulation, its `WorldGrid`
-      while none is mirrored. Remaining: readiness, fault and
-      script-retirement events (the guided HUD retires a script's card when
-      its `ScriptedModel` is removed), forwarded by the GUI host for its
-      window consumers; clocks; Modelica rows;
+      while none is mirrored. The GUI host forwards
+      `ScriptInstanceRetired` (the guided HUD, scene views and runtime
+      markers retire a script's leases), `SceneSourceRepairReady` and
+      `DatasetScopeReady` to their window consumers; a removed
+      `ScriptedModel` retires its card through the mirrored component.
+      Remaining: clocks; Modelica rows;
       celestial bodies and mirrored collider shapes for camera and placement
       casts. Until the collider shapes arrive, spawn and terrain-brush
       placement in the window (ghosts and clicks) resolves against the

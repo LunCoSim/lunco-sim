@@ -690,6 +690,19 @@ fn run_split_gui(
             lunco_luncosim_runtime::forward_event_to_presentation::<lunco_doc_bevy::DocumentSaved>(
                 app,
             );
+            // A retired script instance releases its HUD card, scene-view
+            // leases and runtime markers in the window.
+            lunco_luncosim_runtime::forward_event_to_presentation::<
+                lunco_scripting_bridge_core::ScriptInstanceRetired,
+            >(app);
+            // A repaired scene source offers its reload in the window, and a
+            // discovered dataset scope refreshes the provisioning surface.
+            lunco_luncosim_runtime::forward_event_to_presentation::<
+                lunco_usd_bevy_runtime_core::SceneSourceRepairReady,
+            >(app);
+            lunco_luncosim_runtime::forward_event_to_presentation::<
+                lunco_assets_datasets::DatasetScopeReady,
+            >(app);
             lunco_luncosim_runtime::forward_event_to_presentation::<
                 lunco_doc_bevy::DocumentSaveFailed,
             >(app);
