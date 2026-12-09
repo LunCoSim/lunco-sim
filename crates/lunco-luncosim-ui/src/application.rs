@@ -843,7 +843,12 @@ fn build_split_window_app(
     }
     app.add_plugins(lunco_render_bevy::LuncoRenderPlugin);
     lunco_luncosim_runtime::add_presentation(&mut app, link);
-    app.add_plugins(lunco_usd_bevy_runtime::UsdVisualPlugin);
+    // The window samples authored `timeSamples` animation itself; bodies keep
+    // the poses the simulation snapshot mirrors.
+    app.add_plugins((
+        lunco_usd_bevy_runtime::UsdVisualPlugin,
+        lunco_usd_bevy_runtime::UsdAnimationPlugin,
+    ));
     app.insert_resource(ClearColor(Color::srgb_u8(0x1a, 0x1a, 0x1a)));
     app.insert_resource(bevy::light::GlobalAmbientLight {
         brightness: 0.0,

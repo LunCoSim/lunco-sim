@@ -433,6 +433,12 @@ pub struct UsdAnimated {
 #[derive(Component)]
 pub struct UsdAnimatedTransform;
 
+/// Another owner supplies this prim's pose: in a presentation World, the
+/// simulation snapshot of its body. The animation sampler leaves its transform
+/// to that owner and samples only its visibility and appearance.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct UsdPoseExternal;
+
 /// Root of a live, scene-owned USD mount.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct UsdSceneRoot;

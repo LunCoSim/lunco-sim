@@ -12,6 +12,7 @@
 use bevy::prelude::{App, IntoScheduleConfigs, Plugin};
 
 pub use lunco_usd_bevy::{UsdProjectionPlugin, UsdVisualPlugin};
+pub use lunco_usd_bevy_animation::UsdAnimationPlugin;
 
 /// Install the standard USD runtime projection stack.
 ///

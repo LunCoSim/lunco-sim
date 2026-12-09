@@ -1537,7 +1537,10 @@ fn take_latest_snapshot(world: &mut World) {
             angular_velocity: body.angular_velocity,
         });
         if !entity.contains::<TransformInterpolation>() {
-            entity.insert(TransformInterpolation);
+            entity.insert((
+                TransformInterpolation,
+                lunco_usd_bevy_scene::UsdPoseExternal,
+            ));
         }
         mirrored += 1;
     }

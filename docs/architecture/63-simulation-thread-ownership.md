@@ -661,9 +661,13 @@ the stage that moves it.
       reach the window; a headless host acknowledges them without effect,
       and offscreen recording runs them unattended.
 
-      Not yet in the window World: USD `timeSamples` animation, whose sampler
-      would share an animated body's pose with the snapshot mirror; scattered
-      terrain rocks, which the simulation spawns without a prim; and the
+      The window samples USD `timeSamples` animation itself
+      (`UsdAnimationPlugin`): visibility, appearance and the transforms of
+      prims without a body. A mirrored body carries `UsdPoseExternal`, so the
+      sampler leaves its pose to the snapshot.
+
+      Not yet in the window World: scattered terrain rocks, which the
+      simulation spawns without a prim; and the
       static mesh of a terrain that does not stream visual tiles. The
       single-World GUI stays the default until the window World serves these,
       and is then deleted with `--split-worlds`.

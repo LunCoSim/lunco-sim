@@ -12,7 +12,8 @@ use openusd::sdf::Path as SdfPath;
 use lunco_render::{PbrLook, SurfaceAlpha};
 use lunco_usd_bevy_core::live_edit::{UsdLiveEditOwner, UsdLiveEditRegistry};
 use lunco_usd_bevy_scene::{
-    UsdAnimated, UsdAnimatedTransform, UsdPrimPath, UsdSampledVisibility, UsdVisualVisibility,
+    UsdAnimated, UsdAnimatedTransform, UsdPoseExternal, UsdPrimPath, UsdSampledVisibility,
+    UsdVisualVisibility,
     visibility::{UsdVisibilityReconcileSet, VisibilityProjectionChanged},
 };
 use lunco_usd_bevy_stage::canonical::CanonicalStages;
@@ -339,6 +340,7 @@ pub fn clear_animation_plans_on_stage_reload(
 }
 
 /// Sample authored xform and visibility channels at each entity's resolved time.
+/// A prim whose pose has another owner ([`UsdPoseExternal`]) keeps that pose.
 pub fn sample_usd_animation(
     presentation_time: Res<lunco_time::SimulationPresentationTime>,
     resolved: Res<lunco_time::ResolvedDomains>,
@@ -356,6 +358,7 @@ pub fn sample_usd_animation(
             Option<&mut CellCoord>,
             Option<&ChildOf>,
             Option<&lunco_time::TimeBinding>,
+            Has<UsdPoseExternal>,
         ),
         With<UsdAnimated>,
     >,
@@ -374,6 +377,7 @@ pub fn sample_usd_animation(
         cell,
         parent,
         binding,
+        external_pose,
     ) in &mut q
     {
         let Some(_stage_asset) = stages.get(&prim.stage_handle) else {
@@ -390,7 +394,7 @@ pub fn sample_usd_animation(
             continue;
         };
         let time = time_secs * plan.time_codes_per_second;
-        if matches!(plan.xform, XformDrive::OpOrder) {
+        if !external_pose && matches!(plan.xform, XformDrive::OpOrder) {
             let sampled_transform = match stage.sample_animated_transform(&plan.path, time) {
                 Ok(Some(sample)) => sample,
                 Ok(None) => {
