@@ -690,6 +690,9 @@ fn run_split_gui(
             lunco_luncosim_runtime::forward_event_to_presentation::<lunco_doc_bevy::DocumentSaved>(
                 app,
             );
+            // The workbench panels read each Modelica participant's facts,
+            // clock and variables from its window replica.
+            lunco_luncosim_runtime::mirror_modelica_rows_to_presentation(app);
             // A retired script instance releases its HUD card, scene-view
             // leases and runtime markers in the window.
             lunco_luncosim_runtime::forward_event_to_presentation::<

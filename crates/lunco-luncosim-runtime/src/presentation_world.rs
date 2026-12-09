@@ -65,6 +65,9 @@ use lunco_usd_bevy_stage::canonical::{
 };
 use lunco_usd_document::document::UsdOp;
 
+mod modelica_rows;
+pub use modelica_rows::mirror_modelica_rows_to_presentation;
+
 /// f64 state of one simulation body, from the latest snapshot the
 /// presentation World accepted.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]

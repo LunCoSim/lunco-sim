@@ -979,7 +979,12 @@ numbered because the code and tests cite them by number
   every tab drilled into the removed class or a descendant closes
   (`close_drilled_tabs_on_class_removed`, watermarked via `changes_since` so
   it is O(new changes)). Without it the dangling tab falls through to
-  first-tab behaviour and renders an unrelated class.
+  first-tab behaviour and renders an unrelated class. A rename rebinds the
+  editor's tabs and drafts there too; the simulation's live participants
+  and experiments follow it in their own owner
+  (`lunco_modelica_runner` `follow_class_renames`, a cursor over the same
+  change ring), so a window that presents a separate simulation never
+  writes its state.
 
 (No R2 is cited anywhere in the tree — the numbering simply skips it.)
 

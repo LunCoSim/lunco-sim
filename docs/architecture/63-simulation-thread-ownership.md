@@ -533,8 +533,21 @@ the stage that moves it.
       markers retire a script's leases), `SceneSourceRepairReady` and
       `DatasetScopeReady` to their window consumers; a removed
       `ScriptedModel` retires its card through the mirrored component.
-      Remaining: clocks; Modelica rows;
-      celestial bodies and mirrored collider shapes for camera and placement
+      The window follows the simulation's clocks: `MissionClock`,
+      `SimulationTimeline`, `SceneTimeState` and the celestial clock's map
+      are mirrored, and its time spine derives `WorldTime` and
+      `CelestialTime` from the presented tick.
+      `mirror_modelica_rows_to_presentation` presents each Modelica
+      participant to the workbench panels: a `ModelicaModel` replica with
+      its facts, clock and inputs, and its `ModelicaVariables`, whose names
+      cross once per inventory layout and whose values then cross in order
+      (`ModelicaVariables::overwrite_in_order`). A participant without a
+      prim, such as an editor-compiled model, gets a window entity with its
+      `GlobalEntityId`; a prim participant waits for its projected prim. The
+      replica is inert: the window installs no Modelica stepping, and a class
+      rename reaches the simulation's participants and experiments through
+      `follow_class_renames` in the simulation.
+      Remaining: celestial bodies and mirrored collider shapes for camera and placement
       casts. Until the collider shapes arrive, spawn and terrain-brush
       placement in the window (ghosts and clicks) resolves against the
       analytic terrain surface only; the collider probe is an optional

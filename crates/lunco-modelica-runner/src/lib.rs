@@ -18,6 +18,7 @@ use lunco_experiments::{ExperimentOrigin, ExperimentOrigins};
 use lunco_workspace::PinnedDocumentRuntimeOwner;
 use std::sync::Arc;
 
+mod class_rename;
 pub mod run_bounds;
 pub mod runner;
 
@@ -104,6 +105,8 @@ impl Plugin for ModelicaRunnerPlugin {
         );
         app.insert_resource(ModelicaRunnerResource(Arc::new(runner)));
         app.init_resource::<PendingHandles>();
+        app.init_resource::<class_rename::ClassRenameCursor>()
+            .add_observer(class_rename::follow_class_renames);
         app.add_observer(cancel_closed_twin_runs);
         app.add_observer(cancel_retired_replication_runs);
         app.add_systems(

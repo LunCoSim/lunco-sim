@@ -147,9 +147,7 @@ fn close_drilled_tabs_on_class_removed(
     registry: Res<crate::ui::document_context::ModelicaDocuments>,
     mut tabs: ResMut<crate::model_tabs::ModelTabs>,
     mut watermark: ResMut<ClassRemovedWatermark>,
-    mut experiments: Option<ResMut<lunco_experiments::ExperimentRegistry>>,
     mut drafts: Option<ResMut<lunco_modelica_runner::ExperimentDrafts>>,
-    mut steppers: Query<&mut ModelicaModel>,
 ) {
     use lunco_doc::Document as _;
     let doc = trigger.event().doc;
@@ -190,20 +188,11 @@ fn close_drilled_tabs_on_class_removed(
             );
         }
     }
-    // Rebind tabs, unadmitted definitions, drafts, and live entities to the
-    // edited class name. Admitted batch runs retain their execution identity.
+    // Rebind the editor's tabs and unadmitted drafts to the edited class
+    // name. The simulation's participants and experiments follow the rename
+    // in their own owner (`lunco_modelica_runner`).
     for (old, new) in to_rename {
         let touched_tabs = tabs.rename_drilled_class(doc, &old, &new);
-        let touched_experiments = experiments
-            .as_mut()
-            .map(|r| {
-                r.rename_model_ref(
-                    &lunco_modelica_core::sim_target::twin_id_for_doc(doc),
-                    &lunco_experiments::ModelRef(old.clone()),
-                    &lunco_experiments::ModelRef(new.clone()),
-                )
-            })
-            .unwrap_or(0);
         let touched_drafts = drafts
             .as_mut()
             .map(|d| {
@@ -214,27 +203,8 @@ fn close_drilled_tabs_on_class_removed(
                 )
             })
             .unwrap_or(false);
-        // Update any compiled stepper entities linked to this doc
-        // so subsequent telemetry / model-name queries see the new
-        // identity without forcing a recompile. The actual rumoca
-        // session keys off the AST class definition, not this
-        // string, so the running simulation continues uninterrupted.
-        let mut touched_steppers = 0usize;
-        for (e, d) in registry.iter_doc_for_entity() {
-            if d != doc {
-                continue;
-            }
-            if let Ok(mut model) = steppers.get_mut(e) {
-                if model.model_name == old {
-                    model.model_name = new.clone();
-                    touched_steppers += 1;
-                }
-            }
-        }
         bevy::log::info!(
-            "[R4] ClassRenamed({old} → {new}): {touched_tabs} tab(s), \
-             {touched_experiments} experiment(s), drafts={touched_drafts}, \
-             {touched_steppers} stepper(s)"
+            "[R4] ClassRenamed({old} → {new}): {touched_tabs} tab(s), drafts={touched_drafts}"
         );
     }
     watermark.0.insert(doc, highest_gen);

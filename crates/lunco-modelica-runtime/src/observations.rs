@@ -115,6 +115,32 @@ impl ModelicaVariables {
         &self.values
     }
 
+    /// Overwrite every value in inventory order and keep the layout, so a
+    /// replica of another World's inventory takes new values without hashing
+    /// names. A batch of another length or with a non-finite value changes
+    /// nothing.
+    pub fn overwrite_in_order(&mut self, values: &[f64]) -> Result<(), String> {
+        if values.len() != self.values.len() {
+            return Err(format!(
+                "{} Modelica values for an inventory of {}",
+                values.len(),
+                self.values.len()
+            ));
+        }
+        if let Some((name, value)) = self
+            .values
+            .keys()
+            .zip(values)
+            .find(|(_, value)| !value.is_finite())
+        {
+            return Err(format!("non-finite Modelica observation '{name}': {value}"));
+        }
+        for ((_, current), value) in self.values.iter_mut().zip(values) {
+            *current = *value;
+        }
+        Ok(())
+    }
+
     /// Retire all values and every resolved handle at lifecycle teardown/reset.
     pub fn clear(&mut self) {
         self.values.clear();
