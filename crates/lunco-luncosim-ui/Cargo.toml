@@ -54,6 +54,7 @@ package-icons = [
 tracy = ["bevy/trace_tracy"]
 
 [dependencies]
+lunco-controller = { path = "../lunco-controller" }
 lunco-readiness = { path = "../lunco-readiness" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }

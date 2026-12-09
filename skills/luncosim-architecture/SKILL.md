@@ -599,6 +599,11 @@ provider for. Routed queries are answered asynchronously: transports on their
 correlation, in-process callers through `request_query`/`QueryAnswers` (Rhai
 `request_query`/`query_answer`, announced by the `query_answered` event). The
 blocking `query()` rejects them.
+The window World owns input devices: it serves `InjectWindowInput`
+(`WindowInputPlugin`) and sends the local user's held intents from its
+`LocalIntentSurface` with `PresentLocalIntents`; the simulation controller
+samples them for the local embodiment. Do not read device input in the
+simulation World.
 See [`63`](../../docs/architecture/63-simulation-thread-ownership.md) §6.
 
 ### Runtime scopes, cycles, and publication boundaries

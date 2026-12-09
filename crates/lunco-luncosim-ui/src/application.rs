@@ -872,6 +872,12 @@ fn build_split_window_app(
         lunco_usd_sim_shader::ports::ShaderLivePresentationPlugin,
         lunco_usd_sim::ScreenConstantMarkerPlugin,
     ));
+    // This World owns the window and its devices: it serves injected window
+    // input and sends the local user's held intents to the simulation.
+    app.add_plugins((
+        lunco_controller::WindowInputPlugin,
+        lunco_controller::LocalIntentPresenterPlugin,
+    ));
     crate::camera::install_interactive_camera(&mut app);
     // Presentation hooks such as `camera.scene_avatar` run in this World
     // with its own application policy set; scenario scripts stay in the
@@ -980,6 +986,7 @@ fn build_gui_app_with_profile(
         },
         startup_scene,
     });
+    app.add_plugins(lunco_controller::WindowInputPlugin);
     crate::render_settings::register(&mut app);
     if !offscreen {
         crate::camera::install_interactive_camera(&mut app);

@@ -9513,6 +9513,7 @@ dependencies = [
  "lunco-celestial-spatial-core",
  "lunco-command-contracts",
  "lunco-control-core",
+ "lunco-controller",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-core-session",

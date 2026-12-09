@@ -137,6 +137,15 @@ admission, because a record that misses its tick is an error today. Each of the
 roughly 300 commands and 100 query providers gets one declared owner: simulation
 or window. Those counts come from text search.
 
+**Input.** The window World owns the devices. It serves `InjectWindowInput`
+(`WindowInputPlugin`), resolves keys into semantic intents on its
+`LocalIntentSurface`, and sends the held set with `PresentLocalIntents`
+whenever it changes (`LocalIntentPresenterPlugin`). The simulation stores it
+in `PresentedLocalIntents`; the controller samples it for the local
+embodiment where it samples that World's own device `ActionState`, so vessel
+driving and the free avatar take the same `PhysicalIntentFrame` path in both
+hosts. No `Entity` crosses: the target is the simulation's local embodiment.
+
 **Identity.** Authored content derives the same `GlobalEntityId` from its asset
 and prim path in both Worlds. Runtime spawns receive their id from the sim; the
 window never mints one. Raw `Entity` values never cross.
@@ -521,9 +530,10 @@ the stage that moves it.
       its `ScriptedModel` is removed), forwarded by the GUI host for its
       window consumers; clocks; Modelica rows;
       celestial bodies and mirrored collider shapes for camera and placement
-      casts. Until the collider shapes arrive, the spawn and terrain-brush
-      ghosts run only in a World with `ColliderTrees`
-      (`spatial_queries_available`).
+      casts. Until the collider shapes arrive, spawn and terrain-brush
+      placement in the window (ghosts and clicks) resolves against the
+      analytic terrain surface only; the collider probe is an optional
+      `GridSpatialQuery`, present only in a World with collider trees.
    3. Workspace and documents: one `WorkspaceResource` owner with a replica;
       the USD editors and prim tree read the window's read-only stage and
       edit through routed commands; Modelica, Rhai and SysML documents are

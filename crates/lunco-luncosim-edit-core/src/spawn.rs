@@ -300,13 +300,13 @@ fn cursor_ray(camera: &Camera, cam_tf: &GlobalTransform, cursor: Vec2) -> Option
 /// preview and the commit resolve identically.
 fn corner_height(
     surface: &lunco_terrain_surface::GridSurfaceQuery,
-    raycaster: &lunco_physics::GridSpatialQuery<'_, '_>,
+    raycaster: Option<&lunco_physics::GridSpatialQuery<'_, '_>>,
     terrain_primary: bool,
     corner: DVec3,
 ) -> Option<f64> {
     let phys_y = || {
         let ray_origin = GridPos(corner + DVec3::Y * 50.0);
-        raycaster
+        raycaster?
             .cast_ray_grid(
                 ray_origin,
                 Dir3::NEG_Y,
@@ -345,7 +345,7 @@ pub fn update_spawn_ghost(
     // converted ONCE, here, into the grid frame; everything downstream —
     // analytic surface, colliders, footprint fit, the placed ghost — is
     // grid-absolute. Mixing the two is what put the ghost a cell underground.
-    raycaster: lunco_physics::GridSpatialQuery,
+    raycaster: Option<lunco_physics::GridSpatialQuery>,
     surface: lunco_terrain_surface::GridSurfaceQuery,
 ) {
     let SpawnState::Selecting { entry_id } = spawn_state.as_ref() else {
@@ -429,7 +429,7 @@ pub fn update_spawn_ghost(
 
     let hit = match cursor_surface_hit(
         &surface,
-        &raycaster,
+        raycaster.as_ref(),
         origin_grid,
         direction_grid,
         EDITOR_PLACEMENT_RAY_MAX_DISTANCE,
@@ -462,7 +462,7 @@ pub fn update_spawn_ghost(
             cam_tf.forward().as_dvec3(),
             fp.half_w,
             fp.half_l,
-            |corner| corner_height(&surface, &raycaster, terrain_primary, corner),
+            |corner| corner_height(&surface, raycaster.as_ref(), terrain_primary, corner),
         ) else {
             if diagnostics.enabled {
                 info!(
@@ -614,7 +614,7 @@ pub fn on_scene_click_spawn(
     // (and wheels / altimeter) use: the click ray + corner probes originate in the
     // render frame, so they must be shifted into avian's grid-absolute frame or they
     // miss every collider at an elevated site. See `lunco_physics::spatial`.
-    raycaster: lunco_physics::GridSpatialQuery,
+    raycaster: Option<lunco_physics::GridSpatialQuery>,
     surface: lunco_terrain_surface::GridSurfaceQuery,
 ) {
     use bevy::picking::pointer::PointerButton;
@@ -684,7 +684,7 @@ pub fn on_scene_click_spawn(
     };
     let hit = match cursor_surface_hit(
         &surface,
-        &raycaster,
+        raycaster.as_ref(),
         origin_grid,
         direction_grid,
         EDITOR_PLACEMENT_RAY_MAX_DISTANCE,
@@ -746,7 +746,7 @@ pub fn on_scene_click_spawn(
         cam_gtf.forward().as_dvec3(),
         fp.half_w,
         fp.half_l,
-        |corner| corner_height(&surface, &raycaster, hit.terrain_primary, corner),
+        |corner| corner_height(&surface, raycaster.as_ref(), hit.terrain_primary, corner),
     ) else {
         hide_spawn_ghost(&mut commands, &q_ghost);
         warn!(

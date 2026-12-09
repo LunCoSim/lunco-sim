@@ -65,7 +65,7 @@ impl Plugin for SceneEditPlugin {
         // Non-UI systems
         app.add_systems(
             Update,
-            spawn::update_spawn_ghost.run_if(lunco_physics::spatial_queries_available),
+            spawn::update_spawn_ghost,
         );
         app.add_systems(Update, spawn::spawn_tool_state_system);
         // Selection → telemetry focus is NOT here: it moved down to the command
@@ -78,8 +78,7 @@ impl Plugin for SceneEditPlugin {
             (
                 terrain_tools::terrain_tool_state_system,
                 terrain_tools::terrain_brush_size_input,
-                terrain_tools::update_terrain_brush_ghost
-                    .run_if(lunco_physics::spatial_queries_available),
+                terrain_tools::update_terrain_brush_ghost,
             ),
         );
 

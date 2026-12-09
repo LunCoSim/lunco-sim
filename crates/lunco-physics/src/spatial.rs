@@ -83,15 +83,6 @@ impl GridSpatialQueryState {
     }
 }
 
-/// Run condition: this World has collider shapes to cast against. The window
-/// World of a two-World host has none until the simulation mirrors them, so
-/// its cast-driven tools wait for them.
-pub fn spatial_queries_available(
-    trees: Option<Res<avian3d::collider_tree::ColliderTrees>>,
-) -> bool {
-    trees.is_some()
-}
-
 /// A [`SpatialQuery`] that accepts ray/shape origins in **render space** and casts
 /// them against avian colliders in the canonical **world-grid physics frame**,
 /// applying the world shell's computed `big_space` conversion. See the module docs for why
