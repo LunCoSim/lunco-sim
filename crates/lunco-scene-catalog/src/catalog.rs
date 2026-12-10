@@ -134,7 +134,19 @@ impl ApiQueryProvider for UsdAssetMetadataProvider {
         "ListUsdAssetMetadata"
     }
 
-    fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
+    fn execute(&self, world: &World, params: &ApiValue) -> ApiQueryResult {
+        // An optional path prefix keeps a script's result within its data
+        // limit as the project catalog grows; `total` still counts every entry.
+        let prefix = match params.get("prefix") {
+            None => None,
+            Some(ApiValue::Str(prefix)) => Some(prefix.as_str()),
+            Some(_) => {
+                return Err(ApiQueryError::new(
+                    ApiErrorCode::DeserializationError,
+                    "ListUsdAssetMetadata: `prefix` must be a string",
+                ));
+            }
+        };
         let Some(manifest) = world.get_resource::<lunco_assets_runtime::discovery::AssetManifest>()
         else {
             return Err(ApiQueryError::new(
@@ -211,11 +223,21 @@ impl ApiQueryProvider for UsdAssetMetadataProvider {
                 .cmp(&b.get("path").and_then(ApiValue::as_str))
         });
 
+        let total = entries.len();
+        if let Some(prefix) = prefix {
+            entries.retain(|entry| {
+                entry
+                    .get("path")
+                    .and_then(ApiValue::as_str)
+                    .is_some_and(|path| path.starts_with(prefix))
+            });
+        }
         let count = entries.len();
         Ok(Some(api_value!({
             "ready": manifest.ready() && pending == 0,
             "entries": entries,
             "count": count,
+            "total": total,
         })))
     }
 }

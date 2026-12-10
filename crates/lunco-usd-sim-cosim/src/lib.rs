@@ -1058,7 +1058,12 @@ fn report_python_unavailable(
         .collect::<Vec<_>>()
         .join(", ");
     warn!(
-        "[usd-cosim] {count} Python program(s) in this scene are inert: the Python runtime is unavailable; affected prims: {examples}"
+        "[usd-cosim] skipping {count} Python program(s): {}; affected prims: {examples}",
+        if cfg!(feature = "python") {
+            "the Python runtime could not be loaded"
+        } else {
+            "this build has no Python support (built without the `python` feature)"
+        }
     );
 }
 
@@ -1792,6 +1797,7 @@ fn process_usd_cosim_prim_read(
             python_unavailable.paths.insert(prim_path.path.clone());
             commands.entity(entity).try_insert((
                 lunco_core_session::NotPredictable,
+                readiness::OptionalRuntimeUnavailable,
                 SimComponent {
                     model_name: format!("Python:{asset_path}"),
                     inputs: inputs.into(),
@@ -2181,12 +2187,19 @@ fn dispatch_admitted_modelica_sources(
     // Sorting by prim path makes the order a property of the SCENE rather than
     // of the ECS, which is what a deterministic runner needs.
     let mut pending: Vec<_> = q.iter_mut().collect();
-    pending.sort_unstable_by(|(_, _, a, _, _, _, _, _), (_, _, b, _, _, _, _, _)| {
-        a.path.cmp(&b.path)
-    });
+    pending
+        .sort_unstable_by(|(_, _, a, _, _, _, _, _), (_, _, b, _, _, _, _, _)| a.path.cmp(&b.path));
 
-    for (entity, pending, _prim_path, mut component, usd_defaults, schedule, resolved, parameters) in
-        pending
+    for (
+        entity,
+        pending,
+        _prim_path,
+        mut component,
+        usd_defaults,
+        schedule,
+        resolved,
+        parameters,
+    ) in pending
     {
         // Bail loud if the asset failed to load — without this the
         // entity stays Pending forever and the user sees nothing.
@@ -2613,7 +2626,10 @@ impl UsdProgramParameters {
 /// A String parameter cannot travel through the numeric binding and is
 /// refused rather than dropped.
 pub fn program_parameter_bindings(
-    values: &std::collections::BTreeMap<String, lunco_usd_bevy_core::program::ModelicaParameterValue>,
+    values: &std::collections::BTreeMap<
+        String,
+        lunco_usd_bevy_core::program::ModelicaParameterValue,
+    >,
 ) -> Result<Vec<(String, f64)>, String> {
     use lunco_usd_bevy_core::program::ModelicaParameterValue as V;
     values
@@ -2630,7 +2646,9 @@ pub fn program_parameter_bindings(
         .collect()
 }
 
-fn program_parameter_issue_text(issues: &[lunco_usd_bevy_core::program::ProgramSourceIssue]) -> String {
+fn program_parameter_issue_text(
+    issues: &[lunco_usd_bevy_core::program::ProgramSourceIssue],
+) -> String {
     issues
         .iter()
         .map(|issue| format!("{}: {}", issue.property, issue.message))
@@ -2716,13 +2734,17 @@ pub(crate) fn request_modelica_parameter_recompile(
     >,
 ) {
     for (entity, defaults, program_parameters, mut model, mut variables, mut component) in &mut q {
-        let parameter_changed = defaults.into_iter().flat_map(|d| &d.0).any(|(name, value)| {
-            model.compiled_variables.parameters().contains(name)
-                && model
-                    .parameters
-                    .get(name)
-                    .is_none_or(|current| current.to_bits() != value.to_bits())
-        }) || program_parameters.is_some_and(|p| p.is_changed() && !p.is_added());
+        let parameter_changed = defaults
+            .into_iter()
+            .flat_map(|d| &d.0)
+            .any(|(name, value)| {
+                model.compiled_variables.parameters().contains(name)
+                    && model
+                        .parameters
+                        .get(name)
+                        .is_none_or(|current| current.to_bits() != value.to_bits())
+            })
+            || program_parameters.is_some_and(|p| p.is_changed() && !p.is_added());
         if !parameter_changed || model.source_uri.is_empty() {
             continue;
         }
@@ -3439,7 +3461,11 @@ mod tests {
     use lunco_usd_bevy_core::program::ModelicaParameterValue as P;
 
     fn checked_interface(
-        declarations: &[(&str, Option<lunco_modelica_ast::resolved_interface::ModelicaScalarType>, bool)],
+        declarations: &[(
+            &str,
+            Option<lunco_modelica_ast::resolved_interface::ModelicaScalarType>,
+            bool,
+        )],
     ) -> lunco_modelica_ast::resolved_interface::ResolvedModelicaInterface {
         use lunco_modelica_ast::resolved_interface::*;
         ResolvedModelicaInterface {
@@ -3536,7 +3562,10 @@ mod tests {
             &interface,
         )
         .unwrap_err();
-        assert!(unknown.contains("names no declaration of `HallLines`"), "{unknown}");
+        assert!(
+            unknown.contains("names no declaration of `HallLines`"),
+            "{unknown}"
+        );
         let input = check_program_parameters_against_interface(
             &parameters(&[("autoDosing", P::Real(1.0))]),
             &interface,
@@ -3558,7 +3587,10 @@ mod tests {
             &interface,
         )
         .unwrap_err();
-        assert!(bool_for_real.contains("Real (author `double`)"), "{bool_for_real}");
+        assert!(
+            bool_for_real.contains("Real (author `double`)"),
+            "{bool_for_real}"
+        );
     }
 
     #[test]
@@ -3584,7 +3616,11 @@ def Scope \"Script\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
         let script = SdfPath::new("/Script").unwrap();
         assert!(claims_program_parameter_edit(&view, &model, "parameters:n"));
         assert!(!claims_program_parameter_edit(&view, &model, "inputs:u"));
-        assert!(!claims_program_parameter_edit(&view, &script, "parameters:n"));
+        assert!(!claims_program_parameter_edit(
+            &view,
+            &script,
+            "parameters:n"
+        ));
     }
     use crate::sync::{
         copy_modelica_input_values, event_rising_edge, modelica_status, parse_event_severity,
