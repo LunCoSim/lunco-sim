@@ -246,7 +246,10 @@ versus mirrored distance), `pose_failure`, `ease_alpha` (fixed-step overstep
 fraction in [0, 1]) and `eased_bodies`, plus `stage_ops_applied`,
 `stage_replacements` and `stage_error` for mirrored USD edits, and
 `signals_demanded`, the simulation signals whose samples the window plots
-read (see `signal_demand_mirroring.rhai`).
+read (see `signal_demand_mirroring.rhai`), and `transport_rate`,
+`transport_paused` and `presented_rate`, the transport the window presents
+and the simulated seconds it presents per wall second (see
+`fast_physics_sync.rhai`).
 `cmd("StallPresentationWorld", #{ seconds })` holds it (0 < seconds <= 10);
 the window World owns it, so `cmd()` returns `pending`; poll
 `command_result(id)` for the presentation World's answer. The window-owned

@@ -436,9 +436,13 @@ the stage that moves it.
      window command the simulation has no type for routes it like an API
      call, and the window validates its parameters.
    - Stall. The window-owned `StallPresentationWorld { seconds }` command
-     is handled by the presentation World, which validates it and holds its
-     thread for up to ten seconds; the simulation only routes it. The status
-     reports `stalled` and `stalls_completed`.
+     is handled by the presentation World, which validates it and, at the
+     end of that update, holds whichever thread steps it (the GUI main loop
+     or the scene-test presentation thread) for up to ten seconds; the
+     simulation only routes it. The status reports `stalled` and
+     `stalls_completed`. `PresentationPlugin` installs
+     `ApiEntityRegistryPlugin`, so every host resolves the identities it
+     binds to the mirrored bodies.
    - Stage edits. USD documents stay in the simulation World, which applies
      every committed edit to its own canonical stage. Each op the Twin
      projection applies incrementally is appended to `StageEditLog` when that
@@ -538,10 +542,19 @@ the stage that moves it.
       markers retire a script's leases), `SceneSourceRepairReady` and
       `DatasetScopeReady` to their window consumers; a removed
       `ScriptedModel` retires its card through the mirrored component.
-      The window follows the simulation's clocks: `MissionClock`,
-      `SimulationTimeline`, `SceneTimeState` and the celestial clock's map
-      are mirrored, and its time spine derives `WorldTime` and
-      `CelestialTime` from the presented tick.
+      The window follows the simulation's clocks: `TimeTransport`,
+      `MissionClock`, `SimulationTimeline`, `SceneTimeState` and the
+      celestial clock's map are mirrored, and its time spine derives
+      `WorldTime` and `CelestialTime` from the presented tick. The mirrored
+      transport drives the window's virtual clock as it drives the
+      simulation's: at any rate the window eases one simulated tick per tick,
+      and while paused it holds its poses. The window's play/pause control,
+      pause hotkey and rate status read it, and the window measures its own
+      `TransportThroughput` from the ticks it presents.
+      `PresentationWorldStatus` reports `transport_rate`, `transport_paused`
+      and `presented_rate`; the `fast_physics_sync` scene test runs physics
+      at 4× and checks that the window keeps up, survives a stall without
+      slowing physics, and holds while paused.
       `mirror_modelica_rows_to_presentation` presents each Modelica
       participant to the workbench panels: a `ModelicaModel` replica with
       its facts, clock and inputs, and its `ModelicaVariables`, whose names
@@ -671,7 +684,8 @@ the stage that moves it.
       tab and sends the saved buffer as `RestoreModelicaDocument`.
 
       The window runs its own clock from the mirrored `SimTick`,
-      `MissionClock`, `SimulationTimeline` and `SceneTimeState`; the
+      `TimeTransport`, `MissionClock`, `SimulationTimeline` and
+      `SceneTimeState`; the
       simulation also sends the celestial clock's offset, scale and regime.
       `SceneTimeSelectionPlugin` runs only in the simulation. From that
       `CelestialTime` the window places the scene with

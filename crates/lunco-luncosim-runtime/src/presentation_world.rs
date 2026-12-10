@@ -156,6 +156,13 @@ pub struct PresentationWorldStatus {
     pub simulation_lifecycle: Option<lunco_time::SimulationLifecycleTransition>,
     /// Simulation signals whose samples this World demands.
     pub signals_demanded: usize,
+    /// The transport rate this World presents, mirrored from the simulation.
+    pub transport_rate: Option<f64>,
+    /// Whether this World presents the simulation as paused.
+    pub transport_paused: bool,
+    /// Simulated seconds this World presented per wall second over the last
+    /// measured second, while the transport runs.
+    pub presented_rate: Option<f64>,
 }
 
 /// Simulation edges the presentation World observed from the feed.
@@ -1527,8 +1534,14 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
 /// `SimTick`, so its time spine derives the `WorldTime`, `CelestialTime` and
 /// `SimulationPresentationTime` the simulation derives at that tick, eased
 /// with the poses it presents. The recording clock's state lets a window
-/// recorder grant frames and capture each settled tick.
+/// recorder grant frames and capture each settled tick. The transport's
+/// mode and rate drive the presentation World's virtual clock as they drive
+/// the simulation's, so the window eases one simulated tick per tick at any
+/// rate, holds its poses while paused, and its controls and status show the
+/// simulation's transport; the window measures the achieved rate from the
+/// ticks it presents.
 fn mirror_clocks_to_presentation(app: &mut App) {
+    mirror_resource_to_presentation::<lunco_time::TimeTransport>(app);
     mirror_resource_to_presentation::<lunco_time::MissionClock>(app);
     mirror_resource_to_presentation::<lunco_time::RecordingClockState>(app);
     mirror_resource_to_presentation::<lunco_core_runtime::SimulationTimeline>(app);
@@ -2143,6 +2156,12 @@ impl Plugin for PresentationPlugin {
             return;
         }
         register_all_commands(app);
+        // Mirrored bodies, frames and replicas resolve the identities this
+        // World binds through the indexed entity registry.
+        lunco_api::add_plugin_once::<lunco_api::ApiEntityRegistryPlugin>(
+            app,
+            lunco_api::ApiEntityRegistryPlugin,
+        );
         app.init_resource::<lunco_api::ApiQueryRegistry>();
         app.world_mut()
             .resource_mut::<lunco_api::ApiQueryRegistry>()
@@ -2189,7 +2208,6 @@ impl Plugin for PresentationPlugin {
         .init_resource::<MirroredFrameError>()
         .init_resource::<MirroredPoses>()
         .init_resource::<SceneMountState>()
-        .init_resource::<lunco_api::ApiEntityRegistry>()
         .init_resource::<RequestedStall>()
         .init_resource::<FollowedStage>()
         .init_resource::<SimulationEdges>()
@@ -2240,7 +2258,10 @@ impl Plugin for PresentationPlugin {
                 .chain()
                 .run_if(presents_completed_tick),
         )
-        .add_systems(Last, report_presentation_status);
+        .add_systems(
+            Last,
+            (report_presentation_status, serve_requested_stall).chain(),
+        );
     }
 }
 
@@ -2288,6 +2309,22 @@ fn report_presentation_status(world: &mut World) {
     });
 }
 
+/// Serve a [`StallPresentationWorld`] at the end of the update that received
+/// it: whichever thread steps this App, the GUI's main loop or the scene-test
+/// presentation thread, blocks for the stall. The status reports the stall
+/// while it lasts.
+fn serve_requested_stall(world: &mut World) {
+    let Some(stall) = world.resource_mut::<RequestedStall>().0.take() else {
+        return;
+    };
+    world.resource_scope(|world, mut follower: Mut<FeedFollower>| {
+        follower.report_with(world, true);
+        std::thread::sleep(stall);
+        follower.stalls_completed += 1;
+        follower.report_with(world, false);
+    });
+}
+
 /// Whether the simulation end of the boundary is still open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresentationStep {
@@ -2300,7 +2337,6 @@ pub enum PresentationStep {
 /// A presentation `App` stepped by its caller.
 pub struct PresentationWorld {
     app: App,
-    stall: Option<Duration>,
 }
 
 impl PresentationWorld {
@@ -2325,7 +2361,7 @@ impl PresentationWorld {
         app.finish();
         app.cleanup();
         lunco_api::publish_window_served(app.world()).map_err(std::io::Error::other)?;
-        Ok(Self { app, stall: None })
+        Ok(Self { app })
     }
 
     /// The presentation `App`.
@@ -2334,43 +2370,13 @@ impl PresentationWorld {
     }
 
     /// Update the presentation `App`, which takes everything the feed
-    /// published and reports the status. A requested stall is returned by
-    /// [`Self::take_stall`] for the caller to serve.
+    /// published, reports the status and serves any requested stall.
     pub fn step(&mut self) -> PresentationStep {
         self.app.update();
-        let world = self.app.world_mut();
-        if world.resource::<FeedFollower>().closed {
+        if self.app.world().resource::<FeedFollower>().closed {
             return PresentationStep::Closed;
         }
-        if let Some(stall) = world.resource_mut::<RequestedStall>().0.take() {
-            self.stall = Some(stall);
-        }
         PresentationStep::Updated
-    }
-
-    /// The stall the feed requested, if any. The status reports the stall
-    /// until [`Self::end_stall`].
-    pub fn take_stall(&mut self) -> Option<Duration> {
-        let stall = self.stall.take()?;
-        self.report(true);
-        Some(stall)
-    }
-
-    /// Record that a stall from [`Self::take_stall`] has ended.
-    pub fn end_stall(&mut self) {
-        self.app
-            .world_mut()
-            .resource_mut::<FeedFollower>()
-            .stalls_completed += 1;
-        self.report(false);
-    }
-
-    fn report(&mut self, stalled: bool) {
-        self.app
-            .world_mut()
-            .resource_scope(|world, mut follower: Mut<FeedFollower>| {
-                follower.report_with(world, stalled);
-            });
     }
 }
 
@@ -2707,6 +2713,7 @@ impl FeedFollower {
         let ease_alpha = mirror
             .tick
             .map(|_| world.resource::<Time<Fixed>>().overstep_fraction_f64());
+        let transport = world.get_resource::<lunco_time::TimeTransport>();
         let status = PresentationWorldStatus {
             updates: self.updates,
             offered_generation: self.offered,
@@ -2738,6 +2745,13 @@ impl FeedFollower {
             signals_demanded: world
                 .get_resource::<MirroredSignalDemand>()
                 .map_or(0, |demand| demand.published.len()),
+            transport_rate: transport.map(|transport| transport.rate),
+            transport_paused: transport.is_some_and(|transport| !transport.is_running()),
+            presented_rate: transport.and_then(|transport| {
+                world
+                    .get_resource::<lunco_time::TransportThroughput>()
+                    .and_then(|throughput| throughput.achieved_rate(transport))
+            }),
         };
         self.status.force_push(status);
     }
@@ -2788,12 +2802,6 @@ impl PresentationThread {
                     if world.step() == PresentationStep::Closed {
                         return;
                     }
-                    if let Some(stall) = world.take_stall() {
-                        if !wait(stall) {
-                            return;
-                        }
-                        world.end_stall();
-                    }
                     if !wait(update_duration.saturating_sub(started.elapsed())) {
                         return;
                     }
@@ -2830,8 +2838,8 @@ pub struct StallPresentationWorld {
     pub seconds: f64,
 }
 
-/// A stall [`StallPresentationWorld`] requested, served by the thread that
-/// steps the presentation World after the update that received it.
+/// A stall [`StallPresentationWorld`] requested, served at the end of the
+/// update that received it.
 #[derive(Resource, Default)]
 struct RequestedStall(Option<Duration>);
 
@@ -2972,6 +2980,19 @@ impl lunco_api::ApiQueryProvider for PresentationWorldStatusProvider {
                     .map_or(ApiValue::Unit, |edge| ApiValue::str(edge.telemetry_name())),
             ),
             ("signals_demanded", count(status.signals_demanded)),
+            (
+                "transport_rate",
+                status
+                    .transport_rate
+                    .map_or(ApiValue::Unit, ApiValue::Float),
+            ),
+            ("transport_paused", ApiValue::Bool(status.transport_paused)),
+            (
+                "presented_rate",
+                status
+                    .presented_rate
+                    .map_or(ApiValue::Unit, ApiValue::Float),
+            ),
         ])))
     }
 }
