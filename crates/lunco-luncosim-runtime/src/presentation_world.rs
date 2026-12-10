@@ -1655,7 +1655,10 @@ enum MirrorSystems {
 
 /// Mirror the latest snapshot of the followed generation onto the entities
 /// bound to its body identities.
-fn take_latest_snapshot(world: &mut World) {
+fn take_latest_snapshot(
+    world: &mut World,
+    grids: &mut QueryState<Entity, With<lunco_spatial::WorldGrid>>,
+) {
     let (snapshot, followed, taken) = {
         let mirror = world.resource::<SnapshotMirror>();
         (
@@ -1672,26 +1675,27 @@ fn take_latest_snapshot(world: &mut World) {
     }
     // The presented tick: this World's time spine derives its clocks from it.
     world.resource_mut::<lunco_core_runtime::SimTick>().0 = snapshot.tick;
-    let mut entities = world.query::<(Entity, &GlobalEntityId)>();
-    let by_id: HashMap<GlobalEntityId, Entity> = entities
-        .iter(world)
-        .map(|(entity, id)| (*id, entity))
-        .collect();
+    let by_id = |world: &World, id: &GlobalEntityId| {
+        world.resource::<lunco_api::ApiEntityRegistry>().resolve(id)
+    };
     let mut mirrored = 0;
     for body in snapshot.bodies() {
-        let Some(&entity) = by_id.get(&body.id) else {
+        let Some(entity) = by_id(world, &body.id) else {
             continue;
         };
-        let mut entity = world.entity_mut(entity);
-        entity.insert(MirroredBody {
+        let state = MirroredBody {
             tick: snapshot.tick,
             position: body.position,
             rotation: body.rotation,
             linear_velocity: body.linear_velocity,
             angular_velocity: body.angular_velocity,
-        });
-        if !entity.contains::<TransformInterpolation>() {
+        };
+        let mut entity = world.entity_mut(entity);
+        if let Some(mut current) = entity.get_mut::<MirroredBody>() {
+            *current = state;
+        } else {
             entity.insert((
+                state,
                 TransformInterpolation,
                 lunco_usd_bevy_scene::UsdPoseExternal,
             ));
@@ -1700,13 +1704,10 @@ fn take_latest_snapshot(world: &mut World) {
     }
     let frame = match snapshot.physics_frame {
         SnapshotFrame::None => Err("the snapshot names no active physics frame".to_owned()),
-        SnapshotFrame::WorldGrid => {
-            let mut grids = world.query_filtered::<Entity, With<lunco_spatial::WorldGrid>>();
-            grids
-                .single(world)
-                .map_err(|error| format!("the presentation World has no single WorldGrid: {error}"))
-        }
-        SnapshotFrame::Identified(id) => by_id.get(&id).copied().ok_or_else(|| {
+        SnapshotFrame::WorldGrid => grids
+            .single(world)
+            .map_err(|error| format!("the presentation World has no single WorldGrid: {error}")),
+        SnapshotFrame::Identified(id) => by_id(world, &id).ok_or_else(|| {
             format!("the simulation physics frame {id:?} has no presentation entity")
         }),
         SnapshotFrame::Unidentified => {
@@ -1940,6 +1941,7 @@ impl Plugin for PresentationPlugin {
             stage_replacements: 0,
             stage_error: None,
             mounts_retired_at_transition: 0,
+            status_queries: None,
         })
         .init_resource::<MirroredFrameError>()
         .init_resource::<MirroredPoses>()
@@ -2153,6 +2155,22 @@ struct FeedFollower {
     stage_replacements: u64,
     stage_error: Option<String>,
     mounts_retired_at_transition: u64,
+    /// Queries the status report reads, kept across updates so each report
+    /// matches only the archetypes created since the previous one.
+    status_queries: Option<StatusQueries>,
+}
+
+#[allow(clippy::type_complexity)]
+struct StatusQueries {
+    roots: QueryState<(), With<UsdSceneRoot>>,
+    prims: QueryState<(&'static UsdPrimPath, Has<GlobalEntityId>)>,
+    eased: QueryState<
+        (
+            &'static bevy_transform_interpolation::TranslationEasingState,
+            &'static bevy_transform_interpolation::RotationEasingState,
+        ),
+        With<MirroredBody>,
+    >,
 }
 
 impl FeedFollower {
@@ -2411,22 +2429,21 @@ impl FeedFollower {
             .as_ref()
             .and_then(|scene| scene.stage.as_ref())
             .map(Handle::id);
-        let scene_roots = world
-            .query_filtered::<(), With<UsdSceneRoot>>()
-            .iter(world)
-            .count();
-        let mut prims = world.query::<(&UsdPrimPath, Has<GlobalEntityId>)>();
-        let (projected_prims, identities_bound) = prims
+        let queries = self.status_queries.get_or_insert_with(|| StatusQueries {
+            roots: world.query_filtered(),
+            prims: world.query(),
+            eased: world.query_filtered(),
+        });
+        let scene_roots = queries.roots.iter(world).count();
+        let (projected_prims, identities_bound) = queries
+            .prims
             .iter(world)
             .filter(|(prim, _)| Some(prim.stage_handle.id()) == stage)
             .fold((0, 0), |(projected, bound), (_, has_id)| {
                 (projected + 1, bound + usize::from(has_id))
             });
-        let mut eased = world.query_filtered::<(
-            &bevy_transform_interpolation::TranslationEasingState,
-            &bevy_transform_interpolation::RotationEasingState,
-        ), With<MirroredBody>>();
-        let eased_bodies = eased
+        let eased_bodies = queries
+            .eased
             .iter(world)
             .filter(|(translation, rotation)| {
                 translation.start.is_some()
