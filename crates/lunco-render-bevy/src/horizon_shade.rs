@@ -268,13 +268,12 @@ pub fn wire_terrain_materials(
             Without<RenderLayers>,
         ),
     >,
-    tile_materials: Query<
-        (
-            &lunco_terrain_surface::LodTileOf,
-            &MeshMaterial3d<ShaderMaterial>,
-        ),
-        Without<RenderLayers>,
-    >,
+    // Streamed tiles carry per-view render layers for visibility. Only the
+    // owning terrain's layers determine whether to project the scene Sun.
+    tile_materials: Query<(
+        &lunco_terrain_surface::LodTileOf,
+        &MeshMaterial3d<ShaderMaterial>,
+    )>,
     // The visible tile set is rebuilt from ECS every frame, but its grouping
     // buffers persist so streaming does not allocate a new map/vector set per
     // frame.
@@ -1126,6 +1125,7 @@ mod tests {
         app.world_mut().spawn((
             lunco_terrain_surface::LodTileOf(terrain),
             MeshMaterial3d(tile_handle.clone()),
+            RenderLayers::layer(64),
         ));
         app.update();
 

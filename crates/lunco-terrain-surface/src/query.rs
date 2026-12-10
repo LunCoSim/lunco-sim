@@ -797,7 +797,7 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                             // These bounded rows do not need CPU mesh payloads or GPU readback.
                             let draw_cover = if include_draw_cover {
                                 tiles.draw_tiles(camera).map(|draw| {
-                                    let mut nodes: Vec<_> = draw.filter_map(|(coord, entity, _, stitches)| {
+                                    let mut nodes: Vec<_> = draw.filter_map(|(coord, entity, morph_floor, stitches)| {
                                         let (resolution, half, current) = tiles.draw_lattice(camera, coord)?;
                                         let morph = tiles.draw_morph_band(camera, coord)?;
                                         let region = lunco_terrain_core::quadtree::Quadtree::new(half, coord.depth, 1.0, half).region(coord);
@@ -806,6 +806,7 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                                             "center_m": region.center, "half_extent_m": region.half,
                                             "spacing_m": region.side() / (resolution - 1) as f64,
                                             "current_lattice": current, "morph_band_m": morph,
+                                            "morph_floor": morph_floor,
                                             "stitch_edges": stitches,
                                         })))
                                     }).collect();

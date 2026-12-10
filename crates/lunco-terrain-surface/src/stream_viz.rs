@@ -1054,6 +1054,7 @@ struct TileSlot {
     /// The tile's selected morph-band end (parent refine range) — kept so a live
     /// quality-profile change can rebuild the right band material without re-selecting.
     morph_end: f32,
+    morph_step: u8,
     /// Whether this tile is currently VISIBLE. A tile can be resident but hidden:
     /// the coarse base is always resident, and only draws where the finer tile
     /// that should cover its area is not ready yet. Tracked so the `Visibility`
@@ -1079,7 +1080,17 @@ struct DrawPublicationEntry {
     coord: QuadCoord,
     entity: Entity,
     morph_end: f32,
+    morph_step: u8,
     stitch_edges: [f32; 4],
+}
+
+// Advance on the existing cover cadence. Quantized shared weights bound the
+// number of material variants and preserve the first parent-shaped frame.
+const HANDOFF_STEPS: u8 = 8;
+
+fn handoff_weight(step: u8) -> f32 {
+    let x = f32::from(step) / f32::from(HANDOFF_STEPS);
+    x * x * (3.0 - 2.0 * x)
 }
 
 fn publication_look_matches(
@@ -1090,6 +1101,8 @@ fn publication_look_matches(
     let (start, end, _) = snap_band(entry.morph_end, ratio);
     current.values().get("morph_start") == Some(&ParamValue::F32(start))
         && current.values().get("morph_end") == Some(&ParamValue::F32(end))
+        && current.values().get("morph_floor")
+            == Some(&ParamValue::F32(handoff_weight(entry.morph_step)))
         && current.values().get("stitch_edges") == Some(&ParamValue::Vec4(entry.stitch_edges))
 }
 
@@ -1105,6 +1118,11 @@ fn publication_look(
     let mut look = current.clone();
     set_param(&mut look, "morph_start", ParamValue::F32(start));
     set_param(&mut look, "morph_end", ParamValue::F32(end));
+    set_param(
+        &mut look,
+        "morph_floor",
+        ParamValue::F32(handoff_weight(entry.morph_step)),
+    );
     set_param(
         &mut look,
         "stitch_edges",
@@ -1252,6 +1270,59 @@ fn build_draw_partition(
     }
 }
 
+/// Fine children enter at their parent shape. Before a merge, keep the four
+/// outgoing children visible until they have reached that same shape.
+fn stage_draw_handoffs(
+    draw: &mut HashSet<QuadCoord>,
+    previous: &HashSet<QuadCoord>,
+    old_step: impl Fn(QuadCoord) -> u8,
+    advance: bool,
+    steps: &mut HashMap<QuadCoord, u8>,
+    merges: &mut Vec<QuadCoord>,
+) {
+    steps.clear();
+    merges.clear();
+    if previous.is_empty() {
+        return;
+    }
+    merges.extend(draw.iter().copied().filter(|coord| {
+        let children = coord.children();
+        children.iter().all(|child| previous.contains(child))
+            && children
+                .iter()
+                .any(|child| old_step(*child) < HANDOFF_STEPS)
+    }));
+    for &parent in merges.iter() {
+        draw.remove(&parent);
+        for child in parent.children() {
+            draw.insert(child);
+            steps.insert(
+                child,
+                (old_step(child) + u8::from(advance)).min(HANDOFF_STEPS),
+            );
+        }
+    }
+    if !merges.is_empty() && !valid_draw_partition(draw) {
+        // A neighboring split may depend on the delayed merge. Keep the
+        // already admitted topology while the merging children settle.
+        draw.clone_from(previous);
+    }
+    for &coord in draw.iter() {
+        steps.entry(coord).or_insert_with(|| {
+            if previous.contains(&coord) {
+                old_step(coord).saturating_sub(u8::from(advance))
+            } else if coord
+                .parent()
+                .is_some_and(|parent| previous.contains(&parent))
+            {
+                HANDOFF_STEPS
+            } else {
+                0
+            }
+        });
+    }
+}
+
 /// A publication is a complete, disjoint, edge-restricted root partition.
 fn valid_draw_partition(draw: &HashSet<QuadCoord>) -> bool {
     let Some(max_depth) = draw.iter().map(|coord| coord.depth).max() else {
@@ -1296,13 +1367,13 @@ fn publication_regresses_to_fallback(
     })
 }
 
-/// Return the four CDLOD edge-stitch bits for a drawn tile.  `draw` is a
-/// disjoint cover, so looking at the same-depth coordinate across each edge is
-/// sufficient: an ancestor there means that this tile is the finer side of a
-/// 2:1 boundary; a same-depth tile or descendants mean no stitch.  This is
-/// topology, not a distance heuristic, and therefore cannot drift as the
-/// camera or terrain scale changes.
-fn stitch_edges(coord: QuadCoord, draw: &HashSet<QuadCoord>) -> [f32; 4] {
+/// Return the four CDLOD edge weights. A coarse neighbor requires the parent
+/// lattice. A same-depth neighbor can require a temporary handoff floor.
+fn stitch_edges(
+    coord: QuadCoord,
+    draw: &HashSet<QuadCoord>,
+    steps: &HashMap<QuadCoord, u8>,
+) -> [f32; 4] {
     if coord.depth == 0 {
         return [0.0; 4];
     }
@@ -1349,6 +1420,10 @@ fn stitch_edges(coord: QuadCoord, draw: &HashSet<QuadCoord>) -> [f32; 4] {
     for (edge, neighbour) in neighbours.into_iter().enumerate() {
         let Some(neighbour) = neighbour else { continue };
         if draw.contains(&neighbour) {
+            // A same-depth neighbor shares the slower side's handoff on the
+            // common edge. This keeps a previously stitched edge in place
+            // while its new fine partner leaves the parent lattice.
+            result[edge] = handoff_weight(steps.get(&neighbour).copied().unwrap_or(0));
             continue;
         }
         let mut ancestor = neighbour.parent();
@@ -1395,7 +1470,7 @@ impl LodTiles {
     }
     pub(crate) fn tile_material_specs(
         &self,
-    ) -> impl Iterator<Item = (Entity, u32, f32, f32, [f32; 4])> + '_ {
+    ) -> impl Iterator<Item = (Entity, u32, f32, f32, f32, [f32; 4])> + '_ {
         self.views.values().flat_map(LodView::tile_material_specs)
     }
     fn invalidate_material_readiness(&mut self, entity: Entity) -> bool {
@@ -1416,7 +1491,14 @@ impl LodTiles {
                 .tiles
                 .iter()
                 .filter(|(_, slot)| slot.ready && slot.drawn)
-                .map(|(coord, slot)| (*coord, slot.entity, slot.morph_end, slot.stitch_edges)),
+                .map(|(coord, slot)| {
+                    (
+                        *coord,
+                        slot.entity,
+                        handoff_weight(slot.morph_step),
+                        slot.stitch_edges,
+                    )
+                }),
         )
     }
     pub(crate) fn draw_lattice(
@@ -1608,6 +1690,7 @@ struct LodView {
     /// until its complete successor partition passes stationary admission.
     pending_replacements: HashMap<QuadCoord, TileSlot>,
     presentation_pending: bool,
+    morphing: bool,
     presentation_wait: Option<(u64, String)>,
     morph_ratio: f32,
     r#gen: u32,
@@ -1751,6 +1834,7 @@ impl LodView {
     }
     fn latest_ready(&self) -> bool {
         !self.presentation_pending
+            && !self.morphing
             && self.transition_budget_floor.is_none()
             && self.selection_current()
             && self.selected_cover_status().complete
@@ -1905,12 +1989,15 @@ impl LodView {
             }
             if let Some(entry) = entry.filter(|entry| entry.entity == slot.entity) {
                 changed |= slot.morph_end.to_bits() != entry.morph_end.to_bits()
+                    || slot.morph_step != entry.morph_step
                     || slot.stitch_edges != entry.stitch_edges;
                 slot.morph_end = entry.morph_end;
+                slot.morph_step = entry.morph_step;
                 slot.stitch_edges = entry.stitch_edges;
             }
         }
         self.morph_ratio = morph_ratio;
+        self.morphing = candidate.iter().any(|entry| entry.morph_step != 0);
         self.presentation_pending = false;
         self.presentation_wait = None;
         if changed {
@@ -1979,7 +2066,7 @@ impl LodView {
     /// diagnostic mode cannot silently create a different material topology.
     pub(crate) fn tile_material_specs(
         &self,
-    ) -> impl Iterator<Item = (Entity, u32, f32, f32, [f32; 4])> + '_ {
+    ) -> impl Iterator<Item = (Entity, u32, f32, f32, f32, [f32; 4])> + '_ {
         self.tiles
             .iter()
             .chain(self.pending_replacements.iter())
@@ -1990,6 +2077,7 @@ impl LodView {
                     coord.depth as u32,
                     morph_start,
                     morph_end,
+                    handoff_weight(slot.morph_step),
                     slot.stitch_edges,
                 )
             })
@@ -3767,6 +3855,7 @@ pub(crate) fn tile_look(
         );
         set_param(&mut look, "morph_start", ParamValue::F32(morph_start));
         set_param(&mut look, "morph_end", ParamValue::F32(morph_end));
+        set_param(&mut look, "morph_floor", ParamValue::F32(0.0));
         set_param(
             &mut look,
             "stitch_edges",
@@ -3791,6 +3880,7 @@ pub(crate) fn tile_look(
     );
     set_param(&mut look, "morph_start", ParamValue::F32(morph_start));
     set_param(&mut look, "morph_end", ParamValue::F32(morph_end));
+    set_param(&mut look, "morph_floor", ParamValue::F32(0.0));
     set_param(
         &mut look,
         "stitch_edges",
@@ -4497,6 +4587,7 @@ impl TerrainStreamEnvironment<'_, '_> {
                 .map(|parent| parent.parent())
                 .hash(&mut signature);
             entry.morph_end.to_bits().hash(&mut signature);
+            entry.morph_step.hash(&mut signature);
             entry.stitch_edges.map(f32::to_bits).hash(&mut signature);
             match self.draw_geometry.get(entry.entity) {
                 Ok((mesh, look, transform, bounds)) => {
@@ -4573,6 +4664,7 @@ impl TerrainStreamEnvironment<'_, '_> {
                     envelope,
                     start,
                     end,
+                    handoff_weight(entry.morph_step),
                     entry.stitch_edges,
                     certificate,
                     bounds,
@@ -5560,6 +5652,8 @@ pub struct StreamScratch {
     /// The DRAW partition: exactly one tile per covered area — a ready wanted node,
     /// or a ready ancestor standing in for one that is not.
     draw: HashSet<QuadCoord>,
+    previous_draw: HashSet<QuadCoord>,
+    morph_steps: HashMap<QuadCoord, u8>,
     /// The always-resident coarse fallback, as a bake target.
     coarse: Vec<Selected>,
     bake_targets: Vec<Selected>,
@@ -5662,6 +5756,8 @@ pub fn update_lod_tiles(
         wanted,
         parent_fallbacks,
         draw,
+        previous_draw,
+        morph_steps,
         coarse,
         bake_targets,
         drop_covered,
@@ -6215,6 +6311,7 @@ pub fn update_lod_tiles(
                     let settled = !cover_committed
                         && !promoted_tiles
                         && !tiles.presentation_pending
+                        && !tiles.morphing
                         && tiles.pending_replacements.is_empty()
                         && tiles.morph_ratio.to_bits() == morph_ratio.to_bits()
                         && pending.is_empty()
@@ -6577,6 +6674,7 @@ pub fn update_lod_tiles(
                             morph_end: view_morph_end,
                             drawn: false,
                             ready: false,
+                            morph_step: 0,
                             stitch_edges: [0.0; 4],
                         },
                     ) {
@@ -6687,6 +6785,7 @@ pub fn update_lod_tiles(
                                 morph_end,
                                 drawn: false,
                                 ready: false,
+                                morph_step: 0,
                                 stitch_edges: [0.0; 4],
                             },
                         ) {
@@ -6842,14 +6941,43 @@ pub fn update_lod_tiles(
                 // The coarse base guarantees that walk terminates, which is what the old design
                 // lacked — it could only hold a trailing tile that happened to overlap, so panning
                 // somewhere new had nothing to fall back to and showed clear colour.
+                previous_draw.clear();
+                if !frozen {
+                    // The committed draw is already a valid partition. Skip
+                    // temporal handoffs across a generation or material reset.
+                    for (coord, slot) in tiles.tiles.iter().filter(|(_, slot)| slot.drawn) {
+                        if !slot.ready || slot.r#gen != cur_gen {
+                            previous_draw.clear();
+                            break;
+                        }
+                        previous_draw.insert(*coord);
+                    }
+                }
                 build_draw_partition(
                     sel.iter()
                         .map(|s| s.coord)
                         .chain(sel.is_empty().then_some(QuadCoord::ROOT)),
                     // RESIDENCY. A stale tile keeps drawing itself until its own re-bake
                     // replaces it in place — see this function's docs.
-                    |c| tiles.candidate_slot(&c).is_some(),
+                    |c| {
+                        tiles.candidate_slot(&c).is_some()
+                            && covering_depth(previous_draw, c).is_none_or(|depth| {
+                                c.depth == depth
+                                    || (c.depth == depth + 1
+                                        && c.parent().is_some_and(|parent| {
+                                            tiles.tiles[&parent].morph_step == 0
+                                        }))
+                            })
+                    },
                     draw,
+                    drop_covered,
+                );
+                stage_draw_handoffs(
+                    draw,
+                    previous_draw,
+                    |coord| tiles.tiles[&coord].morph_step,
+                    frame_driven || cadence.is_due(),
+                    morph_steps,
                     drop_covered,
                 );
 
@@ -6879,7 +7007,8 @@ pub fn update_lod_tiles(
                             coord: *coord,
                             entity: slot.entity,
                             morph_end: selected_ends.get(coord).copied().unwrap_or(slot.morph_end),
-                            stitch_edges: stitch_edges(*coord, draw),
+                            morph_step: morph_steps.get(coord).copied().unwrap_or(0),
+                            stitch_edges: stitch_edges(*coord, draw, morph_steps),
                         })
                     })
                     .collect();
@@ -6894,6 +7023,7 @@ pub fn update_lod_tiles(
                             slot.entity != entry.entity
                                 || !slot.drawn
                                 || slot.morph_end.to_bits() != entry.morph_end.to_bits()
+                                || slot.morph_step != entry.morph_step
                                 || slot.stitch_edges != entry.stitch_edges
                         })
                     });
@@ -7564,6 +7694,7 @@ mod draw_partition_tests {
                         },
                         ready: true,
                         drawn: true,
+                        morph_step: 0,
                         stitch_edges: [0.0; 4],
                     },
                 );
@@ -7667,6 +7798,7 @@ mod draw_partition_tests {
                 morph_end: 1.0e21,
                 ready: true,
                 drawn: true,
+                morph_step: 0,
                 stitch_edges: [0.0; 4],
             },
         );
@@ -7745,6 +7877,7 @@ mod draw_partition_tests {
                     resolution: 65,
                     half_extent: 500.0,
                     morph_end: 4.0,
+                    morph_step: 0,
                     stitch_edges: [0.0; 4],
                     ready: true,
                     drawn: false
@@ -7758,6 +7891,7 @@ mod draw_partition_tests {
             resolution: 65,
             half_extent: 500.0,
             morph_end: 12.0,
+            morph_step: 0,
             stitch_edges: [1.0, 0.0, 1.0, 0.0],
         }];
         let before = view.draw_revision;
@@ -7827,6 +7961,7 @@ mod draw_partition_tests {
             resolution: root.resolution,
             half_extent: root.half_extent,
             morph_end: root.morph_end,
+            morph_step: 0,
             stitch_edges: root.stitch_edges,
         }];
         let committed = view.publish_draw_partition(&candidate, view.morph_ratio, true);
@@ -7901,6 +8036,7 @@ mod draw_partition_tests {
             resolution: 3,
             half_extent: 1.0,
             morph_end: 12.0,
+            morph_step: 0,
             stitch_edges: [1.0, 0.0, 0.0, 1.0],
         };
         let look = ShaderLook::new("inline-test.wesl").with("unchanged", ParamValue::F32(7.0));
@@ -9413,6 +9549,52 @@ mod draw_partition_tests {
     }
 
     #[test]
+    fn draw_handoffs_reveal_children_and_hold_a_merge_until_they_match_the_parent() {
+        let root = QuadCoord::ROOT;
+        let children = HashSet::from(root.children());
+        let mut draw = children.clone();
+        let mut steps = HashMap::new();
+        let mut merges = Vec::new();
+        stage_draw_handoffs(
+            &mut draw,
+            &HashSet::from([root]),
+            |_| 0,
+            true,
+            &mut steps,
+            &mut merges,
+        );
+        assert_eq!(draw, children);
+        assert!(steps.values().all(|step| *step == HANDOFF_STEPS));
+
+        stage_draw_handoffs(
+            &mut draw,
+            &children,
+            |_| HANDOFF_STEPS,
+            true,
+            &mut steps,
+            &mut merges,
+        );
+        assert!(steps.values().all(|step| *step == HANDOFF_STEPS - 1));
+
+        draw = HashSet::from([root]);
+        stage_draw_handoffs(&mut draw, &children, |_| 0, true, &mut steps, &mut merges);
+        assert_eq!(draw, children);
+        assert!(steps.values().all(|step| *step == 1));
+
+        draw = HashSet::from([root]);
+        stage_draw_handoffs(
+            &mut draw,
+            &children,
+            |_| HANDOFF_STEPS,
+            true,
+            &mut steps,
+            &mut merges,
+        );
+        assert_eq!(draw, HashSet::from([root]));
+        assert_eq!(steps[&root], 0);
+    }
+
+    #[test]
     fn tile_prefetch_stays_one_level_beyond_the_ready_frontier() {
         let parent = QuadCoord::ROOT.children()[0];
         let grandchild = parent.children()[0];
@@ -9866,6 +10048,7 @@ mod draw_partition_tests {
                 morph_end: f32::INFINITY,
                 drawn: true,
                 ready: true,
+                morph_step: 0,
                 stitch_edges: [0.0; 4],
             },
         );
@@ -10069,6 +10252,7 @@ mod draw_partition_tests {
                 morph_end: f32::INFINITY,
                 drawn: true,
                 ready: true,
+                morph_step: 0,
                 stitch_edges: [0.0; 4],
             },
         );
@@ -10126,6 +10310,7 @@ mod draw_partition_tests {
                 morph_end: f32::INFINITY,
                 drawn: true,
                 ready: true,
+                morph_step: 0,
                 stitch_edges: [0.0; 4],
             },
         );
@@ -10166,6 +10351,7 @@ mod draw_partition_tests {
                 morph_end: f32::INFINITY,
                 drawn: false,
                 ready: false,
+                morph_step: 0,
                 stitch_edges: [0.0; 4],
             },
         );
@@ -10179,6 +10365,7 @@ mod draw_partition_tests {
                 morph_end: 0.0,
                 drawn: false,
                 ready: false,
+                morph_step: 0,
                 stitch_edges: [0.0; 4],
             },
         );
@@ -10207,6 +10394,7 @@ mod draw_partition_tests {
                 morph_end: f32::INFINITY,
                 drawn: true,
                 ready: true,
+                morph_step: 0,
                 stitch_edges: [0.0; 4],
             },
         );
@@ -10239,6 +10427,7 @@ mod draw_partition_tests {
                 morph_end: f32::INFINITY,
                 drawn: true,
                 ready: true,
+                morph_step: 0,
                 stitch_edges: [0.0; 4],
             },
         );
@@ -10276,9 +10465,16 @@ mod draw_partition_tests {
         // This leaf touches the root's north and west DEM boundaries. Those
         // edges have no neighbour and must never be treated as seams; only the
         // two interior edges face the coarser root stand-in.
-        assert_eq!(stitch_edges(c(1, 0, 0), &draw), [0.0, 1.0, 0.0, 1.0]);
-        assert_eq!(stitch_edges(c(1, 1, 1), &draw), [1.0, 0.0, 1.0, 0.0]);
-        assert_eq!(stitch_edges(QuadCoord::ROOT, &draw), [0.0; 4]);
+        let steps = HashMap::new();
+        assert_eq!(
+            stitch_edges(c(1, 0, 0), &draw, &steps),
+            [0.0, 1.0, 0.0, 1.0]
+        );
+        assert_eq!(
+            stitch_edges(c(1, 1, 1), &draw, &steps),
+            [1.0, 0.0, 1.0, 0.0]
+        );
+        assert_eq!(stitch_edges(QuadCoord::ROOT, &draw, &steps), [0.0; 4]);
     }
 
     #[test]
@@ -11174,6 +11370,7 @@ mod draw_partition_tests {
                     morph_end: 0.0,
                     drawn: true,
                     ready: true,
+                    morph_step: 0,
                     stitch_edges: [0.0; 4],
                 },
             );
@@ -11462,6 +11659,7 @@ mod draw_partition_tests {
                 morph_end: 10.0,
                 ready: true,
                 drawn: true,
+                morph_step: 0,
                 stitch_edges: [0.0; 4],
             },
         );

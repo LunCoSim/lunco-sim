@@ -11,7 +11,7 @@ import bevy_pbr::render::{
 import super::horizon_march::terrain_horizon_visibility;
 import super::lunar_brdf::regolith_factor;
 import super::regolith_detail::{apply_regolith_detail_normal, regolith_detail_sun_visibility, regolith_detail_tone, sample_regolith_detail};
-import super::terrain_surface::{decode_dem_normal, dem_normal_to_world, terrain_set_sun_response, terrain_detail_normal_to_world, terrain_detail_position, terrain_continuation_gradients, terrain_continuation_weight, terrain_local_overlap_weight, terrain_map_weights, terrain_authored_normal_weight, terrain_relief_residual, terrain_surface_occlusion, surface_annotation_tints, SurfaceAnnotationTints};
+import super::terrain_surface::{decode_dem_normal, dem_normal_to_world, terrain_set_sun_response, terrain_detail_normal_to_world, terrain_detail_position, terrain_continuation_gradients, terrain_continuation_weight, terrain_local_overlap_weight, terrain_finite_detail_weight, terrain_map_weights, terrain_authored_normal_weight, terrain_relief_residual, terrain_surface_occlusion, surface_annotation_tints, SurfaceAnnotationTints};
 
 //!@capability lunco.surface-annotations.v1
 //! Layered lunar terrain material — `regolith.wesl` + non-destructive map layers.
@@ -116,6 +116,7 @@ import super::terrain_surface::{decode_dem_normal, dem_normal_to_world, terrain_
 //!@default relief_phase 0,0
 //!@default morph_start  1.0e20
 //!@default morph_end    1.0e21
+//!@default morph_floor 0
 //!@default stitch_edges 0,0,0,0
 // `info:wesl:vertexAsset` can pair this fragment with `terrain_geomorph.wesl`.
 // Both stages therefore declare this exact uniform ABI; the cross-file contract
@@ -185,6 +186,7 @@ struct Material {
     detail_ao_weight: f32,
     relief_page: vec4<f32>, // centre XZ, half extent, texel spacing in metres
     relief_phase: vec2<f32>, // exact wrapped chunk origin, supplied by atlas owner
+    morph_floor: f32, // terrain publication handoff on the parent lattice
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(16)
@@ -253,6 +255,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     var local_overlap_weight = local_map_weight;
     @if((VERTEX_UVS_A)) local_overlap_weight = terrain_local_overlap_weight(
         in.uv, mat.terrain_half_extent, mat.site_blend_widths_m, mat.regional_uv_scale);
+    var finite_detail_weight = 1.0;
+    @if((VERTEX_UVS_A)) if (mat.terrain_geometry_on > 0.5 && mat.regional_uv_scale <= 0.0) {
+        finite_detail_weight = terrain_finite_detail_weight(in.uv);
+    }
     var regional_sample = vec4(0.0);
     @if((VERTEX_UVS_A)) if (mat.regional_albedo_on > 0.5) {
         let regional_uv = (in.uv - vec2(0.5)) * mat.regional_uv_scale + vec2(0.5);
@@ -304,10 +310,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         mat.weight_ao,
         mat.weight_normal,
     );
-    @if((VERTEX_UVS_A)) let map_weight_normal = map_weights.x * local_overlap_weight;
+    @if((VERTEX_UVS_A)) let relief_weight = local_overlap_weight * finite_detail_weight;
+    @if((VERTEX_UVS_A)) let map_weight_normal = map_weights.x * relief_weight;
     @if((VERTEX_UVS_A)) let map_weight_rough = map_weights.y * local_map_weight;
     @if((VERTEX_UVS_A)) let map_weight_ao = map_weights.z * local_map_weight;
-    @if((VERTEX_UVS_A)) let map_weight_tone = map_weights.w * local_map_weight;
+    @if((VERTEX_UVS_A)) let map_weight_tone = map_weights.w * local_map_weight * finite_detail_weight;
     @if((VERTEX_UVS_A)) var map_ao = 1.0;
     // Albedo is already a linear material colour. The asset pipeline separates
     // source-image illumination from local surface detail before writing this
@@ -386,7 +393,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
             // the coarser site map instead of filtering unresident atlas edges.
             let chunk_span = page_half * 0.25;
             let coarse_fade = 1.0 - smoothstep(chunk_span * 0.25, chunk_span * 0.5, pw);
-            let page_weight = raster_weight * edge_weight * local_overlap_weight * coarse_fade;
+            let page_weight = raster_weight * edge_weight * relief_weight * coarse_fade;
             if (page_weight > 0.0) {
                 let encoded = textureSampleGrad(terrain_relief_tex, detail_sampler, atlas_uv, page_dx, page_dy).xyz;
                 var page_n = dem_normal_to_world(encoded, in.instance_index);
@@ -418,16 +425,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // surface: mip filtering removes each band continuously as it drops below a
     // pixel, so near and far ground share one appearance without band fades.
     let regolith = mat.regolith_detail_on > 0.5;
-    let detail_albedo_weight = select(clamp(mat.detail_albedo_weight, 0.0, 1.0), 1.0, regolith);
-    let detail_normal_strength = select(mat.detail_normal_strength, 1.0, regolith);
-    let detail_rough_weight = select(clamp(mat.detail_rough_weight, 0.0, 1.0), 1.0, regolith);
-    let detail_ao_weight = select(clamp(mat.detail_ao_weight, 0.0, 1.0), 1.0, regolith);
+    let detail_albedo_weight = select(clamp(mat.detail_albedo_weight, 0.0, 1.0), 1.0, regolith) * finite_detail_weight;
+    let detail_normal_strength = select(mat.detail_normal_strength, 1.0, regolith) * finite_detail_weight;
+    let detail_rough_weight = select(clamp(mat.detail_rough_weight, 0.0, 1.0), 1.0, regolith) * finite_detail_weight;
+    let detail_ao_weight = select(clamp(mat.detail_ao_weight, 0.0, 1.0), 1.0, regolith) * finite_detail_weight;
     let with_normal = detail_normal_strength > 0.0;
     let with_surface = detail_rough_weight > 0.0 || detail_ao_weight > 0.0;
     let sw = mat.sun_dir_world;
     var detail_sun_vis = 1.0;
     if (detail_albedo_weight > 0.0 || with_normal || with_surface) {
-        let detail_uv = vec2(detail_p.x, -detail_p.z) / max(mat.detail_tile_size_m, 0.001);
+        let detail_span = max(mat.detail_tile_size_m, 0.001);
+        let detail_uv = vec2(detail_p.x, -detail_p.z) / detail_span;
         let detail = sample_regolith_detail(detail_albedo_tex, detail_normal_tex,
             detail_surface_tex, detail_sampler, detail_uv, dpdx(detail_uv), dpdy(detail_uv),
             with_normal, with_surface);
@@ -437,9 +445,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         if (with_surface) {
             roughness = clamp(mix(roughness, detail.surface.r, detail_rough_weight), 0.05, 1.0);
             @if((VERTEX_UVS_A)) map_ao *= mix(1.0, detail.surface.g, detail_ao_weight);
-            // Only the synthesized regolith stores a horizon in the surface raster.
-            if (regolith && dot(sw, sw) > 0.25) {
-                detail_sun_vis = regolith_detail_sun_visibility(detail, n, axis_x, normalize(sw));
+            // The horizon test thresholds filtered slopes. Fade its contrast
+            // once a pixel spans several clods to avoid speckling distant ground.
+            let horizon_weight = finite_detail_weight * (1.0 - smoothstep(0.1, 0.5, pw / detail_span));
+            if (regolith && horizon_weight > 0.0 && dot(sw, sw) > 0.25) {
+                detail_sun_vis = mix(1.0,
+                    regolith_detail_sun_visibility(detail, n, axis_x, normalize(sw)), horizon_weight);
             }
         }
         if (with_normal) {
@@ -484,7 +495,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         shadow_cache, shadow_sampler, mat.shadow_cache_on, height_map, in.uv, mat.sun_dir,
         mat.sun_tan_radius, mat.horizon_march, mat.hf_size, mat.hf_res);
     terrain_set_sun_response(
-        &pbr_input, mat.sun_dir_world, lunar_k, sun_vis, local_map_weight);
+        &pbr_input, mat.sun_dir_world, lunar_k, sun_vis, local_map_weight * finite_detail_weight);
     var color = pbr_functions::apply_pbr_lighting(pbr_input);
 
     // ── Overlay plane (UNLIT, doc 18 §4): the mineral/classification drape

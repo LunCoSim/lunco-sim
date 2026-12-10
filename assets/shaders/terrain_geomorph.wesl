@@ -86,6 +86,7 @@ struct Material {
     detail_ao_weight: f32,
     relief_page: vec4<f32>,
     relief_phase: vec2<f32>,
+    morph_floor: f32,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
@@ -106,7 +107,7 @@ struct GeoVertex {
 // The same morph/stitch law is used by the color, depth, normal, and shadow
 // passes. `eye` is the viewing camera, including in Bevy's shadow views.
 fn morph_weight(vertex: GeoVertex, world_position: vec3<f32>, eye: vec3<f32>) -> f32 {
-    return terrain_morph_weight(world_position, eye, mat.morph_start, mat.morph_end,
+    return terrain_morph_weight(world_position, eye, mat.morph_start, mat.morph_end, mat.morph_floor,
         vertex.edge_mask, mat.stitch_edges);
 }
 

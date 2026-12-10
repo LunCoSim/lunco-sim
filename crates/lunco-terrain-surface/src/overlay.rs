@@ -256,7 +256,8 @@ pub fn sync_terrain_overlay(
         let terrains = look_queries.p0();
         let mut updates = Vec::new();
         for (tiles, height_field, maps, authored, shadow, template) in terrains.iter() {
-            for (entity, depth, morph_start, morph_end, stitch_edges) in tiles.tile_material_specs()
+            for (entity, depth, morph_start, morph_end, morph_floor, stitch_edges) in
+                tiles.tile_material_specs()
             {
                 let mut replacement = crate::stream_viz::tile_look(
                     template,
@@ -272,6 +273,7 @@ pub fn sync_terrain_overlay(
                     &diagnostic,
                     u,
                 );
+                replacement.set_value("morph_floor", ParamValue::F32(morph_floor));
                 replacement.set_value("stitch_edges", ParamValue::Vec4(stitch_edges));
                 updates.push((entity, replacement, u.mode > 0.5));
             }
