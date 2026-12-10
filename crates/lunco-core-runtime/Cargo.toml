@@ -6,7 +6,9 @@ license.workspace = true
 description = "Bevy runtime schedules and scene-scoped engine resources for LunCoSim"
 
 [dependencies]
-bevy = { workspace = true }
+# `sysinfo_plugin` names Bevy's process-memory diagnostic read by the health
+# snapshot; it samples nothing on targets sysinfo does not support.
+bevy = { workspace = true, features = ["sysinfo_plugin"] }
 lunco-core = { path = "../lunco-core" }
 serde = { workspace = true }
 crossbeam-channel.workspace = true

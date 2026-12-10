@@ -16,6 +16,7 @@ mod backend;
 mod camera_image;
 mod data_texture;
 mod gpu_culling;
+mod gpu_memory;
 pub mod horizon_shade;
 mod light_transform_safety;
 pub mod link_beams;
@@ -129,6 +130,7 @@ pub struct LuncoRenderPlugin;
 impl Plugin for LuncoRenderPlugin {
     fn build(&self, app: &mut App) {
         camera_image::build(app);
+        gpu_memory::install(app);
         if !app.is_plugin_added::<lunco_materials::LuncoImagePlugin>() {
             app.add_plugins(lunco_materials::LuncoImagePlugin);
         }

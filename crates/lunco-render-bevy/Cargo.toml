@@ -45,6 +45,8 @@ lunco-terrain-surface = { path = "../lunco-terrain-surface" }
 # Feed the terrain shader from the environment's horizon heightfield and shadow cache.
 lunco-environment = { path = "../lunco-environment" }
 lunco-core = { path = "../lunco-core" }
+# Owns the engine-health contract that names the GPU memory diagnostic.
+lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-spatial = { path = "../lunco-spatial" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }
 # the raw ray query — the sensing is physics (it must run headless, so

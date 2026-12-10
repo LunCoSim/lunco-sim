@@ -141,6 +141,13 @@ fn publish_engine_health_exposure(
     if let Some(raw_frame_time_ms) = engine.raw_frame_time_ms {
         surface.property("frame_time_raw_ms", raw_frame_time_ms);
     }
+    // Unmeasurable memory stays absent, never 0.
+    if let Some(gib) = engine.process_memory_gib {
+        surface.property("process_memory_gib", gib);
+    }
+    if let Some(gib) = engine.gpu_memory_gib {
+        surface.property("gpu_memory_gib", gib);
+    }
     if let Some(step_time_ms) = physics.step_time_ms {
         surface.property("physics_step_ms", step_time_ms);
         surface.property("physics_step_number", physics.step_number as f64);

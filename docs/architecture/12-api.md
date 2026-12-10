@@ -39,7 +39,8 @@ Together with `CosimStatus` participant sizes they describe what each frame is
 asked to do, separately from how long it takes.
 
 `EnginePerformance` exposes the core runtime's bounded render-frame history,
-latest FPS/frame diagnostics, retained capacity and process-scoped sample counter.
+latest FPS/frame diagnostics, process and GPU memory (`()` when unmeasurable),
+retained capacity and process-scoped sample counter.
 Use this render-cadence query for frame distributions, including while simulation
 is paused. `PhysicsPerformance` reports completed native physics steps;
 `SimulationTimingProfile` reports fixed-loop service and retained demand. Their
