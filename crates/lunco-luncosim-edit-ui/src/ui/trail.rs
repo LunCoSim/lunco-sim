@@ -28,11 +28,20 @@ pub struct VehicleTrailSettings {
     /// Default retains about 16 km at the unchanged half-metre spacing.
     /// Valid range 2..=32768; overflow retires only the oldest recorded points.
     pub max_points_per_wheel: usize,
+    /// Reflectance of contact-disturbed soil. RGB is the albedo the mark
+    /// tends toward; alpha is how strongly a fully covered fragment takes it.
+    /// Terrain stamps blend it into the ground albedo before lighting, so the
+    /// mark keeps the scene's sun, shadow and horizon response.
+    pub mark_color: LinearRgba,
+    /// Inward edge feather as a fraction of the wheel width.
+    pub mark_edge_softness: f64,
 }
 impl Default for VehicleTrailSettings {
     fn default() -> Self {
         Self {
             max_points_per_wheel: 32768,
+            mark_color: LinearRgba::new(0.02, 0.02, 0.02, 0.6),
+            mark_edge_softness: 0.12,
         }
     }
 }
@@ -761,12 +770,12 @@ fn static_support_runs<'a>(
     runs
 }
 
-fn trail_look() -> PbrLook {
+fn trail_look(settings: &VehicleTrailSettings) -> PbrLook {
     PbrLook {
         // Contact-disturbed soil is a neutral dark mark, including the live
         // endpoint under a stationary wheel. Both terrain stamps and support
         // ribbons consume this same look.
-        base_color: LinearRgba::new(0.06, 0.06, 0.06, 0.32),
+        base_color: settings.mark_color,
         emissive: LinearRgba::BLACK,
         alpha: SurfaceAlpha::Blend,
         unlit: true,
@@ -779,6 +788,7 @@ fn trail_look() -> PbrLook {
 /// Consume stable contact-segment edits without reconstructing or hashing history.
 fn sync_ground_trail_annotations(
     active_frame: Res<ActivePhysicsFrame>,
+    settings: Res<VehicleTrailSettings>,
     mut histories: Query<(Entity, &mut VehicleTrailHistory)>,
     existing: Query<(Entity, &VehicleTrailVisual, &ChildOf)>,
     mut annotations: Query<&mut SurfaceCurveAnnotation>,
@@ -823,13 +833,18 @@ fn sync_ground_trail_annotations(
                     let Ok(mut annotation) = annotations.get_mut(entity) else {
                         continue;
                     };
-                    let changed = !updates.is_empty() || annotation.width_m != lane.width;
+                    let edge_softness = lane.width * settings.mark_edge_softness;
+                    let changed = !updates.is_empty()
+                        || annotation.width_m != lane.width
+                        || annotation.color != settings.mark_color
+                        || annotation.edge_softness_m != edge_softness;
                     if !changed {
                         continue;
                     }
                     let annotation_data = annotation.bypass_change_detection();
                     annotation_data.width_m = lane.width;
-                    annotation_data.edge_softness_m = lane.width * 0.25;
+                    annotation_data.color = settings.mark_color;
+                    annotation_data.edge_softness_m = edge_softness;
                     let mut valid = true;
                     for (id, pair) in updates {
                         if let Some(pair) = pair {
@@ -853,14 +868,10 @@ fn sync_ground_trail_annotations(
                         commands.entity(entity).try_despawn();
                     }
                 } else {
-                    let mut annotation = SurfaceCurveAnnotation::new(
-                        terrain,
-                        true,
-                        lane.width,
-                        trail_look().base_color,
-                    );
+                    let mut annotation =
+                        SurfaceCurveAnnotation::new(terrain, true, lane.width, settings.mark_color);
                     annotation.receives_lighting = true;
-                    annotation.edge_softness_m = lane.width * 0.25;
+                    annotation.edge_softness_m = lane.width * settings.mark_edge_softness;
                     let mut valid = true;
                     // A source is created from its first pending contacts. A frame
                     // change resets history, so no historical replay is needed.
@@ -904,6 +915,7 @@ fn sync_ground_trail_annotations(
 /// Rebuild the ribbon meshes of chunks changed since the last sync.
 pub(crate) fn sync_vehicle_trail_visuals(
     mut projection: ResMut<TrailVisualProjection>,
+    settings: Res<VehicleTrailSettings>,
     existing_query: Query<(Entity, &VehicleTrailVisual, &ChildOf, Option<&Mesh3d>)>,
     grids: Query<&big_space::prelude::Grid>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -984,7 +996,7 @@ pub(crate) fn sync_vehicle_trail_visuals(
                 *old = mesh;
                 commands.entity(*entity).try_insert((
                     marker,
-                    trail_look(),
+                    trail_look(&settings),
                     cell,
                     Transform::from_translation(local),
                 ));
@@ -996,7 +1008,7 @@ pub(crate) fn sync_vehicle_trail_visuals(
             commands.spawn((
                 marker,
                 Mesh3d(meshes.add(mesh)),
-                trail_look(),
+                trail_look(&settings),
                 cell,
                 Transform::from_translation(local),
                 GlobalTransform::default(),

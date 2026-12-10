@@ -408,6 +408,9 @@ there is no interpolation between takeoff and landing. Frame changes start new
 history, and `SceneTeardown` removes history and disposable render entities.
 The full width is the realized wheel's authored width, with a half-width
 conversion only at the static-support ribbon builder's rendering boundary.
+`VehicleTrailSettings.mark_color` and `mark_edge_softness` own the mark's
+look: terrain stamps and support ribbons read the same values, and a change
+restyles existing terrain sources on their next sync.
 
 DEM lanes use the same `SurfaceCurveAnnotation` owner as routes. Explicit
 independent segments preserve contact breaks, and one streaming source per
