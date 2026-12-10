@@ -434,6 +434,14 @@ Placement modes:
 - `dock_panel` uses the workbench's authoritative `PanelRects` plus an inset;
 - `window` uses logical-point width/height, a corner/center anchor, and an offset.
 
+CSS `px` and manifest geometry are logical points: one point is the window
+scale factor times the operator's interface scale
+(`workbench_appearance.interface_scale`, Settings ▸ Appearance, or
+`SetInterfaceScale`). Never enlarge authored sizes for a high-density screen.
+`InspectRuntimeHuds` returns `rect` in points plus `scale` and
+`physical_rect`; pass `physical_rect` as a `CaptureScreenshot` `region`. See
+[units and interface scale](../../docs/architecture/runtime-authored-ui.md#units-and-interface-scale).
+
 Only a `window` surface may set `draggable: true`. The primary-button drag
 stores a finite logical top-left override by stable surface id, clamps it to
 the live target after resize/DPI changes, and persists it in the active Twin's

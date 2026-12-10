@@ -670,7 +670,9 @@ has a lifecycle generation without a mounted payload; use `scene_mounted` to
 choose scene-dependent presentation. Definitions contain:
 
 - Required `id`, `title`, `description`, and `interaction` (`editor` or
-  `simulation`). Local ids use ASCII letters, digits, `_` and `-`.
+  `simulation`). Local ids use ASCII letters, digits, `_` and `-`. Start `title`
+  with a one-glyph icon from the UI font and a space (`⚙ Systems`), hidden
+  tasks included.
 - Optional `left`, `left_bottom`, `center`, `right`, `right_bottom`, and
   `bottom` arrays of exact singleton panel ids.
 - Optional `instances`: `{ kind, instance, slot }` records, with slots `left`,
@@ -788,6 +790,18 @@ pub trait Panel: Send + Sync + 'static {
 }
 ```
 
+A panel with nothing to show renders the shared
+`lunco_workbench_widgets::empty_state`: a painted icon, a title naming the
+state, one line of guidance, and up to three actions that dispatch typed
+commands (for example `OpenTwin` with an empty path, which opens the folder
+picker). An empty panel is a state, not an error, and never appears beside a
+loading spinner. Log panels pass a `LogEmptyState` to
+`lunco_ui::log::render_log_view`, which draws it with the same widget. Start
+surfaces use the same `action_row` buttons. Every
+control that can be disabled chains `on_disabled_hover_text` with its reason,
+because egui hides `on_hover_text` on disabled widgets;
+`scripts/check_disabled_reasons.sh` enforces this.
+
 The center is empty when no center panel or document is open. Closing the last
 center tab leaves the scene or canvas area visible without a tab strip. Reopen a
 panel from View; its declared slot is restored while open documents remain
@@ -806,6 +820,15 @@ opt-in for egui developer diagnostics. Debug builds expose it under Settings →
 Appearance. The shell synchronizes both light and dark styles on every context
 after context initialization and before egui begins a pass; widget-ID and
 alignment warning outlines must not appear during ordinary panel interaction.
+
+`WorkbenchAppearanceSettings::interface_scale` is the single interface-scale
+preference: a multiplier on the operating-system scale factor, default `1.0`
+(follow the system), range 0.5–3.0. Settings → Appearance offers presets, egui's
+Ctrl + / Ctrl − zoom edits the same value, and `SetInterfaceScale { scale }`
+sets it from the API. The shell applies it as the primary egui context's zoom
+and publishes `InterfaceScale`, which the retained runtime UI applies as Bevy's
+`UiScale`; see
+[runtime UI units](runtime-authored-ui.md#units-and-interface-scale).
 
 A panel's default slot derives from its `default_slot()` (and `id` substring conventions — e.g. an `id` containing `"inspector"` auto-docks right):
 

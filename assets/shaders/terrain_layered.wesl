@@ -350,14 +350,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
             clamp(mat.site_weight_ao, 0.0, 1.0) * site_material_weight,
         );
     }
-    // Preserve mesh relief finer than an authored normal raster's texels.
-    // Recover the detail's tangent slope around the geometric normal, then
-    // project it onto the selected landform normal without erasing grain.
+    // Select the landform normal. Mesh relief finer than an authored normal
+    // raster's texels stays with the geometric normal, and the repeatable
+    // detail normal is applied on top of the result below.
     let geometric_n = normalize(in.world_normal);
     let normal_variation = length(fwidth(geometric_n));
     @if((VERTEX_UVS_A)) {
         let n_baked = dem_normal_to_world(map_n.xyz, in.instance_index);
-        let detail_slope = geometric_n - n / max(dot(n, geometric_n), 1e-4);
         let normal_size = textureDimensions(normal_tex);
         let normal_texel_m = 2.0 * mat.terrain_half_extent
             / f32(min(normal_size.x, normal_size.y));
@@ -408,8 +407,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
                 landform_n = normalize(mix(landform_n, page_n, page_weight));
             }
         }
-        let landform_slope = detail_slope - landform_n * dot(detail_slope, landform_n);
-        n = normalize(landform_n - landform_slope);
+        n = landform_n;
     }
     // The derived normal's alpha carries the same DEM-anchored relief tone as
     // the streamed path. Authored normal maps intentionally do not supply it.
@@ -439,9 +437,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         if (with_surface) {
             roughness = clamp(mix(roughness, detail.surface.r, detail_rough_weight), 0.05, 1.0);
             @if((VERTEX_UVS_A)) map_ao *= mix(1.0, detail.surface.g, detail_ao_weight);
-            if (dot(sw, sw) > 0.25) {
-                detail_sun_vis = mix(1.0,
-                    regolith_detail_sun_visibility(detail, n, axis_x, normalize(sw)), detail_ao_weight);
+            // Only the synthesized regolith stores a horizon in the surface raster.
+            if (regolith && dot(sw, sw) > 0.25) {
+                detail_sun_vis = regolith_detail_sun_visibility(detail, n, axis_x, normalize(sw));
             }
         }
         if (with_normal) {

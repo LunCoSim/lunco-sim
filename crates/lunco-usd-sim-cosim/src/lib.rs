@@ -725,6 +725,7 @@ fn reset_standalone_modelica_projection(
                 lunco_modelica_runtime::ModelicaResolvedInterface,
                 SimComponent,
                 UsdInputDefaults,
+                UsdProgramParameters,
                 DeclaredOutputPorts,
                 UsdModelicaSchedule,
                 ModelicaSignalLayout,
@@ -1057,7 +1058,12 @@ fn report_python_unavailable(
         .collect::<Vec<_>>()
         .join(", ");
     warn!(
-        "[usd-cosim] {count} Python program(s) in this scene are inert: the Python runtime is unavailable; affected prims: {examples}"
+        "[usd-cosim] skipping {count} Python program(s): {}; affected prims: {examples}",
+        if cfg!(feature = "python") {
+            "the Python runtime could not be loaded"
+        } else {
+            "this build has no Python support (built without the `python` feature)"
+        }
     );
 }
 
@@ -1647,6 +1653,21 @@ fn process_usd_cosim_prim_read(
         // driver) is somebody else's to run.
         _ => return,
     };
+    // Typed Modelica parameters (`parameters:<name>`) are static modifications
+    // of this program's model instance, read with the rule set shared with
+    // network members and scene validation. They are compiled into the
+    // instance; a later change recompiles the program.
+    let program_parameters =
+        match lunco_usd_bevy_core::program::authored_modelica_parameters(reader, sdf_path) {
+            Ok(values) if python_path.is_some() && !values.is_empty() => Err(format!(
+                "{}: parameters:* are Modelica parameters, and a Python program has none",
+                prim_path.path
+            )),
+            Ok(values) => program_parameter_bindings(&values)
+                .map(|_| values)
+                .map_err(|error| format!("{}: {error}", prim_path.path)),
+            Err(issues) => Err(program_parameter_issue_text(&issues)),
+        };
     let (mut inputs, mut outputs) = declared_interface(reader, sdf_path);
     if inputs.is_empty() && outputs.is_empty() {
         let model_name = modelica_path.as_deref().map_or_else(
@@ -1721,8 +1742,9 @@ fn process_usd_cosim_prim_read(
             )
             .map_err(|error| format!("{}: invalid program source: {error}", prim_path.path))
         })
-        .and_then(|path| communication_period_result.map(|period| (path, period)));
-    let (source_load_path, communication_period_secs) = match admitted_source {
+        .and_then(|path| communication_period_result.map(|period| (path, period)))
+        .and_then(|(path, period)| program_parameters.map(|parameters| (path, period, parameters)));
+    let (source_load_path, communication_period_secs, program_parameters) = match admitted_source {
         Ok(value) => value,
         Err(reason) => {
             let model_name = modelica_path
@@ -1775,6 +1797,7 @@ fn process_usd_cosim_prim_read(
             python_unavailable.paths.insert(prim_path.path.clone());
             commands.entity(entity).try_insert((
                 lunco_core_session::NotPredictable,
+                readiness::OptionalRuntimeUnavailable,
                 SimComponent {
                     model_name: format!("Python:{asset_path}"),
                     inputs: inputs.into(),
@@ -1899,6 +1922,9 @@ fn process_usd_cosim_prim_read(
         commands
             .entity(entity)
             .try_insert(lunco_port_core::PortSurfacePending);
+        commands
+            .entity(entity)
+            .try_insert(UsdProgramParameters(program_parameters));
         commands.entity(entity).try_insert(PendingModelicaSource {
             handle: asset_server.load(source_load_path.clone()),
             asset_path: lunco_assets_core::asset_path::anchor_of(&source_load_path),
@@ -2135,6 +2161,7 @@ fn dispatch_admitted_modelica_sources(
         Option<&UsdInputDefaults>,
         Option<&UsdModelicaSchedule>,
         Option<&ResolvedUsdModelicaInterface>,
+        Option<&UsdProgramParameters>,
     )>,
     sources: Res<Assets<ModelicaSource>>,
     asset_server: Res<AssetServer>,
@@ -2160,9 +2187,20 @@ fn dispatch_admitted_modelica_sources(
     // Sorting by prim path makes the order a property of the SCENE rather than
     // of the ECS, which is what a deterministic runner needs.
     let mut pending: Vec<_> = q.iter_mut().collect();
-    pending.sort_unstable_by(|(_, _, a, _, _, _, _), (_, _, b, _, _, _, _)| a.path.cmp(&b.path));
+    pending
+        .sort_unstable_by(|(_, _, a, _, _, _, _, _), (_, _, b, _, _, _, _, _)| a.path.cmp(&b.path));
 
-    for (entity, pending, _prim_path, mut component, usd_defaults, schedule, resolved) in pending {
+    for (
+        entity,
+        pending,
+        _prim_path,
+        mut component,
+        usd_defaults,
+        schedule,
+        resolved,
+        parameters,
+    ) in pending
+    {
         // Bail loud if the asset failed to load — without this the
         // entity stays Pending forever and the user sees nothing.
         if asset_server.load_state(&pending.handle).is_failed() {
@@ -2181,7 +2219,7 @@ fn dispatch_admitted_modelica_sources(
             continue;
         };
         if !resolved.matches(pending.session_id, &pending.asset_path, &src.text)
-            || !resolved.matches_authored(usd_defaults)
+            || !resolved.matches_authored(usd_defaults, parameters)
         {
             reject_modelica_source(
                 &mut commands,
@@ -2193,6 +2231,13 @@ fn dispatch_admitted_modelica_sources(
             continue;
         }
         let model_name = resolved.outcome.interface.model_name.clone();
+        let parameter_overrides = match resolved.parameter_overrides() {
+            Ok(values) => values,
+            Err(error) => {
+                reject_modelica_source(&mut commands, &mut notices, entity, &mut component, error);
+                continue;
+            }
+        };
 
         let (connected_inputs, admission_error) = match admissions.get(&entity).map(|a| &a.inputs) {
             Some(Ok(Some(inputs))) => (inputs.clone(), None),
@@ -2271,7 +2316,9 @@ fn dispatch_admitted_modelica_sources(
                         doc_uri: resolved.outcome.doc_uri.clone(),
                         extra_sources: Vec::new(),
                         expected_library_revision: Some(resolved.outcome.library_revision),
-                        parameter_overrides: Vec::new(),
+                        // Authored program parameters are instance
+                        // modifications, structural ones included.
+                        parameter_overrides,
                         authored_bindings,
                         initial_inputs,
                         initial_state_values,
@@ -2553,6 +2600,110 @@ pub(crate) fn wrap_modelica_into_simcomponent(
 #[derive(Component, Debug, Clone, Default)]
 pub struct UsdInputDefaults(pub HashMap<String, f64>);
 
+/// Typed `parameters:<name>` authored on a standalone Modelica program prim.
+///
+/// They are modifications of the model instance, applied by the compiler the
+/// way `extends <Class>(name = value, ...)` would apply them, structural
+/// (`Evaluate = true`) parameters included. The checked interface verifies
+/// every name and type; a changed opinion recompiles the program through
+/// [`request_modelica_parameter_recompile`]. Generated network members keep
+/// their parameters in the generated source instead.
+#[derive(Component, Debug, Clone, Default, PartialEq)]
+pub struct UsdProgramParameters(
+    pub std::collections::BTreeMap<String, lunco_usd_bevy_core::program::ModelicaParameterValue>,
+);
+
+impl UsdProgramParameters {
+    /// Numeric compiler bindings of the authored values, in name order.
+    pub fn bindings(&self) -> Result<Vec<(String, f64)>, String> {
+        program_parameter_bindings(&self.0)
+    }
+}
+
+/// Convert authored program parameters to the compiler's numeric binding
+/// transport. Integer and Boolean keep their exact value; the checked
+/// interface later verifies that each one names a parameter of that type.
+/// A String parameter cannot travel through the numeric binding and is
+/// refused rather than dropped.
+pub fn program_parameter_bindings(
+    values: &std::collections::BTreeMap<
+        String,
+        lunco_usd_bevy_core::program::ModelicaParameterValue,
+    >,
+) -> Result<Vec<(String, f64)>, String> {
+    use lunco_usd_bevy_core::program::ModelicaParameterValue as V;
+    values
+        .iter()
+        .map(|(name, value)| match value {
+            V::Real(value) => Ok((name.clone(), *value)),
+            V::Integer(value) => Ok((name.clone(), f64::from(*value))),
+            V::Boolean(value) => Ok((name.clone(), f64::from(u8::from(*value)))),
+            V::String(_) => Err(format!(
+                "parameters:{name} is a String; a standalone Modelica program takes numeric \
+                 (Integer, Real, Boolean) parameters only"
+            )),
+        })
+        .collect()
+}
+
+fn program_parameter_issue_text(
+    issues: &[lunco_usd_bevy_core::program::ProgramSourceIssue],
+) -> String {
+    issues
+        .iter()
+        .map(|issue| format!("{}: {}", issue.property, issue.message))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Check authored program parameters against the checked Modelica interface:
+/// each name must be a declared scalar parameter, and the USD type must be its
+/// Modelica type (`int` for Integer, `bool` for Boolean, `double`/`float` for
+/// Real; an `int` is also accepted for a Real, as in a Modelica modifier).
+pub(crate) fn check_program_parameters_against_interface(
+    parameters: &UsdProgramParameters,
+    interface: &lunco_modelica_ast::resolved_interface::ResolvedModelicaInterface,
+) -> Result<(), String> {
+    use lunco_modelica_ast::resolved_interface::ModelicaScalarType as T;
+    use lunco_usd_bevy_core::program::ModelicaParameterValue as V;
+    for (name, value) in &parameters.0 {
+        let Some(declaration) = interface.declarations.get(name) else {
+            return Err(format!(
+                "parameters:{name} names no declaration of `{}`",
+                interface.model_name
+            ));
+        };
+        if !declaration.is_parameter {
+            return Err(format!(
+                "parameters:{name} names `{name}` of `{}`, which is not a parameter",
+                interface.model_name
+            ));
+        }
+        let matches = matches!(
+            (value, declaration.scalar_type),
+            (V::Integer(_), Some(T::Integer | T::Real))
+                | (V::Real(_), Some(T::Real))
+                | (V::Boolean(_), Some(T::Boolean))
+        );
+        if !matches {
+            let declared = match declaration.scalar_type {
+                Some(T::Integer) => "Integer (author `int`)",
+                Some(T::Real) => "Real (author `double`)",
+                Some(T::Boolean) => "Boolean (author `bool`)",
+                Some(T::String) => "String",
+                Some(T::Enumeration) => "an enumeration",
+                None => "not a scalar",
+            };
+            return Err(format!(
+                "parameters:{name} is authored as {}, but `{}` declares it {declared}",
+                value.modelica_type(),
+                interface.model_name
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Let the Modelica backend react when an authored model state revision changes.
 ///
 /// The authoring layer publishes only the generic revision. This backend then
@@ -2560,14 +2711,16 @@ pub struct UsdInputDefaults(pub HashMap<String, f64>);
 /// changed, sends the participant through the same pending-source/compile
 /// boundary as initial admission. Generated network roots are deliberately
 /// excluded because their `GeneratedModelicaSource` projection owns that
-/// lifecycle. A changed runtime `input Real` remains a live value.
+/// lifecycle. A changed runtime `input Real` remains a live value. A changed
+/// `parameters:*` opinion ([`UsdProgramParameters`]) always recompiles.
 pub(crate) fn request_modelica_parameter_recompile(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut q: Query<
         (
             Entity,
-            &UsdInputDefaults,
+            Option<&UsdInputDefaults>,
+            Option<Ref<UsdProgramParameters>>,
             &mut ModelicaModel,
             &mut ModelicaVariables,
             &mut SimComponent,
@@ -2580,14 +2733,18 @@ pub(crate) fn request_modelica_parameter_recompile(
         ),
     >,
 ) {
-    for (entity, defaults, mut model, mut variables, mut component) in &mut q {
-        let parameter_changed = defaults.0.iter().any(|(name, value)| {
-            model.compiled_variables.parameters().contains(name)
-                && model
-                    .parameters
-                    .get(name)
-                    .is_none_or(|current| current.to_bits() != value.to_bits())
-        });
+    for (entity, defaults, program_parameters, mut model, mut variables, mut component) in &mut q {
+        let parameter_changed = defaults
+            .into_iter()
+            .flat_map(|d| &d.0)
+            .any(|(name, value)| {
+                model.compiled_variables.parameters().contains(name)
+                    && model
+                        .parameters
+                        .get(name)
+                        .is_none_or(|current| current.to_bits() != value.to_bits())
+            })
+            || program_parameters.is_some_and(|p| p.is_changed() && !p.is_added());
         if !parameter_changed || model.source_uri.is_empty() {
             continue;
         }
@@ -2639,6 +2796,104 @@ pub(crate) fn request_modelica_parameter_recompile(
             session_id,
             resume_after_compile,
         });
+    }
+}
+
+/// A `parameters:*` edit on a Modelica program prim belongs to the program,
+/// not to the generic subtree projection: it changes the compiled instance.
+pub(crate) fn claims_program_parameter_edit(
+    reader: &dyn UsdReadObject,
+    prim: &SdfPath,
+    attribute: &str,
+) -> bool {
+    attribute.starts_with(lunco_usd_bevy_core::program::MODELICA_PARAMETER_PREFIX)
+        && reader.has_api_schema(prim, "LunCoProgramAPI")
+        && lunco_usd_bevy_core::program::resolve_program(reader, prim).is_ok_and(|program| {
+            program.backend == lunco_usd_bevy_core::program::ProgramBackend::Modelica
+        })
+}
+
+/// Re-read the composed `parameters:*` of every edited standalone Modelica
+/// program. A changed, valid set replaces [`UsdProgramParameters`] and
+/// advances the model state revision, which recompiles the program through
+/// [`request_modelica_parameter_recompile`]. An invalid set stops the program
+/// with the authoring error instead of running on the old values. Members of
+/// a generated network carry no [`UsdProgramParameters`]; their network
+/// projection owns their parameters.
+pub(crate) fn refresh_program_parameters(
+    world: &mut World,
+    stage: AssetId<UsdStageAsset>,
+    changes: &lunco_usd_bevy_core::live_edit::UsdPropertyChanges,
+) {
+    let mut updates = Vec::new();
+    {
+        let Some(index) = world.get_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+        else {
+            return;
+        };
+        let Some(canonical) = world
+            .get_non_send::<CanonicalStages>()
+            .and_then(|stages| stages.get(stage))
+        else {
+            return;
+        };
+        let view = canonical.view();
+        for prim in changes.keys() {
+            let read = lunco_usd_bevy_core::program::authored_modelica_parameters(&view, prim)
+                .map_err(|issues| program_parameter_issue_text(&issues))
+                .and_then(|values| {
+                    program_parameter_bindings(&values)
+                        .map(|_| values)
+                        .map_err(|error| format!("{prim}: {error}"))
+                });
+            for entity in index.in_stage(stage, prim.as_str()) {
+                updates.push((*entity, read.clone()));
+            }
+        }
+    }
+    for (entity, read) in updates {
+        if lunco_usd_bevy_scene::is_preview_only_entity(world, entity) {
+            continue;
+        }
+        let Ok(mut live) = world.get_entity_mut(entity) else {
+            continue;
+        };
+        if live.contains::<GeneratedModelicaSource>() {
+            continue;
+        }
+        let Some(current) = live.get::<UsdProgramParameters>() else {
+            continue;
+        };
+        match read {
+            Ok(values) => {
+                if current.0 == values {
+                    continue;
+                }
+                live.insert(UsdProgramParameters(values));
+                let mut revision = live
+                    .get::<lunco_core::ModelStateRevision>()
+                    .copied()
+                    .unwrap_or_default();
+                revision.advance();
+                live.insert(revision);
+            }
+            Err(error) => {
+                if let Some(mut model) = live.get_mut::<ModelicaModel>() {
+                    model.last_error = Some(error.clone());
+                    model.paused = true;
+                    model.is_stepping = false;
+                }
+                if let Some(mut component) = live.get_mut::<SimComponent>() {
+                    component.status = SimStatus::Error(error.clone());
+                    component.is_stepping = false;
+                }
+                error!("[usd-cosim] {error}");
+                world.write_message(lunco_modelica_runtime::ModelicaNotice {
+                    level: lunco_modelica_runtime::NoticeLevel::Error,
+                    text: error,
+                });
+            }
+        }
     }
 }
 
@@ -2919,6 +3174,14 @@ impl Plugin for UsdSimCosimPlugin {
                 None,
                 wiring::refresh_program_inputs,
             ));
+        app.world_mut()
+            .resource_mut::<lunco_usd_bevy_core::live_edit::UsdLiveEditRegistry>()
+            .register(lunco_usd_bevy_core::live_edit::UsdLiveEditOwner::new(
+                "usd-sim-cosim.program-parameters",
+                claims_program_parameter_edit,
+                None,
+                refresh_program_parameters,
+            ));
         // USD source-load and contract failures use the same core notice stream as
         // the Modelica compiler, so the workbench console has one observable error
         // surface. `add_message` is idempotent when the Modelica plugin registered
@@ -3195,6 +3458,170 @@ impl Plugin for UsdSimCosimPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lunco_usd_bevy_core::program::ModelicaParameterValue as P;
+
+    fn checked_interface(
+        declarations: &[(
+            &str,
+            Option<lunco_modelica_ast::resolved_interface::ModelicaScalarType>,
+            bool,
+        )],
+    ) -> lunco_modelica_ast::resolved_interface::ResolvedModelicaInterface {
+        use lunco_modelica_ast::resolved_interface::*;
+        ResolvedModelicaInterface {
+            model_name: "HallLines".into(),
+            declarations: declarations
+                .iter()
+                .map(|(name, scalar_type, is_parameter)| {
+                    (
+                        (*name).to_string(),
+                        ModelicaScalarDeclaration {
+                            scalar_type: *scalar_type,
+                            causality: if *is_parameter {
+                                ModelicaCausality::None
+                            } else {
+                                ModelicaCausality::Input
+                            },
+                            variability: if *is_parameter {
+                                ModelicaVariability::Parameter
+                            } else {
+                                ModelicaVariability::Continuous
+                            },
+                            is_parameter: *is_parameter,
+                            is_tunable: false,
+                            source_edit_error: None,
+                            observable: false,
+                            description: None,
+                            unit: None,
+                            display_unit: None,
+                            minimum: None,
+                            maximum: None,
+                        },
+                    )
+                })
+                .collect(),
+            input_groups: Vec::new(),
+        }
+    }
+
+    fn parameters(values: &[(&str, P)]) -> UsdProgramParameters {
+        UsdProgramParameters(
+            values
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), value.clone()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn program_parameters_become_exact_numeric_compiler_bindings() {
+        let authored = parameters(&[
+            ("binMovers", P::Integer(1)),
+            ("cardErrorRate", P::Real(0.02)),
+            ("guided", P::Boolean(true)),
+        ]);
+        assert_eq!(
+            authored.bindings().unwrap(),
+            vec![
+                ("binMovers".to_string(), 1.0),
+                ("cardErrorRate".to_string(), 0.02),
+                ("guided".to_string(), 1.0),
+            ]
+        );
+        let text = parameters(&[("label", P::String("x".into()))]);
+        assert!(
+            text.bindings()
+                .unwrap_err()
+                .contains("numeric (Integer, Real, Boolean) parameters only")
+        );
+    }
+
+    #[test]
+    fn program_parameters_must_match_the_checked_declarations() {
+        use lunco_modelica_ast::resolved_interface::ModelicaScalarType as T;
+        let interface = checked_interface(&[
+            ("binMovers", Some(T::Integer), true),
+            ("cardErrorRate", Some(T::Real), true),
+            ("guided", Some(T::Boolean), true),
+            ("autoDosing", Some(T::Real), false),
+        ]);
+        let accepted = parameters(&[
+            ("binMovers", P::Integer(1)),
+            ("cardErrorRate", P::Real(0.02)),
+            ("guided", P::Boolean(false)),
+        ]);
+        check_program_parameters_against_interface(&accepted, &interface).unwrap();
+        // An int is a valid Real modifier, as in Modelica.
+        check_program_parameters_against_interface(
+            &parameters(&[("cardErrorRate", P::Integer(0))]),
+            &interface,
+        )
+        .unwrap();
+        let unknown = check_program_parameters_against_interface(
+            &parameters(&[("binMover", P::Integer(1))]),
+            &interface,
+        )
+        .unwrap_err();
+        assert!(
+            unknown.contains("names no declaration of `HallLines`"),
+            "{unknown}"
+        );
+        let input = check_program_parameters_against_interface(
+            &parameters(&[("autoDosing", P::Real(1.0))]),
+            &interface,
+        )
+        .unwrap_err();
+        assert!(input.contains("which is not a parameter"), "{input}");
+        let real_for_integer = check_program_parameters_against_interface(
+            &parameters(&[("binMovers", P::Real(1.0))]),
+            &interface,
+        )
+        .unwrap_err();
+        assert!(
+            real_for_integer.contains("authored as Real")
+                && real_for_integer.contains("Integer (author `int`)"),
+            "{real_for_integer}"
+        );
+        let bool_for_real = check_program_parameters_against_interface(
+            &parameters(&[("cardErrorRate", P::Boolean(true))]),
+            &interface,
+        )
+        .unwrap_err();
+        assert!(
+            bool_for_real.contains("Real (author `double`)"),
+            "{bool_for_real}"
+        );
+    }
+
+    #[test]
+    fn only_parameter_edits_on_modelica_programs_are_claimed() {
+        let recipe = lunco_usd_compose::recipe::StageRecipe::from_source(
+            "claims.usda",
+            "#usda 1.0\n\
+def Scope \"Model\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
+    uniform token info:implementationSource = \"sourceAsset\"\n\
+    uniform asset info:sourceAsset = @Model.mo@\n\
+    int parameters:n = 2\n\
+}\n\
+def Scope \"Script\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
+    uniform token info:implementationSource = \"sourceAsset\"\n\
+    uniform asset info:sourceAsset = @task.rhai@\n\
+}\n",
+        );
+        let stage = lunco_usd_bevy_stage::compose::build_stage_with_resolver(&recipe)
+            .expect("claims stage")
+            .0;
+        let view = lunco_usd_bevy_stage::view::StageView::new(&stage);
+        let model = SdfPath::new("/Model").unwrap();
+        let script = SdfPath::new("/Script").unwrap();
+        assert!(claims_program_parameter_edit(&view, &model, "parameters:n"));
+        assert!(!claims_program_parameter_edit(&view, &model, "inputs:u"));
+        assert!(!claims_program_parameter_edit(
+            &view,
+            &script,
+            "parameters:n"
+        ));
+    }
     use crate::sync::{
         copy_modelica_input_values, event_rising_edge, modelica_status, parse_event_severity,
     };

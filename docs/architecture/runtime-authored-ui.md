@@ -941,6 +941,51 @@ startup, a zero-sized target is ignored until the primary window has valid
 dimensions; this prevents top-center surfaces from appearing at a temporary
 negative position.
 
+### Units and interface scale
+
+Every length a surface author writes is a **logical point**: CSS `px` in
+templates and stylesheets (font sizes, paddings, borders, gaps, radii) and the
+manifest's `width`, `height`, `offset`, `inset`, `resize_min_size`,
+`width_px` and `max_height_px`. One point is
+
+```text
+physical pixels per point = window scale factor × interface scale
+```
+
+The window scale factor is the operating system's (Bevy's
+`Window::scale_factor`). The interface scale is the operator's single
+preference, `workbench_appearance.interface_scale` in `settings.json`
+(default `1.0`, which follows the system; range 0.5–3.0). Change it in
+**Settings ▸ Appearance ▸ Interface scale**, with egui's Ctrl + / Ctrl −, or
+with the `SetInterfaceScale { scale }` API command; all three edit and persist
+the same value. There is no HUD-only scale.
+
+`lunco-workbench` owns the setting and publishes it as
+`lunco_workbench_core::presentation::InterfaceScale`. The workbench applies it
+as the primary egui context's zoom factor; `lunco-workbench-runtime-ui` applies
+it as Bevy's `UiScale`, which Bevy folds into
+`ComputedUiRenderTargetInfo::scale_factor` and `ComputedNode`. The egui chrome
+and the retained HUD therefore measure in the same points, and:
+
+- placement resolves against the live target in points
+  (`physical size / (window scale × UiScale)`), so an authored window is
+  shrunk and clamped to the real window at any scale;
+- `runtime_ui_input_rect` returns points, which is the primary egui context's
+  space used by the scene pick gate, dropdown anchors and keyboard focus;
+- pointer drag deltas arrive in window points and are divided by `UiScale`
+  once, so a dragged card follows the pointer;
+- the scene-label overlay is an unzoomed egui context; label occlusion
+  converts HUD rectangles with `runtime_ui_rect_in_window_points`;
+- `InspectRuntimeHuds` reports each rendered surface's `rect` in points,
+  its `scale` (physical pixels per point) and `physical_rect`, which is the
+  `CaptureScreenshot` `region` for that surface; the payload's `ui_scale` is
+  the live `UiScale`.
+
+Placement is recomputed every frame from the live target, so moving the window
+to a monitor with another scale factor, or changing the interface scale,
+re-lays out every surface without a reload. Offscreen recording hosts have no
+workbench and keep the system scale.
+
 Use the workbench for the editor shell, docking tree, rich text/code editors,
 large inspectors, and controls that need semantics not provided by this small
 runtime layer. Use runtime HTML/CSS for authored application or Twin

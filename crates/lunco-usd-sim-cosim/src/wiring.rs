@@ -496,7 +496,12 @@ pub(super) fn settle_binding_epoch(
     // (`PendingUsdJoint`, wheel wiring, and differential wiring), so omitting
     // them here does not weaken the binding transaction.
     models: Query<(Option<&ModelicaModel>, Option<&SimComponent>), With<UsdSourcedCosim>>,
+    // A network root becomes `DomainNetworkProjectionPending` only when
+    // budgeted discovery classifies it. Unclassified candidates keep the
+    // epoch open so a wire to a root's not-yet-generated port stays pending
+    // instead of becoming a terminal missing-port fault.
     domain_projections: Query<(), With<lunco_usd_sim_domain::DomainNetworkProjectionPending>>,
+    domain_discovery: Res<lunco_usd_sim_domain::PendingDomainProjectionCandidates>,
     connections: Query<(), With<SimConnection>>,
     mut dirty: ResMut<BindingEpochDirty>,
     mut revision: ResMut<lunco_cosim_core::BindingRevision>,
@@ -509,6 +514,7 @@ pub(super) fn settle_binding_epoch(
         && joints.is_empty()
         && differentials.is_empty()
         && domain_projections.is_empty()
+        && !domain_discovery.discovery_open()
         && models_terminal;
     if settled {
         dirty.0 = false;

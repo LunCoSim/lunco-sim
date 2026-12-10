@@ -130,7 +130,11 @@ impl Panel for InspectorPanel {
         // user toggle.
         crate::ui::doc_pin::render_pin_header(ui, ctx, crate::ui::doc_pin::PinKind::Inspector);
         let Some(doc_id) = crate::ui::doc_pin::resolved_inspector_doc_ctx(ctx) else {
-            placeholder(ui, "No active document.");
+            crate::ui::panels::no_model_open(
+                ui,
+                ctx,
+                "Open or create a model to edit its components' parameters.",
+            );
             return;
         };
 
@@ -174,7 +178,7 @@ impl Panel for InspectorPanel {
         let Some((node_id, node_kind, node_origin)) = primary else {
             match selection_kind {
                 "edge" => placeholder(ui, "Wire editing not supported yet."),
-                _ => placeholder(ui, "Select a node on the canvas."),
+                _ => nothing_selected(ui),
             }
             return;
         };
@@ -189,7 +193,7 @@ impl Panel for InspectorPanel {
         }
 
         let Some(instance_name) = node_origin else {
-            placeholder(ui, "Select a node on the canvas.");
+            nothing_selected(ui);
             return;
         };
 
@@ -331,10 +335,15 @@ impl Panel for InspectorPanel {
                             .filter(|draft| draft.field == field && draft.authored == *v)
                             .map(|draft| draft.value.clone())
                             .unwrap_or_else(|| v.clone());
-                        let resp = ui.add_enabled(
-                            !read_only,
-                            lunco_workbench_widgets::text_editor::singleline(&mut buf).id(field),
-                        );
+                        let resp = ui
+                            .add_enabled(
+                                !read_only,
+                                lunco_workbench_widgets::text_editor::singleline(&mut buf)
+                                    .id(field),
+                            )
+                            .on_disabled_hover_text(
+                                "Read-only library class: duplicate it to the workspace to edit",
+                            );
                         if let Some(d) = param_desc.get(k) {
                             resp.clone().on_hover_text(d);
                         }
@@ -377,13 +386,23 @@ impl Panel for InspectorPanel {
     }
 }
 
+fn nothing_selected(ui: &mut egui::Ui) {
+    lunco_workbench_widgets::empty_state(
+        ui,
+        lunco_workbench_widgets::UiIcon::Info,
+        "No component selected",
+        "Click a component on the diagram canvas to edit its parameters.",
+        &[],
+    );
+}
+
 fn placeholder(ui: &mut egui::Ui, msg: &str) {
     ui.vertical_centered(|ui| {
         ui.add_space(20.0);
         ui.label(
             egui::RichText::new(msg)
                 .italics()
-                .color(egui::Color32::GRAY),
+                .color(lunco_theme::active(ui.ctx()).tokens.text_subdued),
         );
     });
 }

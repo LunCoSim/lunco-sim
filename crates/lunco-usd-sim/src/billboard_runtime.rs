@@ -14,6 +14,7 @@ pub(crate) fn claims_edit(_reader: &dyn UsdReadObject, _prim: &SdfPath, attribut
             | "lunco:billboard:text"
             | "lunco:billboard:offsetY"
             | "lunco:billboard:fadeEnd"
+            | "lunco:billboard:occlude"
     )
 }
 
@@ -53,10 +54,14 @@ pub(crate) fn read_billboard(
     if fade_end <= 0.0 {
         return Err(invalid);
     }
+    let occlude = read_authored_bool_strict(reader, prim, "lunco:billboard:occlude")
+        .map_err(|_| invalid)?
+        .unwrap_or(default.occlude);
     Ok(Some(UsdBillboard {
         template,
         offset_y,
         fade_end,
+        occlude,
     }))
 }
 
@@ -122,5 +127,66 @@ pub(crate) fn refresh_prims(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_billboard;
+    use lunco_usd_bevy_scene::billboard::UsdBillboard;
+    use lunco_usd_bevy_stage::canonical::CanonicalStage;
+    use lunco_usd_compose::recipe::StageRecipe;
+    use openusd::sdf::Path as SdfPath;
+
+    fn read(body: &str) -> Result<Option<UsdBillboard>, (&'static str, &'static str)> {
+        let source = format!(
+            "#usda 1.0\ndef Xform \"Label\" (prepend apiSchemas = [\"LunCoBillboardAPI\"])\n{{\n{body}\n}}\n"
+        );
+        let stage = CanonicalStage::from_recipe(&StageRecipe::from_source("label.usda", &source))
+            .expect("billboard fixture composes");
+        read_billboard(&stage.view(), &SdfPath::new("/Label").expect("label path"))
+    }
+
+    #[test]
+    fn occlusion_is_off_unless_authored() {
+        let label = read("bool lunco:billboard = true")
+            .expect("valid billboard")
+            .expect("enabled billboard");
+        assert!(!label.occlude);
+    }
+
+    #[test]
+    fn authored_occlusion_is_read() {
+        let label = read("bool lunco:billboard = true\nbool lunco:billboard:occlude = true")
+            .expect("valid billboard")
+            .expect("enabled billboard");
+        assert!(label.occlude);
+        let label = read("bool lunco:billboard = true\nbool lunco:billboard:occlude = false")
+            .expect("valid billboard")
+            .expect("enabled billboard");
+        assert!(!label.occlude);
+    }
+
+    #[test]
+    fn malformed_occlusion_is_rejected() {
+        assert_eq!(
+            read("bool lunco:billboard = true\nstring lunco:billboard:occlude = \"yes\"")
+                .expect_err("a string is not a boolean")
+                .0,
+            "billboard-contract"
+        );
+    }
+
+    #[test]
+    fn occlusion_edits_are_claimed_by_the_billboard_owner() {
+        let source = "#usda 1.0\ndef Xform \"Label\"\n{\n}\n";
+        let stage = CanonicalStage::from_recipe(&StageRecipe::from_source("label.usda", source))
+            .expect("fixture composes");
+        let path = SdfPath::new("/Label").expect("label path");
+        assert!(super::claims_edit(
+            &stage.view(),
+            &path,
+            "lunco:billboard:occlude"
+        ));
     }
 }

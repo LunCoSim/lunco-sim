@@ -40,10 +40,10 @@ pub struct JointedWheelTire {
     pub slip_stiffness: f64,
     /// Standard PhysX lateral stiffness graph evaluated at the full wheel load.
     pub lateral_stiffness_graph: TireLateralStiffnessGraph,
-    /// Lower edge of the authored measured cornering-speed envelope, m/s.
+    /// Lowest carriage speed at which `soil_side_force_curve` was measured, m/s.
     pub min_validated_speed: f64,
     /// Standard vehicle-level minimum longitudinal slip denominators, m/s.
-    pub longitudinal_slip_denominators: crate::LongitudinalSlipDenominators,
+    pub slip_denominators: crate::TireSlipDenominators,
     /// Authored tire Coulomb coefficient.
     pub friction_mu: f64,
     /// Axle bearing damping, N m s.
@@ -563,12 +563,12 @@ pub fn apply_jointed_tire_forces(
                         .v_long
                         .abs()
                         .max(tread.abs())
-                        .max(tire.min_validated_speed),
+                        .max(tire.slip_denominators.lateral_mps),
                 )
             };
             let brake_limit = if braking { motor.brake_torque } else { 0.0 };
             let minimum_slip_speed = tire
-                .longitudinal_slip_denominators
+                .slip_denominators
                 .minimum(drive_torque != 0.0 || brake_limit > 0.0);
             let patch = |i: usize, w: f64| {
                 let contact = &contacts[i];
@@ -618,7 +618,7 @@ pub fn apply_jointed_tire_forces(
                                 contact.v_long,
                                 contact.v_lat,
                                 minimum_slip_speed,
-                                tire.min_validated_speed,
+                                tire.slip_denominators.lateral_mps,
                                 tire.slip_stiffness * (contact.normal_force / total_normal_force),
                                 tire.friction_mu,
                             )

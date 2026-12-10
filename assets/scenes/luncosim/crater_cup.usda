@@ -1084,28 +1084,24 @@ def Xform "World" (
         {
             over "Wheel_FL"
             {
-                float lunco:tire:minValidatedSpeed = 2.4000000953674316
             }
         }
         over "Suspension_FR"
         {
             over "Wheel_FR"
             {
-                float lunco:tire:minValidatedSpeed = 2.4000000953674316
             }
         }
         over "Suspension_RL"
         {
             over "Wheel_RL"
             {
-                float lunco:tire:minValidatedSpeed = 2.4000000953674316
             }
         }
         over "Suspension_RR"
         {
             over "Wheel_RR"
             {
-                float lunco:tire:minValidatedSpeed = 2.4000000953674316
             }
         }
         over "FrontCamera"
@@ -2037,6 +2033,7 @@ def Xform "World" (
     }
     def Plane "Ground" (
         prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
+        prepend references = @lunco://components/terrain/soils/lunar_regolith.usda@</Soil>
     )
     {
         double width = 1500.0

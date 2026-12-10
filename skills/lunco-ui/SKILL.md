@@ -140,7 +140,8 @@ without changing stored history or global UI scale.
 
 Use the native line plot toolbar's `Line` control to set curve thickness from
 0.5 to 8 logical pixels. It is saved per visualization in `LinePlotStyle` and
-uses the existing typed edit observer. Keep global UI zoom at the operator's
+uses the existing typed edit observer. Keep global UI zoom (the persisted
+interface scale, `workbench_appearance.interface_scale`) at the operator's
 preferred scale; curve width does not change typography or signal samples.
 Verify the saved width and rendered stroke in the actual plot panel.
 
@@ -510,6 +511,15 @@ Perspectives shows it under the title. A new application perspective also
 needs a `register_perspective_help` entry at the owner of its panels;
 `scripts/api/test_perspective_help.py` fails when `InspectWorkbench` reports
 `help: false` for one.
+A panel with nothing to show renders `lunco_workbench_widgets::empty_state`:
+an icon, a title that names the state, one line on how to fill the panel, and
+up to three actions that dispatch real typed commands (for example `OpenTwin`
+with an empty path for the folder picker). Do not show it beside a loading
+spinner. Log panels pass a `LogEmptyState` to `lunco_ui::log::render_log_view`,
+which draws it with the same widget. Every `ui.add_enabled(...)` control chains
+`.on_disabled_hover_text(...)` with the reason it is disabled; egui hides
+`on_hover_text` on disabled widgets. `scripts/check_disabled_reasons.sh`
+enforces this.
 The default Editor has no central tabs. Open documents and tools explicitly,
 or declare them in the owning perspective policy; do not seed empty editors.
 The center is empty when no center panel or document is open. Closing the last

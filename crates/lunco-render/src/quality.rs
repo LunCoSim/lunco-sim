@@ -460,7 +460,10 @@ impl RenderQualityProfile {
                 "terrain_derived_roughness_saturation_radians",
             )?,
             terrain_derived_texture_anisotropy: unsigned!(terrain_derived_texture_anisotropy, u16),
-            terrain_regolith_detail_resolution: unsigned!(terrain_regolith_detail_resolution, usize),
+            terrain_regolith_detail_resolution: unsigned!(
+                terrain_regolith_detail_resolution,
+                usize
+            ),
             terrain_rock_max_instances: unsigned!(terrain_rock_max_instances, usize),
             terrain_rock_mesh_buckets: unsigned!(terrain_rock_mesh_buckets, usize),
             terrain_rock_mesh_cube_count: unsigned!(terrain_rock_mesh_cube_count, usize),
@@ -589,6 +592,14 @@ impl RenderQualityProfile {
     }
 }
 
+/// Regolith detail resolution of a stored settings section that omits it: the
+/// balanced profile's value.
+const DEFAULT_REGOLITH_DETAIL_RESOLUTION: usize = 1024;
+
+fn default_regolith_detail_resolution() -> usize {
+    DEFAULT_REGOLITH_DETAIL_RESOLUTION
+}
+
 /// Persisted user settings for shadow and light presentation quality.
 ///
 /// The authored quality-profile policy supplies suggested values only. Once a
@@ -641,6 +652,9 @@ pub struct RenderingQualitySettings {
     pub terrain_derived_roughness_saturation_radians: f32,
     pub terrain_derived_texture_anisotropy: u16,
     /// Texels per side of the synthesized regolith detail rasters (power of two).
+    /// A stored section that omits it takes the balanced profile's 1024 and
+    /// keeps its other choices.
+    #[serde(default = "default_regolith_detail_resolution")]
     pub terrain_regolith_detail_resolution: usize,
     pub terrain_rock_max_instances: usize,
     pub terrain_rock_mesh_buckets: usize,
@@ -1094,7 +1108,9 @@ impl RenderingQualitySettings {
             || !profile.terrain_regolith_detail_resolution.is_power_of_two()
             || profile.terrain_regolith_detail_resolution > 4096
         {
-            return Err("terrain regolith detail resolution must be a power of two between 64 and 4096");
+            return Err(
+                "terrain regolith detail resolution must be a power of two between 64 and 4096",
+            );
         }
         if profile.terrain_derived_ao_directions == 0
             || profile.terrain_derived_ao_directions > 64
@@ -1482,6 +1498,28 @@ mod tests {
         let mut settings = RenderingQualitySettings::default();
         settings.apply_profile(valid_profile());
         settings
+    }
+
+    #[test]
+    fn stored_settings_without_regolith_resolution_keep_their_choices() {
+        let mut stored = RenderingQualitySettings::default();
+        stored.apply_profile(valid_profile());
+        stored.directional_shadow_map_size = 2048;
+        let mut value = serde_json::to_value(stored).expect("settings serialize");
+        value
+            .as_object_mut()
+            .expect("settings are a map")
+            .remove("terrain_regolith_detail_resolution");
+
+        let loaded: RenderingQualitySettings =
+            serde_json::from_value(value).expect("an omitted resolution has a default");
+
+        assert_eq!(loaded.validate(), Ok(()));
+        assert_eq!(loaded.directional_shadow_map_size, 2048);
+        assert_eq!(
+            loaded.terrain_regolith_detail_resolution,
+            DEFAULT_REGOLITH_DETAIL_RESOLUTION
+        );
     }
 
     #[test]

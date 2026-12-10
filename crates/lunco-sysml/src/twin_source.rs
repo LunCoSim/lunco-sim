@@ -268,7 +268,7 @@ pub(crate) fn drain_pending_sysml_sources(
             && workspace.as_deref().is_some_and(|workspace| {
                 workspace
                     .document(document)
-                    .is_none_or(|entry| entry.runtime_context != runtime)
+                    .is_none_or(|entry| !entry.runtime_context.admits_unsaved_rebind(&runtime))
             })
         {
             report_source_error(

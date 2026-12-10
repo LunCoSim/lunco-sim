@@ -46,9 +46,7 @@
 
 use bevy_ecs::entity::Entity;
 use bevy_math::DVec3;
-use lunco_mobility::{
-    LongitudinalSlipDenominators, Suspension, TireLateralStiffnessGraph, WheelRaycast,
-};
+use lunco_mobility::{Suspension, TireLateralStiffnessGraph, TireSlipDenominators, WheelRaycast};
 use lunco_usd_bevy_stage::read::{UsdReadObject, read_vec3_f64};
 use openusd::sdf::Path as SdfPath;
 use std::collections::{HashMap, HashSet};
@@ -64,14 +62,14 @@ pub fn vehicle_context_path(reader: &dyn UsdReadObject, wheel: &SdfPath) -> Opti
     }
 }
 
-fn read_longitudinal_slip_denominators(
+fn read_tire_slip_denominators(
     reader: &dyn UsdReadObject,
     wheel: &SdfPath,
-) -> Result<LongitudinalSlipDenominators, Vec<String>> {
+) -> Result<TireSlipDenominators, Vec<String>> {
     let Some(owner) = vehicle_context_path(reader, wheel) else {
         // Reusable parameter fragments have no enclosing vehicle opinions.
         // Native admission separately requires a real vehicle mount owner.
-        return Ok(LongitudinalSlipDenominators::default());
+        return Ok(TireSlipDenominators::default());
     };
     if reader.has_authored_attribute(&owner, "physxVehicle:minLongitudinalSlipDenominator") {
         return Err(vec![format!(
@@ -80,7 +78,7 @@ fn read_longitudinal_slip_denominators(
     }
     let convention = lunco_usd_bevy_stage::stage_convention(reader)
         .map_err(|error| vec![format!("invalid vehicle stage convention: {error}")])?;
-    let defaults = LongitudinalSlipDenominators::default();
+    let defaults = TireSlipDenominators::default();
     let read = |name: &str, default: f64| -> Result<f64, Vec<String>> {
         let value = match reader.real(&owner, name) {
             None if !reader.has_authored_attribute(&owner, name) => return Ok(default),
@@ -100,7 +98,7 @@ fn read_longitudinal_slip_denominators(
             )])
         }
     };
-    Ok(LongitudinalSlipDenominators {
+    Ok(TireSlipDenominators {
         active_mps: read(
             "physxVehicle:minActiveLongitudinalSlipDenominator",
             defaults.active_mps,
@@ -108,6 +106,10 @@ fn read_longitudinal_slip_denominators(
         passive_mps: read(
             "physxVehicle:minPassiveLongitudinalSlipDenominator",
             defaults.passive_mps,
+        )?,
+        lateral_mps: read(
+            "physxVehicle:minLateralSlipDenominator",
+            defaults.lateral_mps,
         )?,
     })
 }
@@ -372,7 +374,7 @@ pub struct WheelParams {
     /// Lower edge of the tire's measured steady-state cornering-speed envelope.
     pub min_validated_speed: f64,
     /// Standard vehicle-level positive longitudinal slip speeds, m/s.
-    pub longitudinal_slip_denominators: LongitudinalSlipDenominators,
+    pub slip_denominators: TireSlipDenominators,
     /// Coulomb μ from the wheel's standard `UsdPhysicsMaterialAPI`, composed
     /// through the `tire` variant. Both realizations use it as the shared tire
     /// cone; Avian's generic tangent friction is disabled for jointed tire
@@ -501,7 +503,7 @@ impl WheelParams {
 
         let convention = lunco_usd_bevy_stage::stage_convention(reader)
             .map_err(|error| vec![format!("invalid wheel stage convention: {error}")])?;
-        let longitudinal_slip_denominators = read_longitudinal_slip_denominators(reader, wheel)?;
+        let slip_denominators = read_tire_slip_denominators(reader, wheel)?;
         let axle_axis = convention.dir_d(axle_axis);
         let heading_axis = convention.dir_d(heading_axis);
         // Standard PhysX quantities use the stage's length unit. Mass units
@@ -598,7 +600,7 @@ impl WheelParams {
             lateral_stiffness_graph,
             soil_side_force_curve,
             min_validated_speed,
-            longitudinal_slip_denominators,
+            slip_denominators,
             friction_mu,
             heading_axis,
             suspension,
@@ -621,7 +623,7 @@ impl WheelParams {
             slip_stiffness: self.slip_stiffness,
             lateral_stiffness_graph: self.lateral_stiffness_graph,
             min_validated_speed: self.min_validated_speed,
-            longitudinal_slip_denominators: self.longitudinal_slip_denominators,
+            slip_denominators: self.slip_denominators,
             friction_mu: self.friction_mu,
             bearing_damping: self.bearing_damping,
             heading_local,
@@ -662,7 +664,7 @@ impl WheelParams {
         wheel.lateral_stiffness_graph = self.lateral_stiffness_graph;
         wheel.soil_side_force_curve = self.soil_side_force_curve.clone();
         wheel.min_validated_speed = self.min_validated_speed;
-        wheel.longitudinal_slip_denominators = self.longitudinal_slip_denominators;
+        wheel.slip_denominators = self.slip_denominators;
         wheel.brake_torque_max = self.brake_torque_max;
         wheel.heading_axis = self.heading_axis;
         wheel.axle_axis = self.axle_axis;

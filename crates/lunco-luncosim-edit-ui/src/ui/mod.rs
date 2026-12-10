@@ -854,9 +854,14 @@ impl Plugin for SceneEditUiPlugin {
                     .after(lunco_theme::ThemeApplySet)
                     .before(lunco_workbench_core::WorkbenchRenderSet),
             )
+            .init_resource::<billboard_overlay::BillboardOcclusion>()
             .add_systems(
                 lunco_workbench_core::SceneOverlayContextPass,
-                billboard_overlay::draw_billboard_overlay,
+                (
+                    billboard_overlay::compute_billboard_occlusion,
+                    billboard_overlay::draw_billboard_overlay,
+                )
+                    .chain(),
             );
         cinematic::register_all_commands(app);
     }

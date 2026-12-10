@@ -16,6 +16,9 @@ use crate::kinds::line_plot::{
 use crate::{SignalExposure, SignalGridEntry, SignalRef, SignalRegistry, VisualizationRegistry};
 
 const MAX_PARAMETERS: usize = 4;
+/// Disabled reason for a parameter picker row once the HUD is full.
+const PARAMETER_LIMIT_HINT: &str =
+    "This HUD already shows its maximum parameters; remove one first";
 const MAX_HUDS: usize = 8;
 const PRIMARY_HUD: u64 = 1;
 
@@ -583,6 +586,7 @@ fn choice_picker(
         let enabled = checked || selected.len() < MAX_PARAMETERS;
         if ui
             .add_enabled(enabled, egui::Checkbox::new(&mut checked, &choice.caption))
+            .on_disabled_hover_text(PARAMETER_LIMIT_HINT)
             .clicked()
         {
             let mut next = selected.to_vec();
@@ -783,7 +787,14 @@ fn parameter_picker(
                                                     item.hint
                                                         .as_deref()
                                                         .unwrap_or(&item.source.path),
-                                                );
+                                                )
+                                                .on_disabled_hover_text(match &entry {
+                                                    Err(reason) => reason.as_str(),
+                                                    Ok(_) if !ready => {
+                                                        "No samples recorded yet for this channel"
+                                                    }
+                                                    Ok(_) => PARAMETER_LIMIT_HINT,
+                                                });
                                             if response.clicked() {
                                                 let mut next = selected.to_vec();
                                                 if let Some(index) = existing {
@@ -809,6 +820,7 @@ fn parameter_picker(
     ui.horizontal(|ui| {
         if ui
             .add_enabled(!selected.is_empty(), egui::Button::new("Clear selection"))
+            .on_disabled_hover_text("No parameters are selected")
             .clicked()
         {
             changed = Some(Vec::new());

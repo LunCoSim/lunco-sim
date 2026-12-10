@@ -12,6 +12,7 @@ lunco-assets-datasets = { path = "../lunco-assets-datasets" }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-theme = { path = "../lunco-theme" }
 lunco-workbench-browser = { path = "../lunco-workbench-browser" }
+lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
 lunco-workspace = { path = "../lunco-workspace" }
 
 [lints]

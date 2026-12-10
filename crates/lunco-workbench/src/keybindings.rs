@@ -405,7 +405,7 @@ impl Panel for KeybindingsPanel {
                 }
             }
         }
-        if ui.add_enabled(!self.id.is_empty(), egui::Button::new("Record shortcut")).on_hover_text("Choose an action with Edit before recording its shortcut").clicked() {
+        if ui.add_enabled(!self.id.is_empty(), egui::Button::new("Record shortcut")).on_hover_text("Record the key combination for this action").on_disabled_hover_text("Choose an action with Edit before recording its shortcut").clicked() {
             self.recording_intent = None; self.recording_command = true; ctx.set_resource(ShortcutRecording(true));
         }
         ui.separator();

@@ -199,6 +199,14 @@ impl DocumentRuntimeOwner {
         }
     }
 
+    /// Whether unsaved source held under this owner may move to `incoming`.
+    /// A Twin adopts Application source for a file it loads: the buffer is
+    /// kept and takes that Twin's lifetime. Every other change of owner would
+    /// move unsaved work between unrelated lifetimes.
+    pub fn admits_unsaved_rebind(&self, incoming: &Self) -> bool {
+        self == incoming || matches!((self, incoming), (Self::Application, Self::LocalTwin(_)))
+    }
+
     /// Validate an admitted lifetime without reading source bytes or paths.
     pub fn is_current(
         &self,
@@ -835,6 +843,18 @@ mod tests {
             lunco_storage::ensure_directory_sync(parent).unwrap();
         }
         lunco_storage::write_file_sync(path, contents.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn only_a_twin_adopts_unsaved_application_source() {
+        let first = DocumentRuntimeOwner::LocalTwin(TwinId::new(1));
+        let second = DocumentRuntimeOwner::LocalTwin(TwinId::new(2));
+        let application = DocumentRuntimeOwner::Application;
+
+        assert!(application.admits_unsaved_rebind(&first));
+        assert!(first.admits_unsaved_rebind(&first));
+        assert!(!first.admits_unsaved_rebind(&second));
+        assert!(!first.admits_unsaved_rebind(&application));
     }
 
     fn load_twin(path: &Path) -> Twin {

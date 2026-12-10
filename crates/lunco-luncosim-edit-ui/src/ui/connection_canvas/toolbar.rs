@@ -92,6 +92,7 @@ pub(super) fn render(
                         members.len() >= 2,
                         egui::Button::new("Group selected prims"),
                     )
+                    .on_disabled_hover_text("Select at least two ungrouped prims to group")
                     .clicked()
                 {
                     ctx.trigger(super::groups::SetConnectionGroup {
@@ -340,6 +341,7 @@ pub(super) fn render(
                     !state.navigation_history.is_empty(),
                     egui::Button::new("Back"),
                 )
+                .on_disabled_hover_text("No previous diagram to go back to")
                 .clicked()
             {
                 if let Some(view_id) = view_id {

@@ -39,11 +39,22 @@ impl BrowserSection for TwinDatasetsSection {
             return;
         };
         let Some(active_twin) = workspace.active_twin else {
-            ui.label(
-                egui::RichText::new("Open a Twin to inspect its downloadable resources.")
-                    .weak()
-                    .italics(),
-            );
+            if lunco_workbench_widgets::empty_state(
+                ui,
+                lunco_workbench_widgets::UiIcon::Download,
+                "No Twin open",
+                "Open a Twin to inspect its downloadable resources.",
+                &[lunco_workbench_widgets::EmptyAction::new(
+                    "Open Twin…",
+                    "Choose a Twin folder to open",
+                )],
+            )
+            .is_some()
+            {
+                ctx.trigger(lunco_workspace::open::OpenTwin {
+                    path: String::new(),
+                });
+            }
             return;
         };
         let Some(twin) = workspace.twin(active_twin) else {

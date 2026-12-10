@@ -208,6 +208,18 @@ Crater Cup's Rhai scenario formats inventory ports and submits changed text
 as one batch. The text retains the source script identity and retires with
 that script instance.
 
+A label paints over the 3D view, so it shows through walls unless the prim
+authors `bool lunco:billboard:occlude = true`. Such a label is not painted while
+a drawn collider lies between the camera and its anchor (one physics ray per
+occluding label each frame). A collider counts as drawn when its entity, or the
+authored prim it was cooked from, is visible: hidden walls, invisible collision
+proxies, sensors and the camera's own body never hide a label, and geometry
+without a collider never does. A label whose prim or an ancestor is in the
+editor selection is always painted. A scenario that keeps its own selection
+lifts the rule for that object's labels with `billboard.occlude`
+(`#{Bool: #{value: false}}`, and `"Clear"` to return to the authored value);
+the value retires with the scenario, as the runtime text does.
+
 Inspector material sliders preview the changed intent fields during a drag
 and submit one USD transaction on release. Render binders consume the intent
 through Bevy change detection. Authored value changes can fan out to multiple

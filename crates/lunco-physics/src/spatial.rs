@@ -138,6 +138,43 @@ impl<'w, 's> GridSpatialQuery<'w, 's> {
         solid: bool,
         filter: &SpatialQueryFilter,
     ) -> Option<RayHitData> {
+        let (origin, direction) = self.render_ray_to_physics(render_origin, direction, max_distance)?;
+        self.spatial
+            .cast_ray(origin, direction, max_distance as f32, solid, filter)
+    }
+
+    /// [`Self::cast_ray_render`] that skips every collider for which
+    /// `predicate` returns false, and reports the nearest one it accepts.
+    /// Use it when the colliders to ignore are a property of the scene (for
+    /// example, colliders that are not drawn) rather than a fixed entity list.
+    pub fn cast_ray_render_predicate(
+        &self,
+        render_origin: RenderPos,
+        direction: Dir3,
+        max_distance: f64,
+        solid: bool,
+        filter: &SpatialQueryFilter,
+        predicate: &dyn Fn(bevy::prelude::Entity) -> bool,
+    ) -> Option<RayHitData> {
+        let (origin, direction) = self.render_ray_to_physics(render_origin, direction, max_distance)?;
+        self.spatial.cast_ray_predicate(
+            origin,
+            direction,
+            max_distance as f32,
+            solid,
+            filter,
+            predicate,
+        )
+    }
+
+    /// Origin and direction of a render-space ray in the physics frame, or
+    /// `None` for a ray the backend must not see (see [`Self::cast_ray_render`]).
+    fn render_ray_to_physics(
+        &self,
+        render_origin: RenderPos,
+        direction: Dir3,
+        max_distance: f64,
+    ) -> Option<(bevy::math::DVec3, Dir3)> {
         if !avian_backend_point_is_valid(render_origin.0)
             || !direction.as_vec3().is_finite()
             || !max_distance.is_finite()
@@ -158,8 +195,7 @@ impl<'w, 's> GridSpatialQuery<'w, 's> {
             .inverse()
             .transform_vector3(direction.as_dvec3());
         let direction = Dir3::new(direction.as_vec3()).ok()?;
-        self.spatial
-            .cast_ray(origin, direction, max_distance as f32, solid, filter)
+        Some((origin, direction))
     }
 
     /// A non-finite origin yields `None`, for the same hard reason as

@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "Soil"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def "Soil" (
+    prepend apiSchemas = ["LunCoSoilAPI"]
+    doc = "Lunar regolith wheel-soil contact for LunCo.Mobility.RegolithWheelContact. Strength is the WES rigid-wheel calibration: pressure gradient 980 kPa/m, cohesion 760 Pa, friction angle 38.5 deg, shear displacement 25 mm. Density follows Carrier's hyperbolic lunar profile, 1.30 g/cm3 at the surface to 1.92 g/cm3 at depth with b = 0.18 m, as unit weight under lunar gravity 1.62 m/s2. Reference it from a LunCoTerrainAPI surface."
+)
+{
+    double lunco:soil:pressureGradient = 980000.0
+    double lunco:soil:cohesion = 760.0
+    double lunco:soil:frictionAngleDeg = 38.5
+    double lunco:soil:unitWeight = 3110.4
+    double lunco:soil:surfaceUnitWeight = 2106.0
+    double lunco:soil:densityTransitionDepth = 0.18
+    double lunco:soil:shearLength = 0.025
+}

@@ -395,12 +395,31 @@ impl BrowserSection for FilesSection {
         }
 
         if active_twin.is_none() {
-            let message = if docs.is_empty() {
-                "Open a Twin or folder to browse files."
+            if docs.is_empty() {
+                use lunco_workbench_widgets::{EmptyAction, UiIcon, empty_state};
+                if empty_state(
+                    ui,
+                    UiIcon::Info,
+                    "No Twin open",
+                    "Open a Twin to browse its files.",
+                    &[EmptyAction::new(
+                        "Open Twin…",
+                        "Choose a Twin folder to open",
+                    )],
+                )
+                .is_some()
+                {
+                    ctx.trigger(lunco_workspace::open::OpenTwin {
+                        path: String::new(),
+                    });
+                }
             } else {
-                "No active Twin. The files above are loose documents."
-            };
-            ui.label(egui::RichText::new(message).weak().italics());
+                ui.label(
+                    egui::RichText::new("No active Twin. The files above are loose documents.")
+                        .weak()
+                        .italics(),
+                );
+            }
             return;
         }
 
@@ -492,7 +511,7 @@ impl BrowserSection for FilesSection {
                         let message = if query.is_active() {
                             "No matching files."
                         } else {
-                            "(empty)"
+                            "This Twin has no files yet."
                         };
                         ui.label(egui::RichText::new(message).weak().italics());
                         return;

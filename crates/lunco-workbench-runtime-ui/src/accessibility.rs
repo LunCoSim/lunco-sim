@@ -329,7 +329,11 @@ pub(super) fn install(app: &mut App) {
                 ui.weak("No authored controls are visible.");
             }
             for (entity, label, enabled) in controls {
-                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                if ui
+                    .add_enabled(enabled, egui::Button::new(label))
+                    .on_disabled_hover_text("This control is disabled in the current state")
+                    .clicked()
+                {
                     ctx.trigger(ActivateControl(entity));
                     ui.close();
                 }

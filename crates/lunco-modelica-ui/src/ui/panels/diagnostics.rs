@@ -18,8 +18,9 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use lunco_ui::log::{LogEntry, LogLevel, SourceLoc, render_log_view};
+use lunco_ui::log::{LogEmptyState, LogEntry, LogLevel, SourceLoc, render_log_view};
 use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
+use lunco_workbench_widgets::UiIcon;
 
 use crate::ui::document_context::ModelicaDocuments;
 
@@ -160,22 +161,43 @@ impl Panel for DiagnosticsPanel {
                     .filter(|snapshot| snapshot.generation == generation)
                     .map(|snapshot| snapshot.state.clone())
             });
-        let empty_message = if !has_model {
-            "No Modelica document open. Open a model to check it."
+        let (icon, title, guidance) = if !has_model {
+            (
+                UiIcon::Info,
+                "No model open",
+                "Open a Modelica model to check it.",
+            )
         } else {
             match &lint_status {
-                Some(lunco_doc::DiagnosticSourceState::Ready) => {
-                    "No diagnostics reported for the current source revision."
-                }
-                Some(lunco_doc::DiagnosticSourceState::Pending) => {
-                    "Checking the current source revision…"
-                }
+                Some(lunco_doc::DiagnosticSourceState::Ready) => (
+                    UiIcon::Check,
+                    "No problems found",
+                    "The current source revision passed its checks.",
+                ),
+                Some(lunco_doc::DiagnosticSourceState::Pending) => (
+                    UiIcon::Pending,
+                    "Checking the model",
+                    "Problems appear here when the check finishes.",
+                ),
                 Some(
                     lunco_doc::DiagnosticSourceState::Failed(_)
                     | lunco_doc::DiagnosticSourceState::Unavailable(_),
-                ) => "Checks did not complete. See the diagnostic above.",
-                None => "The current source revision has not been checked.",
+                ) => (
+                    UiIcon::Warning,
+                    "Checks did not complete",
+                    "The message above says why.",
+                ),
+                None => (
+                    UiIcon::Pending,
+                    "Not checked yet",
+                    "The current source revision has not been checked.",
+                ),
             }
+        };
+        let empty = LogEmptyState {
+            icon,
+            title,
+            guidance,
         };
         match lint_status {
             Some(lunco_doc::DiagnosticSourceState::Pending) => {
@@ -191,14 +213,7 @@ impl Panel for DiagnosticsPanel {
             }
             Some(lunco_doc::DiagnosticSourceState::Ready) | None => {}
         }
-        let jump = render_log_view(
-            ui,
-            &snapshot,
-            empty_message,
-            &mut clear_requested,
-            muted,
-            &theme,
-        );
+        let jump = render_log_view(ui, &snapshot, empty, &mut clear_requested, muted, &theme);
         if clear_requested {
             ctx.trigger(ClearDiagnosticsRequested);
         }

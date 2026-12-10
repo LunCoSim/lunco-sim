@@ -606,6 +606,7 @@ impl PortPanelState {
             if ui
                 .add_enabled(!self.filter.is_empty(), egui::Button::new("×").small())
                 .on_hover_text("Clear search")
+                .on_disabled_hover_text("The search is already empty")
                 .clicked()
             {
                 self.filter.clear();
@@ -682,13 +683,42 @@ impl PortPanelState {
         let searching = !cache.filter.is_empty();
         let row_height = ui.spacing().interact_size.y;
         if rows.is_empty() {
-            ui.weak(if searching {
-                "No matching ports."
+            use lunco_workbench_widgets::{EmptyAction, UiIcon, empty_state};
+            if searching {
+                if empty_state(
+                    ui,
+                    UiIcon::Info,
+                    "No matching ports",
+                    "No port name matches the search.",
+                    &[EmptyAction::new("Clear search", "Show every port again")],
+                )
+                .is_some()
+                {
+                    self.filter.clear();
+                    self.normalized_filter.clear();
+                }
             } else if self.all_sources {
-                "No ports available."
-            } else {
-                "No scene ports. Choose All components to browse other sources."
-            });
+                empty_state(
+                    ui,
+                    UiIcon::Info,
+                    "No ports available",
+                    "Open a Twin whose components declare input or output ports.",
+                    &[],
+                );
+            } else if empty_state(
+                ui,
+                UiIcon::Info,
+                "No scene ports",
+                "No entity in the scene publishes ports; other components may.",
+                &[EmptyAction::new(
+                    "Browse all components",
+                    "Show ports from every component source",
+                )],
+            )
+            .is_some()
+            {
+                self.all_sources = true;
+            }
         } else {
             egui::ScrollArea::vertical()
                 .id_salt("port_browser")
@@ -981,6 +1011,9 @@ impl PortPanelState {
                     draft.validation.is_ok() && local_origin.is_some(),
                     egui::Button::new("Apply"),
                 )
+                .on_disabled_hover_text(draft.validation.as_ref().err().cloned().unwrap_or_else(
+                    || "No local user session is available to write inputs".to_string(),
+                ))
                 .clicked()
             {
                 if let (Ok(value), Some(origin)) = (&draft.validation, local_origin) {
@@ -1000,6 +1033,7 @@ impl PortPanelState {
                 && ui
                     .add_enabled(local_origin.is_some(), egui::Button::new("Release"))
                     .on_hover_text("Return this input to its authored wiring")
+                    .on_disabled_hover_text("No local user session is available to release inputs")
                     .clicked()
             {
                 if let Some(origin) = local_origin {

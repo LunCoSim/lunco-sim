@@ -295,9 +295,11 @@ fn drain_pending_sysml_opens(
                         .host(doc)
                         .is_some_and(|host| host.document().is_dirty())
                     && workspace.as_deref().is_some_and(|workspace| {
-                        workspace
-                            .document(doc)
-                            .is_none_or(|entry| entry.runtime_context != resolved.runtime)
+                        workspace.document(doc).is_none_or(|entry| {
+                            !entry
+                                .runtime_context
+                                .admits_unsaved_rebind(&resolved.runtime)
+                        })
                     })
                 {
                     warn!(

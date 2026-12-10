@@ -11,7 +11,7 @@ then `docs/reviews/2026-12-04-surface-realism.md` for model details.
 - Upstream may have moved since 2026-12-02 (`8465bad21`). Nothing was fetched.
 - The commit was written without a Rust toolchain or a Modelica run. It has
   never been compiled or tested. Expect small compile errors.
-- Commit author: `StefanAleksa <s.aleksa.dj@gmail.com>`. The user does not
+- The user does not
   want `Co-Authored-By: Claude` or other Claude attribution in commits.
 - `logs/sync-main.cmd` (untracked helper) fetches upstream over SSH, merges into
   `main` and pushes. Delete it once the push is done.

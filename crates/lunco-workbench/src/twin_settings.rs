@@ -312,6 +312,7 @@ fn channel_limit_override(
             ui.add(egui::DragValue::new(&mut draft).range(1..=i64::MAX as usize));
             if ui
                 .add_enabled(Some(draft) != current, egui::Button::new("Apply"))
+                .on_disabled_hover_text("This value is already applied")
                 .clicked()
             {
                 commit = Some(Some(draft));
@@ -471,6 +472,7 @@ fn render_project_settings(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
         .on_hover_text(
             "Restore the authored View dock and clear camera, graph, and surface positions.",
         )
+        .on_disabled_hover_text("Wait for the pending settings save to finish")
         .clicked()
     {
         ctx.trigger_command(ResetTwinViewLayout { twin: id.raw() }, local_user());

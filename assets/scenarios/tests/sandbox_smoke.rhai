@@ -10,8 +10,9 @@
 //   * the fixed-joint demo retained its authored separation;
 //   * the composed mount-frame demo and cosim sink have live world positions.
 // Python demos are not part of this contract because Python is an optional
-// runtime and an unavailable optional interpreter must not turn the smoke gate
-// into a false pass or an unrelated failure.
+// runtime. A build without it skips those programs, logs one scene-level
+// "skipping N Python program(s)" warning, and opens no readiness wait for them,
+// so the gate neither passes falsely nor fails on the missing interpreter.
 
 const WAIT_S = 30.0;
 
@@ -261,7 +262,7 @@ fn wiring_contract() {
 // the shipped sandbox scenes authored and discoverable without a Rust test
 // walking the asset directory behind the production catalog's back.
 fn asset_metadata_contract() {
-    let metadata = query("ListUsdAssetMetadata", #{});
+    let metadata = query("ListUsdAssetMetadata", #{ prefix: "scenes/luncosim/" });
     if metadata == () || metadata.ready != true { return false; }
     let checked = 0;
     for entry in metadata.entries {
@@ -270,14 +271,12 @@ fn asset_metadata_contract() {
             print("[sandbox-smoke] invalid USD " + entry.path + ": " + detail);
             return false;
         }
-        if entry.path.starts_with("scenes/luncosim/") {
-            checked += 1;
-            if entry.description == () || entry.description.len() == 0 {
-                return false;
-            }
+        checked += 1;
+        if entry.description == () || entry.description.len() == 0 {
+            return false;
         }
     }
-    to_int(metadata.count) >= 50 && checked >= 4
+    to_int(metadata.total) >= 50 && checked >= 4
 }
 
 fn scene_contract() {

@@ -2117,7 +2117,10 @@ mod tests {
 
 #[cfg(test)]
 mod id_codec_tests {
-    use super::{authz_target_gids_value, globalize_command_ids_value, resolve_command_ids_value};
+    use super::{
+        authz_target_gids_value, globalize_command_ids_value, resolve_command_ids_value,
+        resolve_peer_command_ids_value,
+    };
     use crate::registry::ApiEntityRegistry;
     use bevy::prelude::*;
     use bevy::reflect::TypeRegistry;

@@ -80,7 +80,7 @@ fn assemble(facts) {
     }
     if plot == () { return []; }
     let study = #{
-        id: "power-study", title: "Power study", interaction: "editor",
+        id: "power-study", title: "⚡ Power study", interaction: "editor",
         description: "Compare this Twin's power signals in Graphs and inspect their current values in Ports.",
         left: ["telemetry_browser"], right: ["port_inspector"],
         instances: [plot],
@@ -105,7 +105,7 @@ header:
 let kind=plot.kind; let instance=plot.instance;
 let host=#{kind:kind, instance:instance, corner:"bottom_left",
            width:880, height:400, inset:24};
-#{ id:"power-overlay", title:"Power over scene", interaction:"editor",
+#{ id:"power-overlay", title:"◈ Power over scene", interaction:"editor",
    description:"Read the actual native power trace beside the running vehicle.",
    restore:false, scene_visible:true,
    floating:[host] }

@@ -32,10 +32,21 @@ mesh contact through rolling, slip and penetration measurements. The production
 `wheel_collider_lint` scene checks the warning, its non-blocking severity and
 analytic/raycast/visual-only controls.
 
-Longitudinal slip-speed regularization belongs to the vehicle's standard
-`PhysxVehicleAPI` active/passive denominator fields, not the tire's
-`minValidatedSpeed` validity envelope. Follow the SI/default and live-edit
-contract in [the suspension specification](../../docs/architecture/53-usd-suspension-specification.md#stage-units-and-tire-slip).
+Slip-speed regularization belongs to the vehicle's standard `PhysxVehicleAPI`
+fields: the active/passive longitudinal denominators and
+`minLateralSlipDenominator` (default 1 m/s) for the rigid-support slip angle.
+A tire's `minValidatedSpeed` is the measured speed of its `soilSideForceCurve`
+and only the soil contact reads it.
+Follow the SI/default and live-edit contract in
+[the suspension specification](../../docs/architecture/53-usd-suspension-specification.md#stage-units-and-tire-slip).
+
+Lunar ground that rovers drive on references
+`lunco://components/terrain/soils/lunar_regolith.usda` from its
+`LunCoTerrainAPI` prim. With the standard regolith tire's measured side-force
+curve, wheel contact then runs through `LunCo.Mobility.RegolithWheelContact`
+(sinkage, compaction resistance, soil shear and passive side pressure).
+Structures such as ramps and decks stay rigid supports. `rover_lateral_grip`
+verifies the soil contact against a rigid control.
 
 A separate wheel visual uses one centered `purpose=render` child and a hidden
 proxy through standard `VisibilityAPI`; see `build-vehicle`. Its geometry rest
@@ -952,6 +963,20 @@ the library only reads the production telemetry and diagnostic surfaces. Use
 `system_evidence`/`system_acceptance` to keep readiness and binding failures
 visible beside physical measurements. Do not add a vehicle-specific acceptance
 helper or change the solver to satisfy a threshold.
+
+For vehicle handling, `planar_motion(entity, axle_offset_m)` reads body-frame
+forward/lateral speed, yaw rate and the sideslip of a point on the forward
+axis; `handling_window`/`handling_add`/`handling_summary` average it into the
+yaw ratio against a kinematic rate, mean/max sideslip and the turn's pivot
+offset, and `heading_change_deg` measures heading wander. The generic
+`lunco://scenarios/tests/vehicle_handling.rhai` scene test runs straight, steady
+turn and braking phases on the vehicle named by its program's
+`rel inputs:subject`; the program authors the manoeuvre and limits as
+`double inputs:` values (`axleOffset`, `wheelbase`, phase throttles and times,
+and the `min*`/`max*` limits) and `string[] inputs:expectedFailures` for a
+negative case. Measure the subject in open, representative ground, set each
+limit from the measurement with margin, and pair the gate with a negative
+fixture such as `crater_cup_comet_low_grip`.
 
 ## 6c. What this engine does NOT read
 

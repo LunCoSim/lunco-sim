@@ -585,6 +585,7 @@ def Xform "SkidRover" (
         double inputs:demand.connect = </SkidRover.outputs:drive_left>
         double inputs:speed
         double inputs:speed.connect = </SkidRover/Gearbox_FL.outputs:speed_a>
+        custom double inputs:winding_current_limit = 70.0
     }
     def Xform "TorqueSource_FL" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
@@ -619,6 +620,7 @@ def Xform "SkidRover" (
         double inputs:demand.connect = </SkidRover.outputs:drive_right>
         double inputs:speed
         double inputs:speed.connect = </SkidRover/Gearbox_FR.outputs:speed_a>
+        custom double inputs:winding_current_limit = 70.0
     }
     def Xform "TorqueSource_FR" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
@@ -653,6 +655,7 @@ def Xform "SkidRover" (
         double inputs:demand.connect = </SkidRover.outputs:drive_left>
         double inputs:speed
         double inputs:speed.connect = </SkidRover/Gearbox_RL.outputs:speed_a>
+        custom double inputs:winding_current_limit = 70.0
     }
     def Xform "TorqueSource_RL" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>
@@ -687,6 +690,7 @@ def Xform "SkidRover" (
         double inputs:demand.connect = </SkidRover.outputs:drive_right>
         double inputs:speed
         double inputs:speed.connect = </SkidRover/Gearbox_RR.outputs:speed_a>
+        custom double inputs:winding_current_limit = 70.0
     }
     def Xform "TorqueSource_RR" (
         prepend references = @lunco://components/mobility/torque.usda@</Torque>

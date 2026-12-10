@@ -77,7 +77,10 @@ fn bind(material: &mut ShaderMaterial, detail: &RegolithDetail, use_engine: bool
     material.set_many([
         (REGOLITH_DETAIL_ON, ParamValue::F32(1.0)),
         ("detail_tile_size_m", ParamValue::F32(detail.tile_size_m)),
-        ("detail_albedo_mean", ParamValue::F32(detail.albedo_mean_linear)),
+        (
+            "detail_albedo_mean",
+            ParamValue::F32(detail.albedo_mean_linear),
+        ),
     ]);
 }
 
@@ -105,7 +108,10 @@ fn bind_regolith_detail(
             })
             .collect()
     };
-    let previous = bound.previous.as_ref().filter(|previous| **previous != *detail);
+    let previous = bound
+        .previous
+        .as_ref()
+        .filter(|previous| **previous != *detail);
     for id in ids {
         let Some(material) = materials.get(id) else {
             continue;
@@ -128,7 +134,10 @@ fn bind_regolith_detail(
 /// Is this detail slot the engine's synthesized regolith rather than an
 /// authored scan? The look reconciler treats such a slot as matching a look
 /// that authors no detail texture.
-pub(crate) fn is_engine_detail(slot: Option<&Handle<Image>>, detail: Option<&RegolithDetail>) -> bool {
+pub(crate) fn is_engine_detail(
+    slot: Option<&Handle<Image>>,
+    detail: Option<&RegolithDetail>,
+) -> bool {
     match (slot, detail) {
         (Some(handle), Some(detail)) => [&detail.albedo, &detail.normal, &detail.surface]
             .iter()

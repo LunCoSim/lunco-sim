@@ -3,10 +3,13 @@
 //!
 //! See `docs/architecture/25-experiments.md` for the design.
 //!
-//! Run values enter `SimOptions::param_overrides` and `initial_inputs` at
-//! simulation preparation. The checked compiled DAE remains immutable and
-//! shared across parameter sweeps. Rumoca validates targets, recomputes
-//! parameter dependents, and initializes the model with the admitted inputs.
+//! Parameter overrides are compile bindings first: Rumoca checks every name
+//! against the instance and applies structural (`Evaluate = true`) values at
+//! translation. Tunable values and inputs then enter
+//! `SimOptions::param_overrides` and `initial_inputs` at simulation
+//! preparation, so the checked compiled DAE stays shared across tunable
+//! sweeps. Rumoca validates targets, recomputes parameter dependents, and
+//! initializes the model with the admitted inputs.
 
 #[cfg(target_arch = "wasm32")]
 use lunco_core_runtime::LockExt;
@@ -550,26 +553,30 @@ pub fn pump_wasm_forwarders() {
     }
 }
 
+/// Exact numeric transport of typed run values.
+fn numeric_run_values(
+    values: &BTreeMap<ParamPath, ParamValue>,
+) -> Result<Vec<(String, f64)>, String> {
+    values.iter().map(|(path, value)| {
+        let value = match value {
+            ParamValue::Real(value) => *value,
+            ParamValue::Int(value) if value.unsigned_abs() <= (1_u64 << 53) => *value as f64,
+            ParamValue::Bool(value) => f64::from(*value),
+            _ => return Err(format!("binding for '{}' requires a finite numeric or Boolean scalar representable exactly as f64", path.0)),
+        };
+        if !value.is_finite() { return Err(format!("binding for '{}' must be finite", path.0)); }
+        Ok((path.0.clone(), value))
+    }).collect()
+}
+
 /// Admit finite scalar run values through Rumoca's parameter and input options.
 pub fn apply_run_values(
     options: &mut rumoca_sim::SimOptions,
     inputs: &BTreeMap<ParamPath, ParamValue>,
     overrides: &BTreeMap<ParamPath, ParamValue>,
 ) -> Result<(), String> {
-    fn numeric(values: &BTreeMap<ParamPath, ParamValue>) -> Result<Vec<(String, f64)>, String> {
-        values.iter().map(|(path, value)| {
-            let value = match value {
-                ParamValue::Real(value) => *value,
-                ParamValue::Int(value) if value.unsigned_abs() <= (1_u64 << 53) => *value as f64,
-                ParamValue::Bool(value) => f64::from(*value),
-                _ => return Err(format!("binding for '{}' requires a finite numeric or Boolean scalar representable exactly as f64", path.0)),
-            };
-            if !value.is_finite() { return Err(format!("binding for '{}' must be finite", path.0)); }
-            Ok((path.0.clone(), value))
-        }).collect()
-    }
-    let inputs = numeric(inputs)?;
-    let overrides = numeric(overrides)?;
+    let inputs = numeric_run_values(inputs)?;
+    let overrides = numeric_run_values(overrides)?;
     options.initial_inputs = inputs;
     options.param_overrides = overrides;
     Ok(())
@@ -607,6 +614,15 @@ fn run_inner(
             return;
         }
     };
+    // Parameter overrides are bindings of the compiled instance: Rumoca applies
+    // structural ones at translation and checks every name against the model.
+    let parameter_overrides = match numeric_run_values(&overrides) {
+        Ok(values) => values,
+        Err(error) => {
+            let _ = tx.send(RunUpdate::Failed { error });
+            return;
+        }
+    };
     let (reply, compiled_rx) = crossbeam_channel::bounded(1);
     if compile_tx
         .send(lunco_modelica_runtime::ModelicaCommand::CompileBatch {
@@ -614,6 +630,7 @@ fn run_inner(
             source: source.source.clone(),
             doc_uri: source.filename.clone(),
             extra_sources: source.extras.clone(),
+            parameter_overrides,
             cancel: cancel.clone(),
             reply,
         })
@@ -649,6 +666,17 @@ fn run_inner(
         }
     };
     let base_dae = artifact.dae;
+    // Structural values are already part of the translated instance; only
+    // tunable overrides reach the solver's parameter options.
+    let overrides: BTreeMap<ParamPath, ParamValue> = overrides
+        .into_iter()
+        .filter(|(path, _)| {
+            !artifact
+                .structural_overrides
+                .iter()
+                .any(|(name, _)| *name == path.0)
+        })
+        .collect();
     let source_content = lunco_experiments::SourceContentIdentity::Available {
         cid: artifact.source_content,
     };

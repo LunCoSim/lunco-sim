@@ -679,7 +679,7 @@ class "LunCoTireAPI" (
     double min = 0.0
     string unit = "m/s"
 }
-        doc = "Lowest longitudinal speed at which the authored steady-state\n        cornering-stiffness curve was validated. Below it, slip-angle evaluation\n        holds the denominator at this evidence boundary instead of extrapolating\n        the curve into its singular zero-speed regime. Zero explicitly means the\n        model is valid to rest."
+        doc = "Lowest carriage speed at which soilSideForceCurve was measured.\n        Required positive with the curve. On LunCoSoilAPI surfaces the wheel-soil\n        contact blends from quasi-steady soil shear at rest to the measured curve\n        at this speed. Rigid supports do not read it: their slip angle uses the\n        actual wheel motion."
     )
 }
 
@@ -778,6 +778,9 @@ class "LunCoBillboardAPI" (
     )
     float lunco:billboard:fadeEnd = 1200.0 (
         doc = "Camera distance at which the label has fully faded out, metres."
+    )
+    bool lunco:billboard:occlude = false (
+        doc = "Whether drawn scene geometry hides the label: a visible collider\n        between the camera and the anchor stops it from being painted. Hidden\n        prims, invisible collision proxies, sensors and the camera's own body\n        do not hide it. A selected label, or one below a selected prim, is\n        always painted; a scenario lifts the rule for one label with the\n        `billboard.occlude` view property."
     )
 }
 

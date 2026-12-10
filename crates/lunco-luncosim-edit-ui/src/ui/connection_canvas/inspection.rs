@@ -153,7 +153,7 @@ pub(super) fn render(ui: &mut egui::Ui, ctx: &mut PanelCtx, state: &mut UsdCanva
                 for program in &data.programs {
                     let theme = lunco_theme::active(ui.ctx());
                     let color = match program.backend.as_str() { "Modelica" => theme.schematic.class_model_badge, "Rhai" => theme.schematic.class_block_badge, "Python" => theme.schematic.class_record_badge, _ => theme.tokens.text };
-                    if ui.add_enabled(program.issue.is_none(), egui::Button::new(egui::RichText::new(format!("Open {}", program.backend)).color(color))).on_hover_text(&program.path).clicked() {
+                    if ui.add_enabled(program.issue.is_none(), egui::Button::new(egui::RichText::new(format!("Open {}", program.backend)).color(color))).on_hover_text(&program.path).on_disabled_hover_text(program.issue.as_deref().unwrap_or_default()).clicked() {
                         ctx.trigger(navigation::OpenConnectionNode { view_id, key: data.view_key.clone(), program_path: Some(program.path.clone()) });
                     }
                     ui.label(&program.source);
@@ -357,6 +357,7 @@ pub(super) fn context_menu(ui: &mut egui::Ui, ctx: &mut PanelCtx, state: &UsdCan
                 !state.navigation_history.is_empty(),
                 egui::Button::new("Back"),
             )
+            .on_disabled_hover_text("No previous diagram to go back to")
             .clicked()
         {
             ctx.trigger(navigation::NavigateConnectionDiagram {

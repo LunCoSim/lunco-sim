@@ -65,7 +65,7 @@ fn assemble(facts) {
     }
     if has_panel(facts, "usd_connection_canvas") {
         result.push(#{
-            id: "systems", title: "Systems", interaction: "editor", revision: 1,
+            id: "systems", title: "⚙ Systems", interaction: "editor", revision: 1,
             description: "Explore the complete USD connection diagram. Load a named view, expand system groups, and trace signal, physical and joint endpoints.",
             center: ["usd_connection_canvas"], scene_visible: false,
         });
@@ -91,7 +91,7 @@ fn assemble(facts) {
         && has_panel(facts, "sandbox_inspector") && has_panel(facts, "sandbox_environment")
         && has_panel(facts, "entity_list") {
         result.push(#{
-            id: "terrain_sculpt", title: "Terrain", interaction: "editor", visible: false,
+            id: "terrain_sculpt", title: "△ Terrain", interaction: "editor", visible: false,
             description: "Arm a terrain brush in Tools and click the scene. Escape cancels the active brush. Edits rebuild the visuals and collider through their existing owners.",
             left: ["tools_palette"], center: ["workbench::viewport"],
             right: ["sandbox_inspector", "sandbox_environment", "entity_list"],
@@ -99,7 +99,7 @@ fn assemble(facts) {
     }
     if has_panel(facts, "input_keybindings") {
         result.push(#{
-            id: "input_settings", title: "Keybindings", interaction: "editor", visible: false,
+            id: "input_settings", title: "⌨ Keybindings", interaction: "editor", visible: false,
             description: "Edit global command shortcuts and inspect the active Twin's overrides. Conflicts are recorded in Recent Events.",
             center: ["input_keybindings"],
         });

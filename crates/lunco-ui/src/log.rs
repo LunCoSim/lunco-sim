@@ -122,6 +122,18 @@ impl LogBuffer {
     }
 }
 
+/// What a log view shows when it has no entries, drawn as the shared
+/// empty-panel state.
+#[derive(Clone, Copy, Debug)]
+pub struct LogEmptyState<'a> {
+    /// Icon that classifies the empty state.
+    pub icon: lunco_workbench_widgets::UiIcon,
+    /// Names the state ("No messages yet").
+    pub title: &'a str,
+    /// One line on why the log is empty or how to fill it.
+    pub guidance: &'a str,
+}
+
 /// Render a scrolling log view shared by console and diagnostic panels.
 ///
 /// Returns the source location of a located entry clicked during this frame.
@@ -130,7 +142,7 @@ impl LogBuffer {
 pub fn render_log_view(
     ui: &mut egui::Ui,
     entries: &VecDeque<LogEntry>,
-    empty_hint: &str,
+    empty: LogEmptyState<'_>,
     clear_requested: &mut bool,
     muted: egui::Color32,
     theme: &lunco_theme::Theme,
@@ -162,15 +174,7 @@ pub fn render_log_view(
     ui.separator();
 
     if entries.is_empty() {
-        ui.vertical_centered(|ui| {
-            ui.add_space(20.0);
-            ui.label(
-                egui::RichText::new(empty_hint)
-                    .text_style(lunco_theme::TypographyRole::Body.text_style())
-                    .italics()
-                    .color(muted),
-            );
-        });
+        lunco_workbench_widgets::empty_state(ui, empty.icon, empty.title, empty.guidance, &[]);
         return clicked;
     }
 

@@ -1152,8 +1152,13 @@ fn inspector_content(panel: &mut Inspector, ui: &mut egui::Ui, ctx: &mut PanelCt
 
     // Get current selection
     let Some(entity) = ctx.resource::<SelectedEntities>().and_then(|s| s.primary()) else {
-        ui.label("No entity selected.");
-        ui.label("Left-click an object to select it; Shift extends and Ctrl removes.");
+        lunco_workbench_widgets::empty_state(
+            ui,
+            lunco_workbench_widgets::UiIcon::Info,
+            "No entity selected",
+            "Click an entity in the viewport or the Entity List; Shift extends and Ctrl removes.",
+            &[],
+        );
         return;
     };
 
@@ -1744,6 +1749,11 @@ fn usd_parameters_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, entity: Entity)
                             "Apply parameters"
                         }),
                     )
+                    .on_disabled_hover_text(if has_changes {
+                        "Fix the invalid values first"
+                    } else {
+                        "Change a parameter first"
+                    })
                     .clicked()
                 {
                     if is_component {
@@ -1754,6 +1764,7 @@ fn usd_parameters_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, entity: Entity)
                 }
                 if ui
                     .add_enabled(has_changes, egui::Button::new("Cancel"))
+                    .on_disabled_hover_text("No parameter changes to cancel")
                     .clicked()
                 {
                     cancel = true;
@@ -2082,6 +2093,9 @@ fn mount_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, entity: Entity) {
                                 ui.add_enabled(
                                     false,
                                     egui::Button::new(format!("⊕ Attach {leaf} (native only)")),
+                                )
+                                .on_disabled_hover_text(
+                                    "Attaching parts needs the desktop application",
                                 );
                                 ui.weak("empty");
                             });
@@ -3330,8 +3344,10 @@ fn submit_appearance<T: Send + Sync + Clone + PartialEq + 'static>(
         .horizontal(|ui| {
             (
                 ui.add_enabled(pending, egui::Button::new("Apply to USD"))
+                    .on_disabled_hover_text("Change the appearance first")
                     .clicked(),
                 ui.add_enabled(pending, egui::Button::new("Discard"))
+                    .on_disabled_hover_text("No appearance changes to discard")
                     .clicked(),
             )
         })
@@ -3742,6 +3758,7 @@ fn modelica_parameters_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, entity: En
             .on_hover_text(format!(
                 "Open the Modelica class used by this scene participant. Source: {source_uri}"
             ))
+            .on_disabled_hover_text("This participant does not name a Modelica model")
             .clicked()
         {
             ctx.trigger(lunco_modelica_ui_core::OpenClass {
