@@ -461,6 +461,11 @@ fn hash_size_dist(h: &mut lunco_precompute::Fnv1a, size: SizeDist) {
     h.write_u64(size.mode.to_bits() as u64);
     h.write_u64(size.max.to_bits() as u64);
     h.write_u64(size.sigma.to_bits() as u64);
+    // Only a power law adds a word, so existing log-normal keys are unchanged.
+    if size.exponent != 0.0 {
+        h.write_u64(0x5FD_E7B0);
+        h.write_u64(size.exponent.to_bits() as u64);
+    }
 }
 
 fn hash_pattern(h: &mut lunco_precompute::Fnv1a, pattern: Pattern) {
@@ -810,7 +815,8 @@ pub(super) fn parse_rock_instance(a: &dyn LayerAttrSource) -> Option<Arc<dyn Ter
 
 /// Parse a `lunco:layer = "rocks"` prim: `enabled` (explicit visibility,
 /// defaulting to true), `density` (per ha, required > 0), `sizeMode` (modal
-/// radius m), `sizeMin`/`sizeMax` (radius band m), `dynamicFrac`, `regionM`
+/// radius m), `sizeMin`/`sizeMax` (radius band m), `sizeExponent` (cumulative
+/// power-law exponent; zero keeps the log-normal around `sizeMode`), `dynamicFrac`, `regionM`
 /// (optional scatter half-extent; zero or omitted covers the whole composed
 /// terrain), and `seed`.
 pub(super) fn params(a: &dyn LayerAttrSource) -> (RockLayer, f32, u64) {
@@ -826,7 +832,8 @@ pub(super) fn params(a: &dyn LayerAttrSource) -> (RockLayer, f32, u64) {
         enabled: a.get_bool("enabled") != Some(false) && density > 0.0,
         density,
         // min ≤ mode ≤ max — same validity guard as the Inspector sliders.
-        size: SizeDist::new(size_min.min(mode), mode, size_max.max(mode), 0.6),
+        size: SizeDist::new(size_min.min(mode), mode, size_max.max(mode), 0.6)
+            .with_exponent(a.get_f32("sizeExponent").unwrap_or(0.0).max(0.0)),
         dynamic_fraction: a.get_f32("dynamicFrac").unwrap_or(0.0),
     };
     // `regionM` is optional in USD. Its schema fallback is zero, and zero means

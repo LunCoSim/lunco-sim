@@ -50,8 +50,13 @@ fn code_panel_content(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
     );
 
     let Some(entity) = ctx.resource::<SelectedEntities>().and_then(|s| s.primary()) else {
-        ui.label("No entity selected.");
-        ui.label(egui::RichText::new("Left-click an object to select.").weak());
+        lunco_workbench_widgets::empty_state(
+            ui,
+            lunco_workbench_widgets::UiIcon::Info,
+            "No entity selected",
+            "Click an entity in the viewport or the Entity List to view its source.",
+            &[],
+        );
         return;
     };
 

@@ -173,7 +173,9 @@ Individual Twin closure retires the documents whose admitted runtime owner is
 that Twin, with other open Twins left intact. Domain owners cancel or fence pending
 work at `TwinClosed`; a late result cannot reopen a retired editor session.
 Shared source libraries, immutable asset caches, user settings, and application
-registrations retain their application lifetime. Scene restart refreshes scene
+registrations retain their application lifetime. Documents restored from a
+Twin's `.lunco/workspace.json` are admitted under that Twin, so they are saved
+back to it and retired with it. Scene restart refreshes scene
 execution without closing the Twin's editable documents.
 
 ## 1a. Three modes: File, Folder, Twin

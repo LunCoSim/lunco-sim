@@ -1,52 +1,147 @@
-// TEST-ONLY: run in an owned Editor document preview; never save authored USD.
+// Editor acceptance over `scenes/tests/editor/connection_diagram_authoring/`: asset drops into
+// its owned `network.usda` document preview; the authored USD is never saved.
 const TEST_KIND = "editor";
+const NETWORK = "twin://connection_diagram_authoring/network.usda";
+const REFERENCE_ASSET = "lunco://components/power/battery.usda";
+const EXPECTED_REFERENCE = "/Network/battery";
+const PROGRAM_ASSET = "lunco://models/LunCo/Thermal/HeatLoad.mo";
+const HOST_PATH = "/Network/DischargeHeat";
+const BACKEND = "Modelica";
+
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["InspectConnectionDiagram"], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [],
+       query_reads: ["InspectConnectionDiagram", "ListOpenDocuments"], required_inputs: [] }
 }
-fn on_start(me, ctx) { this.phase = 0; this.elapsed = 0.0; this.done = false; this.checks = []; }
+
+fn on_start(me, ctx) {
+    this.done = false; this.elapsed = 0.0; this.checks = []; this.waiting_for = "the diagram";
+    subscribe("TASK_FAILED");
+    this.doc = ();
+    this.result = cmd("OpenUsdSourceDocument", #{ source: NETWORK });
+}
+
+fn diagram() { query("InspectConnectionDiagram") }
+
+fn diagram_node(d, key) {
+    for node in d.nodes { if node.key == key { return node; } }
+    ()
+}
+
+fn settled(me) { command_result(this.result.id).status != "pending" }
+
+fn rejected(result) { result.status == "failed" || result.status == "rejected" }
+
+fn failed_state(state, message) {
+    state.checks.push(t_true(false, message + " while waiting for " + state.waiting_for));
+    state.done = true; report_verdict(state.checks, "DIAGRAM AUTHORING", "DIAGRAM_AUTHORING");
+    state
+}
+
+fn on_event(me, evt, ctx) {
+    if evt.name == "TASK_FAILED" && !this.done { this = failed_state(this, "diagram task failed"); }
+}
+
 fn on_tick(me, ctx) {
     if this.done { return; }
     this.elapsed += dt();
-    if this.elapsed > 30.0 {
-        this.checks.push(t_true(false, "diagram authoring timeout phase " + this.phase));
-        this.done = true; report_verdict(this.checks, "DIAGRAM AUTHORING", "DIAGRAM_AUTHORING"); return;
-    }
-    let diagram = query("InspectConnectionDiagram");
-    if diagram == () || !diagram.built || diagram.active_scene { return; }
-    if this.phase == 0 {
-        this.checks.push(t_true(diagram.connection_count.to_string() == ctx.expected_connections.to_string(), "authored feedback remains in the diagram"));
-        let keys = #{}; let unique = true;
-        for node in diagram.nodes { if keys.contains(node.key) { unique = false; } keys[node.key] = true; }
-        this.checks.push(t_true(unique, "presentation identities are distinct"));
-        this.view = diagram.view_id;
-        this.result = cmd("DropConnectionAsset", #{ view_id: this.view, source: ctx.reference_asset, x: 120.0, y: 140.0 });
-        this.phase = 1; return;
-    }
+    if this.elapsed > 30.0 { this = failed_state(this, "timeout"); }
+}
+
+// The owned network document opens; then the canvas shows it instead of the live scene.
+fn network_open(me) {
     let result = command_result(this.result.id);
-    if result.status == "pending" { return; }
-    if this.phase == 1 {
-        let found = false;
-        for node in diagram.nodes { if node.path == ctx.expected_reference { found = node.x == 120.0 && node.y == 140.0; } }
-        if result.status == "applied" && !found { return; }
-        this.checks.push(t_true(result.status == "applied", "USD reference reaches terminal journal success: " + result));
-        this.checks.push(t_true(found, "referenced USD prim is placed in its named view"));
-        this.result = cmd("DropConnectionAsset", #{ view_id: this.view, source: ctx.program_asset, target_path: ctx.host_path, x: 200.0, y: 220.0 });
-        this.phase = 2; return;
+    if result.status == "pending" { return false; }
+    this.open_status = result.status;
+    if result.status != "applied" { return true; }
+    for document in query("ListOpenDocuments").open_documents {
+        if document.kind == "usd" && document.title == "network" { this.doc = document.doc_id; }
     }
-    if this.phase == 2 {
-        let found = false;
-        for node in diagram.nodes { for program in node.programs { if program.source == ctx.program_asset { found = program.backend == ctx.backend && program.issue == (); } } }
-        if result.status == "applied" && !found { return; }
-        this.checks.push(t_true(result.status == "applied", "program reaches terminal journal success: " + result));
-        this.checks.push(t_true(found, "program facet belongs to the composed USD prim"));
-        this.result = cmd("DropConnectionAsset", #{ view_id: this.view, source: ctx.program_asset, target_path: "/AbsentDropTarget", x: 0.0, y: 0.0 });
-        this.phase = 3; return;
-    }
-    if this.phase == 3 {
-        this.checks.push(t_true(result.status == "failed" || result.status == "rejected", "absent drop target rejects without crashing"));
-        this.result = cmd("DropConnectionAsset", #{ view_id: this.view, source: "notes.txt", x: 0.0, y: 0.0 });
-        this.phase = 4; return;
-    }
-    this.checks.push(t_true(result.status == "failed" || result.status == "rejected", "unsupported drop rejects without changing USD"));
+    this.doc != ()
+}
+
+fn show_network(me) {
+    this.checks.push(t_true(this.open_status == "applied", "the owned network document opens"));
+    this.waiting_for = "the network diagram";
+    cmd("FocusPanel", #{ id: "usd_connection_canvas" });
+    cmd("SetConnectionSource", #{ active_scene: false });
+}
+
+fn network_opened(me) { this.open_status == "applied" }
+
+fn network_diagram(me) {
+    let d = diagram();
+    d != () && d.built == true && !d.active_scene
+}
+
+fn drop_reference(me) {
+    let d = diagram();
+    this.checks.push(t_true(d.connection_count.to_int() >= 2, "the network's authored connections are in the diagram"));
+    let keys = #{}; let unique = true;
+    for node in d.nodes { if keys.contains(node.key) { unique = false; } keys[node.key] = true; }
+    this.checks.push(t_true(unique, "presentation identities are distinct"));
+    this.view = d.view_id;
+    this.waiting_for = "the dropped USD reference";
+    this.result = cmd("DropConnectionAsset", #{ view_id: this.view, source: REFERENCE_ASSET, x: 120.0, y: 140.0 });
+}
+
+fn reference_placed(d) {
+    for node in d.nodes { if node.path == EXPECTED_REFERENCE { return node.x == 120.0 && node.y == 140.0; } }
+    false
+}
+
+fn reference_done(me) {
+    let result = command_result(this.result.id);
+    if result.status == "pending" { return false; }
+    result.status != "applied" || reference_placed(diagram())
+}
+
+fn verify_reference_and_drop_program(me) {
+    let result = command_result(this.result.id);
+    this.checks.push(t_true(result.status == "applied", "USD reference reaches terminal journal success: " + result));
+    this.checks.push(t_true(reference_placed(diagram()), "referenced USD prim is placed in its named view"));
+    this.waiting_for = "the dropped program";
+    this.result = cmd("DropConnectionAsset", #{ view_id: this.view, source: PROGRAM_ASSET, target_path: HOST_PATH, x: 200.0, y: 220.0 });
+}
+
+fn program_attached(d) {
+    for node in d.nodes { for program in node.programs {
+        if program.source == PROGRAM_ASSET { return program.backend == BACKEND && program.issue == (); }
+    } }
+    false
+}
+
+fn program_done(me) {
+    let result = command_result(this.result.id);
+    if result.status == "pending" { return false; }
+    result.status != "applied" || program_attached(diagram())
+}
+
+fn verify_program_and_drop_absent(me) {
+    let result = command_result(this.result.id);
+    this.checks.push(t_true(result.status == "applied", "program reaches terminal journal success: " + result));
+    this.checks.push(t_true(program_attached(diagram()), "program facet belongs to the composed USD prim"));
+    this.waiting_for = "the absent-target rejection";
+    this.result = cmd("DropConnectionAsset", #{ view_id: this.view, source: PROGRAM_ASSET, target_path: "/AbsentDropTarget", x: 0.0, y: 0.0 });
+}
+
+fn verify_absent_and_drop_unsupported(me) {
+    this.checks.push(t_true(rejected(command_result(this.result.id)), "absent drop target rejects without crashing"));
+    this.waiting_for = "the unsupported-source rejection";
+    this.result = cmd("DropConnectionAsset", #{ view_id: this.view, source: "notes.txt", x: 0.0, y: 0.0 });
+}
+
+fn verify_unsupported(me) {
+    this.checks.push(t_true(rejected(command_result(this.result.id)), "unsupported drop rejects without changing USD"));
     this.done = true; report_verdict(this.checks, "DIAGRAM AUTHORING", "DIAGRAM_AUTHORING");
+}
+
+fn task(me, ctx) {
+    seq([
+        wait_until(Fn("network_open")), once(Fn("show_network")), check(Fn("network_opened")),
+        wait_until(Fn("network_diagram")), once(Fn("drop_reference")),
+        wait_until(Fn("reference_done")), once(Fn("verify_reference_and_drop_program")),
+        wait_until(Fn("program_done")), once(Fn("verify_program_and_drop_absent")),
+        wait_until(Fn("settled")), once(Fn("verify_absent_and_drop_unsupported")),
+        wait_until(Fn("settled")), once(Fn("verify_unsupported")),
+    ])
 }

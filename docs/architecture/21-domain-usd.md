@@ -729,7 +729,10 @@ backend-neutral `lunco_core::ModelStateRevision`. This is only an invalidation
 signal: USD does not know whether the attached tool is Modelica, Rhai, physics,
 or another backend, and it never issues a backend-specific rebuild request.
 Each owner observes the revision and chooses its own lifecycle while the
-instance override remains separate from the referenced source asset.
+instance override remains separate from the referenced source asset. Co-simulation
+registers this as the `usd-sim-cosim.program-inputs` live-edit owner for
+`inputs:*` on a Modelica `LunCoProgramAPI` prim: the live projector keeps the instance
+entity, and the owner advances the revision and rewires input defaults.
 
 For modeling and scene tests, `RestartScene` is the supported full-reload boundary.
 It clears the old USD-derived entities and worker state, reloads the stage, then
@@ -965,7 +968,7 @@ section.
 1. **UsdProjectionPlugin** — Spawns child entities and projects identities, transforms, visibility, appearance intent, editable surface definitions, cameras and lights in every host. **UsdVisualPlugin**, installed only by presentation hosts, adds CPU meshes, quality retessellation and live primitive-dimension refresh; headless and server hosts omit it. Neither installs authored runtime behavior.
 2. **UsdAnimationPlugin** — Binds projected animated prims to the shared time domains and samples authored `timeSamples` into transform and material intent. A prim carrying `UsdPoseExternal` (a body the presentation World mirrors from the simulation snapshot) keeps its owner's pose; the sampler still drives its visibility and appearance.
 3. **UsdDiagnosticsPlugin** — Handles visual glTF placeholder hiding and failure-stub diagnostics; render-free stage failure state belongs to the `UsdScenePlugin`.
-4. **UsdAvianPlugin** — Maps USD physics to Avian3D: rigid bodies (`PhysicsRigidBodyAPI`, with its `physics:rigidBodyEnabled`), mass-properties (`physics:mass`, `physics:diagonalInertia`, `physics:centerOfMass`), colliders (`physics:collisionEnabled`, all `UsdGeom` shapes), and **all joints** (see [Physics joints](#physics-joints)). It translates authored joint facts to the reusable `lunco-usd-avian-joints` boundary, which owns native construction and lifecycle. The separate `lunco-usd-avian-core` plugin owns the USD-independent Avian/BigSpace frame bridge and is installed directly by application composition.
+4. **UsdAvianPlugin** — Maps USD physics to Avian3D: rigid bodies (`PhysicsRigidBodyAPI`, with its `physics:rigidBodyEnabled`), mass-properties (`physics:mass`, `physics:diagonalInertia`, `physics:centerOfMass`; a body's authored values override its parts, and the outermost massed part prim below a body sets the total mass of its colliders), colliders (`physics:collisionEnabled`, all `UsdGeom` shapes), and **all joints** (see [Physics joints](#physics-joints)). It translates authored joint facts to the reusable `lunco-usd-avian-joints` boundary, which owns native construction and lifecycle. The separate `lunco-usd-avian-core` plugin owns the USD-independent Avian/BigSpace frame bridge and is installed directly by application composition.
 5. **UsdShaderPlugin** — Projects authored `UsdShade` WESL intent and registers the shader-parameter port backend in the shared preparation phase.
 6. **UsdSimPlugin** — Detects the standard vehicle/wheel schemas and authored vehicle topology, then creates the topology-derived `lunco_core::MobilityRoot`, `WheelRaycast`, `lunco_port_core::OutputPorts`, generic joint/shaft endpoints, `DifferentialCoupling`, and sensors. **UsdSimCosimPlugin** separately discovers programs, publishes model surfaces, and derives co-simulation wires. Vehicle motion allocation and wheel heading are produced by the composed Modelica/Rhai network; Rust only realizes the resulting generic values (see [`22-domain-cosim.md`](22-domain-cosim.md)).
 
@@ -1148,6 +1151,85 @@ while refreshed PhysicsScene facts remain available for diagnostics.
 `simulation_core_fifth_gravity.rhai` qualifies live magnitude and direction,
 native body response, unchanged settings, and invalid-value containment through
 typed unsaved document edits on the contracts fixture.
+
+### PhysicsScene solver and continuous-collision settings
+
+The same admitted `PhysicsScene` carries the scene's solver settings, so a Twin sets
+them once in its shared environment layer and a scene or test overrides them there.
+A standard PhysX attribute is used wherever one exists; `LunCoPhysicsSceneAPI`
+covers the Avian settings that have none. Omitted values keep the engine defaults,
+and a malformed value raises `usd-physics-scene-tuning-invalid` and changes nothing.
+
+| Attribute | Avian setting | Engine default |
+|---|---|---|
+| `physxScene:bounceThreshold` | `SolverConfig::restitution_threshold` | Avian's, 1 m/s |
+| `lunco:physics:speculativeByDefault` | speculative contacts for bodies that author nothing | simulator setting |
+| `physxScene:enableCCD` | false turns swept CCD off for every body, as in PhysX | not restricted |
+| `lunco:physics:speculativeMaxDistance` | cap of `SpeculativeCcd::max_distance`, stage units | 1 m |
+| `lunco:physics:ccdSweepThreshold` | `SweptCcd::threshold` | 0.5 |
+| `lunco:physics:contactFrequencyFactor` | `SolverConfig::contact_frequency_factor` | Avian's, 1.5 |
+| `lunco:physics:contactDampingRatio` | `SolverConfig::contact_damping_ratio` | Avian's, 10 |
+| `lunco:physics:maxOverlapSolveSpeed` | `SolverConfig::max_overlap_solve_speed`, stage units/s | Avian's, 4 m/s |
+| `lunco:physics:crashSpeed` | closing speed above which an unauthored body has crashed, stage units/s; `inf` disables | 10 m/s |
+
+Per body, on `PhysxRigidBodyAPI`:
+
+| Attribute | Effect |
+|---|---|
+| `physxRigidBody:enableCCD` | swept CCD against every body (`CcdFilter::ALL`), or none when false; omitted follows the scene |
+| `physxRigidBody:enableSpeculativeCCD` | speculative contacts on or off; omitted follows the scene |
+| `physxRigidBody:maxLinearVelocity` | `MaxLinearSpeed`, stage units/s |
+| `physxRigidBody:maxAngularVelocity` | `MaxAngularSpeed`; authored in degrees/s as in PhysX |
+| `physxRigidBody:maxContactImpulse` | caps each contact point's impulse per step, N s |
+| `PhysxContactReportAPI`, `physxContactReport:threshold` | reports a contact whose normal force exceeds it, N (default 1 N) |
+
+Each mechanism resolves per body: the body's standard flag, then (speculative
+contacts only) the scene's `lunco:physics:speculativeByDefault`, then the
+simulator's `continuous_collision` setting (`speculative_contacts`, `swept_ccd`),
+edited under the system settings in the workbench. An authored `false` turns that
+mechanism fully off for the body, and the scene's standard `physxScene:enableCCD =
+false` turns sweeping off for every body, as in PhysX.
+The simulator ships with speculative contacts on and sweeps off: Avian adds a
+speculative contact for a gap the bodies will close within the step, so a fast
+body stops at the surface instead of being found inside it, without extra
+substeps, while a swept body is also traced along its trajectory once it moves
+faster than the sweep threshold. Static and kinematic bodies are neither swept
+nor speculative. The physical wheel component authors `enableCCD = true`.
+`lunco-physics::scene_tuning` owns the mapping; the substep count is not authored
+here and stays the engine standard.
+
+### Structural limits and crashes
+
+A rigid-body solver cannot represent an impact beyond what a structure survives:
+it either leaves the bodies inside each other or applies an unbounded impulse in
+one substep, and a jointed vehicle then gains energy instead of losing it. So
+`lunco-physics::structural` judges impacts after the narrow phase and before the
+solver, from each contact's closing speed and the gap left to close this step.
+Only pairs that generate contact constraints are judged: a sensor or trigger
+volume reports overlap but is never solid, so passing through it is not an impact.
+
+An impact beyond the body's limit is a **crash**. The body and every body jointed
+to it are carried to the moment of contact, stopped, and kept from bouncing; their
+kinetic energy is reported as dissipated. When both bodies belong to the same
+jointed object, the group is stopped where it is: a common back-out cannot
+separate two parts that move together. `physics.crash` reaches Recent Events
+with the bodies, the speed, the limit and the energy, and `lunco-cosim` pauses the
+object through `PauseSimulationObject` with condition `structural-crash`. The
+crashed object stays visible where it hit while the rest of the scene runs;
+restarting the scene is the recovery boundary.
+
+| Rule | Authored with | Applies when |
+|---|---|---|
+| Impact speed | `LunCoStructuralLimitAPI` `lunco:structure:maxImpactSpeed`; otherwise `lunco:physics:crashSpeed` | the closing speed exceeds it |
+| Impact energy | `LunCoStructuralLimitAPI` `lunco:structure:maxImpactEnergy` | ½ μ v² exceeds it, with μ the reduced mass of the jointed body and what it hits |
+| Joint break | `physics:breakForce`, `physics:breakTorque` (UsdPhysics) | the joint's measured reaction (`JointForces`) exceeds it; the joint stays disabled and `physics.joint-broken` is reported |
+| Contact impulse cap | `physxRigidBody:maxContactImpulse` (PhysX) | always; the stricter body of a contact sets the cap |
+| Contact report | `PhysxContactReportAPI` (PhysX) | the normal force crosses the threshold; `physics.contact-report` once per crossing |
+
+`LunCoStructuralLimitAPI`, like `LunCoContactLimitAPI`, applies to the bodies at
+and below the prim, so one limit on a vehicle covers all its parts. The default
+crash speed of 10 m/s is above any landing a vehicle is qualified for and below
+any collision a rigid model represents faithfully.
 
 ### Physics Joints
 

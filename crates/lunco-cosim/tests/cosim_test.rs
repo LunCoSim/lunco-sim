@@ -126,6 +126,8 @@ fn test_avian_body_ports_read_live_state() {
 fn authored_kinematic_body_accepts_position_inputs() {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins);
+    // Port writes are admitted against the current port topology revision.
+    app.init_resource::<lunco_port_core::ports::PortTopologyRevision>();
     let marker = app
         .world_mut()
         .spawn((

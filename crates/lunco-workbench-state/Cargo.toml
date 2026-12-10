@@ -10,6 +10,7 @@ bevy = { workspace = true }
 lunco-doc = { path = "../lunco-doc" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-storage = { path = "../lunco-storage" }
+lunco-twin = { path = "../lunco-twin" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-workspace = { path = "../lunco-workspace" }
 serde = { workspace = true }

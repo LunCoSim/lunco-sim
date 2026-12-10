@@ -28,6 +28,7 @@ use std::time::Duration;
 pub mod assembly;
 pub mod avian_backend;
 pub mod body_mass;
+pub mod contact_limit;
 pub mod drive;
 pub mod escape;
 pub mod force_ports;
@@ -40,9 +41,11 @@ pub mod participation;
 pub mod pose;
 pub mod raycast;
 pub mod readiness;
+pub mod scene_tuning;
 pub mod snapshot;
 pub mod spatial;
 mod step_health;
+pub mod structural;
 pub mod support;
 pub use assembly::{
     DynamicJointIslandMass, DynamicJointIslandMasses, aggregate_dynamic_joint_island_masses,
@@ -56,6 +59,10 @@ pub use avian_backend::{
     avian_backend_pose_is_valid, avian_backend_rotation_is_valid, avian_backend_vector_is_valid,
     native_force_receiver_can_integrate, prepare_force_batch,
 };
+pub use contact_limit::{
+    ContactLimitPlugin, ContactPenetrationLimit, ContactViolation, ContactViolations,
+    ContactViolationsChanged, DEFAULT_CONTACT_PENETRATION_LIMIT_M,
+};
 pub use escape::{
     EscapeDiagnosticPlugin, FiniteWorldEscapeGuard, PhysicsObjectPaused, UnboundedPhysicsDomain,
     WorldBounds, pause_physics_members,
@@ -67,7 +74,15 @@ pub use pose::{
     PhysicsPoseSeeded, PrescribedSimulationPose, SimulationPoseQuery, SimulationPoseReadState,
 };
 pub use readiness::{Integrable, ReadinessEffectPlugin};
+pub use scene_tuning::{
+    ContinuousCollisionDefaults, ContinuousCollisionPolicy, ContinuousCollisionSettings,
+    SceneTuningPlugin, SolverTuning,
+};
 pub use spatial::{GridSpatialQuery, GridSpatialQueryState};
+pub use structural::{
+    ContactReportThreshold, CrashSettings, Crashed, JointBreakLimits, JointBroken,
+    MaxContactImpulse, StructuralCrash, StructuralLimits, StructuralLimitsPlugin,
+};
 pub use support::{
     PHYSICS_INITIALIZATION_POLICY_HOOK, PhysicsInitializationCheck, PhysicsInitializationDecision,
     PhysicsInitializationExternalValidator, PhysicsInitializationInvalid,
@@ -102,26 +117,16 @@ fn publish_solver_configuration_change(mut commands: Commands) {
     commands.trigger(PhysicsSolverConfigurationChanged);
 }
 
-/// Native CCD configuration for an explicitly admitted continuous body.
-/// Speculative contacts expand moving broad-phase bounds before solving;
-/// nonlinear sweeps additionally catch motion past thin or rotating geometry.
-/// Both mechanisms are disabled when the authored body opts out.
+/// The CCD policy of a body whose only authored choice is
+/// `physxRigidBody:enableCCD` (`None` when unauthored). [`scene_tuning`]
+/// resolves both mechanisms through the scene and simulator defaults.
 pub fn continuous_collision_components(
-    enabled: bool,
-) -> (avian3d::prelude::SweptCcd, avian3d::prelude::SpeculativeCcd) {
-    use avian3d::prelude::{CcdFilter, SpeculativeCcd, SweptCcd};
-    (
-        SweptCcd::default().with_filter(if enabled {
-            CcdFilter::ALL
-        } else {
-            CcdFilter::NONE
-        }),
-        if enabled {
-            SpeculativeCcd::MAX
-        } else {
-            SpeculativeCcd::ZERO
-        },
-    )
+    swept: Option<bool>,
+) -> scene_tuning::ContinuousCollisionPolicy {
+    scene_tuning::ContinuousCollisionPolicy {
+        swept,
+        ..Default::default()
+    }
 }
 
 /// Bounds for the live solver-resolution diagnostic control.
@@ -392,6 +397,10 @@ pub struct ContactPartDebugSnapshot {
     pub part1: Option<usize>,
     pub part2: Option<usize>,
     pub normal_impulse: f64,
+    /// Deepest point of this manifold, in metres.
+    pub penetration: f64,
+    /// Whether the pair is awake (not in a sleeping island).
+    pub active: bool,
 }
 
 /// Authored source entity whose observations this cooked collider supplies.
@@ -494,6 +503,14 @@ fn contact_debug_snapshot_filtered(
                 part1: None,
                 part2: None,
                 normal_impulse: f64::from(manifold.total_normal_impulse()),
+                penetration: manifold
+                    .points
+                    .iter()
+                    .map(|point| f64::from(point.penetration))
+                    .fold(0.0, f64::max),
+                active: graph
+                    .get_edge(pair.collider1, pair.collider2)
+                    .is_some_and(|edge| !edge.is_sleeping()),
             });
             snapshot.manifold_count += 1;
             snapshot.max_friction = snapshot.max_friction.max(f64::from(manifold.friction));
@@ -1278,7 +1295,12 @@ impl Plugin for PhysicsGatePlugin {
             .add_systems(lunco_core::SceneTeardown, reset_scene_physics_state)
             // Refresh native admission at the shared fixed-cycle boundary.
             .add_systems(bevy::prelude::FixedPreUpdate, apply_physics_holds)
-            .add_plugins(escape::EscapeDiagnosticPlugin)
+            .add_plugins((
+                escape::EscapeDiagnosticPlugin,
+                contact_limit::ContactLimitPlugin,
+                scene_tuning::SceneTuningPlugin,
+                structural::StructuralLimitsPlugin,
+            ))
             // Same reasoning: a readiness decision that nothing enforces is a
             // hold that silently does not hold.
             .add_plugins(readiness::ReadinessEffectPlugin);

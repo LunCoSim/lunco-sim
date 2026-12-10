@@ -1,0 +1,122 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    documentation = "Five spheres start 20 mm inside a wall. Each has a different contact penetration limit."
+    prepend apiSchemas = "LunCoEpochAPI"
+)
+{
+    double lunco:time:epochJd = 2451545.0
+    def PhysicsScene "Physics"
+    {
+        float physics:gravityMagnitude = 0.0
+    }
+    def Sphere "Default" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 1.0
+        double3 xformOp:translate = (2.42, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Strict" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI", "LunCoContactLimitAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 1.0
+        double3 xformOp:translate = (2.42, 0.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double lunco:contact:maxPenetration = 0.002
+    }
+    def Sphere "Relaxed" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI", "LunCoContactLimitAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 1.0
+        double3 xformOp:translate = (2.42, 0.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double lunco:contact:maxPenetration = 0.05
+    }
+    def Xform "Group" (
+        prepend apiSchemas = "LunCoContactLimitAPI"
+    )
+    {
+        double lunco:contact:maxPenetration = 0.05
+        def Sphere "Inherited" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+        )
+        {
+            double radius = 0.1
+            float physics:mass = 1.0
+            double3 xformOp:translate = (2.42, 0.0, 30.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def Sphere "Override" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI", "LunCoContactLimitAPI"]
+        )
+        {
+            double radius = 0.1
+            float physics:mass = 1.0
+            double3 xformOp:translate = (2.42, 0.0, 40.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double lunco:contact:maxPenetration = 0.002
+        }
+    }
+    def Cube "DefaultWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "StrictWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "RelaxedWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "InheritedWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 30.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "OverrideWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 40.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Test" (
+        prepend apiSchemas = "LunCoProgramAPI"
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/contact_penetration_lint.rhai@
+    }
+    def DistantLight "Sun"
+    {
+    }
+}

@@ -161,6 +161,13 @@ defer_to = ["author-scenario", "runtime-ui"]
 evidence = "skills/author-tutorial/SKILL.md"
 
 [[skills]]
+name = "author-modelica-system"
+category = "authoring"
+primary_for = ["plant or factory model", "ISRU process model", "Modelica state machines", "discrete Modelica loops"]
+defer_to = ["run-modelica", "compose-multidomain-twin"]
+evidence = "assets/models/LunCo/Process/Examples/RegolithOxygenPlant.mo"
+
+[[skills]]
 name = "run-modelica"
 category = "observe"
 primary_for = ["run Modelica", "compile or sweep"]

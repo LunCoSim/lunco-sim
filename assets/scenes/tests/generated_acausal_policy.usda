@@ -1,0 +1,24 @@
+#usda 1.0
+(
+    defaultPrim = "GeneratedAcausalPolicy"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "GeneratedAcausalPolicy" (
+    kind = "assembly"
+    doc = "Hosts the layout and route-geometry gate for the shipped acausal-network policy."
+)
+{
+    def DistantLight "Light"
+    {
+        float inputs:intensity = 1.0
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/generated_acausal_policy.rhai@
+    }
+}

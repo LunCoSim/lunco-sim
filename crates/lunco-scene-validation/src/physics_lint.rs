@@ -6,6 +6,8 @@ use lunco_hooks::HookValue;
 
 const DOMAIN: &str = "physics";
 const EVENT: &str = "physics.solver-profile";
+const CONTACT_EVENT: &str = "physics.contact-penetration";
+const CONTACT_RULE: &str = "physics-contact-penetration";
 
 #[derive(Resource)]
 struct PhysicsLintState {
@@ -35,6 +37,43 @@ fn changed(
     mut state: ResMut<PhysicsLintState>,
 ) {
     state.dirty = true;
+}
+
+fn contacts_changed(
+    _event: On<lunco_physics::ContactViolationsChanged>,
+    mut state: ResMut<PhysicsLintState>,
+) {
+    state.dirty = true;
+}
+
+/// Contacts over their authored limit, including peaks since the last run.
+fn contact_facts(world: &mut World) -> HookValue {
+    let violations = world
+        .get_resource_mut::<lunco_physics::ContactViolations>()
+        .map(|mut violations| violations.take())
+        .unwrap_or_default();
+    HookValue::Array(
+        violations
+            .into_iter()
+            .map(|violation| {
+                let [body0, body1] = violation.bodies;
+                HookValue::map([
+                    ("body0", HookValue::str(body0)),
+                    ("body1", HookValue::str(body1)),
+                    ("penetration_m", HookValue::Float(violation.penetration_m)),
+                    ("peak_m", HookValue::Float(violation.peak_m)),
+                    ("ended", HookValue::Bool(violation.ended)),
+                    (
+                        "approach_speed_mps",
+                        HookValue::Float(violation.approach_speed_mps),
+                    ),
+                    ("substep_s", HookValue::Float(violation.substep_s)),
+                    ("limit_m", HookValue::Float(violation.limit_m)),
+                    ("authored", HookValue::Bool(violation.authored)),
+                ])
+            })
+            .collect(),
+    )
 }
 
 fn pending(state: Res<PhysicsLintState>, hooks: Res<lunco_hooks::HookRegistry>) -> bool {
@@ -73,6 +112,7 @@ pub(crate) fn run_with_context(world: &mut World, context: lunco_core::RuntimeEx
         state.findings.clear();
         return;
     };
+    let contacts = contact_facts(world);
     let findings = {
         lunco_lint::run_lint_with_context(
             &hooks,
@@ -83,15 +123,21 @@ pub(crate) fn run_with_context(world: &mut World, context: lunco_core::RuntimeEx
                     "standard_substeps",
                     HookValue::Int(i64::from(lunco_physics::DEFAULT_SUBSTEP_COUNT)),
                 ),
+                ("contacts", contacts),
             ]),
             context,
         )
     };
-    let changed = world.resource::<PhysicsLintState>().findings != findings;
-    let had_findings = !world.resource::<PhysicsLintState>().findings.is_empty();
+    let previous = world.resource::<PhysicsLintState>().findings.clone();
+    let changed = previous != findings;
+    let had_findings = !previous.is_empty();
     if changed {
         let mut commands = world.commands();
-        for finding in &findings {
+        // A contact can come and go every few ticks. Only new findings are events.
+        for finding in findings
+            .iter()
+            .filter(|finding| !previous.contains(finding))
+        {
             let severity = match finding.severity {
                 lunco_doc::DiagnosticSeverity::Error => lunco_telemetry_core::Severity::Error,
                 lunco_doc::DiagnosticSeverity::Warning => lunco_telemetry_core::Severity::Warning,
@@ -99,7 +145,11 @@ pub(crate) fn run_with_context(world: &mut World, context: lunco_core::RuntimeEx
             };
             lunco_telemetry_core::emit_status_telemetry_event(
                 &mut commands,
-                EVENT,
+                if finding.code.as_deref() == Some(CONTACT_RULE) {
+                    CONTACT_EVENT
+                } else {
+                    EVENT
+                },
                 severity,
                 finding.message.clone(),
             );
@@ -109,7 +159,7 @@ pub(crate) fn run_with_context(world: &mut World, context: lunco_core::RuntimeEx
                 &mut commands,
                 EVENT,
                 lunco_telemetry_core::Severity::Info,
-                "Physics solver lint cleared",
+                "Physics lint cleared",
             );
         }
     }
@@ -131,6 +181,7 @@ pub(crate) fn run_with_context(world: &mut World, context: lunco_core::RuntimeEx
 pub(crate) fn install(app: &mut App) {
     app.init_scene_resource::<PhysicsLintState>()
         .add_observer(changed)
+        .add_observer(contacts_changed)
         .add_systems(
             Update,
             run.after(lunco_physics::PhysicsConfigurationSet::Publish)

@@ -1,0 +1,114 @@
+#usda 1.0
+(
+    defaultPrim = "RoverLateralGrip"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "RoverLateralGrip" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+    doc = "Ackermann rovers with the standard regolith tire on lunar soil: raycast and joint drivetrain realizations hold a slow full-lock turn on a LunCoSoilAPI ground, and a jointed control rover turns on a rigid slab without soil."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
+        prepend references = @lunco://components/terrain/soils/lunar_regolith.usda@</Soil>
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, -0.5, 0.0)
+        double3 xformOp:scale = (500.0, 1.0, 500.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.4000000059604645, 0.4000000059604645, 0.44999998807907104)]
+        bool physics:collisionEnabled = true
+        rel material:binding:physics = </RoverLateralGrip/PhysicsMaterials/Friction_1_0>
+    }
+    over "Sun"
+    {
+        double3 xformOp:rotateXYZ = (-35.0, 40.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Camera "Avatar" (
+        prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"]
+    )
+    {
+        uniform bool lunco:avatar = true
+        double3 lunco:cameraLookAt = (0.0, 1.0, 100.0)
+        double3 xformOp:translate = (0.0, 30.0, 175.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def "Controls" (
+            prepend references = @lunco://vessels/control_profiles.usda@</AvatarControls>
+        )
+        {
+        }
+    }
+    def Camera "ParityCam" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 lunco:cameraLookAt = (0.0, 1.0, 90.0)
+        double3 xformOp:translate = (0.0, 45.0, 190.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 24.0
+        float2 clippingRange = (0.10000000149011612, 100000.0)
+    }
+    def Xform "RoverRaycast" (
+        prepend references = @lunco://vessels/rovers/ackermann_rover.usda@</AckermannRover>
+        variants = { string "drivetrain" = "raycast" }
+    )
+    {
+        double3 xformOp:translate = (-25.0, 1.1, 50.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Chassis"
+        {
+            color3f[] primvars:displayColor = [(0.8500000238418579, 0.3499999940395355, 0.15000000596046448)]
+        }
+    }
+    def Xform "RoverPhysical" (
+        prepend references = @lunco://vessels/rovers/ackermann_rover.usda@</AckermannRover>
+        variants = { string "drivetrain" = "physical" }
+    )
+    {
+        double3 xformOp:translate = (25.0, 1.1, 50.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Chassis"
+        {
+            color3f[] primvars:displayColor = [(0.15000000596046448, 0.44999998807907104, 0.8500000238418579)]
+        }
+    }
+    def Scope "Scenario"
+    {
+        custom string lunco:scenario = "rover-lateral-grip"
+        def Scope "LateralGripTest" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/rover_lateral_grip.rhai@
+        }
+    }
+    def Cube "RigidSlab" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+        doc = "Rigid support without LunCoSoilAPI: wheels on it use the standard PhysX tire graph."
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.0, 0.05, -40.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (40.0, 0.1, 40.0)
+        bool physics:collisionEnabled = true
+        color3f[] primvars:displayColor = [(0.550000011920929, 0.550000011920929, 0.6000000238418579)]
+        custom rel material:binding:physics = </RoverLateralGrip/PhysicsMaterials/Friction_1_0>
+    }
+    def Xform "RoverRigid" (
+        prepend references = @lunco://vessels/rovers/ackermann_rover.usda@</AckermannRover>
+        variants = { string "drivetrain" = "physical" }
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 1.2, -40.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

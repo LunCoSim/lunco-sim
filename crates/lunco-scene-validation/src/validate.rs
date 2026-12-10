@@ -656,11 +656,68 @@ fn validate_usd_stage(mut report: ValidationReport, stage: &CanonicalStage) -> V
             }
         }
     }
+    program_parameter_errors(&view, &mut report.errors);
     report.info = json!({
         "wheel_prims": wheel_prims,
         "control_bindings": control_binding_info,
     });
     report.finish()
+}
+
+/// `parameters:*` on program prims, with the rule set the runtime applies:
+/// typed scalar values, never connected, never also an input; only Modelica
+/// programs take them, and a standalone Modelica program only numeric ones.
+/// Whether the model declares each name with that type needs the compiled
+/// interface, so the runtime checks it when it admits the program.
+fn program_parameter_errors(
+    view: &dyn lunco_usd_bevy_stage::read::UsdReadObject,
+    errors: &mut Vec<String>,
+) {
+    use lunco_usd_bevy_core::program::{
+        ModelicaParameterValue, ProgramBackend, authored_modelica_parameters,
+        modelica_network_member_paths, resolve_program,
+    };
+    let programs = view.prim_paths_matching(&[], &["LunCoProgramAPI"]);
+    let mut members = None;
+    for prim in programs {
+        let values = match authored_modelica_parameters(view, &prim) {
+            Ok(values) => values,
+            Err(issues) => {
+                errors.extend(
+                    issues
+                        .into_iter()
+                        .map(|issue| format!("{}: {}", issue.property, issue.message)),
+                );
+                continue;
+            }
+        };
+        if values.is_empty() {
+            continue;
+        }
+        // An unresolved source is the program resolver's own diagnostic.
+        let Ok(program) = resolve_program(view, &prim) else {
+            continue;
+        };
+        if program.backend != ProgramBackend::Modelica {
+            errors.push(format!(
+                "{prim}: parameters:* are Modelica parameters, but this program is {:?}",
+                program.backend
+            ));
+            continue;
+        }
+        let members = members.get_or_insert_with(|| modelica_network_member_paths(view));
+        if members.contains(prim.as_str()) {
+            continue;
+        }
+        for (name, value) in &values {
+            if matches!(value, ModelicaParameterValue::String(_)) {
+                errors.push(format!(
+                    "{prim}.parameters:{name}: a standalone Modelica program takes numeric \
+                     (Integer, Real, Boolean) parameters only"
+                ));
+            }
+        }
+    }
 }
 
 /// The shipped `lunco://` root for a parse-only tool.
@@ -1261,6 +1318,64 @@ def Xform \"Battery\" (\n\
             "an external Twin gets the same lunco:// mount as runtime: {:?}",
             report.errors
         );
+    }
+
+    fn program_scene(body: &str) -> String {
+        format!(
+            "#usda 1.0\n(\n    metersPerUnit = 1\n)\n\
+def Scope \"Hall\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
+    uniform token info:implementationSource = \"sourceAsset\"\n\
+    uniform asset info:sourceAsset = @Hall.mo@\n\
+    double inputs:autoDosing = 0\n\
+    double outputs:packed = 0\n\
+{body}}}\n"
+        )
+    }
+
+    #[test]
+    fn program_parameters_pass_validation_when_typed_and_unconnected() {
+        let (_dir, path) = temp_usda(
+            "program_parameters.usda",
+            &program_scene(
+                "    int parameters:binMovers = 1\n    double parameters:cardErrorRate = 0.02\n",
+            ),
+        );
+        let report = validate_asset(
+            &lunco_hooks::HookRegistry::default(),
+            path.to_str().unwrap(),
+        );
+        assert!(report.ok, "{:?}", report.errors);
+    }
+
+    #[test]
+    fn invalid_program_parameters_fail_validation() {
+        for (body, expected) in [
+            (
+                "    double parameters:rate.connect = </Hall.outputs:packed>\n",
+                "cannot be connected",
+            ),
+            (
+                "    double parameters:autoDosing = 1\n",
+                "both an input and a Modelica parameter",
+            ),
+            ("    token parameters:mode = \"x\"\n", "scalar int, double"),
+            (
+                "    string parameters:label = \"x\"\n",
+                "numeric (Integer, Real, Boolean) parameters only",
+            ),
+        ] {
+            let (_dir, path) = temp_usda("bad_program_parameters.usda", &program_scene(body));
+            let report = validate_asset(
+                &lunco_hooks::HookRegistry::default(),
+                path.to_str().unwrap(),
+            );
+            assert!(!report.ok, "{body} should fail validation");
+            assert!(
+                report.errors.iter().any(|error| error.contains(expected)),
+                "{body}: {:?}",
+                report.errors
+            );
+        }
     }
 
     #[test]

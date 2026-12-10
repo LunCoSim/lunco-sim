@@ -51,7 +51,10 @@ damping or drive-force path to "calm" a rover: use the high-speed
 Passive suspension and tire reactions use Avian's non-waking force contract, so
 settled contact support does not keep an idle vehicle's dynamic island awake.
 An authored drive or brake command uses Avian's regular force accumulator and
-therefore wakes the island on demand. This distinction is part of the physics
+therefore wakes the island on demand. For jointed wheels the co-simulation axle
+owner decides this: an effort that opposes a recently published axle speed, such
+as bearing drag or motor back-EMF, does not wake the island, and a sleeping axle
+publishes zero speed so any later effort does. This distinction is part of the physics
 ownership contract; do not make all per-tick tire forces waking just to preserve
 control response.
 

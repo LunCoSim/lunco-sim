@@ -23,7 +23,7 @@
 //! `engine-health` exposure. This adapter copies those measurements; the
 //! workbench renders them without depending on solver implementations.
 
-use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
+use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, SystemInformationDiagnosticsPlugin};
 use bevy::prelude::*;
 use lunco_core::{AppSceneExt, Command, SceneResource, on_command, register_commands};
 use lunco_exposure_core::{EngineExposures, ExposureValue};
@@ -58,6 +58,11 @@ pub struct PerfStats {
     pub modelica_ms_per_physics_step: Option<f64>,
     /// Largest per-instance mean worker service time in the same wall-clock window.
     pub modelica_worker_step_ms: Option<f64>,
+    /// Resident process memory in GiB; `None` where it cannot be measured.
+    pub process_memory_gib: Option<f64>,
+    /// GPU memory reserved by the renderer in GiB; `None` where the graphics
+    /// backend reports no allocator data.
+    pub gpu_memory_gib: Option<f64>,
 }
 
 impl SceneResource for PerfStats {
@@ -114,6 +119,8 @@ fn sync_perf_stats(
             || stats.physics_ms.is_some()
             || stats.modelica_ms_per_physics_step.is_some()
             || stats.modelica_worker_step_ms.is_some()
+            || stats.process_memory_gib.is_some()
+            || stats.gpu_memory_gib.is_some()
         {
             *stats = PerfStats::default();
         }
@@ -128,6 +135,8 @@ fn sync_perf_stats(
         exposure_number(exposures.as_deref(), "modelica_worker_ms_per_physics_step");
     stats.modelica_worker_step_ms =
         exposure_number(exposures.as_deref(), "modelica_worker_step_ms");
+    stats.process_memory_gib = exposure_number(exposures.as_deref(), "process_memory_gib");
+    stats.gpu_memory_gib = exposure_number(exposures.as_deref(), "gpu_memory_gib");
 }
 
 /// Register the HUD at its preference owner.
@@ -164,7 +173,8 @@ fn set_all_visibility(
 
 /// Adds [`PerfStats`] (live view samples), [`PerfHudSettings`] (persisted
 /// pref via `lunco-settings`), the [`TogglePerfHud`] command, Bevy's
-/// frame-time diagnostics, and the HUD-menu row. Idempotent.
+/// frame-time and system-information diagnostics, and the HUD-menu row.
+/// Idempotent.
 ///
 /// `FrameTimeDiagnosticsPlugin` is registered unconditionally so toggling the
 /// HUD works immediately. The HUD does not independently sample or publish
@@ -182,6 +192,11 @@ impl Plugin for PerfHudPlugin {
             app.add_plugins(FrameTimeDiagnosticsPlugin::new(
                 lunco_core_runtime::ENGINE_HEALTH_HISTORY_LEN,
             ));
+        }
+        // Process memory for the same snapshot. Bevy samples it on a background
+        // task; targets without sysinfo support publish nothing.
+        if !app.is_plugin_added::<SystemInformationDiagnosticsPlugin>() {
+            app.add_plugins(SystemInformationDiagnosticsPlugin);
         }
         app.add_systems(
             PostUpdate,

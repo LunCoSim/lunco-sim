@@ -284,12 +284,9 @@ fn invalidate_edited_endpoints(
     >,
     parents: Query<&ChildOf>,
     previews: Query<(), With<lunco_usd_bevy_scene::UsdPreviewOnly>>,
-    revisions: Query<&lunco_core::ModelStateRevision>,
-    mut commands: Commands,
     mut dirty: ResMut<UsdWiringDirty>,
 ) {
     let Some(index) = index else { return };
-    let mut changed_models = std::collections::BTreeSet::new();
     for change in changes.read() {
         for path in change.info_paths.iter().chain(&change.connection_paths) {
             let Some((prim, property)) = path.split_once('.') else {
@@ -304,18 +301,61 @@ fn invalidate_edited_endpoints(
                     && !lunco_usd_bevy_scene::is_preview_only(entity, &parents, &previews)
                 {
                     dirty.0 = true;
-                    if input {
-                        changed_models.insert(entity);
-                    }
                 }
             }
         }
     }
-    for entity in changed_models {
-        let mut revision = revisions.get(entity).copied().unwrap_or_default();
+}
+
+/// A Modelica program's `inputs:*` value is model-instance state, not
+/// projection topology: co-simulation owns it in place, so the live projector
+/// keeps the program's entity instead of rebuilding its subtree. Programs of
+/// other backends keep their own live-edit lifecycle.
+pub(super) fn claims_program_input_edit(
+    reader: &dyn lunco_usd_bevy_stage::UsdReadObject,
+    prim: &SdfPath,
+    attribute: &str,
+) -> bool {
+    attribute.starts_with("inputs:")
+        && reader.has_api_schema(prim, "LunCoProgramAPI")
+        && lunco_usd_bevy_core::program::resolve_program(reader, prim).is_ok_and(|program| {
+            program.backend == lunco_usd_bevy_core::program::ProgramBackend::Modelica
+        })
+}
+
+/// Publish the backend-neutral [`lunco_core::ModelStateRevision`] for every live
+/// instance of an edited program and rewire its input defaults. Each backend
+/// decides from the revision whether it rebuilds, resets, or reads the input.
+pub(super) fn refresh_program_inputs(
+    world: &mut World,
+    stage: AssetId<UsdStageAsset>,
+    changes: &lunco_usd_bevy_core::live_edit::UsdPropertyChanges,
+) {
+    let entities: Vec<Entity> = {
+        let Some(index) = world.get_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+        else {
+            return;
+        };
+        changes
+            .keys()
+            .flat_map(|prim| index.in_stage(stage, prim.as_str()).iter().copied())
+            .collect()
+    };
+    for entity in entities {
+        if lunco_usd_bevy_scene::is_preview_only_entity(world, entity) {
+            continue;
+        }
+        let Ok(mut live) = world.get_entity_mut(entity) else {
+            continue;
+        };
+        let mut revision = live
+            .get::<lunco_core::ModelStateRevision>()
+            .copied()
+            .unwrap_or_default();
         revision.advance();
-        commands.entity(entity).insert(revision);
+        live.insert(revision);
     }
+    world.resource_mut::<UsdWiringDirty>().0 = true;
 }
 
 pub(super) fn install_wiring_invalidation_observers(app: &mut App) {
@@ -456,7 +496,12 @@ pub(super) fn settle_binding_epoch(
     // (`PendingUsdJoint`, wheel wiring, and differential wiring), so omitting
     // them here does not weaken the binding transaction.
     models: Query<(Option<&ModelicaModel>, Option<&SimComponent>), With<UsdSourcedCosim>>,
+    // A network root becomes `DomainNetworkProjectionPending` only when
+    // budgeted discovery classifies it. Unclassified candidates keep the
+    // epoch open so a wire to a root's not-yet-generated port stays pending
+    // instead of becoming a terminal missing-port fault.
     domain_projections: Query<(), With<lunco_usd_sim_domain::DomainNetworkProjectionPending>>,
+    domain_discovery: Res<lunco_usd_sim_domain::PendingDomainProjectionCandidates>,
     connections: Query<(), With<SimConnection>>,
     mut dirty: ResMut<BindingEpochDirty>,
     mut revision: ResMut<lunco_cosim_core::BindingRevision>,
@@ -469,6 +514,7 @@ pub(super) fn settle_binding_epoch(
         && joints.is_empty()
         && differentials.is_empty()
         && domain_projections.is_empty()
+        && !domain_discovery.discovery_open()
         && models_terminal;
     if settled {
         dirty.0 = false;

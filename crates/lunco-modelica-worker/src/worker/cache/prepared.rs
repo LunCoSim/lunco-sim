@@ -244,7 +244,26 @@ mod tests {
     #[test]
     fn component_identity_preserves_input_role_name_bits_and_solver() {
         let source = ContentHasher::default().finish();
-        let mut options = SimOptions::default();
+        lunco_modelica_solver::solver_backends::ensure_builtin_solvers();
+        let spec = lunco_experiments::solver::resolve(&lunco_experiments::solver::SolverRequest {
+            profile: lunco_experiments::solver::RuntimeProfile {
+                live: true,
+                predicted: true,
+            },
+            authored: None,
+        })
+        .expect("a live predicted profile resolves to a registered solver");
+        let mut options = lunco_modelica_solver::solver_backends::rumoca_options(
+            &spec,
+            &lunco_experiments::solver::SolverParams {
+                atol: 1.0e-6,
+                rtol: 1.0e-6,
+                h0: Some(0.01),
+                t_start: 0.0,
+                t_end: 1.0,
+            },
+        )
+        .expect("the canonical builder accepts the resolved solver");
         options.initial_inputs = vec![("v".into(), 0.0)];
         let initial = component_key(&source, "rk45", &options);
         options.initial_inputs[0].1 = -0.0;

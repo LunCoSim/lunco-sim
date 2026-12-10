@@ -178,14 +178,12 @@ fn compile_class(document: &ModelicaDocument, class: Option<&str>) -> Result<Str
 #[on_command(CompileModel)]
 fn on_compile_model(
     trigger: On<CompileModel>,
-    mut requests: MessageWriter<lunco_modelica_runtime::CompileRequested>,
     registry: Res<ModelicaDocuments>,
     mut diagnostics: ResMut<DocumentDiagnostics>,
     workspace: Option<Res<WorkspaceResource>>,
     active: Res<ActiveCommandId>,
     pending_request: Option<Res<PendingApiRequest>>,
     mut pending: ResMut<PendingLifecycleCommands>,
-    mut admissions: ResMut<lunco_modelica_execution::PendingCompileAdmissions>,
     mut commands: Commands,
 ) {
     let request = trigger.event();
@@ -222,7 +220,6 @@ fn on_compile_model(
     })();
     match admission {
         Ok(mut request) => {
-            admissions.record_run_intent(&request);
             if command_id.is_some() || correlation_id.is_some() {
                 let (completion, reply) =
                     lunco_modelica_runtime::ModelicaLifecycleCompletion::channel();
@@ -233,7 +230,9 @@ fn on_compile_model(
                     reply,
                 });
             }
-            requests.write(request);
+            commands.queue(move |world: &mut World| {
+                lunco_modelica_execution::admit_document_compile(world, request);
+            });
         }
         Err(error) => {
             if let Some(doc) = resolved_doc {
@@ -347,14 +346,16 @@ fn queue_reset(
             Ok(())
         });
         match result {
-            Ok(()) => world
-                .resource_mut::<PendingLifecycleCommands>()
-                .0
-                .push(PendingLifecycleCommand {
-                    command_id: caller.command_id,
-                    correlation_id: caller.correlation_id,
-                    reply,
-                }),
+            Ok(()) => {
+                world
+                    .resource_mut::<PendingLifecycleCommands>()
+                    .0
+                    .push(PendingLifecycleCommand {
+                        command_id: caller.command_id,
+                        correlation_id: caller.correlation_id,
+                        reply,
+                    })
+            }
             Err(message) => finish_run_control(
                 world,
                 caller.command_id,
@@ -460,12 +461,9 @@ fn on_run_active_model(
                 );
             }
             Ok(None) => finish_run_control(world, caller.command_id, caller.correlation_id, Ok(())),
-            Err(error) => finish_run_control(
-                world,
-                caller.command_id,
-                caller.correlation_id,
-                Err(error),
-            ),
+            Err(error) => {
+                finish_run_control(world, caller.command_id, caller.correlation_id, Err(error))
+            }
         }
     });
 }

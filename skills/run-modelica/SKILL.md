@@ -21,6 +21,11 @@ providers over `POST /api/commands`. **Drive everything with curl.** The
 is the primary surface because it is available in every build and exposes the
 exact wire response.
 
+To write or restructure a large stepped model (a plant, factory, ISRU line or
+logistics loop) before running it, use
+[`author-modelica-system`](../author-modelica-system/SKILL.md). It also covers
+discrete models that Rumoca rejects and OpenModelica accepts.
+
 ## Find Modelica sources in the native browser
 
 In the Twin Browser, select **Modelica** to browse installed package roots,
@@ -41,6 +46,12 @@ button opens the exact generated document in the ordinary read-only Modelica
 text view; click the network name to navigate to its model diagram. The list
 reflects current projection metadata and retires with the scene. Closing a
 generated model’s tab only closes the view, never its running network.
+A generated document drives a scene participant whose class and clock belong
+to the scene. Compile or Run from its view may re-apply the running class;
+a different class, such as a nested network class shown by a drilled-in tab,
+is rejected with a warning and leaves the running session untouched. Reset and
+Restart are not offered there and reject over the API; restart the scene instead.
+Use Fast Run or `Duplicate to edit` to simulate another class of that document.
 
 Opening a `.mo` file displays its source and parse diagnostics; it does not
 establish that the file is runnable alone. For example, a component such as
@@ -597,7 +608,10 @@ the stable Twin ID. `TwinClosed` removes only that Twin's source sets and queues
 ordered unloads to the Rumoca actor; other Twin and application roots remain.
 
 Twin closure also retires its open Modelica documents through the core
-`CloseDocument` owner, including linked execution entities. Workspace replacement
+`CloseDocument` owner: document-created `EditorModelicaActor`s are despawned,
+while supplied scene actors (for example a USD vehicle prim) keep their entity
+and lose only `ModelicaModel` and its runtime pin; scene teardown despawns them
+with their physics retired. Workspace replacement
 closes every editor document before `TwinAdded`; unfinished UI preparations are
 canceled and file-read completions are fenced by their admitted runtime owner.
 Individual document closure also cancels parse preparation, save-close
@@ -876,7 +890,9 @@ class inventory; actual duplicate qualified declarations reject with
 both source document identities instead of dropping a sibling source. Wait for that endpoint
 to settle before asserting frozen observations. Compile commands retain arrival
 order, including different classes in one document; only consecutive identical
-requests share an installation and all their completion listeners.
+requests share an installation and all their completion listeners. Without an
+explicit `class`, Compile and Run use the issuing tab's drill pin, else the pin
+all open tabs of the document share, else the document's default class.
 Use `simulation_core_fifth_modelica.rhai` in a windowed production host for failed
 and ambiguous Run, explicit target ordering, coalescing and settled Pause.
 The focused launcher is
@@ -885,6 +901,9 @@ with `LUNCOSIM_BIN` pointing to the production binary. Its failed-Run negative
 case runs last and requires its terminal compiler rejection before the verdict.
 Generated-source regeneration fences its own document and library operations;
 unrelated editor namespace publication or retirement does not stale that unit.
+A session whose leases changed before installation is rejected with the
+changed leases named (document generation or URI, or source-root operation),
+so the rejection says which source or library load invalidated it.
 Editable document libraries remain protected by the ordinary source-document
 leases described in [the runtime contract](../../docs/architecture/29-rumoca-runtime-contracts.md).
 
@@ -1130,12 +1149,12 @@ curl -s -X POST $API -H "Content-Type: application/json" \
 | `CompileModel` | `{doc_id, class?, force?, resume_after_compile?}` | terminal result after initialized session installation; paused unless resume requested |
 | `SetModelicaParameter` | `{entity, key, value}` | checked edit of the selected participant's mutable source parameter; terminal success after exact replacement installation |
 | `RunActiveModel` | `{doc_id, class?}` | resume a clean target or complete after checked compilation/initialization; an ambiguous document without `class` rejects with its candidates |
-| `PauseActiveModel` / `ResumeActiveModel` / `ResetActiveModel` | `{doc_id}` | checked live stepping control with terminal outcomes |
-| `RestartActiveModel` | `{doc_id}` | checked reset t=0 and running intent; terminal outcome after replacement installation |
+| `PauseActiveModel` / `ResumeActiveModel` / `ResetActiveModel` | `{doc_id}` | checked live stepping control with terminal outcomes; Reset rejects a scene participant |
+| `RestartActiveModel` | `{doc_id}` | checked reset t=0 and running intent; terminal outcome after replacement installation; rejects a scene participant |
 | `FastRunActiveModel` | `{doc, class?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?}` | window verb; draft bounds, then sends `RunExperiment` |
 | `RunExperiment` | `{doc, class?, overrides[], inputs[], t_start?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?, label?}` | dispatch a batch run; acknowledgement returns exact `experiment_id` |
 | `SetModelInput` | `{doc_id, target_gid?, name, value, producer_id?}` | select an editor model by `doc_id` or a live Twin participant by `target_gid`; live API, direct typed, and actorless Rhai callers need a stable nonzero `producer_id` |
-| `CompileFromView` | `{doc_id, run}` | window gesture: drilled class or class picker, then `CompileModel`/`RunActiveModel`; automation sends those directly |
+| `CompileFromView` | `{doc_id, class?, run}` | window gesture: the view's drill pin, the shared drilled class or the class picker, then `CompileModel`/`RunActiveModel`; automation sends those directly |
 | `ConfirmClassPicker` | `{qualified?, cancel?}` | only if a picker modal opened in the GUI |
 
 **Results & viz**

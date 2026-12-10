@@ -60,9 +60,9 @@ fn on_tick(me, ctx) {
         || parameters.scene.index_of(
             "initial_usd_composition_default/initial_default.usda") >= 0;
     let missing_scene = if parameters.scene.index_of("initial_allow.usda") >= 0 {
-        "twin://dynamic_reference_composition/missing-stage.usda"
+        "twin://uuid-c23a64de2f544f5cbe884994b32a7dbc/missing-stage.usda"
     } else {
-        "twin://initial_usd_composition_default/missing-stage.usda"
+        "twin://uuid-a267f744132a471a9dfadb17ad48b9af/missing-stage.usda"
     };
     expect_scene_load_failure(missing_scene, "missing-stage.usda");
     report_verdict([

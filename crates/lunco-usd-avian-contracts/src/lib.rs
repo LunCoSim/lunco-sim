@@ -239,6 +239,9 @@ pub struct PendingUsdJoint {
     pub drive: Option<JointDrive>,
     /// Authored passive relative-velocity damping, when present.
     pub damping: Option<JointDamping>,
+    /// `physics:breakForce` (N) and `physics:breakTorque` (N m); infinite means
+    /// the joint never breaks in that sense.
+    pub break_limits: (f64, f64),
 }
 
 /// A `UsdPhysicsDriveAPI` drive after USD units have been normalized.

@@ -11,12 +11,16 @@ over "Suspension" (
 )
 {
     float lunco:suspension:restLength = 0.699999988079071
-    float physxVehicleSuspension:springStrength = 15000.0
-    float physxVehicleSuspension:springDamperRate = 3000.0
+    float physxVehicleSuspension:springStrength = 6000.0 (
+        doc = "Per-corner spring rate, N/m. Sized for a 1000 to 1400 kg rover in lunar gravity: about 0.4 kN per corner gives 6 to 7 cm of static sag, a ride frequency near 0.7 Hz, and leaves most of the travel for terrain."
+    )
+    float physxVehicleSuspension:springDamperRate = 1200.0 (
+        doc = "Per-corner damper rate, N s/m: about half of critical damping for a 250 kg corner on the 6000 N/m spring."
+    )
     float physxVehicleSuspension:travelDistance = 0.699999988079071
     def Cylinder "SuspensionCasing" (
         prepend apiSchemas = ["LunCoSuspensionVisualAPI"]
-        documentation = "Visual housing (outer cylinder) of the suspension strut. Stays fixed to the chassis mount point."
+        doc = "Visual housing (outer cylinder) of the suspension strut. Stays fixed to the chassis mount point."
     )
     {
         uniform token lunco:suspensionVisual:role = "casing"
@@ -30,7 +34,7 @@ over "Suspension" (
     }
     def Cylinder "SuspensionPiston" (
         prepend apiSchemas = ["LunCoSuspensionVisualAPI"]
-        documentation = "Visual piston (inner cylinder) of the suspension strut. Translates dynamically to follow the wheel's vertical displacement."
+        doc = "Visual piston (inner cylinder) of the suspension strut. Translates dynamically to follow the wheel's vertical displacement."
     )
     {
         uniform token lunco:suspensionVisual:role = "piston"
@@ -44,7 +48,7 @@ over "Suspension" (
     }
     def Cylinder "SuspensionSpring" (
         prepend apiSchemas = ["LunCoSuspensionVisualAPI"]
-        documentation = "Visual spring coil of the suspension strut. Compresses and stretches dynamically based on suspension travel."
+        doc = "Visual spring coil of the suspension strut. Compresses and stretches dynamically based on suspension travel."
     )
     {
         uniform token lunco:suspensionVisual:role = "spring"

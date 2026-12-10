@@ -2935,14 +2935,27 @@ fn prune_primitive_mesh_requests(
     }
 }
 
-/// Convergence is at most one frame behind the root's id allocation: the member
-/// stays parked (`Local` is a no-op in session identity admission, so it is
-/// never given a colliding auto-allocated id) until this runs, after which the
-/// same-frame identity-admission system (PostUpdate) derives the real id.
+/// The member stays parked (`Local` is a no-op in session identity admission,
+/// so it is never given a colliding auto-allocated id) until this runs, after
+/// which the identity-admission system derives the real id.
 /// `UsdInstanceMember` is removed on upgrade so each member resolves once.
+///
+/// A member is upgraded only after its bounded projection has finished: its own
+/// instantiation has parked it as `Local`, and every direct child has been
+/// admitted with the inherited membership (`UsdSceneAwaitingStage` cleared).
+/// Upgrading earlier would let that instantiation, which reads the membership
+/// to choose the provenance scope, overwrite `Derived` with a scene-level
+/// identity, and would leave later-admitted children without membership.
 fn resolve_usd_instance_identities(
     mut commands: Commands,
-    members: Query<(Entity, &UsdInstanceMember, &UsdPrimPath), Without<lunco_core::GlobalEntityId>>,
+    members: Query<
+        (Entity, &UsdInstanceMember, &UsdPrimPath),
+        (
+            With<UsdSceneProjected>,
+            Without<UsdSceneAwaitingStage>,
+            Without<lunco_core::GlobalEntityId>,
+        ),
+    >,
     roots: Query<&lunco_core::GlobalEntityId>,
 ) {
     for (entity, member, prim_path) in members.iter() {
@@ -4435,6 +4448,7 @@ mod instance_identity_tests {
                         stage_handle: Handle::default(),
                         path: "/Rover/Wheel_FL".into(),
                     },
+                    UsdSceneProjected,
                 ))
                 .id()
         };
@@ -4492,6 +4506,7 @@ mod instance_identity_tests {
                     stage_handle: Handle::default(),
                     path: "/Rover/Wheel_FL".into(),
                 },
+                UsdSceneProjected,
             ))
             .id();
 
@@ -4502,6 +4517,57 @@ mod instance_identity_tests {
         // Still parked: no Derived stamped, membership retained for retry.
         assert!(app.world().get::<Provenance>(member).is_none());
         assert!(app.world().get::<UsdInstanceMember>(member).is_some());
+    }
+
+    /// A member whose bounded projection is unfinished keeps its membership:
+    /// its own instantiation and its children's admission still read it. An
+    /// upgrade before then would be overwritten by that instantiation's scope.
+    #[test]
+    fn member_waits_for_its_projection_to_finish() {
+        let mut app = App::new();
+        let root = app.world_mut().spawn(GlobalEntityId::from_raw(1001)).id();
+        let spawn_member = |app: &mut App| {
+            app.world_mut()
+                .spawn((
+                    UsdInstanceMember {
+                        root,
+                        root_path: "/Rover".into(),
+                    },
+                    UsdPrimPath {
+                        stage_handle: Handle::default(),
+                        path: "/Rover/Wheel_FL".into(),
+                    },
+                ))
+                .id()
+        };
+        let queued = spawn_member(&mut app);
+        app.world_mut()
+            .entity_mut(queued)
+            .insert(UsdSceneAwaitingStage);
+        let admitting_children = spawn_member(&mut app);
+        app.world_mut()
+            .entity_mut(admitting_children)
+            .insert((UsdSceneProjected, UsdSceneAwaitingStage));
+
+        app.world_mut()
+            .run_system_cached(resolve_usd_instance_identities)
+            .unwrap();
+
+        for member in [queued, admitting_children] {
+            assert!(app.world().get::<Provenance>(member).is_none());
+            assert!(app.world().get::<UsdInstanceMember>(member).is_some());
+        }
+
+        app.world_mut()
+            .entity_mut(admitting_children)
+            .remove::<UsdSceneAwaitingStage>();
+        app.world_mut()
+            .run_system_cached(resolve_usd_instance_identities)
+            .unwrap();
+        assert!(matches!(
+            app.world().get::<Provenance>(admitting_children),
+            Some(Provenance::Derived { parent: 1001, .. })
+        ));
     }
 }
 

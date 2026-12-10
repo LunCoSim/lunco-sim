@@ -646,6 +646,9 @@ pub fn api_command_dispatcher(
 // Network wire encoding is owned by lunco-api-codec at the network boundary.
 
 /// Resolve global entity IDs in typed command parameters before reflection.
+///
+/// This is the local inbound path (API dispatcher, script commands): every
+/// entity field, `#[sync_local]` included, names a local entity by its global ID.
 pub fn resolve_command_ids_value(
     value: &mut ApiValue,
     type_id: std::any::TypeId,
@@ -658,6 +661,25 @@ pub fn resolve_command_ids_value(
         reg,
         entities,
         EntityIdDirection::Resolve,
+        false,
+    )
+}
+
+/// Resolve a command received from a peer. A `#[sync_local]` field never carries
+/// the sender's local identity over the wire, so it resolves to
+/// `Entity::PLACEHOLDER`; its owner handles peer-origin commands without it.
+pub fn resolve_peer_command_ids_value(
+    value: &mut ApiValue,
+    type_id: std::any::TypeId,
+    reg: &bevy::reflect::TypeRegistry,
+    entities: &ApiEntityRegistry,
+) -> Result<(), String> {
+    convert_value_node(
+        value,
+        type_id,
+        reg,
+        entities,
+        EntityIdDirection::ResolvePeer,
         false,
     )
 }
@@ -799,6 +821,7 @@ fn collect_authz_target_values(
 #[derive(Clone, Copy)]
 enum EntityIdDirection {
     Resolve,
+    ResolvePeer,
     Globalize,
 }
 
@@ -823,10 +846,10 @@ fn convert_value_node(
 
     if type_id == TypeId::of::<Entity>() {
         match direction {
-            EntityIdDirection::Resolve => {
+            EntityIdDirection::Resolve | EntityIdDirection::ResolvePeer => {
                 let gid = api_value_u64(value)
                     .ok_or_else(|| "entity reference must be an unsigned global ID".to_owned())?;
-                if sync_local {
+                if sync_local && matches!(direction, EntityIdDirection::ResolvePeer) {
                     *value = api_value_from_u64(Entity::PLACEHOLDER.to_bits());
                 } else {
                     let entity = entities
@@ -2169,7 +2192,10 @@ mod tests {
 
 #[cfg(test)]
 mod id_codec_tests {
-    use super::{authz_target_gids_value, globalize_command_ids_value, resolve_command_ids_value};
+    use super::{
+        authz_target_gids_value, globalize_command_ids_value, resolve_command_ids_value,
+        resolve_peer_command_ids_value,
+    };
     use crate::registry::ApiEntityRegistry;
     use bevy::prelude::*;
     use bevy::reflect::TypeRegistry;
@@ -2258,8 +2284,25 @@ mod id_codec_tests {
             value.get("source"),
             Some(&api_value_from_u64(Entity::PLACEHOLDER.to_bits()))
         );
+        resolve_peer_command_ids_value(&mut value, TypeId::of::<TControl>(), &reg, &ent)
+            .expect("peer placeholders do not require a global identity");
+        assert_eq!(value.get("target"), Some(&api_value_from_u64(e.to_bits())));
+        assert_eq!(
+            value.get("source"),
+            Some(&api_value_from_u64(Entity::PLACEHOLDER.to_bits()))
+        );
+    }
+
+    #[test]
+    fn local_resolve_keeps_sync_local_entities() {
+        let (reg, ent, e, gid) = setup();
+        let mut value = ApiValue::map([
+            ("source", api_value_from_u64(gid.get())),
+            ("target", api_value_from_u64(gid.get())),
+        ]);
         resolve_command_ids_value(&mut value, TypeId::of::<TControl>(), &reg, &ent)
-            .expect("local-only placeholders do not require a global identity");
+            .expect("local entity identities resolve");
+        assert_eq!(value.get("source"), Some(&api_value_from_u64(e.to_bits())));
         assert_eq!(value.get("target"), Some(&api_value_from_u64(e.to_bits())));
     }
 

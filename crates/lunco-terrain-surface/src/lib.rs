@@ -44,6 +44,7 @@ pub mod band;
 pub mod collider_ring;
 mod collision;
 pub mod derived_layers;
+pub mod far_horizon;
 mod draw_collision;
 pub mod georef;
 mod occlusion;
@@ -51,6 +52,7 @@ pub mod oracle;
 pub mod overlay;
 pub mod plugin;
 pub mod query;
+mod regolith_detail;
 mod relief_pages;
 mod solar_visibility;
 pub use occlusion::{SurfaceOcclusionBudget, SurfaceOcclusionCache};
@@ -72,6 +74,7 @@ pub use collider_ring::{
     resolve_collider_settings,
 };
 pub use derived_layers::{TerrainAuthoredMaps, TerrainDerivedMaps, TerrainDerivedStatus};
+pub use far_horizon::FarHorizonProfile;
 pub use draw_collision::{DrawTerrainQuery, DrawTerrainSweep};
 pub use georef::{DEFAULT_ANCHOR_BODY, FlatSiteSurface, TerrainGeoref};
 /// The base raster [`SurfaceOracle`] composes over.

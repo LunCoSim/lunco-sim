@@ -608,14 +608,14 @@ add `low_fuel` and `depleted` equations to the model, then add to `MyLander`:
 ```usda
     def LunCoEvent "LowFuel"
     {
-        float inputs:trigger.connect = </MyLander.outputs:low_fuel>
+        double inputs:trigger.connect = </MyLander.outputs:low_fuel>
         uniform token lunco:event:name = "lander_low_fuel"
         uniform token lunco:event:severity = "warning"
         uniform double lunco:event:qualificationTime = 0.0
     }
     def LunCoEvent "Depleted"
     {
-        float inputs:trigger.connect = </MyLander.outputs:depleted>
+        double inputs:trigger.connect = </MyLander.outputs:depleted>
         uniform token lunco:event:name = "lander_depleted"
         uniform token lunco:event:severity = "critical"
         uniform double lunco:event:qualificationTime = 0.0
@@ -625,7 +625,7 @@ add `low_fuel` and `depleted` equations to the model, then add to `MyLander`:
     # These three projections publish the only mission transition events.
     def LunCoEvent "EngineCutoff"
     {
-        float inputs:trigger.connect = </MyLander/GNC.outputs:landing_engine_cutoff_request>
+        double inputs:trigger.connect = </MyLander/GNC.outputs:landing_engine_cutoff_request>
         uniform token lunco:event:name = "lander_engine_cutoff"
         uniform token lunco:event:severity = "info"
         uniform bool lunco:event:latched = true
@@ -633,7 +633,7 @@ add `low_fuel` and `depleted` equations to the model, then add to `MyLander`:
     }
     def LunCoEvent "FlightHandoff"
     {
-        float inputs:trigger.connect = </MyLander/GNC.outputs:landing_handoff_request>
+        double inputs:trigger.connect = </MyLander/GNC.outputs:landing_handoff_request>
         uniform token lunco:event:name = "lander_flight_handoff"
         uniform token lunco:event:severity = "info"
         uniform bool lunco:event:latched = true
@@ -641,7 +641,7 @@ add `low_fuel` and `depleted` equations to the model, then add to `MyLander`:
     }
     def LunCoEvent "Touchdown"
     {
-        float inputs:trigger.connect = </MyLander.outputs:touchdown>
+        double inputs:trigger.connect = </MyLander.outputs:touchdown>
         uniform token lunco:event:name = "lander_touchdown"
         uniform token lunco:event:severity = "info"
         uniform bool lunco:event:latched = true

@@ -303,7 +303,8 @@ normalized collision gets an ordinal. The full USD path remains the typed
 selection value and hover/diagnostic text. Rhai owns selection policy
 (`set_camera(name)`) and can read the fact with `get_exposure(...)`; HUI/CSS
 owns rendering. Camera status uses the `interactive_scene_view` host gate,
-which follows the main viewport rather than a fixed perspective ID. Native camera windows, image controls and graph HUDs share that visibility condition. Keep
+which follows the main viewport rather than a fixed perspective ID and stays
+closed during the loading backdrop and the empty-scene card. Native camera windows, image controls and graph HUDs share that visibility condition. Keep
 Twin-authored floating panels clear of the selector. Camera status emits `CameraSelectionStatusChanged` after its
 camera/viewport lifecycle projection changes, and the exposure observer
 consumes that event. The UI is revision-gated. Do not add a Rhai `on_tick`
@@ -432,6 +433,14 @@ Placement modes:
 - `viewport` fills the window;
 - `dock_panel` uses the workbench's authoritative `PanelRects` plus an inset;
 - `window` uses logical-point width/height, a corner/center anchor, and an offset.
+
+CSS `px` and manifest geometry are logical points: one point is the window
+scale factor times the operator's interface scale
+(`workbench_appearance.interface_scale`, Settings ▸ Appearance, or
+`SetInterfaceScale`). Never enlarge authored sizes for a high-density screen.
+`InspectRuntimeHuds` returns `rect` in points plus `scale` and
+`physical_rect`; pass `physical_rect` as a `CaptureScreenshot` `region`. See
+[units and interface scale](../../docs/architecture/runtime-authored-ui.md#units-and-interface-scale).
 
 Only a `window` surface may set `draggable: true`. The primary-button drag
 stores a finite logical top-left override by stable surface id, clamps it to

@@ -147,6 +147,7 @@ impl Panel for CommandDeck {
             }
         } else if ui.add_enabled(view.can_request, egui::Button::new("Request control"))
             .on_hover_text("The control authority checks ownership and permissions. A rejected request is reported in Recent events.")
+            .on_disabled_hover_text("Select an entity with live writable inputs to request control")
             .clicked() {
             ctx.trigger(lunco_control_core::commands::AcquireControl {
                 source: None,

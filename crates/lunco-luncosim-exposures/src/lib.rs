@@ -46,8 +46,7 @@ use std::time::Duration;
 mod policy_projection;
 use policy_projection::{
     InputIdentity, ProjectionInput, RuntimeExposurePreparation, begin_preparation, on_twin_closed,
-    refresh_camera_exposure,
-    submit_preparation,
+    refresh_camera_exposure, submit_preparation,
 };
 
 /// Registers the renderer-independent runtime exposure projection.
@@ -111,21 +110,24 @@ impl Plugin for PresentationExposuresPlugin {
         if !app.is_plugin_added::<ExposurePreparationPlugin>() {
             app.add_plugins(ExposurePreparationPlugin);
         }
-        app.add_systems(Startup, publish_initial_camera_exposure.run_if(presents_here))
-            .add_observer(on_camera_selection_status_changed)
-            .add_systems(
-                Update,
-                refresh_camera_exposure
-                    .run_if(presents_here)
-                    .in_set(ExposurePreparationSet::Produce),
-            )
-            .add_systems(
-                PostUpdate,
-                publish_engine_health_exposure
-                    .run_if(presents_here)
-                    .after(lunco_core_runtime::health::publish_engine_health)
-                    .in_set(lunco_core::RuntimeCycleSet::Presentation),
-            );
+        app.add_systems(
+            Startup,
+            publish_initial_camera_exposure.run_if(presents_here),
+        )
+        .add_observer(on_camera_selection_status_changed)
+        .add_systems(
+            Update,
+            refresh_camera_exposure
+                .run_if(presents_here)
+                .in_set(ExposurePreparationSet::Produce),
+        )
+        .add_systems(
+            PostUpdate,
+            publish_engine_health_exposure
+                .run_if(presents_here)
+                .after(lunco_core_runtime::health::publish_engine_health)
+                .in_set(lunco_core::RuntimeCycleSet::Presentation),
+        );
     }
 }
 
@@ -217,6 +219,13 @@ fn publish_engine_health_exposure(
     }
     if let Some(raw_frame_time_ms) = engine.raw_frame_time_ms {
         surface.property("frame_time_raw_ms", raw_frame_time_ms);
+    }
+    // Unmeasurable memory stays absent, never 0.
+    if let Some(gib) = engine.process_memory_gib {
+        surface.property("process_memory_gib", gib);
+    }
+    if let Some(gib) = engine.gpu_memory_gib {
+        surface.property("gpu_memory_gib", gib);
     }
     let physics_available = physics
         .as_ref()
@@ -3310,6 +3319,7 @@ fn queue_camera_exposure(
         ("surface_id", HookValue::str("camera-status")),
         ("active_name", HookValue::str(active_name)),
         ("active_label", HookValue::str(active_label.clone())),
+        ("driven", HookValue::str(preparation.camera_driven.clone())),
         ("cameras", HookValue::Array(cameras)),
         ("avatar_available", HookValue::Bool(status.avatar_available)),
         (

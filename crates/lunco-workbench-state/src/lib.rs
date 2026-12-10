@@ -12,6 +12,8 @@
 //! - **Open documents + active document** — hot-exit state is saved and
 //!   restored for an explicitly active Twin. With no active Twin, the host
 //!   uses its startup defaults and does not load or save workspace state.
+//!   An isolated acceptance run (`lunco_twin::ISOLATED_RUN_ENV`) also starts
+//!   from a fresh workspace and never writes one into the Twin.
 //!
 //! Global, app-wide preferences (theme, perf HUD, **default window
 //! geometry**) stay in the shared LunCoSim settings file via `lunco-settings` —
@@ -38,7 +40,7 @@ use lunco_doc::{DocumentId, DocumentOrigin};
 use lunco_workbench_core::{PanelId, VIEW_PERSPECTIVE_ID};
 use serde::{Deserialize, Serialize};
 
-use lunco_workspace::WorkspaceResource;
+use lunco_workspace::{DocumentRuntimeOwner, WorkspaceResource};
 
 /// Provides the concrete layout operations needed by workspace-state
 /// persistence without making this package depend on a particular dock shell.
@@ -274,7 +276,14 @@ pub trait DocumentSessionCodec: Send + Sync + 'static {
     /// Returns the freshly-allocated `DocumentId.raw()` so the workbench
     /// can remap the persisted dock tree's tab instance ids onto it;
     /// `None` if restore was a no-op (e.g. the registry was missing).
-    fn restore(&self, world: &mut World, snap: &DocumentSnapshot) -> Option<u64>;
+    /// `owner` is the Twin whose state file holds the snapshot; the restored
+    /// document is admitted under it.
+    fn restore(
+        &self,
+        world: &mut World,
+        snap: &DocumentSnapshot,
+        owner: &DocumentRuntimeOwner,
+    ) -> Option<u64>;
     /// Reconcile a saved snapshot with an already-open document that has the
     /// same origin. Domains can refresh a clean buffer from the prepared
     /// snapshot while retaining a live dirty buffer. The default preserves the
@@ -284,6 +293,7 @@ pub trait DocumentSessionCodec: Send + Sync + 'static {
         _world: &mut World,
         _snap: &DocumentSnapshot,
         live_id: u64,
+        _owner: &DocumentRuntimeOwner,
     ) -> Option<u64> {
         Some(live_id)
     }
@@ -1208,8 +1218,14 @@ fn restore_workspace_state(world: &mut World) {
         .take_initial_perspective();
 
     let load_root = root.clone();
-    let task = AsyncComputeTaskPool::get()
-        .spawn(async move { WorkspaceState::load_with_json(&load_root) });
+    // An isolated acceptance run starts from a fresh workspace; it never
+    // restores a session left in the Twin by an earlier run.
+    let isolated = lunco_twin::isolated_run_requested();
+    let task = AsyncComputeTaskPool::get().spawn(async move {
+        (!isolated)
+            .then(|| WorkspaceState::load_with_json(&load_root))
+            .flatten()
+    });
     world.resource_mut::<PendingWorkspaceRestore>().0 = Some(WorkspaceRestoreTask {
         twin: active.unwrap(),
         root,
@@ -1419,6 +1435,11 @@ fn apply_workspace_state(
         std::collections::HashMap::new();
     let mut restore_incomplete = false;
 
+    let owner = world.resource::<WorkspaceResource>().active_twin.map_or(
+        DocumentRuntimeOwner::Application,
+        DocumentRuntimeOwner::LocalTwin,
+    );
+
     world.resource_scope(|world, reg: Mut<DocumentSessionRegistry>| {
         for idx in order {
             let snap = &state.documents[idx];
@@ -1432,12 +1453,12 @@ fn apply_workspace_state(
                 .map(|(_, live, _)| *live);
             let live_id = if let Some(live) = existing_id {
                 if let Some(codec) = codec {
-                    codec.restore_existing(world, snap, live)
+                    codec.restore_existing(world, snap, live, &owner)
                 } else {
                     Some(live)
                 }
             } else if let Some(codec) = codec {
-                codec.restore(world, snap)
+                codec.restore(world, snap, &owner)
             } else {
                 warn!(
                     "[WorkspaceState] no codec for kind {:?}; dropping restored doc {:?}",
@@ -1501,6 +1522,10 @@ fn apply_workspace_state(
 /// [`gate_value`] (so buffers aren't cloned every frame), then
 /// snapshot-compared like recents before any disk write. Native-only.
 fn persist_workspace_state(world: &mut World) {
+    // Isolated acceptance runs never write their session into the Twin.
+    if lunco_twin::isolated_run_requested() {
+        return;
+    }
     if world.resource::<PendingWorkspaceRestore>().0.is_some() {
         return;
     }

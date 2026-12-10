@@ -1107,7 +1107,27 @@ A program is a PRIM, with typed ports that CONNECT — the same shape
 | `uniform asset info:sourceAsset = @models/Balloon.mo@` | Names the program's file. The ENGINE follows from the extension, never from a second attribute: `.mo` opens the source, publishes `ModelicaModel` + `SimComponent` from the PARSE and dispatches `ModelicaCommand::Compile`; `.py` registers a `ScriptDocument` and attaches `ScriptedModel` + `SimComponent`, stepped by `lunco-scripting::run_scripted_models` each `FixedUpdate`. |
 | `uniform string info:sourceCode` | The same, for a program authored in place rather than in a file. |
 | `uniform bool lunco:program:realtimeSafe` | The author's promise that the program may drive a force on a client-predicted body (see [`28-modelica-realtime-physics.md`](28-modelica-realtime-physics.md)). |
-| `float inputs:<port>` / `float outputs:<port>` | The program's ports. A `.connect` makes one a wire; a constant makes it a parameter. A prim is stepped iff it BOTH binds a program AND declares ports. |
+| `double inputs:<port>` / `double outputs:<port>` | The program's ports. A `.connect` makes one a wire; a constant makes it a parameter. A prim is stepped iff it BOTH binds a program AND declares ports. |
+| `int` / `double` / `bool` / `string parameters:<name>` | A typed parameter modification of a Modelica program's class, compiled like `extends <Class>(name = value)`: structural (`Evaluate = true`) parameters such as array sizes included. Never connectable and never also an `inputs:` name. At admission every name must be a scalar parameter of the compiled class and its USD type must match (`int` for Integer, `double`/`float` or `int` for Real, `bool` for Boolean, `string` for String; a standalone program takes numeric ones only). Anything else fails the program loudly. Changing a `parameters:*` opinion (an edit, a variant switch, a new layer) recompiles and restarts the program; changing only `inputs:*` keeps the live input path. Members of a projected network use the same rules. |
+
+Parameters and inputs on a program prim are ordinary USD opinions, so scenarios
+compose onto them: a layer with an `over` of the program prim and variant sets
+(one per decision) selects `inputs:*` and `parameters:*` per variant. Variants are
+weaker than local opinions of the layer stack that holds the prim, so a scenario
+scene brings the prim's base by reference, or the base authors none of the values
+the variants set. The same composed prim serves a live run and a batch study: a
+batch runner selects variants (e.g. in `@view@` with `ApplyUsdTransientOps`),
+reads the composed `inputs:*` / `parameters:*` with `QueryUsdPrim`, and passes them
+to `RunModelicaSolve` as `inputs` and `parameters`.
+
+```usda
+over "Hall" (variantSets = ["crew"] variants = { string crew = "twoEach" }) {
+    variantSet "crew" = {
+        "twoEach" (doc = "Model default") { int parameters:binMovers = 2 }
+        "oneEach" (doc = "Assumed")       { int parameters:binMovers = 1 }
+    }
+}
+```
 
 A program that is bolted onto a thing — a guidance law, a battery, a supervisory script
 — is a a `Scope` applying `LunCoProgramAPI` CHILD prim, so deleting the prim removes the behaviour. A prim
@@ -1128,7 +1148,7 @@ same form serves within one prim (a model's output driving the body's force inpu
 ```usda
 def Scope "Amplifier" (prepend apiSchemas = ["LunCoProgramAPI"]) {
     uniform asset info:sourceAsset = @models/Amplifier.py@
-    float inputs:signal.connect = </Scene/Oscillator.outputs:signal>
+    double inputs:signal.connect = </Scene/Oscillator.outputs:signal>
 }
 ```
 
@@ -1260,7 +1280,12 @@ An initially discovered USD domain network owns a `UsdDomainProjection`
 progress key through member-source resolution, synthesis, and generated
 `SimComponent` publication. The shared fixed clock cannot advance while a
 network's endpoint surface is unknown, and the binding epoch remains open until
-that surface is published. The Modelica participant's compile key overlaps the
+that surface is published. Discovery is budgeted per update, so a root can be
+classified several frames after its entity appears; the epoch also stays open
+while `PendingDomainProjectionCandidates::discovery_open()` reports
+unclassified candidates. A wire to a port a root has not yet generated is
+therefore pending, while a port still missing after discovery, synthesis, and
+compilation are terminal is a terminal authoring fault. The Modelica participant's compile key overlaps the
 domain admission boundary before simulation resumes. For live edits, the
 installed network remains authoritative while its replacement is prepared and
 the new interface is admitted at the ordinary simulation boundary.

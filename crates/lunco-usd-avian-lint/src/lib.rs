@@ -155,6 +155,74 @@ fn subtree_has_collider(reader: &StageView<'_>, sorted: &[String], path: &str) -
     false
 }
 
+/// Prims that author a non-zero `physics:mass` below a rigid body with no
+/// authored total of its own, with the number of enabled colliders that carry
+/// it. UsdPhysics counts only enabled colliders toward a body's implicit mass,
+/// so a part with none contributes nothing. Colliders inside a nested body
+/// belong to that body. A `LunCoMassContributionAPI` prim is an explicit point
+/// mass rather than a collider part (`point_mass`); it must contain no
+/// colliders, whatever its body authors.
+fn mass_part_facts(
+    reader: &StageView<'_>,
+    paths: &[SdfPath],
+    sorted: &[String],
+    bodies: &HashSet<String>,
+) -> Vec<H> {
+    let enabled_collider = |path: &SdfPath| {
+        reader.has_api_schema(path, ptok::PHYSICS_COLLISION_API)
+            && lunco_usd_avian_reader::read_authored_bool_or_default(
+                reader,
+                path,
+                ptok::PHYSICS_COLLISION_ENABLED,
+                true,
+            ) != Ok(false)
+    };
+    let mut parts = Vec::new();
+    for p in paths {
+        let path = p.to_string();
+        if bodies.contains(&path) {
+            continue;
+        }
+        // An explicit point mass is projected by its own owner, not through colliders.
+        let point_mass = reader.has_api_schema(p, "LunCoMassContributionAPI");
+        let Some(body) = host_body(bodies, &path) else {
+            continue;
+        };
+        // A body's own authored total overrides every mass in its subtree.
+        let body_mass = SdfPath::new(&body)
+            .ok()
+            .and_then(|body| {
+                lunco_usd_avian_reader::read_authored_real(reader, &body, ptok::PHYSICS_MASS).ok()
+            })
+            .flatten();
+        if !point_mass && body_mass.is_some_and(|mass| mass != 0.0) {
+            continue;
+        }
+        let mass = match lunco_usd_avian_reader::read_authored_real(reader, p, ptok::PHYSICS_MASS) {
+            Ok(Some(mass)) if mass != 0.0 => mass,
+            _ => continue,
+        };
+        let prefix = format!("{path}/");
+        let start = sorted.partition_point(|s| s.as_str() < prefix.as_str());
+        let below = sorted[start..]
+            .iter()
+            .take_while(|s| s.starts_with(&prefix))
+            .filter(|s| !inside_nested_body(bodies, &body, s))
+            .filter_map(|s| SdfPath::new(s).ok())
+            .filter(|s| enabled_collider(s))
+            .count();
+        let colliders = below + usize::from(enabled_collider(p));
+        parts.push(H::map([
+            ("path", H::str(path)),
+            ("body", H::str(body)),
+            ("mass", H::Float(mass)),
+            ("enabled_colliders", H::Int(colliders as i64)),
+            ("point_mass", H::Bool(point_mass)),
+        ]));
+    }
+    parts
+}
+
 /// A gprim's own bounds in its LOCAL frame, before any transform.
 ///
 /// The authored `extent` wins when present — it is what USD itself treats as a
@@ -861,6 +929,8 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
     )?;
     let (site_gravity_anchors, celestial_bodies) = site_gravity_facts(reader, &paths);
 
+    let mass_parts = mass_part_facts(reader, &paths, &sorted, &bodies);
+
     let mut body_facts: Vec<H> = Vec::new();
     let mut unsupported_program_prims: Vec<H> = Vec::new();
     let mut connector_programs: Vec<H> = Vec::new();
@@ -1371,6 +1441,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
             ]),
         ),
         ("bodies", H::Array(body_facts)),
+        ("mass_parts", H::Array(mass_parts)),
         ("joints", H::Array(joints)),
         ("drives", H::Array(drive_facts(reader, &joint_paths))),
         ("filtered_pairs", H::Array(filtered_pairs)),

@@ -364,6 +364,8 @@ fn spawn_engine_health_channels(
     for (path, name, unit) in [
         ("fps", "engine.fps", "1/s"),
         ("frame_time", "engine.frame_time", "ms"),
+        ("process_memory", "engine.process_memory", "GiB"),
+        ("gpu_memory", "engine.gpu_memory", "GiB"),
         ("physics_fps", "engine.physics_fps", "1/s"),
         ("physics_step_ms", "engine.physics_step_time", "ms/step"),
         ("modelica_fps", "engine.modelica_fps", "1/s"),
@@ -383,9 +385,11 @@ fn spawn_engine_health_channels(
         } else if path.starts_with("physics_") {
             physics.is_some()
         } else {
-            diags
-                .as_ref()
-                .is_some_and(|diags| diags.iter().any(|d| d.path().as_str() == path))
+            engine_health_diagnostic(path).is_some_and(|diagnostic| {
+                diags
+                    .as_ref()
+                    .is_some_and(|diags| diags.get(&diagnostic).is_some())
+            })
         };
         if !available {
             continue;
@@ -410,6 +414,19 @@ fn spawn_engine_health_channels(
                 retention: Some(lunco_core_runtime::ENGINE_HEALTH_HISTORY_LEN),
             },
         ));
+    }
+}
+
+/// Bevy diagnostic whose registration makes a frame or memory channel
+/// available; the channel's values come from the engine health snapshot.
+fn engine_health_diagnostic(path: &str) -> Option<bevy::diagnostic::DiagnosticPath> {
+    use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, SystemInformationDiagnosticsPlugin};
+    match path {
+        "fps" => Some(FrameTimeDiagnosticsPlugin::FPS),
+        "frame_time" => Some(FrameTimeDiagnosticsPlugin::FRAME_TIME),
+        "process_memory" => Some(SystemInformationDiagnosticsPlugin::PROCESS_MEM_USAGE),
+        "gpu_memory" => Some(lunco_core_runtime::GPU_MEMORY_DIAGNOSTIC),
+        _ => None,
     }
 }
 
@@ -1475,11 +1492,13 @@ fn read_diagnostic(world: &World, path: &str) -> Option<TelemetryValue> {
     // Engine health is published once at the runtime boundary. These two
     // canonical paths never fall back to a second diagnostics reader: the
     // snapshot is the owner that HUD, telemetry, and API consumers share.
-    if matches!(path, "fps" | "frame_time") {
+    if matches!(path, "fps" | "frame_time" | "process_memory" | "gpu_memory") {
         let snapshot = world.get_resource::<lunco_core_runtime::EngineHealthSnapshot>()?;
         let value = match path {
             "fps" => snapshot.fps,
             "frame_time" => snapshot.raw_frame_time_ms,
+            "process_memory" => snapshot.process_memory_gib,
+            "gpu_memory" => snapshot.gpu_memory_gib,
             _ => unreachable!("matched engine-health paths above"),
         }?;
         return Some(TelemetryValue::F64(value));

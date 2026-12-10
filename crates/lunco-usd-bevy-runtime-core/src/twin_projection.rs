@@ -545,6 +545,9 @@ impl PendingDocumentProjectionAdmissions {
 enum ReferenceAssetState {
     Prepared,
     Loading,
+    /// The referenced layer itself is absent. Composition treats this like any
+    /// other unresolved arc, so the composition policy decides.
+    Missing(String),
     Failed(String),
 }
 
@@ -555,7 +558,7 @@ enum ReferenceAssetState {
 fn reference_asset_state(world: &World, id: AssetId<UsdStageAsset>) -> ReferenceAssetState {
     let load_state = world.resource::<AssetServer>().get_load_state(id);
     let failure = load_state.as_ref().and_then(|state| match state {
-        bevy::asset::LoadState::Failed(error) => Some(error.to_string()),
+        bevy::asset::LoadState::Failed(error) => Some((error.to_string(), is_missing_layer(error))),
         _ => None,
     });
     let loading = load_state.as_ref().is_some_and(|state| state.is_loading());
@@ -563,13 +566,28 @@ fn reference_asset_state(world: &World, id: AssetId<UsdStageAsset>) -> Reference
     classify_reference_asset_state(prepared, loading, failure)
 }
 
+fn is_missing_layer(error: &bevy::asset::AssetLoadError) -> bool {
+    use bevy::asset::io::AssetReaderError;
+    match error {
+        bevy::asset::AssetLoadError::AssetReaderError(AssetReaderError::NotFound(_)) => true,
+        bevy::asset::AssetLoadError::AssetReaderError(AssetReaderError::Io(error)) => {
+            error.kind() == std::io::ErrorKind::NotFound
+        }
+        _ => false,
+    }
+}
+
 fn classify_reference_asset_state(
     prepared: bool,
     loading: bool,
-    failure: Option<String>,
+    failure: Option<(String, bool)>,
 ) -> ReferenceAssetState {
-    if let Some(error) = failure {
-        ReferenceAssetState::Failed(error)
+    if let Some((error, missing)) = failure {
+        if missing {
+            ReferenceAssetState::Missing(error)
+        } else {
+            ReferenceAssetState::Failed(error)
+        }
     } else if loading {
         ReferenceAssetState::Loading
     } else if prepared {
@@ -613,16 +631,16 @@ fn validate_reference_composition(
     world: &World,
     scene_id: AssetId<UsdStageAsset>,
     asset_path: &str,
-    recipe: &lunco_usd_compose::recipe::StageRecipe,
+    missing: &[lunco_usd_compose::recipe::StageDependencyDiagnostic],
 ) -> Result<(), String> {
-    let Some(first_missing) = recipe.dependency_diagnostics.first() else {
+    let Some(first_missing) = missing.first() else {
         return Ok(());
     };
-    match evaluate_reference_composition_policy(world, scene_id, &recipe.dependency_diagnostics) {
+    match evaluate_reference_composition_policy(world, scene_id, missing) {
         Ok(IncompleteCompositionDecision::AllowPartial) => Ok(()),
         Ok(IncompleteCompositionDecision::RejectScene) => Err(format!(
             "the `{INCOMPLETE_COMPOSITION_POLICY_HOOK}` policy rejected referenced asset `{asset_path}` with {} unresolved USD composition dependencies; first: {first_missing}",
-            recipe.dependency_diagnostics.len()
+            missing.len()
         )),
         Err(error) => Err(format!(
             "the `{INCOMPLETE_COMPOSITION_POLICY_HOOK}` policy could not admit referenced asset `{asset_path}`: {error}"
@@ -777,6 +795,7 @@ pub(crate) fn sync_stage_dependency_diagnostics(
     added_prims: Query<(), Added<UsdPrimPath>>,
     prims: Query<&UsdPrimPath>,
     stages: Option<Res<Assets<UsdStageAsset>>>,
+    live_stages: Option<NonSend<lunco_usd_bevy_stage::canonical::CanonicalStages>>,
     mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
 ) {
     const PRODUCER: &str = "usd-composition";
@@ -806,13 +825,17 @@ pub(crate) fn sync_stage_dependency_diagnostics(
     stage_ids.extend(prims.iter().map(|prim| prim.stage_handle.id()));
     let mut findings = Vec::new();
     for stage_id in stage_ids {
-        let Some(asset) = stages.get(stage_id) else {
+        // A live stage also holds misses from references authored after load.
+        let missing: Vec<_> = if let Some(live) =
+            live_stages.as_deref().and_then(|live| live.get(stage_id))
+        {
+            live.missing_dependencies().cloned().collect()
+        } else if let Some(recipe) = stages.get(stage_id).and_then(|asset| asset.recipe.as_ref()) {
+            recipe.dependency_diagnostics.clone()
+        } else {
             continue;
         };
-        let Some(recipe) = asset.recipe.as_ref() else {
-            continue;
-        };
-        for missing in &recipe.dependency_diagnostics {
+        for missing in &missing {
             let message = missing.to_string();
             warn!("[{PRODUCER}] {message}");
             findings.push(lunco_core::RuntimeDiagnostic {
@@ -900,9 +923,9 @@ pub(crate) fn drain_pending_twin_docs(
                             .host(doc)
                             .is_some_and(|host| host.document().is_dirty())
                         && workspace.as_deref().is_some_and(|workspace| {
-                            workspace
-                                .document(doc)
-                                .is_none_or(|entry| entry.runtime_context != runtime)
+                            workspace.document(doc).is_none_or(|entry| {
+                                !entry.runtime_context.admits_unsaved_rebind(&runtime)
+                            })
                         })
                     {
                         report_twin_doc_load_failed(
@@ -2698,7 +2721,8 @@ fn submit_pending_dependent_stage_refreshes(world: &mut World) {
                         .and_then(|asset| asset.recipe.as_ref())
                     {
                         recipes.push(Arc::clone(recipe));
-                    } else if let ReferenceAssetState::Failed(error) =
+                    } else if let ReferenceAssetState::Failed(error)
+                    | ReferenceAssetState::Missing(error) =
                         reference_asset_state(world, handle.id())
                     {
                         break 'resolve DependentReferenceRecipes::Failed(error);
@@ -4027,7 +4051,12 @@ fn spawn_prim_op(
                 let id = stage
                     .canonical_reference_id(asset)
                     .map_err(|error| error.to_string())?;
-                if !stage.has_layer_bytes(&id) {
+                // An absent layer admitted by the composition policy stays an
+                // unresolved arc, exactly as it does at scene load.
+                let admitted_missing = stage
+                    .missing_dependencies()
+                    .any(|missing| missing.dependency == id);
+                if !stage.has_layer_bytes(&id) && !admitted_missing {
                     let hint = if stage.layer_ids_under_other_authority(&id).is_empty() {
                         String::new()
                     } else {
@@ -4440,7 +4469,7 @@ fn ensure_reference_layers_for_projection(
                         world,
                         scene_id,
                         &asset_path,
-                        &prepared.snapshot.recipe,
+                        &prepared.snapshot.recipe.dependency_diagnostics,
                     ) {
                         report_stage_projection_reset_failure(world, scene_id, detail);
                         return false;
@@ -4503,13 +4532,45 @@ fn ensure_reference_layers_for_projection(
                 .insert((scene_id, reference_id.clone()), handle.clone());
             handle
         };
-        if let ReferenceAssetState::Failed(error) = reference_asset_state(world, handle.id()) {
-            report_stage_projection_reset_failure(
-                world,
-                scene_id,
-                format!("USD projection reference `{asset_path}` failed: {error}"),
-            );
-            return false;
+        match reference_asset_state(world, handle.id()) {
+            ReferenceAssetState::Failed(error) => {
+                report_stage_projection_reset_failure(
+                    world,
+                    scene_id,
+                    format!("USD projection reference `{asset_path}` failed: {error}"),
+                );
+                return false;
+            }
+            ReferenceAssetState::Missing(_) => {
+                let Some(root_id) = world
+                    .get_non_send::<lunco_usd_bevy_stage::canonical::CanonicalStages>()
+                    .and_then(|stages| stages.get(scene_id))
+                    .map(|stage| stage.scene_layer.clone())
+                else {
+                    return false;
+                };
+                let missing = lunco_usd_compose::recipe::StageDependencyDiagnostic::missing(
+                    root_id,
+                    reference_id.clone(),
+                );
+                if let Err(detail) = validate_reference_composition(
+                    world,
+                    scene_id,
+                    &asset_path,
+                    std::slice::from_ref(&missing),
+                ) {
+                    report_stage_projection_reset_failure(world, scene_id, detail);
+                    return false;
+                }
+                if let Some(mut stages) =
+                    world.get_non_send_mut::<lunco_usd_bevy_stage::canonical::CanonicalStages>()
+                    && let Some(stage) = stages.get_mut(scene_id)
+                {
+                    stage.record_missing_dependency(missing);
+                }
+                continue;
+            }
+            ReferenceAssetState::Prepared | ReferenceAssetState::Loading => {}
         }
         let Some(asset) = world.resource::<Assets<UsdStageAsset>>().get(handle.id()) else {
             return false;
@@ -4522,7 +4583,12 @@ fn ensure_reference_layers_for_projection(
             );
             return false;
         };
-        if let Err(detail) = validate_reference_composition(world, scene_id, &asset_path, recipe) {
+        if let Err(detail) = validate_reference_composition(
+            world,
+            scene_id,
+            &asset_path,
+            &recipe.dependency_diagnostics,
+        ) {
             report_stage_projection_reset_failure(world, scene_id, detail);
             return false;
         }
@@ -5183,9 +5249,14 @@ mod tests {
     #[test]
     fn failed_reference_load_dominates_a_retained_prepared_asset() {
         assert_eq!(
-            classify_reference_asset_state(true, false, Some("reload failed".to_owned())),
+            classify_reference_asset_state(true, false, Some(("reload failed".to_owned(), false))),
             ReferenceAssetState::Failed("reload failed".to_owned()),
             "a failed reload must not commit a stale retained asset"
+        );
+        assert_eq!(
+            classify_reference_asset_state(true, false, Some(("absent".to_owned(), true))),
+            ReferenceAssetState::Missing("absent".to_owned()),
+            "an absent referenced layer is left to the composition policy"
         );
         assert_eq!(
             classify_reference_asset_state(true, false, None),

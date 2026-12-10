@@ -188,27 +188,14 @@ impl ApiQueryProvider for SensorOccupantsProvider {
                 "SensorOccupants: physics contact graph is unavailable",
             )
         })?;
-        let mut entrants = Vec::new();
-        for pair in graph
-            .contact_pairs_with(sensor)
-            .filter(|pair| pair.is_touching())
-        {
-            let (collider, body) = if pair.collider1 == sensor {
-                (pair.collider2, pair.body2)
-            } else {
-                (pair.collider1, pair.body1)
-            };
-            if body.is_some_and(|entity| {
+        let mut entrants = touching_entrants(graph, registry, sensor, |body| {
+            body.is_some_and(|entity| {
                 matches!(
                     world.get::<RigidBody>(entity),
                     Some(RigidBody::Dynamic | RigidBody::Kinematic)
                 )
-            }) {
-                if let Some(id) = contact_gid(registry, collider, body) {
-                    entrants.push(id);
-                }
-            }
-        }
+            })
+        });
         entrants.sort_unstable();
         entrants.dedup();
         Ok(Some(ApiValue::map([(
@@ -357,6 +344,84 @@ fn contact_pair(
 ///
 /// `zone_name` maps a collider entity to its explicitly authored zone label;
 /// abstracted as a closure so this stays a pure, unit-testable function.
+/// Entrant identity of every moving collider currently touching `sensor`, one
+/// entry per touching collider pair. A body whose child colliders are not
+/// registered appears once per collider under the body's identity.
+fn touching_entrants(
+    graph: &ContactGraph,
+    reg: &ApiEntityRegistry,
+    sensor: Entity,
+    is_moving_body: impl Fn(Option<Entity>) -> bool,
+) -> Vec<u64> {
+    graph
+        .contact_pairs_with(sensor)
+        .filter(|pair| pair.is_touching())
+        .filter_map(|pair| {
+            let (collider, body) = if pair.collider1 == sensor {
+                (pair.collider2, pair.body2)
+            } else {
+                (pair.collider1, pair.body1)
+            };
+            is_moving_body(body)
+                .then(|| contact_gid(reg, collider, body))
+                .flatten()
+        })
+        .collect()
+}
+
+/// A sensor event before occupancy is resolved: the sensor collider and the
+/// entrant identity it concerns, the event name and its source identity.
+#[derive(Clone, Debug, PartialEq)]
+struct SensorTransition {
+    sensor: Entity,
+    entrant: i64,
+    name: String,
+    source: u64,
+}
+
+/// Reduce one physics step's per-collider transitions to occupancy edges of an
+/// entrant identity. `started` and `ended` list one `(sensor, entrant)` key per
+/// collider pair that began or stopped touching this step; `touching` counts
+/// the pairs of a key touching after the step. The pairs touching before the
+/// step are therefore `touching - started + ended`. An entrant enters when it
+/// had no touching pair before and has one now, and exits when it had one and
+/// has none now. Each `(sensor, entrant, name)` fires at most once, in
+/// first-seen order.
+fn occupancy_edges(
+    transitions: Vec<SensorTransition>,
+    started: &[(Entity, i64)],
+    ended: &[(Entity, i64)],
+    touching: impl Fn(Entity, i64) -> usize,
+    entering: bool,
+) -> Vec<SensorTransition> {
+    let count = |keys: &[(Entity, i64)], sensor: Entity, entrant: i64| {
+        keys.iter().filter(|key| **key == (sensor, entrant)).count()
+    };
+    let mut fired: Vec<SensorTransition> = Vec::new();
+    for transition in transitions {
+        if fired.iter().any(|seen| {
+            seen.sensor == transition.sensor
+                && seen.entrant == transition.entrant
+                && seen.name == transition.name
+        }) {
+            continue;
+        }
+        let (sensor, entrant) = (transition.sensor, transition.entrant);
+        let now = touching(sensor, entrant);
+        let before =
+            (now + count(ended, sensor, entrant)).saturating_sub(count(started, sensor, entrant));
+        let edge = if entering {
+            before == 0 && now > 0
+        } else {
+            before > 0 && now == 0
+        };
+        if edge {
+            fired.push(transition);
+        }
+    }
+    fired
+}
+
 fn zone_events(
     verb: &str,
     c1: Entity,
@@ -366,30 +431,30 @@ fn zone_events(
     zone_name: impl Fn(Entity) -> Option<String>,
     reg: &ApiEntityRegistry,
     is_moving_body: impl Fn(Option<Entity>) -> bool,
-) -> Vec<(String, i64, u64)> {
+) -> Vec<(String, i64, u64, Entity)> {
     // (event name, entrant gid → payload, ZONE gid → event source)
     let mut out = Vec::new();
     if is_moving_body(b2) && contact_gid(reg, c2, b2).is_some() {
         if let Some(name) = zone_name(c1) {
             let entrant = contact_gid(reg, c2, b2).unwrap_or(0) as i64;
             let zone = contact_gid(reg, c1, b1).unwrap_or(0);
-            out.push((format!("{verb}:{name}"), entrant, zone));
+            out.push((format!("{verb}:{name}"), entrant, zone, c1));
         }
     }
     if is_moving_body(b1) && contact_gid(reg, c1, b1).is_some() {
         if let Some(name) = zone_name(c2) {
             let entrant = contact_gid(reg, c1, b1).unwrap_or(0) as i64;
             let zone = contact_gid(reg, c2, b2).unwrap_or(0);
-            out.push((format!("{verb}:{name}"), entrant, zone));
+            out.push((format!("{verb}:{name}"), entrant, zone, c2));
         }
     }
     out
 }
 
 /// Generic Avian sensor transitions, independent of any authored zone name.
-/// Each tuple is `(entrant_gid, sensor_gid)`: the sensor is the event source
-/// and the moving body's collider identity (or rigid-body identity when its
-/// collider is unregistered) is the payload.
+/// Each tuple is `(entrant_gid, sensor_gid, sensor_collider)`: the sensor is
+/// the event source and the moving body's collider identity (or rigid-body
+/// identity when its collider is unregistered) is the payload.
 fn sensor_events(
     c1: Entity,
     b1: Option<Entity>,
@@ -398,7 +463,7 @@ fn sensor_events(
     is_sensor: impl Fn(Entity) -> bool,
     reg: &ApiEntityRegistry,
     is_moving_body: impl Fn(Option<Entity>) -> bool,
-) -> Vec<(i64, u64)> {
+) -> Vec<(i64, u64, Entity)> {
     let mut out = Vec::new();
     let mut add = |sensor_collider, sensor_body, entrant_collider, entrant_body| {
         if !is_sensor(sensor_collider) || !is_moving_body(entrant_body) {
@@ -410,7 +475,7 @@ fn sensor_events(
         ) else {
             return;
         };
-        out.push((entrant as i64, sensor));
+        out.push((entrant as i64, sensor, sensor_collider));
     };
     add(c1, b1, c2, b2);
     add(c2, b2, c1, b1);
@@ -423,11 +488,18 @@ fn sensor_events(
 /// with the sensor GID as source and entrant GID as value. A sensor with an
 /// explicit non-empty `TriggerZone` label additionally fires `enter:<zone>` /
 /// `exit:<zone>`.
+///
+/// Sensor and zone events are occupancy edges of the entrant identity, not of
+/// each collider: a body with several unregistered colliders enters once when
+/// its first collider touches the sensor and exits once when its last collider
+/// leaves. Avian's contact graph is the occupancy owner; this bridge keeps no
+/// state of its own.
 /// Triggered events reach script `on_event` on the next scenario pass.
 fn bridge_collision_events(
     mut starts: MessageReader<CollisionStart>,
     mut ends: MessageReader<CollisionEnd>,
     registry: Res<ApiEntityRegistry>,
+    graph: Res<ContactGraph>,
     zones: Query<Option<&TriggerZone>, With<Sensor>>,
     sensors: Query<Entity, With<Sensor>>,
     bodies: Query<&RigidBody>,
@@ -457,7 +529,59 @@ fn bridge_collision_events(
             )
         })
     };
+    let touching = |sensor: Entity, entrant: i64| {
+        touching_entrants(&graph, &registry, sensor, is_moving_body)
+            .into_iter()
+            .filter(|id| *id as i64 == entrant)
+            .count()
+    };
+    // Generic sensor transitions precede the named zone view of the same edge.
+    let transitions = |verb: &str,
+                       sensor_name: &str,
+                       c1: Entity,
+                       b1: Option<Entity>,
+                       c2: Entity,
+                       b2: Option<Entity>,
+                       out: &mut Vec<SensorTransition>,
+                       pairs: &mut Vec<(Entity, i64)>| {
+        for (entrant, source, sensor) in sensor_events(
+            c1,
+            b1,
+            c2,
+            b2,
+            |entity| sensors.get(entity).is_ok(),
+            &registry,
+            is_moving_body,
+        ) {
+            pairs.push((sensor, entrant));
+            out.push(SensorTransition {
+                sensor,
+                entrant,
+                name: sensor_name.to_string(),
+                source,
+            });
+        }
+        for (name, entrant, source, sensor) in zone_events(
+            verb,
+            c1,
+            b1,
+            c2,
+            b2,
+            |entity| zone_name(entity).filter(|name| !name.is_empty()),
+            &registry,
+            is_moving_body,
+        ) {
+            out.push(SensorTransition {
+                sensor,
+                entrant,
+                name,
+                source,
+            });
+        }
+    };
 
+    let mut entered = Vec::new();
+    let mut started = Vec::new();
     for ev in starts.read() {
         if let Some(p) = contact_pair(&registry, ev.collider1, ev.body1, ev.collider2, ev.body2) {
             fire(
@@ -467,35 +591,19 @@ fn bridge_collision_events(
                 &mut commands,
             );
         }
-        for (entrant, sensor) in sensor_events(
-            ev.collider1,
-            ev.body1,
-            ev.collider2,
-            ev.body2,
-            |entity| sensors.get(entity).is_ok(),
-            &registry,
-            is_moving_body,
-        ) {
-            fire(
-                "SENSOR_ENTER".to_string(),
-                TelemetryValue::I64(entrant),
-                sensor,
-                &mut commands,
-            );
-        }
-        for (name, entrant, zone) in zone_events(
+        transitions(
             "enter",
+            "SENSOR_ENTER",
             ev.collider1,
             ev.body1,
             ev.collider2,
             ev.body2,
-            |entity| zone_name(entity).filter(|name| !name.is_empty()),
-            &registry,
-            is_moving_body,
-        ) {
-            fire(name, TelemetryValue::I64(entrant), zone, &mut commands);
-        }
+            &mut entered,
+            &mut started,
+        );
     }
+    let mut exited = Vec::new();
+    let mut ended = Vec::new();
     for ev in ends.read() {
         if let Some(p) = contact_pair(&registry, ev.collider1, ev.body1, ev.collider2, ev.body2) {
             fire(
@@ -505,34 +613,27 @@ fn bridge_collision_events(
                 &mut commands,
             );
         }
-        for (entrant, sensor) in sensor_events(
-            ev.collider1,
-            ev.body1,
-            ev.collider2,
-            ev.body2,
-            |entity| sensors.get(entity).is_ok(),
-            &registry,
-            is_moving_body,
-        ) {
-            fire(
-                "SENSOR_EXIT".to_string(),
-                TelemetryValue::I64(entrant),
-                sensor,
-                &mut commands,
-            );
-        }
-        for (name, entrant, zone) in zone_events(
+        transitions(
             "exit",
+            "SENSOR_EXIT",
             ev.collider1,
             ev.body1,
             ev.collider2,
             ev.body2,
-            |entity| zone_name(entity).filter(|name| !name.is_empty()),
-            &registry,
-            is_moving_body,
-        ) {
-            fire(name, TelemetryValue::I64(entrant), zone, &mut commands);
-        }
+            &mut exited,
+            &mut ended,
+        );
+    }
+    for edge in occupancy_edges(entered, &started, &ended, touching, true)
+        .into_iter()
+        .chain(occupancy_edges(exited, &started, &ended, touching, false))
+    {
+        fire(
+            edge.name,
+            TelemetryValue::I64(edge.entrant),
+            edge.source,
+            &mut commands,
+        );
     }
 }
 
@@ -671,12 +772,12 @@ mod tests {
         // with the entrant (rover, 42) as payload, and pad (7) as zone.
         assert_eq!(
             zone_events("enter", rover, None, pad, None, zone_name, &reg, |_| true),
-            vec![("enter:pad_2".to_string(), 42, 7)]
+            vec![("enter:pad_2".to_string(), 42, 7, pad)]
         );
         // Order-independent: the named side can be side 1.
         assert_eq!(
             zone_events("exit", pad, None, rover, None, zone_name, &reg, |_| true),
-            vec![("exit:pad_2".to_string(), 42, 7)]
+            vec![("exit:pad_2".to_string(), 42, 7, pad)]
         );
         // A contact with no named sensor produces no zone events.
         assert!(
@@ -720,12 +821,12 @@ mod tests {
         let is_sensor = |entity| entity == sensor;
         assert_eq!(
             sensor_events(rover, None, sensor, None, is_sensor, &reg, |_| true),
-            vec![(42, 7)]
+            vec![(42, 7, sensor)]
         );
         // The contact order does not affect which GID is the sensor source.
         assert_eq!(
             sensor_events(sensor, None, rover, Some(rover), is_sensor, &reg, |_| true),
-            vec![(42, 7)]
+            vec![(42, 7, sensor)]
         );
         // An arbitrary non-sensor collider produces no sensor transition.
         assert!(
@@ -737,5 +838,62 @@ mod tests {
         assert!(
             sensor_events(plain, None, rover, Some(rover), |_| true, &reg, |_| true).is_empty()
         );
+    }
+
+    #[test]
+    fn a_multi_collider_entrant_enters_and_exits_once() {
+        let mut world = World::new();
+        let sensor = world.spawn_empty().id();
+        let enter = |name: &str| SensorTransition {
+            sensor,
+            entrant: 42,
+            name: name.to_string(),
+            source: 7,
+        };
+        let key = (sensor, 42);
+
+        // Three colliders of one body touch in the same step: one enter per name.
+        let fired = occupancy_edges(
+            vec![
+                enter("SENSOR_ENTER"),
+                enter("enter:pad"),
+                enter("SENSOR_ENTER"),
+                enter("enter:pad"),
+                enter("SENSOR_ENTER"),
+            ],
+            &[key, key, key],
+            &[],
+            |_, _| 3,
+            true,
+        );
+        assert_eq!(fired, vec![enter("SENSOR_ENTER"), enter("enter:pad")]);
+
+        // A later collider of a body already inside is not a new arrival.
+        assert!(
+            occupancy_edges(vec![enter("SENSOR_ENTER")], &[key], &[], |_, _| 4, true).is_empty()
+        );
+
+        // One collider leaves while another arrives: the body never left.
+        assert!(
+            occupancy_edges(vec![enter("SENSOR_ENTER")], &[key], &[key], |_, _| 1, true).is_empty()
+        );
+        assert!(
+            occupancy_edges(vec![enter("SENSOR_EXIT")], &[key], &[key], |_, _| 1, false).is_empty()
+        );
+
+        // A collider leaves while others still touch: no exit.
+        assert!(
+            occupancy_edges(vec![enter("SENSOR_EXIT")], &[], &[key], |_, _| 2, false).is_empty()
+        );
+
+        // The last colliders leave together: one exit.
+        let fired = occupancy_edges(
+            vec![enter("SENSOR_EXIT"), enter("SENSOR_EXIT")],
+            &[],
+            &[key, key],
+            |_, _| 0,
+            false,
+        );
+        assert_eq!(fired, vec![enter("SENSOR_EXIT")]);
     }
 }

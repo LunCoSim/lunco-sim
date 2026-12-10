@@ -8,12 +8,12 @@
 def Xform "World"
 {
     def Xform "Partial" (
-        references = @twin://initial_usd_composition_default/partial.usda@
+        references = @./partial.usda@
     )
     {
     }
     def Scope "InitialCompositionTest" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"

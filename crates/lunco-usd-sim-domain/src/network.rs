@@ -190,7 +190,6 @@ pub(super) fn read_network_with_members(
         let source_component_types = classes.component_types(&source_asset);
         let attrs = view.attr_names(&path);
         let mut constants = BTreeMap::new();
-        let mut parameters = BTreeMap::new();
         let mut connectors = BTreeMap::new();
         let mut declared_connectors = BTreeSet::new();
         let mut inputs = BTreeMap::new();
@@ -264,65 +263,26 @@ pub(super) fn read_network_with_members(
                                 .into(),
                     });
                 }
-            } else if let Some(name) = attr.strip_prefix("parameters:") {
-                if name.ends_with(".connect") {
-                    extraction_errors.push(DomainProjectionError {
-                        path: format!("{path}.{attr}"),
-                        message:
-                            "a Modelica parameter is a typed authored value and cannot be connected"
-                                .into(),
-                    });
-                    continue;
-                }
-                let value = if let Some(value) = view.integer(&path, &attr) {
-                    ModelicaParameterValue::Integer(value)
-                } else if let Some(value) = view.real(&path, &attr) {
-                    if !value.is_finite() {
-                        extraction_errors.push(DomainProjectionError {
-                            path: format!("{path}.{attr}"),
-                            message: "a Modelica real parameter must be finite".into(),
-                        });
-                        continue;
-                    }
-                    ModelicaParameterValue::Real(value)
-                } else if let Some(value) = view.boolean(&path, &attr) {
-                    ModelicaParameterValue::Boolean(value)
-                } else if let Some(openusd::sdf::Value::String(value)) =
-                    view.attr_value(&path, &attr)
-                {
-                    ModelicaParameterValue::String(value)
-                } else {
-                    extraction_errors.push(DomainProjectionError {
-                        path: format!("{path}.{attr}"),
-                        message: "Modelica parameters must be authored as scalar real, integer, boolean, or string USD values".into(),
-                    });
-                    continue;
-                };
-                if constants.contains_key(name) {
-                    extraction_errors.push(DomainProjectionError {
-                        path: format!("{path}.{attr}"),
-                        message: format!(
-                            "`{name}` is authored as both a constant input and a Modelica parameter"
-                        ),
-                    });
-                    continue;
-                }
-                parameters.insert(name.to_string(), value);
             } else if let Some(name) = attr.strip_prefix("outputs:") {
                 let name = name.strip_suffix(".connect").unwrap_or(name);
                 declared_outputs.insert(name.to_string());
             }
         }
-        for name in constants.keys() {
-            if parameters.contains_key(name) {
-                extraction_errors.push(DomainProjectionError {
-                    path: format!("{path}.parameters:{name}"),
-                    message: format!(
-                        "`{name}` is authored as both an input value and a Modelica parameter"
-                    ),
-                });
-            }
-        }
+        // Typed parameters follow the one rule set shared with standalone
+        // Modelica programs and scene validation.
+        let parameters =
+            match lunco_usd_bevy_core::program::authored_modelica_parameters(view, path) {
+                Ok(authored) => authored,
+                Err(issues) => {
+                    extraction_errors.extend(issues.into_iter().map(|issue| {
+                        DomainProjectionError {
+                            path: issue.property,
+                            message: issue.message,
+                        }
+                    }));
+                    BTreeMap::new()
+                }
+            };
         let connector_types = declared_connectors
             .iter()
             .filter_map(|name| {

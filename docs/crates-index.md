@@ -200,11 +200,11 @@ The editor shell, visualization framework, generic 2D canvas, in-scene/luncosim 
 | :--- | :--- |
 | **`lunco-workbench-core`** | Renderer-independent workbench contracts: `Panel`/`PanelCtx`, instance-tab identity and restoration contracts, tab/source-view commands, typed registered/native source drag addresses, scene display state, pending close state, application close guards, panel registration, runtime-owned perspective identities, the stable `VIEW_PERSPECTIVE_ID`, layout admission/plans, menu contributions, generic empty-viewport actions, the published `WorkbenchSnapshot`, and shell scheduling labels. It uses the Bevy ECS substrate and egui types but does not pull `bevy_render`, `bevy_egui`, `egui_dock`, storage, or window/render services. |
 | **`lunco-viewport-core`** | Small renderer-independent measured viewport geometry contract. Owns the physical-pixel `PanelRect` value shared by scene, camera, editor, and shell adapters without coupling that value to egui or the Workbench implementation. |
-| **`lunco-workbench-widgets`** | Shell-independent egui presentation primitives: semantic vector icons, standard text editors, and consistent hierarchy rows styled by `Theme.typography.tree`. Recursive and header-only branches share disclosure state; virtualized trees allocate only a fixed-height header. Lightweight panel crates use it without linking the concrete dock shell. |
+| **`lunco-workbench-widgets`** | Shell-independent egui presentation primitives: semantic vector icons, standard text editors, the shared panel `empty_state` and start-surface `action_row`, and consistent hierarchy rows styled by `Theme.typography.tree`. Recursive and header-only branches share disclosure state; virtualized trees allocate only a fixed-height header. Lightweight panel crates use it without linking the concrete dock shell. |
 | **`lunco-workbench-layout`** | Renderer-independent `egui_dock` layout state: perspective registration/activation, live and cached tab retirement, view-owned instance restoration, dock snapshots, panel placement, split sanitization, and scene-interaction synchronization. It consumes workbench contracts/state without the concrete Bevy/egui shell. |
-| **`lunco-workbench-perf-ui`** | Reusable performance capability: persisted HUD settings, typed toggle command, Bevy frame diagnostics, and live `PerfStats`. It reads render, physics and Modelica measurements from the shared engine-health exposure; the concrete shell only renders the values. |
+| **`lunco-workbench-perf-ui`** | Reusable performance capability: persisted HUD settings, typed toggle command, Bevy frame and system-information diagnostics, and live `PerfStats`. It reads render, physics, Modelica and memory measurements from the shared engine-health exposure; the concrete shell only renders the values. |
 | **`lunco-workbench`** | The concrete IDE-like shell: `bevy_egui` rendering, panel-host consumption, viewport integration, shell-owned command observers, and revision-fenced Rhai perspective composition with `InspectWorkbench`. Dock layout state and perspective materialization are supplied by `lunco-workbench-layout`; headless adapters use the core/layout contracts without linking this shell. |
-| **`lunco-workbench-help-ui`** | Optional perspective help popup, control-reference registry and live control sections. Task descriptions and titles come from the perspective owner; the shell builds Help navigation from the current registry. It keeps egui rendering outside `lunco-workbench-core`. |
+| **`lunco-workbench-help-ui`** | Optional perspective help popup, control-reference registry, live control sections and the `OpenPerspectiveHelp` command (F1). Task descriptions and titles come from the perspective owner; the shell builds Help navigation from the current registry. It keeps egui rendering outside `lunco-workbench-core`. |
 | **`lunco-workbench-guided-ui`** | Optional application-level adapter for scene-scoped guided presentation: Rhai-driven persistent HUDs, widget spotlights, coach-mark tours, and recoverable guided-target surfaces. Its registered scene resource resets after shutdown and entity-removal callbacks; objectives visibility is an application preference. It consumes the workbench core's generic anchors and render-set contracts but does not make the base shell depend on guided/tutorial behavior. |
 | **`lunco-workbench-file-dialog`** | Reusable native/wasm file-dialog capability: typed open/save/folder requests, backend resolution events, browser-picked text, and browser downloads. It owns dialog dependencies (`rfd`/wasm DOM) outside storage, document, and shell contracts. |
 | **`lunco-workbench-file-ops`** | Reusable windowed file-workflow adapter: typed picker commands, picker-result routing, Twin/document save and rename coordination, and immutable ExportText snapshots with asynchronous destination/write completion. It reuses `lunco-storage`, `lunco-workbench-file-dialog`, `lunco-workspace`, and document contracts without making storage own UI policy. |
@@ -1253,9 +1253,10 @@ full vessel-control adapter.
 
 **`lunco-workbench-perf-ui`**
 Reusable performance capability. It owns the persisted HUD preference, typed
-toggle command, Bevy frame-time diagnostics, and live `PerfStats`; the typed
-engine-health exposure supplies render FPS, physics timing, and Modelica
-worker service time per physics step. The concrete workbench imports this
+toggle command, Bevy frame-time and system-information diagnostics, and live
+`PerfStats`; the typed engine-health exposure supplies render FPS, physics
+timing, Modelica worker service time per physics step, and process and GPU
+memory. The performance tooltip names unmeasured memory as unavailable. The concrete workbench imports this
 package for rendering, so status presentation changes do not make the shell the
 owner of diagnostics state.
 
@@ -1359,7 +1360,8 @@ persistence plugins but does not re-export their APIs.
 Reusable per-Twin session-state capability stored in `<twin>/.lunco/workspace.json`.
 It owns persisted document, dock, runtime-surface, camera and graph view schemas,
 the domain codec registry, storage-backed load/save lifecycle, and the
-layout-provider contract. The concrete Workbench implements that contract for
+layout-provider contract. Isolated acceptance runs (`lunco-twin`) skip both
+the load and the save. The concrete Workbench implements that contract for
 `egui_dock`; state consumers import these APIs directly rather than through the
 shell.
 
@@ -1494,8 +1496,11 @@ shared library store. Tree nodes contain logical class/package identities;
 native filesystem paths stay at the asset/storage boundary. Lazy scan results
 carry success or a terminal diagnostic to the UI cache.
 
-Owns Modelica `CloseDocument` in every host: linked execution entities and the
-document registry are retired together, including during workspace replacement.
+Owns Modelica `CloseDocument` in every host: the document registry and the
+Modelica participation of linked entities are retired together, including during
+workspace replacement. Document-created `EditorModelicaActor`s are despawned;
+supplied scene actors keep their entity for the scene owner's teardown
+(`lunco_modelica_runtime::retire_modelica_participation`).
 The UI owns only tab, canvas, and unfinished editor-preparation cleanup.
 Live `SetModelInput` admission and fixed-tick commit both read the target's
 `ModelicaModel` identity; USD participants do not require editor registry links.

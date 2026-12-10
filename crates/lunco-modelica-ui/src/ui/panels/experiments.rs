@@ -138,7 +138,11 @@ impl Panel for ExperimentsPanel {
         // open doc has its own run history (`twin_id_for_doc`), so
         // switching tabs flips the list automatically.
         let Some(doc_id) = crate::ui::doc_pin::resolved_experiments_doc_ctx(ctx) else {
-            ui.label("No active document.");
+            crate::ui::panels::no_model_open(
+                ui,
+                ctx,
+                "Open or create a model to run experiments and compare their results.",
+            );
             return;
         };
         let twin = lunco_modelica_core::sim_target::twin_id_for_doc(doc_id);
@@ -1155,7 +1159,7 @@ impl ExperimentsPanel {
                                     }
                                     let resp = ui.add_enabled(ty.is_some(), edit);
                                     let resp = if ty.is_none() {
-                                        resp.on_hover_text(
+                                        resp.on_disabled_hover_text(
                                             "Run inputs require numeric or Boolean scalars",
                                         )
                                     } else if !parses {
@@ -1314,8 +1318,11 @@ impl ExperimentsPanel {
                                 )
                                 .desired_width(80.0),
                             )
-                            .on_hover_text(
-                                p.reason.clone().unwrap_or_else(|| "unsupported".into()),
+                            .on_disabled_hover_text(
+                                p.reason.clone().unwrap_or_else(|| {
+                                    "This parameter type cannot be overridden in an experiment"
+                                        .into()
+                                }),
                             );
                         } else {
                             // No-override state shows an *empty*
@@ -1523,11 +1530,15 @@ fn render_experiments_plot_inner(
         .map(|config| lunco_viz::kinds::line_plot::LinePlotStyle::load_cached(ui.ctx(), config))
         .unwrap_or_default();
     // Scope to the experiments-pinned (or active) doc — same
-    // semantics as the Experiments table above. When no doc is
-    // resolved yet (boot, welcome screen, no model open) we still
-    // render an empty plot widget plus any live overlays so the
-    // Graphs tab never collapses to a blank panel.
-    let Some(doc_id) = crate::ui::doc_pin::resolved_experiments_doc_ctx(ctx) else {
+    // semantics as the Experiments table above. When that doc is not
+    // an open Modelica model (boot, welcome screen, a USD or SysML
+    // document is active) we still render an empty plot widget plus
+    // any live overlays so the Graphs tab never collapses to a blank panel.
+    let Some((doc_id, doc_label)) =
+        crate::ui::doc_pin::resolved_experiments_doc_ctx(ctx).and_then(|doc| {
+            crate::ui::doc_pin::modelica_doc_name_ctx(ctx, doc).map(|name| (doc, name))
+        })
+    else {
         let col_muted = ctx
             .resource_expect::<lunco_theme::Theme>()
             .tokens
@@ -1583,10 +1594,9 @@ fn render_experiments_plot_inner(
         // a tab brings back its plot selections instead of dropping them.
         states.sync_twin(viz_id, &twin);
 
-        // Doc badge so the user can tell which model's runs are
-        // plotted (this plot inherits the Experiments panel's pin /
-        // active-doc resolution; there's no per-plot pin).
-        let doc_label = crate::ui::doc_pin::doc_display_name_ctx(ctx, doc_id);
+        // `doc_label` badges which model's runs are plotted (this plot
+        // inherits the Experiments panel's pin / active-doc resolution;
+        // there's no per-plot pin).
         let run_count = ctx
             .resource::<ExperimentRegistry>()
             .map(|r| r.list_for_twin(&twin).len())

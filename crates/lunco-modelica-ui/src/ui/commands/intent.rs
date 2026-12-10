@@ -51,6 +51,7 @@ pub fn resolve_editor_intent(
         EditorIntent::Compile => {
             commands.trigger(crate::ui::commands::CompileFromView {
                 doc_id: doc,
+                class: None,
                 run: false,
             });
         }

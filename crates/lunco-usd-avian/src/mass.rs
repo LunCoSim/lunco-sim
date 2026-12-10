@@ -93,6 +93,58 @@ pub(crate) fn overrides(
     })
 }
 
+/// The part prim whose authored `physics:mass` owns a collider's mass.
+///
+/// UsdPhysics MassAPI precedence is "parent overrides child": the outermost
+/// non-body ancestor of the collider with an authored mass sets the total mass
+/// of every collider beneath it, distributed by their density-derived
+/// geometry. Such a part prim authors mass only; its tensor and centre come
+/// from its colliders, so an authored inertia, principal frame or centre on
+/// it is rejected rather than ignored.
+pub(crate) fn part_mass_owner(
+    reader: &dyn UsdReadObject,
+    collider: &Path,
+    body: &Path,
+) -> Result<Option<(Path, f64)>, String> {
+    let body = body.as_str();
+    if collider.as_str() == body {
+        return Ok(None);
+    }
+    let mut ancestors = Vec::new();
+    let mut current = collider.as_str();
+    while let Some((parent, _)) = current.rsplit_once('/') {
+        if parent.is_empty() || parent == body {
+            break;
+        }
+        if !parent.starts_with(body) {
+            return Err(format!(
+                "collider {collider} is not beneath its body {body}"
+            ));
+        }
+        ancestors.push(parent);
+        current = parent;
+    }
+    for prim in ancestors.into_iter().rev() {
+        let path = Path::new(prim).map_err(|error| error.to_string())?;
+        let facts = overrides(reader, &path).map_err(|error| format!("{prim}: {error}"))?;
+        let Some(mass) = facts.mass else { continue };
+        if reader.has_api_schema(&path, "LunCoMassContributionAPI") {
+            return Err(format!(
+                "{prim} is a LunCoMassContributionAPI point mass and must not contain colliders; \
+                 move collider {collider} out of it or author the mass as a part instead"
+            ));
+        }
+        if facts.principal.is_some() || facts.principal_axes.is_some() || facts.center.is_some() {
+            return Err(format!(
+                "{prim} owns the mass of its collider subtree; author physics:diagonalInertia, \
+                 physics:principalAxes and physics:centerOfMass on its colliders or its body, not on the part"
+            ));
+        }
+        return Ok(Some((path, mass)));
+    }
+    Ok(None)
+}
+
 /// Read a standard authored COM in the scale-free native prim frame.
 /// World scale is applied once because native rigid poses carry no scale.
 pub(crate) fn center_of_mass(
@@ -413,5 +465,51 @@ def Xform "Body" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
             bevy::math::DMat3::from_diagonal(DVec3::new(58.0, 4.0, 62.0)),
             1e-5,
         ));
+    }
+
+    #[test]
+    fn part_mass_owner_is_the_outermost_massed_part_below_the_body() {
+        let source = r#"#usda 1.0
+(metersPerUnit = 1)
+def Xform "Body" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+    def Xform "Pack" (prepend apiSchemas = ["PhysicsMassAPI"]) {
+        float physics:mass = 50
+        def Xform "Module" (prepend apiSchemas = ["PhysicsMassAPI"]) {
+            float physics:mass = 9
+            def Cube "Cell" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {}
+        }
+    }
+    def Cube "Hull" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {}
+    def Xform "Carrier" (prepend apiSchemas = ["PhysicsMassAPI", "LunCoMassContributionAPI"]) {
+        float physics:mass = 5
+        float3 physics:diagonalInertia = (1, 1, 1)
+        point3f physics:centerOfMass = (0, 0, 0)
+        def Cube "Bracket" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {}
+    }
+    def Xform "Bad" (prepend apiSchemas = ["PhysicsMassAPI"]) {
+        float physics:mass = 2
+        point3f physics:centerOfMass = (1,0,0)
+        def Cube "Shell" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {}
+    }
+}
+"#;
+        let reader = UsdStageProjectionPlan::from_recipe(&StageRecipe::from_source(
+            "inline_part_mass.usda",
+            source,
+        ))
+        .unwrap();
+        let body = Path::new("/Body").unwrap();
+        let owner = |path: &str| part_mass_owner(&reader, &Path::new(path).unwrap(), &body);
+        let (pack, mass) = owner("/Body/Pack/Module/Cell").unwrap().unwrap();
+        assert_eq!((pack.as_str(), mass), ("/Body/Pack", 50.0));
+        assert!(owner("/Body/Hull").unwrap().is_none());
+        assert!(owner("/Body").unwrap().is_none());
+        let error = owner("/Body/Bad/Shell").unwrap_err();
+        assert!(error.contains("/Body/Bad owns the mass"), "{error}");
+        let error = owner("/Body/Carrier/Bracket").unwrap_err();
+        assert!(
+            error.contains("point mass and must not contain colliders"),
+            "{error}"
+        );
     }
 }

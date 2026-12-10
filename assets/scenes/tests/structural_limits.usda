@@ -1,0 +1,198 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    documentation = "Bodies move into walls with no gravity. Faster than the crash speed, or beyond an authored structural limit, they crash; slower ones land. One lane caps contact impulses, one reports contact force, and one breaks a joint: the first hammer overloads it, and a second one, arriving after the break, knocks the freed body away."
+    prepend apiSchemas = "LunCoEpochAPI"
+)
+{
+    double lunco:time:epochJd = 2451545.0
+    def PhysicsScene "Physics"
+    {
+        float physics:gravityMagnitude = 0.0
+    }
+    def Cube "Crasher" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 0.5
+        float physics:mass = 10.0
+        vector3f physics:velocity = (40.0, 0.0, 0.0)
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "Passenger" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 0.5
+        float physics:mass = 10.0
+        vector3f physics:velocity = (40.0, 0.0, 0.0)
+        double3 xformOp:translate = (-1.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def PhysicsFixedJoint "Coupling"
+    {
+        rel physics:body0 = </World/Crasher>
+        rel physics:body1 = </World/Passenger>
+        point3f physics:localPos0 = (-1.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        quatf physics:localRot0 = (1.0, 0.0, 0.0, 0.0)
+        quatf physics:localRot1 = (1.0, 0.0, 0.0, 0.0)
+    }
+    def Cube "CrashWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Lander" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 1.0
+        vector3f physics:velocity = (5.0, 0.0, 0.0)
+        double3 xformOp:translate = (2.0, 0.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "LanderWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Fragile" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI", "LunCoStructuralLimitAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 1.0
+        vector3f physics:velocity = (5.0, 0.0, 0.0)
+        double3 xformOp:translate = (2.0, 0.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double lunco:structure:maxImpactSpeed = 3.0
+    }
+    def Cube "FragileWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Absorber" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI", "LunCoStructuralLimitAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 1.0
+        vector3f physics:velocity = (5.0, 0.0, 0.0)
+        double3 xformOp:translate = (2.0, 0.0, 30.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double lunco:structure:maxImpactEnergy = 10.0
+    }
+    def Cube "AbsorberWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 30.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Pressed" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI", "PhysxContactReportAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 1.0
+        vector3f physics:velocity = (5.0, 0.0, 0.0)
+        double3 xformOp:translate = (2.0, 0.0, 40.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physxContactReport:threshold = 100.0
+    }
+    def Cube "PressedWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 40.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Capped" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI", "PhysxRigidBodyAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 1.0
+        vector3f physics:velocity = (5.0, 0.0, 0.0)
+        double3 xformOp:translate = (2.0, 0.0, 50.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physxRigidBody:maxContactImpulse = 0.5
+    }
+    def Cube "CappedWall" (
+        prepend apiSchemas = "PhysicsCollisionAPI"
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (3.0, 0.0, 50.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Hammer" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 10.0
+        vector3f physics:velocity = (8.0, 0.0, 0.0)
+        double3 xformOp:translate = (-2.0, 0.0, 60.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Towed" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 1.0
+        vector3f physics:velocity = (0.0, 0.0, 0.0)
+        double3 xformOp:translate = (0.0, 0.0, 60.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "LateHammer" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 10.0
+        vector3f physics:velocity = (8.0, 0.0, 0.0)
+        double3 xformOp:translate = (-6.0, 0.0, 60.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def PhysicsFixedJoint "Tether"
+    {
+        rel physics:body1 = </World/Towed>
+        point3f physics:localPos0 = (0.0, 0.0, 60.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        quatf physics:localRot0 = (1.0, 0.0, 0.0, 0.0)
+        quatf physics:localRot1 = (1.0, 0.0, 0.0, 0.0)
+        float physics:breakForce = 100.0
+    }
+    def Scope "Test" (
+        prepend apiSchemas = "LunCoProgramAPI"
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/structural_limits.rhai@
+    }
+    def DistantLight "Sun"
+    {
+    }
+}

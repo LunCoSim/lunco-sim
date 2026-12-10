@@ -329,7 +329,7 @@ The fields are:
 | `title` | Optional nonblank human-readable HUD menu label. The stable identity is still `id`. |
 | `built_in_hud` | Application manifest only: lists a dismissible surface in Built-in HUDs even when scene composition has not admitted it. Twin layers cannot assign this classification. Other dismissible runtime surfaces list under Twin HUDs for the active Twin. |
 | `visible_in_perspective` | Optional workbench perspective id or array of 1–32 distinct nonempty ids. The same filter gates interactive rendering and capture readiness; omission means unrestricted. |
-| `gate` | Optional named host gate. Unknown gates are closed. In LunCoSim, `interactive_scene_view` follows the main scene viewport’s visibility in the interactive workbench, including Twin-authored perspectives. |
+| `gate` | Optional named host gate. Unknown gates are closed. In LunCoSim, `interactive_scene_view` follows the main scene viewport’s visibility in the interactive workbench, including Twin-authored perspectives. It stays closed while the viewport shows the loading backdrop or the empty-scene card, so scene HUDs appear with the rendered scene. |
 | `setting` | Optional namespaced boolean in the active Twin's `[settings]` table. The surface is hidden when the value is false. |
 | `owner` | `workspace` by default. See [surface ownership](#application-and-workspace-surface-ownership) for application lifetime, callback scope, and reserved identities. |
 | `overlay` | `false` by default. Set `true` for a surface that must paint above the desktop dock shell. Authored pickable regions reserve the matching pointer areas in the shell. Use `owner` independently for lifetime. |
@@ -411,7 +411,9 @@ through `get_setting`, and `SetCameraInput` updates all three values.
 
 The camera-status surface is the reference composition. Rust publishes the
 full current camera fact (`active_name`) and a deterministic compact identity
-projection (`active_label`) through the generic `camera-status` exposure. Rhai
+projection (`active_label`) through the generic `camera-status` exposure. The
+`driven` fact names what the local avatar controls and is empty in free flight;
+the shipped policy shows it as `Avatar (name)`. Rhai
 adds a typed option array and authored dimensions to that snapshot. The
 manifest declares only the option field names and the trigger action; the
 authored HUI button is the stable trigger, and the shared egui renderer reads
@@ -941,6 +943,51 @@ an actual resize, or a style rebuild — not a per-frame placement loop. During
 startup, a zero-sized target is ignored until the primary window has valid
 dimensions; this prevents top-center surfaces from appearing at a temporary
 negative position.
+
+### Units and interface scale
+
+Every length a surface author writes is a **logical point**: CSS `px` in
+templates and stylesheets (font sizes, paddings, borders, gaps, radii) and the
+manifest's `width`, `height`, `offset`, `inset`, `resize_min_size`,
+`width_px` and `max_height_px`. One point is
+
+```text
+physical pixels per point = window scale factor × interface scale
+```
+
+The window scale factor is the operating system's (Bevy's
+`Window::scale_factor`). The interface scale is the operator's single
+preference, `workbench_appearance.interface_scale` in `settings.json`
+(default `1.0`, which follows the system; range 0.5–3.0). Change it in
+**Settings ▸ Appearance ▸ Interface scale**, with egui's Ctrl + / Ctrl −, or
+with the `SetInterfaceScale { scale }` API command; all three edit and persist
+the same value. There is no HUD-only scale.
+
+`lunco-workbench` owns the setting and publishes it as
+`lunco_workbench_core::presentation::InterfaceScale`. The workbench applies it
+as the primary egui context's zoom factor; `lunco-workbench-runtime-ui` applies
+it as Bevy's `UiScale`, which Bevy folds into
+`ComputedUiRenderTargetInfo::scale_factor` and `ComputedNode`. The egui chrome
+and the retained HUD therefore measure in the same points, and:
+
+- placement resolves against the live target in points
+  (`physical size / (window scale × UiScale)`), so an authored window is
+  shrunk and clamped to the real window at any scale;
+- `runtime_ui_input_rect` returns points, which is the primary egui context's
+  space used by the scene pick gate, dropdown anchors and keyboard focus;
+- pointer drag deltas arrive in window points and are divided by `UiScale`
+  once, so a dragged card follows the pointer;
+- the scene-label overlay is an unzoomed egui context; label occlusion
+  converts HUD rectangles with `runtime_ui_rect_in_window_points`;
+- `InspectRuntimeHuds` reports each rendered surface's `rect` in points,
+  its `scale` (physical pixels per point) and `physical_rect`, which is the
+  `CaptureScreenshot` `region` for that surface; the payload's `ui_scale` is
+  the live `UiScale`.
+
+Placement is recomputed every frame from the live target, so moving the window
+to a monitor with another scale factor, or changing the interface scale,
+re-lays out every surface without a reload. Offscreen recording hosts have no
+workbench and keep the system scale.
 
 Use the workbench for the editor shell, docking tree, rich text/code editors,
 large inspectors, and controls that need semantics not provided by this small

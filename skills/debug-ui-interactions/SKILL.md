@@ -128,6 +128,12 @@ Use `KeyF` for the default action binding only after checking the active
 `input_binding(...)` rather than assuming a physical key. Use a secondary
 pointer event for context menus. Do not combine press and release events in
 one same-frame script step when testing focus, modifier state, or picking.
+Simulation ticks are not rendered frames: pace each phase with the prelude
+behavior `next_input_frame()`, which waits for a new `engine-health`
+`engine_revision` (declare `ReadExposures` in `query_reads`). Commands are
+admitted before paint, so a press, move and release each need their own frame.
+A drag owner cancels an in-flight gesture while the window is unfocused, as a
+real first click focuses the window; send `input_focus(true)` before the press.
 After the menu has been painted, query `InspectSceneContextMenu`, find the
 visible action by its label, and inject the click at its reported `center`.
 Each item also reports its tool and hook. The center is absent until painted.
@@ -395,7 +401,8 @@ label/path/parent facts enqueue affected identities. Rewriting unchanged facts m
 work; comparison includes facts already captured by an in-flight worker. Each async batch captures and commits
 at most 64 descriptors; incoming changes must not restart unrelated work or hide the tree.
 Selection only updates focus membership and the visible-row index; cache inputs include
-selected entity identities and their current USD paths. Ancestor facts are retained only while
+selected entity identities and their current USD paths. The index is prepared after scene
+admission while the browser is hidden; opening it must not rescan. Ancestor facts are retained only while
 indexed channels depend on them. Scene teardown cancels
 workers and clears the outgoing index with a newer presentation key.
 
@@ -403,8 +410,9 @@ Use `InspectTelemetryCatalog` through `ExecuteCommand` to compare `initial_scans
 `prepared_channels`, pending work, and capture/worker/commit costs before and after changes.
 The optional exact `signal` path returns descriptors for all owners. Run
 `scripts/api/test_telemetry_catalog.py` with an existing scene, measured entity id, real numeric
-source port, and free API port. It owns its windowed production session and invokes the authored
-Rhai verdict, including the missing-channel negative case; inspect its admission and settled
+source port, and free API port. It owns its windowed production session, measures the startup
+index before opening the browser, and invokes the authored Rhai verdict, including the
+missing-channel negative case; inspect its admission and settled
 screenshots and confirm its session closes.
 
 ## Workbench editing and accessibility regression

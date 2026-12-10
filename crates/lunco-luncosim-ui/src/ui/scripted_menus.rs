@@ -686,12 +686,15 @@ fn draw_items_inner(
                 }
                 None => ui.add_enabled(enabled, egui::Button::new(&item.label).wrap()),
             };
+            // An authored tooltip also explains an authored disabled state.
             let response = if !action_available {
-                response.on_hover_text("The Rhai action is currently unavailable.")
+                response.on_disabled_hover_text("The Rhai action is currently unavailable.")
             } else if let Some(tooltip) = item.tooltip.as_deref() {
-                response.on_hover_text(tooltip)
-            } else {
                 response
+                    .on_hover_text(tooltip)
+                    .on_disabled_hover_text(tooltip)
+            } else {
+                response.on_disabled_hover_text("Not available in the current state")
             };
             if response.clicked() {
                 if let Some(action) = &item.action {

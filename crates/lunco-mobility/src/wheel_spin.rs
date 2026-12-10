@@ -266,13 +266,17 @@ pub(crate) fn update_wheel_spin(
         );
         let brake_limit = if braking { wheel.brake_torque_max } else { 0.0 };
         let minimum_slip_speed = wheel
-            .longitudinal_slip_denominators
+            .slip_denominators
             .minimum(tau_drive != 0.0 || brake_limit > 0.0);
         let patch = |omega: f64| {
             let tread = omega * r;
             let denom = v_long.abs().max(tread.abs()).max(minimum_slip_speed);
-            let angle =
-                (-v_lat).atan2(v_long.abs().max(tread.abs()).max(wheel.min_validated_speed));
+            let angle = (-v_lat).atan2(
+                v_long
+                    .abs()
+                    .max(tread.abs())
+                    .max(wheel.slip_denominators.lateral_mps),
+            );
             response.wrench(
                 tread,
                 k_slip * ((tread - v_long) / denom),
@@ -301,7 +305,7 @@ pub(crate) fn update_wheel_spin(
                     v_long,
                     v_lat,
                     minimum_slip_speed,
-                    wheel.min_validated_speed,
+                    wheel.slip_denominators.lateral_mps,
                     k_slip,
                     friction_mu,
                 )
@@ -516,7 +520,7 @@ mod tests {
                 },
                 soil_side_force_curve: Default::default(),
                 min_validated_speed: 0.0,
-                longitudinal_slip_denominators: crate::LongitudinalSlipDenominators::default(),
+                slip_denominators: crate::TireSlipDenominators::default(),
                 brake_torque_max: 0.0,
                 tire_force: DVec3::ZERO,
                 tire_rolling_torque: DVec3::ZERO,
@@ -621,7 +625,7 @@ mod tests {
                     },
                     soil_side_force_curve: Default::default(),
                     min_validated_speed: 0.0,
-                    longitudinal_slip_denominators: crate::LongitudinalSlipDenominators::default(),
+                    slip_denominators: crate::TireSlipDenominators::default(),
                     brake_torque_max: 1500.0,
                     tire_force: DVec3::ZERO,
                     tire_rolling_torque: DVec3::ZERO,

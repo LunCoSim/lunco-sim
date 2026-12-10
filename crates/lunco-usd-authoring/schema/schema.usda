@@ -69,6 +69,66 @@ class "LunCoPointerInteractionAPI" (
     )
 }
 
+class "LunCoContactLimitAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Penetration limit for contacts of the bodies at and below this prim. The nearest authored ancestor applies. Exceeding it is reported by the lint.physics policy and changes no simulation state."
+)
+{
+    double lunco:contact:maxPenetration (
+        doc = "Maximum contact penetration in metres. Positive and finite."
+    )
+}
+
+class "LunCoPhysicsSceneAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Avian solver and continuous-collision settings with no PhysxSceneAPI equivalent, applied to a PhysicsScene. Omitted values keep the engine defaults; an omitted speculative default follows the simulator setting. A body's authored physxRigidBody:enableCCD and physxRigidBody:enableSpeculativeCCD win, and an authored false turns that mechanism off. Swept CCD uses the standard physxScene:enableCCD gate instead of a LunCo attribute."
+)
+{
+    bool lunco:physics:speculativeByDefault (
+        doc = "Whether bodies that do not author physxRigidBody:enableSpeculativeCCD get speculative contacts. Omitted, the simulator setting decides; it ships enabled."
+    )
+    double lunco:physics:speculativeMaxDistance (
+        doc = "Upper bound of a body's speculative contact distance per step, in stage units. Positive and finite. The engine default is 1 m."
+    )
+    double lunco:physics:ccdSweepThreshold (
+        doc = "Fraction of a body's CCD thickness it may travel in a step before it is swept. Positive and finite. The engine default is 0.5."
+    )
+    double lunco:physics:contactFrequencyFactor (
+        doc = "Contact stiffness as a multiple of the substep frequency. Positive and finite."
+    )
+    double lunco:physics:contactDampingRatio (
+        doc = "Damping ratio of the contact spring. Finite and not negative."
+    )
+    double lunco:physics:maxOverlapSolveSpeed (
+        doc = "Fastest speed at which overlapping bodies are pushed apart, in stage units per second. Positive and finite."
+    )
+    double lunco:physics:crashSpeed (
+        doc = "Closing speed at a contact above which a body that authors no LunCoStructuralLimitAPI has crashed, in stage units per second. The crashed body and every body jointed to it are arrested at the contact and their object is paused. Positive; infinity disables the rule. The engine default is 10 m/s."
+    )
+}
+
+class "LunCoStructuralLimitAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "The impact the bodies at and below this prim survive. The nearest authored ancestor applies. An impact beyond either limit is a crash: the body and every body jointed to it are arrested at the contact, their kinetic energy is reported as dissipated, and their object is paused while the rest of the scene runs. Joint loads use the standard physics:breakForce and physics:breakTorque; contact impulses use physxRigidBody:maxContactImpulse."
+)
+{
+    double lunco:structure:maxImpactSpeed (
+        doc = "Fastest survivable closing speed at a contact, in stage units per second. Positive and finite."
+    )
+    double lunco:structure:maxImpactEnergy (
+        doc = "Largest survivable impact energy in joules (kilograms times stage units squared per second squared): the relative kinetic energy of the jointed body and what it hits, along the contact normal. Positive and finite."
+    )
+}
+
 class "LunCoPhysicsInitializationAPI" (
     inherits = </APISchemaBase>
     customData = {
@@ -109,14 +169,16 @@ class "LunCoSoilAPI" (
     customData = {
         token apiSchemaType = "singleApply"
     }
-    doc = "Homogeneous deformable soil for wheel contact on this terrain."
+    doc = "Deformable soil for wheel and footpad contact on this terrain. Strength is homogeneous; density may increase with depth."
 )
 {
     double lunco:soil:pressureGradient (doc = "Effective pressure per unit sinkage, Pa/m.")
     double lunco:soil:cohesion (doc = "Cohesion, Pa.")
     double lunco:soil:frictionAngleDeg (doc = "Internal friction angle, degrees.")
-    double lunco:soil:unitWeight (doc = "Bulk density times local gravity, N/m³.")
+    double lunco:soil:unitWeight (doc = "Bulk density times local gravity, N/m³. The deep value when a density profile is authored.")
     double lunco:soil:shearLength (doc = "Shear displacement scale, m.")
+    double lunco:soil:surfaceUnitWeight (doc = "Optional. Unit weight at the surface, N/m³, no greater than unitWeight. Author together with densityTransitionDepth.")
+    double lunco:soil:densityTransitionDepth (doc = "Optional. Depth scale b of Carrier's hyperbolic profile gamma(z) = unitWeight*(z+a)/(z+b), a = b*surfaceUnitWeight/unitWeight, m. Measured lunar regolith fits b = 0.18 m.")
 }
 
 class "LunCoTerrainAPI" (
@@ -135,6 +197,9 @@ class "LunCoTerrainAPI" (
     )
     int lunco:terrain:horizonMapResolution = 0 (
         doc = "Terrain self-shadow heightfield bake resolution (side length; 0 = the runtime default of 512; positive values must be in [2, 4096])."
+    )
+    float[] lunco:terrain:farHorizonElevationDeg (
+        doc = "Skyline beyond the composed terrain, as horizon elevation in degrees at equal azimuth steps from terrain-local +X toward +Z, curvature removed. Physical sight lines treat rays below it as blocked. Generate it with lunco-terrain-bake's far_horizon example."
     )
     bool lunco:terrain:lodFrozen = false (
         doc = "Freeze CDLOD selection after first load — the cinematic-LOD hold:\n        the terrain keeps the tile set it first built instead of re-selecting per\n        camera move."
@@ -197,6 +262,9 @@ class "LunCoTerrainLayerAPI" (
     )
     float lunco:layer:sizeMode = 0.0 (
         doc = "Mode of the scattered size distribution."
+    )
+    float lunco:layer:sizeExponent = 0.0 (
+        doc = "Rocks: cumulative power-law exponent b, N(>D) proportional to D^-b between sizeMin and sizeMax. Zero keeps the log-normal around sizeMode."
     )
     bool lunco:layer:enabled = true (
         doc = "Whether this authored terrain layer contributes to the composed surface."
@@ -373,7 +441,7 @@ class "LunCoProgramAPI" (
     customData = {
     token apiSchemaType = "singleApply"
 }
-    doc = "ONE program capability applied to a prim — a Modelica plant, a Rhai\n    controller, or a Python model. Apply it directly to a physical\n    prim when the program is intrinsic. For separable behaviour, apply it to an\n    ordinary `Scope` child; the scope supplies namespace and composition identity\n    while this API supplies the program contract. No custom concrete prim type is\n    needed.\n\n    ROLE IS NEVER DECLARED, because it cannot be. The same `.py` is a plant on one prim\n    and a script on the next; a rhai program can integrate state as readily as it can\n    answer an event; one program can do both at once. What a program DOES is derived\n    from what it declares — a program with `inputs:`/`outputs:` ports is a node in the\n    port graph and is stepped; a program without them runs for its effects alone. Once\n    `info:implementationSource` selects `info:sourceAsset`, the engine that runs it\n    comes from that asset's extension, exactly as USD chooses a file format plugin by\n    `.usda` / `.usdc` / `.usdz`.\n\n    PARAMETERS ARE PORTS. A gain is `float inputs:kv = 1.2` — an input with a constant\n    instead of a connection. Wire it later and nothing about the program changes.\n\n    INTERFACES HAVE THREE KINDS. `inputs:` / `outputs:` are causal scalar signals and\n    travel through the runtime port registry. `connectors:` are acausal physical\n    interfaces: they are valid only for Modelica programs collected into one compiler\n    network, where generated `connect()` equations enforce conservation laws. A\n    connector is never a runtime scalar port. Discrete conditions project through\n    `LunCoEvent`, not either port kind.\n\n    Which placement to use is not a style question, it is whether the program is separable\n    from the thing. A vessel's flight-control system is its airframe: it is what the\n    stick talks to, its `inputs:` ARE the vessel's control surface, and a lander\n    without it is not a lander with no engine. A guidance law or supervisory script\n    is bolted on as a `Scope` child applying `LunCoProgramAPI` and arriving on its own\n    `references` arc: delete the prim and the policy is gone, while the physical\n    model remains intact."
+    doc = "ONE program capability applied to a prim — a Modelica plant, a Rhai\n    controller, or a Python model. Apply it directly to a physical\n    prim when the program is intrinsic. For separable behaviour, apply it to an\n    ordinary `Scope` child; the scope supplies namespace and composition identity\n    while this API supplies the program contract. No custom concrete prim type is\n    needed.\n\n    ROLE IS NEVER DECLARED, because it cannot be. The same `.py` is a plant on one prim\n    and a script on the next; a rhai program can integrate state as readily as it can\n    answer an event; one program can do both at once. What a program DOES is derived\n    from what it declares — a program with `inputs:`/`outputs:` ports is a node in the\n    port graph and is stepped; a program without them runs for its effects alone. Once\n    `info:implementationSource` selects `info:sourceAsset`, the engine that runs it\n    comes from that asset's extension, exactly as USD chooses a file format plugin by\n    `.usda` / `.usdc` / `.usdz`.\n\n    PARAMETERS ARE PORTS. A gain is `double inputs:kv = 1.2` — an input with a constant\n    instead of a connection. Wire it later and nothing about the program changes.\n\n    INTERFACES HAVE THREE KINDS. `inputs:` / `outputs:` are causal scalar signals and\n    travel through the runtime port registry. `connectors:` are acausal physical\n    interfaces: they are valid only for Modelica programs collected into one compiler\n    network, where generated `connect()` equations enforce conservation laws. A\n    connector is never a runtime scalar port. Discrete conditions project through\n    `LunCoEvent`, not either port kind.\n\n    Which placement to use is not a style question, it is whether the program is separable\n    from the thing. A vessel's flight-control system is its airframe: it is what the\n    stick talks to, its `inputs:` ARE the vessel's control surface, and a lander\n    without it is not a lander with no engine. A guidance law or supervisory script\n    is bolted on as a `Scope` child applying `LunCoProgramAPI` and arriving on its own\n    `references` arc: delete the prim and the policy is gone, while the physical\n    model remains intact."
 )
 {
     uniform token info:implementationSource (
@@ -487,7 +555,7 @@ class LunCoEvent "LunCoEvent" (
     doc = "A connected discrete signal projected onto the engine's TelemetryEvent\n    bus. The physical condition belongs to the producing model; this prim only binds\n    that output to an engine event name. One prim per event."
 )
 {
-    float inputs:trigger = 0.0 (
+    double inputs:trigger = 0.0 (
         doc = "A 0/1 discrete signal connected from the producing model output."
     )
     uniform token lunco:event:name = "" (
@@ -611,7 +679,7 @@ class "LunCoTireAPI" (
     double min = 0.0
     string unit = "m/s"
 }
-        doc = "Lowest longitudinal speed at which the authored steady-state\n        cornering-stiffness curve was validated. Below it, slip-angle evaluation\n        holds the denominator at this evidence boundary instead of extrapolating\n        the curve into its singular zero-speed regime. Zero explicitly means the\n        model is valid to rest."
+        doc = "Lowest carriage speed at which soilSideForceCurve was measured.\n        Required positive with the curve. On LunCoSoilAPI surfaces the wheel-soil\n        contact blends from quasi-steady soil shear at rest to the measured curve\n        at this speed. Rigid supports do not read it: their slip angle uses the\n        actual wheel motion."
     )
 }
 
@@ -710,6 +778,9 @@ class "LunCoBillboardAPI" (
     )
     float lunco:billboard:fadeEnd = 1200.0 (
         doc = "Camera distance at which the label has fully faded out, metres."
+    )
+    bool lunco:billboard:occlude = false (
+        doc = "Whether drawn scene geometry hides the label: a visible collider\n        between the camera and the anchor stops it from being painted. Hidden\n        prims, invisible collision proxies, sensors and the camera's own body\n        do not hide it. A selected label, or one below a selected prim, is\n        always painted; a scenario lifts the rule for one label with the\n        `billboard.occlude` view property."
     )
 }
 

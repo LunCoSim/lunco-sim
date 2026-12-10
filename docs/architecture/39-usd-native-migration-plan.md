@@ -171,7 +171,7 @@ Mostly independent of Phases 1–2; can interleave.
 
 - **P3.1 — Fold EPS/motor params into model parameters.** `lunco:voltage`/`capacity`/`resistance`/
   `torqueConstant`/… are the bound program's parameters (FMI parameter / SysML attribute): a parameter is an
-  `inputs:` port with a constant instead of a connection (`float inputs:R = 1.2`). Use the MSL class's own name
+  `inputs:` port with a constant instead of a connection (`double inputs:R = 1.2`). Use the MSL class's own name
   where it exists (`R`, …). Drop bespoke duplicates.
 - **P3.2 — Camera → `UsdGeomCamera`; lights → `UsdLux`; sensors → mirror Isaac shapes** (doc 38 §8.5).
   Keep camera behavior in Rhai over the generic command surface; do not add a

@@ -435,9 +435,13 @@ fn modelica_reference_failure(profile, kind, tick, identity, actual_fields) {
         return "reference is missing " + kind
             + " tick " + tick.to_string() + " identity " + identity;
     }
+    let expected_fields = expected.value.split(";");
+    // One native comparison of the whole row keeps an exact match within the
+    // script operation budget; the per-variable walk below only explains a
+    // mismatch.
+    if expected_fields == actual_fields { return ""; }
     let fields = [];
     for row in actual_fields { fields.push(row.split("=")[0]); }
-    let expected_fields = expected.value.split(";");
     if fields.len() != expected_fields.len() {
         let expected_names = [];
         for row in expected_fields { expected_names.push(row.split("=")[0]); }
@@ -539,6 +543,11 @@ fn deterministic_profile_selection(rover_count) {
         profile = "jitter-" + parameters.jitter.to_string()
             + "-seed-" + parameters.seed.to_string();
     }
+    let scene = "assets/scenes/tests/multi_rover_stress_"
+        + rover_count.to_string() + ".usda";
+    let run = #{ rover_count: rover_count, scene: scene,
+        thread_setting: thread_setting, jitter: parameters.jitter,
+        seed: parameters.seed, tick_hz: parameters.tick_hz };
     let reference = query("ReadDeterminismReference", #{
         profile: profile, kind: "metadata",
     });
@@ -550,12 +559,10 @@ fn deterministic_profile_selection(rover_count) {
         };
         return #{
             valid: false, profile: profile,
-            failure: detail, final_tick: -1,
+            failure: detail, final_tick: -1, parameters: run,
         };
     }
     let expected = reference.parameters;
-    let scene = "assets/scenes/tests/multi_rover_stress_"
-        + rover_count.to_string() + ".usda";
     let metadata_valid = expected.rover_count.to_float() == rover_count.to_float()
         && expected.jitter.to_float() == parameters.jitter.to_float()
         && expected.seed.to_string() == parameters.seed.to_string()
@@ -575,9 +582,7 @@ fn deterministic_profile_selection(rover_count) {
             "reference profile metadata does not match the requested run"
         },
         final_tick: reference.final_tick,
-        parameters: #{ rover_count: rover_count, scene: scene,
-            thread_setting: thread_setting, jitter: parameters.jitter,
-            seed: parameters.seed, tick_hz: parameters.tick_hz },
+        parameters: run,
     }
 }
 

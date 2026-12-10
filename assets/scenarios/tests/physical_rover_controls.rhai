@@ -4,6 +4,9 @@
 // Modelica owns allocation and actuator math; USD owns the physical topology;
 // Rust realizes the generic ports, contacts, joints, and body state.
 
+const REST_SPEED_MPS = 0.05;
+const STOP_TIMEOUT_S = 10.0;
+
 fn simulation_dependencies(me, ctx) {
     let skid = find_path("/PhysicalRoverControls/SkidPhysical");
     let ackermann = find_path("/PhysicalRoverControls/AckermannPhysical");
@@ -58,6 +61,8 @@ fn on_start(me, ctx) {
     this.prev_a = ();
     this.fprev_s = ();
     this.fprev_a = ();
+    this.stop_timeout_s = false;
+    this.stop_timeout_a = false;
     this.reverse_f_s = ();
     this.reverse_f_a = ();
 
@@ -266,19 +271,36 @@ fn on_tick(me, ctx) {
                       " wheel_contact fl=" + r2(get(this.wfl, "contact_force")) +
                       " fr=" + r2(get(this.wfr, "contact_force")));
             }
-            this.phase = "reverse";
+            this.phase = "stop";
             this.phase_start = this.t;
-            if this.active_is_skid {
-                this.reverse_f_s = fs;
-                this.reverse_projection_s = 0.0;
-            } else {
-                this.reverse_f_a = fa;
-                this.reverse_projection_a = 0.0;
-            }
-            this.prev_s = ps;
-            this.prev_a = pa;
-            print("[physical-controls] reverse command started");
+            print("[physical-controls] stop before reverse started");
         }
+        return;
+    }
+
+    // Reverse is a command from rest. With a current-limited drive and no
+    // vacuum drag, a reverse demand on a moving rover first spends its limited
+    // torque braking, so the reverse displacement is measured from a standstill.
+    if this.phase == "stop" {
+        let target = if this.active_is_skid { this.skid } else { this.ack };
+        brake(target);
+        let speed = if this.active_is_skid { vs } else { va };
+        if elapsed >= STOP_TIMEOUT_S {
+            if this.active_is_skid { this.stop_timeout_s = true; } else { this.stop_timeout_a = true; }
+        }
+        if speed > REST_SPEED_MPS && elapsed < STOP_TIMEOUT_S { return; }
+        this.phase = "reverse";
+        this.phase_start = this.t;
+        if this.active_is_skid {
+            this.reverse_f_s = fs;
+            this.reverse_projection_s = 0.0;
+        } else {
+            this.reverse_f_a = fa;
+            this.reverse_projection_a = 0.0;
+        }
+        this.prev_s = ps;
+        this.prev_a = pa;
+        print("[physical-controls] reverse command started");
         return;
     }
 
@@ -371,6 +393,8 @@ fn on_tick(me, ctx) {
             "physical skid left/right commands did not produce opposite yaw signs"));
         fails.push(t_true(this.right_yaw_a * this.left_yaw_a < 0.0,
             "physical Ackermann left/right commands did not produce opposite yaw signs"));
+        fails.push(t_true(!this.stop_timeout_s, "physical skid did not brake to rest within " + STOP_TIMEOUT_S + " s"));
+        fails.push(t_true(!this.stop_timeout_a, "physical Ackermann did not brake to rest within " + STOP_TIMEOUT_S + " s"));
         fails.push(t_true(this.reverse_projection_s < -0.1,
             "physical skid reverse command moved forward by " + r2(this.reverse_projection_s) + " m"));
         fails.push(t_true(this.reverse_projection_a < -0.1,

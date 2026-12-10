@@ -173,6 +173,8 @@ impl Panel for TelemetryPanel {
             let mut run_clicked = false;
             let mut pause_clicked = false;
             let mut reset_clicked = false;
+            // Only a scene restart rewinds a scene participant.
+            let scene_bound = crate::ui::context::runs_scene_participant(ctx, doc_id);
             ui.horizontal(|ui| {
                 if is_paused {
                     if lunco_workbench_widgets::icon_text_button(
@@ -197,21 +199,24 @@ impl Panel for TelemetryPanel {
                 }
                 ui.label(format!("Time: {current_time:.4} s"));
 
-                ui.add_space(ui.available_width() - 70.0);
-                if lunco_workbench_widgets::icon_text_button(
-                    ui,
-                    lunco_workbench_widgets::UiIcon::Refresh,
-                    "Reset",
-                    "Reset the model",
-                )
-                .clicked()
-                {
-                    reset_clicked = true;
+                if !scene_bound {
+                    ui.add_space(ui.available_width() - 70.0);
+                    if lunco_workbench_widgets::icon_text_button(
+                        ui,
+                        lunco_workbench_widgets::UiIcon::Refresh,
+                        "Reset",
+                        "Reset the model",
+                    )
+                    .clicked()
+                    {
+                        reset_clicked = true;
+                    }
                 }
             });
             if run_clicked {
                 ctx.trigger(crate::ui::commands::CompileFromView {
                     doc_id,
+                    class: None,
                     run: true,
                 });
             }
@@ -657,6 +662,7 @@ fn render_runtime_hint(ui: &mut egui::Ui, muted: egui::Color32, ctx: &mut PanelC
     if let Some(doc) = compile_doc {
         ctx.trigger(crate::ui::commands::CompileFromView {
             doc_id: doc,
+            class: None,
             run: false,
         });
     }
@@ -740,7 +746,7 @@ fn render_selected_components_inspector(
     // Collect SetParameter ops while painting; apply via the canvas
     // pipeline (needs `&mut World`) deferred after the egui pass.
     let mut collected_ops: Vec<ModelicaOp> = Vec::new();
-    egui::CollapsingHeader::new(format!("🧩 Selected components ({})", rows.len()))
+    egui::CollapsingHeader::new(format!("Selected components ({})", rows.len()))
         .default_open(true)
         .show(ui, |ui| {
             if editing_class.is_none() {

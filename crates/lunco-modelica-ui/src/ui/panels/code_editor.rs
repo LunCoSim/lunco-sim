@@ -769,6 +769,7 @@ impl Panel for CodeEditorPanel {
                 if ui
                     .add_enabled(has_selection, egui::Button::new("Copy"))
                     .on_hover_text("Ctrl/Cmd+C")
+                    .on_disabled_hover_text("Select text to copy")
                     .clicked()
                 {
                     tb_copy = true;
@@ -776,6 +777,11 @@ impl Panel for CodeEditorPanel {
                 if ui
                     .add_enabled(has_selection && !is_ro, egui::Button::new("Cut"))
                     .on_hover_text("Ctrl/Cmd+X")
+                    .on_disabled_hover_text(if is_ro {
+                        "This document is read-only"
+                    } else {
+                        "Select text to cut"
+                    })
                     .clicked()
                 {
                     tb_cut = true;
@@ -785,6 +791,7 @@ impl Panel for CodeEditorPanel {
                     .on_hover_text(
                         "Ctrl/Cmd+V (no permission prompt) or this button (prompts once)",
                     )
+                    .on_disabled_hover_text("This document is read-only")
                     .clicked()
                 {
                     tb_paste = true;

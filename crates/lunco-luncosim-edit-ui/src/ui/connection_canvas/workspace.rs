@@ -525,6 +525,9 @@ fn model_header(
                                     egui::Button::new(format!("Edit {} model", program.backend)),
                                 )
                                 .on_hover_text(&program.source)
+                                .on_disabled_hover_text(
+                                    program.issue.as_deref().unwrap_or_default(),
+                                )
                                 .clicked()
                             {
                                 if let Some(host) = &state.view_document {
@@ -739,6 +742,10 @@ fn editor(
                     "Connect"
                 }),
             )
+            .on_disabled_hover_text(match &validation {
+                Some(Err(reason)) => reason.as_str(),
+                _ => "Choose both a source and a target port",
+            })
             .clicked();
         if apply
             && let (Some(from), Some(to), Some(host)) =

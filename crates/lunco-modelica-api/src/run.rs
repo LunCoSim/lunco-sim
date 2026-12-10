@@ -25,6 +25,14 @@ pub struct RunModelicaSolve {
     pub source_generation: u64,
     /// Constant finite Real input bindings for this experiment snapshot.
     pub inputs: BTreeMap<String, f64>,
+    /// Parameter modifications of the solved instance, by top-level scalar
+    /// parameter name: the same effect as `extends <class>(name = value, ...)`.
+    /// Structural (`Evaluate = true`) parameters are applied at translation.
+    /// Every name must be a parameter of the class and every value valid for
+    /// its declared type (a whole number for an Integer, 0 or 1 for a
+    /// Boolean); anything else fails the run. A name cannot be both an input
+    /// and a parameter.
+    pub parameters: BTreeMap<String, f64>,
     pub t_start: f64,
     pub t_end: f64,
     pub dt: f64,
@@ -66,6 +74,24 @@ fn on_run_modelica_solve(
             );
         }
         inputs.insert(
+            lunco_experiments::ParamPath(name.clone()),
+            lunco_experiments::ParamValue::Real(*value),
+        );
+    }
+
+    let mut overrides = BTreeMap::new();
+    for (name, value) in &request.parameters {
+        if name.trim().is_empty() || !value.is_finite() {
+            return Err(
+                "RunModelicaSolve parameters require non-empty names and finite values".into(),
+            );
+        }
+        if request.inputs.contains_key(name) {
+            return Err(format!(
+                "RunModelicaSolve: `{name}` is given as both an input and a parameter"
+            ));
+        }
+        overrides.insert(
             lunco_experiments::ParamPath(name.clone()),
             lunco_experiments::ParamValue::Real(*value),
         );
@@ -170,7 +196,7 @@ fn on_run_modelica_solve(
         origin.clone(),
         twin_id,
         model_ref,
-        Default::default(),
+        overrides,
         inputs,
         bounds,
     );

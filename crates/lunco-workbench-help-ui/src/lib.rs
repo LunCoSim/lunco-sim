@@ -94,11 +94,31 @@ impl PerspectiveHelpRegistry {
 #[derive(Resource, Default)]
 pub struct HelpPopup(pub Option<PerspectiveId>);
 
+/// Open the help popup for the active perspective. Bound to the
+/// `workbench.help` shortcut and the View → Perspectives help action.
+#[lunco_core::Command(default, window)]
+pub struct OpenPerspectiveHelp {}
+
+#[lunco_core::on_command(OpenPerspectiveHelp)]
+fn open_perspective_help(
+    _trigger: On<OpenPerspectiveHelp>,
+    layout: Res<WorkbenchLayout>,
+    mut popup: ResMut<HelpPopup>,
+) {
+    match layout.active_perspective.clone() {
+        Some(id) => popup.0 = Some(id),
+        None => warn!("[help] No active perspective to explain yet"),
+    }
+}
+
+lunco_core::register_commands!(open_perspective_help);
+
 /// Plugin that adds the perspective help system, registry, and popup.
 pub struct PerspectiveHelpPlugin;
 
 impl Plugin for PerspectiveHelpPlugin {
     fn build(&self, app: &mut App) {
+        register_all_commands(app);
         app.init_resource::<PerspectiveHelpRegistry>();
         app.init_resource::<HelpPopup>();
         app.init_resource::<LiveHelpSections>();

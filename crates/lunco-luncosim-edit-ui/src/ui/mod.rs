@@ -696,6 +696,33 @@ impl Plugin for SceneEditUiPlugin {
                         },
                     ],
                 },
+            )
+            .register_perspective_help(
+                PerspectiveId::new("systems"),
+                PerspectiveHelp {
+                    shortcuts: vec![HelpShortcut {
+                        keys: "F",
+                        description: "Fit the whole diagram in view",
+                    }],
+                    mouse: vec![
+                        HelpMouse {
+                            interaction: "Scroll",
+                            description: "Zoom in / out at the cursor",
+                        },
+                        HelpMouse {
+                            interaction: "Right-Drag / Middle-Drag",
+                            description: "Pan the diagram",
+                        },
+                        HelpMouse {
+                            interaction: "Drag a group header",
+                            description: "Move a system group",
+                        },
+                        HelpMouse {
+                            interaction: "Double-Click a group header",
+                            description: "Collapse the group",
+                        },
+                    ],
+                },
             );
 
         // WP-8: the Entity list is a pure view over `EntityTreeView`, derived by
@@ -825,9 +852,14 @@ impl Plugin for SceneEditUiPlugin {
                     .after(lunco_theme::ThemeApplySet)
                     .before(lunco_workbench_core::WorkbenchRenderSet),
             )
+            .init_resource::<billboard_overlay::BillboardOcclusion>()
             .add_systems(
                 lunco_workbench_core::SceneOverlayContextPass,
-                billboard_overlay::draw_billboard_overlay,
+                (
+                    billboard_overlay::compute_billboard_occlusion,
+                    billboard_overlay::draw_billboard_overlay,
+                )
+                    .chain(),
             );
         cinematic::register_all_commands(app);
     }

@@ -244,6 +244,30 @@ fn render_global_settings(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
     {
         ctx.set_resource(physics);
     }
+    let Some(mut collision) = ctx
+        .resource::<lunco_workspace::ContinuousCollisionSettings>()
+        .copied()
+    else {
+        return;
+    };
+    let speculative = ui
+        .checkbox(
+            &mut collision.speculative_contacts,
+            "Speculative contacts for every moving body",
+        )
+        .on_hover_text(
+            "Applies to bodies and scenes that author no choice. A body's physxRigidBody:enableSpeculativeCCD and its scene's lunco:physics:speculativeByDefault win.",
+        )
+        .changed();
+    let swept = ui
+        .checkbox(&mut collision.swept_ccd, "Swept CCD for every moving body")
+        .on_hover_text(
+            "Applies to bodies that author no choice. A body's physxRigidBody:enableCCD wins, and a scene's physxScene:enableCCD = false disables every sweep.",
+        )
+        .changed();
+    if speculative || swept {
+        ctx.set_resource(collision);
+    }
     let Some(mut telemetry) = ctx
         .resource::<lunco_telemetry::TelemetrySettings>()
         .copied()
@@ -288,6 +312,7 @@ fn channel_limit_override(
             ui.add(egui::DragValue::new(&mut draft).range(1..=i64::MAX as usize));
             if ui
                 .add_enabled(Some(draft) != current, egui::Button::new("Apply"))
+                .on_disabled_hover_text("This value is already applied")
                 .clicked()
             {
                 commit = Some(Some(draft));
@@ -447,6 +472,7 @@ fn render_project_settings(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
         .on_hover_text(
             "Restore the authored View dock and clear camera, graph, and surface positions.",
         )
+        .on_disabled_hover_text("Wait for the pending settings save to finish")
         .clicked()
     {
         ctx.trigger_command(ResetTwinViewLayout { twin: id.raw() }, local_user());

@@ -240,7 +240,10 @@ existing worker. USD and SysML validate the returned `DocumentRuntimeOwner`
 before installing source, and register its actual origin, runtime owner and dirty
 state before document events. A pending read cannot publish into a successor
 Twin; identical requests coalesce only with identical captured admission facts.
-Dirty resident source cannot be rebound to another owner.
+Dirty resident source cannot be rebound to another owner, with one exception:
+a Twin loading a file adopts Application-owned unsaved source for it, keeping the
+buffer under the Twin's lifetime
+(`DocumentRuntimeOwner::admits_unsaved_rebind`).
 `read_bounded` uses the same admission and backend selection with a caller byte
 limit. Native and OPFS readers enforce it before returning source bytes; private
 browser storage checks decoded hex length before allocating its byte buffer.

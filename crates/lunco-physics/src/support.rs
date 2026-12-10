@@ -19,8 +19,12 @@ pub struct WheelSoil {
     pub pressure_gradient: f64, // Pa/m
     pub cohesion: f64,          // Pa
     pub friction_angle: f64,    // radians
-    pub unit_weight: f64,       // N/m³ in the simulated gravity
+    pub unit_weight: f64,       // N/m³ in the simulated gravity; the deep value of a profile
     pub shear_length: f64,      // m
+    /// Unit weight at the surface, N/m³. Equal to `unit_weight` for a uniform soil.
+    pub surface_unit_weight: f64,
+    /// Depth scale of Carrier's hyperbolic density profile, m. Zero for a uniform soil.
+    pub density_transition_depth: f64,
 }
 
 /// Ordering boundary for the shared support-footprint contract.

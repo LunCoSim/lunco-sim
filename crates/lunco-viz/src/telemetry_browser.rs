@@ -994,13 +994,13 @@ fn capture_entity_catalog_facts(
     }
 }
 
-/// Notifications are consumed even for hidden tabs. Only changed descriptors
-/// and channels depending on changed hierarchy facts are queued for preparation.
+/// The index is prepared from scene admission whether or not the browser is
+/// visible, so opening it shows ready rows. Only changed descriptors and
+/// channels depending on changed hierarchy facts are queued for preparation.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn prepare_telemetry_catalog(
     mut build: ResMut<TelemetryCatalogBuildState>,
     registry: Option<Res<SignalRegistry>>,
-    workbench: Option<Res<lunco_workbench_core::WorkbenchSnapshot>>,
     mut changes: MessageReader<lunco_signal::SignalDescriptorsChanged>,
     entity_info: Query<(
         Option<&Name>,
@@ -1071,12 +1071,6 @@ pub(crate) fn prepare_telemetry_catalog(
     build.metrics.hierarchy_invalidations += hierarchy_channels.len() as u64;
     for signal in hierarchy_channels {
         build.enqueue(signal);
-    }
-    if workbench
-        .as_deref()
-        .is_some_and(|snapshot| !snapshot.is_panel_visible(TELEMETRY_BROWSER_PANEL_ID))
-    {
-        return;
     }
     if !build.initialized {
         let mut signals: Vec<_> = registry
@@ -2465,6 +2459,7 @@ impl TelemetryBrowserState {
                     },
                 ),
             )
+            .on_disabled_hover_text("Select a vessel in the scene to filter its channels")
             .on_hover_text(
                 "Show only the selected vessel's channels — including every part \
                  underneath it (motors, battery, wheels).",
@@ -2599,11 +2594,12 @@ impl TelemetryBrowserState {
             if !build.pending.is_empty() || build.task.is_some() {
                 ui.label("Preparing telemetry channels…");
             } else if telemetry_enabled != Some(false) {
-                ui.label(
-                    egui::RichText::new(
-                        "No telemetry channels yet — run a simulation to populate the registry.",
-                    )
-                    .color(subdued),
+                lunco_workbench_widgets::empty_state(
+                    ui,
+                    lunco_workbench_widgets::UiIcon::Play,
+                    "No telemetry channels yet",
+                    "Run the simulation; channels appear as the scene publishes values.",
+                    &[],
                 );
             }
             return;
@@ -2828,12 +2824,14 @@ impl TelemetryBrowserState {
         let latest = hist.and_then(ScalarHistory::back).copied();
 
         // Native tab and HUD hosts share VizPanel/LinePlot and measured history.
+        let hud_blocker = crate::ui::graph_hud::signal_entry(ctx, sel).err();
         let (open_tab, show_hud) = ui
             .horizontal_wrapped(|ui| {
                 (
                     ui.button("Open as plot tab").clicked(),
-                    ui.add_enabled(crate::ui::graph_hud::signal_entry(ctx, sel).is_ok(), egui::Button::new("Show in HUD"))
+                    ui.add_enabled(hud_blocker.is_none(), egui::Button::new("Show in HUD"))
                         .on_hover_text("Show this channel over the scene in View, then add parameters on the card.")
+                        .on_disabled_hover_text(hud_blocker.as_deref().unwrap_or_default())
                         .clicked(),
                 )
             })

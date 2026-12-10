@@ -486,16 +486,7 @@ pub(super) fn render_layout(
             }
             let r_view = ui.menu_button("View", |ui| {
                 ui.menu_button("Perspectives", |ui| {
-                    for perspective in &layout.perspectives {
-                        let id = perspective.id();
-                        let active = layout.active_perspective.as_ref() == Some(&id);
-                        if ui.selectable_label(active, perspective.title())
-                            .on_hover_text(perspective.description()).clicked() {
-                            world.resource_mut::<PendingLayoutRequests>().0
-                                .push(LayoutRequest::ActivatePerspective(id.as_str().to_owned()));
-                            ui.close();
-                        }
-                    }
+                    render_perspective_menu(ui, world, layout);
                 });
                 if ui.button("Reset Layout").clicked() {
                     // Recovery hatch: re-apply the active perspective's preset,
@@ -547,6 +538,20 @@ pub(super) fn render_layout(
                     anchor_rects.push((Cow::Borrowed("menu.huds"), huds.response.rect));
                 }
                 crate::navigation::render_menu(ui, world);
+                ui.separator();
+                let shortcut =
+                    crate::render::configured_command_shortcut(world, "camera.move_avatar");
+                let has_camera = world
+                    .get_resource::<lunco_viewport_core::SceneViewport>()
+                    .is_some_and(|viewport| viewport.active_camera.is_some());
+                if crate::render::menu_item(
+                    ui, has_camera, "Move avatar to this camera", &shortcut, "No camera is active",
+                ).clicked() {
+                    lunco_workbench_core::trigger_or_defer(
+                        world, lunco_camera_core::MoveAvatarToCamera::default(),
+                    );
+                    ui.close();
+                }
                 ui.separator();
                 // Panels are grouped into workflow submenus using the category
                 // each one declares (`Panel::menu_group`). Each row is a
@@ -667,7 +672,8 @@ pub(super) fn render_layout(
                             let response = ui.add_enabled(
                                 closable || !is_open,
                                 egui::Checkbox::new(&mut checked, title),
-                            );
+                            )
+                            .on_disabled_hover_text("This panel is part of the layout and cannot be closed");
                             if response.clicked() {
                                 if checked && !is_open {
                                     if let Some((kind, instance)) = instance {
@@ -821,16 +827,7 @@ pub(super) fn render_layout(
                         .find(|p| Some(p.id()) == layout.active_perspective)
                         .map(|p| p.title()).unwrap_or_else(|| "Perspectives".to_owned());
                     let picker = ui.menu_button(title, |ui| {
-                        for perspective in &layout.perspectives {
-                            let id = perspective.id();
-                            let active = layout.active_perspective.as_ref() == Some(&id);
-                            if ui.selectable_label(active, perspective.title())
-                                .on_hover_text(perspective.description()).clicked() {
-                                world.resource_mut::<PendingLayoutRequests>().0
-                                    .push(LayoutRequest::ActivatePerspective(id.as_str().to_owned()));
-                                ui.close();
-                            }
-                        }
+                        render_perspective_menu(ui, world, layout);
                     });
                     for (id, _, _) in &perspective_tabs {
                         anchor_rects.push((Cow::Owned(perspective_help_anchor(id.clone())), picker.response.rect));
@@ -965,7 +962,6 @@ pub(super) fn render_layout(
         .translucent_tab_content;
     let panel_surface = panel_content_surface_style(theme, translucent_tab_content);
 
-    let vacant_center = !layout.has_central_content();
     let task_guidance = layout
         .active_perspective
         .as_ref()
@@ -1083,30 +1079,23 @@ pub(super) fn render_layout(
             DockArea::new(dock)
                 .style(style)
                 .show_inside(&mut viewport_ui, &mut viewer);
-            if vacant_center && let Some((title, description)) = &task_guidance {
-                let (left, right, bottom_rect) =
-                    dock_group_rects(dock, side_browser, right_inspector, bottom);
-                let rect = egui::Rect::from_min_max(
-                    egui::pos2(
-                        left.map_or(dock_rect.left(), |rect| rect.right()),
-                        dock_rect.top(),
-                    ),
-                    egui::pos2(
-                        right.map_or(dock_rect.right(), |rect| rect.left()),
-                        bottom_rect.map_or(dock_rect.bottom(), |rect| rect.top()),
-                    ),
-                )
-                .shrink(theme.spacing.window_padding);
-                if rect.is_positive() {
-                    egui::Area::new(egui::Id::new("empty_work_area"))
-                        .fixed_pos(rect.left_top())
-                        .interactable(false)
-                        .show(ctx, |ui| {
-                            ui.set_width(rect.width().min(560.0));
-                            ui.heading(title);
-                            ui.label(description);
-                        });
-                }
+            // Guidance occupies only a tab-less leaf, so it never paints over a
+            // panel wherever that panel is docked, and is clipped to the leaf.
+            if let Some((title, description)) = &task_guidance
+                && let Some(rect) =
+                    vacant_leaf_rect(dock).map(|leaf| leaf.shrink(theme.spacing.window_padding))
+                && rect.is_positive()
+            {
+                egui::Area::new(egui::Id::new("empty_work_area"))
+                    .fixed_pos(rect.left_top())
+                    .constrain_to(rect)
+                    .interactable(false)
+                    .show(ctx, |ui| {
+                        ui.set_clip_rect(rect);
+                        ui.set_width(rect.width().min(560.0));
+                        ui.heading(title);
+                        ui.label(description);
+                    });
             }
             // The scene viewport LEAF's rect, straight from egui_dock's post-layout
             // tree. `LeafNode::rect` persists even when the leaf is COLLAPSED or the

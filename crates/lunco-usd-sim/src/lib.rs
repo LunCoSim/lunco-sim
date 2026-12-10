@@ -3312,7 +3312,7 @@ fn process_usd_sim_prim_read(
             };
             let continuous_collision =
                 match read_authored_bool_strict(reader, &sdf_path, "physxRigidBody:enableCCD") {
-                    Ok(value) => value.unwrap_or(true),
+                    Ok(value) => value,
                     Err(error) => {
                         lunco_core::trigger_runtime_error(
                             commands,
@@ -3866,7 +3866,7 @@ fn setup_physical_wheel(
     heat_ports: lunco_mobility::WheelHeatPorts,
     authored_geometry: WheelGeometry,
     native_material: Option<lunco_usd_avian::material::PhysicsMaterial>,
-    continuous_collision: bool,
+    continuous_collision: Option<bool>,
     control_entity: Entity,
 ) {
     info!("Setting up PHYSICAL wheel {}", prim_path.path);

@@ -136,15 +136,23 @@ impl Panel for JournalPanel {
         ui.separator();
 
         if display.is_empty() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(20.0);
-                ui.label(
-                    egui::RichText::new("No changes recorded for this document.")
-                        .text_style(lunco_theme::TypographyRole::Body.text_style())
-                        .italics()
-                        .color(muted),
-                );
-            });
+            let (title, guidance) = match active_doc {
+                Some(_) => (
+                    "No changes yet",
+                    "Edits to this document are listed here as you make them.",
+                ),
+                None => (
+                    "No document open",
+                    "Open a document to see the changes made to it.",
+                ),
+            };
+            lunco_workbench_widgets::empty_state(
+                ui,
+                lunco_workbench_widgets::UiIcon::Info,
+                title,
+                guidance,
+                &[],
+            );
             return;
         }
 

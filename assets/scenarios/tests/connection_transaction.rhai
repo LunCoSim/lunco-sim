@@ -19,6 +19,9 @@ fn value(target, name) {
 }
 fn on_start(me, ctx) {
     this.checks = []; this.done = false;
+    // `luncosim test` ends at this declared terminal fault;
+    // scripts/api/test_connection_transaction.py observes the checks after it.
+    expect_runtime_fault("cosim-input-write-rejected");
     require(cmd("StepSimulation", #{hold: true}));
 }
 fn task(me, ctx) {

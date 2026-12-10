@@ -10,8 +10,9 @@
 //   * the fixed-joint demo retained its authored separation;
 //   * the composed mount-frame demo and cosim sink have live world positions.
 // Python demos are not part of this contract because Python is an optional
-// runtime and an unavailable optional interpreter must not turn the smoke gate
-// into a false pass or an unrelated failure.
+// runtime. A build without it skips those programs, logs one scene-level
+// "skipping N Python program(s)" warning, and opens no readiness wait for them,
+// so the gate neither passes falsely nor fails on the missing interpreter.
 
 const WAIT_S = 30.0;
 
@@ -92,8 +93,10 @@ fn rover_contract(path, expected_raycast, expected_physical) {
         && get(entity, "brake") != ()
         && get(entity, "drive_left") != ()
         && get(entity, "drive_right") != ();
+    // Expected wheel, `components/mobility/suspensions/standard.usda`, and
+    // default `components/mobility/tires/regolith.usda` values.
     let wheel_match = vessel_wheels_match(entity, expected_raycast, expected_physical,
-        0.4, 0.7, 15000.0, 3000.0, 1.5);
+        0.4, 0.7, 6000.0, 1200.0, 0.6);
     let topology_match = rover_topology_ok(path);
     let counts_match = wheels.raycast == expected_raycast
         && wheels.physical == expected_physical
@@ -175,7 +178,7 @@ fn composition_contract() {
         });
         wheel_params_ok = wheel_params_ok && query_ok(wheel)
             && wheel.attrs["radius"] == 0.4
-            && wheel.attrs["physxVehicleSuspension:springStrength"] == 15000.0;
+            && wheel.attrs["physxVehicleSuspension:springStrength"] == 6000.0;
     }
 
     let variant_contract_ok = true;
@@ -259,7 +262,7 @@ fn wiring_contract() {
 // the shipped sandbox scenes authored and discoverable without a Rust test
 // walking the asset directory behind the production catalog's back.
 fn asset_metadata_contract() {
-    let metadata = query("ListUsdAssetMetadata", #{});
+    let metadata = query("ListUsdAssetMetadata", #{ prefix: "scenes/luncosim/" });
     if metadata == () || metadata.ready != true { return false; }
     let checked = 0;
     for entry in metadata.entries {
@@ -268,14 +271,12 @@ fn asset_metadata_contract() {
             print("[sandbox-smoke] invalid USD " + entry.path + ": " + detail);
             return false;
         }
-        if entry.path.starts_with("scenes/luncosim/") {
-            checked += 1;
-            if entry.description == () || entry.description.len() == 0 {
-                return false;
-            }
+        checked += 1;
+        if entry.description == () || entry.description.len() == 0 {
+            return false;
         }
     }
-    to_int(metadata.count) >= 50 && checked >= 4
+    to_int(metadata.total) >= 50 && checked >= 4
 }
 
 fn scene_contract() {

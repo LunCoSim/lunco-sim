@@ -35,6 +35,7 @@ pub mod modifier;
 pub mod overzoom;
 pub mod quadtree;
 pub mod quantize;
+pub mod regolith_detail;
 pub mod selection;
 pub mod source;
 pub mod tile;
@@ -60,6 +61,10 @@ pub use modifier::{
 pub use overzoom::Overzoom;
 pub use quadtree::{ProjectionMetric, QuadCoord, Quadtree, Selected, Square};
 pub use quantize::{QuantizedHeightSource, quantize};
+pub use regolith_detail::{
+    LUNAR_REGOLITH_TILE_M, REGOLITH_DETAIL_REVISION, RegolithDetailMaps, RegolithDetailSpec,
+    bake_regolith_detail,
+};
 pub use source::{
     AnalyticHeightSource, BoundedHeightSource, CompositeHeightSource, HeightEnclosure, HeightPlane,
     HeightSource, normal_at_bounded, square_boundary_height_at, square_boundary_posting_spacing,

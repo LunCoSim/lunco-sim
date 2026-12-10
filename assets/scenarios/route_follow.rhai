@@ -211,17 +211,27 @@ fn program_subject_path(doc, path) {
     targets[0]
 }
 
-fn discover_subject_programs(doc, scope, subject, depth) {
-    let programs = [];
-    if doc == () || scope == () || scope == "" || depth > 32 { return programs; }
+// The pseudo-root is not a prim, so its root prims come from the document.
+fn scope_children(doc, scope) {
+    if scope == "/" {
+        let root = query("InspectUsdDocument", #{ doc_id: doc, path: "/" });
+        if root == () || root.ok == false || root.prim == () { return (); }
+        return root.prim.children;
+    }
     let result = query("QueryUsdPrim", #{
         path: scope,
         children: true,
     });
-    if result == () || result.ok == false || result.children == () {
-        return programs;
-    }
-    for child in result.children {
+    if result == () || result.ok == false { return (); }
+    result.children
+}
+
+fn discover_subject_programs(doc, scope, subject, depth) {
+    let programs = [];
+    if doc == () || scope == () || scope == "" || depth > 32 { return programs; }
+    let children = scope_children(doc, scope);
+    if children == () { return programs; }
+    for child in children {
         let record = query("QueryUsdPrim", #{
             path: child,
             schemas: true,

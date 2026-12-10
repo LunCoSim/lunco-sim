@@ -314,8 +314,15 @@ fn joint_state_content(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
         return;
     };
 
+    use lunco_workbench_widgets::{UiIcon, empty_state};
     let Some(_vessel) = view.vessel else {
-        ui.weak("no vessel selected");
+        empty_state(
+            ui,
+            UiIcon::Info,
+            "No vessel selected",
+            "Select a vessel in the viewport or Entity List to see its joints.",
+            &[],
+        );
         return;
     };
 
@@ -325,7 +332,13 @@ fn joint_state_content(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
     });
 
     if view.rows.is_empty() {
-        ui.weak("selected vessel has no joints");
+        empty_state(
+            ui,
+            UiIcon::Info,
+            "No joints",
+            "This vessel has no jointed parts. Select one with wheels, arms or hinges.",
+            &[],
+        );
         return;
     }
 

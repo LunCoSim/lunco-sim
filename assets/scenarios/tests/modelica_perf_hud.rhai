@@ -44,7 +44,16 @@ fn on_tick(me, ctx) {
         } else {
             this.checks.push(t_true(false, "Modelica engine timing history is unavailable"));
         }
-        for name in ["engine.fps", "engine.frame_time", "engine.physics_fps", "engine.physics_step_time", "engine.modelica_fps", "engine.modelica_worker_step_time"] {
+        this.checks.push(t_true(value.process_memory_gib != () && value.process_memory_gib > 0.0,
+            "engine-health has no positive process memory"));
+        // GPU memory depends on the graphics backend: a measured value must
+        // reach telemetry, and an unmeasured one must never appear as 0.
+        let gpu = query("ListTelemetryChannels", #{name: "engine.gpu_memory"}).channels;
+        let gpu_samples = if gpu.len == 1 { query("QueryTelemetryHistory", #{key: gpu[0].key, limit: 10}).samples } else { [] };
+        let gpu_valid = value.gpu_memory_gib == () || (value.gpu_memory_gib > 0.0 && gpu_samples.len > 0);
+        for sample in gpu_samples { gpu_valid = gpu_valid && sample.v.is_finite() && sample.v > 0.0; }
+        this.checks.push(t_true(gpu_valid, "GPU memory telemetry disagrees with engine-health or publishes a non-positive value"));
+        for name in ["engine.fps", "engine.frame_time", "engine.process_memory", "engine.physics_fps", "engine.physics_step_time", "engine.modelica_fps", "engine.modelica_worker_step_time"] {
             let matches = query("ListTelemetryChannels", #{name: name}).channels;
             let valid = matches.len == 1;
             if valid {

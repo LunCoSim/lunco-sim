@@ -8,6 +8,7 @@ let current = query("InspectTelemetryCatalog", #{signal: CATALOG_SIGNAL});
 let missing = query("InspectTelemetryCatalog", #{signal: CATALOG_MISSING_SIGNAL});
 let rejected = query("InspectTelemetryCatalog", #{signal: 42});
 let fails = [];
+fails.push(t_true(CATALOG_BASELINE.initial_scans == 1 && CATALOG_BASELINE.indexed_channels > 0, "one startup scan indexed the catalog before the browser opened"));
 fails.push(t_eq(catalog_count(current.initial_scans), CATALOG_BASELINE.initial_scans, "no full catalog rescan"));
 fails.push(t_eq(catalog_count(current.prepared_channels), CATALOG_BASELINE.prepared_channels + CATALOG_EXPECT_PREPARED, "only changed descriptors prepared"));
 fails.push(t_eq(catalog_count(current.indexed_channels), CATALOG_BASELINE.indexed_channels + CATALOG_EXPECT_ADDED, "channel index cardinality"));

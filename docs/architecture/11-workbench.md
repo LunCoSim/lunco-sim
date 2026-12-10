@@ -397,6 +397,10 @@ dock (`RETAINED_OVERLAY_CAMERA_ORDER`). Both egui cameras share the scene's main
 texture through the same framebuffer synchronization. Theme publication and
 fallback fonts are context state applied in `ThemeApplySet` (`PostUpdate`, before
 any pass) to every egui context, so the two contexts always agree.
+The workbench's chrome capture hit uses the egui host order. Over an offscreen
+USD preview it sits instead just above `SCENE_OVERLAY_CAMERA_ORDER`: it still
+masks the live scene behind the panel, while each preview camera (order equal
+to its render layer, starting at 1) keeps its gizmo hits above it.
 
 Interface code follows egui's contract: content that changes without input asks
 for it — `ctx.request_repaint()` while it animates (a fading toast),
@@ -618,7 +622,16 @@ dock without changing the active perspective or replacing the central model
 workspace. Analyze continues to open Graphs with Telemetry and Ports for signal
 inspection and comparison.
 **Help → Perspective help** reads the current registry, including Twin-defined
-tasks. **View → Reset Layout** reapplies the current definition.
+tasks. View → Perspectives and the compact title-bar picker share one renderer:
+pinned tasks, then specialist presets, each with the first sentence of its
+description as a hint and an info button that opens its help. The
+`OpenPerspectiveHelp` command, bound to `workbench.help` (F1 by default),
+opens help for the active task. Every application perspective registers a
+`PerspectiveHelp` control reference at the owner of its panels;
+`InspectWorkbench` reports `help` per perspective and `help_open`, and
+`scripts/api/test_perspective_help.py` runs the authored coverage gate. A Twin
+task without a reference shows its description only.
+**View → Reset Layout** reapplies the current definition.
 Selecting the active task is idempotent. Reopening an authored initial instance
 uses its declared slot and preserves other tools. The adapter recreates a
 missing region with `egui_dock` splits beside its surviving semantic peers.
@@ -663,7 +676,9 @@ has a lifecycle generation without a mounted payload; use `scene_mounted` to
 choose scene-dependent presentation. Definitions contain:
 
 - Required `id`, `title`, `description`, and `interaction` (`editor` or
-  `simulation`). Local ids use ASCII letters, digits, `_` and `-`.
+  `simulation`). Local ids use ASCII letters, digits, `_` and `-`. Start `title`
+  with a one-glyph icon from the UI font and a space (`⚙ Systems`), hidden
+  tasks included.
 - Optional `left`, `left_bottom`, `center`, `right`, `right_bottom`, and
   `bottom` arrays of exact singleton panel ids.
 - Optional `instances`: `{ kind, instance, slot }` records, with slots `left`,
@@ -781,6 +796,18 @@ pub trait Panel: Send + Sync + 'static {
 }
 ```
 
+A panel with nothing to show renders the shared
+`lunco_workbench_widgets::empty_state`: a painted icon, a title naming the
+state, one line of guidance, and up to three actions that dispatch typed
+commands (for example `OpenTwin` with an empty path, which opens the folder
+picker). An empty panel is a state, not an error, and never appears beside a
+loading spinner. Log panels pass a `LogEmptyState` to
+`lunco_ui::log::render_log_view`, which draws it with the same widget. Start
+surfaces use the same `action_row` buttons. Every
+control that can be disabled chains `on_disabled_hover_text` with its reason,
+because egui hides `on_hover_text` on disabled widgets;
+`scripts/check_disabled_reasons.sh` enforces this.
+
 The center is empty when no center panel or document is open. Closing the last
 center tab leaves the scene or canvas area visible without a tab strip. Reopen a
 panel from View; its declared slot is restored while open documents remain
@@ -799,6 +826,15 @@ opt-in for egui developer diagnostics. Debug builds expose it under Settings →
 Appearance. The shell synchronizes both light and dark styles on every context
 after context initialization and before egui begins a pass; widget-ID and
 alignment warning outlines must not appear during ordinary panel interaction.
+
+`WorkbenchAppearanceSettings::interface_scale` is the single interface-scale
+preference: a multiplier on the operating-system scale factor, default `1.0`
+(follow the system), range 0.5–3.0. Settings → Appearance offers presets, egui's
+Ctrl + / Ctrl − zoom edits the same value, and `SetInterfaceScale { scale }`
+sets it from the API. The shell applies it as the primary egui context's zoom
+and publishes `InterfaceScale`, which the retained runtime UI applies as Bevy's
+`UiScale`; see
+[runtime UI units](runtime-authored-ui.md#units-and-interface-scale).
 
 A panel's default slot derives from its `default_slot()` (and `id` substring conventions — e.g. an `id` containing `"inspector"` auto-docks right):
 
@@ -1083,6 +1119,10 @@ the dock adapter and the UI host supplies the typed camera/graph adapter.
 Snapshot reads, serialization, and writes run on Bevy's task pool through the
 existing `lunco-storage` boundary, so disk work does not block the UI thread.
 Shutdown waits for an in-flight workspace write before honoring `AppExit`.
+An isolated acceptance run (`LUNCOSIM_ISOLATED_RUN` or
+`lunco_twin::request_isolated_run`) starts from a fresh workspace and neither
+loads nor saves the Twin's `workspace.json`, so one run's session cannot
+reshape the next.
 Runtime-authored `window` surfaces that declare `draggable` store only their
 validated logical top-left override there; the manifest remains the default
 geometry and visibility authority, and stale surface ids are discarded during
@@ -1721,7 +1761,9 @@ launches LunCoSim) is a later task — see task #90.
 
 All populated slots use the same dock tree and active-tab contract, including
 Editor before its first document opens. An empty center remains a valid leaf
-and shows the active task's authored guidance. Editor interactions admit new
+and shows the active task's authored guidance. The guidance is drawn only in
+the largest tab-less leaf and clipped to it, so a panel docked anywhere is
+never painted over; with no tab-less leaf it is not shown. Editor interactions admit new
 center document instances without requiring a seeded instance. Scene-only
 perspectives keep parked document instances out of presentation. Reset and
 restoration validate every declared registered slot, including side-only plans.

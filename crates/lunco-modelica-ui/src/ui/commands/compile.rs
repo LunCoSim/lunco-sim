@@ -355,6 +355,9 @@ pub(crate) fn render_fast_run_setup(
                             .on_hover_text(
                                 "Empty text retains the checked declaration default. \
                                  Overrides require numeric or Boolean scalars.",
+                            )
+                            .on_disabled_hover_text(
+                                "Only numeric or Boolean scalar inputs can be overridden",
                             );
                             ui.end_row();
                         }
@@ -533,9 +536,8 @@ pub(crate) fn render_compile_class_picker(
     if let Some(qualified) = confirmed {
         let doc = entry.doc;
         let purpose = entry.purpose;
-        // viewing this doc so subsequent reads via
-        // `drilled_class_for_doc` see the user's choice. Replaces
-        // the old `DrilledInClassNames` cache write.
+        // Pin the confirmed class on every tab viewing this doc so the
+        // shared drill pin reports the user's choice.
         for (_, state) in tabs.iter_mut_for_doc(doc) {
             state.drilled_class = Some(qualified.clone());
         }
@@ -549,14 +551,18 @@ pub(crate) fn render_compile_class_picker(
 // ─── View compile and run ──────────────────────────────────────────────────
 
 /// A view's Compile or Run gesture. The window resolves which class the view
-/// targets — the class the tab is drilled into, the document's single
-/// preferred or only candidate, or the user's pick from the class picker —
-/// and sends the simulation-owned `CompileModel` or `RunActiveModel` with it.
-/// Automation should send those commands directly with an explicit class.
+/// targets — the view's drill pin, the class every tab of the document is
+/// drilled into, the document's single preferred or only candidate, or the
+/// user's pick from the class picker — and sends the simulation-owned
+/// `CompileModel` or `RunActiveModel` with it. Automation should send those
+/// commands directly with an explicit class.
 #[Command(default, window)]
 pub struct CompileFromView {
     /// Document the view shows. Unassigned means the active document.
     pub doc_id: DocumentId,
+    /// The class the requesting view is drilled into, so a view of one class
+    /// never compiles the class another tab of the document shows.
+    pub class: Option<String>,
     /// Play after compiling, or resume a model that is already current.
     pub run: bool,
 }
@@ -584,7 +590,11 @@ fn on_compile_from_view(
     } else {
         PickerPurpose::Compile
     };
-    let class = match tabs.drilled_class_for_doc(doc) {
+    let class = match request
+        .class
+        .clone()
+        .or_else(|| tabs.shared_drilled_class(doc))
+    {
         Some(class) => Some(class),
         None => {
             let index = registry

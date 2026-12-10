@@ -39,6 +39,10 @@ model RoverAutopilotGuidance
     "Continuous front/behind transition in heading cosine";
   parameter Real turn_in_place = 1.0
     "1 for skid steering, 0 for wheel-steered forward/reverse recovery";
+  parameter Real approach_deceleration(unit = "m/s2") = 0.4
+    "Planned deceleration into the arrival circle, below tire-limited braking";
+  parameter Real approach_speed_band(unit = "m/s") = 0.25
+    "Speed error over which the approach governor moves from full drive to full braking";
 
   output Real throttle_cmd "Signed drive plus pivot-hold correction";
   output Real travel_throttle_cmd "Signed waypoint travel command";
@@ -92,12 +96,17 @@ model RoverAutopilotGuidance
   Real travel_direction;
   Real arrival_gate;
   Real travel_approach;
+  Real travel_speed(unit = "m/s") "Speed along the commanded travel direction";
+  Real approach_speed_limit(unit = "m/s") "Speed from which the rover can stop at the arrival circle";
+  Real approach_governor "1 below the approach speed limit, -1 well above it";
 
 equation
   assert(drive_heading_tolerance > 0.0 and drive_heading_tolerance <= 1.5707963267948966,
     "Rover guidance heading window must be in (0, pi/2]");
   assert(maximum_yaw_rate > 0.0 and turn_rate_kp > 0.0 and turn_rate_ki > 0.0,
     "Rover turn-rate limits and gains must be positive");
+  assert(approach_deceleration > 0.0 and approach_speed_band > 0.0,
+    "Rover approach deceleration and speed band must be positive");
   enabled_gate = max(0.0, min(1.0, enabled));
   turn_only_gate = max(0.0, min(1.0, turn_only));
 
@@ -155,7 +164,16 @@ equation
   // Tapering outside it can balance a slope before the waypoint is reached.
   arrival_gate = max(0.0, min(1.0,
     (distance_safe - max(1.0e-3, radius) + 0.05) / 0.05));
-  travel_approach = arrival_gate * (0.35 + 0.65 * approach_gate);
+  // Open-loop duty sets cruise speed, so arrival also needs a speed law: the
+  // rover may only travel as fast as it can stop by the arrival circle at
+  // approach_deceleration. Above that limit the governor turns negative and
+  // the same signed drive brakes through the motors.
+  travel_speed = abs(velocity_x * forward_x + velocity_z * forward_z);
+  approach_speed_limit = sqrt(2.0 * approach_deceleration *
+    max(0.0, distance_safe - max(1.0e-3, radius)));
+  approach_governor = max(-1.0, min(1.0,
+    (approach_speed_limit - travel_speed) / approach_speed_band));
+  travel_approach = arrival_gate * (0.35 + 0.65 * approach_gate) * approach_governor;
   steer_cmd = enabled_gate * (
     turn_in_place * steer_gate * max(-1.0, min(1.0, raw_steer))
     + (1.0 - turn_in_place) * arrival_gate *

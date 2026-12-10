@@ -271,7 +271,7 @@ fn sync_document(doc, since_generation) {
 fn program_input_connection(name, source) {
     #{
         name: name,
-        type_name: "float",
+        type_name: "double",
         default_value: (),
         connection: source,
     }
@@ -281,7 +281,7 @@ fn program_input_connection(name, source) {
 fn program_input_default(name, value) {
     #{
         name: name,
-        type_name: "float",
+        type_name: "double",
         default_value: value,
         connection: (),
     }
@@ -291,7 +291,7 @@ fn program_input_default(name, value) {
 fn program_output(name, connections) {
     #{
         name: name,
-        type_name: "float",
+        type_name: "double",
         connections: connections,
     }
 }

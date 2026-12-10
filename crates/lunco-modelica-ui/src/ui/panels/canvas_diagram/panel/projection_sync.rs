@@ -434,7 +434,7 @@ pub(crate) fn trigger_projection_if_needed(
         .and_then(|(_, drilled)| drilled)
         .or_else(|| {
             ctx.resource::<ModelTabs>()
-                .and_then(|t| t.drilled_class_for_doc(doc_id))
+                .and_then(|t| t.shared_drilled_class(doc_id))
         })
         .or_else(|| crate::ui::context::default_simulation_class(ctx, doc_id));
 
@@ -603,7 +603,7 @@ fn spawn_projection_task(
         .and_then(|(_, drilled)| drilled)
         .or_else(|| {
             ctx.resource::<ModelTabs>()
-                .and_then(|t| t.drilled_class_for_doc(doc_id))
+                .and_then(|t| t.shared_drilled_class(doc_id))
         })
         .or_else(|| crate::ui::context::default_simulation_class(ctx, doc_id));
     let layout = ctx

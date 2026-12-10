@@ -491,6 +491,8 @@ fn setup_web_workbench(
         let entity = commands
             .spawn((
                 Name::new(model_name.clone()),
+                // TODO(web): this actor lacks `EditorModelicaActor`, so closing
+                // its document leaves an empty entity behind.
                 ModelicaModel {
                     model_name,
                     parameters: initial_params.into_iter().collect(),

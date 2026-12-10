@@ -70,6 +70,7 @@ use std::sync::Arc;
 mod accessibility;
 mod authored_perspectives;
 mod frame_pacing;
+mod interface_scale;
 mod keybindings;
 mod layout_render;
 mod navigation;
@@ -87,9 +88,9 @@ pub(crate) use render::{
     PanelTabViewer, TopMenuMode, dock_group_rects, measured_menu_row_width,
     measured_titlebar_right_width, menu_item, needs_full_backdrop, new_document_menu_label,
     perspective_help_anchor, perspective_switcher_tabs, render_custom_menus, render_edit_menu,
-    render_help_menu, render_network_menu, render_settings_menu, render_status_bar_inner,
-    render_time_menu, run_menu_callback, scene_camera_is_exposed, top_menu_mode,
-    truncate_title_to_width,
+    render_help_menu, render_network_menu, render_perspective_menu, render_settings_menu,
+    render_status_bar_inner, render_time_menu, run_menu_callback, scene_camera_is_exposed,
+    top_menu_mode, truncate_title_to_width, vacant_leaf_rect,
 };
 use render::{
     register_graphics_settings_menu, register_workbench_appearance_settings_menu, render_workbench,
@@ -98,6 +99,7 @@ use render::{
 pub mod control_status;
 pub mod perspective_command;
 pub mod theme_command;
+pub use interface_scale::SetInterfaceScale;
 
 /// Desired pixel widths for the side / right dock panes. Read each
 /// frame by [`WorkbenchLayout::enforce_fixed_widths`] which rewrites
@@ -648,10 +650,23 @@ pub struct WorkbenchAppearanceSettings {
     /// Opt into egui's developer layout overlays in debug builds.
     #[serde(default)]
     pub egui_debug_overlays: bool,
+    /// Interface scale as a multiplier on the operating-system scale factor;
+    /// `1.0` follows the system. One value scales the egui chrome (as egui's
+    /// zoom factor) and the retained runtime HUD (as Bevy's `UiScale`), so
+    /// both keep measuring in the same logical points. Egui's keyboard zoom
+    /// (Ctrl + / Ctrl -) edits this value. Range
+    /// [`lunco_workbench_core::presentation::INTERFACE_SCALE_MIN`] to
+    /// [`lunco_workbench_core::presentation::INTERFACE_SCALE_MAX`].
+    #[serde(default = "default_interface_scale")]
+    pub interface_scale: f32,
 }
 
 fn default_translucent_tab_content() -> bool {
     false
+}
+
+fn default_interface_scale() -> f32 {
+    1.0
 }
 
 impl Default for WorkbenchAppearanceSettings {
@@ -659,12 +674,31 @@ impl Default for WorkbenchAppearanceSettings {
         Self {
             translucent_tab_content: default_translucent_tab_content(),
             egui_debug_overlays: false,
+            interface_scale: default_interface_scale(),
         }
     }
 }
 
 impl SettingsSection for WorkbenchAppearanceSettings {
     const KEY: &'static str = "workbench_appearance";
+
+    fn validate_section(&self) -> Result<(), String> {
+        validate_interface_scale(self.interface_scale)
+    }
+}
+
+/// Reject an interface scale outside the supported range.
+pub fn validate_interface_scale(scale: f32) -> Result<(), String> {
+    use lunco_workbench_core::presentation::{
+        INTERFACE_SCALE_MAX, INTERFACE_SCALE_MIN, InterfaceScale,
+    };
+    if InterfaceScale::is_valid(scale) {
+        Ok(())
+    } else {
+        Err(format!(
+            "interface_scale must be a finite value from {INTERFACE_SCALE_MIN} to {INTERFACE_SCALE_MAX}, got {scale}"
+        ))
+    }
 }
 
 /// Whether the current panel body leaves the scene unobscured by egui chrome.
@@ -794,6 +828,7 @@ impl Plugin for WorkbenchPlugin {
         }
         resource_preview::install(app);
         app.register_settings_section::<WorkbenchAppearanceSettings>();
+        interface_scale::install(app);
         #[cfg(debug_assertions)]
         app.add_systems(
             PreUpdate,

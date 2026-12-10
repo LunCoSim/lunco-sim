@@ -57,17 +57,20 @@ Both realizations normalize `omega * radius - hub_longitudinal_speed` by
 `max(abs(hub_longitudinal_speed), abs(omega * radius), vehicle_minimum)`.
 The enclosing vehicle context supplies standard `PhysxVehicleAPI`
 `physxVehicle:minActiveLongitudinalSlipDenominator` under drive/brake torque and
-`physxVehicle:minPassiveLongitudinalSlipDenominator` otherwise. Positive authored
+`physxVehicle:minPassiveLongitudinalSlipDenominator` otherwise, and the slip
+angle on rigid supports uses `physxVehicle:minLateralSlipDenominator` as its
+floor. Positive authored
 speeds convert from stage distance units/s. Their zero/omitted sentinels resolve
-to the documented SI defaults 0.1 and 4 m/s; a deprecated
+to the documented SI defaults 0.1, 4 and 1 m/s; a deprecated
 `physxVehicle:minLongitudinalSlipDenominator` opinion is rejected with replacement
 guidance. See the [PhysX vehicle schema](https://docs.omniverse.nvidia.com/kit/docs/omni_usd_schema_physics/latest/physxschema/class_physx_schema_physx_vehicle_a_p_i.html).
 Initial projection, validation and live ancestor-parameter edits use the same
 wheel reader and existing wheel resynchronization owner. Reusable parameter
 fragments without an enclosing vehicle use those omitted-input defaults; native
 wheel admission still requires a real vehicle mount owner. `minValidatedSpeed`
-remains the tire's measured lateral-speed envelope and does not regularize
-longitudinal slip. A zero contact-torque bound reduces the axle balance to a
+is the measured speed of the tire's soil side-force curve. Only the soil
+contact reads it; it regularizes neither longitudinal slip nor the rigid-support
+slip angle. A zero contact-torque bound reduces the axle balance to a
 direct linear solve, including subnormal shaft speeds. A loaded axle first
 tries the speed predicted from its rest contact torque and checks the actual
 contact law at that speed. It bisects the remaining representable speeds when
@@ -274,7 +277,7 @@ def Cylinder "Wheel_FL" (
 {
     int physxVehicleWheelAttachment:index = 0
     float physxVehicleWheel:radius = 0.4
-    float inputs:drive.connect = </Rover.outputs:drive_left>
+    double inputs:drive.connect = </Rover.outputs:drive_left>
 }
 ```
 
@@ -562,13 +565,29 @@ A tire can author `lunco:tire:soilSideForceCurve` as angle in degrees and
 dimensionless side force per unit normal load. A `LunCoSoilAPI` surface supplies
 pressure gradient (Pa/m), cohesion (Pa), friction angle (degrees), unit weight
 (N/m³) and shear displacement scale (m). Streamed colliders resolve the material
-from their terrain owner. Rigid surfaces use the standard tire graph.
+from their terrain owner. Rigid surfaces use the standard tire graph with the
+slip angle `atan2(-v_lat, max(|v_long|, |omega*r|, lateral_min))`, where
+`lateral_min` is the vehicle's standard `physxVehicle:minLateralSlipDenominator`
+(default 1 m/s). The floor keeps a parked or creeping wheel's side force a
+bounded damper instead of a sign-switching Coulomb force.
+
+`assets/components/terrain/soils/lunar_regolith.usda` is the shared lunar soil:
+the WES rigid-wheel strength calibration (980 kPa/m, 760 Pa, 38.5°, 25 mm) with
+Carrier's density profile under lunar gravity. The lunar scene and tutorial
+grounds reference it, and the standard regolith tire (with its worn, cleated
+and bald variants) authors the measured WES side-force curve with
+`minValidatedSpeed = 1.07` m/s. `rover_lateral_grip` checks Ackermann rovers on
+that soil: sinkage, rear-axle side slip and yaw rate in a slow full-lock turn,
+against a jointed control rover on a rigid slab that must report no sinkage.
 
 The curve describes the measured total lateral force during rolling at
 geometric wheel yaw. `LunCo.Mobility.RegolithWheelContact` is the Modelica
 owner of the soil constitutive equations. It uses the relative hub velocity
-and trial tread velocity, computes longitudinal shear mobilization and
-limits the tread contribution to lateral force jointly with traction. The
+and trial tread velocity. Janosi shear mobilizes on the resultant slip
+displacement and acts along the slip-velocity vector, so a spinning wheel that
+also slides sideways (a skid-steer pivot) turns its shear toward traction
+instead of keeping full side resistance; traction and the tread lateral
+contribution share one Coulomb limit. The
 portion of the measured lateral resistance above the tread shear limit
 remains a passive soil reaction. At low carriage speed, a quasi-steady
 shallow-footprint model supplies mobilized shear and passive side pressure.
@@ -585,7 +604,30 @@ response without this soil moment.
 
 Normal force remains the native contact constraint. Sinkage is estimated
 from wheel load for the force calculation, so this model does not deform
-the terrain or represent cumulative rut development. The calibration
+the terrain or represent cumulative rut development.
+
+Sinkage follows Bekker's rigid-wheel result for a linear pressure law with
+front-arc contact, W = (2√2/3)·k·b·√r·z^1.5, and the shear and passive
+terms use the front-arc length √(2rz). The earlier closed form applied the
+peak pressure k·z over the whole chord, which carried three times the load
+at a given sinkage, so the same `pressureGradient` now yields about 2.1×
+the sinkage and 4.3× the compaction moment b·k·z²/2. Lateral forces above
+`minValidatedSpeed` remain set by the measured curve.
+
+`LunCoSoilAPI` may also author `surfaceUnitWeight` and
+`densityTransitionDepth`, together. Unit weight then follows Carrier's
+hyperbolic profile γ(z) = γd·(z+a)/(z+b), a = b·γs/γd, where γd is
+`unitWeight`. Measured lunar regolith fits 1.30 g/cm³ at the surface,
+1.92 g/cm³ at depth and b = 0.18 m. The passive side pressure uses the
+depth integral of this profile. Authoring only one of the two attributes is
+rejected.
+
+`LunCo.Mobility.RegolithFootpadContact` is the matching constitutive law for
+a circular landing footpad: linear plate sinkage, capped by the Terzaghi
+bearing capacity of a circular footing on the same profile, with a stiff
+unloading branch that leaves the imprint. It is a Modelica component only;
+a lander must still route its pad penetration and velocity to it and apply
+its `normal_force_n` through a compliant pad joint. The calibration
 curves and quasi-steady soil parameters bound physical predictive validity.
 
 Jointed wheels publish `WheelForceSample` for the last master step,

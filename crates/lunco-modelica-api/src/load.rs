@@ -83,13 +83,44 @@ impl RestoredOrigin {
     }
 }
 
+/// The lifetime a [`RestoreModelicaDocument`] admits its document under: the
+/// owner of the workspace-state file that holds the snapshot.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, Reflect)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum RestoredOwner {
+    Application,
+    Twin { twin: u64 },
+}
+
+impl RestoredOwner {
+    /// The restorable form of `owner`; `None` for a replicated owner, which
+    /// no local state file holds.
+    pub fn of(owner: &DocumentRuntimeOwner) -> Option<Self> {
+        match owner {
+            DocumentRuntimeOwner::Application => Some(Self::Application),
+            DocumentRuntimeOwner::LocalTwin(twin) => Some(Self::Twin { twin: twin.raw() }),
+            DocumentRuntimeOwner::Replicated(_) => None,
+        }
+    }
+
+    fn into_owner(self) -> DocumentRuntimeOwner {
+        match self {
+            Self::Application => DocumentRuntimeOwner::Application,
+            Self::Twin { twin } => {
+                DocumentRuntimeOwner::LocalTwin(lunco_workspace::TwinId::new(twin))
+            }
+        }
+    }
+}
+
 /// Recreate a document from a saved buffer under the reserved identity
-/// `doc`, with Application lifetime. `dirty` records unsaved edits.
+/// `doc`, admitted under `owner`. `dirty` records unsaved edits.
 #[Command(simulation)]
 pub struct RestoreModelicaDocument {
     pub doc: DocumentId,
     pub source: String,
     pub origin: RestoredOrigin,
+    pub owner: RestoredOwner,
     pub dirty: bool,
 }
 
@@ -196,7 +227,7 @@ impl FileOpenAdmission {
                 "different-owner resident source was installed after file-open admission".into(),
             );
         }
-        if dirty && runtime != Some(incoming) {
+        if dirty && !runtime.is_some_and(|owner| owner.admits_unsaved_rebind(incoming)) {
             return Err("dirty resident source belongs to a different runtime owner".into());
         }
         Ok(())
@@ -374,6 +405,7 @@ pub fn on_restore_modelica_document(
         doc,
         source,
         origin,
+        owner,
         dirty,
     } = trigger.event().clone();
     let origin = origin.into_origin();
@@ -388,7 +420,7 @@ pub fn on_restore_modelica_document(
             workspace,
             doc,
             origin,
-            DocumentRuntimeOwner::Application,
+            owner.into_owner(),
             dirty,
         );
     }

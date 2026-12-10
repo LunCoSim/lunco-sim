@@ -1367,23 +1367,27 @@ impl TireLateralStiffnessGraph {
     }
 }
 
-/// Standard PhysX minimum longitudinal slip speeds, in canonical m/s.
+/// Standard PhysX minimum tire slip denominators, in canonical m/s: the
+/// longitudinal floor with and without drive/brake torque, and the lateral
+/// floor of the slip angle `atan(v_lat / max(|v_long|, |omega r|, lateral))`.
 #[derive(Clone, Copy, Debug, PartialEq, Reflect)]
-pub struct LongitudinalSlipDenominators {
+pub struct TireSlipDenominators {
     pub active_mps: f64,
     pub passive_mps: f64,
+    pub lateral_mps: f64,
 }
 
-impl Default for LongitudinalSlipDenominators {
+impl Default for TireSlipDenominators {
     fn default() -> Self {
         Self {
             active_mps: 0.1,
             passive_mps: 4.0,
+            lateral_mps: 1.0,
         }
     }
 }
 
-impl LongitudinalSlipDenominators {
+impl TireSlipDenominators {
     pub fn minimum(self, active: bool) -> f64 {
         if active {
             self.active_mps
@@ -1399,12 +1403,10 @@ impl LongitudinalSlipDenominators {
 /// `longitudinal_stiffness` is force per dimensionless slip. Longitudinal slip
 /// is `longitudinal_slip_speed / longitudinal_reference_speed`. The vehicle's
 /// positive active/passive denominator bounds this longitudinal reference;
-/// it is independent of the tire's validated lateral-speed envelope.
 /// `lateral_stiffness_graph` is evaluated at this contact's normal load using
 /// the standard PhysX graph. `rolling_reference_speed` is derived by the wheel
-/// realization as `max(|v_hub,long|, |omega*r|, min_validated_speed)`: the actual
-/// longitudinal motion and the authored tire's validated speed boundary,
-/// including a counter-rotating pivot wheel. If translation and rotation are both
+/// realization as `max(|v_hub,long|, |omega*r|)`: the actual longitudinal
+/// motion, including a counter-rotating pivot wheel. If translation and rotation are both
 /// zero while the patch moves sideways, the angle tends to 90 degrees and the
 /// ordinary Coulomb limit supplies static lateral resistance.
 ///
@@ -2174,7 +2176,7 @@ mod tire_patch_tests {
 
     #[test]
     fn axle_starts_both_directions_with_standard_slip_denominators_at_tiny_and_unit_force() {
-        let minimum = super::LongitudinalSlipDenominators::default().minimum(true);
+        let minimum = super::TireSlipDenominators::default().minimum(true);
         for scale in [1.0, 1e-24] {
             for drive in [-10.0, -1.0, 1.0, 10.0] {
                 let drive = drive * scale;
@@ -2729,11 +2731,11 @@ pub struct WheelRaycast {
     /// the graph law is evaluated.
     pub lateral_stiffness_graph: TireLateralStiffnessGraph,
     pub soil_side_force_curve: SoilSideForceCurve,
-    /// Lowest speed at which the authored steady-state cornering curve was
-    /// validated. This is an evidence boundary, not a fitted transition.
+    /// Lowest carriage speed at which `soil_side_force_curve` was measured.
+    /// The soil contact blends from quasi-steady shear to that curve up to it.
     pub min_validated_speed: f64,
     /// Standard vehicle-level minimum longitudinal slip denominators, m/s.
-    pub longitudinal_slip_denominators: LongitudinalSlipDenominators,
+    pub slip_denominators: TireSlipDenominators,
     /// traction torque the wheel locks and skids.
     pub brake_torque_max: f64,
     /// Heading rotation axis in the wheel's local frame
@@ -2786,7 +2788,7 @@ impl Default for WheelRaycast {
             lateral_stiffness_graph: TireLateralStiffnessGraph::default(),
             soil_side_force_curve: Default::default(),
             min_validated_speed: 0.0,
-            longitudinal_slip_denominators: LongitudinalSlipDenominators::default(),
+            slip_denominators: TireSlipDenominators::default(),
             tire_force: DVec3::ZERO,
             tire_rolling_torque: DVec3::ZERO,
             brake_torque_max: 0.0,

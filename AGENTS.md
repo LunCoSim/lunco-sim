@@ -157,7 +157,7 @@ package checks after changing skill metadata or packaging.
   `kind`, variants, and `inputs:`/`outputs:`). Introduce a `lunco:` property or
   API only when USD has no suitable owner, first checking the registered schema
   source and maintained readers for an existing LunCo contract. Never add an
-  unregistered `lunco:` field; update `crates/lunco-usd-document/schema/schema.usda` and
+  unregistered `lunco:` field; update `crates/lunco-usd-authoring/schema/schema.usda` and
   regenerate only when a genuinely missing project semantic is required. Keep
   editor/Rhai tools schema-aware by querying and validating the standard owner
   instead of mirroring facts into custom metadata.
@@ -275,6 +275,13 @@ package checks after changing skill metadata or packaging.
   baseline is a separate, deliberate build, started only after the previous
   one finishes, and only when cheaper evidence (reading the owning code,
   existing logs) cannot classify the result.
+- **Stop builds and tests that no longer serve the change.** As soon as you
+  find a bug that needs a code edit, stop this task's running `cargo` builds,
+  `cargo test` runs, scene-test batches, and API sessions that use the binary
+  about to change. Do not let them finish against superseded code, and do not
+  start new ones until the edit is complete. Stop only processes you started,
+  through their task handle or the API `Exit` command, and confirm that their
+  processes and ports are gone.
 - **Disk-space recovery preserves source and shared caches.** Before cleanup,
   inspect free space and this checkout's `target/` size. Never delete crates,
   `Cargo.lock`, sibling worktrees, the Cargo registry, or the shared compiler

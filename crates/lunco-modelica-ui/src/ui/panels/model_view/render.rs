@@ -244,7 +244,7 @@ impl InstancePanel for ModelViewPanel {
             .map(|s| s.view_mode)
             .unwrap_or_default();
 
-        let new_view_mode = render_unified_toolbar(doc, view_mode, ui, ctx);
+        let new_view_mode = render_unified_toolbar(doc, drilled.as_deref(), view_mode, ui, ctx);
         if new_view_mode != view_mode {
             if view_mode == ModelViewMode::Text {
                 let pending = ctx
@@ -418,8 +418,12 @@ impl InstancePanel for ModelViewPanel {
     }
 }
 
+/// `drilled` is this tab's drill pin; Compile and Run target that class so a
+/// view of one class never compiles the class another tab of the document
+/// shows.
 fn render_unified_toolbar(
     doc: DocumentId,
+    drilled: Option<&str>,
     view_mode: ModelViewMode,
     ui: &mut egui::Ui,
     ctx: &mut PanelCtx,
@@ -449,6 +453,9 @@ fn render_unified_toolbar(
             ctx.get::<lunco_modelica_runtime::ModelicaModel>(e)
                 .map(|m| (m.paused, m.current_time))
         });
+    // A scene participant runs on the scene clock; only a scene restart
+    // rewinds it, so the document view does not offer Reset/Restart.
+    let scene_bound = crate::ui::context::runs_scene_participant(ctx, doc);
 
     // Snapshot runner busy state up front so the status pill (rendered
     // before the action buttons) can surface "⏩ Running…" — the
@@ -696,18 +703,20 @@ fn render_unified_toolbar(
         // (rewind-only vs rewind-and-run) stays explicit.
         if let Some((_paused, t_now)) = sim_state {
             ui.separator();
-            reset_clicked = lunco_workbench_widgets::icon_button(
-                ui,
-                lunco_workbench_widgets::UiIcon::Refresh,
-                "Reset — stop and rewind to t=0 (stays paused).",
-            )
-            .clicked();
-            restart_clicked = lunco_workbench_widgets::icon_button(
-                ui,
-                lunco_workbench_widgets::UiIcon::Play,
-                "Restart — rewind to t=0 and run again immediately.",
-            )
-            .clicked();
+            if !scene_bound {
+                reset_clicked = lunco_workbench_widgets::icon_button(
+                    ui,
+                    lunco_workbench_widgets::UiIcon::Refresh,
+                    "Reset — stop and rewind to t=0 (stays paused).",
+                )
+                .clicked();
+                restart_clicked = lunco_workbench_widgets::icon_button(
+                    ui,
+                    lunco_workbench_widgets::UiIcon::Play,
+                    "Restart — rewind to t=0 and run again immediately.",
+                )
+                .clicked();
+            }
             ui.label(egui::RichText::new(format!("t={:.3}s", t_now)).monospace().weak());
         }
 
@@ -754,6 +763,7 @@ fn render_unified_toolbar(
         } else {
             ctx.trigger(crate::ui::commands::CompileFromView {
                 doc_id: doc,
+                class: drilled.map(str::to_owned),
                 run: true,
             });
         }
@@ -783,6 +793,7 @@ fn render_unified_toolbar(
     if compile_clicked {
         ctx.trigger(crate::ui::commands::CompileFromView {
             doc_id: doc,
+            class: drilled.map(str::to_owned),
             run: false,
         });
     }
@@ -794,9 +805,11 @@ fn render_docs_view(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
         .resource::<lunco_workspace::WorkspaceResource>()
         .and_then(|ws| ws.active_document);
     let Some(doc) = doc_id else {
-        ui.centered_and_justified(|ui| {
-            ui.label(egui::RichText::new("No model open").weak());
-        });
+        crate::ui::panels::no_model_open(
+            ui,
+            ctx,
+            "Open or create a model to read its documentation.",
+        );
         return;
     };
 
@@ -863,9 +876,7 @@ fn render_icon_view(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
         .resource::<lunco_workspace::WorkspaceResource>()
         .and_then(|ws| ws.active_document);
     let Some(doc) = active else {
-        ui.centered_and_justified(|ui| {
-            ui.label(egui::RichText::new("No model open").weak());
-        });
+        crate::ui::panels::no_model_open(ui, ctx, "Open or create a model to see its icon.");
         return;
     };
 

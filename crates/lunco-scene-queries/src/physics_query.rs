@@ -613,6 +613,7 @@ impl ApiQueryProvider for QueryPhysicsStateProvider {
             "rigid_body_disabled": disabled,
             "collider_present": collider,
             "continuous_collision_enabled": world.get::<avian3d::prelude::SweptCcd>(entity).is_none_or(|ccd| !ccd.filter.is_empty()),
+            "continuous_collision_all_bodies": world.get::<avian3d::prelude::SweptCcd>(entity).is_some_and(|ccd| ccd.filter == avian3d::prelude::CcdFilter::ALL),
             "speculative_collision_distance_m": world.get::<avian3d::prelude::SpeculativeCcd>(entity).map(|ccd| f64::from(ccd.max_distance)),
             "collider_source_paths": if collider {Some(collider_source_paths.into_iter().collect::<Vec<_>>())} else {None},
             "collider_local_bounds": collider_local_bounds,

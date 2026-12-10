@@ -8,7 +8,7 @@
 //! |---|---|---|
 //! | [`kinds::SCENE_LOAD`] | the stage or its projected participants are still settling | world |
 //! | [`kinds::PROGRAM_COMPILE`] | an entity's Modelica model has not compiled | its owning physical subtree |
-//! | [`kinds::PROGRAM_FAILED`] | a program's preparation or solver has failed, including rejection before a solver exists | its owning physical subtree |
+//! | [`kinds::PROGRAM_FAILED`] | a program's preparation or solver has failed, including rejection before a solver exists; a program whose optional runtime is absent from the binary is skipped instead and opens no wait | its owning physical subtree |
 //! | [`kinds::PARTICIPANT_INIT`] | an active Modelica model lacks a valid initialized t=0 snapshot (entity), or an authored rigid body has not been admitted to Avian (world) | entity subtree or world |
 //!
 //! # Why reconcile systems rather than events
@@ -155,6 +155,13 @@ fn scene_still_loading(stage_loading: bool) -> bool {
 /// entity hierarchy and the runtime rigid-body schema; there is no vehicle-name
 /// or program-name special case. A standalone program with no rigid-body
 /// ancestor holds its own entity, preserving the original participant scope.
+/// A program whose optional runtime is absent from this binary, such as a
+/// Python source without the `python` feature. Its [`SimComponent`] carries
+/// the terminal `Error` status, and the scene reports it as inert once; it
+/// is skipped rather than failed, so it opens no readiness wait.
+#[derive(Component, Debug)]
+pub(crate) struct OptionalRuntimeUnavailable;
+
 fn track_program_readiness(
     initializing: Query<(), With<lunco_cosim_core::initialization::CoupledInitializationPending>>,
     programs: Query<
@@ -163,6 +170,7 @@ fn track_program_readiness(
             Option<&ModelicaModel>,
             Option<&ModelicaVariables>,
             Option<&SimComponent>,
+            Has<OptionalRuntimeUnavailable>,
         ),
         (
             With<UsdSourcedCosim>,
@@ -175,8 +183,9 @@ fn track_program_readiness(
     mut registry: ResMut<ReadinessRegistry>,
     mut commands: Commands,
 ) {
-    for (entity, model, variables, component) in &programs {
+    for (entity, model, variables, component, runtime_unavailable) in &programs {
         let (label, kind) = match (model, component) {
+            (None, Some(component)) if runtime_unavailable => (component.model_name.as_str(), None),
             (Some(model), component) => {
                 let kind = modelica_wait_kind(model, variables, component);
                 (

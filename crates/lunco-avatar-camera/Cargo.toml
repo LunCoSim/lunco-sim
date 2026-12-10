@@ -16,6 +16,7 @@ lunco-avatar-policy = { path = "../lunco-avatar-policy" }
 lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-camera-core = { path = "../lunco-camera-core" }
 lunco-camera-runtime = { path = "../lunco-camera-runtime" }
+lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-control-core = { path = "../lunco-control-core" }
 lunco-celestial = { path = "../lunco-celestial", default-features = false }
 lunco-celestial-spatial = { path = "../lunco-celestial-spatial", default-features = false }
@@ -31,6 +32,7 @@ lunco-render = { path = "../lunco-render" }
 lunco-spatial = { path = "../lunco-spatial" }
 lunco-time = { path = "../lunco-time" }
 lunco-terrain-surface = { path = "../lunco-terrain-surface" }
+lunco-viewport-core = { path = "../lunco-viewport-core" }
 lunco-workspace = { path = "../lunco-workspace" }
 
 [lints]

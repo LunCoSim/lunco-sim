@@ -92,4 +92,12 @@ def Xform "World" (
         uniform token info:implementationSource = "sourceAsset"
         uniform asset info:sourceAsset = @lunco://scenarios/tests/planetary_flight_surface.rhai@
     }
+    over "PhysicsScene" (
+        prepend apiSchemas = ["LunCoPhysicsSceneAPI"]
+    )
+    {
+        double lunco:physics:crashSpeed = inf (
+            doc = "This scene tests contact with the below-datum globe and collar at extreme drop speeds, not the crash rule, which would arrest every body at its first contact."
+        )
+    }
 }

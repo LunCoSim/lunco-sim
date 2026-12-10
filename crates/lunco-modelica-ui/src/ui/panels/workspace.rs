@@ -71,11 +71,20 @@ impl Panel for ModelicaWorkspacePanel {
                     .color(theme.tokens.text_subdued),
                 );
                 ui.add_space(theme.spacing.item_spacing * 2.0);
-                (create_model, open_file) = super::render_start_actions(
+                match lunco_workbench_widgets::action_row(
                     ui,
-                    ("New Model", "Create a new untitled Modelica model"),
-                    ("Open Modelica File…", "Choose a Modelica source file to open"),
-                );
+                    &[
+                        lunco_workbench_widgets::EmptyAction::new("New Model", "Create a new untitled Modelica model"),
+                        lunco_workbench_widgets::EmptyAction::new(
+                            "Open Modelica File…",
+                            "Choose a Modelica source file to open",
+                        ),
+                    ],
+                ) {
+                    Some(0) => create_model = true,
+                    Some(_) => open_file = true,
+                    None => {}
+                }
                 ui.add_space(theme.spacing.item_spacing);
                 if ui.link("Learning paths and examples").clicked() {
                     open_welcome = true;

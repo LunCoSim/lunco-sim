@@ -5,10 +5,15 @@
 // the body through a visible back-and-forth oscillation.
 
 const SETTLE_S = 4.0;
-const DRIVE_S = 12.0;
+const DRIVE_S = 16.0;
 // Exclude throttle spin-up from the high-speed stability window. Measuring the
 // whole drive would report acceleration as "jitter" and make the gate useless.
-const STEADY_STATE_DELAY_S = 3.0;
+// The current-limited drivetrain approaches its top speed exponentially, so the
+// window opens once speed changes by less than PLATEAU_DV_MPS over
+// PLATEAU_SPAN_S, and must then last at least MIN_WINDOW_S.
+const PLATEAU_SPAN_S = 0.5;
+const PLATEAU_DV_MPS = 0.02;
+const MIN_WINDOW_S = 6.0;
 const MIN_TRAVEL_M = 10.0;
 const MAX_TILT_DEG = 12.0;
 const MAX_REVERSE_TICKS = 0;
@@ -43,6 +48,9 @@ fn on_start(me, ctx) {
     this.speed_sq_sum = 0.0;
     this.speed_n = 0;
     this.speed_min = ();
+    this.window_start = ();
+    this.plateau_ref_t = ();
+    this.plateau_ref_v = ();
     this.speed_max = ();
     this.height_min = ();
     this.height_max = ();
@@ -128,7 +136,21 @@ fn on_tick(me, ctx) {
         // The regression is about the sustained high-speed regime. Do not mix
         // the intentional acceleration transient into its ripple or chassis-bob
         // statistics.
-        if this.t - SETTLE_S >= STEADY_STATE_DELAY_S {
+        if this.window_start == () {
+            if this.plateau_ref_t == () {
+                this.plateau_ref_t = this.t;
+                this.plateau_ref_v = v;
+            } else if this.t - this.plateau_ref_t >= PLATEAU_SPAN_S {
+                if (v - this.plateau_ref_v).abs() < PLATEAU_DV_MPS {
+                    this.window_start = this.t;
+                    print("[rb-high-speed] steady window opens at drive t=" + r2(this.t - SETTLE_S) +
+                          " s speed=" + r2(v) + " m/s");
+                }
+                this.plateau_ref_t = this.t;
+                this.plateau_ref_v = v;
+            }
+        }
+        if this.window_start != () {
             this.speed_sum += v;
             this.speed_sq_sum += v * v;
             this.speed_n += 1;
@@ -158,6 +180,7 @@ fn on_tick(me, ctx) {
                 height_min: this.height_min,
                 height_max: this.height_max,
                 max_tilt: this.max_tilt,
+                window_s: if this.window_start == () { 0.0 } else { this.t - this.window_start },
                 claim: this.claim
             });
         }
@@ -177,6 +200,8 @@ fn verdict(s) {
     f.push(t_true(net > MIN_TRAVEL_M, "rover did not reach high speed; net travel=" + r2(net) + " m"));
     f.push(t_true(s.reverse_ticks <= MAX_REVERSE_TICKS,
         "chassis moved backward during straight full-throttle drive: " + s.reverse_ticks + " ticks"));
+    f.push(t_true(s.window_s >= MIN_WINDOW_S,
+        "high-speed steady window lasted " + r2(s.window_s) + " s"));
     f.push(t_true(speed_ripple < MAX_SPEED_RIPPLE,
         "high-speed velocity ripple=" + r2(speed_ripple * 100.0) + "%"));
     f.push(t_true(height_ripple < MAX_HEIGHT_RIPPLE_M,

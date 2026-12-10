@@ -615,7 +615,10 @@ fn capture(world: &mut World) -> Result<Option<Plan>, String> {
             .get::<ResolvedUsdModelicaInterface>(entity)
             .ok_or_else(|| format!("{path} has no admitted resolved Modelica interface"))?
             .clone();
-        if !resolved.matches_authored(world.get::<UsdInputDefaults>(entity)) {
+        if !resolved.matches_authored(
+            world.get::<UsdInputDefaults>(entity),
+            world.get::<crate::UsdProgramParameters>(entity),
+        ) {
             return Err(format!(
                 "{path} authored bindings changed after interface admission"
             ));
@@ -717,6 +720,18 @@ fn capture(world: &mut World) -> Result<Option<Plan>, String> {
                         "{path}.{name} has no Modelica or registered native input owner"
                     ));
                 }
+            }
+        }
+        // Authored `parameters:*` modify the instance exactly as in the live
+        // compile, so the coupled initial solution belongs to the same model.
+        for (name, value) in resolved
+            .parameter_overrides()
+            .map_err(|error| format!("{path}: {error}"))?
+        {
+            if parameter_values.insert(name.clone(), value).is_some() {
+                return Err(format!(
+                    "{path}.{name} is authored as both an input value and a Modelica parameter"
+                ));
             }
         }
         input_names.insert(entity, inputs);

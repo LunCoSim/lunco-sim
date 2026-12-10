@@ -8,9 +8,11 @@ fn simulation_dependencies(me, ctx) {
       required_inputs: []}
 }
 
+// The footprint radius is authored on the marker's Dome. The record's doc_id
+// is () until the mounted stage is associated with its document.
 fn footprint_source(path) {
     let source = query("QueryUsdPrim", #{path: path + "/Dome", attrs: ["radius"]});
-    if source == () || source.doc_id == () || source.attrs.radius == ()
+    if source == () || source.ok == false || source.attrs.radius == ()
         || !source.attrs.radius.is_finite() || source.attrs.radius <= 0.0 {
         throw "Landing annotation requires a finite positive authored footprint radius";
     }
@@ -27,15 +29,25 @@ fn on_start(me, ctx) {
         if camera.render_camera == true {this.rendered = true;}
     }
     let source = footprint_source(this.path);
+    // A stage can be mounted before its document association; the matching
+    // projection event binds the annotation to that document.
     this.doc = source.doc_id;
     this.radius = source.attrs.radius;
     this.root = this.path + "/SurfaceMark";
     this.curve = this.root + "/Geometry";
-    this.refresh = true;
+    this.refresh = this.doc != ();
 }
 
 fn on_event(me, evt, ctx) {
-    if evt.name != "usd.document.projected" || evt.value == () || evt.value.doc_id != this.doc {return;}
+    if evt.name != "usd.document.projected" || evt.value == () {return;}
+    if this.doc == () {
+        let source = footprint_source(this.path);
+        if source.doc_id == () || ("" + source.doc_id) != ("" + evt.value.doc_id) {return;}
+        this.doc = source.doc_id;
+        this.refresh = true;
+        return;
+    }
+    if evt.value.doc_id != this.doc {return;}
     for path in evt.value.changed_prim_paths {
         if path == this.path {this.refresh = true;}
     }

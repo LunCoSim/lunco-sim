@@ -50,7 +50,7 @@ exactly as USD itself namespaces instance internals:
 | Entity in a runtime spawn | Identity | How |
 |---------------------------|----------|-----|
 | Instance **root**         | authoritative, replicated | `SkipContentStamp`; server allocates, client pins via `apply_replicated_spawns` |
-| Instance **descendant**   | `Provenance::Derived{ parent: root_id, role: path-relative-to-root }` | `lunco-usd-bevy` seeds `UsdInstanceRoot` on the root, propagates `UsdInstanceMember` down, parks each descendant `Local`, then `resolve_usd_instance_identities` upgrades it once the root id exists |
+| Instance **descendant**   | `Provenance::Derived{ parent: root_id, role: path-relative-to-root }` | `lunco-usd-bevy` seeds `UsdInstanceRoot` on the root, propagates `UsdInstanceMember` down, parks each descendant `Local`, then `resolve_usd_instance_identities` upgrades it once the root id exists and the descendant's bounded projection (its own instantiation and direct-child admission) has finished |
 
 Because `derive_id` is a pure function of `(parent, role)` and the root id is the *same* on
 both peers (allocated on the server, pinned on the client), descendants reconstruct

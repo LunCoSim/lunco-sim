@@ -161,35 +161,6 @@ fn timeout(me) {
     }
 }
 
-fn input_frame_revision() {
-    let result = query("ReadExposures", #{ surface: "engine-health" });
-    if result == () || result.surfaces == () { return (); }
-    let surface = result.surfaces["engine-health"];
-    if surface == () || surface.properties == () { return (); }
-    surface.properties.engine_revision
-}
-
-fn begin_input_frame_boundary(me) {
-    this.input_frame_samples = 0;
-    this.input_frame_revision = input_frame_revision();
-}
-
-fn advance_input_frame_boundary(me) {
-    let revision = input_frame_revision();
-    if revision != () && revision != this.input_frame_revision {
-        this.input_frame_revision = revision;
-        this.input_frame_samples += 1;
-    }
-}
-fn input_frame_boundary_reached(me) { this.input_frame_samples > 1 }
-
-fn next_input_frame() {
-    seq([
-        once(Fn("begin_input_frame_boundary")),
-        step(Fn("advance_input_frame_boundary"), Fn("input_frame_boundary_reached")),
-    ])
-}
-
 fn route_fixture_ready(me) {
     if this.doc != -1 && this.subject >= 0 && this.before != () { return true; }
     let route = query("QueryUsdPrim", #{ path: ROUTE });

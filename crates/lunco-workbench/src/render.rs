@@ -285,6 +285,20 @@ pub(crate) fn dock_group_rects(
     (side_rect, right_rect, bottom_rect)
 }
 
+/// The largest laid-out dock leaf that holds no tab: the only work area no
+/// panel paints. Perspective guidance is drawn there and nowhere else.
+pub(crate) fn vacant_leaf_rect(dock: &egui_dock::DockState<TabId>) -> Option<egui::Rect> {
+    dock.main_surface()
+        .iter()
+        .filter_map(|node| match node {
+            egui_dock::Node::Leaf(leaf) if leaf.tabs.is_empty() && leaf.rect.is_positive() => {
+                Some(leaf.rect)
+            }
+            _ => None,
+        })
+        .max_by(|a, b| a.area().total_cmp(&b.area()))
+}
+
 /// Record a docked panel's blocked region into the scene-pick gate.
 ///
 /// `body` is the whole leaf content area the panel was given. What it *blocks*
@@ -1413,6 +1427,91 @@ pub(crate) fn perspective_help_anchor(id: PerspectiveId) -> String {
     format!("menu.perspective.{}", id.as_str())
 }
 
+/// One-line menu hint for a perspective: the first sentence of its authored
+/// description. The help popup shows the full description.
+pub(crate) fn perspective_hint(description: &str) -> &str {
+    let description = description.trim();
+    description
+        .match_indices(". ")
+        .next()
+        .map_or(description, |(end, _)| &description[..=end])
+}
+
+/// Perspective picker shared by View → Perspectives and the compact title-bar
+/// picker. Each entry shows its one-line hint and a help action; pinned tasks
+/// come first, specialist perspectives (hidden from the switcher) follow.
+pub(crate) fn render_perspective_menu(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    layout: &WorkbenchLayout,
+) {
+    // Keeps the wrapped hints to a readable column inside the menu popup.
+    const HINT_WIDTH: f32 = 300.0;
+    let theme = lunco_theme::active(ui.ctx());
+    let muted = theme.tokens.text_subdued;
+    let help_shortcut = configured_command_shortcut(world, "workbench.help");
+    ui.set_max_width(HINT_WIDTH);
+    for (pinned, heading) in [(true, "Tasks"), (false, "Specialist")] {
+        let mut entries = layout
+            .perspectives
+            .iter()
+            .filter(|perspective| perspective.show_in_switcher() == pinned)
+            .peekable();
+        if entries.peek().is_none() {
+            continue;
+        }
+        ui.label(egui::RichText::new(heading).small().color(muted));
+        for perspective in entries {
+            let id = perspective.id();
+            let title = perspective.title();
+            let active = layout.active_perspective.as_ref() == Some(&id);
+            ui.horizontal(|ui| {
+                let activate = ui
+                    .selectable_label(active, title.as_str())
+                    .on_hover_text(perspective.description());
+                let help = lunco_workbench_widgets::icon_button(
+                    ui,
+                    lunco_workbench_widgets::UiIcon::Info,
+                    &format!("What can I do in {title}?"),
+                );
+                if activate.clicked() {
+                    world
+                        .resource_mut::<PendingLayoutRequests>()
+                        .0
+                        .push(LayoutRequest::ActivatePerspective(id.as_str().to_owned()));
+                    ui.close();
+                }
+                if help.clicked() {
+                    world.insert_resource(lunco_workbench_help_ui::HelpPopup(Some(id.clone())));
+                    ui.close();
+                }
+            });
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(perspective_hint(perspective.description()))
+                        .small()
+                        .color(muted),
+                )
+                .wrap(),
+            );
+            ui.add_space(theme.spacing.item_spacing);
+        }
+        ui.separator();
+    }
+    if menu_item(
+        ui,
+        layout.active_perspective.is_some(),
+        "Help for this view",
+        &help_shortcut,
+        "No perspective is active yet",
+    )
+    .clicked()
+    {
+        trigger_or_defer(world, lunco_workbench_help_ui::OpenPerspectiveHelp {});
+        ui.close();
+    }
+}
+
 /// Render the bottom status strip, its active-progress notice, and the
 /// recent-history popup. The progress notice is a non-exclusive overlay so it
 /// never occupies egui's single open-popup slot: menus and other user-opened
@@ -1558,6 +1657,10 @@ pub(crate) fn render_status_bar_inner(
     if let Some(ms) = perf_stats.modelica_worker_step_ms {
         perf_tooltip.push_str(&format!("\nModelica worker: {ms:.3} ms, largest instance mean over the latest wall-clock window."));
     }
+    perf_tooltip.push_str(&perf_memory_text(
+        perf_stats.process_memory_gib,
+        perf_stats.gpu_memory_gib,
+    ));
     // The networking chip only paints when not standalone; reserve room
     // for it on the right so the clickable status region doesn't overlap.
     let net_active = world
@@ -1917,6 +2020,7 @@ pub(crate) fn render_status_bar_inner(
                             .on_hover_text(
                                 "Copy all retained events, including complete diagnostics",
                             )
+                            .on_disabled_hover_text("No events yet")
                             .clicked()
                         {
                             ui.ctx().copy_text(history_text.clone());
@@ -2222,12 +2326,12 @@ fn status_progress_visible_for_scene_lifecycle(
 ) -> bool {
     !runtime_faulted
         && (scene_transition_active
-        || ![
-            lunco_status_core::status_bus::TERRAIN_SOURCE,
-            lunco_status_core::status_bus::TERRAIN_DERIVED_SOURCE,
-            lunco_status_core::status_bus::SCENE_VISUAL_SOURCE,
-        ]
-        .contains(&event.source))
+            || ![
+                lunco_status_core::status_bus::TERRAIN_SOURCE,
+                lunco_status_core::status_bus::TERRAIN_DERIVED_SOURCE,
+                lunco_status_core::status_bus::SCENE_VISUAL_SOURCE,
+            ]
+            .contains(&event.source))
 }
 
 fn discrete_status_event_key(
@@ -2495,6 +2599,22 @@ fn perf_hud_compact_text(
     text
 }
 
+/// Memory lines for the performance tooltip. An unmeasured value is named
+/// unavailable rather than shown as zero.
+fn perf_memory_text(process_gib: Option<f64>, gpu_gib: Option<f64>) -> String {
+    let process =
+        process_gib.map_or_else(|| "unavailable".to_owned(), |gib| format!("{gib:.2} GiB"));
+    let gpu = gpu_gib.map_or_else(
+        || "unavailable (the graphics backend reports no allocator data)".to_owned(),
+        |gib| format!("{gib:.2} GiB reserved by the renderer"),
+    );
+    format!(
+        "
+RAM: {process}
+GPU memory: {gpu}"
+    )
+}
+
 fn perf_hud_sparkline_width(perf_width: f32, required_width: f32, item_spacing: f32) -> f32 {
     (perf_width - required_width - item_spacing)
         .max(0.0)
@@ -2639,6 +2759,10 @@ fn render_net_chip(ui: &mut egui::Ui, world: &World, theme: &lunco_theme::Theme,
     ui.separator();
 }
 
+/// Interface scales offered in Settings ▸ Appearance, as multipliers on the
+/// operating-system scale factor.
+const INTERFACE_SCALE_PRESETS: [f32; 7] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+
 pub(crate) fn register_workbench_appearance_settings_menu(world: &mut World) {
     use bevy_egui::egui;
     let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
@@ -2667,6 +2791,28 @@ pub(crate) fn register_workbench_appearance_settings_menu(world: &mut World) {
             .weak()
             .text_style(lunco_theme::TypographyRole::Body.text_style()),
         );
+        ui.separator();
+        ui.label("Interface scale");
+        ui.horizontal_wrapped(|ui| {
+            for preset in INTERFACE_SCALE_PRESETS {
+                ui.selectable_value(
+                    &mut settings.interface_scale,
+                    preset,
+                    format!("{:.0}%", preset * 100.0),
+                );
+            }
+        });
+        let system = ui.ctx().native_pixels_per_point().unwrap_or(1.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "Multiplies the system scale ({:.0}%), giving {:.0}% for menus, panels and scene HUDs alike. Ctrl + and Ctrl − change it too.",
+                system * 100.0,
+                system * settings.interface_scale * 100.0,
+            ))
+            .weak()
+            .text_style(lunco_theme::TypographyRole::Body.text_style()),
+        );
+        ui.separator();
         #[cfg(debug_assertions)]
         ui.checkbox(&mut settings.egui_debug_overlays, "Egui debug overlays")
             .on_hover_text("Show developer diagnostics for widget alignment and changing widget IDs.");
@@ -4045,8 +4191,12 @@ mod tests {
             "Simulation stopped: EnvironmentProbe Sun [environment-sun-unavailable]",
         );
         let progress = bus.active_progress().next().unwrap().clone();
-        assert!(status_progress_visible_for_scene_lifecycle(&progress, true, false));
-        assert!(!status_progress_visible_for_scene_lifecycle(&progress, true, true));
+        assert!(status_progress_visible_for_scene_lifecycle(
+            &progress, true, false
+        ));
+        assert!(!status_progress_visible_for_scene_lifecycle(
+            &progress, true, true
+        ));
         let StatusBarNotificationSnapshot::Event(event) =
             status_bar_notification_snapshot(&bus, false, true, true)
         else {
@@ -4144,6 +4294,20 @@ mod tests {
             perf_hud_compact_text(22.3, 44.8, Some(0.5), Some(0.125), Some(92.4)),
             "FPS 22.3 · 44.8ms · phys 0.5ms · Modelica 0.125ms · p99 92.4ms"
         );
+    }
+
+    #[test]
+    fn perf_memory_is_unavailable_rather_than_zero() {
+        assert_eq!(
+            perf_memory_text(Some(1.234), Some(0.5)),
+            "
+RAM: 1.23 GiB
+GPU memory: 0.50 GiB reserved by the renderer"
+        );
+        let missing = perf_memory_text(None, None);
+        assert!(missing.contains("RAM: unavailable"), "{missing}");
+        assert!(missing.contains("GPU memory: unavailable"), "{missing}");
+        assert!(!missing.contains('0'), "{missing}");
     }
 
     #[test]
@@ -4608,6 +4772,19 @@ mod tests {
                 lunco_workbench_core::VIEW_PERSPECTIVE_ID,
             )),
             "menu.perspective.sandbox_view"
+        );
+    }
+
+    #[test]
+    fn perspective_hint_is_the_first_sentence_of_the_description() {
+        assert_eq!(
+            perspective_hint("Observe the running Twin. Right-drag to orbit."),
+            "Observe the running Twin."
+        );
+        assert_eq!(perspective_hint("  Single sentence  "), "Single sentence");
+        assert_eq!(
+            perspective_hint("Ends with a period."),
+            "Ends with a period."
         );
     }
 

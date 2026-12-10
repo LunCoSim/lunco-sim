@@ -504,7 +504,7 @@ def Xform "Balloon" (prepend apiSchemas = ["LunCoProgramAPI"]) {
 
 - **Role is derived, never declared.** A program with `inputs:`/`outputs:` ports
   is a node in the port graph and is stepped; one without them runs for effects
-  only. **Parameters are ports** — a gain is `float inputs:kv = 1.2`.
+  only. **Parameters are ports** — a gain is `double inputs:kv = 1.2`.
 - **A Modelica class output is not an external USD port by itself.** Declare
   each value consumed outside the program as a typed `outputs:<name>` property
   on its `LunCoProgramAPI` prim. Connections must target that declared endpoint;
@@ -667,11 +667,11 @@ A twin is a folder with `twin.toml` (`name`, `[usd] default_scene`), addressed a
 
 A new property is **inert** until it reaches the registered layer:
 
-1. Edit `crates/lunco-usd-document/schema/schema.usda` — the source, **never read at runtime**
+1. Edit `crates/lunco-usd-authoring/schema/schema.usda` — the source, **never read at runtime**
 2. Run `cargo run -p lunco-usd-authoring --example gen_schema -j 4 --` — regenerates
-   `crates/lunco-usd-document/schema/generatedSchema.usda`, the file actually compiled in
+   `crates/lunco-usd-authoring/schema/generatedSchema.usda`, the file actually compiled in
    (never hand-edit it)
-3. A new CLASS additionally needs a `crates/lunco-usd-document/schema/plugInfo.json`
+3. A new CLASS additionally needs a `crates/lunco-usd-authoring/schema/plugInfo.json`
    Types entry (`every_schema_class_is_registered_in_pluginfo` pins this)
 
 Registry tests pin source↔generated class parity and (for the wheel domain)

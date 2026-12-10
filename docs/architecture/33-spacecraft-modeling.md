@@ -131,7 +131,7 @@ The wheel→actuator **wiring topology** was hardcoded in two Rust spots: the po
 *set* (4 fixed names) and `try_wire_wheel`'s `index%2`/`index<2` parity. Both are
 now USD-authorable:
 - **Per-wheel binding** — a USD **connection** on the wheel prim,
-  `float inputs:drive.connect = </Rover.outputs:drive_left>` (and
+  `double inputs:drive.connect = </Rover.outputs:drive_left>` (and
   `inputs:steer.connect`), names the FSW port it wires to. The reader resolves
   the connection and takes the target property name
   minus its `outputs:` prefix as the port name. Because a connection is
@@ -143,7 +143,7 @@ now USD-authorable:
   connection is rejected as incomplete; there is no parity or front-wheel
   fallback.
 - **Extensible port set** — each port is a real numeric attribute on the rover
-  root, e.g. `float outputs:drive_w0 = 0.0`. The reader discovers the complete
+  root, e.g. `double outputs:drive_w0 = 0.0`. The reader discovers the complete
   authored set and exposes imperative producer values through the generic
   `OutputPorts` surface. Generated Modelica boundary outputs are kept on
   `SimComponent.outputs`; they are never copied into that runtime surface.
@@ -467,9 +467,10 @@ existing default. Use the payload/interface datum for a lander deck focus.
 
 Thin dynamic colliders may author `bool physxRigidBody:enableCCD = true` on
 their rigid-body owner. The USD bridge installs Avian's nonlinear `SweptCcd`,
-which sweeps translation and rotation against collision geometry. Omitted or
-false flags preserve discrete collision; disabled and kinematic bodies do not
-receive the sweep component. Malformed flag types reject body projection.
+which sweeps translation and rotation against collision geometry. An authored
+false turns sweeping off; omitted, the simulator default decides (it ships with
+sweeps off), and the scene's `physxScene:enableCCD = false` disables every sweep. Disabled and kinematic bodies are
+never swept. Malformed flag types reject body projection.
 This is numerical collision policy, independent of the body's domain role.
 
 Native joint damping conserves angular momentum through effective inverse

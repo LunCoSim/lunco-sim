@@ -18,6 +18,18 @@
 //! }
 //! ```
 //!
+//! ## Occlusion
+//!
+//! The renderer paints labels over the 3D view, so by default a label shows
+//! through walls. `bool lunco:billboard:occlude = true` opts a label into
+//! occlusion: it is not painted while a drawn collider lies between the camera
+//! and its anchor. A collider counts as drawn when its own entity, or the
+//! authored prim it was cooked from, is visible; hidden walls, invisible
+//! collision proxies, sensors and the camera's own body therefore never hide a
+//! label. A label whose prim or an ancestor is selected is always painted, and
+//! a scenario can lift or restore the rule for one label at runtime with the
+//! `billboard.occlude` view property ([`BillboardViewOcclusion`]).
+//!
 //! ## The placeholders
 //!
 //! | token | value |
@@ -57,6 +69,33 @@ pub struct UsdBillboard {
     /// Distance (m) past which the label is not drawn. Labels are cheap but not
     /// free, and a hundred of them at 5 km is unreadable clutter, not context.
     pub fade_end: f32,
+    /// `lunco:billboard:occlude`: drawn scene geometry between the camera and
+    /// the anchor hides the label. Off unless authored, so existing scenes keep
+    /// their labels.
+    pub occlude: bool,
+}
+
+/// Runtime occlusion rule supplied by a live presentation producer, for
+/// example a scenario that keeps the label of its selected object readable.
+/// It replaces the authored `lunco:billboard:occlude` until cleared, and
+/// retires with the scenario that published it.
+#[derive(Component, Reflect, Clone, Debug, PartialEq, Eq)]
+#[reflect(Component, ReadOnly)]
+pub struct BillboardViewOcclusion {
+    /// Whether scene geometry hides the label while this value holds.
+    pub occlude: bool,
+    /// Scenario that owns this value, when it was published by a scenario.
+    #[reflect(ignore)]
+    pub script: Option<lunco_core::GlobalEntityId>,
+}
+
+/// Whether scene geometry may hide this label now: the runtime value when a
+/// producer supplied one, otherwise the authored attribute.
+pub fn billboard_occludes(
+    authored: &UsdBillboard,
+    live: Option<&BillboardViewOcclusion>,
+) -> bool {
+    live.map_or(authored.occlude, |live| live.occlude)
 }
 
 /// Runtime template supplied by a live presentation producer.
@@ -92,6 +131,7 @@ impl Default for UsdBillboard {
             template: "{label}".into(),
             offset_y: 3.0,
             fade_end: 1200.0,
+            occlude: false,
         }
     }
 }
@@ -238,6 +278,30 @@ mod tests {
             geo: None,
         };
         assert_eq!(render_billboard("{lat} {lon} {height}", &f), "— — —");
+    }
+
+    /// The runtime value replaces the authored rule in both directions, and
+    /// clearing it (no component) returns to the authored attribute.
+    #[test]
+    fn runtime_occlusion_overrides_the_authored_rule() {
+        let occluding = UsdBillboard {
+            occlude: true,
+            ..UsdBillboard::default()
+        };
+        let open = UsdBillboard::default();
+        assert!(!open.occlude, "occlusion is opt-in");
+        let lift = BillboardViewOcclusion {
+            occlude: false,
+            script: None,
+        };
+        let force = BillboardViewOcclusion {
+            occlude: true,
+            script: None,
+        };
+        assert!(billboard_occludes(&occluding, None));
+        assert!(!billboard_occludes(&occluding, Some(&lift)));
+        assert!(!billboard_occludes(&open, None));
+        assert!(billboard_occludes(&open, Some(&force)));
     }
 
     /// A typo stays visible instead of vanishing — the whole reason unknown

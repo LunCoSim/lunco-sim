@@ -8,7 +8,7 @@
 def Xform "BatteryEmptyActuator" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
     kind = "assembly"
-    documentation = "An empty battery rover has no solved electrical authority for its actuators."
+    doc = "An empty battery rover has no solved electrical authority for its actuators."
     prepend apiSchemas = ["LunCoCatalogAPI", "LunCoAnchorAPI", "LunCoEpochAPI"]
 )
 {
@@ -53,7 +53,7 @@ def Xform "BatteryEmptyActuator" (
         bool physics:kinematicEnabled = true
         over "Battery"
         {
-            float inputs:soc_init = 0.0
+            double inputs:soc_init = 0.0
         }
     }
     def Scope "Scenario"

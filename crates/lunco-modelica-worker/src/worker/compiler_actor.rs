@@ -292,6 +292,7 @@ fn compiler_actor_loop(
                         outcome.map(|artifact| lunco_modelica_runtime::ModelicaBatchArtifact {
                             dae: artifact.compiled.dae.clone(),
                             source_content: artifact.source_content,
+                            structural_overrides: artifact.structural_overrides,
                         })
                     }
                 };

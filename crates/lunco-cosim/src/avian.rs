@@ -86,7 +86,7 @@ pub fn apply_joint_torque_actuators(
     q_contracts: Query<&lunco_port_core::ScalarPortContracts>,
     q_sleeping: Query<(), With<Sleeping>>,
     q_inputs: Query<&lunco_port_core::InputPorts>,
-    mut previous_axle_speed: Local<std::collections::HashMap<Entity, f64>>,
+    mut published_axle_speeds: Local<std::collections::HashMap<Entity, PublishedAxleSpeeds>>,
     mut bodies: ParamSet<(
         Query<(
             &Rotation,
@@ -127,7 +127,7 @@ pub fn apply_joint_torque_actuators(
     };
 
     pending.clear();
-    previous_axle_speed.retain(|entity, _| q_actuators.contains(*entity));
+    published_axle_speeds.retain(|entity, _| q_actuators.contains(*entity));
     for entity in ordered {
         let (entity, actuator, joint, joint_forces, disabled, _) = q_actuators
             .get_mut(entity)
@@ -224,13 +224,20 @@ pub fn apply_joint_torque_actuators(
                 );
                 return;
             };
-            let coordinate_speed = (body2_omega.0.as_dvec3() - body1_omega.0.as_dvec3()).dot(axis)
-                * actuator.coordinate_sign();
-            (
-                axis,
-                coordinate_speed,
-                [mode1.is_dynamic(), mode2.is_dynamic()],
-            )
+            let dynamic = [mode1.is_dynamic(), mode2.is_dynamic()];
+            // Avian keeps the last velocity of a sleeping body. The axle is at
+            // rest, so a motor model must not see that residue as shaft speed.
+            let asleep = [joint.body1, joint.body2]
+                .into_iter()
+                .zip(dynamic)
+                .all(|(body, dynamic)| !dynamic || q_sleeping.contains(body));
+            let coordinate_speed = if asleep {
+                0.0
+            } else {
+                (body2_omega.0.as_dvec3() - body1_omega.0.as_dvec3()).dot(axis)
+                    * actuator.coordinate_sign()
+            };
+            (axis, coordinate_speed, dynamic)
         };
         if let Err(detail) = speed_contracts
             .get(lunco_port_core::PORT_NAME)
@@ -287,7 +294,12 @@ pub fn apply_joint_torque_actuators(
             return;
         }
         let was_braking = actuator.brake_torque > 0.0 && joint.motor.enabled;
-        let previous = previous_axle_speed.insert(entity, coordinate_speed);
+        let published = published_axle_speeds.get(&entity).copied();
+        let previous = published.map(|speeds| speeds[0]);
+        let mut latest = published.unwrap_or([coordinate_speed; EFFORT_REPLY_TICKS]);
+        latest.rotate_right(1);
+        latest[0] = coordinate_speed;
+        published_axle_speeds.insert(entity, latest);
         let brake_heat = if was_braking {
             previous.map_or(0.0, |old| {
                 f64::from(joint_forces.motor_force()).abs()
@@ -400,9 +412,11 @@ pub fn apply_joint_torque_actuators(
         if coordinate_torque == 0.0 && !brake_changed {
             continue;
         }
-        // Bearing drag dissipates existing relative motion. Only an applied
-        // drive effort or a brake transition needs to wake a resting island.
-        let wake = torque != 0.0 || brake_changed;
+        // Only a drive effort or a brake transition wakes a resting island.
+        // Bearing drag and motor back-EMF oppose a recently published speed, so
+        // they cannot hold a settled vehicle awake.
+        let wake =
+            drives_axle(torque, published.unwrap_or([0.0; EFFORT_REPLY_TICKS])) || brake_changed;
         for (body, dynamic, sign) in receivers {
             if dynamic {
                 pending.push(lunco_physics::BodyForce {
@@ -433,6 +447,19 @@ pub fn apply_joint_torque_actuators(
             &q_names,
         );
     }
+}
+
+/// Ticks within which the effort owner answers a published axle speed: one for
+/// the speed to reach it, one for its step, and one for the reply to arrive.
+const EFFORT_REPLY_TICKS: usize = 3;
+
+/// Axle speeds published on the preceding ticks, newest first.
+type PublishedAxleSpeeds = [f64; EFFORT_REPLY_TICKS];
+
+/// Whether a solved axle effort drives the axle rather than resisting a speed its
+/// owner may be answering. Any effort on an axle reported at rest drives it.
+fn drives_axle(torque: f64, published: PublishedAxleSpeeds) -> bool {
+    torque != 0.0 && published.iter().all(|speed| torque * speed >= 0.0)
 }
 
 /// Read the same physical contract used by the native effort consumer.
@@ -923,21 +950,21 @@ pub const RIGID_BODY_GROUP: AvianGroup = AvianGroup {
             name: "velocity_x",
             contract: AvianPortContract::SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<LinearVelocity>(e).map(|v| f64::from(v.0.x))),
+            read: Some(|w, e| moving_linear_velocity(w, e).map(|v| f64::from(v.x))),
             write: None,
         },
         AvianPort {
             name: "velocity_y",
             contract: AvianPortContract::SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<LinearVelocity>(e).map(|v| f64::from(v.0.y))),
+            read: Some(|w, e| moving_linear_velocity(w, e).map(|v| f64::from(v.y))),
             write: None,
         },
         AvianPort {
             name: "velocity_z",
             contract: AvianPortContract::SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<LinearVelocity>(e).map(|v| f64::from(v.0.z))),
+            read: Some(|w, e| moving_linear_velocity(w, e).map(|v| f64::from(v.z))),
             write: None,
         },
         // Solved navigation-frame acceleration for a rigid-body-mounted
@@ -1103,13 +1130,13 @@ pub const RIGID_BODY_GROUP: AvianGroup = AvianGroup {
         // The per-axis ports are world-frame, so "how fast is this rover going"
         // is not any one of them: a vehicle driving north reads its whole speed
         // on `velocity_z` and zero once it turns. Every consumer that wanted a
-        // speedometer (telemetry channel, HUD, a model's drag term) was左 to
+        // speedometer (telemetry channel, HUD, a model's drag term) was left to
         // recompute the magnitude from three ports it had to wire separately.
         AvianPort {
             name: "speed",
             contract: AvianPortContract::SPEED,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<LinearVelocity>(e).map(|v| f64::from(v.0.length()))),
+            read: Some(|w, e| moving_linear_velocity(w, e).map(|v| f64::from(v.length()))),
             write: None,
         },
         // Attitude as a quaternion (canonical, gimbal-safe). Avian's `Rotation`
@@ -1181,21 +1208,21 @@ pub const RIGID_BODY_GROUP: AvianGroup = AvianGroup {
             name: "angvel_x",
             contract: AvianPortContract::ANGULAR_SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<AngularVelocity>(e).map(|v| f64::from(v.0.x))),
+            read: Some(|w, e| moving_angular_velocity(w, e).map(|v| f64::from(v.x))),
             write: None,
         },
         AvianPort {
             name: "angvel_y",
             contract: AvianPortContract::ANGULAR_SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<AngularVelocity>(e).map(|v| f64::from(v.0.y))),
+            read: Some(|w, e| moving_angular_velocity(w, e).map(|v| f64::from(v.y))),
             write: None,
         },
         AvianPort {
             name: "angvel_z",
             contract: AvianPortContract::ANGULAR_SPEED_WORLD,
             dir: PortDirection::Out,
-            read: Some(|w, e| w.get::<AngularVelocity>(e).map(|v| f64::from(v.0.z))),
+            read: Some(|w, e| moving_angular_velocity(w, e).map(|v| f64::from(v.z))),
             write: None,
         },
         // Force inputs: additive sink into `PendingForces`. Reading returns the
@@ -2080,6 +2107,28 @@ pub(crate) fn validate_force_command_receiver(
     }
 }
 
+/// The linear velocity a body is moving at. A sleeping body is at rest: Avian
+/// keeps its last solver velocity only to resume the island on wake, so the
+/// observable motion is zero, as for joint motion between sleeping bodies.
+fn moving_linear_velocity(world: &World, entity: Entity) -> Option<Vec3> {
+    let velocity = world.get::<LinearVelocity>(entity)?;
+    Some(if world.get::<Sleeping>(entity).is_some() {
+        Vec3::ZERO
+    } else {
+        velocity.0
+    })
+}
+
+/// The angular velocity a body is turning at; zero while it sleeps.
+fn moving_angular_velocity(world: &World, entity: Entity) -> Option<Vec3> {
+    let velocity = world.get::<AngularVelocity>(entity)?;
+    Some(if world.get::<Sleeping>(entity).is_some() {
+        Vec3::ZERO
+    } else {
+        velocity.0
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2341,6 +2390,23 @@ mod tests {
                 .unwrap()
                 .contains("engineering contracts")
         );
+    }
+
+    #[test]
+    fn only_effort_that_drives_the_published_axle_speed_wakes_it() {
+        for speed in [-1.0e-9, 1.0e-9, 3.0] {
+            let steady = [speed; EFFORT_REPLY_TICKS];
+            assert!(
+                !drives_axle(-0.01 * speed, steady),
+                "back-EMF drag at {speed}"
+            );
+            assert!(drives_axle(0.01 * speed, steady), "drive effort at {speed}");
+            // The reply to an older speed stays passive after the sign flips.
+            assert!(!drives_axle(0.01 * speed, [speed, speed, -speed]));
+        }
+        let rest = [0.0; EFFORT_REPLY_TICKS];
+        assert!(!drives_axle(0.0, rest));
+        assert!(drives_axle(1.0e-9, rest) && drives_axle(-1.0e-9, rest));
     }
 
     #[test]

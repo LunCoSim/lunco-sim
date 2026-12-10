@@ -16,12 +16,14 @@ mod backend;
 mod camera_image;
 mod data_texture;
 mod gpu_culling;
+mod gpu_memory;
 pub mod horizon_shade;
 mod light_transform_safety;
 pub mod link_beams;
 mod local_light_shadow_relevance;
 pub mod look_cache;
 mod procedural_sky;
+mod regolith_detail;
 mod scene_camera;
 mod scene_depth;
 mod scene_view_shadows;
@@ -128,6 +130,7 @@ pub struct LuncoRenderPlugin;
 impl Plugin for LuncoRenderPlugin {
     fn build(&self, app: &mut App) {
         camera_image::build(app);
+        gpu_memory::install(app);
         if !app.is_plugin_added::<lunco_materials::LuncoImagePlugin>() {
             app.add_plugins(lunco_materials::LuncoImagePlugin);
         }
@@ -244,6 +247,7 @@ impl Plugin for LuncoRenderPlugin {
         // panics on a duplicate plugin.
         app.add_plugins(shader_material::ShaderMaterialPlugin);
         horizon_shade::build(app);
+        regolith_detail::build(app);
         world_label::build(app);
         sensor_beams::build(app);
         // Connectivity beams: runtime-spawned mesh, authored look, local Transform (no

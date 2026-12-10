@@ -112,6 +112,7 @@ pub(crate) fn claims_edit(
         attr,
         "physxVehicle:minActiveLongitudinalSlipDenominator"
             | "physxVehicle:minPassiveLongitudinalSlipDenominator"
+            | "physxVehicle:minLateralSlipDenominator"
             | "physxVehicle:minLongitudinalSlipDenominator"
     ) {
         return reader.has_api_schema(prim, "PhysxVehicleContextAPI");

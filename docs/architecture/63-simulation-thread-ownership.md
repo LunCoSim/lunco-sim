@@ -681,7 +681,8 @@ the stage that moves it.
       window binds or closes that tab. The Modelica `OpenFile` is an engine
       load; a tree id or `mem://` name it receives is sent on as the window's
       `OpenModelicaSource`. Session restore reserves the identity, opens the
-      tab and sends the saved buffer as `RestoreModelicaDocument`.
+      tab and sends the saved buffer as `RestoreModelicaDocument`, admitted
+      under the owner of the state file that held it (`RestoredOwner`).
 
       The window runs its own clock from the mirrored `SimTick`,
       `TimeTransport`, `MissionClock`, `SimulationTimeline` and

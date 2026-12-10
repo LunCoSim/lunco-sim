@@ -769,7 +769,7 @@ def Xform "World" (
     def Xform "Scout" (
         prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
         doc = "Explore the base, steer the mast camera or push a sample through the gate."
-        variants = { string "drivetrain" = "physical" }
+        variants = { string "drivetrain" = "physical"; string "power" = "infinite" }
     )
     {
         custom double3 xformOp:translate = (-5.0, 1.05, 8.0)
@@ -1084,28 +1084,24 @@ def Xform "World" (
         {
             over "Wheel_FL"
             {
-                float lunco:tire:minValidatedSpeed = 2.4000000953674316
             }
         }
         over "Suspension_FR"
         {
             over "Wheel_FR"
             {
-                float lunco:tire:minValidatedSpeed = 2.4000000953674316
             }
         }
         over "Suspension_RL"
         {
             over "Wheel_RL"
             {
-                float lunco:tire:minValidatedSpeed = 2.4000000953674316
             }
         }
         over "Suspension_RR"
         {
             over "Wheel_RR"
             {
-                float lunco:tire:minValidatedSpeed = 2.4000000953674316
             }
         }
         over "FrontCamera"
@@ -1142,38 +1138,38 @@ def Xform "World" (
         }
         over "Gearbox_FL"
         {
-            float inputs:ratio = 72.0
+            double inputs:ratio = 72.0
         }
         over "Motor_FL"
         {
-            float inputs:stall_torque = 5.800000190734863
+            double inputs:stall_torque = 5.8
             custom double inputs:winding_current_limit = 400.0
         }
         over "Gearbox_FR"
         {
-            float inputs:ratio = 72.0
+            double inputs:ratio = 72.0
         }
         over "Motor_FR"
         {
-            float inputs:stall_torque = 5.800000190734863
+            double inputs:stall_torque = 5.8
             custom double inputs:winding_current_limit = 400.0
         }
         over "Gearbox_RL"
         {
-            float inputs:ratio = 72.0
+            double inputs:ratio = 72.0
         }
         over "Motor_RL"
         {
-            float inputs:stall_torque = 5.800000190734863
+            double inputs:stall_torque = 5.8
             custom double inputs:winding_current_limit = 400.0
         }
         over "Gearbox_RR"
         {
-            float inputs:ratio = 72.0
+            double inputs:ratio = 72.0
         }
         over "Motor_RR"
         {
-            float inputs:stall_torque = 5.800000190734863
+            double inputs:stall_torque = 5.8
             custom double inputs:winding_current_limit = 400.0
         }
         over "Comms" (
@@ -2037,6 +2033,7 @@ def Xform "World" (
     }
     def Plane "Ground" (
         prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
+        prepend references = @lunco://components/terrain/soils/lunar_regolith.usda@</Soil>
     )
     {
         double width = 1500.0
@@ -2142,10 +2139,6 @@ def Xform "World" (
         {
             color3f inputs:colorA = (0.27000001072883606, 0.25, 0.25)
             custom color3f inputs:albedo = (0.10400000214576721, 0.10000000149011612, 0.0949999988079071)
-            custom float inputs:mottle = 0.44999998807907104
-            custom float inputs:mid_bump = 0.23999999463558197
-            custom float inputs:macro_bump = 0.035999998450279236
-            custom float inputs:fine_bump = 0.013000000268220901
         }
     }
     def Xform "Works"
@@ -5318,12 +5311,13 @@ def Xform "World" (
             }
             def Cylinder "Pipe3" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
+                doc = "The fill nozzle ends 5 cm outside the docked tanker's side (x = -31.15 m in the world), so the tanker reaches its berth without striking it."
             )
             {
-                custom double3 xformOp:translate = (14.325, 1.4049999999999998, -3.35)
+                custom double3 xformOp:translate = (14.20802, 1.45266, -3.35)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
                 double radius = 0.09
-                double height = 1.4577379737113247
+                double height = 1.20511
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.4399999976158142, 0.47999998927116394, 0.550000011920929)]
                 custom double3 xformOp:rotateXYZ = (0.0, 0.0, -112.16634582208248)
@@ -5470,12 +5464,13 @@ def Xform "World" (
             }
             def Cylinder "Pipe3" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
+                doc = "The fill nozzle ends 5 cm outside the docked tanker's side (x = -31.15 m in the world), so the tanker reaches its berth without striking it."
             )
             {
-                custom double3 xformOp:translate = (14.545, 1.4049999999999998, -2.91)
+                custom double3 xformOp:translate = (14.421726, 1.479507, -2.91)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
                 double radius = 0.09
-                double height = 1.063296760081587
+                double height = 0.775211
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.2199999988079071, 0.4300000071525574, 0.5600000023841858)]
                 custom double3 xformOp:rotateXYZ = (0.0, 0.0, -121.14858098619503)

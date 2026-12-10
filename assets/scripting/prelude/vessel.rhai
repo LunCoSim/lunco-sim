@@ -26,12 +26,18 @@ fn near(value, expected, tolerance) {
 
 /// Every ECS descendant of `root`, including nested suspension and attachment
 /// entities. The production hierarchy is the observable vehicle topology, so
-/// callers do not need a second wheel-name convention to inspect it.
+/// callers do not need a second wheel-name convention to inspect it. A root
+/// with more than 512 descendants is an error: declare each vessel separately.
 fn vessel_descendants(root) {
     let out = [];
     let stack = [];
     for child in children(root) { stack.push(child); }
+    let visits = 0;
     while stack.len() > 0 {
+        visits += 1;
+        if visits > 512 {
+            throw "vessel_descendants: more than 512 entities below the root; declare each vessel's descendants separately";
+        }
         let entity = stack.pop();
         out.push(entity);
         for child in children(entity) { stack.push(child); }

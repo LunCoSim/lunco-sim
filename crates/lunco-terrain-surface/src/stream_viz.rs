@@ -1159,6 +1159,16 @@ fn wanted_parent_fallbacks(
     }
 }
 
+/// Prepare one level beyond the ready frontier (or alongside the opening root).
+/// A queued parent alone cannot support an arbitrarily deep chain.
+fn can_prefetch_tile(
+    parent: QuadCoord,
+    parent_preparing: bool,
+    is_ready: impl FnOnce(&QuadCoord) -> bool,
+) -> bool {
+    parent_preparing && parent.parent().as_ref().is_none_or(is_ready)
+}
+
 /// Construct a disjoint candidate partition from ready leaves and ancestors.
 /// Freshness controls bake admission; stale published tiles remain valid visual
 /// candidates until the complete successor surface passes camera admission.
@@ -6447,6 +6457,17 @@ pub fn update_lod_tiles(
                 // gen, from before a live re-bake) still renders but no longer counts as
                 // satisfied, so a current-gen replacement is queued for it.
                 let fresh_tile = |tiles: &LodView, c: &QuadCoord| tiles.fresh_slot(c, cur_gen);
+                let waiting_for_parent = |tiles: &LodView, coord: QuadCoord| {
+                    coord.parent().filter(|parent| {
+                        !frozen
+                            && (tiles.candidate_slot(parent).is_none()
+                                || (*parent == QuadCoord::ROOT && !tiles.coarse_ready))
+                            && !tiles
+                                .tiles
+                                .get(&coord)
+                                .is_some_and(|slot| slot.ready && slot.drawn)
+                    })
+                };
 
                 // Worker arrivals are only data. Accept results for the current owner key,
                 // then publish meshes in stable tile order under the per-frame budget.
@@ -6460,6 +6481,10 @@ pub fn update_lod_tiles(
                 let ready = pending.take_ready(cur_gen, upload_budget, |coord| {
                     if coord == QuadCoord::ROOT {
                         Some(0)
+                    } else if waiting_for_parent(&tiles, coord).is_some() {
+                        // Lookahead prepares CPU data only. Upload and visibility
+                        // still advance through the material-ready frontier.
+                        None
                     } else {
                         upload_ranks.get(&coord).copied()
                     }
@@ -6585,23 +6610,24 @@ pub fn update_lod_tiles(
                         morph_end: f64::INFINITY,
                     });
                 }
-                // The complete coarse cover is a correctness prerequisite, not just a
-                // priority hint. Starting fine bakes beside it can saturate the worker
-                // pool on a cold cache and leave an area without a ready ancestor. Admit
-                // only coarse work until the complete cover exists; then refine nearest-first.
+                // Queue the coarse cover first. Only its direct children can
+                // start preparing while it is still in flight, and the upload
+                // check above keeps that preparation out of the draw cover.
                 for (_priority_order, s) in coarse.iter().chain(bake_targets.iter()).enumerate() {
-                    if !tiles.coarse_ready && s.coord != QuadCoord::ROOT {
+                    if !tiles.coarse_ready && s.coord.depth > 1 {
                         continue;
                     }
-                    if !frozen
-                        && !tiles
-                            .tiles
-                            .get(&s.coord)
-                            .is_some_and(|slot| slot.ready && slot.drawn)
-                        && s.coord
-                            .parent()
-                            .is_some_and(|parent| tiles.candidate_slot(&parent).is_none())
-                    {
+                    let waiting = waiting_for_parent(&tiles, s.coord);
+                    // Reserve at least half the queue for the ready frontier.
+                    if waiting.is_some_and(|parent| {
+                        pending.len() >= max_inflight / 2
+                            || mesh_cache.map.contains_key(&(terrain, s.coord, tile_res))
+                            || !can_prefetch_tile(
+                                parent,
+                                fresh_tile(&tiles, &parent) || pending.has_current(parent, cur_gen),
+                                |ancestor| tiles.candidate_slot(ancestor).is_some(),
+                            )
+                    }) {
                         continue;
                     }
                     // Skip coords already satisfied at the current generation (resident tile
@@ -6624,8 +6650,9 @@ pub fn update_lod_tiles(
                     } else {
                         1.0e21
                     };
-                    if let Some((cached, oy, draw_bounds)) =
-                        mesh_cache.get(&(terrain, s.coord, resolution))
+                    if waiting.is_none()
+                        && let Some((cached, oy, draw_bounds)) =
+                            mesh_cache.get(&(terrain, s.coord, resolution))
                     {
                         // Placed at the mesh's OWN baked `origin_y` (stored beside it), never a
                         // recompute — otherwise a cache hit against a since-composed oracle jumps.
@@ -7474,7 +7501,7 @@ mod draw_partition_tests {
     use super::*;
 
     #[test]
-    fn initial_preparation_bootstraps_then_reaches_a_real_fixed_point() {
+    fn initial_preparation_reaches_a_real_fixed_point_before_readiness() {
         let quadtree = Quadtree::new(100.0, 6, 20.0, 100.0);
         let oracle = Arc::new(SurfaceOracle::bare(Arc::new(
             lunco_obstacle_field::field::HeightGrid::new_flat(3, 100.0),
@@ -7522,7 +7549,7 @@ mod draw_partition_tests {
             tile_budget: 512,
             max_depth: 6,
             cover_edits_per_cycle: 8,
-            hysteresis_ratio: 0.8,
+            hysteresis_ratio: 1.2,
         };
         let acknowledge_selected = |view: &mut LodView| {
             for slot in view.tiles.values_mut() {
@@ -7548,40 +7575,46 @@ mod draw_partition_tests {
                 );
             }
         };
+        // Opening preparation iterates on the worker until a true zero-edit
+        // fixed point, so a stationary camera settles in one call.
         let initial = prepare_terrain_cover(request(&view, &geometry));
-        assert_eq!(initial.settled_sig, None);
+        assert!(!initial.more_work);
+        assert_eq!(initial.settled_sig, Some(signature));
         commit_prepared_terrain_cover(&mut view, &mut geometry, initial, signature, 9);
-        assert_eq!(
-            view.last_sig, None,
-            "bootstrap selection is not evidence of a settled zero-edit pass"
-        );
+        assert_eq!(view.last_sig, Some(signature));
+        assert_eq!(view.settled_sig, Some(signature));
         acknowledge_selected(&mut view);
         view.bootstrap_ready = bootstrap_cover_is_ready(&view.cover_selected, &[focus], |coord| {
             view.tiles[&coord].ready
         });
         assert!(view.bootstrap_ready);
+        assert!(!view.cover_preparation_needed(signature));
+
+        let repeat = prepare_terrain_cover(request(&view, &geometry));
+        assert!(!repeat.more_work);
+        assert_eq!(repeat.settled_sig, Some(signature));
+        assert_eq!(repeat.cover, view.cover, "the fixed point is stable");
+        let subset = PreparedTerrainCover {
+            cover: repeat.cover.clone(),
+            selected: repeat.selected.clone(),
+            camera_patches: repeat.camera_patches.clone(),
+            node_geometry: repeat.node_geometry.clone(),
+            budget_refused: repeat.budget_refused,
+            preparation_refused_nodes: repeat.preparation_refused_nodes.clone(),
+            preparation_signature: repeat.preparation_signature,
+            settled_sig: None,
+            more_work: true,
+        };
+        commit_prepared_terrain_cover(&mut view, &mut geometry, subset, signature, 9);
+        assert_eq!(
+            view.last_sig, None,
+            "a useful same-signature subset keeps its required follow-up runnable"
+        );
         assert!(view.cover_preparation_needed(signature));
         assert!(!view.latest_ready());
-        let mut saw_more_work = false;
-        for _ in 0..128 {
-            if !view.cover_preparation_needed(signature) {
-                break;
-            }
-            let prepared = prepare_terrain_cover(request(&view, &geometry));
-            let more_work = prepared.more_work;
-            saw_more_work |= more_work;
-            commit_prepared_terrain_cover(&mut view, &mut geometry, prepared, signature, 9);
-            acknowledge_selected(&mut view);
-            if more_work {
-                assert_eq!(
-                    view.last_sig, None,
-                    "a useful same-signature subset keeps its required follow-up runnable"
-                );
-                assert!(view.cover_preparation_needed(signature));
-            }
-        }
-        assert!(saw_more_work);
-        assert_eq!(view.settled_sig, Some(signature));
+
+        commit_prepared_terrain_cover(&mut view, &mut geometry, repeat, signature, 9);
+        acknowledge_selected(&mut view);
         assert!(!view.cover_preparation_needed(signature));
         assert!(
             view.latest_ready(),
@@ -8523,7 +8556,7 @@ mod draw_partition_tests {
             tile_budget: current_only.len(),
             max_depth: 6,
             cover_edits_per_cycle: 8,
-            hysteresis_ratio: 0.8,
+            hysteresis_ratio: 1.2,
         });
         assert!(
             prepared.preparation_refused_nodes.is_empty(),
@@ -9370,7 +9403,7 @@ mod draw_partition_tests {
                 tile_budget: 64,
                 max_depth: 5,
                 cover_edits_per_cycle: 8,
-                hysteresis_ratio: 0.8,
+                hysteresis_ratio: 1.2,
             }
         };
 
@@ -9383,6 +9416,19 @@ mod draw_partition_tests {
         assert_eq!(forward.budget_refused, reverse.budget_refused);
         assert_eq!(forward.settled_sig, reverse.settled_sig);
         assert_eq!(forward.more_work, reverse.more_work);
+    }
+
+    #[test]
+    fn tile_prefetch_stays_one_level_beyond_the_ready_frontier() {
+        let parent = QuadCoord::ROOT.children()[0];
+        let grandchild = parent.children()[0];
+        let root_ready = |coord: &QuadCoord| *coord == QuadCoord::ROOT;
+
+        assert!(can_prefetch_tile(parent, true, root_ready));
+        assert!(!can_prefetch_tile(parent, false, root_ready));
+        assert!(!can_prefetch_tile(grandchild, true, root_ready));
+        assert!(can_prefetch_tile(QuadCoord::ROOT, true, root_ready));
+        assert!(!can_prefetch_tile(QuadCoord::ROOT, false, root_ready));
     }
 
     #[test]
@@ -9601,7 +9647,7 @@ mod draw_partition_tests {
 
         assert_eq!(look.shader, "lunco://shaders/terrain_debug.wesl");
         assert_eq!(look.values().get("lod"), Some(&ParamValue::F32(4.0)));
-        assert!(!look.values().contains_key("micro_scale"));
+        assert!(!look.values().contains_key("terrain_geometry_on"));
     }
 
     #[test]

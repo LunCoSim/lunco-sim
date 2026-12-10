@@ -404,7 +404,7 @@ Representative commands already covering the user's surface:
 | Subsystem | Commands (file:line) |
 |---|---|
 | Rover/vehicle | `SetPorts` — writes named input ports (`throttle`/`steer`/`brake`); authored Modelica/Rhai programs publish final drive and wheel-heading outputs through the same generic port graph |
-| Camera | `FocusTarget`, `FollowTarget`, `ReturnFromOrbit`, `SetCameraInput`, `SetCameraLookAt` (`lunco-camera-core/src/commands.rs`) |
+| Camera | `FocusTarget`, `FollowTarget`, `ReturnFromOrbit`, `MoveAvatarToCamera`, `SetCameraInput`, `SetCameraLookAt` (`lunco-camera-core/src/commands.rs`) |
 | Control | `AcquireControl`, `ReleaseControlSource` (`lunco-control-core/src/commands.rs`) |
 | Scene/USD | `LoadScene`, `ClearScene` (`lunco-usd-bevy-runtime-core/src/scene.rs`) |
 | Scene editing | `SpawnEntity` (`lunco-core`); shared `MoveEntity`, `TransformEntity`, and `DeleteEntity` payloads (`lunco-scene-command-contracts`); runtime observers and other scene commands (`lunco-scene-commands`); `SetObjectProperty` (`lunco-scene-authoring/src/properties.rs`); `SelectUsdPrim` (`lunco-luncosim-edit-ui/src/selection.rs`) |
@@ -827,7 +827,8 @@ policy out of the Rust engine core:
    behavior kernel; Rhai authors the policy and callbacks.
 2. **Events and Sensors** — `TelemetryEvent` reaches `on_event`; every Avian
    sensor transition publishes `SENSOR_ENTER` / `SENSOR_EXIT`, keyed by sensor
-   GID with the moving body's GID as value. A non-empty `TriggerZone` label also
+   GID with the moving body's GID as value, once per occupancy edge of that
+   identity rather than once per collider. A non-empty `TriggerZone` label also
    publishes `enter:<zone>` / `exit:<zone>` for authored named-geofence policy.
    Rhai maps generic sensor identity to lesson or mission events; the physics
    bridge does not decide that a waypoint was reached.

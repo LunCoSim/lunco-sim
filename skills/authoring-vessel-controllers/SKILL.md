@@ -178,7 +178,7 @@ fn on_event(me, evt, ctx) {
 
 - Phase timing comes from the mission sequencer (`wait`, `wait_for`, `wait_until`) or
   from Modelica condition outputs connected to `LunCoEvent` prims, not `dt` counting:
-  `def LunCoEvent "LowFuel" { float inputs:trigger.connect = </Lander.outputs:low_fuel>; uniform token lunco:event:name = "lander_low_fuel"; uniform token lunco:event:severity = "warning" }`.
+  `def LunCoEvent "LowFuel" { double inputs:trigger.connect = </Lander.outputs:low_fuel>; uniform token lunco:event:name = "lander_low_fuel"; uniform token lunco:event:severity = "warning" }`.
 - **Do not** write the vessel's command ports every tick from rhai. If you're tempted
   to, the logic belongs in the model (math) or the wiring (authority).
 

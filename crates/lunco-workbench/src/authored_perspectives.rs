@@ -709,6 +709,7 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
             HookValue::Map(values) => values,
             _ => unreachable!(),
         };
+        let help = world.get_resource::<lunco_workbench_help_ui::PerspectiveHelpRegistry>();
         values.push((
             "perspectives".into(),
             HookValue::Array(
@@ -730,6 +731,12 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
                             ("id", HookValue::str(p.id().as_str())),
                             ("title", HookValue::str(p.title())),
                             ("description", HookValue::str(p.description())),
+                            (
+                                "help",
+                                HookValue::Bool(
+                                    help.is_some_and(|help| help.get(p.id()).is_some()),
+                                ),
+                            ),
                             ("visible", HookValue::Bool(p.show_in_switcher())),
                             ("left", slot(&plan.side_browser)),
                             ("center", slot(&plan.center)),
@@ -808,6 +815,13 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
             layout
                 .active_perspective
                 .as_ref()
+                .map_or(HookValue::Unit, |id| HookValue::str(id.as_str())),
+        ));
+        values.push((
+            "help_open".into(),
+            world
+                .get_resource::<lunco_workbench_help_ui::HelpPopup>()
+                .and_then(|popup| popup.0.as_ref())
                 .map_or(HookValue::Unit, |id| HookValue::str(id.as_str())),
         ));
         values.push((

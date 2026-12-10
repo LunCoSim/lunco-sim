@@ -8618,6 +8618,14 @@ fn contact_debug_value(world: &World, snapshot: lunco_physics::ContactDebugSnaps
                         "normal_impulse".into(),
                         Dynamic::from_float(part.normal_impulse),
                     );
+                    item.insert("penetration".into(), Dynamic::from_float(part.penetration));
+                    item.insert("active".into(), Dynamic::from_bool(part.active));
+                    for (key, collider) in [("name1", part.collider1), ("name2", part.collider2)] {
+                        let name = world
+                            .get::<Name>(collider)
+                            .map_or_else(|| format!("{collider}"), |name| name.as_str().to_owned());
+                        item.insert(key.into(), Dynamic::from(name));
+                    }
                     Dynamic::from_map(item)
                 })
                 .collect(),

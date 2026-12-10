@@ -2,6 +2,8 @@ HeatPort
 HeatLoad
 ThermalMass
 Radiator
+LunarRadiativeSink
 LimitedCoolingSink
 ThermalConductor
 ThermostatHeater
+RegolithThermalColumn

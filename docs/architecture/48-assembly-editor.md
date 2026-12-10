@@ -374,13 +374,17 @@ neutral clear-color background.
   never a frame poll. Missing/invalid policy rejects the command. Rust validates
   the plan and delegates the atomic edit to the USD document owner. Production
   coverage is `test_diagram_drop.rhai` and `connection_diagram_authoring.rhai`.
-  `connection_diagram_views.rhai` checks boundary feedback, independent terminal
-  placement and invalid identities through the production API.
+  `connection_diagram_views.rhai` checks named-view placement, undo/redo,
+  view-file save/load and invalid identities through the production API.
   `connection_diagram_wiring.rhai` verifies referenced sink edits, composed
   topology, undo and rejection of missing composed targets.
   `connection_diagram_context.rhai` verifies variant-dependent wiring, causal
   port sides, consumed labels/colors, attached Modelica opening and missing
-  program rejection.
+  program rejection. Every `connection_diagram_<name>.rhai` runs on its editor
+  fixture `scenes/tests/editor/connection_diagram_<name>/`, as a task tree of
+  `wait_until`/`once`/`check` leaves. The authoring, wiring and gestures
+  fixtures also carry a `network.usda` that the test opens as an owned,
+  unsaved document and shows with `SetConnectionSource { active_scene: false }`.
 - Document Diagram and **Authored schema** permit mouse port connections through
   typed journaled USD operations. Writes retain declared property types and
   existing connection lists; deleting a link removes only that link, including

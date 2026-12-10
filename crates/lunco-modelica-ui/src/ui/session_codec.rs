@@ -162,7 +162,12 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
             .collect()
     }
 
-    fn restore(&self, world: &mut World, snap: &DocumentSnapshot) -> Option<u64> {
+    fn restore(
+        &self,
+        world: &mut World,
+        snap: &DocumentSnapshot,
+        owner: &lunco_workspace::DocumentRuntimeOwner,
+    ) -> Option<u64> {
         // Generated USD documents are transient projection artifacts. Older
         // workspace-state files may still contain them from before the
         // persistence boundary was enforced; drop those snapshots during
@@ -170,13 +175,25 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
         if !is_persistable_snapshot(snap) {
             return None;
         }
-        // The engine installs the buffer with Application lifetime under the
-        // identity reserved here. The tab opens now; `apply_view_state`
-        // applies its persisted camera.
+        // The engine installs the buffer under the identity reserved here,
+        // admitted under the state file's owner. The tab opens now;
+        // `apply_view_state` applies its persisted camera.
         let Some(origin) =
             lunco_modelica_api::load::RestoredOrigin::of(&restore_origin(&snap.origin))
         else {
             let message = format!("Session document `{}` has a non-UTF-8 path", snap.title);
+            warn!("[ModelicaSession] {message}");
+            world.commands().trigger(lunco_core::RuntimeError {
+                name: "modelica-session-restore-failed".into(),
+                message,
+            });
+            return None;
+        };
+        let Some(owner) = lunco_modelica_api::load::RestoredOwner::of(owner) else {
+            let message = format!(
+                "Session document `{}` belongs to a replicated owner and is not restored",
+                snap.title
+            );
             warn!("[ModelicaSession] {message}");
             world.commands().trigger(lunco_core::RuntimeError {
                 name: "modelica-session-restore-failed".into(),
@@ -191,6 +208,7 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
                 doc: new_id,
                 source: snap.source.clone(),
                 origin,
+                owner,
                 dirty: snap.dirty,
             });
         let tab_id = world.resource_mut::<ModelTabs>().ensure_for(new_id, None);

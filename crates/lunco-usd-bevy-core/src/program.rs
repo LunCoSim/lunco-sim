@@ -129,6 +129,138 @@ pub struct ModelicaSourceRef {
     pub sub_identifier: Option<String>,
 }
 
+/// One typed scalar Modelica parameter authored as `parameters:<name>` on a
+/// Modelica program prim or on a member of a Modelica network.
+///
+/// The USD value type is the Modelica type: `int` is an `Integer`, `double`
+/// or `float` a `Real`, `bool` a `Boolean` and `string` a `String`. A
+/// parameter is a static modification of the model instance, never a port.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModelicaParameterValue {
+    Real(f64),
+    Integer(i32),
+    Boolean(bool),
+    String(String),
+}
+
+impl ModelicaParameterValue {
+    /// Modelica type name of the authored value, for diagnostics.
+    pub fn modelica_type(&self) -> &'static str {
+        match self {
+            Self::Real(_) => "Real",
+            Self::Integer(_) => "Integer",
+            Self::Boolean(_) => "Boolean",
+            Self::String(_) => "String",
+        }
+    }
+}
+
+/// Namespace of authored Modelica parameters on a program or network member.
+pub const MODELICA_PARAMETER_PREFIX: &str = "parameters:";
+
+/// Read every authored `parameters:<name>` of `prim` with the one rule set
+/// shared by standalone Modelica programs, Modelica network members and scene
+/// validation:
+///
+/// - the value is a typed scalar: `int` (or an `int64` within the Integer
+///   range), `double`/`float`, `bool` or `string`; arrays, tokens, assets and
+///   non-finite reals are refused;
+/// - a parameter is not connectable: `parameters:<name>.connect` is refused;
+/// - a name is not authored as both a parameter and an input
+///   (`inputs:<name>`, valued or connected).
+///
+/// Whether the model declares the name, and with which type, is checked by
+/// the consumer against the compiled interface. Every problem is returned, in
+/// attribute order, so a scene author sees them all at once.
+pub fn authored_modelica_parameters(
+    view: &dyn UsdReadObject,
+    prim: &SdfPath,
+) -> Result<BTreeMap<String, ModelicaParameterValue>, Vec<ProgramSourceIssue>> {
+    use openusd::sdf::Value;
+    if !view.any_attr_with_prefix(prim, MODELICA_PARAMETER_PREFIX) {
+        return Ok(BTreeMap::new());
+    }
+    let attrs = view.attr_names(prim);
+    let inputs: BTreeSet<&str> = attrs
+        .iter()
+        .filter_map(|attr| attr.strip_prefix("inputs:"))
+        .map(|name| name.strip_suffix(".connect").unwrap_or(name))
+        .collect();
+    let mut parameters = BTreeMap::new();
+    let mut issues = Vec::new();
+    for attr in &attrs {
+        let Some(name) = attr.strip_prefix(MODELICA_PARAMETER_PREFIX) else {
+            continue;
+        };
+        if name.ends_with(".connect") || !view.connections(prim, attr).is_empty() {
+            issues.push(source_issue(
+                prim,
+                attr,
+                "a Modelica parameter is a typed authored value and cannot be connected",
+            ));
+            continue;
+        }
+        if !is_modelica_identifier(name) {
+            issues.push(source_issue(
+                prim,
+                attr,
+                format!("`{name}` is not a Modelica identifier; parameters:* names a top-level scalar parameter"),
+            ));
+            continue;
+        }
+        let value = match view.attr_value(prim, attr) {
+            Some(Value::Int(value)) => ModelicaParameterValue::Integer(value),
+            Some(Value::Int64(value)) => match i32::try_from(value) {
+                Ok(value) => ModelicaParameterValue::Integer(value),
+                Err(_) => {
+                    issues.push(source_issue(
+                        prim,
+                        attr,
+                        format!("`{value}` is outside the Modelica Integer range"),
+                    ));
+                    continue;
+                }
+            },
+            Some(Value::Double(value)) if value.is_finite() => ModelicaParameterValue::Real(value),
+            Some(Value::Float(value)) if value.is_finite() => {
+                ModelicaParameterValue::Real(f64::from(value))
+            }
+            Some(Value::Double(_) | Value::Float(_)) => {
+                issues.push(source_issue(
+                    prim,
+                    attr,
+                    "a Modelica real parameter must be finite",
+                ));
+                continue;
+            }
+            Some(Value::Bool(value)) => ModelicaParameterValue::Boolean(value),
+            Some(Value::String(value)) => ModelicaParameterValue::String(value),
+            _ => {
+                issues.push(source_issue(
+                    prim,
+                    attr,
+                    "Modelica parameters must be authored as scalar int, double, float, bool, or string USD values",
+                ));
+                continue;
+            }
+        };
+        if inputs.contains(name) {
+            issues.push(source_issue(
+                prim,
+                attr,
+                format!("`{name}` is authored as both an input and a Modelica parameter"),
+            ));
+            continue;
+        }
+        parameters.insert(name.to_string(), value);
+    }
+    if issues.is_empty() {
+        Ok(parameters)
+    } else {
+        Err(issues)
+    }
+}
+
 /// The runtime backend selected by a program's composed source.
 ///
 /// This is deliberately a small classification, not a registry of running
@@ -1034,6 +1166,87 @@ mod tests {
             .expect("build program stage")
             .0;
         TestStage(stage)
+    }
+
+    const PARAMETER_PROGRAM_HEAD: &str = "#usda 1.0\n\
+def Scope \"Program\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
+    uniform token info:implementationSource = \"sourceAsset\"\n\
+    uniform asset info:sourceAsset = @Model.mo@\n\
+    double inputs:u = 1\n\
+    double outputs:y = 0\n";
+
+    fn parameter_stage(body: &str) -> TestStage {
+        program_stage(&format!("{PARAMETER_PROGRAM_HEAD}{body}}}\n"))
+    }
+
+    fn parameter_issues(body: &str) -> Vec<String> {
+        let stage = parameter_stage(body);
+        let prim = SdfPath::new("/Program").unwrap();
+        match authored_modelica_parameters(&stage.view(), &prim) {
+            Ok(values) => panic!("expected a refusal, read {values:?}"),
+            Err(issues) => issues
+                .into_iter()
+                .map(|issue| format!("{}: {}", issue.property, issue.message))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn authored_parameters_are_read_with_their_modelica_type() {
+        let stage = parameter_stage(
+            "    int parameters:crew = 1\n\
+    int64 parameters:bins = 24\n\
+    double parameters:rate = 0.02\n\
+    float parameters:spread = 0.5\n\
+    bool parameters:guided = true\n\
+    string parameters:label = \"assumed\"\n",
+        );
+        let prim = SdfPath::new("/Program").unwrap();
+        let values = authored_modelica_parameters(&stage.view(), &prim).unwrap();
+        assert_eq!(
+            values,
+            BTreeMap::from([
+                ("bins".to_string(), ModelicaParameterValue::Integer(24)),
+                ("crew".to_string(), ModelicaParameterValue::Integer(1)),
+                ("guided".to_string(), ModelicaParameterValue::Boolean(true)),
+                ("label".to_string(), ModelicaParameterValue::String("assumed".into())),
+                ("rate".to_string(), ModelicaParameterValue::Real(0.02)),
+                ("spread".to_string(), ModelicaParameterValue::Real(0.5)),
+            ])
+        );
+        let none = program_stage(&format!("{PARAMETER_PROGRAM_HEAD}}}\n"));
+        assert!(
+            authored_modelica_parameters(&none.view(), &prim)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn authored_parameters_refuse_ports_arrays_tokens_and_input_names() {
+        let connected = parameter_issues(
+            "    double parameters:rate.connect = </Program.outputs:y>\n",
+        );
+        assert!(
+            connected[0].contains("cannot be connected"),
+            "{connected:?}"
+        );
+        let array = parameter_issues("    double[] parameters:rates = [1, 2]\n");
+        assert!(array[0].contains("scalar int, double"), "{array:?}");
+        let token = parameter_issues("    token parameters:mode = \"fast\"\n");
+        assert!(token[0].contains("scalar int, double"), "{token:?}");
+        let both = parameter_issues("    double parameters:u = 2\n");
+        assert!(
+            both[0].contains("both an input and a Modelica parameter"),
+            "{both:?}"
+        );
+        let range = parameter_issues("    int64 parameters:big = 5000000000\n");
+        assert!(range[0].contains("Integer range"), "{range:?}");
+        // Every problem is reported at once.
+        let several = parameter_issues(
+            "    double parameters:u = 2\n    token parameters:mode = \"fast\"\n",
+        );
+        assert_eq!(several.len(), 2, "{several:?}");
     }
 
     #[test]

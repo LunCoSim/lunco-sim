@@ -32,10 +32,21 @@ mesh contact through rolling, slip and penetration measurements. The production
 `wheel_collider_lint` scene checks the warning, its non-blocking severity and
 analytic/raycast/visual-only controls.
 
-Longitudinal slip-speed regularization belongs to the vehicle's standard
-`PhysxVehicleAPI` active/passive denominator fields, not the tire's
-`minValidatedSpeed` validity envelope. Follow the SI/default and live-edit
-contract in [the suspension specification](../../docs/architecture/53-usd-suspension-specification.md#stage-units-and-tire-slip).
+Slip-speed regularization belongs to the vehicle's standard `PhysxVehicleAPI`
+fields: the active/passive longitudinal denominators and
+`minLateralSlipDenominator` (default 1 m/s) for the rigid-support slip angle.
+A tire's `minValidatedSpeed` is the measured speed of its `soilSideForceCurve`
+and only the soil contact reads it.
+Follow the SI/default and live-edit contract in
+[the suspension specification](../../docs/architecture/53-usd-suspension-specification.md#stage-units-and-tire-slip).
+
+Lunar ground that rovers drive on references
+`lunco://components/terrain/soils/lunar_regolith.usda` from its
+`LunCoTerrainAPI` prim. With the standard regolith tire's measured side-force
+curve, wheel contact then runs through `LunCo.Mobility.RegolithWheelContact`
+(sinkage, compaction resistance, soil shear and passive side pressure).
+Structures such as ramps and decks stay rigid supports. `rover_lateral_grip`
+verifies the soil contact against a rigid control.
 
 A separate wheel visual uses one centered `purpose=render` child and a hidden
 proxy through standard `VisibilityAPI`; see `build-vehicle`. Its geometry rest
@@ -265,7 +276,17 @@ reuse an occupied standard joint identity, while its placement and cube
 edge-alignment plans reject ambiguous parent/frame assumptions before the
 proposal reaches the USD owner. Keep the generated plan in one reviewed
 change set. A component bundle may author `PhysicsMassAPI` on its root and
-collision APIs on its geometry, but it does not infer a rigid body or joint;
+collision APIs on its geometry. Under a rigid body, the outermost part prim with
+an authored `physics:mass` owns the total mass of the colliders below it
+(UsdPhysics "parent overrides child"); the mass is spread by their geometry,
+and an authored inertia, principal frame or centre on that part prim is
+rejected. A massed part therefore needs at least one enabled collider: UsdPhysics
+counts only enabled colliders toward a body's mass, so a massed part without one
+contributes nothing, and the `mass-without-collider` lint reports it. An
+explicit `LunCoMassContributionAPI` point mass is the opposite case: it must
+contain no colliders (`mass-contribution-with-collider`). A
+vehicle whose root omits `physics:mass` gets its mass, centre and inertia from
+its parts. The bundle does not infer a rigid body or joint;
 use the explicit body/joint/mount planners when the part is movable. A
 successful Rhai plan is not permission to omit the frame, collider, mass, or
 generation contract.
@@ -943,6 +964,20 @@ the library only reads the production telemetry and diagnostic surfaces. Use
 visible beside physical measurements. Do not add a vehicle-specific acceptance
 helper or change the solver to satisfy a threshold.
 
+For vehicle handling, `planar_motion(entity, axle_offset_m)` reads body-frame
+forward/lateral speed, yaw rate and the sideslip of a point on the forward
+axis; `handling_window`/`handling_add`/`handling_summary` average it into the
+yaw ratio against a kinematic rate, mean/max sideslip and the turn's pivot
+offset, and `heading_change_deg` measures heading wander. The generic
+`lunco://scenarios/tests/vehicle_handling.rhai` scene test runs straight, steady
+turn and braking phases on the vehicle named by its program's
+`rel inputs:subject`; the program authors the manoeuvre and limits as
+`double inputs:` values (`axleOffset`, `wheelbase`, phase throttles and times,
+and the `min*`/`max*` limits) and `string[] inputs:expectedFailures` for a
+negative case. Measure the subject in open, representative ground, set each
+limit from the measurement with margin, and pair the gate with a negative
+fixture such as `crater_cup_comet_low_grip`.
+
 ## 6c. What this engine does NOT read
 
 Before authoring a schema because a DCC offers it, check that the importer
@@ -1013,13 +1048,14 @@ Admission and fixed preparation share the frame diagnostic owner; rejecting a
 frame must publish its diagnostic and hold at the boundary that observes it.
 
 The shared simulation uses Avian's native swept CCD and native contact solver.
-Verify the admitted `SweptCcd` filters: the native default covers static and
-kinematic targets; dynamic-to-dynamic sweeps need explicit admission. Use native
-collision filtering and current collider identities. Verify thin, rotating and
-offset compound contacts through production scenes before accepting behavior.
-
-Physical wheels retain their continuous-collision profile when the CCD field is
-omitted; an explicit `physxRigidBody:enableCCD` boolean is honored. Collider-axis
+Continuous collision resolves per body: `physxRigidBody:enableCCD` (swept CCD
+against every body) and `physxRigidBody:enableSpeculativeCCD`, then the scene's
+`lunco:physics:speculativeByDefault` (speculative only), then the simulator
+setting (speculative on, swept off by default). An authored `false` turns the
+mechanism off for that body; the scene's standard `physxScene:enableCCD = false`
+turns sweeping off for every body. Author `enableCCD = true` on thin or fast bodies;
+the physical wheel component already does. Verify thin, rotating and offset
+compound contacts through production scenes before accepting behavior. Collider-axis
 rotations consume the shared USD geometry orientation in native double
 precision; the visual child narrows that same basis at the rendering boundary.
 Malformed axes and stage conventions reject projection.

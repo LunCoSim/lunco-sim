@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**357 commands** across **63** crates. All documented.
+**360 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -51,7 +51,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Workbench UI & panels**
 
 - [`lunco-ui`](#lunco-ui) (1 command)
-- [`lunco-workbench`](#lunco-workbench) (4 commands)
+- [`lunco-workbench`](#lunco-workbench) (5 commands)
 
 **Scripting & scenarios**
 
@@ -92,7 +92,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Other (source location unknown)**
 
 - [`lunco-assets-datasets`](#lunco-assets-datasets) (4 commands)
-- [`lunco-camera-core`](#lunco-camera-core) (7 commands)
+- [`lunco-camera-core`](#lunco-camera-core) (8 commands)
 - [`lunco-capture`](#lunco-capture) (13 commands)
 - [`lunco-celestial-spatial`](#lunco-celestial-spatial) (3 commands)
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
@@ -130,6 +130,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-core`](#lunco-workbench-core) (18 commands)
 - [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (7 commands)
 - [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (14 commands)
+- [`lunco-workbench-help-ui`](#lunco-workbench-help-ui) (1 command)
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
 - [`lunco-workbench-runtime-ui`](#lunco-workbench-runtime-ui) (6 commands)
 - [`lunco-workbench-window`](#lunco-workbench-window) (3 commands)
@@ -751,16 +752,18 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `CompileFromView`
 
  A view's Compile or Run gesture. The window resolves which class the view
- targets — the class the tab is drilled into, the document's single
- preferred or only candidate, or the user's pick from the class picker —
- and sends the simulation-owned `CompileModel` or `RunActiveModel` with it.
- Automation should send those commands directly with an explicit class.
+ targets — the view's drill pin, the class every tab of the document is
+ drilled into, the document's single preferred or only candidate, or the
+ user's pick from the class picker — and sends the simulation-owned
+ `CompileModel` or `RunActiveModel` with it. Automation should send those
+ commands directly with an explicit class.
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
 
 | Field | Type | Description |
 |---|---|---|
 | `doc_id` | `DocumentId` |  Document the view shows. Unassigned means the active document. |
+| `class` | `Option < String >` |  The class the requesting view is drilled into, so a view of one class  never compiles the class another tab of the document shows. |
 | `run` | `bool` |  Play after compiling, or resume a model that is already current. |
 
 #### `ConfirmClassPicker`
@@ -1171,6 +1174,18 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `intent` | `String` |   |
 | `keys` | `Vec < KeyCode >` |  Alternatives, each using a single physical key. Use command chords for commands. |
+
+#### `SetInterfaceScale`
+
+ Set the interface scale, a multiplier on the operating-system scale
+ factor (`1.0` follows the system). Persists like the Settings ▸
+ Appearance control.
+
+- *defined in:* `crates/lunco-workbench/src/interface_scale.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `scale` | `f32` |   |
 
 #### `SetTheme`
 
@@ -1976,6 +1991,19 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `camera` | `Option < Entity >` |  The camera rig, when the caller does not use the local presentation rig. |
 | `target` | `Entity` |  The entity to follow. |
+
+#### `MoveAvatarToCamera`
+
+ Move the local avatar to another camera's position and view, then observe it.
+
+ The avatar keeps the destination pose as its interactive free-flight or
+ surface view. A control relationship held by the avatar is released.
+
+- *defined in:* `crates/lunco-camera-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `camera` | `Option < Entity >` |  Source camera. Omitted selects the active viewport camera. |
 
 #### `ReturnFromOrbit`
 
@@ -2846,7 +2874,7 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `RestoreModelicaDocument`
 
  Recreate a document from a saved buffer under the reserved identity
- `doc`, with Application lifetime. `dirty` records unsaved edits.
+ `doc`, admitted under `owner`. `dirty` records unsaved edits.
 
 - *defined in:* `crates/lunco-modelica-api/src/load.rs`
 
@@ -2855,6 +2883,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `doc` | `DocumentId` |   |
 | `source` | `String` |   |
 | `origin` | `RestoredOrigin` |   |
+| `owner` | `RestoredOwner` |   |
 | `dirty` | `bool` |   |
 
 #### `ResumeActiveModel`
@@ -2925,6 +2954,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `class` | `String` |   |
 | `source_generation` | `u64` |   |
 | `inputs` | `BTreeMap < String, f64 >` |  Constant finite Real input bindings for this experiment snapshot. |
+| `parameters` | `BTreeMap < String, f64 >` |  Parameter modifications of the solved instance, by top-level scalar  parameter name: the same effect as `extends <class>(name = value, ...)`.  Structural (`Evaluate = true`) parameters are applied at translation.  Every name must be a parameter of the class and every value valid for  its declared type (a whole number for an Integer, 0 or 1 for a  Boolean); anything else fails the run. A name cannot be both an input  and a parameter. |
 | `t_start` | `f64` |   |
 | `t_end` | `f64` |   |
 | `dt` | `f64` |   |
@@ -4458,6 +4488,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `hud` | `Option < u64 >` |  Omission selects the primary HUD, creating it on first use. |
 | `visible` | `Option < bool >` |   |
 | `signals` | `Option < Vec < SignalGridEntry > >` |   |
+| `choices` | `Option < Vec < SignalGridEntry > >` |  Limit the Parameters picker to these channels, such as one selected  object's. An empty list restores the full catalog. |
 | `columns` | `Option < u32 >` |  One or two columns, at most the selected parameter count. |
 | `width` | `Option < f32 >` |  Card dimensions in logical pixels, including its frame. |
 | `height` | `Option < f32 >` |   |
@@ -4929,6 +4960,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `anchor` | `String` |  The `HelpAnchors` key of the widget to highlight (e.g. `"twin_browser"`). |
 | `text` | `String` |  Optional caption shown in the callout. Empty = no caption text. |
 
+### `lunco-workbench-help-ui` <a id="lunco-workbench-help-ui"></a>
+
+#### `OpenPerspectiveHelp`
+
+ Open the help popup for the active perspective. Bound to the
+ `workbench.help` shortcut and the View → Perspectives help action.
+
+- *defined in:* `crates/lunco-workbench-help-ui/src/lib.rs`
+- *fields:* none — call with `OpenPerspectiveHelp` (no params)
+
 ### `lunco-workbench-perf-ui` <a id="lunco-workbench-perf-ui"></a>
 
 #### `TogglePerfHud`
@@ -5193,7 +5234,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 357 commands from the runtime schema; scanned 1160 .rs files for docs (0 parse failure(s) skipped).
+<!-- 360 commands from the runtime schema; scanned 1174 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
 -->

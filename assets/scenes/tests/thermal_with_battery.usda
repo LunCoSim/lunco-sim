@@ -2,87 +2,66 @@
 (
     defaultPrim = "ThermalWithBatteryTest"
     upAxis = "Y"
-    metersPerUnit = 1
+    metersPerUnit = 1.0
 )
-
-# THE COUPLED PATH: thermal AND electrical islands coexist and the heat wire
-# flows from the solved electrical DAE into the solved thermal DAE.
-#
-# With `power = "battery"` AND `thermal = "basic"` selected, the rover carries
-# BOTH a rover-root network (Battery + motors) and a `Scope "Thermal"` (heat
-# loads + masses + radiators). They compile to TWO separate generated models.
-# Each motor's solved `outputs:heat` (from the electrical DAE) is connected
-# directly to the thermal DAE as a causal SimConnection. This scene proves both
-# islands compile independently and the cross-domain member wire still lands.
-#
-#   target/debug/luncosim test --scene scenes/tests/thermal_with_battery.usda
 
 def Xform "ThermalWithBatteryTest" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
     kind = "assembly"
-    doc = "Thermal and electrical islands coexist; cross-domain heat wire flows."
+    doc = "Coupled electrical and thermal islands. With power = battery and thermal = basic the rover carries a rover-root electrical network and a Thermal network that compile to two generated models; each motor's solved heat output and the battery's dissipation cross to the thermal model as causal connections."
     prepend apiSchemas = ["LunCoCatalogAPI"]
 )
 {
     uniform bool lunco:spawnable = false
-
     def Cube "Ground" (
         prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
     )
     {
         double size = 1.0
-        double3 xformOp:translate = (0, -0.5, 0)
+        double3 xformOp:translate = (0.0, -0.5, 0.0)
         double3 xformOp:scale = (200.0, 1.0, 200.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-        color3f[] primvars:displayColor = [(0.4, 0.4, 0.45)]
+        color3f[] primvars:displayColor = [(0.4000000059604645, 0.4000000059604645, 0.44999998807907104)]
         bool physics:collisionEnabled = true
         rel material:binding:physics = </ThermalWithBatteryTest/PhysicsMaterials/Friction_1_0>
     }
-
     over "Sun"
     {
         double3 xformOp:rotateXYZ = (-35.0, 40.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
     }
-
     def Camera "Avatar" (
         prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"]
     )
     {
+        uniform bool lunco:avatar = true
+        double3 lunco:cameraLookAt = (0.0, 1.6, 0.0)
+        double3 xformOp:translate = (7.0, 5.0, 8.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
         def "Controls" (
             prepend references = @lunco://vessels/control_profiles.usda@</AvatarControls>
         )
         {
         }
-        uniform bool lunco:avatar = true
-        double3 lunco:cameraLookAt = (0.0, 1.6, 0.0)
-        double3 xformOp:translate = (7.0, 5.0, 8.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
     }
-
     def Xform "Rover" (
         prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
-        variants = {
-            string power = "battery"
-            string thermal = "basic"
-        }
+        variants = { string "power" = "battery"; string "thermal" = "basic" }
     )
     {
-        double3 xformOp:translate = (0, 1.6, 0)
+        double3 xformOp:translate = (0.0, 1.6, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-
-        # A small battery so the electrical island has a real source to solve.
-        over "Battery"
+        over "Battery" (
+            doc = "A small battery so the electrical island has a real source to solve."
+        )
         {
-            float inputs:capacity = 5.0
-            float inputs:soc_init = 0.9
+            double inputs:capacity = 5.0
+            double inputs:soc_init = 0.9
         }
     }
-
     def Scope "Scenario"
     {
         custom string lunco:scenario = "thermal-with-battery"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

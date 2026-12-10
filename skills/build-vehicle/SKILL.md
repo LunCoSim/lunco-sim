@@ -200,8 +200,12 @@ def Xform "MyRover" (
   Skid, Ackermann, crab, and independent-wheel modes are programs that publish
   different named outputs; they are not Rust type dispatch.
 - Wheel→port wiring is a USD connection: each wheel connects
-  `float inputs:drive.connect` and, where applicable, a heading-joint input to
-  an authored `float outputs:<port>` on the controller/network boundary.
+  `double inputs:drive.connect` and, where applicable, a heading-joint input to
+  an authored `double outputs:<port>` on the controller/network boundary.
+- Program ports (`inputs:`, `outputs:`, `parameters:` on Modelica and Rhai
+  programs and their relays) are `double`, the type of a Modelica `Real`; a
+  connection requires both ends to agree (`connection-source-type-mismatch`).
+  Schema-owned shader and UsdLux inputs keep their schema types.
 
 ## Wheel physics: one parameter set, two realizations
 
@@ -318,8 +322,10 @@ setpoint, measured joint angles, and rendered boresight together after a full
 scene reload.
 
 For a fixed photovoltaic deck, there is no tracker controller to tune. Reference
-`components/power/solar_panel.usda` once, author its `inputs:area` and placement
-on the rover, use the component's +Y normal unless a different face is explicit,
+`components/power/solar_panel.usda` once, size it to the deck (override
+`PanelFrame`/`PanelSurface` scale and the `Environment` probe points, then set
+`parameters:area` to the cell surface; `battery_mounts.rhai` checks they agree)
+and place it a few centimetres above the chassis top, use the component's +Y normal unless a different face is explicit,
 connect its `connectors:p` to the battery, and include both
 in the rover-root `CollectionAPI:components` collection with the driven loads. Keep the panel's
 visual frame and cell surface under that same mounted component; do not add a
@@ -392,16 +398,17 @@ from an exemplar — that is the intended way to extend, not a Rust change.
   port-name-agnostic throughout: each listens to its `lunco:drivePort` (or
   the index-parity default, even ⇒ drive_left / odd ⇒ drive_right); a drive
   law is a VEHICLE-level component that writes those ports by name.
-- `power` = **infinite | battery** — does driving cost anything. `infinite`
-  is an EMPTY variant (absence of a battery = today's drive-forever default);
-  `battery` references reusable battery and motor parts, authors their connector
+- `power` = **battery | infinite** — does driving cost anything. `battery`
+  is the default selection on every rover that has the axis; `infinite`
+  replaces the pack with an ideal rail for traction studies and must be
+  selected explicitly by the scene that wants it. `battery` references reusable battery and motor parts, authors their connector
   topology in the rover file, and lists the actual part paths in a standard
   `CollectionAPI:components` on the rover root. Runtime projects that
   collection as one acausal electrical DAE, with drive commands entering as
   scalar domain-boundary inputs. Brownout
   and current limiting are equations and therefore belong in the projected
   Modelica island. Production Rhai must never scale drive ports per tick.
-- `thermal` = **none | basic** — do the motors have temperatures. `none` is
+- `thermal` = **none | basic** — do the motors and battery have temperatures. `none` is
   EMPTY; `basic` authors a `Scope "Thermal"` with its own
   `CollectionAPI:components`, compiled to a SEPARATE generated DAE from
   rover-root network. Each driven motor gets one `MotorHeatLoad` (from
@@ -410,7 +417,14 @@ from an exemplar — that is the intended way to extend, not a Rust change.
   `SimConnection`). The acausal `connectors:port` edges stay inside the thermal
   collection (heat balance per bank). This compiles and publishes
   `motor_temp_left`/`motor_temp_right` (K) REGARDLESS of the `power` variant —
-  thermal is decoupled from electrical. See
+  thermal is decoupled from electrical. Radiators reject heat to a
+  `LunarRadiativeSink` part fed by an environment probe in the same scope
+  (regolith at its Sun-elevation temperature over half the view, 3 K sky over
+  the rest), wired to each radiator's `inputs:sink_temperature_k`. The battery
+  has its own `BatteryHeat` → `BatteryThermal` (45 kJ/K) → `BatteryRadiator`
+  chain publishing `battery_temp` (K). Its `Thermal.inputs:battery_heat` is
+  connected to `Battery.outputs:heat_w` from the `power = battery` variant
+  (an `over "Thermal"` there), so the ideal source leaves it at 0 W. See
   `docs/architecture/34-scenario-and-multidomain.md`. Exemplar:
   rocker_bogie (6 motors), skid_rover (4), six_wheel_rover (6).
 

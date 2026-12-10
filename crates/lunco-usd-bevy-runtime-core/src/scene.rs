@@ -840,6 +840,55 @@ pub(crate) fn on_scene_transition_completed(
     }
 }
 
+/// The stable source subject of a scene transition. Mount-local Twin
+/// authorities become their source identity; an unresolvable Twin address is
+/// reported generically rather than leaking the authority.
+pub fn stable_scene_transition_subject(
+    transition: &SceneTransition,
+    roots: Option<&lunco_assets_core::TwinRoots>,
+) -> String {
+    let internal_subject = match transition {
+        SceneTransition::Load { path, .. }
+        | SceneTransition::Restart { path, .. }
+        | SceneTransition::RuntimeReset { path, .. } => path.clone(),
+        transition => format!("{transition:?}"),
+    };
+    lunco_assets_core::asset_path::source_uri_for_address(&internal_subject, roots).unwrap_or_else(
+        |_| {
+            if lunco_assets_core::parse_twin_uri(&internal_subject).is_some() {
+                "Twin scene".to_owned()
+            } else {
+                internal_subject
+            }
+        },
+    )
+}
+
+/// The stable `(subject, detail)` of a failed scene transition, exactly as the
+/// `scene-load-failed` runtime fault reports it. Consumers that match failures
+/// against authored addresses use this instead of the mount-local raw event.
+pub fn stable_scene_transition_failure(
+    transition: &SceneTransition,
+    error: &str,
+    roots: Option<&lunco_assets_core::TwinRoots>,
+) -> (String, String) {
+    let subject = stable_scene_transition_subject(transition, roots);
+    let internal_twin = match transition {
+        SceneTransition::Load { path, .. }
+        | SceneTransition::Restart { path, .. }
+        | SceneTransition::RuntimeReset { path, .. } => lunco_assets_core::parse_twin_uri(path),
+        _ => None,
+    };
+    let detail = match (internal_twin, lunco_assets_core::parse_twin_uri(&subject)) {
+        (Some((authority, _)), Some((source_identity, _))) if authority != source_identity => {
+            stable_source_detail(error, roots)
+        }
+        (Some(_), _) => "Twin scene failed to load. See application logs for details.".into(),
+        _ => error.to_owned(),
+    };
+    (subject, detail)
+}
+
 pub(crate) fn on_scene_transition_failed(
     trigger: On<SceneTransitionFailed>,
     mut coordinator: ResMut<SceneTransitionCoordinator>,
@@ -849,32 +898,9 @@ pub(crate) fn on_scene_transition_failed(
 ) {
     if coordinator.fail(trigger.event().id) {
         let event = trigger.event();
-        let internal_subject = match &event.transition {
-            SceneTransition::Load { path, .. }
-            | SceneTransition::Restart { path, .. }
-            | SceneTransition::RuntimeReset { path, .. } => path.clone(),
-            transition => format!("{transition:?}"),
-        };
         let roots = roots.as_deref();
-        let subject =
-            lunco_assets_core::asset_path::source_uri_for_address(&internal_subject, roots)
-                .unwrap_or_else(|_| {
-                    if lunco_assets_core::parse_twin_uri(&internal_subject).is_some() {
-                        "Twin scene".to_owned()
-                    } else {
-                        internal_subject.clone()
-                    }
-                });
-        let detail = match (
-            lunco_assets_core::parse_twin_uri(&internal_subject),
-            lunco_assets_core::parse_twin_uri(&subject),
-        ) {
-            (Some((authority, _)), Some((source_identity, _))) if authority != source_identity => {
-                stable_source_detail(&event.error, roots)
-            }
-            (Some(_), _) => "Twin scene failed to load. See application logs for details.".into(),
-            _ => event.error.clone(),
-        };
+        let (subject, detail) =
+            stable_scene_transition_failure(&event.transition, &event.error, roots);
         faults.raise("scene-load-failed", None, &subject, &detail);
         lunco_core::trigger_runtime_error(
             &mut commands,

@@ -558,7 +558,7 @@ pub(super) fn render_empty_menu(
     });
     ui.separator();
     if ui
-        .button("⎚ Fit all (F)")
+        .button("Fit all (F)")
         .on_hover_text("Zoom and pan to fit the whole diagram in view")
         .clicked()
     {

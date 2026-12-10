@@ -88,6 +88,19 @@ pub struct SetCameraLookAt {
     pub target: Vec3,
 }
 
+/// Move the local avatar to another camera's position and view, then observe it.
+///
+/// The avatar keeps the destination pose as its interactive free-flight or
+/// surface view. A control relationship held by the avatar is released.
+#[Command(default, window)]
+pub struct MoveAvatarToCamera {
+    /// Source camera. Omitted selects the active viewport camera.
+    #[sync_local]
+    #[serde(default)]
+    #[reflect(default)]
+    pub camera: Option<Entity>,
+}
+
 /// Atomically tune a live subject-follow rig without rebinding its subject.
 #[Command(default, window)]
 pub struct SetCameraFollow {

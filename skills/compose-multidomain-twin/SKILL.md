@@ -58,6 +58,8 @@ already implemented from what is merely not yet composed for this mission.
    target checkout.
 2. Inventory `assets/vessels/`, `assets/components/`, `assets/models/`,
    `assets/scenes/`, and `assets/scenarios/` with `rg --files`.
+   For a plant, factory or ISRU process, start from `assets/models/LunCo/Process/`
+   and [`author-modelica-system`](../author-modelica-system/SKILL.md).
 3. Select the closest **production** exemplar: read its reusable asset, its
    composing scene, and its authored test. A tutorial or demo may explain an
    idea but is not automatically the production contract.
@@ -326,7 +328,7 @@ def Xform "Lander" (PhysicsRigidBodyAPI …, CollectionAPI:components) # body + 
         float inputs:altitude.connect     = </Lander.outputs:position_y>
         float inputs:descent_rate.connect = </Lander.outputs:velocity_y>
         # Consume the battery output at its authored USD path.
-        float inputs:engine_enable.connect = </Lander/Battery.outputs:soc_out>
+        double inputs:engine_enable.connect = </Lander/Battery.outputs:soc_out>
         float inputs:g = 1.62                                           # only if the Modelica contract declares a runtime input
     }
     def Scope "Therm" (prepend apiSchemas = ["LunCoProgramAPI"]) {
@@ -588,9 +590,11 @@ topology-derived member aliases selected by the authored synthesizer—is publis
 telemetry declarations are projected. Keep this lifecycle ordering intact: a compile-pending
 wrapper is assembly state, not a missing-port fallback, and live values still come only from
 `SimComponent.outputs`. Deferred compile intent coalesces by exact source owner,
-participant and class across interleaved participants; a class change for the same
-participant preserves its ordered replacement boundary. Certification still
-requires the exact admitted construction session.
+participant and class across interleaved participants. A scene participant keeps the class
+its USD owner chose: a Compile or Run from a document view may re-apply that class, but a
+different class (for example a drilled-in nested network class) is rejected without touching
+the running session, and Reset/Restart of a scene participant is rejected because it runs on
+the scene clock. Certification still requires the exact admitted construction session.
 
 ## Handoff report
 

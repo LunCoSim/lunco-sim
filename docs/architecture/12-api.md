@@ -21,8 +21,10 @@ construction before triggering an event. This catches numeric overflow introduce
 by narrowing inside tagged enums or opaque native vectors. Every `Entity` input
 must resolve through the global registry; unknown IDs reject without falling
 through to process-local entity bits. Peer serialization similarly rejects an
-entity without a global identity. The explicit `sync_local` role substitutes the
-local placeholder at that boundary.
+entity without a global identity. The explicit `sync_local` role is a peer-wire
+rule: `globalize_command_ids_value` sends the placeholder and
+`resolve_peer_command_ids_value` receives it, while local callers (API and
+script commands) resolve a `sync_local` field like any other entity.
 
 `ScheduleInventory` (owner `lunco-api`) reports the structure of every built
 schedule: system count, exclusive and main-thread-only systems by name, deferred
@@ -37,7 +39,8 @@ Together with `CosimStatus` participant sizes they describe what each frame is
 asked to do, separately from how long it takes.
 
 `EnginePerformance` exposes the core runtime's bounded render-frame history,
-latest FPS/frame diagnostics, retained capacity and process-scoped sample counter.
+latest FPS/frame diagnostics, process and GPU memory (`()` when unmeasurable),
+retained capacity and process-scoped sample counter.
 Use this render-cadence query for frame distributions, including while simulation
 is paused. `PhysicsPerformance` reports completed native physics steps;
 `SimulationTimingProfile` reports fixed-loop service and retained demand. Their
@@ -141,7 +144,7 @@ Queries return structured data from the simulation. They use the same `POST /api
 | `GetPhysicsEscapeGuardSettings` | `{}` | Read system, project, and Twin finite-world escape settings and the effective value and source. |
 | `GetTelemetryChannelLimitSettings` | `{}` | Read system, project, and Twin telemetry channel limits, the effective limit and source, and the limit the producers apply (`runtime`, `runtime_source`). |
 | `ListSpawnCatalog` | `{}` | List authored spawnable USD entries, including their standard `doc` description, provenance, and spawn source. |
-| `ListUsdAssetMetadata` | `{}` | List the scanned USD metadata projection used by the Scenarios menu and scripts; `ready` distinguishes an incomplete asynchronous scan from an empty result, while each settled entry reports `read_ok`, `parse_ok`, and any corresponding error. |
+| `ListUsdAssetMetadata` | `{prefix?}` | List the scanned USD metadata projection used by the Scenarios menu and scripts. An optional `prefix` keeps only entries whose asset path starts with it; `count` is the returned entry count and `total` counts every scanned entry. `ready` distinguishes an incomplete asynchronous scan from an empty result, while each settled entry reports `read_ok`, `parse_ok`, and any corresponding error. |
 | `ListLibrary` | `{"cursor": u64, "limit": u64, "filter": {...}}` | Search and list classes from admitted Modelica source libraries. |
 | `ListCompileCandidates` | `{"doc_id": u64}` | List all non-package classes in a document that can be compiled. |
 | `QueryExperimentBounds` | `{"doc_id": u64, "class": string?}` | Resolve simulation bounds (start, end, dt) for a class. |

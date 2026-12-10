@@ -19,8 +19,8 @@ def Xform "PreviewDomainIsolation" (
     {
         uniform token collection:components:expansionRule = "explicitOnly"
         rel collection:components:includes = [</PreviewDomainIsolation/Network/Battery>, </PreviewDomainIsolation/Network/Panel>]
-        float outputs:voltage
-        float outputs:voltage.connect = </PreviewDomainIsolation/Network/Battery.outputs:terminal_voltage_v>
+        double outputs:voltage
+        double outputs:voltage.connect = </PreviewDomainIsolation/Network/Battery.outputs:terminal_voltage_v>
         def Xform "Battery" (
             prepend references = @lunco://components/power/battery.usda@</Battery>
         )

@@ -479,9 +479,12 @@ line, emits the verdict on `channel` — which is what sets `luncosim test`'s ex
 code — and raises a toast. Call it once after assertions. For a test that
 intentionally loads a scene expected to fail, call
 `expect_scene_load_failure(path, detail_contains)` before the verdict and call
-`load_scene(path)` after it. The runner keeps the result open until it observes
-that exact typed transition outcome and verifies the failed mount released its
-load and admission state. Use `fail_fast` for setup failures (a `find` that returned -1, the
+`load_scene(path)` after it. Name Twin scenes by their stable source address
+(`twin://uuid-<hex>/<path>` when the manifest declares a `uuid`,
+`twin://<twin-name>/<path>` otherwise), never a
+mount authority; the runner matches the path and detail in that stable form.
+It keeps the result open until it observes that exact typed transition outcome
+and verifies the failed mount released its load and admission state. Use `fail_fast` for setup failures (a `find` that returned -1, the
 wrong scene) so a broken run stops on tick one instead of ticking silently to
 the limit.
 
@@ -665,7 +668,7 @@ the very authoring the test exists to check.
   geometry or downstream behavior.
 - **Keep the producer in the connection path.** A battery's `soc_out` belongs to
   the Battery prim. When another solver consumes it, author
-  `float inputs:engine_enable.connect = </Rover/Battery.outputs:soc_out>` on the
+  `double inputs:engine_enable.connect = </Rover/Battery.outputs:soc_out>` on the
   consumer. The generated network projection resolves that member output to its
   solver wrapper; do not invent a vessel-level SOC port or use a fallback value.
   A script may read an intentionally published network boundary, but that

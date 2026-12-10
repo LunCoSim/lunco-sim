@@ -10,7 +10,7 @@ what they are so the spawn palette and text search expose a stable category:
 - `mounting/` for plug/socket examples and mounting hardware
 - `interfaces/` for explicit port-contract boundaries, such as the
   double/single precision adapters
-- `terrain/` for reusable terrain fixtures
+- `terrain/` for reusable terrain fixtures and soils (`terrain/soils/lunar_regolith.usda`, referenced by `LunCoTerrainAPI` grounds)
 
 A part owns its intrinsic model, ports, geometry, and mount frames. It does not
 name a battery, host vehicle, or mission. The parent USD assembly owns those

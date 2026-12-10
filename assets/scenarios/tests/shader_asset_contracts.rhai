@@ -56,6 +56,7 @@ fn empty_usd_lint_facts(shader_interface) {
     facts.collision_groups = [];
     facts.prims = [];
     facts.runtime_connections = [];
+    facts.runtime_connection_contracts = [];
     facts.runtime_port_collisions = [];
     facts.runtime_joints = [];
     facts.control_bindings = [];
@@ -70,6 +71,9 @@ fn empty_usd_lint_facts(shader_interface) {
     facts.invalid_wheel_attachments = [];
     facts.collision_enabled_without_api = [];
     facts.telemetry_declarations = [];
+    facts.mass_parts = [];
+    facts.site_gravity_anchors = [];
+    facts.celestial_bodies = [];
     facts.shader_interfaces = [shader_interface];
     let stage = #{};
     stage.meters_per_unit_authored = true;
@@ -191,7 +195,7 @@ fn on_tick(me, ctx) {
         #{ name: "v_scale", type: "F32" },
     ], this.preflight.reports) { failures.push(failure); }
     for failure in schema_checks("lunco://shaders/terrain_layered.wesl", [
-        #{ name: "micro_albedo", type: "F32" },
+        #{ name: "regolith_detail_on", type: "F32" },
         #{ name: "weight_albedo", type: "F32" },
         #{ name: "weight_mineral", type: "F32" },
         #{ name: "weight_rough", type: "F32" },
@@ -206,12 +210,18 @@ fn on_tick(me, ctx) {
         #{ name: "terrain_geometry_on", type: "F32" },
     ], this.preflight.reports) { failures.push(failure); }
     for failure in schema_checks("lunco://shaders/terrain_geomorph.wesl", [
-        #{ name: "micro_albedo", type: "F32" },
+        #{ name: "regolith_detail_on", type: "F32" },
         #{ name: "weight_albedo", type: "F32" },
         #{ name: "map_texel_size_m", type: "F32" },
         #{ name: "derived_surface_on", type: "F32" },
         #{ name: "authored_surface_on", type: "F32" },
         #{ name: "terrain_geometry_on", type: "F32" },
+    ], this.preflight.reports) { failures.push(failure); }
+    for failure in schema_checks("lunco://shaders/regolith.wesl", [
+        #{ name: "regolith_detail_on", type: "F32" },
+        #{ name: "detail_tile_size_m", type: "F32" },
+        #{ name: "detail_albedo_mean", type: "F32" },
+        #{ name: "roughness", type: "F32" },
     ], this.preflight.reports) { failures.push(failure); }
     for failure in schema_checks("lunco://shaders/terrain_debug.wesl", [
         #{ name: "mode", type: "F32" },

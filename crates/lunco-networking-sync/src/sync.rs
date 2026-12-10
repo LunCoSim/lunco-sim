@@ -52,7 +52,7 @@ use lunco_networking_core::session::SnapshotSample;
 use lunco_spatial::ActivePhysicsFrame;
 
 use lunco_api::executor::{
-    authz_target_gids_value, globalize_command_ids_value, resolve_command_ids_value,
+    authz_target_gids_value, globalize_command_ids_value, resolve_peer_command_ids_value,
 };
 use lunco_api::registry::ApiEntityRegistry;
 use lunco_api_codec::{value_from_json, value_to_json};
@@ -1163,7 +1163,7 @@ pub fn apply_sync_command(
         // side's `globalize_command_ids`.
         {
             let entity_registry = world.resource::<ApiEntityRegistry>();
-            if let Err(error) = resolve_command_ids_value(
+            if let Err(error) = resolve_peer_command_ids_value(
                 &mut params,
                 registration.type_id(),
                 &type_reg,
