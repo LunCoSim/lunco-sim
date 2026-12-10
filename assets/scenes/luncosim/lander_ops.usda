@@ -30,6 +30,7 @@ def Xform "LanderTest" (
     }
     def Plane "Ground" (
         prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
+        prepend references = @lunco://components/terrain/soils/lunar_regolith.usda@</Soil>
     )
     {
         token lunco:terrain:surfaceRole = "flat-site"

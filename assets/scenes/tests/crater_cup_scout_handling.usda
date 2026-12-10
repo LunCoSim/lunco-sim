@@ -1,0 +1,46 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    prepend references = @lunco://scenes/luncosim/crater_cup.usda@</World>
+    doc = "Crater Cup Scout (skid-steer rover, regolith tire) on the soil-backed Crater Cup ground: straight run, steady skid turn and braking stop through the generic vehicle-handling acceptance."
+)
+{
+    def Xform "Judge"
+    {
+        def Scope "HandlingTest" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/vehicle_handling.rhai@
+            custom rel inputs:subject = </World/Scout>
+            custom double inputs:settleTime = 1.0
+            custom double inputs:straightThrottle = 0.6
+            custom double inputs:straightTime = 6.0
+            custom double inputs:turnThrottle = 0.4
+            custom double inputs:turnSteer = 0.6
+            custom double inputs:turnTime = 8.0
+            custom double inputs:brakeTime = 6.0
+            custom double inputs:minSpeed = 0.6
+            custom double inputs:maxStraightHeadingDeg = 3.0
+            custom double inputs:maxStraightSideslipDeg = 2.0
+            custom double inputs:minTurnYawRate = 0.1
+            custom double inputs:minYawRatio = 0.0
+            custom double inputs:maxTurnSideslipDeg = 20.0
+            custom double inputs:maxStopTime = 2.5
+            custom double inputs:maxBrakeHeadingDeg = 3.0
+            custom double inputs:axleOffset = 0.0
+            custom double inputs:wheelbase = 0.0
+            custom double inputs:maxPivotOffset = 1.225
+        }
+    }
+    over "Scout"
+    {
+        custom double3 xformOp:translate = (-12.0, 1.05, 78.0)
+    }
+}

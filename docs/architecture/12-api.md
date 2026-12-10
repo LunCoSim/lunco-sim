@@ -144,7 +144,7 @@ Queries return structured data from the simulation. They use the same `POST /api
 | `GetPhysicsEscapeGuardSettings` | `{}` | Read system, project, and Twin finite-world escape settings and the effective value and source. |
 | `GetTelemetryChannelLimitSettings` | `{}` | Read system, project, and Twin telemetry channel limits, the effective limit and source, and the limit the producers apply (`runtime`, `runtime_source`). |
 | `ListSpawnCatalog` | `{}` | List authored spawnable USD entries, including their standard `doc` description, provenance, and spawn source. |
-| `ListUsdAssetMetadata` | `{}` | List the scanned USD metadata projection used by the Scenarios menu and scripts; `ready` distinguishes an incomplete asynchronous scan from an empty result, while each settled entry reports `read_ok`, `parse_ok`, and any corresponding error. |
+| `ListUsdAssetMetadata` | `{prefix?}` | List the scanned USD metadata projection used by the Scenarios menu and scripts. An optional `prefix` keeps only entries whose asset path starts with it; `count` is the returned entry count and `total` counts every scanned entry. `ready` distinguishes an incomplete asynchronous scan from an empty result, while each settled entry reports `read_ok`, `parse_ok`, and any corresponding error. |
 | `ListLibrary` | `{"cursor": u64, "limit": u64, "filter": {...}}` | Search and list classes from admitted Modelica source libraries. |
 | `ListCompileCandidates` | `{"doc_id": u64}` | List all non-package classes in a document that can be compiled. |
 | `QueryExperimentBounds` | `{"doc_id": u64, "class": string?}` | Resolve simulation bounds (start, end, dt) for a class. |

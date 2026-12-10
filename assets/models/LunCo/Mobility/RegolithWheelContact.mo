@@ -42,8 +42,11 @@ model RegolithWheelContact
   Real treadLimit(unit="N");
   Real longitudinalSlip(unit="m/s");
   Real sideSlip(unit="m/s");
-  Real mobilizedLongitudinal;
-  Real mobilizedLateral;
+  Real slipSpeed(unit="m/s") "Magnitude of the tread slip-velocity vector";
+  Real mobilizedShear "Shear mobilized by the resultant slip displacement";
+  Real mobilizedLateral "Lateral displacement that mobilizes passive side pressure";
+  Real longitudinalShare "Slip direction cosine along the wheel heading";
+  Real lateralShare "Slip direction cosine across the wheel heading";
   Real blend;
   Real rootKp;
   Real soilSide(unit="N");
@@ -86,15 +89,23 @@ equation
   treadLimit = min(shearCapacity, treadFriction*patchLoad);
   longitudinalSlip = treadVelocity-longitudinalVelocity;
   sideSlip = -lateralVelocity;
-  mobilizedLongitudinal = 1-exp(-abs(longitudinalSlip)*length/(shearLength*renewalSpeed));
+  // Janosi-Hanamoto shear follows the resultant slip displacement, and the
+  // tread shear stress acts along the slip-velocity vector. A wheel that spins
+  // while sliding sideways therefore turns its shear toward the rolling
+  // direction instead of holding the full side resistance; pure longitudinal
+  // or pure lateral slip reduces to the one-dimensional law.
+  slipSpeed = sqrt(longitudinalSlip^2 + sideSlip^2);
+  mobilizedShear = 1-exp(-slipSpeed*length/(shearLength*renewalSpeed));
   mobilizedLateral = 1-exp(-abs(sideSlip)*length/(shearLength*renewalSpeed));
+  longitudinalShare = if noEvent(slipSpeed > 0) then abs(longitudinalSlip)/slipSpeed else 0;
+  lateralShare = if noEvent(slipSpeed > 0) then abs(sideSlip)/slipSpeed else 0;
   blend = min(1, carriageSpeed/measuredSpeed)^2*(3-2*min(1, carriageSpeed/measuredSpeed));
   rootKp = tan(0.7853981633974483 + frictionAngle/2);
-  soilSide = min(treadLimit, shearCapacity*mobilizedLateral);
+  soilSide = min(treadLimit, shearCapacity*mobilizedShear)*lateralShare;
   passiveSide = share*length*sinkage*rootKp*
     (0.5*effectiveUnitWeight*sinkage*rootKp + 2*cohesion)*mobilizedLateral;
   measuredSide = patchLoad*sideForceRatio;
-  longitudinalDemand = noEvent(sign(longitudinalSlip))*treadLimit*mobilizedLongitudinal;
+  longitudinalDemand = noEvent(sign(longitudinalSlip))*treadLimit*mobilizedShear*longitudinalShare;
   lateralDemand = noEvent(sign(sideSlip))*((1-blend)*soilSide + blend*min(treadLimit,measuredSide));
   // The measured force is total resistance. Only its part beyond admissible tread
   // shear is assigned to soil displacement, so it is never added twice.

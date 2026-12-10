@@ -19,6 +19,7 @@ over "Tire" (
     float lunco:tire:minValidatedSpeed = 1.0700000524520874
     rel material:binding = </Tire/TireLook>
     color3f[] primvars:displayColor = [(0.30000001192092896, 0.30000001192092896, 0.30000001192092896)]
+    double2[] lunco:tire:soilSideForceCurve = [(0.0, 0.0), (5.0, 0.24496), (10.0, 0.37195), (15.0, 0.481), (25.0, 0.517), (40.0, 0.533), (65.0, 0.809), (85.0, 1.266), (90.0, 1.107)]
     def Material "TireLook"
     {
         token outputs:surface

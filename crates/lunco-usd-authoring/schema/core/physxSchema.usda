@@ -57,6 +57,9 @@ class "PhysxVehicleAPI"
     float physxVehicle:minPassiveLongitudinalSlipDenominator = 0 (
         doc = "Minimum longitudinal slip denominator without drive or brake torque, in stage distance units per second. Positive, or zero for the standard resolved default 4 m/s when no deprecated denominator opinion is authored."
     )
+    float physxVehicle:minLateralSlipDenominator = 0 (
+        doc = "Minimum lateral slip denominator: the slip angle is atan(lateral speed / max(longitudinal speed, wheel rolling speed, this value)) on supports without authored soil. In stage distance units per second. Positive, or zero for the standard resolved default 1 m/s."
+    )
 }
 
 class "PhysxVehicleWheelAPI" (

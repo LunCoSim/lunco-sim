@@ -230,3 +230,105 @@ fn system_acceptance(evidence) {
     }
     #{ ok: errors.len() == 0, kind: "physics_system_acceptance", errors: errors, evidence: evidence }
 }
+
+/// Planar motion of a vehicle body this tick, read from the rigid-body ports.
+/// `forward_mps` and `lateral_mps` are body-frame speeds; `yaw_rate_radps` is
+/// the angular rate about the body up axis. `axle_offset_m` places the point
+/// whose sideslip is measured on the body forward axis (negative behind the
+/// centre): an unsteered axle for an Ackermann vehicle, zero for a skid-steer
+/// pivot. `sideslip_rad` is that point's velocity angle off the heading, so a
+/// gripping axle reads near zero and a drifting one grows with the slide.
+fn planar_motion(entity, axle_offset_m) {
+    if entity == () || entity < 0 {
+        return evidence_error("planar_motion requires a registered entity id");
+    }
+    let v = velocity3(entity);
+    let forward = world_forward3(entity);
+    let right = world_right3(entity);
+    let up = world_up3(entity);
+    let wx = get(entity, "angvel_x");
+    let wy = get(entity, "angvel_y");
+    let wz = get(entity, "angvel_z");
+    if v == () || forward == () || right == () || up == () || wx == () || wy == () || wz == () {
+        return evidence_error("entity has no readable rigid-body velocity or orientation");
+    }
+    let w = vec3(wx, wy, wz);
+    let axle_velocity = vadd(v, vcross(w, vscale(forward, axle_offset_m)));
+    let forward_mps = vdot(v, forward);
+    let lateral_mps = vdot(axle_velocity, right);
+    #{
+        ok: true,
+        kind: "planar_motion",
+        forward_mps: forward_mps,
+        lateral_mps: lateral_mps,
+        yaw_rate_radps: vdot(w, up),
+        sideslip_rad: atan(lateral_mps, forward_mps.abs()),
+        forward: vec3_array(forward),
+    }
+}
+
+/// An empty handling window for `handling_add`/`handling_summary`.
+fn handling_window() {
+    #{ kind: "handling_window", samples: 0, speed: 0.0, yaw: 0.0, yaw_sign: 0.0, lateral: 0.0,
+       kinematic_samples: 0, kinematic_yaw: 0.0, sideslip: 0.0, max_sideslip: 0.0 }
+}
+
+/// Add one `planar_motion` sample. `kinematic_yaw_radps` is the yaw rate the
+/// vehicle's steering geometry commands at the sample speed, or () when the
+/// fixture has no kinematic reference (for example a skid-steer pivot).
+fn handling_add(window, motion, kinematic_yaw_radps) {
+    if motion == () || motion.ok != true { return window; }
+    window.samples += 1;
+    window.speed += motion.forward_mps.abs();
+    window.yaw += motion.yaw_rate_radps.abs();
+    window.yaw_sign += motion.yaw_rate_radps;
+    window.lateral += motion.lateral_mps;
+    window.sideslip += motion.sideslip_rad.abs();
+    window.max_sideslip = max(window.max_sideslip, motion.sideslip_rad.abs());
+    if kinematic_yaw_radps != () {
+        window.kinematic_samples += 1;
+        window.kinematic_yaw += kinematic_yaw_radps.abs();
+    }
+    window
+}
+
+/// Mean speed, yaw response and sideslip over a window. `yaw_ratio` is the
+/// measured yaw rate over the kinematic one (1 = the vehicle follows its
+/// steering geometry; below 1 it ploughs), or () without a kinematic
+/// reference. `yaw_direction` is the sign of the mean yaw rate.
+/// `pivot_offset_m` locates the turn's point of zero lateral velocity along
+/// the body forward axis, relative to the measured axle point, or () while
+/// the vehicle is not yawing.
+fn handling_summary(window) {
+    if window == () || window.samples == 0 {
+        return evidence_error("handling window holds no samples");
+    }
+    let n = window.samples.to_float();
+    let deg = 57.29577951308232;
+    #{
+        ok: true,
+        kind: "handling_summary",
+        samples: window.samples,
+        mean_speed_mps: window.speed / n,
+        mean_yaw_rate_radps: window.yaw / n,
+        yaw_direction: if window.yaw_sign > 0.0 { 1 } else if window.yaw_sign < 0.0 { -1 } else { 0 },
+        yaw_ratio: if window.kinematic_samples > 0 && window.kinematic_yaw > 0.0 {
+            window.yaw / window.kinematic_yaw
+        } else { () },
+        pivot_offset_m: if window.yaw_sign.abs() > 0.0 { window.lateral / window.yaw_sign } else { () },
+        mean_sideslip_deg: window.sideslip / n * deg,
+        max_sideslip_deg: window.max_sideslip * deg,
+    }
+}
+
+/// Signed horizontal heading change in degrees, within (-180, 180], between
+/// two `planar_motion.forward` vectors.
+fn heading_change_deg(forward_a, forward_b) {
+    if forward_a == () || forward_b == () { return (); }
+    let a = atan(forward_a[0], -forward_a[2]);
+    let b = atan(forward_b[0], -forward_b[2]);
+    let d = (a - b) * 57.29577951308232;
+    if d > 180.0 { d -= 360.0; }
+    if d < -180.0 { d += 360.0; }
+    d
+}

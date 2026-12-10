@@ -10,7 +10,7 @@ asset describes a vehicle; it does not run its guidance or a mission by itself.
 |---|---|---|
 | [`rovers/rocker_bogie.usda`](rovers/rocker_bogie.usda) | Six-wheel articulated rocker-bogie suspension and differential body leveling. | [`tutorials/basic/rover_variants.usda`](../tutorials/basic/rover_variants.usda) |
 | [`rovers/ackermann_rover.usda`](rovers/ackermann_rover.usda) | Four-wheel steering with a selectable raycast or physical drivetrain. | Steering and wheel-attachment experiments. |
-| [`rovers/skid_rover.usda`](rovers/skid_rover.usda) | Four-wheel skid steering, with battery and solar power variants. | [`scenes/luncosim/solar_rover_demo.usda`](../scenes/luncosim/solar_rover_demo.usda) |
+| [`rovers/skid_rover.usda`](rovers/skid_rover.usda) | Four-wheel skid steering, with battery and solar power variants. Its drive regulators allow 70 A per motor (about 139 N m at the wheel), enough to pivot in place against regolith side friction. | [`scenes/luncosim/solar_rover_demo.usda`](../scenes/luncosim/solar_rover_demo.usda) |
 | [`rovers/six_wheel_rover.usda`](rovers/six_wheel_rover.usda) | Six-wheel skid steering with authored actuator wiring and raycast suspension. | Drive-mix and drivetrain wiring examples. |
 | [`rovers/six_wheel_independent.usda`](rovers/six_wheel_independent.usda) | Individual motor channels and a USD-authored drive mix. | Independent wheel-control experiments. |
 | [`rovers/rucheyok/rucheyok.usda`](rovers/rucheyok/rucheyok.usda) | Solar-powered four-wheel rover assembled from referenced parts. | Component-composition and solar-power studies. |
