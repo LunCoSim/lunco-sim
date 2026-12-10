@@ -679,7 +679,7 @@ class "LunCoTireAPI" (
     double min = 0.0
     string unit = "m/s"
 }
-        doc = "Lowest longitudinal speed at which the authored steady-state\n        cornering-stiffness curve was validated. Below it, slip-angle evaluation\n        holds the denominator at this evidence boundary instead of extrapolating\n        the curve into its singular zero-speed regime. Zero explicitly means the\n        model is valid to rest."
+        doc = "Lowest carriage speed at which soilSideForceCurve was measured.\n        Required positive with the curve. On LunCoSoilAPI surfaces the wheel-soil\n        contact blends from quasi-steady soil shear at rest to the measured curve\n        at this speed. Rigid supports do not read it: their slip angle uses the\n        actual wheel motion."
     )
 }
 

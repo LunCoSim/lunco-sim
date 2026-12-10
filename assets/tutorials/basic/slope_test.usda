@@ -36,6 +36,7 @@ def Xform "SlopeTest" (
     }
     def Cube "Ground" (
         prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
+        prepend references = @lunco://components/terrain/soils/lunar_regolith.usda@</Soil>
     )
     {
         double size = 1.0

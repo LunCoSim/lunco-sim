@@ -158,7 +158,7 @@ impl<'a> PatchResponse<'a> {
         v_long: f64,
         v_lat: f64,
         min_slip_speed: f64,
-        min_validated_speed: f64,
+        lateral_slip_speed: f64,
         longitudinal_stiffness: f64,
         mu: f64,
     ) -> f64 {
@@ -174,7 +174,7 @@ impl<'a> PatchResponse<'a> {
                     + self.rolling_moment_limit);
         }
         let reference = v_long.abs().max(tread.abs()).max(min_slip_speed);
-        let rolling = v_long.abs().max(tread.abs()).max(min_validated_speed);
+        let rolling = v_long.abs().max(tread.abs()).max(lateral_slip_speed);
         let lateral_error = if self.stiffness == 0.0 || v_lat == 0.0 {
             0.0
         } else {
@@ -287,7 +287,7 @@ mod tests {
                     velocity,
                     0.0,
                     0.1,
-                    1.07,
+                    1.0,
                     longitudinal_stiffness,
                     mu,
                 )
@@ -535,7 +535,7 @@ mod tests {
             radius * 0.6 * 182.25 + patch.rolling_moment_limit,
             dt,
             reaction,
-            |omega| patch.axle_roundoff(omega, 0.0, radius, 1.32, 0.0, 0.1, 1.07, 0.0, 0.6),
+            |omega| patch.axle_roundoff(omega, 0.0, radius, 1.32, 0.0, 0.1, 1.0, 0.0, 0.6),
         )
         .unwrap();
         let (fx, fy, moment) = patch.wrench(next.speed * radius, 0., 0., 0.6);
@@ -544,6 +544,37 @@ mod tests {
         assert!((inertia * (next.speed - initial_speed) / dt + reaction(next.speed)).abs() < 1e-8);
         let (_, _, reversed) = patch.wrench(-1.32, 0., 0., 0.6);
         assert!(reversed < 0.);
+    }
+
+    #[test]
+    fn soil_shear_follows_the_resultant_slip_direction() {
+        let model = SoilModelica::compile().unwrap();
+        // A slowly translating wheel sliding sideways, below the measured
+        // speed, as a skid-steer wheel does while the rover pivots.
+        let patch = PatchResponse::new(
+            graph(),
+            &curve(),
+            Some(&soil()),
+            182.25,
+            182.25,
+            0.465,
+            0.28,
+            0.0,
+            0.05,
+            1.07,
+            0.6,
+            Some(&model),
+        );
+        let (locked_x, locked_y) = patch.force(0.0, 0.0, 0.0, 0.6);
+        let (spun_x, spun_y) = patch.force(0.5, 0.0, 0.0, 0.6);
+        // Without spin the shear is pure side resistance.
+        assert!(locked_x.abs() < 1e-9 && locked_y < 0.0);
+        // A spinning tread turns its shear toward the rolling direction: the
+        // traction grows and the tread side resistance falls by the slip
+        // direction cosine, leaving only passive side pressure in addition.
+        assert!(spun_x > 0.0 && spun_y < 0.0 && spun_y.abs() < 0.5 * locked_y.abs());
+        let tread_cone = 0.6 * 182.25;
+        assert!(spun_x.hypot(spun_y) < 1.2 * tread_cone);
     }
 
     #[test]
