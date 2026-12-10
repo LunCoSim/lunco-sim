@@ -19,7 +19,7 @@ impl ApiQueryProvider for EnginePerformanceProvider {
             self.name(),
             "Read the canonical application frame history in chronological order. Samples advance on render frames, including while simulation is paused. Missing diagnostics remain unavailable.",
             Vec::new(),
-            "{ available: bool, fps: f64 | (), frame_time_ms: f64 | (), raw_frame_time_ms: f64 | (), frame_sample_count: u64, history_capacity: usize, frame_time_samples_ms: f64[] }. frame_sample_count identifies the last retained sample; subtract the history length to identify its preceding sample. The counter wraps at u64::MAX and is scoped to the application process.",
+            "{ available: bool, fps: f64 | (), frame_time_ms: f64 | (), raw_frame_time_ms: f64 | (), process_memory_gib: f64 | (), gpu_memory_gib: f64 | (), frame_sample_count: u64, history_capacity: usize, frame_time_samples_ms: f64[] }. frame_sample_count identifies the last retained sample; subtract the history length to identify its preceding sample. The counter wraps at u64::MAX and is scoped to the application process. process_memory_gib is this process's resident memory; gpu_memory_gib is GPU memory reserved by the renderer's allocator (wgpu allocations, not the whole device). Either is () where the platform or graphics backend cannot measure it.",
         )
     }
 
@@ -37,6 +37,8 @@ impl ApiQueryProvider for EnginePerformanceProvider {
             "fps": snapshot.fps,
             "frame_time_ms": snapshot.frame_time_ms,
             "raw_frame_time_ms": snapshot.raw_frame_time_ms,
+            "process_memory_gib": snapshot.process_memory_gib,
+            "gpu_memory_gib": snapshot.gpu_memory_gib,
             "frame_sample_count": snapshot.frame_sample_count,
             "history_capacity": ENGINE_HEALTH_HISTORY_LEN,
             "frame_time_samples_ms": snapshot.frame_time_history.iter().copied().collect::<Vec<_>>(),

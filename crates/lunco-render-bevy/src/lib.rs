@@ -16,17 +16,18 @@ mod backend;
 mod camera_image;
 mod data_texture;
 mod gpu_culling;
+mod gpu_memory;
 pub mod horizon_shade;
 mod light_transform_safety;
 pub mod link_beams;
 mod local_light_shadow_relevance;
 pub mod look_cache;
 mod procedural_sky;
+mod regolith_detail;
 mod scene_camera;
 mod scene_depth;
 mod scene_view_shadows;
 mod sensor_beams;
-mod regolith_detail;
 mod shader_look;
 pub mod shader_material;
 mod shadow_receiver_crop;
@@ -129,6 +130,7 @@ pub struct LuncoRenderPlugin;
 impl Plugin for LuncoRenderPlugin {
     fn build(&self, app: &mut App) {
         camera_image::build(app);
+        gpu_memory::install(app);
         if !app.is_plugin_added::<lunco_materials::LuncoImagePlugin>() {
             app.add_plugins(lunco_materials::LuncoImagePlugin);
         }

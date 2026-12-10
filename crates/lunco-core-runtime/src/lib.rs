@@ -28,7 +28,8 @@ pub use async_work::{
 };
 pub use cadence::{ApplicationCadence, CadenceClock};
 pub use health::{
-    ENGINE_HEALTH_HISTORY_LEN, EngineHealthSnapshot, ModelicaHealthSnapshot, PhysicsHealthSnapshot,
+    ENGINE_HEALTH_HISTORY_LEN, EngineHealthSnapshot, GPU_MEMORY_DIAGNOSTIC, ModelicaHealthSnapshot,
+    PhysicsHealthSnapshot,
 };
 pub use pacing::{
     FramePacingDemand, ScenarioAccessPlan, SimulationBarrier, SimulationBarrierParticipants,

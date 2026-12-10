@@ -1659,6 +1659,10 @@ pub(crate) fn render_status_bar_inner(
     if let Some(ms) = perf_stats.modelica_worker_step_ms {
         perf_tooltip.push_str(&format!("\nModelica worker: {ms:.3} ms, largest instance mean over the latest wall-clock window."));
     }
+    perf_tooltip.push_str(&perf_memory_text(
+        perf_stats.process_memory_gib,
+        perf_stats.gpu_memory_gib,
+    ));
     // The networking chip only paints when not standalone; reserve room
     // for it on the right so the clickable status region doesn't overlap.
     let net_active = world
@@ -2594,6 +2598,22 @@ fn perf_hud_compact_text(
         text.push_str(&format!(" · p99 {ms:.1}ms"));
     }
     text
+}
+
+/// Memory lines for the performance tooltip. An unmeasured value is named
+/// unavailable rather than shown as zero.
+fn perf_memory_text(process_gib: Option<f64>, gpu_gib: Option<f64>) -> String {
+    let process =
+        process_gib.map_or_else(|| "unavailable".to_owned(), |gib| format!("{gib:.2} GiB"));
+    let gpu = gpu_gib.map_or_else(
+        || "unavailable (the graphics backend reports no allocator data)".to_owned(),
+        |gib| format!("{gib:.2} GiB reserved by the renderer"),
+    );
+    format!(
+        "
+RAM: {process}
+GPU memory: {gpu}"
+    )
 }
 
 fn perf_hud_sparkline_width(perf_width: f32, required_width: f32, item_spacing: f32) -> f32 {
@@ -4249,6 +4269,20 @@ mod tests {
             perf_hud_compact_text(22.3, 44.8, Some(0.5), Some(0.125), Some(92.4)),
             "FPS 22.3 · 44.8ms · phys 0.5ms · Modelica 0.125ms · p99 92.4ms"
         );
+    }
+
+    #[test]
+    fn perf_memory_is_unavailable_rather_than_zero() {
+        assert_eq!(
+            perf_memory_text(Some(1.234), Some(0.5)),
+            "
+RAM: 1.23 GiB
+GPU memory: 0.50 GiB reserved by the renderer"
+        );
+        let missing = perf_memory_text(None, None);
+        assert!(missing.contains("RAM: unavailable"), "{missing}");
+        assert!(missing.contains("GPU memory: unavailable"), "{missing}");
+        assert!(!missing.contains('0'), "{missing}");
     }
 
     #[test]

@@ -2174,6 +2174,10 @@ The engine telemetry catalog also provides `engine.physics_fps`,
 `engine.physics_step_time`, `engine.modelica_fps`, and
 `engine.modelica_worker_step_time`; `engine.fps` and
 `engine.frame_time` describe application frames rather than GPU-only work.
+`engine.process_memory` and `engine.gpu_memory` (GiB) are also in
+`engine-health` (`process_memory_gib`, `gpu_memory_gib`), `EnginePerformance`
+and `--log-diag`. GPU memory is what the renderer's wgpu allocator reserved,
+not the whole device; both are absent, never 0, where unmeasurable.
 Inspect `modelica_sample_physics_steps`, `modelica_sample_wall_secs`, and
 `modelica_participants` for the exact denominator and cohort. Paused physics and
 cleared scenes unpublish per-step cost. `modelica_fps` remains a diagnostic

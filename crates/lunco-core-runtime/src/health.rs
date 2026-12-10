@@ -4,13 +4,21 @@
 //! telemetry, the HUD, and API adapters.  Consumers must not independently
 //! scan `DiagnosticsStore` for the same facts at their own cadence.
 
-use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
+use bevy::diagnostic::{
+    DiagnosticPath, DiagnosticsStore, FrameTimeDiagnosticsPlugin,
+    SystemInformationDiagnosticsPlugin,
+};
 use bevy::prelude::*;
 use std::collections::VecDeque;
 
 /// Retained frame-health horizon used by diagnostics, the app health snapshot,
 /// and the application telemetry channel. At 60 Hz this is approximately four seconds.
 pub const ENGINE_HEALTH_HISTORY_LEN: usize = 240;
+
+/// GPU memory, in GiB, that the renderer's allocator has reserved from the
+/// driver. The render backend measures it at a low rate; a backend without an
+/// allocator report publishes NaN, which reads as unavailable.
+pub const GPU_MEMORY_DIAGNOSTIC: DiagnosticPath = DiagnosticPath::const_new("render/gpu_memory");
 
 /// Latest presentation/render health facts published by the engine.
 ///
@@ -37,6 +45,13 @@ pub struct EngineHealthSnapshot {
     /// Number of raw frame samples published over this application's lifetime.
     /// Together with the retained history length this identifies each sample.
     pub frame_sample_count: u64,
+    /// Resident memory of this process in GiB, sampled by Bevy's system
+    /// information diagnostics. `None` where the platform cannot measure it.
+    pub process_memory_gib: Option<f64>,
+    /// GPU memory reserved by the renderer's allocator in GiB
+    /// ([`GPU_MEMORY_DIAGNOSTIC`]). It covers wgpu allocations, not the whole
+    /// device; `None` where the graphics backend reports no allocator data.
+    pub gpu_memory_gib: Option<f64>,
     /// Monotonic revision of the published values.
     pub revision: u64,
 }
@@ -96,13 +111,28 @@ pub fn publish_engine_health(
         .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
         .and_then(|diagnostic| diagnostic.value());
 
+    // Bevy's sampler reports 0 when it cannot read this process; a running
+    // process always holds memory, so only a positive reading is a measurement.
+    let process_memory_gib = diagnostics
+        .get(&SystemInformationDiagnosticsPlugin::PROCESS_MEM_USAGE)
+        .and_then(|diagnostic| diagnostic.value())
+        .filter(|gib| gib.is_finite() && *gib > 0.0);
+    let gpu_memory_gib = diagnostics
+        .get(&GPU_MEMORY_DIAGNOSTIC)
+        .and_then(|diagnostic| diagnostic.value())
+        .filter(|gib| gib.is_finite());
+
     if snapshot.fps != fps
         || snapshot.frame_time_ms != frame_time_ms
         || snapshot.raw_frame_time_ms != raw_frame_time_ms
+        || snapshot.process_memory_gib != process_memory_gib
+        || snapshot.gpu_memory_gib != gpu_memory_gib
     {
         snapshot.fps = fps;
         snapshot.frame_time_ms = frame_time_ms;
         snapshot.raw_frame_time_ms = raw_frame_time_ms;
+        snapshot.process_memory_gib = process_memory_gib;
+        snapshot.gpu_memory_gib = gpu_memory_gib;
         snapshot.revision = snapshot.revision.wrapping_add(1);
     }
 
