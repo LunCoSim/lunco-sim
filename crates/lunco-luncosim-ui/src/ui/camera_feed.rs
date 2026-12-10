@@ -425,7 +425,7 @@ fn graph_view_sources_readiness(
                     signal.signal
                 ));
             }
-            Some(lunco_viz::SignalType::Scalar) if signals.scalar_history(&source).is_some() => {}
+            Some(lunco_viz::SignalType::Scalar) if signals.has_scalar_history(&source) => {}
             Some(lunco_viz::SignalType::Scalar) => {
                 return GraphViewSourcesReadiness::Waiting;
             }

@@ -695,17 +695,30 @@ the stage that moves it.
       `SceneTransitionCoordinator`, `RuntimeFaults` and `TerrainGenStatus`.
       `mirror_signals_to_presentation` carries the simulation's live scalar
       recorders into the window's `SignalRegistry`, which its plots read.
-      Each publication is one batch keyed by the simulation's registry slot:
-      a recorder is described (owner `GlobalEntityId`, path, metadata,
-      capacity, retained history) only when it appears, restarts, or changes
-      owner, metadata or capacity, and otherwise contributes only its new
-      `(slot, sample)` pairs. `ScalarRecorderId` tells a reused slot from its
-      previous recorder, metadata is compared only after the registry's
-      `catalog_revision` moves, and `ScalarHistory::samples_after_into` walks
-      back from the newest sample, so a publication costs the new samples,
-      not the retained depth or a name lookup per signal. The window appends
-      through `ScalarRecordingBinding`s and holds a recorder whose owner has
-      not bound yet.
+      Each publication is one batch keyed by the simulation's registry slot.
+      Every recorder is described (owner `GlobalEntityId`, path, metadata,
+      capacity) when it appears or changes owner, metadata or capacity, so the
+      window's catalog lists it. Samples cross only for the slots the window
+      demands. The window's registry tracks history reads
+      (`SignalRegistry::track_history_reads`): a plot, sparkline or inspector
+      that reads `scalar_history` demands that replica, and an existence check
+      uses `has_scalar_history`, which demands nothing. Each frame
+      `publish_signal_demand` turns the reads into simulation slots and keeps
+      each demanded until it goes unread for
+      `SignalDemandSettings::release_after` (2 s, longer than the slowest
+      interface refresh). It publishes the set, latest wins, only when it
+      changes. A newly demanded slot is described again with its whole
+      history; afterwards it contributes its new `(slot, sample)` pairs. A
+      released slot's replica drops its samples. The simulation scans the
+      whole registry only when its `catalog_revision` moves or signal
+      owners' identities change; otherwise it visits only the demanded slots,
+      so a publication costs the shown signals, not the catalog. In a Twin
+      with 16,570 recorders and nothing shown, no samples cross.
+      `ScalarRecorderId` tells a reused slot from its previous recorder. The
+      window appends through `ScalarRecordingBinding`s and holds a recorder
+      whose owner has not bound yet. `PresentationWorldStatus.signals_demanded`
+      reports the demand, and the `signal_demand_mirroring` scene test
+      exercises it through a graph HUD.
       The host states how it presents a simulation
       (`SimulationPresentation`): the split simulation is presented by a
       window, so its scenarios run attended and their presentation commands

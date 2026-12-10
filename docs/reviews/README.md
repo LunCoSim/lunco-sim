@@ -24,9 +24,8 @@ ownership, lifecycle, and production acceptance.
   and live simulation; it does not propose vehicle-specific core APIs.
 - [`open-simulation-environment-and-signal-mirroring.md`](open-simulation-environment-and-signal-mirroring.md) —
   simulation-owned illumination with occlusion by every collider (craters, a
-  rover behind another object) and future thermal radiation, and
-  demand-driven signal mirroring to bring `send_mirrored_signals` from 2.2 ms
-  per tick to under 1 ms.
+  rover behind another object), future thermal radiation, and on-demand
+  per-body kinematics recording.
 - [`open-200fps-performance-handover.md`](open-200fps-performance-handover.md) —
   the Apollo High-quality frame loop is below the stable 200 FPS target; the
   handover records the Tracy evidence and owner-first optimization plan.

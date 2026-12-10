@@ -138,7 +138,7 @@ pub(super) fn configure_signal_grid(
             if !signals.is_active(&source) {
                 return Err(format!("`{}` has no active publisher", entry.signal));
             }
-            if signals.scalar_history(&source).is_none() {
+            if !signals.has_scalar_history(&source) {
                 return Err(format!(
                     "active scalar recorder `{}` is unavailable on {}",
                     entry.signal,

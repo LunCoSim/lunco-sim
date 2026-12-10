@@ -583,8 +583,9 @@ Simulation facts a window projection reads cross the feed in order:
 `mirror_component_to_presentation` (or `mirror_component_copy_to_presentation`)
 for a component, sent to the window entity with the same `GlobalEntityId`
 and held until that prim is projected. `mirror_signals_to_presentation` carries
-recorded signal samples into the window's `SignalRegistry` as per-slot batches:
-a recorder is described once, then only its new samples cross.
+recorded signals into the window's `SignalRegistry` as per-slot batches: every
+recorder is described, and samples cross only for the histories the window
+reads (`scalar_history` demands a replica; `has_scalar_history` does not).
 `mirror_modelica_rows_to_presentation` gives the window an inert `ModelicaModel`
 and `ModelicaVariables` replica per participant (names once per layout, then
 values in order).

@@ -552,6 +552,13 @@ pub struct ScalarRecordingBinding {
     lease: Arc<()>,
 }
 
+impl ScalarRecordingBinding {
+    /// The registry slot this capability records into.
+    pub fn slot(&self) -> usize {
+        self.index
+    }
+}
+
 #[derive(Debug)]
 struct SignalEntry {
     signal: SignalRef,
@@ -562,6 +569,9 @@ struct SignalEntry {
     global_owner: Option<GlobalEntityId>,
     active: bool,
     application: bool,
+    /// Whether the history was read since the last
+    /// [`SignalRegistry::take_history_reads`], when the registry tracks reads.
+    read: std::sync::atomic::AtomicBool,
 }
 
 /// One scalar recorder as [`SignalRegistry::iter_scalar_entries`] reads it.
@@ -620,6 +630,9 @@ pub struct SignalRegistry {
     catalog_revision: u64,
     recording_revision: u64,
     descriptor_changes: std::collections::HashSet<SignalRef>,
+    /// Slots whose history was read since the last take, in first-read order,
+    /// when the registry tracks reads.
+    history_reads: Option<std::sync::Mutex<Vec<usize>>>,
 }
 
 impl SceneResource for SignalRegistry {
@@ -660,6 +673,7 @@ impl SignalRegistry {
             global_owner: None,
             active: true,
             application: false,
+            read: std::sync::atomic::AtomicBool::new(false),
         });
         let index = if let Some(index) = self.free.pop() {
             self.entries[index] = entry;
@@ -991,8 +1005,50 @@ impl SignalRegistry {
     pub fn catalog_revision(&self) -> u64 {
         self.catalog_revision
     }
+    /// The recorded history of `sig`. In a registry that tracks reads, the
+    /// read is reported by [`Self::take_history_reads`]; a check that only
+    /// needs to know whether the history exists uses
+    /// [`Self::has_scalar_history`].
     pub fn scalar_history(&self, sig: &SignalRef) -> Option<&ScalarHistory> {
-        self.entry(sig)?.history.as_ref()
+        let index = *self.names.get(sig)?;
+        let entry = self.entries.get(index)?.as_ref()?;
+        let history = entry.history.as_ref()?;
+        if let Some(reads) = &self.history_reads
+            && !entry.read.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            reads
+                .lock()
+                .expect("the history read log is never poisoned")
+                .push(index);
+        }
+        Some(history)
+    }
+    /// Whether `sig` has a scalar history, without reading it.
+    pub fn has_scalar_history(&self, sig: &SignalRef) -> bool {
+        self.entry(sig).is_some_and(|entry| entry.history.is_some())
+    }
+    /// Report every [`Self::scalar_history`] read from now on. A replica
+    /// registry uses the reads to tell its source which histories are shown.
+    pub fn track_history_reads(&mut self) {
+        self.history_reads.get_or_insert_with(Default::default);
+    }
+    /// The slots whose history was read since the previous call, each once.
+    /// Empty when the registry does not track reads.
+    pub fn take_history_reads(&mut self) -> Vec<usize> {
+        let Some(reads) = &mut self.history_reads else {
+            return Vec::new();
+        };
+        let reads = std::mem::take(
+            reads
+                .get_mut()
+                .expect("the history read log is never poisoned"),
+        );
+        for &index in &reads {
+            if let Some(Some(entry)) = self.entries.get_mut(index) {
+                *entry.read.get_mut() = false;
+            }
+        }
+        reads
     }
     pub fn iter_scalar(&self) -> impl Iterator<Item = (&SignalRef, &ScalarHistory)> {
         self.entries
@@ -1002,6 +1058,18 @@ impl SignalRegistry {
     }
     /// Every scalar recorder with its metadata and recording state, read in
     /// one pass without a name lookup per signal.
+    /// The scalar recorder in `slot`, if the slot holds one.
+    pub fn scalar_entry(&self, slot: usize) -> Option<ScalarEntryView<'_>> {
+        let entry = self.entries.get(slot)?.as_ref()?;
+        Some(ScalarEntryView {
+            signal: &entry.signal,
+            history: entry.history.as_ref()?,
+            meta: entry.meta.as_ref(),
+            active: entry.active,
+            slot,
+            lease: &entry.lease,
+        })
+    }
     pub fn iter_scalar_entries(&self) -> impl Iterator<Item = ScalarEntryView<'_>> {
         self.entries.iter().enumerate().filter_map(|(slot, entry)| {
             let entry = entry.as_ref()?;
@@ -1939,5 +2007,29 @@ mod tests {
         }
         assert_eq!(reg.scalar_history(&signal).unwrap().capacity, 4);
         assert_eq!(reg.scalar_history(&signal).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_tracking_registry_reports_each_read_history_once_per_take() {
+        let mut reg = SignalRegistry::default();
+        let shown = SignalRef::global("shown");
+        let listed = SignalRef::global("listed");
+        reg.push_scalar(shown.clone(), 0.0, 1.0);
+        reg.push_scalar(listed.clone(), 0.0, 2.0);
+        let _ = reg.scalar_history(&shown);
+        assert!(
+            reg.take_history_reads().is_empty(),
+            "an untracked registry reports no reads"
+        );
+
+        reg.track_history_reads();
+        let shown_slot = *reg.names.get(&shown).unwrap();
+        let _ = reg.scalar_history(&shown);
+        let _ = reg.scalar_history(&shown);
+        assert!(reg.has_scalar_history(&listed));
+        assert_eq!(reg.take_history_reads(), vec![shown_slot]);
+        assert!(reg.take_history_reads().is_empty());
+        let _ = reg.scalar_history(&shown);
+        assert_eq!(reg.take_history_reads(), vec![shown_slot]);
     }
 }

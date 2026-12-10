@@ -1112,7 +1112,7 @@ pub(crate) fn prepare_telemetry_catalog(
         };
         build.queued.remove(&signal);
         let version = build.versions[&signal];
-        let row = registry.scalar_history(&signal).map(|_| {
+        let row = registry.has_scalar_history(&signal).then(|| {
             capture_entity_catalog_facts(
                 signal.entity,
                 &entity_info,

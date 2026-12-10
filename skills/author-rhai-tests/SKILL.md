@@ -244,7 +244,9 @@ identities, mirrored versus unmatched snapshot bodies, and `stalled` /
 `stalls_completed`, and `posed_bodies`, `pose_error_m` (largest composed-grid
 versus mirrored distance), `pose_failure`, `ease_alpha` (fixed-step overstep
 fraction in [0, 1]) and `eased_bodies`, plus `stage_ops_applied`,
-`stage_replacements` and `stage_error` for mirrored USD edits.
+`stage_replacements` and `stage_error` for mirrored USD edits, and
+`signals_demanded`, the simulation signals whose samples the window plots
+read (see `signal_demand_mirroring.rhai`).
 `cmd("StallPresentationWorld", #{ seconds })` holds it (0 < seconds <= 10);
 the window World owns it, so `cmd()` returns `pending`; poll
 `command_result(id)` for the presentation World's answer. The window-owned

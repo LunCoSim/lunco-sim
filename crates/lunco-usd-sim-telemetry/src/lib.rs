@@ -705,7 +705,7 @@ fn retain_samples(
             if written {
                 *channel_count = signals.scalar_count();
             }
-            if signals.scalar_history(&signal).is_some() && signals.is_active(&signal) {
+            if signals.has_scalar_history(&signal) && signals.is_active(&signal) {
                 slot.binding = signals.admit_scalar(
                     &signal,
                     settings.default_retention,
@@ -726,7 +726,7 @@ fn physics_channel_allowed(
 ) -> bool {
     // Below the limit append can admit any history; only a full catalog needs
     // the extra lookup. Cached producer identity does not prove live history.
-    if channel_count >= max_channels && signals.scalar_history(signal).is_none() {
+    if channel_count >= max_channels && !signals.has_scalar_history(signal) {
         warn_once!(
             "physics telemetry: max_channels ({max_channels}) reached; additional state is not retained"
         );

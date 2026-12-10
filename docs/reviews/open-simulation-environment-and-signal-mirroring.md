@@ -1,4 +1,4 @@
-# Open: simulation-owned environment physics and demand-driven signal mirroring
+# Open: simulation-owned environment physics
 
 Status: open design, 2026-12-10. Context: the split host (simulation World on
 its own thread, presentation World in the window; see
@@ -80,58 +80,24 @@ mechanism (surface-element probes, view factors through the same spatial
 index). It lives in `lunco-environment` and feeds Modelica through ordinary
 `SimComponent` outputs.
 
-## 3. Demand-driven signal mirroring (`send_mirrored_signals` < 1 ms)
+## 3. Signal mirroring follow-up
 
-Measured in Crater Cup: 16,570 active scalar signals, of which 13,943 are Avian
-per-body kinematics (311 bodies × about 45) and 2,619 are Modelica. Each tick,
-`send_mirrored_signals` scans every entry and copies every new sample into a
-boxed closure. The window then re-appends each sample into a second registry.
-That costs about 2.2 ms per tick on a shared compute worker, plus about 0.24 ms
-per frame in the window's `drain_presentation_feed`.
-
-The window does not need every sample. Its consumers (plots, sparklines, the
-graph HUD, the signal grid, the inspector) show a known handful of signals; the
-telemetry browser needs only the catalog. API telemetry queries are served by
-the simulation World from its own registry.
-
-Target design:
-
-1. **Catalog plane.** Mirror descriptors (path, owner identity, metadata,
-   capacity) only when `catalog_revision` changes, as one batch. This is a
-   rare event.
-2. **Demand plane.** Window consumers declare the signals they show in a typed
-   `SignalDemand` resource, keyed by owner `GlobalEntityId` and path, and
-   reference-counted per consumer. The window publishes it to the simulation
-   over the route when it changes.
-3. **Data plane, demanded slots only.** The simulation iterates only demanded
-   slots, so the cost is O(demand), not O(catalog). When a slot is first
-   demanded, the backfill sends `ScalarHistory::snapshot()`: completed chunks
-   are shared `Arc`s, so no samples are copied. After that, each tick sends
-   only new tail samples. Dropping demand retires the window replica.
-4. **No per-signal full scan.** The registry exposes the slots written since a
-   given tick, or the mirror tracks a per-demanded-slot cursor. No
-   `ids.get(...)` or recorder comparison runs over all 16k entries.
-
-Expected cost: catalog updates are rare. Steady state scales with the number of
-demanded signals, typically tens, which is microseconds, well under the 1 ms
-target. A test asserts that an undemanded signal sends no samples, that
-demanding one backfills its history exactly, and that releasing it retires the
-replica.
-
-Separately, recording 45 kinematics channels for each of 311 bodies every tick
-(`retain_physics_telemetry`, about 0.19 ms) is simulation work that nothing
-reads unless a consumer asks. A follow-up can make per-body kinematics channels
-an authored or demanded recording set, using the same demand plane.
+Demand-driven mirroring is implemented; the contract is in
+[`63-simulation-thread-ownership.md`](../architecture/63-simulation-thread-ownership.md).
+Open: recording 45 kinematics channels for each of 311 bodies every tick
+(`retain_physics_telemetry`, about 0.19 ms in Crater Cup) is simulation work
+that nothing reads unless a consumer asks. Per-body kinematics channels can
+become an authored or demanded recording set, using the same demand signal.
 
 ## 4. Shared compute pool
 
 Bevy's `ComputeTaskPool` is one process-wide pool; here it has 2 workers. Both
 Worlds' parallel iterators, the simulation's multithreaded `Update`/`Last`
 executors, Avian's parallel solver, and the render app's prepare systems all
-use it. The largest occupant is the simulation's `send_mirrored_signals`
-(item 3), which runs on a pool worker. Raising the pool to every logical core
+use it. Raising the pool to every logical core
 did not change the window frame (measured), so the window is not starved today.
-After item 3, the simulation's remaining pool use is Avian's own parallelism.
+With signal mirroring proportional to demand, the simulation's remaining
+pool use is Avian's own parallelism.
 The simulation's non-physics schedules can then run on the simulation thread
 with `SingleThreadedExecutor`, as `FixedFirst`/`FixedPostUpdate` already do.
 Measure the step time before making that change.

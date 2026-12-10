@@ -22,9 +22,9 @@ pub use simulation_thread::SimulationThread;
 mod save_scenario;
 pub use presentation_world::{
     MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin, PresentationStep,
-    PresentationThread, PresentationWorld, PresentationWorldStatus, SimulationEnd, SimulationReady,
-    StallPresentationWorld, add_presentation, forward_event_to_presentation,
-    forward_message_to_presentation, install_presentation_feed,
+    PresentationThread, PresentationWorld, PresentationWorldStatus, SignalDemandSettings,
+    SimulationEnd, SimulationReady, StallPresentationWorld, add_presentation,
+    forward_event_to_presentation, forward_message_to_presentation, install_presentation_feed,
     mirror_component_copy_to_presentation, mirror_component_to_presentation,
     mirror_documents_to_presentation, mirror_exposures_to_presentation,
     mirror_modelica_rows_to_presentation, mirror_query_colliders_to_presentation,

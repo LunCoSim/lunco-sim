@@ -137,7 +137,7 @@ fn retire_modelica_runtime_session(
 
 fn retire_session_signals(session: &RuntimeTelemetrySession, signals: &mut SignalRegistry) {
     for cached in session.signals.iter() {
-        if signals.scalar_history(&cached.signal).is_some() {
+        if signals.has_scalar_history(&cached.signal) {
             signals.deactivate_signal(&cached.signal);
         } else {
             signals.remove_signal(&cached.signal);
