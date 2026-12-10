@@ -385,9 +385,11 @@ fn spawn_engine_health_channels(
         } else if path.starts_with("physics_") {
             physics.is_some()
         } else {
-            diags
-                .as_ref()
-                .is_some_and(|diags| diags.iter().any(|d| d.path().as_str() == path))
+            engine_health_diagnostic(path).is_some_and(|diagnostic| {
+                diags
+                    .as_ref()
+                    .is_some_and(|diags| diags.get(&diagnostic).is_some())
+            })
         };
         if !available {
             continue;
@@ -412,6 +414,19 @@ fn spawn_engine_health_channels(
                 retention: Some(lunco_core_runtime::ENGINE_HEALTH_HISTORY_LEN),
             },
         ));
+    }
+}
+
+/// Bevy diagnostic whose registration makes a frame or memory channel
+/// available; the channel's values come from the engine health snapshot.
+fn engine_health_diagnostic(path: &str) -> Option<bevy::diagnostic::DiagnosticPath> {
+    use bevy::diagnostic::{FrameTimeDiagnosticsPlugin, SystemInformationDiagnosticsPlugin};
+    match path {
+        "fps" => Some(FrameTimeDiagnosticsPlugin::FPS),
+        "frame_time" => Some(FrameTimeDiagnosticsPlugin::FRAME_TIME),
+        "process_memory" => Some(SystemInformationDiagnosticsPlugin::PROCESS_MEM_USAGE),
+        "gpu_memory" => Some(lunco_core_runtime::GPU_MEMORY_DIAGNOSTIC),
+        _ => None,
     }
 }
 
