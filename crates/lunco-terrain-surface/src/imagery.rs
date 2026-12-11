@@ -20,7 +20,9 @@ use bevy::ecs::query::QueryState;
 use bevy::image::Image;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
-use lunco_api::queries::{ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult};
+use lunco_api::queries::{
+    ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult, api_param_array,
+};
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
 use lunco_core::{Command, on_command, register_commands};
 use lunco_geotiff::{CropLattice, GeoFrame, GeoTransform, SampleFilter, SourceRaster};
@@ -203,6 +205,36 @@ pub struct ImageryStats {
     pub max: f64,
 }
 
+/// Product values of a published drape on its crop lattice, for analysis
+/// readback. Masked or uncovered cells are NaN.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageryGrid {
+    values: Vec<f64>,
+    columns: usize,
+    rows: usize,
+    /// Projected (east, north) metres of cell (0, 0)'s centre.
+    origin_m: [f64; 2],
+    spacing_m: f64,
+}
+
+impl ImageryGrid {
+    /// The product value of the cell containing terrain-local `(x, z)` metres
+    /// (east = `x`, north = `-z`); `None` outside the crop or where masked.
+    pub fn value_at(&self, x: f64, z: f64) -> Option<f64> {
+        let col = ((x - self.origin_m[0]) / self.spacing_m + 0.5).floor();
+        let row = ((self.origin_m[1] + z) / self.spacing_m + 0.5).floor();
+        if !(col >= 0.0
+            && row >= 0.0
+            && (col as usize) < self.columns
+            && (row as usize) < self.rows)
+        {
+            return None;
+        }
+        let value = self.values[row as usize * self.columns + col as usize];
+        value.is_finite().then_some(value)
+    }
+}
+
 /// Runtime imagery published on a terrain entity. Only request admission and
 /// completion write it, so `Changed` marks a real presentation change.
 #[derive(Component, Debug, Clone, PartialEq)]
@@ -219,6 +251,8 @@ pub struct TerrainImagery {
     pub stats: Option<ImageryStats>,
     /// Published drape; `None` while loading, after failure, or when cleared.
     pub drape: Option<ImageryDrape>,
+    /// Product values of the published drape.
+    pub grid: Option<std::sync::Arc<ImageryGrid>>,
 }
 
 /// In-flight preparation for one generation.
@@ -229,6 +263,7 @@ struct ImageryTask {
 }
 
 struct PreparedImagery {
+    grid: ImageryGrid,
     rgba: Vec<u8>,
     resolution: u32,
     opacity: f32,
@@ -269,6 +304,7 @@ fn on_set_terrain_imagery(
             state: ImageryState::Loading,
             stats: None,
             drape: None,
+            grid: None,
         };
         let Some(crop) = crop else {
             imagery.state = ImageryState::Failed(
@@ -323,6 +359,7 @@ fn on_clear_terrain_imagery(
                 state: ImageryState::Ready,
                 stats: None,
                 drape: None,
+                grid: None,
             });
     }
 }
@@ -358,6 +395,7 @@ fn finish_terrain_imagery(
             Ok(prepared) => {
                 published.state = ImageryState::Ready;
                 published.stats = Some(prepared.stats);
+                published.grid = Some(std::sync::Arc::new(prepared.grid.clone()));
                 published.drape = images.as_deref_mut().map(|images| ImageryDrape {
                     texture: images.add(drape_image(&prepared)).into(),
                     opacity: prepared.opacity,
@@ -500,6 +538,13 @@ fn prepare(
         rgba.extend_from_slice(&colour(request.product, *value, request.range));
     }
     Ok(PreparedImagery {
+        grid: ImageryGrid {
+            values,
+            columns: n,
+            rows: n,
+            origin_m: lattice.origin_m,
+            spacing_m: lattice.spacing_m,
+        },
         rgba,
         resolution: request.resolution,
         opacity: request.opacity,
@@ -554,8 +599,10 @@ fn colour(product: ImageryProduct, value: f64, range: [f64; 2]) -> [u8; 4] {
 
 /// `TerrainImagery` — the runtime imagery state of each DEM terrain.
 ///
-/// params: `{}` · returns `{ terrains: [{ generation, label, product, state,
-/// error, draped, valid_fraction, mean, min, max }] }`. `state` is `loading`,
+/// params: `{ points?: [[x, z], ...] }` (terrain-local metres, at most 4096) ·
+/// returns `{ terrains: [{ generation, label, product, state, error, draped,
+/// valid_fraction, mean, min, max, samples }] }`, where `samples` holds the
+/// product value under each point (`()` where masked or outside the crop). `state` is `loading`,
 /// `ready` or `failed`; statistics are over unmasked texels of the published
 /// product and are absent until it is ready.
 pub struct TerrainImageryProvider;
@@ -565,7 +612,33 @@ impl ApiQueryProvider for TerrainImageryProvider {
         "TerrainImagery"
     }
 
-    fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
+    fn execute(&self, world: &World, params: &ApiValue) -> ApiQueryResult {
+        let mut points = Vec::new();
+        if let Some(values) = api_param_array(params, "points") {
+            if values.len() > 4096 {
+                return Err(ApiQueryError::new(
+                    ApiErrorCode::DeserializationError,
+                    "TerrainImagery: at most 4096 points",
+                ));
+            }
+            for (index, point) in values.iter().enumerate() {
+                let coordinates = match point {
+                    ApiValue::Array(pair) if pair.len() == 2 => {
+                        pair[0].as_f64().zip(pair[1].as_f64())
+                    }
+                    _ => None,
+                };
+                match coordinates {
+                    Some((x, z)) if x.is_finite() && z.is_finite() => points.push((x, z)),
+                    _ => {
+                        return Err(ApiQueryError::new(
+                            ApiErrorCode::DeserializationError,
+                            format!("TerrainImagery: points[{index}] must be a finite [x, z]"),
+                        ));
+                    }
+                }
+            }
+        }
         let Some(mut query) = QueryState::<&TerrainImagery>::try_new(world) else {
             return Err(ApiQueryError::new(
                 ApiErrorCode::InternalError,
@@ -581,6 +654,10 @@ impl ApiQueryProvider for TerrainImageryProvider {
                     ImageryState::Failed(error) => ("failed", Some(error.clone())),
                 };
                 let stat = |pick: fn(&ImageryStats) -> f64| imagery.stats.as_ref().map(pick);
+                let samples: Vec<Option<f64>> = points
+                    .iter()
+                    .map(|&(x, z)| imagery.grid.as_ref().and_then(|grid| grid.value_at(x, z)))
+                    .collect();
                 api_value!({
                     "generation": imagery.generation,
                     "label": imagery.label.clone(),
@@ -592,6 +669,7 @@ impl ApiQueryProvider for TerrainImageryProvider {
                     "mean": stat(|s| s.mean),
                     "min": stat(|s| s.min),
                     "max": stat(|s| s.max),
+                    "samples": samples,
                 })
             })
             .collect();

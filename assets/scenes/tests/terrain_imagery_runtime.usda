@@ -52,4 +52,12 @@ def Xform "World" (
         uniform asset info:sourceAsset = @lunco://scenarios/tests/terrain_imagery_runtime.rhai@
         uniform bool lunco:program:realtimeSafe = false
     }
+    def "FieldCamera" (
+        references = @lunco://components/cameras/lunar_surface_camera.usda@
+    )
+    {
+        double3 lunco:cameraLookAt = (0.0, 78.0, 0.0)
+        custom double3 xformOp:translate = (0.0, 900.0, 700.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
 }

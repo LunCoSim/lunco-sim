@@ -226,7 +226,9 @@ The drape replaces the terrain shader's unlit overlay layer on streamed tiles
 only; the USD-projected terrain look is never modified, and
 `ClearTerrainImagery` restores the authored overlay. The `TerrainImagery` query
 reports each terrain's generation, label, state (`loading`, `ready`,
-`failed` with its error) and the product statistics over unmasked texels. The
+`failed` with its error) and the product statistics over unmasked texels;
+given terrain-local `points` (east = `x`, north = `-z`) it also returns the
+product value under each, or `()` where masked or outside the crop. The
 product is a pure function of the pinned source bytes and the request, so a
 replay over the same cached datasets reproduces it without a network.
 The production gate is `assets/scenes/tests/terrain_imagery_runtime.usda`.
