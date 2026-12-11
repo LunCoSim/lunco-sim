@@ -126,6 +126,15 @@ on it forces a hand-copied constant to restate that offset, and the legs light b
 touchdown. **When a constant in a `.mo` exists only to translate between two prims'
 positions, the wire is wrong.**
 
+**A real instrument and its simulation share one boundary.** An external
+device (an Arduino over serial, a bench rig) writes a Modelica boundary's
+inputs through `SetPorts`; its consumers read the boundary's outputs. Put the
+simulated instrument chain behind that same boundary and select it with one
+authored input, so consumers and the bridge stay unchanged when the source
+flips. `LunCo.Sensors.SoilProbe.ProbeFeed` is the worked example: soil, sensing
+element, A0 voltage, sketch and serial-bridge layers, with missed/stale fault
+inputs, gated by `assets/scenes/tests/soil_probe_feed.usda`.
+
 **A sprung mechanism belongs to the SOLVER, not to a domain model.** A landing
 leg's passive shock absorber is a `PhysicsPrismaticJoint` with standard
 `PhysicsDriveAPI:linear` coefficients and the narrow

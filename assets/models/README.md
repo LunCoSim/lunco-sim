@@ -21,3 +21,17 @@ engine, a batch machine, a bounded buffer, an electric load ledger and a
 sampled sensor, with `Examples/RegolithOxygenPlant.mo`. Plant, factory and
 logistics models build on it; see
 [`author-modelica-system`](../../skills/author-modelica-system/SKILL.md).
+
+`LunCo/Sensors/SoilProbe/` simulates an analog soil-moisture probe read by an
+Arduino, one class per layer: soil water (watering, infiltration, drainage),
+the sensing element (dry/wet response curve, calibration drift), the A0
+voltage, the `analogRead`/`Serial.println` sketch, and the host serial bridge
+(calibration to wetness, sequence, missed and stale frames). `ProbeFeed` is the
+boundary its consumers read. Its `inputs:simulated` selects the source: `0`
+publishes the live bridge's port writes (`SetPorts` on `moisture`,
+`sample_seq`, `sample_valid`, `sample_time_s`, `feed_mode`), `1` publishes the
+simulated chain with `feed_mode` 1. `watering_seq` passes through in both and
+also waters the simulated soil; `fault_missed` and `fault_stale` inject feed
+faults. The outputs keep the same names either way, so a scene flips sources by
+changing that one authored input. `assets/scenes/tests/soil_probe_feed.usda`
+is the gate.
