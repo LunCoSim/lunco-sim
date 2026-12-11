@@ -9,7 +9,7 @@
 
 use crate::process::ProcessControl;
 use lunco_assets_datasets::ProcessConfig;
-use lunco_geotiff::{GeoFrame, LocalProjection, SourceRaster};
+use lunco_geotiff::{CropLattice, GeoFrame, LocalProjection, SampleFilter, SourceRaster};
 
 pub(crate) struct SampledRaster {
     pub samples: Vec<f64>,
@@ -64,12 +64,11 @@ struct OutputGrid {
     lat: f64,
     lon: f64,
     span: f64,
-    resolution: usize,
     spacing: f64,
-    shift: f64,
     projection: LocalProjection,
     radius: f64,
     frame: Option<GeoFrame>,
+    lattice: CropLattice,
 }
 
 impl OutputGrid {
@@ -129,56 +128,33 @@ impl OutputGrid {
                 "orthographic crop extends beyond the tangent hemisphere",
             ));
         }
+        let resolution = w as usize;
+        let spacing = span / if nodes { (w - 1) as f64 } else { w as f64 };
+        let shift = if nodes { 0.0 } else { 0.5 };
         Ok(Self {
             lat,
             lon,
             span,
-            resolution: w as usize,
-            spacing: span / if nodes { (w - 1) as f64 } else { w as f64 },
-            shift: if nodes { 0.0 } else { 0.5 },
+            spacing,
             projection,
             radius,
             frame,
+            lattice: CropLattice {
+                radius_m: radius,
+                center_lat_deg: lat,
+                center_lon_deg: lon,
+                projection,
+                origin_m: [-span / 2.0 + shift * spacing, span / 2.0 - shift * spacing],
+                spacing_m: spacing,
+                columns: resolution,
+                rows: resolution,
+            },
         })
-    }
-
-    fn source_pixel(
-        &self,
-        geo: &SourceRaster,
-        col: usize,
-        row: usize,
-    ) -> std::io::Result<[f64; 2]> {
-        let east = -self.span / 2.0 + (col as f64 + self.shift) * self.spacing;
-        let north = self.span / 2.0 - (row as f64 + self.shift) * self.spacing;
-        let [latitude, longitude] = match self.projection {
-            LocalProjection::Equirectangular => lunco_geotiff::equirectangular_geographic_offset(
-                self.radius,
-                self.lat,
-                self.lon,
-                east,
-                north,
-            ),
-            LocalProjection::Orthographic => lunco_geotiff::orthographic_geographic_offset(
-                self.radius,
-                self.lat,
-                self.lon,
-                east,
-                north,
-            )
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "invalid orthographic crop coordinate",
-                )
-            })?,
-        };
-        Ok(geo.pixel_at(latitude, longitude))
     }
 }
 
 /// Source-pixel bounds needed for a projected output, including the bilinear
-/// neighbour at each sample. The output lattice, not just its corners, is
-/// examined because a projection can curve the footprint.
+/// neighbour at each sample.
 pub(crate) fn source_window(
     geo: &SourceRaster,
     width: u32,
@@ -187,44 +163,9 @@ pub(crate) fn source_window(
     nodes: bool,
     control: &ProcessControl,
 ) -> std::io::Result<(u32, u32, u32, u32)> {
-    let invalid = || {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "invalid projected crop window",
-        )
-    };
-    let grid = OutputGrid::new(geo, config, nodes)?;
-    if width == 0 || height == 0 {
-        return Err(invalid());
-    }
-    let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
-    let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for row in 0..grid.resolution {
-        control.check()?;
-        for col in 0..grid.resolution {
-            let [x, y] = grid.source_pixel(geo, col, row)?;
-            if x.is_finite()
-                && y.is_finite()
-                && x >= 0.0
-                && y >= 0.0
-                && x <= (width - 1) as f64
-                && y <= (height - 1) as f64
-            {
-                min_x = min_x.min(x);
-                max_x = max_x.max(x);
-                min_y = min_y.min(y);
-                max_y = max_y.max(y);
-            }
-        }
-    }
-    if !min_x.is_finite() {
-        return Err(invalid());
-    }
-    let x = min_x.floor() as u32;
-    let y = min_y.floor() as u32;
-    let end_x = ((max_x.floor() as u32).saturating_add(2)).min(width);
-    let end_y = ((max_y.floor() as u32).saturating_add(2)).min(height);
-    Ok((x, y, end_x - x, end_y - y))
+    OutputGrid::new(geo, config, nodes)?
+        .lattice
+        .source_window(geo, width, height, || control.check())
 }
 
 pub(crate) fn sample(
@@ -237,58 +178,14 @@ pub(crate) fn sample(
     control: &ProcessControl,
 ) -> std::io::Result<SampledRaster> {
     let grid = OutputGrid::new(geo, config, nodes)?;
-    if width == 0 || height == 0 || samples.len() != width.saturating_mul(height) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "projected raster dimensions do not match samples",
-        ));
-    }
-    let n = grid.resolution;
-    let mut out = Vec::with_capacity(n * n);
-    for row in 0..n {
-        control.check()?;
-        for col in 0..n {
-            let [x, y] = grid.source_pixel(geo, col, row)?;
-            if !x.is_finite()
-                || !y.is_finite()
-                || x < 0.0
-                || y < 0.0
-                || x > (width - 1) as f64
-                || y > (height - 1) as f64
-            {
-                out.push(f64::NAN);
-                continue;
-            }
-            let x0 = x.floor() as usize;
-            let y0 = y.floor() as usize;
-            let x1 = (x0 + 1).min(width - 1);
-            let y1 = (y0 + 1).min(height - 1);
-            let tx = x - x0 as f64;
-            let ty = y - y0 as f64;
-            let mut sum = 0.0;
-            let mut weight = 0.0;
-            for (index, w) in [
-                (y0 * width + x0, (1.0 - tx) * (1.0 - ty)),
-                (y0 * width + x1, tx * (1.0 - ty)),
-                (y1 * width + x0, (1.0 - tx) * ty),
-                (y1 * width + x1, tx * ty),
-            ] {
-                let value = samples[index];
-                if value.is_finite() {
-                    sum += value * w;
-                    weight += w;
-                }
-            }
-            out.push(if weight > 1e-12 {
-                sum / weight
-            } else {
-                f64::NAN
-            });
-        }
-    }
+    let samples =
+        grid.lattice
+            .sample(geo, samples, width, height, SampleFilter::Bilinear, || {
+                control.check()
+            })?;
     Ok(SampledRaster {
-        samples: out,
-        resolution: n,
+        samples,
+        resolution: grid.lattice.columns,
         span_m: grid.span,
         spacing_m: grid.spacing,
         center_lat: grid.lat,
@@ -373,7 +270,7 @@ mod tests {
             .parameters
             .insert("output_projection".into(), "orthographic".into());
         let grid = OutputGrid::new(&geo, &config, true).unwrap();
-        let [x, y] = grid.source_pixel(&geo, 50, 50).unwrap();
+        let [x, y] = grid.lattice.source_pixel(&geo, 50, 50).unwrap();
         assert!(x.is_finite() && y.is_finite());
         assert!(
             source_window(

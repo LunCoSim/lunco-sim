@@ -183,3 +183,50 @@ Copernicus heights are orthometric (EGM2008); a scene anchors them through
 sets `output_projection = "orthographic"`. Equirectangular crops crossing a pole
 and orthographic crops extending beyond the tangent hemisphere are rejected. See
 [artifact processing](asset-processing.md) for the recipe and output lifecycle.
+
+## Crop lattices: one sampler for artifacts and runtime layers
+
+`lunco_geotiff::CropLattice` is a regular metric grid in a crop-centred
+projection on a body sphere. The offline processor samples sources onto it to
+write crops, and runtime presentation layers sample sources onto a loaded
+terrain's own crop through it, so both place a source sample at the same body
+latitude/longitude. `CropLattice::cells_over` covers a node-registered DEM crop
+with cell-centred texels — the layout of a texture draped over that terrain.
+Bilinear reconstruction skips no-data neighbours; categorical rasters (a
+classification map) use nearest reconstruction.
+
+The terrain retains its crop's georeferencing as `TerrainCropGeoreference`
+after the native DEM build. A terrain built without georeferencing (the web
+worker path) has none, and georeferenced layers report that instead of guessing
+a placement.
+
+## Runtime imagery drapes
+
+Dated satellite imagery is selected and draped while the scene runs, without a
+bake. A Twin pins each band raster (Sentinel-2 L2A B04, B08, SCL) as a dataset
+and tags it with an `[<id>.imagery]` domain table (scene, datetime, band, cloud
+cover, reflectance scale/offset). The Rhai library
+`lunco://scripting/lib/imagery.rhai` groups the `ListDatasets` rows into
+acquisitions, chooses one by date and cloud cover, and builds the
+`SetTerrainImagery` command. `lunco-terrain-surface::imagery` then:
+
+1. reads each selected source through the registered asset sources, bounded
+   per band;
+2. requires each source to lie on the terrain's body — a WGS84 source needs a
+   DEM that declares `WGS84`, and a spherical source must share the DEM's
+   sphere;
+3. reads only the source window the terrain crop covers, reprojects the bands
+   onto the crop's cell lattice, masks the requested classification values,
+   and computes the product (`ndvi` or `reflectance`);
+4. publishes an sRGB drape whose alpha is coverage, on the async compute pool.
+   A newer request retires an in-flight one by generation, so completion order
+   never selects the layer.
+
+The drape replaces the terrain shader's unlit overlay layer on streamed tiles
+only; the USD-projected terrain look is never modified, and
+`ClearTerrainImagery` restores the authored overlay. The `TerrainImagery` query
+reports each terrain's generation, label, state (`loading`, `ready`,
+`failed` with its error) and the product statistics over unmasked texels. The
+product is a pure function of the pinned source bytes and the request, so a
+replay over the same cached datasets reproduces it without a network.
+The production gate is `assets/scenes/tests/terrain_imagery_runtime.usda`.

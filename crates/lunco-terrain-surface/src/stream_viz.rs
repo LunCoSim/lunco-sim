@@ -3195,6 +3195,18 @@ pub(crate) fn apply_terrain_maps_to_look(
         }),
     );
 
+    // The overlay layer: a runtime imagery drape replaces the authored overlay
+    // while it is published. Without published maps the look keeps the overlay
+    // its USD projection supplied.
+    if let Some(authored) = authored {
+        let (overlay, weight) = match &authored.imagery {
+            Some(drape) => (Some(&drape.texture), drape.opacity),
+            None => (authored.mineral.as_ref(), authored.weight_mineral),
+        };
+        set_texture(look, TextureLayer::Mineral, overlay);
+        set_param(look, "weight_mineral", ParamValue::F32(weight));
+    }
+
     match authored.and_then(|maps| maps.albedo.as_ref()) {
         Some(h) => {
             set_texture(look, TextureLayer::Albedo, Some(h));
@@ -7329,6 +7341,7 @@ pub(crate) fn bind_terrain_maps_to_materials(
             Option<&TerrainAuthoredMaps>,
             Option<&DemHeightField>,
             &ShaderLook,
+            Option<&crate::imagery::TerrainImagery>,
         ),
         (
             With<DemTerrainSurface>,
@@ -7337,6 +7350,7 @@ pub(crate) fn bind_terrain_maps_to_materials(
                 Changed<TerrainAuthoredMaps>,
                 Changed<DemHeightField>,
                 Changed<ShaderLook>,
+                Changed<crate::imagery::TerrainImagery>,
             )>,
         ),
     >,
@@ -7344,13 +7358,14 @@ pub(crate) fn bind_terrain_maps_to_materials(
     mut commands: Commands,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
 ) {
-    for (terrain, tiles, maps, authored, heightfield, look) in changed {
+    for (terrain, tiles, maps, authored, heightfield, look, imagery) in changed {
         // The generic USD shader projection already put the material network into
         // this look. Publish the terrain-specific view from those same handles so
         // no second USD reader is needed. The temporary is also used immediately,
         // so the owner does not render one frame with the derived source before the
         // deferred component insertion becomes visible.
-        let inferred = TerrainAuthoredMaps::from_shader_look(&look, maps);
+        let mut inferred = TerrainAuthoredMaps::from_shader_look(&look, maps);
+        inferred.imagery = imagery.and_then(|imagery| imagery.drape.clone());
         if inferred.regional_albedo.is_some()
             && heightfield.is_some_and(|field| field.0.regional_uv_scale() <= 0.0)
         {
@@ -7367,8 +7382,11 @@ pub(crate) fn bind_terrain_maps_to_materials(
             commands.entity(terrain).try_insert(inferred.clone());
         }
         let authored = source_changed.then_some(&inferred).or(authored);
+        // The owner's own look carries only USD-authored maps; the imagery
+        // drape is applied to the streamed tiles it renders.
+        let owner_maps = authored.map(TerrainAuthoredMaps::without_imagery);
         let mut terrain_look = look.clone();
-        apply_terrain_maps_to_look(&mut terrain_look, maps, authored);
+        apply_terrain_maps_to_look(&mut terrain_look, maps, owner_maps.as_ref());
         if terrain_look != *look {
             commands.entity(terrain).insert(terrain_look);
         }
@@ -7437,7 +7455,8 @@ pub(crate) fn sync_removed_terrain_maps_to_materials(
             continue;
         };
         if let Ok(mut look) = looks.get_mut(owner) {
-            apply_terrain_maps_to_look(&mut look, maps, authored);
+            let owner_maps = authored.map(TerrainAuthoredMaps::without_imagery);
+            apply_terrain_maps_to_look(&mut look, maps, owner_maps.as_ref());
         }
         if let Some(tiles) = tiles {
             for entity in tiles.tile_entities() {

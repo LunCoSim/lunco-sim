@@ -47,6 +47,7 @@ pub mod derived_layers;
 pub mod far_horizon;
 mod draw_collision;
 pub mod georef;
+pub mod imagery;
 mod occlusion;
 pub mod oracle;
 pub mod overlay;

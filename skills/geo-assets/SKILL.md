@@ -389,6 +389,29 @@ assets `red`/B04, `nir`/B08, `scl`) are WGS84 UTM: Serbia lies in zones 33N
 class raster; bilinear processors are not suited to it. Attribution: "Contains
 modified Copernicus Sentinel data (year)" plus the processing baseline.
 
+Dated imagery is not baked into the terrain. Pin the field-sized band COGs as
+plain datasets (no `process` table) and tag each with an imagery domain table:
+
+```toml
+[s2_20250512_b04.imagery]
+scene = "S2B_MSIL2A_20250512T094039_N0511_R036_T34TDR"
+datetime = "2025-05-12T09:40:39Z"
+band = "B04"          # B04, B08 or SCL
+cloud_cover = 12.4
+reflectance_scale = 0.0001
+reflectance_offset = -0.1
+```
+
+Twin policy imports `lunco://scripting/lib/imagery.rhai`, groups
+`query("ListDatasets", #{}).datasets` with `imagery::acquisitions`, picks a date
+with `imagery::acquisition_on_or_before`, and sends
+`cmd("SetTerrainImagery", imagery::ndvi_request(acquisition, opacity, resolution))`.
+The terrain reprojects the bands onto its DEM crop at runtime (SCL by nearest
+class, masked classes transparent) and reports progress through
+`query("TerrainImagery", #{})`; `ClearTerrainImagery` removes the drape. The
+terrain's DEM must declare `WGS84`. See
+[runtime imagery drapes](../../docs/architecture/57-dem-georeferencing.md#runtime-imagery-drapes).
+
 The terrain prim anchors with `lunco:anchor:body = 399` and the crop centre's
 latitude/longitude. Earth crops are written on the 6371 km Earth sphere; see
 [DEM georeferencing](../../docs/architecture/57-dem-georeferencing.md#earth-wgs84-sources-on-the-simulation-sphere).

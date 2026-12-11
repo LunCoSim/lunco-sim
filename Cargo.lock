@@ -11132,6 +11132,7 @@ dependencies = [
  "lunco-viewport-core",
  "serde",
  "serde_json",
+ "tiff",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wgpu-types",

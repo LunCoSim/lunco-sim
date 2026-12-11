@@ -157,9 +157,21 @@ pub struct TerrainAuthoredMaps {
     pub normal: Option<lunco_materials::ShaderTexture>,
     /// `inputs:weight_normal`; 0 = no authored normal contribution.
     pub weight_normal: f32,
+    /// Runtime imagery drape that replaces the overlay layer on streamed tiles.
+    /// Published by [`crate::imagery`], never read from or written into the
+    /// USD-projected look, so clearing it restores the authored overlay.
+    pub imagery: Option<crate::imagery::ImageryDrape>,
 }
 
 impl TerrainAuthoredMaps {
+    /// The USD-authored maps alone, for the terrain owner's own look.
+    pub fn without_imagery(&self) -> Self {
+        Self {
+            imagery: None,
+            ..self.clone()
+        }
+    }
+
     /// Project the authored terrain roles already present in a generic `ShaderLook`.
     ///
     /// USD owns the material-network read. This conversion only gives the terrain
@@ -219,6 +231,7 @@ impl TerrainAuthoredMaps {
             mineral,
             surface,
             normal,
+            imagery: None,
         }
     }
 

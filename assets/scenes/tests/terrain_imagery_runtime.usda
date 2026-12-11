@@ -1,0 +1,55 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Runtime dated-imagery gate: a WGS84 field DEM anchored on Earth with Sentinel-2-shaped UTM bands selected and draped at runtime."
+)
+
+def Xform "World" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 45.25
+    double lunco:anchor:lon = 20.4
+    double lunco:anchor:height = 78.0
+    double lunco:time:epochJd = 2460808.0
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 3.0
+        custom double3 xformOp:rotateXYZ = (-40.0, 30.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Scope "Looks" (
+        prepend references = @lunco://scenes/tests/terrain_shader_appearance.usda@</TerrainShaderAppearance/Looks>
+    )
+    {
+    }
+    def Xform "Terrain" (
+        prepend apiSchemas = ["LunCoTerrainAPI", "MaterialBindingAPI"]
+    )
+    {
+        custom token lunco:assetMode = "dem"
+        custom rel material:binding = </World/Looks/LunarTerrain>
+        def Xform "DEM" (
+            prepend apiSchemas = ["LunCoTerrainLayerAPI"]
+        )
+        {
+            uniform token lunco:layer = "dem"
+            asset lunco:layer:demSource = @fixtures/earth_imagery_field@
+            float lunco:layer:windowM = 0.0
+            int lunco:layer:targetRes = 0
+            bool lunco:layer:lodViz = true
+            bool lunco:layer:colliderRing = true
+        }
+    }
+    def Scope "ImageryGate" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/terrain_imagery_runtime.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+}
