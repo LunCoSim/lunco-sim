@@ -84,6 +84,15 @@ fn record_spring(m) {
         "scene classification masks the clouded parcel"));
     this.checks.push(t_true(state.mean > 0.3 && state.max > 0.75 && state.min < 0.25,
         "spring NDVI separates canopy from bare soil"));
+    // Georeferenced placement: terrain-local x is east, -z is north.
+    let probe = query("TerrainImagery", #{points: [[-300.0, -300.0], [300.0, -300.0],
+        [-300.0, 300.0], [300.0, 300.0], [5000.0, 0.0]]}).terrains[0].samples;
+    this.checks.push(t_true(probe[0] > 0.78 && probe[0] < 0.87,
+        "the north-west canopy parcel lies north-west on the terrain"));
+    this.checks.push(t_true(probe[1] > 0.15 && probe[1] < 0.23 && probe[2] > 0.49 && probe[2] < 0.57,
+        "the bare north-east and young south-west parcels keep their places"));
+    this.checks.push(t_true(probe[3] == () && probe[4] == (),
+        "the clouded south-east texel is masked and off-crop points carry no value"));
     let summer = imagery::acquisition_on_or_before(this.acquisitions, "2025-09-01", 50.0, ["B04", "B08"]);
     this.request(imagery::ndvi_request(summer, 0.85, 256));
 }

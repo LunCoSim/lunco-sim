@@ -408,7 +408,8 @@ with `imagery::acquisition_on_or_before`, and sends
 `cmd("SetTerrainImagery", imagery::ndvi_request(acquisition, opacity, resolution))`.
 The terrain reprojects the bands onto its DEM crop at runtime (SCL by nearest
 class, masked classes transparent) and reports progress through
-`query("TerrainImagery", #{})`; `ClearTerrainImagery` removes the drape. The
+`query("TerrainImagery", #{})`, plus product values under terrain-local
+`points: [[x, z], ...]` for analysis; `ClearTerrainImagery` removes the drape. The
 terrain's DEM must declare `WGS84`. See
 [runtime imagery drapes](../../docs/architecture/57-dem-georeferencing.md#runtime-imagery-drapes).
 
