@@ -1118,7 +1118,7 @@ mod tests {
 
     #[test]
     fn global_height_bounds_cover_registered_transition_and_full_modifier_stack() {
-        use lunco_geotiff::{GeoTransform, LunarFrame};
+        use lunco_geotiff::{GeoFrame, GeoTransform};
         let make_grid = |res: usize, half: f32, offset: f64, slope: f64| {
             let mut grid = HeightGrid::new_flat(res, half);
             let spacing = f64::from(grid.spacing());
@@ -1132,7 +1132,7 @@ mod tests {
         };
         let geo = |half: f64, res: usize| {
             GeoTransform::centred_square(half * 2.0, res, 1_737_400.0, -84.0, 29.0)
-                .with_frame(LunarFrame::MoonMe)
+                .with_frame(GeoFrame::MoonMe)
         };
         let regional = lunco_terrain_bake::regional::RegisteredRegionalSurface::new(
             make_grid(5, 2.0, 5.0, 0.5),

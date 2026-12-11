@@ -17,12 +17,13 @@
 //! Equirectangular crops are locally metric at their centre; orthographic crops
 //! use the site's tangent-plane coordinates throughout the projected hemisphere.
 //!
-//! ## The lunar frame is declared, never assumed
+//! ## The body frame is declared, never assumed
 //!
 //! LRO/LOLA/NAC products are MOON_ME; MOON_PA differs by ≈ 875 m on the
-//! surface. A [`LunarFrame`] declared on the transform is written as the bare
-//! token in the `GTCitation` GeoKey and parsed back on read; a raster that
-//! declares nothing reads back `None` — unknown, not a default guess.
+//! surface; Earth products are WGS84. A [`GeoFrame`] declared on the transform
+//! is written as the bare token in the `GTCitation` GeoKey and parsed back on
+//! read; a raster that declares nothing reads back `None` — unknown, not a
+//! default guess.
 //!
 //! ## Pixel-is-point, not pixel-is-area
 //!
@@ -46,7 +47,8 @@ use tiff::tags::Tag;
 
 mod projection;
 pub use projection::{
-    RasterProjection, SphericalRaster, orthographic_geographic_offset, read_spherical_raster,
+    Datum, RasterProjection, SourceRaster, equirectangular_geographic_offset,
+    orthographic_geographic_offset, read_source_raster,
 };
 
 // GeoKey ids (OGC 01-004, Annex F). `geotiff-core` names the ones it models; the
@@ -89,26 +91,36 @@ pub enum LocalProjection {
     Orthographic,
 }
 
-/// Which lunar reference frame a raster's coordinates are in.
+/// Which body-fixed reference frame a raster's coordinates are in.
 ///
 /// LRO/LOLA/NAC-derived products are MOON_ME (mean-Earth/polar-axis); the
 /// principal-axis frame MOON_PA differs by ≈ 875 m on the surface — larger than
 /// a whole crop's placement tolerance, so the file must say which one it means
-/// rather than leave a consumer to assume.
+/// rather than leave a consumer to assume. Earth products (Copernicus DEM,
+/// Sentinel-2) are WGS84 geodetic coordinates.
+///
+/// A frame names its body. That is how an ellipsoid-referenced source learns
+/// the simulation sphere its output crop is written on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LunarFrame {
+pub enum GeoFrame {
     /// Mean Earth / polar axis — the frame of LRO/LOLA/NAC products.
     MoonMe,
     /// Principal axis — the frame ephemerides (DE-series) work in.
     MoonPa,
+    /// WGS84 geodetic latitude and longitude on Earth.
+    Wgs84,
 }
 
-impl LunarFrame {
+impl GeoFrame {
+    /// Every accepted token, for diagnostics that list the valid choices.
+    pub const TOKENS: [&'static str; 3] = ["MOON_ME", "MOON_PA", "WGS84"];
+
     /// The token written to (and parsed from) the `GTCitation` GeoKey.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::MoonMe => "MOON_ME",
             Self::MoonPa => "MOON_PA",
+            Self::Wgs84 => "WGS84",
         }
     }
 
@@ -119,7 +131,32 @@ impl LunarFrame {
         match s {
             "MOON_ME" => Some(Self::MoonMe),
             "MOON_PA" => Some(Self::MoonPa),
+            "WGS84" => Some(Self::Wgs84),
             _ => None,
+        }
+    }
+
+    /// NAIF id of the body this frame is fixed to.
+    pub fn body_naif(self) -> i32 {
+        match self {
+            Self::MoonMe | Self::MoonPa => 301,
+            Self::Wgs84 => 399,
+        }
+    }
+
+    /// Mean radius of the simulation sphere for this frame's body, metres.
+    pub fn body_radius_m(self) -> f64 {
+        match self {
+            Self::MoonMe | Self::MoonPa => lunco_celestial_data::MOON_MEAN_RADIUS_M,
+            Self::Wgs84 => lunco_celestial_data::EARTH_MEAN_RADIUS_M,
+        }
+    }
+
+    /// Human-readable geographic citation written beside the frame token.
+    pub fn body_citation(self) -> &'static str {
+        match self {
+            Self::MoonMe | Self::MoonPa => "Moon 2000",
+            Self::Wgs84 => "Earth mean sphere (WGS84 geodetic coordinates)",
         }
     }
 }
@@ -148,9 +185,9 @@ pub struct GeoTransform {
     pub center_lon_deg: f64,
     /// Projection mapping body coordinates onto this local grid.
     pub projection: Option<LocalProjection>,
-    /// Lunar reference frame the lat/lon above are in. `None` means the file
+    /// Body-fixed frame the lat/lon above are in. `None` means the file
     /// does not say — unknown, never a default guess.
-    pub frame: Option<LunarFrame>,
+    pub frame: Option<GeoFrame>,
 }
 
 impl GeoTransform {
@@ -183,10 +220,11 @@ impl GeoTransform {
         }
     }
 
-    /// Declare the lunar frame the coordinates are in — `MoonMe` for anything
-    /// LROC/LOLA-derived. Only the source's provenance can know this, so it is
-    /// declared explicitly rather than defaulted by the constructor.
-    pub fn with_frame(mut self, frame: LunarFrame) -> Self {
+    /// Declare the body frame the coordinates are in — `MoonMe` for anything
+    /// LROC/LOLA-derived, `Wgs84` for Earth products. Only the source's
+    /// provenance can know this, so it is declared explicitly rather than
+    /// defaulted by the constructor.
+    pub fn with_frame(mut self, frame: GeoFrame) -> Self {
         self.frame = Some(frame);
         self
     }
@@ -243,9 +281,10 @@ where
         KEY_GT_RASTER_TYPE,
         GeoKeyValue::Short(RASTER_TYPE_PIXEL_IS_POINT),
     );
-    // The lunar frame rides in GTCitation as the bare token ("MOON_ME") — there
-    // is no numeric GeoKey for planetary frames, and the citation is the key
-    // planetary tooling (USGS/ISIS, GDAL) reads frame names from.
+    // The body frame rides in GTCitation as the bare token ("MOON_ME",
+    // "WGS84") — there is no numeric GeoKey for planetary frames, and the
+    // citation is the key planetary tooling (USGS/ISIS, GDAL) reads frame
+    // names from. The written datum is always the body's simulation sphere.
     if let Some(frame) = tf.frame {
         keys.set(KEY_GT_CITATION, GeoKeyValue::Ascii(frame.as_str().into()));
     }
@@ -440,7 +479,7 @@ pub fn read_geo_tags<R: Read + Seek>(
         frame: keys
             .as_ref()
             .and_then(|k| k.get_ascii(KEY_GT_CITATION))
-            .and_then(LunarFrame::parse),
+            .and_then(GeoFrame::parse),
     })
 }
 
@@ -821,7 +860,7 @@ mod tests {
 
         let res = 512usize;
         let want = GeoTransform::centred_square(1002.0, res, 1737.0e3, 26.0371, 3.6584)
-            .with_frame(LunarFrame::MoonMe);
+            .with_frame(GeoFrame::MoonMe);
 
         let mut buf = Vec::new();
         {
@@ -856,7 +895,7 @@ mod tests {
         // used to carry, and the whole reason the sidecar can go away.
         assert!((got.extent_m(res) - 1002.0).abs() < 1e-6, "extent: {got:?}");
         // So must the frame declaration — ME vs PA is 875 m of silent offset.
-        assert_eq!(got.frame, Some(LunarFrame::MoonMe), "frame: {got:?}");
+        assert_eq!(got.frame, Some(GeoFrame::MoonMe), "frame: {got:?}");
     }
 
     /// A raster that declares no frame — or a citation that is not a frame
@@ -885,14 +924,17 @@ mod tests {
         assert_eq!(got.frame, None, "{got:?}");
     }
 
-    /// The token round-trip in isolation: both frames parse back, and any other
+    /// The token round-trip in isolation: every frame parses back, and any other
     /// string is rejected rather than coerced.
     #[test]
     fn frame_tokens_parse_exactly() {
-        assert_eq!(LunarFrame::parse("MOON_ME"), Some(LunarFrame::MoonMe));
-        assert_eq!(LunarFrame::parse("MOON_PA"), Some(LunarFrame::MoonPa));
-        assert_eq!(LunarFrame::parse("moon_me"), None);
-        assert_eq!(LunarFrame::parse("Moon 2000"), None);
+        assert_eq!(GeoFrame::parse("MOON_ME"), Some(GeoFrame::MoonMe));
+        assert_eq!(GeoFrame::parse("MOON_PA"), Some(GeoFrame::MoonPa));
+        assert_eq!(GeoFrame::parse("WGS84"), Some(GeoFrame::Wgs84));
+        assert_eq!(GeoFrame::Wgs84.body_naif(), 399);
+        assert_eq!(GeoFrame::parse("wgs84"), None);
+        assert_eq!(GeoFrame::parse("moon_me"), None);
+        assert_eq!(GeoFrame::parse("Moon 2000"), None);
     }
 
     /// A GDAL-default third-party raster: area-registered, tiepoint not at

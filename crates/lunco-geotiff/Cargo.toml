@@ -8,6 +8,7 @@ description = "GeoTIFF georeferencing tags — read and write the 'geo' half of 
 [dependencies]
 # TIFF container I/O — the same crate the asset processor encodes with and the
 # terrain baker decodes with (one workspace pin). Pure Rust, wasm-safe.
+lunco-celestial-data = { path = "../lunco-celestial-data" }
 tiff = { workspace = true }
 # The GeoTIFF spec layer: GeoKey directory build/parse, tag constants, key
 # ordering, value-offset indexing and ASCII terminators.

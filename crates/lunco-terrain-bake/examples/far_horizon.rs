@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use lunco_geotiff::LunarFrame;
+use lunco_geotiff::GeoFrame;
 use lunco_terrain_bake::{dem, regional::RegisteredRegionalSurface};
 
 /// IAU mean lunar radius, metres.
@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !(5..=8).contains(&args.len()) {
         return Err("usage: far_horizon <local.tif> <regional.tif> <MOON_ME|MOON_PA> <blend_m> <regional_offset_m> [azimuths=360] [observer_height_m=2] [start_m]".into());
     }
-    let frame = LunarFrame::parse(&args[2]).ok_or("unrecognized declared lunar frame")?;
+    let frame = GeoFrame::parse(&args[2]).ok_or("unrecognized declared body frame")?;
     let blend: f64 = args[3].parse()?;
     let offset: f64 = args[4].parse()?;
     let azimuths: usize = args.get(5).map_or(Ok(360), |a| a.parse())?;

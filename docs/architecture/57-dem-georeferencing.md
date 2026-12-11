@@ -67,11 +67,12 @@ heightmap. Writes:
   value-offset indices, and ASCII terminators):
   - `GTModelType` = projected; `GTRasterType` = **`RasterPixelIsPoint`**,
     matching the node-based spacing.
-  - `GTCitation` — the lunar frame token (`MOON_ME` / `MOON_PA`), written only
-    when the manifest declares one (see below).
+  - `GTCitation` — the body frame token (`MOON_ME` / `MOON_PA` / `WGS84`),
+    written only when the manifest declares one (see below).
   - User-defined geographic CS on the body's sphere:
     `GeogSemiMajorAxis` = `GeogSemiMinorAxis` = body radius, angular units
-    degrees, `GeogCitation` naming the body for a human (`"Moon 2000"`).
+    degrees, `GeogCitation` naming the body for a human (`"Moon 2000"`, or the
+    Earth mean sphere for `WGS84`).
   - User-defined projected CS: equirectangular or orthographic, linear units
     metres, `ProjCenterLat` and `ProjCenterLong` at the crop centre. The
     equirectangular form also sets `ProjStdParallel1` to the centre latitude.
@@ -95,7 +96,7 @@ model:
   convention the pipeline speaks; any other value is rejected.
 - The body radius is read when present; its absence is not an error (a
   third-party raster may carry an EPSG code instead of user-defined axes).
-- `GTCitation` is parsed as the lunar frame when it holds a known token;
+- `GTCitation` is parsed as the body frame when it holds a known token;
   anything else — including absence — leaves `GeoTransform::frame` as `None`.
 - Failures are `GeoReadError` variants that name what is missing
   (`NoPixelScale`, `NoTiepoint`, `Malformed(…)`) — the caller's job is to tell
@@ -122,7 +123,7 @@ anchor with no terrain at all. The rule is therefore narrower than "delete it":
 
 Author position once, in whichever artifact actually has it.
 
-## The lunar reference frame is declared, not transformed
+## The body reference frame is declared, not transformed
 
 The tags say *where on a sphere* the crop sits; the **frame** those
 coordinates are in is a separate fact, and it matters: LRO/LOLA/NAC products
@@ -132,9 +133,12 @@ on the surface — larger than a whole crop's placement tolerance.
 Only the source product's provenance can know its frame, so it enters the
 pipeline where provenance does — the manifest. `frame = "MOON_ME"` in a
 `[*.process]` block (correct for anything LROC/LOLA-derived; `"MOON_PA"` for
-ephemeris-frame data, any other value rejected at process time) is stamped
-into the raster as the `GTCitation` token and read back as
-`lunco_geotiff::LunarFrame` on `GeoTransform::frame`. A manifest that does not
+ephemeris-frame data; `"WGS84"` for Earth products such as Copernicus DEM and
+Sentinel-2; any other value rejected at process time) is stamped into the
+raster as the `GTCitation` token and read back as `lunco_geotiff::GeoFrame` on
+`GeoTransform::frame`. A frame names its body (`GeoFrame::body_naif`): the
+terrain bake rejects a DEM whose declared frame belongs to a different body
+than the terrain's `lunco:anchor:body`. A manifest that does not
 know declares nothing, and every reader sees `None` — *unknown*, never a
 default: a guessed frame is indistinguishable from a correct one until
 something is 875 m off.
@@ -145,11 +149,36 @@ it today.
 
 ## Native source projection
 
-`read_spherical_raster` reads standard projection GeoKeys, sphere axes,
-false origin, pixel scale and tiepoints. It handles north/south polar
-stereographic, equirectangular and orthographic sources and normalizes PixelIsArea versus
-PixelIsPoint registration. Unsupported projections and ellipsoids are explicit
-errors. The output crop uses the inverse of the projection encoded by
+`read_source_raster` reads standard GeoKeys, the source datum, false origin,
+pixel scale and tiepoints, and normalizes PixelIsArea versus PixelIsPoint
+registration. It handles:
+
+- spherical north/south polar stereographic, equirectangular and orthographic
+  sources (planetary products);
+- geographic latitude/longitude in degrees on EPSG:4326 or a user-defined
+  datum (Copernicus DEM GLO-30 tiles);
+- transverse Mercator on the source datum, including WGS84 UTM
+  `EPSG:326xx`/`327xx` (Sentinel-2 L2A tiles; Serbia is zones 33N/34N).
+
+Spherical planetary projections on an ellipsoid, other EPSG codes, matrix
+transforms and other projections are explicit errors.
+
+## Earth: WGS84 sources on the simulation sphere
+
+The simulator models every body as a sphere; Earth (NAIF 399) has the
+`lunco_celestial_data::EARTH_MEAN_RADIUS_M` (6371 km) radius, and its
+latitude/longitude are WGS84 geodetic coordinates — the convention site anchors
+already use. A WGS84 source is therefore sampled by evaluating its own
+projection on the WGS84 ellipsoid at the body latitude/longitude, and the
+output crop is written on the body sphere. An ellipsoidal source must be WGS84
+and its recipe must declare `frame = "WGS84"`; that frame supplies the output
+sphere. A spherical source keeps its own sphere.
+
+The crop is therefore exact in latitude/longitude, and its local metres are
+the body sphere's: at 45° the sphere's metric differs from WGS84 ground
+distance by about 0.3 %, under a 10 m Sentinel-2 pixel across a 2 km field.
+Copernicus heights are orthometric (EGM2008); a scene anchors them through
+`lunco:anchor:height` or the recipe's `source_height_offset_m`. The output crop uses the inverse of the projection encoded by
 `write_geo_tags`: equirectangular by default, or orthographic when the recipe
 sets `output_projection = "orthographic"`. Equirectangular crops crossing a pole
 and orthographic crops extending beyond the tangent hemisphere are rejected. See

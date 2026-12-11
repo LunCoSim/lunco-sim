@@ -258,7 +258,7 @@ pub struct RegionalDemRequest {
     /// Offset applied to regional elevations to express the local vertical datum.
     pub regional_offset_m: f64,
     /// Source-proven frame when the retained local artifact does not record it.
-    pub local_frame: Option<lunco_geotiff::LunarFrame>,
+    pub local_frame: Option<lunco_geotiff::GeoFrame>,
 }
 
 /// Retained on a built DEM terrain so its crater layer can be **re-baked live**
@@ -1164,6 +1164,23 @@ async fn read_bytes(
     }
 }
 
+/// A DEM that declares its body frame must sit on the body its terrain anchors
+/// to: a WGS84 crop on a lunar anchor (or the reverse) would curve and light the
+/// ground on the wrong body.
+fn dem_frame_matches_anchor(
+    frame: Option<lunco_geotiff::GeoFrame>,
+    anchor_body: Option<i32>,
+) -> Result<(), String> {
+    match (frame, anchor_body) {
+        (Some(frame), Some(body)) if frame.body_naif() != body => Err(format!(
+            "DEM frame {} belongs to body {} but the terrain anchors to body {body}",
+            frame.as_str(),
+            frame.body_naif()
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Exact mount authorities are never rebound; late DEM work cannot publish for
 /// an outgoing source after another Twin acquires the same logical name.
 fn validate_dem_source(
@@ -1260,6 +1277,7 @@ fn start_dem_builds(
         }
         let source = req.uri.clone();
         let regional = regional.cloned();
+        let anchor_body = georef.map(|georef| georef.body);
         #[cfg(target_arch = "wasm32")]
         if regional.is_some() {
             commands
@@ -1429,6 +1447,7 @@ fn start_dem_builds(
             validate_dem_source(&source, source_roots.as_ref())?;
             let (grid, local_geo) = lunco_terrain_bake::dem::height_grid_and_transform(&tif)
                 .map_err(|e| e.to_string())?;
+            dem_frame_matches_anchor(local_geo.frame, anchor_body)?;
 
             // Crop the playable region at native resolution. The mesh and collider
             // share this surface so visuals and contact agree.
@@ -1458,6 +1477,7 @@ fn start_dem_builds(
                         return Err("declared local frame conflicts with its DEM".into());
                     }
                     local_geo.frame = Some(declared);
+                    dem_frame_matches_anchor(local_geo.frame, anchor_body)?;
                 }
                 let regional_directory = lunco_assets_core::resolve_asset_directory_on_worker(
                     &regional.uri,

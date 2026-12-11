@@ -2981,7 +2981,7 @@ mod tests {
 
     #[test]
     fn registered_region_keeps_local_collider_tile_bit_identical() {
-        use lunco_geotiff::{GeoTransform, LunarFrame};
+        use lunco_geotiff::{GeoFrame, GeoTransform};
         use lunco_terrain_bake::regional::RegisteredRegionalSurface;
         use std::sync::Arc;
 
@@ -2994,7 +2994,7 @@ mod tests {
         region.heights.fill(-1904.0);
         let geo = |half: f64, res| {
             GeoTransform::centred_square(half * 2.0, res, 1_737_400.0, 26.0, 3.0)
-                .with_frame(LunarFrame::MoonMe)
+                .with_frame(GeoFrame::MoonMe)
         };
         let pair = RegisteredRegionalSurface::new(
             local.clone(),
