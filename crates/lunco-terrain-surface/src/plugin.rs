@@ -78,6 +78,10 @@ impl Plugin for TerrainSurfacePlugin {
         // `query("TerrainHeight", #{x, z})` — analytic height/normal/slope, no
         // raycast. See `crate::query`.
         crate::query::register_terrain_queries(app);
+        // Runtime imagery products (`SetTerrainImagery`, `TerrainImagery`)
+        // are terrain data with statistics; the visualization plugin only
+        // binds their drape to streamed tiles.
+        crate::imagery::register(app);
         // Publish the terrain oracle's complete rigid pose in the active
         // physics frame before any Update-stage input/tool consumer runs.
         app.add_systems(

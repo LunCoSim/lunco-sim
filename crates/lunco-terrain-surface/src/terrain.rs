@@ -935,6 +935,8 @@ struct DemBuild {
     /// on the main thread.
     base_key: u64,
     regional_base: Option<std::sync::Arc<lunco_terrain_bake::regional::RegisteredRegionalSurface>>,
+    /// The cropped DEM's own georeferencing, when the raster declares one.
+    crop_geo: Option<lunco_geotiff::GeoTransform>,
     half_extent: f32,
     /// Tile resolution actually meshed (= native crop res, or the resample target).
     res: usize,
@@ -947,6 +949,13 @@ struct DemBuild {
 
 #[derive(Component, Clone, Copy)]
 pub(crate) struct DemVisualTargetRes(pub(crate) usize);
+
+/// The playable DEM crop's georeferencing: its body sphere, projection, centre
+/// and metric lattice, as the raster declared it. Terrain-local `(x, -z)` is the
+/// crop's projected `(east, north)`, so georeferenced presentation layers place
+/// their samples through this one fact.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct TerrainCropGeoreference(pub lunco_geotiff::GeoTransform);
 
 /// Build the optional static visual product from the composed oracle. The
 /// collider and retained base never pass through this function: `targetRes` is
@@ -1086,6 +1095,7 @@ fn dem_build_from_baked(
         base_grid,
         base_key,
         regional_base: None,
+        crop_geo: None,
         half_extent,
         res: baked.res,
         native_res: baked.native_res,
@@ -1561,6 +1571,7 @@ fn start_dem_builds(
                 base_grid,
                 base_key,
                 regional_base,
+                crop_geo: Some(local_geo),
                 half_extent,
                 res,
                 native_res,
@@ -1703,6 +1714,14 @@ fn assemble_dem_build(
             DemTerrainSource { collider_ring },
             DemVisualTargetRes(built.visual_target_res),
         ));
+        match built.crop_geo {
+            Some(geo) => {
+                e.try_insert(TerrainCropGeoreference(geo));
+            }
+            None => {
+                e.try_remove::<TerrainCropGeoreference>();
+            }
+        }
         // Retain the oracle + mark the streaming mode(s). `lod_viz` streams visual LOD
         // tiles (static mesh suppressed); `collider_ring` streams physics tiles
         // (static collider suppressed above). Both sample the retained `DemHeightField`.

@@ -493,10 +493,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // point as the separate terrain diagnostic material, so texture overlays
     // and the diagnostic view use the same transfer definition. The drape is the
     // map's own colour (e.g. the LROC slope classes), not an albedo tint:
-    // its whole job is to stay readable where the light does not reach.
+    // its whole job is to stay readable where the light does not reach. The
+    // drape's alpha is coverage: transparent texels (masked or outside the
+    // source) leave the lit terrain visible.
     @if((VERTEX_UVS_A)) if (mat.weight_mineral > 0.0) {
-        let m = textureSample(mineral_tex, layer_sampler, uv).rgb;
-        color = vec4(mix(color.rgb, m, mat.weight_mineral * local_map_weight), color.a);
+        let m = textureSample(mineral_tex, layer_sampler, uv);
+        color = vec4(mix(color.rgb, m.rgb, mat.weight_mineral * m.a * local_map_weight), color.a);
     }
 
     @if((VERTEX_UVS_A)) color = vec4(mix(color.rgb, annotations.overlay.rgb, annotations.overlay.a), color.a);

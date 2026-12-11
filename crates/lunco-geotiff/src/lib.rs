@@ -45,7 +45,9 @@ use geotiff_core::tags::{
 use tiff::encoder::{DirectoryEncoder, TiffKind};
 use tiff::tags::Tag;
 
+mod crop;
 mod projection;
+pub use crop::{CropError, CropLattice, SampleFilter};
 pub use projection::{
     Datum, RasterProjection, SourceRaster, equirectangular_geographic_offset,
     orthographic_geographic_offset, read_source_raster,
