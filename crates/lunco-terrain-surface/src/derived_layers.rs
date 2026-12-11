@@ -1849,14 +1849,14 @@ mod tests {
 
     #[test]
     fn local_derived_maps_reuse_cache_across_regional_changes() {
-        use lunco_geotiff::{GeoTransform, LunarFrame};
+        use lunco_geotiff::{GeoFrame, GeoTransform};
         use lunco_obstacle_field::field::HeightGrid;
         use lunco_terrain_bake::regional::RegisteredRegionalSurface;
 
         let local = Arc::new(HeightGrid::new_flat(3, 10.0));
         let geo = |half, res| {
             GeoTransform::centred_square(half * 2.0, res, 1_737_400.0, 0.0, 0.0)
-                .with_frame(LunarFrame::MoonMe)
+                .with_frame(GeoFrame::MoonMe)
         };
         let make = |height| {
             let mut outer = HeightGrid::new_flat(5, 40.0);

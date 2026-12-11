@@ -1,8 +1,15 @@
-//! Mask-aware spherical raster reprojection, independent of a named site.
+//! Mask-aware raster reprojection onto a body-sphere crop, independent of a
+//! named site.
+//!
+//! The source raster may be spherical (planetary products) or on the WGS84
+//! ellipsoid (Earth products). The output crop is always written on the
+//! simulation body's sphere: a spherical source keeps its own sphere, and an
+//! ellipsoidal source takes the sphere of the body its declared frame names.
+//! Body latitude/longitude are the source datum's geodetic coordinates.
 
 use crate::process::ProcessControl;
 use lunco_assets_datasets::ProcessConfig;
-use lunco_geotiff::{LocalProjection, SphericalRaster};
+use lunco_geotiff::{GeoFrame, LocalProjection, SourceRaster};
 
 pub(crate) struct SampledRaster {
     pub samples: Vec<f64>,
@@ -13,6 +20,44 @@ pub(crate) struct SampledRaster {
     pub center_lon: f64,
     pub radius_m: f64,
     pub projection: LocalProjection,
+    pub frame: Option<GeoFrame>,
+}
+
+/// The body frame a recipe declares. A typo fails loudly: writing nothing
+/// would silently downgrade a known frame to unknown.
+pub(crate) fn declared_frame(config: &ProcessConfig) -> std::io::Result<Option<GeoFrame>> {
+    config
+        .frame
+        .as_deref()
+        .map(|name| {
+            GeoFrame::parse(name).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "unknown `frame` \"{name}\" (expected one of {:?})",
+                        GeoFrame::TOKENS
+                    ),
+                )
+            })
+        })
+        .transpose()
+}
+
+/// Radius of the sphere the output crop is written on.
+fn output_radius(geo: &SourceRaster, frame: Option<GeoFrame>) -> std::io::Result<f64> {
+    if geo.datum.is_sphere() {
+        return Ok(geo.datum.semi_major_m);
+    }
+    let wgs84 = lunco_geotiff::Datum::wgs84();
+    let is_wgs84 = (geo.datum.semi_major_m - wgs84.semi_major_m).abs() < 1e-3
+        && (geo.datum.semi_minor_m - wgs84.semi_minor_m).abs() < 1e-3;
+    match frame {
+        Some(GeoFrame::Wgs84) if is_wgs84 => Ok(GeoFrame::Wgs84.body_radius_m()),
+        _ => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "an ellipsoidal source must be WGS84 and its recipe must declare frame = \"WGS84\"",
+        )),
+    }
 }
 
 struct OutputGrid {
@@ -23,10 +68,14 @@ struct OutputGrid {
     spacing: f64,
     shift: f64,
     projection: LocalProjection,
+    radius: f64,
+    frame: Option<GeoFrame>,
 }
 
 impl OutputGrid {
-    fn new(geo: &SphericalRaster, config: &ProcessConfig, nodes: bool) -> std::io::Result<Self> {
+    fn new(geo: &SourceRaster, config: &ProcessConfig, nodes: bool) -> std::io::Result<Self> {
+        let frame = declared_frame(config)?;
+        let radius = output_radius(geo, frame)?;
         let invalid = || {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -44,8 +93,8 @@ impl OutputGrid {
             || span <= 0.0
             || w != h
             || !(2..=16385).contains(&w)
-            || !geo.radius_m.is_finite()
-            || geo.radius_m <= 0.0
+            || !radius.is_finite()
+            || radius <= 0.0
         {
             return Err(invalid());
         }
@@ -65,7 +114,7 @@ impl OutputGrid {
             }
         };
         if projection == LocalProjection::Equirectangular
-            && lat.abs() + (span / (2.0 * geo.radius_m)).to_degrees() >= 90.0
+            && lat.abs() + (span / (2.0 * radius)).to_degrees() >= 90.0
         {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -73,7 +122,7 @@ impl OutputGrid {
             ));
         }
         if projection == LocalProjection::Orthographic
-            && span * std::f64::consts::FRAC_1_SQRT_2 >= geo.radius_m
+            && span * std::f64::consts::FRAC_1_SQRT_2 >= radius
         {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -88,23 +137,29 @@ impl OutputGrid {
             spacing: span / if nodes { (w - 1) as f64 } else { w as f64 },
             shift: if nodes { 0.0 } else { 0.5 },
             projection,
+            radius,
+            frame,
         })
     }
 
     fn source_pixel(
         &self,
-        geo: &SphericalRaster,
+        geo: &SourceRaster,
         col: usize,
         row: usize,
     ) -> std::io::Result<[f64; 2]> {
         let east = -self.span / 2.0 + (col as f64 + self.shift) * self.spacing;
         let north = self.span / 2.0 - (row as f64 + self.shift) * self.spacing;
         let [latitude, longitude] = match self.projection {
-            LocalProjection::Equirectangular => {
-                geo.geographic_offset(self.lat, self.lon, east, north)
-            }
+            LocalProjection::Equirectangular => lunco_geotiff::equirectangular_geographic_offset(
+                self.radius,
+                self.lat,
+                self.lon,
+                east,
+                north,
+            ),
             LocalProjection::Orthographic => lunco_geotiff::orthographic_geographic_offset(
-                geo.radius_m,
+                self.radius,
                 self.lat,
                 self.lon,
                 east,
@@ -125,7 +180,7 @@ impl OutputGrid {
 /// neighbour at each sample. The output lattice, not just its corners, is
 /// examined because a projection can curve the footprint.
 pub(crate) fn source_window(
-    geo: &SphericalRaster,
+    geo: &SourceRaster,
     width: u32,
     height: u32,
     config: &ProcessConfig,
@@ -173,7 +228,7 @@ pub(crate) fn source_window(
 }
 
 pub(crate) fn sample(
-    geo: &SphericalRaster,
+    geo: &SourceRaster,
     samples: &[f64],
     width: usize,
     height: usize,
@@ -238,8 +293,9 @@ pub(crate) fn sample(
         spacing_m: grid.spacing,
         center_lat: grid.lat,
         center_lon: grid.lon,
-        radius_m: geo.radius_m,
+        radius_m: grid.radius,
         projection: grid.projection,
+        frame: grid.frame,
     })
 }
 
@@ -250,11 +306,11 @@ mod tests {
 
     #[test]
     fn projected_window_matches_full_raster_including_clipped_coverage() {
-        let geo = SphericalRaster {
-            radius_m: 1_737_400.0,
-            pixel_size_m: [1.0, 1.0],
-            origin_m: [-100.0, 100.0],
-            false_origin_m: [0.0, 0.0],
+        let geo = SourceRaster {
+            datum: lunco_geotiff::Datum::sphere(1_737_400.0),
+            pixel_size: [1.0, 1.0],
+            origin: [-100.0, 100.0],
+            false_origin: [0.0, 0.0],
             projection: RasterProjection::Equirectangular {
                 parallel_deg: 0.0,
                 latitude_deg: 0.0,
@@ -277,8 +333,8 @@ mod tests {
                 );
             }
             let mut shifted = geo;
-            shifted.origin_m[0] += x as f64;
-            shifted.origin_m[1] -= y as f64;
+            shifted.origin[0] += x as f64;
+            shifted.origin[1] -= y as f64;
             let cropped = sample(
                 &shifted, &window, w as usize, h as usize, &config, nodes, &control,
             )
@@ -298,11 +354,11 @@ mod tests {
 
     #[test]
     fn orthographic_crop_can_cross_pole_and_rejects_unknown_projection() {
-        let geo = SphericalRaster {
-            radius_m: 1_737_400.0,
-            pixel_size_m: [20.0, 20.0],
-            origin_m: [-100_000.0, 100_000.0],
-            false_origin_m: [0.0, 0.0],
+        let geo = SourceRaster {
+            datum: lunco_geotiff::Datum::sphere(1_737_400.0),
+            pixel_size: [20.0, 20.0],
+            origin: [-100_000.0, 100_000.0],
+            false_origin: [0.0, 0.0],
             projection: RasterProjection::PolarStereographic {
                 north: false,
                 longitude_deg: 0.0,
@@ -334,5 +390,48 @@ mod tests {
             .parameters
             .insert("output_projection".into(), "unknown".into());
         assert!(OutputGrid::new(&geo, &config, true).is_err());
+    }
+
+    #[test]
+    fn wgs84_utm_source_crops_onto_the_earth_sphere() {
+        // A 10 m UTM 34N lattice whose sample value is its column index.
+        let geo = SourceRaster {
+            datum: lunco_geotiff::Datum::wgs84(),
+            pixel_size: [10.0, 10.0],
+            origin: [439_000.0, 4_963_000.0],
+            false_origin: [500_000.0, 0.0],
+            projection: RasterProjection::TransverseMercator {
+                latitude_deg: 0.0,
+                longitude_deg: 21.0,
+                scale: 0.9996,
+            },
+        };
+        let (width, height) = (400usize, 400usize);
+        let source: Vec<f64> = (0..width * height).map(|i| (i % width) as f64).collect();
+        let [center_x, center_y] = geo.pixel_at(44.8, 20.25);
+        assert!((30.0..370.0).contains(&center_x), "{center_x}");
+        assert!((30.0..370.0).contains(&center_y), "{center_y}");
+        let recipe = "kind = 'dem'\noutput = 'site'\ncenter_lat = 44.8\ncenter_lon = 20.25\nwindow_m = 400.0\ntarget_resolution = [41, 41]\n";
+        let control = ProcessControl::unrestricted();
+
+        let undeclared: ProcessConfig = toml::from_str(recipe).unwrap();
+        let error = sample(&geo, &source, width, height, &undeclared, true, &control)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("WGS84"), "{error}");
+        let lunar: ProcessConfig = toml::from_str(&format!("{recipe}frame = 'MOON_ME'\n")).unwrap();
+        assert!(sample(&geo, &source, width, height, &lunar, true, &control).is_err());
+
+        let earth: ProcessConfig = toml::from_str(&format!("{recipe}frame = 'WGS84'\n")).unwrap();
+        let sampled = sample(&geo, &source, width, height, &earth, true, &control).unwrap();
+        assert_eq!(sampled.frame, Some(GeoFrame::Wgs84));
+        assert_eq!(sampled.radius_m, lunco_celestial_data::EARTH_MEAN_RADIUS_M);
+        // The crop centre samples the source at the centre's UTM position.
+        let centre = sampled.samples[20 * 41 + 20];
+        assert!((centre - center_x).abs() < 1e-6, "{centre} vs {center_x}");
+        // 10 m east of the centre is one source column east (to the sphere/
+        // ellipsoid scale difference, well under a pixel at field scale).
+        let east = sampled.samples[20 * 41 + 21];
+        assert!((east - centre - 1.0).abs() < 0.01, "{east} {centre}");
     }
 }

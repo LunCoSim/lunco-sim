@@ -303,7 +303,7 @@ class "LunCoTerrainLayerAPI" (
         doc = "Vertical offset in metres applied to the regional DEM to align its datum with the local DEM."
     )
     uniform token lunco:layer:localFrame = "" (
-        doc = "Explicit lunar frame for the local DEM when its GeoTIFF does not encode one."
+        doc = "Explicit body frame (MOON_ME, MOON_PA or WGS84) for the local DEM when its GeoTIFF does not encode one."
     )
 }
 

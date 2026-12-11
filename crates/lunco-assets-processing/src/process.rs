@@ -878,22 +878,20 @@ fn process_dem(
             sampled.center_lon,
         );
         geo = geo.with_projection(sampled.projection);
-        // Frame provenance: only the manifest can know which lunar frame the
+        // Frame provenance: only the manifest can know which body frame the
         // source product is in, so a declared `frame` is stamped and an absent
-        // one leaves the raster honestly silent. A typo must fail loudly here —
-        // writing nothing would silently downgrade a known frame to unknown.
-        if let Some(name) = cfg.frame.as_deref() {
-            let frame = lunco_geotiff::LunarFrame::parse(name).ok_or_else(|| {
-                io_err(format!(
-                    "unknown `frame` \"{name}\" (expected \"MOON_ME\" or \"MOON_PA\")"
-                ))
-            })?;
-            geo = geo.with_frame(frame);
-        }
+        // one leaves the raster honestly silent.
+        let citation = match sampled.frame {
+            Some(frame) => {
+                geo = geo.with_frame(frame);
+                frame.body_citation()
+            }
+            None => "Undeclared body sphere",
+        };
         let mut img = enc
             .new_image::<colortype::Gray64Float>(out_n as u32, out_n as u32)
             .map_err(tiff_io_err)?;
-        lunco_geotiff::write_geo_tags(img.encoder(), &geo, "Moon 2000").map_err(tiff_io_err)?;
+        lunco_geotiff::write_geo_tags(img.encoder(), &geo, citation).map_err(tiff_io_err)?;
         img.write_data(&out).map_err(tiff_io_err)?;
     }
 
@@ -939,7 +937,8 @@ fn apply_dem_height_units(
 
 /// A grayscale source raster decoded for the geographic pipelines, plus the
 /// projection facts the container itself supplied. PDS3 labels carry their
-/// own extent/scale. Standard spherical GeoTIFF metadata supplies the source
+/// own extent/scale. Standard GeoTIFF metadata (spherical, WGS84 geographic,
+/// or UTM) supplies the source
 /// projection; the manifest selects the output crop and simulation datum.
 struct GraySource {
     w: usize,
@@ -948,7 +947,7 @@ struct GraySource {
     extent: Option<crate::pds_img::PdsExtent>,
     scale_m: Option<f64>,
     projection: Option<String>,
-    geo: Option<lunco_geotiff::SphericalRaster>,
+    geo: Option<lunco_geotiff::SourceRaster>,
 }
 
 /// Decode a DEM-class source raster to grayscale `f64`: TIFF (any numeric
@@ -1019,8 +1018,8 @@ fn decode_gray_source_window(
             control.check()?;
             let window =
                 crate::pds_img::PdsImage::decode_region(source, Some((x, y, w, h)), Some(control))?;
-            projected.geo.origin_m[0] += x as f64 * projected.geo.pixel_size_m[0];
-            projected.geo.origin_m[1] -= y as f64 * projected.geo.pixel_size_m[1];
+            projected.geo.origin[0] += x as f64 * projected.geo.pixel_size[0];
+            projected.geo.origin[1] -= y as f64 * projected.geo.pixel_size[1];
             return Ok(GraySource {
                 w: window.width,
                 h: window.height,
@@ -1043,8 +1042,8 @@ fn decode_gray_source_window(
     control.check()?;
     let samples = lunco_geotiff::decode_gray_window_f64(std::fs::File::open(source)?, x, y, w, h)
         .map_err(|e| io_err(format!("decoding grayscale TIFF window: {e}")))?;
-    geo.origin_m[0] += x as f64 * geo.pixel_size_m[0];
-    geo.origin_m[1] -= y as f64 * geo.pixel_size_m[1];
+    geo.origin[0] += x as f64 * geo.pixel_size[0];
+    geo.origin[1] -= y as f64 * geo.pixel_size[1];
     Ok(GraySource {
         w: w as usize,
         h: h as usize,
@@ -1087,12 +1086,10 @@ fn process_coverage(
     image.save(output).map_err(|e| io_err(e.to_string()))
 }
 
-fn read_source_projection(
-    source: &Path,
-) -> std::io::Result<Option<lunco_geotiff::SphericalRaster>> {
+fn read_source_projection(source: &Path) -> std::io::Result<Option<lunco_geotiff::SourceRaster>> {
     let mut decoder =
         tiff::decoder::Decoder::new(std::fs::File::open(source)?).map_err(tiff_io_err)?;
-    lunco_geotiff::read_spherical_raster(&mut decoder).map_err(|e| io_err(e.to_string()))
+    lunco_geotiff::read_source_raster(&mut decoder).map_err(|e| io_err(e.to_string()))
 }
 
 fn sample_gray(
@@ -1105,6 +1102,7 @@ fn sample_gray(
     if let Some(geo) = &src.geo {
         return crate::raster::sample(geo, &src.samples, src.w, src.h, cfg, nodes, control);
     }
+    let frame = crate::raster::declared_frame(cfg)?;
     let (roi, scale, center_lat, center_lon) = resolve_roi(cfg, src, kind)?;
     if cfg
         .parameters
@@ -1113,7 +1111,7 @@ fn sample_gray(
     {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "orthographic output requires a georeferenced spherical source raster",
+            "orthographic output requires a georeferenced source raster",
         ));
     }
     let samples = resample_roi_bilinear(&src.samples, src.w, src.h, &roi, control)?;
@@ -1130,8 +1128,11 @@ fn sample_gray(
         spacing_m,
         center_lat,
         center_lon,
-        radius_m: lunco_celestial_data::MOON_MEAN_RADIUS_M,
+        radius_m: frame.map_or(lunco_celestial_data::MOON_MEAN_RADIUS_M, |frame| {
+            frame.body_radius_m()
+        }),
         projection: lunco_geotiff::LocalProjection::Equirectangular,
+        frame,
     })
 }
 
@@ -2982,7 +2983,7 @@ END
         // (No metadata.yaml sidecar any more — the geo tags ARE the metadata.)
         let mut tag_dec = tiff::decoder::Decoder::new(Cursor::new(out_bytes.as_slice())).unwrap();
         let geo = lunco_geotiff::read_geo_tags(&mut tag_dec).unwrap();
-        assert_eq!(geo.frame, Some(lunco_geotiff::LunarFrame::MoonMe));
+        assert_eq!(geo.frame, Some(lunco_geotiff::GeoFrame::MoonMe));
         assert_eq!(geo.extent_m(w as usize), 8.0);
         assert_eq!(geo.pixel_size_m, 8.0 / 3.0);
         assert_eq!((geo.origin_x_m, geo.origin_y_m), (-4.0, 4.0));

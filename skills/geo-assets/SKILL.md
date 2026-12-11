@@ -28,7 +28,15 @@ intersecting the requested output lattice. A geographic recipe may set `output_p
 "orthographic"` for a spherical tangent-plane crop; the resulting GeoTIFF
 declares that projection. This is appropriate for regional ENU-aligned terrain,
 where the default equirectangular crop can distort positions far from its centre.
-Orthographic output requires a spherical georeferenced source.
+Orthographic output requires a georeferenced source.
+
+Earth sources ingest natively: WGS84 geographic GeoTIFFs (EPSG:4326, e.g.
+Copernicus DEM GLO-30) and WGS84 UTM GeoTIFFs (EPSG:326xx/327xx, e.g.
+Sentinel-2 L2A bands) are sampled on the ellipsoid and cropped onto the Earth
+sphere (body 399). Their recipe must declare `frame = "WGS84"`; the terrain
+must anchor to `lunco:anchor:body = 399`, and a DEM whose frame names another
+body is rejected at bake time. No external GDAL reprojection is needed. See
+[DEM georeferencing](../../docs/architecture/57-dem-georeferencing.md#earth-wgs84-sources-on-the-simulation-sphere).
 Read [artifact processing](../../docs/architecture/asset-processing.md) for
 ordered `kind = "pipeline"` recipes, additional raw sources, declared outputs,
 Rhai customization, WESL image kernels, Modelica results, and external stages.
@@ -301,7 +309,8 @@ manifest and Rhai edits only; add a Rust processor only for a new transform.
 
 Shared ROI fields: `center_lat`, `center_lon`, `window_m`,
 `target_resolution = [n, n]`, `pixel_scale_m`, `src_min/max_lat`,
-`src_min/max_lon`, `frame = "MOON_ME"`, `output_root = "twin"`.
+`src_min/max_lon`, `frame = "MOON_ME"` (or `"MOON_PA"`, `"WGS84"`),
+`output_root = "twin"`.
 
 For a grayscale orthophoto used as terrain colour, add a separate `albedo`
 process entry. Its optional native-only parameters are
@@ -343,6 +352,46 @@ image math in Rust while making the assembly policy replaceable and extensible.
 5. Registered PDS3 `.IMG` sources use the projection and sample positions in
    their label. For extent-based sources, an authored complete `src_*` extent
    selects the crop mapping; otherwise the label supplies the extent.
+
+## Earth datasets (Copernicus DEM, Sentinel-2)
+
+Earth Twins declare their sources in the Twin's own `Assets.toml`; the engine
+manifests carry no site data. Pin each source's `sha256` once the Twin chooses
+its tile. Carry the licence attribution in the entry `name`, and keep it in the
+Twin's provenance notes.
+
+Copernicus DEM GLO-30 publishes 1°×1° EPSG:4326 Cloud Optimized GeoTIFF tiles
+named by their south-west corner. Heights are EGM2008 orthometric metres:
+
+```toml
+[field_dem]
+name = "Copernicus DEM GLO-30 N45 E020 — © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA"
+url = "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N45_00_E020_00_DEM/Copernicus_DSM_COG_10_N45_00_E020_00_DEM.tif"
+dest = "sources/copernicus_dem_n45_e020.tif"
+sha256 = "<pinned SHA-256>"
+
+[field_dem.process]
+kind = "dem"
+output_root = "twin"
+output = "terrain/field"
+frame = "WGS84"
+center_lat = 45.25
+center_lon = 20.40
+window_m = 2048.0
+target_resolution = [257, 257]
+```
+
+Sentinel-2 L2A band COGs (Earth Search STAC `sentinel-2-l2a`, collection
+assets `red`/B04, `nir`/B08, `scl`) are WGS84 UTM: Serbia lies in zones 33N
+(EPSG:32633) and 34N (EPSG:32634). Any geo processor ingests them with
+`frame = "WGS84"`. Reflectance is `DN / 10000` after the product's
+`BOA_ADD_OFFSET` (−1000 from processing baseline 04.00). SCL is a categorical
+class raster; bilinear processors are not suited to it. Attribution: "Contains
+modified Copernicus Sentinel data (year)" plus the processing baseline.
+
+The terrain prim anchors with `lunco:anchor:body = 399` and the crop centre's
+latitude/longitude. Earth crops are written on the 6371 km Earth sphere; see
+[DEM georeferencing](../../docs/architecture/57-dem-georeferencing.md#earth-wgs84-sources-on-the-simulation-sphere).
 
 ## Wiring maps as terrain layers (USD)
 

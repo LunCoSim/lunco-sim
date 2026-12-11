@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn regional_mesh_preserves_site_material_coordinates() {
-        use lunco_geotiff::{GeoTransform, LunarFrame};
+        use lunco_geotiff::{GeoFrame, GeoTransform};
         use lunco_obstacle_field::field::HeightGrid;
         use lunco_terrain_bake::regional::RegisteredRegionalSurface;
         use std::sync::Arc;
@@ -336,7 +336,7 @@ mod tests {
         let regional = Arc::new(HeightGrid::new_flat(33, 32.0));
         let geo = |half: f64, res| {
             GeoTransform::centred_square(2.0 * half, res, 1_737_400.0, 26.0, 3.0)
-                .with_frame(LunarFrame::MoonMe)
+                .with_frame(GeoFrame::MoonMe)
         };
         let pair =
             RegisteredRegionalSurface::new(local, geo(8.0, 17), regional, geo(32.0, 33), 4.0, 0.0)
