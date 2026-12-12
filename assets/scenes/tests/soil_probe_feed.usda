@@ -20,12 +20,8 @@ def Xform "World"
         uniform asset info:sourceAsset = @lunco://models/LunCo/Sensors/SoilProbe/ProbeFeed.mo@
         uniform bool lunco:program:realtimeSafe = true
         custom double inputs:simulated = 0.0
-        custom double inputs:moisture = 0.0
-        custom double inputs:sample_seq = 0.0
         custom double inputs:watering_seq = 0.0
         custom double inputs:feed_mode = 0.0
-        custom double inputs:sample_valid = 0.0
-        custom double inputs:sample_time_s = 0.0
         custom double inputs:epoch_unix_s = 0.0
         custom double inputs:fault_missed = 0.0
         custom double inputs:fault_stale = 0.0
@@ -36,6 +32,14 @@ def Xform "World"
         custom double outputs:valid = 0.0
         custom double outputs:source_time_s = 0.0
         custom double outputs:raw_counts = 0.0
+        custom double inputs:frame_counts = 0.0
+        custom double inputs:line_frames = 0.0
+        custom double inputs:frame_readable = 0.0
+        custom double inputs:frame_time_s = 0.0
+        custom double outputs:frames_seen = 0.0
+        custom double parameters:dry_raw = 820.0
+        custom double parameters:wet_raw = 320.0
+        custom double inputs:line_id = 0.0
     }
     def Scope "SimProbe" (
         prepend apiSchemas = ["LunCoProgramAPI"]
@@ -45,12 +49,8 @@ def Xform "World"
         uniform asset info:sourceAsset = @lunco://models/LunCo/Sensors/SoilProbe/ProbeFeed.mo@
         uniform bool lunco:program:realtimeSafe = true
         custom double inputs:simulated = 1.0
-        custom double inputs:moisture = 0.0
-        custom double inputs:sample_seq = 0.0
         custom double inputs:watering_seq = 0.0
         custom double inputs:feed_mode = 0.0
-        custom double inputs:sample_valid = 0.0
-        custom double inputs:sample_time_s = 0.0
         custom double inputs:epoch_unix_s = 1786442400.0
         custom double inputs:fault_missed = 0.0
         custom double inputs:fault_stale = 0.0
@@ -61,6 +61,12 @@ def Xform "World"
         custom double outputs:valid = 0.0
         custom double outputs:source_time_s = 0.0
         custom double outputs:raw_counts = 0.0
+        custom double inputs:frame_counts = 0.0
+        custom double inputs:line_frames = 0.0
+        custom double inputs:frame_readable = 0.0
+        custom double inputs:frame_time_s = 0.0
+        custom double outputs:frames_seen = 0.0
+        custom double inputs:line_id = 0.0
     }
     def Scope "SimTwin" (
         prepend apiSchemas = ["LunCoProgramAPI"]
@@ -70,12 +76,8 @@ def Xform "World"
         uniform asset info:sourceAsset = @lunco://models/LunCo/Sensors/SoilProbe/ProbeFeed.mo@
         uniform bool lunco:program:realtimeSafe = true
         custom double inputs:simulated = 1.0
-        custom double inputs:moisture = 0.0
-        custom double inputs:sample_seq = 0.0
         custom double inputs:watering_seq = 0.0
         custom double inputs:feed_mode = 0.0
-        custom double inputs:sample_valid = 0.0
-        custom double inputs:sample_time_s = 0.0
         custom double inputs:epoch_unix_s = 1786442400.0
         custom double inputs:fault_missed = 0.0
         custom double inputs:fault_stale = 0.0
@@ -86,6 +88,12 @@ def Xform "World"
         custom double outputs:valid = 0.0
         custom double outputs:source_time_s = 0.0
         custom double outputs:raw_counts = 0.0
+        custom double inputs:frame_counts = 0.0
+        custom double inputs:line_frames = 0.0
+        custom double inputs:frame_readable = 0.0
+        custom double inputs:frame_time_s = 0.0
+        custom double outputs:frames_seen = 0.0
+        custom double inputs:line_id = 0.0
     }
     def Scope "ProbeGate" (
         prepend apiSchemas = ["LunCoProgramAPI"]
