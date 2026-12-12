@@ -31,7 +31,7 @@ boundary its consumers read. Its `inputs:simulated` selects the source: `0`
 publishes the live bridge's port writes (`SetPorts` on `moisture`,
 `sample_seq`, `sample_valid`, `sample_time_s`, `feed_mode`), `1` publishes the
 simulated chain with `feed_mode` 1. `watering_seq` passes through in both and
-also waters the simulated soil; `fault_missed` and `fault_stale` inject feed
-faults. The outputs keep the same names either way, so a scene flips sources by
+waters the simulated soil only while `simulated` is `1`; `fault_missed` and
+`fault_stale` inject feed faults. The outputs keep the same names either way, so a scene flips sources by
 changing that one authored input. `assets/scenes/tests/soil_probe_feed.usda`
 is the gate.

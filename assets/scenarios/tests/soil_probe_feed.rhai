@@ -68,13 +68,16 @@ fn on_tick(me, ctx) {
                    "sample time is the authored UTC epoch plus simulation time"),
             t_true(same(twin, sim), "identical simulated probes publish identical samples"),
         ];
+        this.live_base = live;
         this.watering_written = write(this.sim, [["watering_seq", 1.0]])
-            && write(this.twin, [["watering_seq", 1.0]]);
+            && write(this.twin, [["watering_seq", 1.0]])
+            && write(this.live, [["watering_seq", 1.0]]);
         this.phase = 1;
         return;
     }
 
     if this.phase == 1 && t >= 9.0 {
+        let live = read(this.live);
         let sim = read(this.sim);
         let twin = read(this.twin);
         this.wet = sim;
@@ -83,6 +86,8 @@ fn on_tick(me, ctx) {
             t_true(sim.wetness > this.base.wetness + 0.3 && sim.raw < this.base.raw - 150.0,
                    `soil wets the probe and lowers the ADC count (${this.base.raw} -> ${sim.raw})`),
             t_true(same(twin, sim), "replay of the same inputs is identical after watering"),
+            t_true(live.watering == 1.0 && abs(live.raw - this.live_base.raw) <= 1.0,
+                   `a live boundary records watering without wetting its simulated soil (raw ${live.raw})`),
         ];
         this.missed_written = write(this.sim, [["fault_missed", 1.0]]);
         this.phase = 2;
