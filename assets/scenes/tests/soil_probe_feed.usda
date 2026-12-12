@@ -1,0 +1,98 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Soil probe feed gate: one ProbeFeed boundary fed by bridge port writes and two fed by the simulated soil, sensor, A0, sketch and serial layers."
+)
+
+def Xform "World"
+{
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 1.0
+    }
+    def Scope "LiveProbe" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Sensors/SoilProbe/ProbeFeed.mo@
+        uniform bool lunco:program:realtimeSafe = true
+        custom double inputs:simulated = 0.0
+        custom double inputs:moisture = 0.0
+        custom double inputs:sample_seq = 0.0
+        custom double inputs:watering_seq = 0.0
+        custom double inputs:feed_mode = 0.0
+        custom double inputs:sample_valid = 0.0
+        custom double inputs:sample_time_s = 0.0
+        custom double inputs:epoch_unix_s = 0.0
+        custom double inputs:fault_missed = 0.0
+        custom double inputs:fault_stale = 0.0
+        custom double outputs:wetness = 0.0
+        custom double outputs:sequence = 0.0
+        custom double outputs:watering = 0.0
+        custom double outputs:mode = 0.0
+        custom double outputs:valid = 0.0
+        custom double outputs:source_time_s = 0.0
+        custom double outputs:raw_counts = 0.0
+    }
+    def Scope "SimProbe" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Sensors/SoilProbe/ProbeFeed.mo@
+        uniform bool lunco:program:realtimeSafe = true
+        custom double inputs:simulated = 1.0
+        custom double inputs:moisture = 0.0
+        custom double inputs:sample_seq = 0.0
+        custom double inputs:watering_seq = 0.0
+        custom double inputs:feed_mode = 0.0
+        custom double inputs:sample_valid = 0.0
+        custom double inputs:sample_time_s = 0.0
+        custom double inputs:epoch_unix_s = 1786442400.0
+        custom double inputs:fault_missed = 0.0
+        custom double inputs:fault_stale = 0.0
+        custom double outputs:wetness = 0.0
+        custom double outputs:sequence = 0.0
+        custom double outputs:watering = 0.0
+        custom double outputs:mode = 0.0
+        custom double outputs:valid = 0.0
+        custom double outputs:source_time_s = 0.0
+        custom double outputs:raw_counts = 0.0
+    }
+    def Scope "SimTwin" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Sensors/SoilProbe/ProbeFeed.mo@
+        uniform bool lunco:program:realtimeSafe = true
+        custom double inputs:simulated = 1.0
+        custom double inputs:moisture = 0.0
+        custom double inputs:sample_seq = 0.0
+        custom double inputs:watering_seq = 0.0
+        custom double inputs:feed_mode = 0.0
+        custom double inputs:sample_valid = 0.0
+        custom double inputs:sample_time_s = 0.0
+        custom double inputs:epoch_unix_s = 1786442400.0
+        custom double inputs:fault_missed = 0.0
+        custom double inputs:fault_stale = 0.0
+        custom double outputs:wetness = 0.0
+        custom double outputs:sequence = 0.0
+        custom double outputs:watering = 0.0
+        custom double outputs:mode = 0.0
+        custom double outputs:valid = 0.0
+        custom double outputs:source_time_s = 0.0
+        custom double outputs:raw_counts = 0.0
+    }
+    def Scope "ProbeGate" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/soil_probe_feed.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+}
