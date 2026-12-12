@@ -55,6 +55,9 @@ const PAGE_HOSTS: &str = "www.google.com,www.openstreetmap.org";
 const HOSTS_ENV: &str = "LUNCO_FETCH_HOSTS";
 const DEFAULT_HOSTS: &str = "api.open-meteo.com";
 const REPLY_TIMEOUT: Duration = Duration::from_millis(400);
+/// How often the scanner looks for a new reading.
+const CHECK: Duration = Duration::from_millis(20);
+const HEARTBEAT: Duration = Duration::from_millis(500);
 
 #[derive(Resource)]
 struct Sources {
@@ -174,7 +177,7 @@ fn on_watch_modbus(
         address: command.address,
         start: command.start,
         count: command.count,
-        period: Duration::from_millis(command.period_ms.clamp(100, 60_000)),
+        period: Duration::from_millis(command.period_ms.clamp(20, 60_000)),
     };
     let prefix = command.prefix.clone();
     let config = format!(
@@ -213,6 +216,8 @@ fn scan(
     let states: Arc<Mutex<BTreeMap<String, PortState>>> = Arc::default();
     let mut readers: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
     let mut retry_at: HashMap<String, Instant> = HashMap::new();
+    let mut sent: Vec<(String, f64)> = Vec::new();
+    let mut sent_at: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         let present = present_ports(&prefix);
         for port in &present {
@@ -227,12 +232,16 @@ fn scan(
                 retry_at.insert(port.clone(), Instant::now() + Duration::from_secs(3));
             }
         }
-        let ports = {
+        let (ports, stamps) = {
             let Ok(mut states) = states.lock() else {
                 return;
             };
             states.retain(|port, _| present.contains(port));
-            states
+            let stamps: Vec<(String, f64)> = states
+                .iter()
+                .map(|(port, state)| (port.clone(), state.time_s))
+                .collect();
+            let ports = states
                 .iter()
                 .map(|(port, state)| {
                     map([
@@ -251,8 +260,17 @@ fn scan(
                         ),
                     ])
                 })
-                .collect()
+                .collect();
+            (ports, stamps)
         };
+        // Pass a reading on as soon as it arrives. Without one, a heartbeat
+        // still reports which ports are present.
+        if stamps == sent && sent_at.is_some_and(|at| at.elapsed() < HEARTBEAT) {
+            std::thread::sleep(CHECK);
+            continue;
+        }
+        sent = stamps;
+        sent_at = Some(Instant::now());
         let snapshot = map([
             ("time_s", TelemetryValue::F64(unix_s())),
             ("ports", TelemetryValue::Array(ports)),
@@ -260,7 +278,7 @@ fn scan(
         if sender.send(("modbus.snapshot", snapshot)).is_err() {
             return;
         }
-        std::thread::sleep(request.period);
+        std::thread::sleep(CHECK);
     }
 }
 
