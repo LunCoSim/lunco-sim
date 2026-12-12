@@ -8892,7 +8892,14 @@ version = "0.6.0-dev"
 dependencies = [
  "avian3d",
  "bevy",
+ "libc",
+ "lunco-command-contracts",
+ "lunco-core",
  "lunco-port-core",
+ "lunco-telemetry-core",
+ "serde_json",
+ "ureq",
+ "webbrowser",
 ]
 
 [[package]]
