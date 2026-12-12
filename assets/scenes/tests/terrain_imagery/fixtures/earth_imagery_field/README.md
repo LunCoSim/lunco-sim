@@ -1,12 +1,12 @@
 # Earth imagery field fixture
 
 Repository-owned inputs for the runtime imagery gate
-`assets/scenes/tests/terrain_imagery_runtime.usda`. The values are synthetic and
+`assets/scenes/tests/terrain_imagery/terrain_imagery_runtime.usda`. The values are synthetic and
 deterministic; regenerate them with:
 
 ```text
 cargo run -p lunco-geotiff --example generate_earth_imagery_fixture -- \
-    assets/scenes/tests/fixtures/earth_imagery_field
+    assets/scenes/tests/terrain_imagery/fixtures/earth_imagery_field
 ```
 
 - `materials/textures/heightmap.tif` is a 129 × 129 float32 DEM crop, 1280 m

@@ -3,10 +3,18 @@
 // acquisition, the terrain owner reads Sentinel-2 L2A-shaped UTM 34N bands,
 // masks clouds by scene classification, and publishes NDVI. Switching dates,
 // replaying a date, rejecting imagery outside the site, and clearing the
-// drape are all observed through the public `TerrainImagery` query.
+// drape are all observed through the public `TerrainImagery` query. The
+// scene is a Twin: dated bands are read by the Twin's stable addresses, the
+// off-site band by its library address, and an unopened Twin's address is
+// refused.
 import "lunco://scripting/lib/imagery.rhai" as imagery;
 
-const FIXTURE = "lunco://scenes/tests/fixtures/earth_imagery_field/imagery/";
+const LIBRARY_BANDS = "lunco://scenes/tests/terrain_imagery/fixtures/earth_imagery_field/imagery/";
+const UNOPENED_TWIN_BAND = "twin://uuid-00000000000000000000000000000000/imagery/B04.tif";
+
+fn twin_band(name) {
+    twin_address("twin:/fixtures/earth_imagery_field/imagery/" + name)
+}
 
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -18,7 +26,7 @@ fn band_row(scene, datetime, cloud_cover, band) {
     let date = datetime.sub_string(0, 10);
     date.replace("-", "");
     #{
-        artifact_uri: FIXTURE + "S2_" + date + "_" + band + ".tif",
+        artifact_uri: twin_band("S2_" + date + "_" + band + ".tif"),
         metadata: #{imagery: #{
             scene: scene, datetime: datetime, band: band, cloud_cover: cloud_cover,
             reflectance_scale: 0.0001, reflectance_offset: -0.1
@@ -27,7 +35,7 @@ fn band_row(scene, datetime, cloud_cover, band) {
 }
 
 fn catalog() {
-    let rows = [#{artifact_uri: "lunco://scenes/tests/fixtures/earth_imagery_field", metadata: ()}];
+    let rows = [#{artifact_uri: twin_address("twin:/fixtures/earth_imagery_field"), metadata: ()}];
     for band in ["B04", "B08", "SCL"] {
         rows.push(band_row("S2_FIELD_20250512", "2025-05-12T09:40:39Z", 8.0, band));
         rows.push(band_row("S2_FIELD_20250803", "2025-08-03T09:40:41Z", 0.4, band));
@@ -43,6 +51,7 @@ fn on_start(me, ctx) {
     this.acquisitions = imagery::acquisitions(catalog());
     this.generation = 0;
     this.spring = ();
+    this.spring_red = "";
 }
 
 fn request(args) {
@@ -60,6 +69,7 @@ fn settled(m) {
 fn select_spring(m) {
     this.checks.push(t_true(this.acquisitions.len == 3, "the catalog groups bands into three acquisitions"));
     let spring = imagery::acquisition_on_or_before(this.acquisitions, "2025-07-01", 50.0, ["B04", "B08"]);
+    this.spring_red = spring.bands.B04;
     this.checks.push(t_true(spring.scene == "S2_FIELD_20250512",
         "a June date selects the latest clear acquisition, skipping the cloudy pass"));
     this.request(imagery::ndvi_request(spring, 0.85, 256));
@@ -118,9 +128,15 @@ fn record_replay(m) {
         && state.valid_fraction == this.spring.valid_fraction
         && state.min == this.spring.min && state.max == this.spring.max,
         "replaying the spring date reproduces the identical product"));
-    this.request(#{product: "reflectance", red: FIXTURE + "S2_OFFSITE_B04.tif",
-        reflectance_scale: 0.0001, reflectance_offset: -0.1, range_min: 0.0, range_max: 0.3,
-        resolution: 64, opacity: 1.0, label: "offsite"});
+    this.checks.push(t_true(this.spring_red.starts_with("twin://uuid-"),
+        "the dated bands are read by the Twin's stable address"));
+    this.request(reflectance(LIBRARY_BANDS + "S2_OFFSITE_B04.tif", "offsite"));
+}
+
+fn reflectance(red, label) {
+    #{product: "reflectance", red: red,
+      reflectance_scale: 0.0001, reflectance_offset: -0.1, range_min: 0.0, range_max: 0.3,
+      resolution: 64, opacity: 1.0, label: label}
 }
 
 fn record_offsite(m) {
@@ -129,6 +145,15 @@ fn record_offsite(m) {
     this.checks.push(t_true(state.state == "failed" && !state.draped
         && state.error.contains("does not overlap"),
         "imagery that does not cover the site fails visibly and removes the drape"));
+    this.request(reflectance(UNOPENED_TWIN_BAND, "unopened"));
+}
+
+fn record_unopened(m) {
+    if this.done { return; }
+    let state = imagery::terrain_imagery();
+    this.checks.push(t_true(state.state == "failed" && !state.draped
+        && state.error.contains("is not readable"),
+        `an address in a Twin that is not open is refused (${state.error})`));
     let admitted = cmd("ClearTerrainImagery", #{});
     if admitted.ok != true { throw(admitted.to_string()); }
     this.generation += 1;
@@ -154,6 +179,8 @@ fn task(me, ctx) {
         once(Fn("record_replay")),
         wait_until(Fn("settled")),
         once(Fn("record_offsite")),
+        wait_until(Fn("settled")),
+        once(Fn("record_unopened")),
         wait_until(Fn("settled")),
         once(Fn("record_cleared"))
     ])

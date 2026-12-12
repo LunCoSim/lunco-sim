@@ -68,8 +68,9 @@ impl ImageryProduct {
 /// classes to mask, the display range — is the caller's policy; this command
 /// only executes it.
 ///
-/// Sources are asset URIs (`twin://…`, `lunco://…`) of GeoTIFF/COG rasters in
-/// a CRS `lunco-geotiff` reads. Each must lie on the terrain's body: a WGS84
+/// Sources are asset URIs of GeoTIFF/COG rasters in a CRS `lunco-geotiff`
+/// reads: `lunco://…` for library assets, or a Twin file's stable address
+/// (`twin_address("twin:/…")` in Rhai), which must belong to an open Twin. Each must lie on the terrain's body: a WGS84
 /// source needs a terrain whose DEM declares `WGS84`, and a spherical source
 /// must share the terrain's sphere.
 #[Command(default)]
@@ -281,6 +282,7 @@ fn on_set_terrain_imagery(
         Option<&TerrainImagery>,
     )>,
     asset_server: Option<Res<AssetServer>>,
+    twin_roots: Option<Res<lunco_assets_core::TwinRoots>>,
 ) {
     let request = match ImageryRequest::from_command(trigger.event()) {
         Ok(request) => request,
@@ -293,6 +295,7 @@ fn on_set_terrain_imagery(
         warn!("[terrain-imagery] request rejected: the asset server is unavailable");
         return;
     };
+    let sources = ImagerySources::admit(&request, twin_roots.as_deref());
     let mut admitted = false;
     for (terrain, crop, base, current) in &terrains {
         admitted = true;
@@ -317,18 +320,30 @@ fn on_set_terrain_imagery(
                 .try_insert(imagery);
             continue;
         };
+        let paths = match &sources {
+            Ok(paths) => paths.clone(),
+            Err(error) => {
+                warn!("[terrain-imagery] {terrain}: {error}");
+                imagery.state = ImageryState::Failed(error.clone());
+                commands
+                    .entity(terrain)
+                    .try_remove::<ImageryTask>()
+                    .try_insert(imagery);
+                continue;
+            }
+        };
         let crop = crop.0;
         let nodes = base.0.res;
         let server = asset_server.clone();
         let job = request.clone();
         let task = AsyncComputeTaskPool::get().spawn(async move {
-            let red = read_source(&server, &job.red).await?;
-            let nir = match &job.nir {
-                Some(uri) => Some(read_source(&server, uri).await?),
+            let red = read_source(&server, &paths.red).await?;
+            let nir = match &paths.nir {
+                Some(path) => Some(read_source(&server, path).await?),
                 None => None,
             };
-            let classes = match &job.classes {
-                Some(uri) => Some(read_source(&server, uri).await?),
+            let classes = match &paths.classes {
+                Some(path) => Some(read_source(&server, path).await?),
                 None => None,
             };
             prepare(&job, &crop, nodes, &red, nir.as_deref(), classes.as_deref())
@@ -366,13 +381,38 @@ fn on_clear_terrain_imagery(
 
 register_commands!(on_set_terrain_imagery, on_clear_terrain_imagery);
 
-async fn read_source(server: &AssetServer, uri: &str) -> Result<Vec<u8>, String> {
-    let path = AssetPath::try_parse(uri)
-        .map_err(|error| format!("invalid imagery source `{uri}`: {error}"))?
-        .into_owned();
-    lunco_assets_core::registered_read::read_registered_asset_bytes(server, &path, MAX_SOURCE_BYTES)
+/// Load addresses of one request's bands, admitted by the asset owner.
+#[derive(Clone)]
+struct ImagerySources {
+    red: AssetPath<'static>,
+    nir: Option<AssetPath<'static>>,
+    classes: Option<AssetPath<'static>>,
+}
+
+impl ImagerySources {
+    /// Resolve each source URI into the current asset lease. A Twin's stable
+    /// logical address (`twin_address(...)` in Rhai) maps to its mount here;
+    /// an address whose Twin is not open is refused.
+    fn admit(
+        request: &ImageryRequest,
+        roots: Option<&lunco_assets_core::TwinRoots>,
+    ) -> Result<Self, String> {
+        let admit = |uri: &str| {
+            lunco_assets_core::asset_path::load_source_uri(uri, roots)
+                .map_err(|error| format!("imagery source `{uri}` is not readable: {error}"))
+        };
+        Ok(Self {
+            red: admit(&request.red)?,
+            nir: request.nir.as_deref().map(admit).transpose()?,
+            classes: request.classes.as_deref().map(admit).transpose()?,
+        })
+    }
+}
+
+async fn read_source(server: &AssetServer, path: &AssetPath<'static>) -> Result<Vec<u8>, String> {
+    lunco_assets_core::registered_read::read_registered_asset_bytes(server, path, MAX_SOURCE_BYTES)
         .await
-        .map_err(|error| format!("reading imagery source `{uri}`: {error}"))
+        .map_err(|error| format!("reading imagery source `{path}`: {error}"))
 }
 
 /// Publish completed preparations whose generation is still current.

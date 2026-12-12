@@ -1,0 +1,6 @@
+name = "Terrain Imagery Runtime"
+version = "0.1.0"
+uuid = "6f1d2c8e-4b7a-4e39-9a51-3c0e7d2b9f64"
+
+[usd]
+default_scene = "terrain_imagery_runtime.usda"
