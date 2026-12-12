@@ -26,12 +26,19 @@ logistics models build on it; see
 Arduino, one class per layer: soil water (watering, infiltration, drainage),
 the sensing element (dry/wet response curve, calibration drift), the A0
 voltage, the `analogRead`/`Serial.println` sketch, and the host serial bridge
-(calibration to wetness, sequence, missed and stale frames). `ProbeFeed` is the
-boundary its consumers read. Its `inputs:simulated` selects the source: `0`
-publishes the live bridge's port writes (`SetPorts` on `moisture`,
-`sample_seq`, `sample_valid`, `sample_time_s`, `feed_mode`), `1` publishes the
-simulated chain with `feed_mode` 1. `watering_seq` passes through in both and
-waters the simulated soil only while `simulated` is `1`; `fault_missed` and
-`fault_stale` inject feed faults. The outputs keep the same names either way, so a scene flips sources by
-changing that one authored input. `assets/scenes/tests/soil_probe_feed.usda`
-is the gate.
+(`SerialFeed`: calibration to wetness, sequence, unreadable, out-of-order and
+stale frames). `ProbeFeed` is the boundary its consumers read, and its one
+`SerialFeed` owns those rules for both sources. Its `inputs:simulated` selects
+where frames come from: `0` reads the live bridge's raw frames (`SetPorts` on
+`line_id`, `frame_counts`, `line_frames`, `frame_readable`, `frame_time_s` and
+`feed_mode`), `1` reads the simulated sketch with `feed_mode` 1. The bridge is
+transport only and never calibrates: each connection writes a new `line_id` and
+counts `line_frames` from zero, and a new line restarts frame order, so a replay
+may reuse older timestamps. Calibration is authored on the prim as
+`parameters:dry_raw` and `parameters:wet_raw`. Silence is measured on the
+simulation clock, so a paused simulation does not report a stale feed.
+`watering_seq` passes through in both and waters the simulated soil only while
+`simulated` is `1`; `fault_missed` and `fault_stale` corrupt the simulated
+frames or stop the simulated board from printing. The outputs keep the same
+names either way, so a scene flips sources by changing that one authored input.
+`assets/scenes/tests/soil_probe_feed.usda` is the gate.

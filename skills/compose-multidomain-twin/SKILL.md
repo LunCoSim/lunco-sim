@@ -131,9 +131,13 @@ device (an Arduino over serial, a bench rig) writes a Modelica boundary's
 inputs through `SetPorts`; its consumers read the boundary's outputs. Put the
 simulated instrument chain behind that same boundary and select it with one
 authored input, so consumers and the bridge stay unchanged when the source
-flips. `LunCo.Sensors.SoilProbe.ProbeFeed` is the worked example: soil, sensing
+flips. Keep the bridge transport only: it writes what the device emitted
+(raw frames, a frame counter, receipt time), and the boundary's model owns
+calibration and feed health for both sources, so the rules exist once.
+`LunCo.Sensors.SoilProbe.ProbeFeed` is the worked example: soil, sensing
 element, A0 voltage, sketch and serial-bridge layers, with missed/stale fault
-inputs, gated by `assets/scenes/tests/soil_probe_feed.usda`.
+inputs and calibration authored as prim parameters, gated by
+`assets/scenes/tests/soil_probe_feed.usda`.
 
 **A sprung mechanism belongs to the SOLVER, not to a domain model.** A landing
 leg's passive shock absorber is a `PhysicsPrismaticJoint` with standard
