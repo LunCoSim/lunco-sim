@@ -17,7 +17,7 @@ model ProbeFeed "Typed boundary for one ground probe, fed live or by the simulat
   output Real valid;
   output Real source_time_s;
   output Real raw_counts = sketch.frame_counts "Simulated: last frame payload, ADC counts";
-  LunCo.Sensors.SoilProbe.SoilWaterStore soil(watering_seq = watering_seq);
+  LunCo.Sensors.SoilProbe.SoilWaterStore soil(watering_seq = watering_seq, active = simulated);
   LunCo.Sensors.SoilProbe.MoistureSensor sensor(wetness = soil.wetness);
   LunCo.Sensors.SoilProbe.AnalogProbeOutput probe(response = sensor.response);
   LunCo.Sensors.SoilProbe.AnalogReadSketch sketch(a0_volts = probe.a0_volts);
