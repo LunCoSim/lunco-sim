@@ -1089,6 +1089,7 @@ pub(crate) fn build(app: &mut App) {
     app.init_resource::<PendingTwinOpens>()
         .add_systems(Update, drain_pending_twin_opens);
     register_all_commands(app);
+    crate::twin_data::build(app);
 }
 
 register_commands!(

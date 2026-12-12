@@ -50,6 +50,7 @@ pub mod rename;
 pub mod scene_settings;
 pub mod session;
 pub mod telemetry_settings;
+pub mod twin_data;
 pub mod ui_settings;
 
 pub use collision_settings::ContinuousCollisionSettings;
