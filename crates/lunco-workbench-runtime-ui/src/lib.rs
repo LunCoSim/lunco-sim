@@ -22,6 +22,7 @@
 //! window changes size only from a descendant tagged
 //! `tag:ui_resize_handle="true"`.
 mod accessibility;
+mod select;
 
 use bevy::ecs::entity::EntityHashSet;
 use bevy::input::mouse::MouseScrollPixelsPerLine;
@@ -93,6 +94,16 @@ pub struct RuntimeUiForms {
     owner_twin_id: Option<u64>,
     forms: BTreeMap<String, RuntimeUiFormState>,
     published_data_sources: HashMap<(String, String), Vec<ExposureValue>>,
+}
+
+impl RuntimeUiForms {
+    /// The rows last published for one Twin data source. They outlive a surface
+    /// policy replacing the surface's exposure properties.
+    pub fn published_rows(&self, namespace: &str, source: &str) -> Option<&[ExposureValue]> {
+        self.published_data_sources
+            .get(&(namespace.to_owned(), source.to_owned()))
+            .map(Vec::as_slice)
+    }
 }
 
 #[derive(Default)]
@@ -2272,6 +2283,7 @@ impl Plugin for RuntimeUiPlugin {
                 ));
             });
         accessibility::install(app);
+        select::install(app);
         app.add_systems(Startup, register_runtime_hud_menu)
             .add_observer(set_runtime_hud_visibility)
             .add_observer(set_all_runtime_hud_visibility)
@@ -4753,15 +4765,14 @@ fn apply_runtime_ui_exposures(
     for (entity, mut surface, mut node, mut visibility, properties, existing_style, target) in
         &mut roots
     {
-        let placement =
-            resolve_surface_placement(
-                &surface,
-                &surface_layouts,
-                rects.as_deref(),
-                target,
-                window,
-                ui_scale,
-            );
+        let placement = resolve_surface_placement(
+            &surface,
+            &surface_layouts,
+            rects.as_deref(),
+            target,
+            window,
+            ui_scale,
+        );
         let placement_changed = surface.applied_placement != placement;
         let exposure = exposures.surfaces.get(&surface.namespace);
         let visibility_state = lunco_workbench_core::HudVisibility {
@@ -5307,15 +5318,14 @@ fn apply_runtime_ui_placement_after_style(
     let window = windows.iter().next();
     let ui_scale = live_ui_scale(ui_scale.as_deref());
     for (mut surface, mut node, target) in &mut roots {
-        let placement =
-            resolve_surface_placement(
-                &surface,
-                &surface_layouts,
-                rects.as_deref(),
-                target,
-                window,
-                ui_scale,
-            );
+        let placement = resolve_surface_placement(
+            &surface,
+            &surface_layouts,
+            rects.as_deref(),
+            target,
+            window,
+            ui_scale,
+        );
         if surface.applied_placement != placement {
             surface.applied_placement = placement;
         }
@@ -5543,7 +5553,8 @@ fn apply_runtime_ui_surface_interactions(
             continue;
         }
         layouts.reset(&surface.layout_id);
-        let Some(placement) = resolve_surface_placement(&surface, &layouts, None, target, window, ui_scale)
+        let Some(placement) =
+            resolve_surface_placement(&surface, &layouts, None, target, window, ui_scale)
         else {
             continue;
         };
@@ -7875,8 +7886,9 @@ mod tests {
             },
         );
         let window = Window::default();
-        let placement = resolve_surface_placement(&surface, &layouts, None, None, Some(&window), 1.0)
-            .expect("window placement should resolve");
+        let placement =
+            resolve_surface_placement(&surface, &layouts, None, None, Some(&window), 1.0)
+                .expect("window placement should resolve");
 
         assert_eq!(placement.rect.size(), egui::vec2(240.0, 120.0));
         assert!(placement.rect.min.x >= 0.0);
@@ -7925,8 +7937,9 @@ mod tests {
             },
         );
         let window = Window::default();
-        let placement = resolve_surface_placement(&surface, &layouts, None, None, Some(&window), 1.0)
-            .expect("window placement should resolve");
+        let placement =
+            resolve_surface_placement(&surface, &layouts, None, None, Some(&window), 1.0)
+                .expect("window placement should resolve");
 
         assert_eq!(placement.rect.min, egui::pos2(30.0, 40.0));
         assert_eq!(placement.rect.size(), egui::vec2(360.0, 220.0));
@@ -8791,11 +8804,28 @@ mod tests {
         // A 2x system scale and a 2x interface scale with the same product
         // resolve to identical points.
         let card = bottom_right_card();
-        let system = resolve_placement(&card, None, None, Some(&window_with((2560, 1568), 2.0)), 1.0);
-        let interface =
-            resolve_placement(&card, None, None, Some(&window_with((2560, 1568), 1.0)), 2.0);
+        let system = resolve_placement(
+            &card,
+            None,
+            None,
+            Some(&window_with((2560, 1568), 2.0)),
+            1.0,
+        );
+        let interface = resolve_placement(
+            &card,
+            None,
+            None,
+            Some(&window_with((2560, 1568), 1.0)),
+            2.0,
+        );
         assert_eq!(system, interface);
-        let both = resolve_placement(&card, None, None, Some(&window_with((5120, 3136), 2.0)), 2.0);
+        let both = resolve_placement(
+            &card,
+            None,
+            None,
+            Some(&window_with((5120, 3136), 2.0)),
+            2.0,
+        );
         assert_eq!(both, system);
     }
 

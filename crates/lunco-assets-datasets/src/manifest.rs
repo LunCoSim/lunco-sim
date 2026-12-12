@@ -30,6 +30,11 @@ pub struct AssetEntry {
     /// Offer this dataset during onboarding when it is missing.
     #[serde(default)]
     pub recommended: bool,
+    /// Download without being asked when the declaration is discovered and the
+    /// artifact is missing, as a browser does for a web font. Honoured only for
+    /// an `https` URL with a pinned `sha256` (see [`AssetEntry::fetches_itself`]).
+    #[serde(default)]
+    pub auto: bool,
     /// Binary names for which the delivered artifact belongs in the package.
     #[serde(default)]
     pub bundle: Vec<String>,
@@ -45,6 +50,16 @@ pub struct AssetEntry {
 }
 
 impl AssetEntry {
+    /// Whether a missing artifact may be downloaded without a user request.
+    ///
+    /// Opening a Twin must not fetch unverifiable files, so `auto` alone is not
+    /// enough: the transport must be `https` and the bytes pinned.
+    pub fn fetches_itself(&self) -> bool {
+        self.auto
+            && self.url.starts_with("https://")
+            && self.sha256.as_deref().is_some_and(|hash| hash.len() == 64)
+    }
+
     /// Whether this entry is bundled for `binary`.
     pub fn bundled_for(&self, binary: &str) -> bool {
         self.bundle.iter().any(|target| target == binary)
@@ -862,5 +877,29 @@ mod tests {
                 std::io::ErrorKind::InvalidInput
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod auto_tests {
+    use super::AssetEntry;
+
+    fn entry(toml: &str) -> AssetEntry {
+        toml::from_str(toml).unwrap()
+    }
+
+    #[test]
+    fn only_a_pinned_https_entry_fetches_itself() {
+        let pin = "a".repeat(64);
+        let base = |auto: bool, url: &str, sha: &str| {
+            entry(&format!(
+                "name = \"f\"\nurl = \"{url}\"\nauto = {auto}\nsha256 = \"{sha}\""
+            ))
+            .fetches_itself()
+        };
+        assert!(base(true, "https://example.invalid/f.ttf", &pin));
+        assert!(!base(false, "https://example.invalid/f.ttf", &pin));
+        assert!(!base(true, "http://example.invalid/f.ttf", &pin));
+        assert!(!base(true, "https://example.invalid/f.ttf", ""));
     }
 }

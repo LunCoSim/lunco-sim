@@ -267,6 +267,13 @@ fn reload_installed_asset(
     // A newly admitted dynamic consumer can precede the next composed scene
     // requirements publication. Its concrete request already belongs to the registry.
     uris.extend(runtime.uris.iter().cloned());
+    // A shared download is also read as engine content, for example a font a
+    // stylesheet names by its `lunco://` address.
+    if let Some(path) = library_path(&entry.artifact_path, &lunco_assets_core::cache_dir())
+        && !refresh_asset_path(&server, &path)
+    {
+        pending.0.insert(path, event.clone());
+    }
     for uri in uris {
         if !registry
             .declared_uri(&uri, roots.as_deref())
@@ -286,6 +293,20 @@ fn reload_installed_asset(
             ))),
         }
     }
+}
+
+/// The `lunco://` address of an artifact stored in the shared cache.
+fn library_path(artifact: &std::path::Path, cache: &std::path::Path) -> Option<AssetPath<'static>> {
+    let relative = artifact
+        .strip_prefix(cache)
+        .ok()?
+        .to_str()?
+        .replace('\\', "/");
+    Some(
+        AssetPath::from(relative)
+            .with_source(lunco_assets_core::LUNCO_SCHEME)
+            .into_owned(),
+    )
 }
 
 /// Bevy's force reload is path-wide. Serialize it with existing reads so an
@@ -325,11 +346,16 @@ fn refresh_settled_dataset_paths(
 ) {
     pending.0.retain(|path, publication| {
         let uri = lunco_assets_core::asset_path::anchor_of(path);
-        let current = registry
-            .declared_uri(&uri, roots.as_deref())
-            .ok()
-            .flatten()
-            .is_some_and(|entry| entry.id == publication.id && entry.scope == publication.scope);
+        // A library address names a shared file, so it has no Twin declaration.
+        let shared = path.source().as_str() == Some(lunco_assets_core::LUNCO_SCHEME);
+        let current = shared
+            || registry
+                .declared_uri(&uri, roots.as_deref())
+                .ok()
+                .flatten()
+                .is_some_and(|entry| {
+                    entry.id == publication.id && entry.scope == publication.scope
+                });
         current
             && publication.scope.is_live(roots.as_deref()) == Ok(true)
             && !refresh_asset_path(&server, path)
@@ -668,6 +694,26 @@ fn commit_engine_manifest_scan(
     });
 }
 
+/// Request every missing `auto` dataset of a scope as soon as it is discovered.
+/// The installed artifact then reaches its consumers through the usual reload.
+fn request_auto_datasets(
+    ready: On<crate::DatasetScopeReady>,
+    registry: Res<DatasetRegistry>,
+    mut commands: Commands,
+) {
+    for entry in registry.entries() {
+        if entry.scope.same_storage(&ready.event().scope)
+            && matches!(entry.state, crate::DatasetState::Missing)
+            && entry.spec.fetches_itself()
+        {
+            info!("[datasets] fetching '{}' on demand", entry.id);
+            commands.trigger(crate::RequestDataset {
+                id: entry.id.clone(),
+            });
+        }
+    }
+}
+
 impl Plugin for DatasetRegistryPlugin {
     fn build(&self, app: &mut App) {
         lunco_settings::ensure_download_settings(app);
@@ -688,6 +734,7 @@ impl Plugin for DatasetRegistryPlugin {
                     .after(bevy::asset::AssetTrackingSystems)
                     .run_if(|pending: Res<PendingDatasetRefreshes>| !pending.0.is_empty()),
             );
+        app.add_observer(request_auto_datasets);
         app.add_observer(on_twin_closed);
         app.add_observer(retire_registry_scope);
         app.add_systems(Update, drain_registry_failures);
@@ -707,5 +754,19 @@ impl Plugin for DatasetRegistryPlugin {
                 .chain()
                 .run_if(dataset_scopes_changed),
         );
+    }
+}
+
+#[cfg(test)]
+mod library_path_tests {
+    use super::library_path;
+    use std::path::Path;
+
+    #[test]
+    fn only_shared_cache_artifacts_have_a_library_address() {
+        let cache = Path::new("/home/u/.lunco/cache");
+        let shared = library_path(Path::new("/home/u/.lunco/cache/fonts/A.ttf"), cache).unwrap();
+        assert_eq!(shared.to_string(), "lunco://fonts/A.ttf");
+        assert!(library_path(Path::new("/twin/.cache/fonts/A.ttf"), cache).is_none());
     }
 }

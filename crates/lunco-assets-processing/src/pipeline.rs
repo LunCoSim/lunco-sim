@@ -653,6 +653,7 @@ color_space = "linear"
             shared: false,
             sha256: Some(lunco_assets_datasets::file_digest(&source).unwrap()),
             recommended: false,
+            auto: false,
             bundle: Vec::new(),
             package_only: false,
             process: Some(cfg.clone()),

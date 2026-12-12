@@ -25,7 +25,7 @@ The shipped contract deliberately uses the smallest stable subset:
 
 | Capability | Runtime contract |
 |---|---|
-| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, and authored row templates |
+| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>`, and authored row templates |
 | HUI events | semantic `on_press` callbacks, including Rhai-authored `tag:action` values and typed `tag:*` parameters; `on_enter`, `on_exit`, `on_spawn`, and `on_change` remain available for a tested surface-specific need |
 | Flair styling | authored `#id` selectors, flex/limited grid layout, overflow clipping, custom properties, transitions, animations, media queries, and bundled font imports where supported by the current Bevy style components |
 | LunCo bridge | revision-gated typed exposures, Rhai-owned view models, keyed collections, retained scrolling, explicit placement, and typed command/event dispatch |
@@ -39,7 +39,7 @@ also works in keyed collection templates: `{property}` values in dynamic
 `tag:*` attributes are resolved against the owning row before the field is
 attached. This completes HUI 0.8's custom-element attribute path for standard
 `<input>` without requiring a browser DOM. The form contract remains small:
-browser placeholder behavior, sliders, selects, automatic validation messages,
+browser placeholder behavior, sliders, automatic validation messages,
 and form submission are not provided. Simple authored viewport modals use the generic
 `modal`/`dismiss_action` surface fields; rich source editing and dialogs remain
 owned by the existing egui workbench.
@@ -677,6 +677,16 @@ record into the semantic action's typed `HookValue::Map`. The action identifier
 and parameter names are manifest-owned; option rows and their meaning remain
 Twin-authored. This keeps searchable selection reusable without moving recipe,
 material, or other domain policy into Rust.
+
+### Select fields
+
+`<select>` is a form field whose choices come from a published data source. Put
+`tag:ui_form`, `tag:ui_field`, `tag:ui_source` and `tag:ui_placeholder` on it;
+source rows carry `key` and `label`. Choosing a row stores its key as the form
+value and, with `tag:ui_action`, emits that action with the select's tags, `key`
+and the form's fields. The list is drawn with retained nodes and styled by the
+surface's stylesheet through `select`, `select-label`, `select-chevron`,
+`select-popup`, `select-option` and `selected`.
 
 ### Twin-authored tabbed workspaces
 

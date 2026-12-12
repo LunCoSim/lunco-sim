@@ -1303,6 +1303,7 @@ fn draw_runtime_ui_dropdowns(
     mut egui_ctx: EguiContexts,
     mut dropdowns: ResMut<RuntimeUiDropdownState>,
     exposures: Res<lunco_exposure_core::EngineExposures>,
+    forms: Res<runtime_ui::RuntimeUiForms>,
     roots: Query<(Entity, &runtime_ui::RuntimeUiSurface, &Visibility)>,
     anchors: Query<(&ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
     manifest_state: Res<runtime_ui::RuntimeUiManifestState>,
@@ -1349,9 +1350,25 @@ fn draw_runtime_ui_dropdowns(
         dropdowns.close();
         return;
     };
-    let Some(exposure) = exposures.surfaces.get(&namespace) else {
-        dropdowns.close();
-        return;
+    // A surface policy replaces the exposure's properties on each projection, so
+    // rows a Twin published are read from the form store that keeps them.
+    let mut published = lunco_exposure_core::ExposureSurface::default();
+    let exposure = match exposures.surfaces.get(&namespace) {
+        Some(exposure) if exposure.properties.contains_key(&definition.source) => exposure,
+        current => {
+            if let Some(rows) = forms.published_rows(&namespace, &definition.source) {
+                published.set_property(
+                    &definition.source,
+                    lunco_exposure_core::ExposureValue::Array(rows.to_vec()),
+                );
+                &published
+            } else if let Some(exposure) = current {
+                exposure
+            } else {
+                dropdowns.close();
+                return;
+            }
+        }
     };
     let Ok(ctx) = egui_ctx.ctx_mut() else {
         return;

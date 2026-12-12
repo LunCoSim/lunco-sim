@@ -2711,9 +2711,15 @@ fn queue_runtime_surfaces(
 
     for root in roots {
         let subject = q_gid.get(root.entity).ok().copied();
-        let control_claimed = subject.is_some_and(|gid| sessions.owner_of(gid.get()).is_some());
-        let control_owner = subject
-            .and_then(|gid| sessions.owner_of(gid.get()))
+        // A surface authored under a vessel, such as its instrument display,
+        // follows that vessel: the nearest controlled ancestor decides.
+        let owner = std::iter::successors(Some(root.entity), |&entity| {
+            q_parents.get(entity).ok().map(ChildOf::parent)
+        })
+        .filter_map(|entity| q_gid.get(entity).ok())
+        .find_map(|gid| sessions.owner_of(gid.get()));
+        let control_claimed = owner.is_some();
+        let control_owner = owner
             .map(|owner| {
                 if owner == local_session {
                     "local"

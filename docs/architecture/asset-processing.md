@@ -82,6 +82,11 @@ publish the prepared artifact at the explicit Twin-relative `output` path, so
 the Twin carries it as authored content. The runtime follows that same route
 for the artifact's `twin://` address and does not inspect other copies.
 
+An entry with `auto = true`, an HTTPS `url` and a 64-character `sha256` is
+downloaded as soon as its manifest's scope is ready, so fonts and similar assets
+arrive without a request. A shared artifact is then loadable at its `lunco://`
+address and is reloaded there when it arrives.
+
 `source` is the entry's primary download. `pipeline.sources.<id>` declares
 additional raw `AssetEntry` downloads with their own URL, checksum, destination
 and shared-cache choice. One request obtains the complete input set, including
