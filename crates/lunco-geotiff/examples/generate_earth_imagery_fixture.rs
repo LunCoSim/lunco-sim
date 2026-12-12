@@ -1,5 +1,5 @@
 //! Generate the repository-owned Earth imagery fixture:
-//! `assets/scenes/tests/fixtures/earth_imagery_field/`.
+//! `assets/scenes/tests/terrain_imagery/fixtures/earth_imagery_field/`.
 //!
 //! * `materials/textures/heightmap.tif` — a 1280 m WGS84 DEM crop centred on
 //!   45.25 N 20.40 E, written in the processed-DEM layout (crop-centred
@@ -16,7 +16,7 @@
 //!
 //! ```text
 //! cargo run -p lunco-geotiff --example generate_earth_imagery_fixture -- \
-//!     assets/scenes/tests/fixtures/earth_imagery_field
+//!     assets/scenes/tests/terrain_imagery/fixtures/earth_imagery_field
 //! ```
 
 use std::path::Path;

@@ -210,7 +210,10 @@ cover, reflectance scale/offset). The Rhai library
 acquisitions, chooses one by date and cloud cover, and builds the
 `SetTerrainImagery` command. `lunco-terrain-surface::imagery` then:
 
-1. reads each selected source through the registered asset sources, bounded
+1. admits each source address through `lunco-assets-core`'s
+   `load_source_uri` — a Twin file's stable address (`twin_address(...)` in
+   Rhai, or a dataset's `artifact_uri`) resolves to its open mount, and an
+   address whose Twin is not open fails the request — then reads it, bounded
    per band;
 2. requires each source to lie on the terrain's body — a WGS84 source needs a
    DEM that declares `WGS84`, and a spherical source must share the DEM's
@@ -231,4 +234,4 @@ given terrain-local `points` (east = `x`, north = `-z`) it also returns the
 product value under each, or `()` where masked or outside the crop. The
 product is a pure function of the pinned source bytes and the request, so a
 replay over the same cached datasets reproduces it without a network.
-The production gate is `assets/scenes/tests/terrain_imagery_runtime.usda`.
+The production gate is `assets/scenes/tests/terrain_imagery/terrain_imagery_runtime.usda`.

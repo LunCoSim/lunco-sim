@@ -409,8 +409,10 @@ with `imagery::acquisition_on_or_before`, and sends
 The terrain reprojects the bands onto its DEM crop at runtime (SCL by nearest
 class, masked classes transparent) and reports progress through
 `query("TerrainImagery", #{})`, plus product values under terrain-local
-`points: [[x, z], ...]` for analysis; `ClearTerrainImagery` removes the drape. The
-terrain's DEM must declare `WGS84`. See
+`points: [[x, z], ...]` for analysis; `ClearTerrainImagery` removes the drape.
+Band sources are a Twin file's stable address (`twin_address("twin:/...")`) or a
+`lunco://` library address; never stage Twin bands in the engine asset folder.
+The terrain's DEM must declare `WGS84`. See
 [runtime imagery drapes](../../docs/architecture/57-dem-georeferencing.md#runtime-imagery-drapes).
 
 The terrain prim anchors with `lunco:anchor:body = 399` and the crop centre's
