@@ -1086,7 +1086,29 @@ status glyphs; relying on it produces tofu on some platforms. If a surface
 needs a new glyph set, bundle and explicitly author the font asset rather than
 assuming a host-installed font.
 
+## Surface diagnostics
+
+`lunco-workbench-runtime-ui` owns `RuntimeUiDiagnostics`: one entry per
+surface, kind and subject, naming the surface, the authored file and the
+reason. The kinds are a template or stylesheet that fails to load (a CSS error
+fails the stylesheet load, so the surface never half-applies a style), a failed
+projection policy, a Twin surface whose namespace nothing publishes once the
+scene has mounted and settled, and a bound value that is dropped because it is
+not a scalar or has no `map` entry. A new entry is raised once in Recent Events
+under the `runtime-ui` source; a known entry only takes its current reason, so a
+changing value does not raise it again. There is no on-screen notice. The
+current set is projected into `RuntimeDiagnostics` under the `runtime-ui`
+producer, which `GetDiagnostics { scope: "runtime" }` reads, and is republished
+after scene teardown. An entry is withdrawn when its cause is gone. None of
+them holds or faults the simulation. `scripts/api/test_runtime_ui_diagnostics.py`
+with `assets/scenarios/tests/runtime_ui_diagnostics.rhai` breaks each kind,
+repairs it on disk through Twin file watching, and requires every entry to
+clear.
+
 ## Debugging checklist
+
+- Start with the surface diagnostics: `GetDiagnostics { scope: "runtime" }` or
+  `ReadRecentEvents { source: "runtime-ui" }`.
 
 - Surface absent: check the namespace, `visible`, perspective, gate, and a
   valid placement rectangle.

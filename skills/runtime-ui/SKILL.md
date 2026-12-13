@@ -652,7 +652,16 @@ For a markup/style-only change:
    for HTML/CSS.
 4. Query the capability side with `ReadExposures` and capture a screenshot with
    `CaptureScreenshot` when the visual result matters.
-5. Check logs for HUI/Flair parse or asset errors.
+5. Read surface diagnostics with `GetDiagnostics { scope: "runtime" }`
+   (findings from the `runtime-ui` producer) or `ReadRecentEvents { source:
+   "runtime-ui" }`. Each finding names the surface, the authored file and the
+   reason: `runtime-ui-template-invalid`, `runtime-ui-stylesheet-invalid`,
+   `runtime-ui-policy-failed`, `runtime-ui-surface-unbound` (a Twin surface
+   whose namespace nothing publishes once the scene has settled) and
+   `runtime-ui-value-dropped` (a binding whose value is not a scalar, or has
+   no `map` entry). A finding is raised once in Recent Events, with no
+   on-screen notice, and is withdrawn when the file or binding is repaired.
+   A stylesheet with any CSS error fails to load rather than half-applying.
 
 For a Rust change, build the production binary in this worktree and set
 `LUNCOSIM_BIN` to it. Each agent owns a distinct free API port and launches from
@@ -660,7 +669,7 @@ the same checkout and working directory as its terminal. Before replacing your
 own session, send API `Exit` and verify its process and port are gone. Do not
 control another agent's session or use `pkill`.
 
-Useful diagnosis order:
+Useful diagnosis order (read the surface diagnostics first):
 
 - missing surface → namespace, exposure visibility, perspective, gate,
   placement, asset paths;

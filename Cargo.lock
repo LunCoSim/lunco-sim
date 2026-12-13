@@ -12469,6 +12469,7 @@ dependencies = [
  "lunco-exposure-core",
  "lunco-hooks",
  "lunco-interaction-core",
+ "lunco-readiness",
  "lunco-render",
  "lunco-status-core",
  "lunco-theme",

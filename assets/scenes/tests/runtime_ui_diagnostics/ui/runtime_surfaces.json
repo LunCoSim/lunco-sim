@@ -1,0 +1,96 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "diag-template",
+      "title": "diag-template",
+      "namespace": "engine-health",
+      "template": "ui/broken.html",
+      "stylesheet": "ui/ok.css",
+      "bindings": {
+        "label": {
+          "source": "fps"
+        }
+      },
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [
+          20,
+          80
+        ],
+        "width": 240,
+        "height": 40
+      }
+    },
+    {
+      "id": "diag-stylesheet",
+      "title": "diag-stylesheet",
+      "namespace": "render-shadow",
+      "template": "ui/ok.html",
+      "stylesheet": "ui/broken.css",
+      "bindings": {
+        "label": {
+          "source": "fps"
+        }
+      },
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [
+          20,
+          130
+        ],
+        "width": 240,
+        "height": 40
+      }
+    },
+    {
+      "id": "diag-dropped",
+      "title": "diag-dropped",
+      "namespace": "application-cadence",
+      "template": "ui/ok.html",
+      "stylesheet": "ui/ok.css",
+      "bindings": {
+        "label": {
+          "source": "repl_sequence",
+          "map": {
+            "never": "unreachable"
+          }
+        }
+      },
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [
+          20,
+          180
+        ],
+        "width": 240,
+        "height": 40
+      }
+    },
+    {
+      "id": "diag-unbound",
+      "title": "diag-unbound",
+      "namespace": "diag-nothing-publishes",
+      "template": "ui/ok.html",
+      "stylesheet": "ui/ok.css",
+      "bindings": {
+        "label": {
+          "source": "repl_sequence"
+        }
+      },
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [
+          20,
+          230
+        ],
+        "width": 240,
+        "height": 40
+      }
+    }
+  ]
+}

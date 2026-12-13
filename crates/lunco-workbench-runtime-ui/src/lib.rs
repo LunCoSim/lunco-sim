@@ -22,7 +22,9 @@
 //! window changes size only from a descendant tagged
 //! `tag:ui_resize_handle="true"`.
 mod accessibility;
+mod diagnostics;
 mod select;
+pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDiagnostics};
 
 use bevy::ecs::entity::EntityHashSet;
 use bevy::input::mouse::MouseScrollPixelsPerLine;
@@ -1417,6 +1419,13 @@ pub struct RuntimeUiSurfaceDefinition {
     /// Essential workflow overlays can explicitly opt out.
     #[serde(default = "default_user_dismissible")]
     pub user_dismissible: bool,
+    /// Manifest file that declared this surface, named by diagnostics.
+    #[serde(skip)]
+    pub source: String,
+    /// Declared by the selected Twin's manifest layer rather than the
+    /// application manifest.
+    #[serde(skip)]
+    pub twin_authored: bool,
     /// A modal surface owns the full window while visible and may provide an
     /// authored semantic dismissal action for Escape.
     #[serde(default)]
@@ -1625,12 +1634,14 @@ impl RuntimeUiManifest {
                     surface.id
                 ));
             }
+            let mut surface = surface.clone();
+            surface.twin_authored = true;
             if let Some(existing) = self.surfaces.iter_mut().find(|s| s.id == surface.id) {
                 let built_in = existing.built_in_hud;
-                *existing = surface.clone();
+                *existing = surface;
                 existing.built_in_hud = built_in;
             } else {
-                self.surfaces.push(surface.clone());
+                self.surfaces.push(surface);
             }
         }
         self.validate()
@@ -2296,6 +2307,20 @@ impl Plugin for RuntimeUiPlugin {
             .init_resource::<RuntimeUiCaptureState>()
             .init_resource::<RuntimeUiGates>()
             .init_resource::<RuntimeUiCursorMirror>()
+            .init_resource::<RuntimeUiDiagnostics>()
+            .add_systems(
+                Update,
+                (
+                    diagnostics::reconcile_runtime_ui_surface_diagnostics
+                        .after(sync_runtime_ui_manifest),
+                    diagnostics::report_runtime_ui_asset_failures,
+                    diagnostics::publish_runtime_ui_diagnostics
+                        .after(diagnostics::reconcile_runtime_ui_surface_diagnostics)
+                        .after(diagnostics::report_runtime_ui_asset_failures)
+                        .after(apply_runtime_ui_exposures)
+                        .after(reconcile_runtime_ui_collections),
+                ),
+            )
             .add_systems(
                 PreUpdate,
                 (
@@ -3066,6 +3091,8 @@ struct ResolvedRuntimeUiPlacement {
 #[derive(Component, Debug)]
 pub struct RuntimeUiSurface {
     layout_id: String,
+    /// Manifest file that declared the surface, named by diagnostics.
+    source: String,
     namespace: String,
     /// The manifest namespace is replaced by the selected page namespace while
     /// a composed workspace is mounted. `layout_id` remains the one stable
@@ -3163,7 +3190,8 @@ impl RuntimeUiSurface {
                         None => Handle::default(),
                     };
                     let stylesheet = match server {
-                        Some(server) => server.load(
+                        Some(server) => load_runtime_ui_stylesheet(
+                            server,
                             lunco_assets_core::asset_path::load_asset_path(
                                 &page.stylesheet,
                                 None,
@@ -3210,6 +3238,7 @@ impl RuntimeUiSurface {
         collections.extend(base_collections.iter().cloned());
         Ok(Self {
             layout_id: definition.id.clone(),
+            source: definition.source.clone(),
             namespace: initial_namespace.unwrap_or_else(|| definition.namespace.clone()),
             active_workspace_page: initial_page_id,
             workspace: workspace_runtime.take(),
@@ -3884,6 +3913,20 @@ fn install_runtime_ui_render_readiness(app: &mut App) {
     );
 }
 
+/// Load an authored surface stylesheet so that a CSS error fails the load and
+/// becomes a surface diagnostic, rather than a partly applied style.
+fn load_runtime_ui_stylesheet(
+    server: &AssetServer,
+    path: bevy::asset::AssetPath<'static>,
+) -> Handle<StyleSheet> {
+    server
+        .load_builder()
+        .with_settings(|settings: &mut bevy_flair::parser::CssStyleLoaderSetting| {
+            settings.error_mode = bevy_flair::parser::CssStyleLoaderErrorMode::ReturnError;
+        })
+        .load(path)
+}
+
 fn spawn_runtime_ui_surface(
     commands: &mut Commands,
     definition: &RuntimeUiSurfaceDefinition,
@@ -3894,7 +3937,8 @@ fn spawn_runtime_ui_surface(
             lunco_assets_core::asset_path::load_asset_path(&definition.template, None, None, None)
                 .map_err(|error| error.to_string())?,
         );
-        let stylesheet = server.load(
+        let stylesheet = load_runtime_ui_stylesheet(
+            server,
             lunco_assets_core::asset_path::load_asset_path(
                 &definition.stylesheet,
                 None,
@@ -4134,6 +4178,10 @@ fn parse_runtime_ui_manifest(
     manifest
         .validate()
         .map_err(|error| format!("{path}: {error}"))?;
+    let mut manifest = manifest;
+    for surface in &mut manifest.surfaces {
+        surface.source = path.to_owned();
+    }
     Ok(Some(manifest))
 }
 
@@ -4733,6 +4781,7 @@ fn apply_runtime_ui_exposures(
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
     theme: Option<Res<lunco_theme::Theme>>,
+    mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut roots: Query<(
         Entity,
         &mut RuntimeUiSurface,
@@ -4906,17 +4955,38 @@ fn apply_runtime_ui_exposures(
                 let Some(value) = exposure.properties.get(&binding.source) else {
                     continue;
                 };
+                let dropped = |reason: String| RuntimeUiDiagnostic {
+                    surface: surface.layout_id.clone(),
+                    kind: RuntimeUiDiagnosticKind::ValueDropped,
+                    file: surface.source.clone(),
+                    subject: target.clone(),
+                    reason,
+                };
                 let Some(source_value) = value.scalar_render() else {
+                    diagnostics.report(dropped(format!(
+                        "binding `{target}` reads `{}`, a {}; bind a scalar value",
+                        binding.source,
+                        diagnostics::value_shape(value)
+                    )));
                     continue;
                 };
                 let rendered = if binding.map.is_empty() {
                     source_value
                 } else {
                     let Some(mapped) = binding.map.get(&source_value) else {
+                        diagnostics.report(dropped(format!(
+                            "binding `{target}` has no map entry for `{source_value}` from `{}`",
+                            binding.source
+                        )));
                         continue;
                     };
                     mapped.clone()
                 };
+                diagnostics.resolve(
+                    &surface.layout_id,
+                    RuntimeUiDiagnosticKind::ValueDropped,
+                    target,
+                );
                 apply_runtime_ui_property(
                     target,
                     rendered,
@@ -4963,6 +5033,7 @@ fn reconcile_runtime_ui_collections(
     scrollbars: Query<(), With<bevy_ui_widgets::Scrollbar>>,
     host_children: Query<&Children>,
     theme: Option<Res<lunco_theme::Theme>>,
+    mut diagnostics: ResMut<RuntimeUiDiagnostics>,
 ) {
     let collections_belong_to_active_twin = forms.owner_twin_id
         == workspace
@@ -5052,12 +5123,17 @@ fn reconcile_runtime_ui_collections(
             let exposed_values = match exposure.properties.get(&collection.source) {
                 Some(lunco_exposure_core::ExposureValue::Array(values)) => Some(values.as_slice()),
                 Some(value) => {
-                    warn!(
-                        surface = surface.namespace,
-                        source = collection.source,
-                        value = ?value,
-                        "[runtime-ui] collection source is not an array"
-                    );
+                    diagnostics.report(RuntimeUiDiagnostic {
+                        surface: surface.layout_id.clone(),
+                        kind: RuntimeUiDiagnosticKind::ValueDropped,
+                        file: surface.source.clone(),
+                        subject: format!("collection:{}", collection.source),
+                        reason: format!(
+                            "collection `{}` reads a {}, not a list of rows",
+                            collection.source,
+                            diagnostics::value_shape(value)
+                        ),
+                    });
                     None
                 }
                 None => None,
@@ -5080,13 +5156,24 @@ fn reconcile_runtime_ui_collections(
             let mut ordered = Vec::with_capacity(values.len());
             let mut seen = HashSet::new();
             let mut added_row = false;
+            let mut dropped = Vec::new();
             for value in values {
-                let Some(fields) = collection_item_fields(value, &collection.key) else {
-                    warn!(
-                        surface = surface.namespace,
-                        source = collection.source,
-                        "[runtime-ui] collection item is not a keyed record; skipped"
+                if let ExposureValue::Map(fields) = value {
+                    dropped.extend(
+                        fields
+                            .iter()
+                            .filter(|(_, field)| field.scalar_render().is_none())
+                            .map(|(name, field)| {
+                                format!("`{name}` ({})", diagnostics::value_shape(field))
+                            }),
                     );
+                }
+                let Some(fields) = collection_item_fields(value, &collection.key) else {
+                    dropped.push(format!(
+                        "a {} row without a non-empty `{}` key",
+                        diagnostics::value_shape(value),
+                        collection.key
+                    ));
                     continue;
                 };
                 let Some(key) = fields
@@ -5187,6 +5274,28 @@ fn reconcile_runtime_ui_collections(
                     commands.entity(entity).try_insert(style);
                 }
                 ordered.push(entity);
+            }
+            let subject = format!("collection:{}", collection.source);
+            if dropped.is_empty() {
+                diagnostics.resolve(
+                    &surface.layout_id,
+                    RuntimeUiDiagnosticKind::ValueDropped,
+                    &subject,
+                );
+            } else {
+                dropped.sort();
+                dropped.dedup();
+                diagnostics.report(RuntimeUiDiagnostic {
+                    surface: surface.layout_id.clone(),
+                    kind: RuntimeUiDiagnosticKind::ValueDropped,
+                    file: surface.source.clone(),
+                    subject,
+                    reason: format!(
+                        "collection `{}` rows dropped non-scalar values: {}",
+                        collection.source,
+                        dropped.join(", ")
+                    ),
+                });
             }
 
             if has_snapshot && !initial_snapshot_applied {
@@ -8007,6 +8116,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "view-switcher".to_owned(),
+                    source: String::new(),
                     namespace: "view-switcher".to_owned(),
                     workspace: None,
                     active_workspace_page: None,
@@ -8115,6 +8225,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "resizable-window".to_owned(),
+                    source: String::new(),
                     namespace: "resizable-window".to_owned(),
                     workspace: None,
                     active_workspace_page: None,
@@ -8326,6 +8437,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "hud".to_owned(),
+                    source: String::new(),
                     namespace: "hud".to_owned(),
                     workspace: None,
                     active_workspace_page: None,
@@ -8441,6 +8553,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "control-hud".to_owned(),
+                    source: String::new(),
                     namespace: "control-hud".to_owned(),
                     workspace: None,
                     active_workspace_page: None,
@@ -8534,6 +8647,7 @@ mod tests {
             owner: RuntimeUiSurfaceOwner::Workspace,
             overlay: false,
             layout_id: "recorded".to_owned(),
+            source: String::new(),
             namespace: "recorded".to_owned(),
             workspace: None,
             active_workspace_page: None,
@@ -8614,6 +8728,7 @@ mod tests {
                         owner: RuntimeUiSurfaceOwner::Workspace,
                         overlay: false,
                         layout_id: "terrain-progress".to_owned(),
+                        source: String::new(),
                         namespace: "terrain-progress".to_owned(),
                         workspace: None,
                         active_workspace_page: None,
@@ -8689,6 +8804,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "terrain-progress".to_owned(),
+                    source: String::new(),
                     namespace: "terrain-progress".to_owned(),
                     workspace: None,
                     active_workspace_page: None,

@@ -1,0 +1,417 @@
+//! One diagnostics path for runtime UI surfaces.
+//!
+//! A broken optional surface must not stay silently blank. Each failure the
+//! runtime UI can observe becomes a typed [`RuntimeUiDiagnostic`] naming the
+//! surface, the authored file and the reason. A new diagnostic is raised once
+//! in Recent Events (the `runtime-ui` status source); a diagnostic whose reason
+//! changes keeps its entry quietly up to date. The current set is projected into
+//! [`lunco_core::RuntimeDiagnostics`] under the `runtime-ui` producer, which
+//! `GetDiagnostics { scope: "runtime" }` reads. A diagnostic is withdrawn when
+//! its cause is gone, and none of them holds or faults the simulation.
+
+use super::*;
+use bevy::asset::AssetLoadFailedEvent;
+use bevy_hui::prelude::HtmlTemplate;
+
+/// What went wrong with a surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RuntimeUiDiagnosticKind {
+    /// The surface's Rhai projection policy rejected its result or failed.
+    PolicyFailed,
+    /// The HTML template did not load or parse.
+    TemplateInvalid,
+    /// The stylesheet did not load or parse.
+    StylesheetInvalid,
+    /// Nothing publishes the surface's namespace in the settled scene.
+    SurfaceUnbound,
+    /// A bound value or collection field is not a scalar and was not shown.
+    ValueDropped,
+}
+
+impl RuntimeUiDiagnosticKind {
+    /// Stable kind name used by the API and the runtime error name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PolicyFailed => "policy-failed",
+            Self::TemplateInvalid => "template-invalid",
+            Self::StylesheetInvalid => "stylesheet-invalid",
+            Self::SurfaceUnbound => "surface-unbound",
+            Self::ValueDropped => "value-dropped",
+        }
+    }
+}
+
+/// One current surface failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeUiDiagnostic {
+    /// Manifest surface id; empty when a failed file belongs to no surface.
+    pub surface: String,
+    pub kind: RuntimeUiDiagnosticKind,
+    /// Authored file that holds the fault: manifest, template or stylesheet.
+    pub file: String,
+    /// What inside the surface failed: a namespace, property or file.
+    pub subject: String,
+    pub reason: String,
+}
+
+impl RuntimeUiDiagnostic {
+    fn message(&self) -> String {
+        if self.surface.is_empty() {
+            format!("Runtime UI {}: {}", self.file, self.reason)
+        } else {
+            format!(
+                "Runtime UI surface `{}` ({}): {}",
+                self.surface, self.file, self.reason
+            )
+        }
+    }
+
+    fn key(&self) -> DiagnosticKey {
+        (self.surface.clone(), self.kind, self.subject.clone())
+    }
+}
+
+type DiagnosticKey = (String, RuntimeUiDiagnosticKind, String);
+
+/// Current diagnostics of the active runtime UI manifest.
+#[derive(Resource, Default, Debug)]
+pub struct RuntimeUiDiagnostics {
+    entries: BTreeMap<DiagnosticKey, RuntimeUiDiagnostic>,
+    /// New or changed diagnostics not yet raised in Recent Events.
+    raised: Vec<RuntimeUiDiagnostic>,
+}
+
+/// Producer and code prefix of runtime UI findings in `RuntimeDiagnostics`.
+const PRODUCER: &str = "runtime-ui";
+
+impl RuntimeUiDiagnostics {
+    /// Current diagnostics, ordered by surface, kind and subject.
+    pub fn iter(&self) -> impl Iterator<Item = &RuntimeUiDiagnostic> {
+        self.entries.values()
+    }
+
+    /// Record a diagnostic; a new one is raised once, and a known one only
+    /// takes its current reason. A file failure attributed to a surface
+    /// replaces its surface-less report.
+    pub(crate) fn report(&mut self, diagnostic: RuntimeUiDiagnostic) {
+        let key = diagnostic.key();
+        if let Some(known) = self.entries.get_mut(&key) {
+            if *known != diagnostic {
+                *known = diagnostic;
+            }
+            return;
+        }
+        let same_file = |entry: &RuntimeUiDiagnostic| {
+            entry.kind == diagnostic.kind && entry.file == diagnostic.file
+        };
+        if diagnostic.surface.is_empty() {
+            if self
+                .entries
+                .values()
+                .any(|entry| !entry.surface.is_empty() && same_file(entry))
+            {
+                return;
+            }
+        } else {
+            self.entries
+                .retain(|_, entry| !entry.surface.is_empty() || !same_file(entry));
+        }
+        self.raised.push(diagnostic.clone());
+        self.entries.insert(key, diagnostic);
+    }
+
+    /// Withdraw one diagnostic whose cause is gone.
+    pub(crate) fn resolve(&mut self, surface: &str, kind: RuntimeUiDiagnosticKind, subject: &str) {
+        self.entries
+            .remove(&(surface.to_owned(), kind, subject.to_owned()));
+    }
+
+    /// Withdraw every diagnostic of `kind` reported against `file`.
+    fn resolve_file(&mut self, kind: RuntimeUiDiagnosticKind, file: &str) {
+        self.entries
+            .retain(|(_, entry_kind, _), entry| *entry_kind != kind || entry.file != file);
+    }
+
+    /// Replace every diagnostic of `kind` with the currently observed set.
+    fn replace_kind(&mut self, kind: RuntimeUiDiagnosticKind, current: Vec<RuntimeUiDiagnostic>) {
+        let keep: HashSet<_> = current.iter().map(RuntimeUiDiagnostic::key).collect();
+        self.entries
+            .retain(|key, _| key.1 != kind || keep.contains(key));
+        for diagnostic in current {
+            self.report(diagnostic);
+        }
+    }
+
+    /// Drop diagnostics of surfaces that left the manifest. File failures
+    /// that belong to no surface stay until their file loads.
+    fn retain_surfaces(&mut self, surfaces: &HashSet<&str>) {
+        self.entries
+            .retain(|(surface, _, _), _| surface.is_empty() || surfaces.contains(surface.as_str()));
+    }
+}
+
+/// The namespace a surface currently mounts from: its selected workspace page
+/// or its own namespace.
+fn mounted_namespace<'a>(
+    definition: &'a RuntimeUiSurfaceDefinition,
+    workspace: Option<&WorkspaceResource>,
+) -> &'a str {
+    definition
+        .workspace
+        .as_ref()
+        .and_then(|pages| selected_workspace_page_definition(pages, workspace))
+        .map(|page| page.namespace.as_str())
+        .unwrap_or(definition.namespace.as_str())
+}
+
+/// Report failed projection policies and Twin surfaces whose namespace has no
+/// producer once the scene has settled. Runs only when its inputs change.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reconcile_runtime_ui_surface_diagnostics(
+    manifest_state: Res<RuntimeUiManifestState>,
+    exposures: Res<EngineExposures>,
+    workspace: Option<Res<WorkspaceResource>>,
+    scene: Option<Res<lunco_core::SceneMountState>>,
+    refresh: Option<Res<lunco_exposure_core::ExposureRefresh>>,
+    readiness: Option<Res<lunco_readiness::ReadinessRegistry>>,
+    mut diagnostics: ResMut<RuntimeUiDiagnostics>,
+    mut seen: Local<Option<(u64, Option<u64>, bool)>>,
+) {
+    // A Twin surface's namespace appears when the exposure owner projects the
+    // scene's surface prims. Before the scene is mounted, published once and
+    // free of pending readiness work, absence is not yet a fault.
+    let settled = scene
+        .as_ref()
+        .is_some_and(|scene| scene.active_root().is_some())
+        && refresh
+            .as_ref()
+            .is_some_and(|refresh| !refresh.first_update)
+        && readiness
+            .as_ref()
+            .is_some_and(|readiness| readiness.is_empty());
+    let workspace_changed = workspace.as_ref().is_some_and(|w| w.is_changed());
+    let stamp = (exposures.revision, manifest_state.applied, settled);
+    if *seen == Some(stamp) && !workspace_changed {
+        return;
+    }
+    *seen = Some(stamp);
+    let Some(manifest) = manifest_state.manifest() else {
+        diagnostics.retain_surfaces(&HashSet::new());
+        return;
+    };
+    let surfaces: HashSet<&str> = manifest.surfaces.iter().map(|s| s.id.as_str()).collect();
+    diagnostics.retain_surfaces(&surfaces);
+
+    let mut failed = Vec::new();
+    let mut unbound = Vec::new();
+    for definition in &manifest.surfaces {
+        let namespace = mounted_namespace(definition, workspace.as_deref());
+        match exposures.surfaces.get(namespace) {
+            Some(exposure) => {
+                if let lunco_exposure_core::ExposureState::Failed(reason) = &exposure.state {
+                    failed.push(RuntimeUiDiagnostic {
+                        surface: definition.id.clone(),
+                        kind: RuntimeUiDiagnosticKind::PolicyFailed,
+                        file: definition.source.clone(),
+                        subject: namespace.to_owned(),
+                        reason: format!("projection policy for `{namespace}` failed: {reason}"),
+                    });
+                }
+            }
+            None if settled
+                && definition.twin_authored
+                && manifest_state.hud_enabled(
+                    &definition.id,
+                    definition.setting.as_deref(),
+                    definition.setting_default,
+                    workspace.as_deref(),
+                ) =>
+            {
+                unbound.push(RuntimeUiDiagnostic {
+                    surface: definition.id.clone(),
+                    kind: RuntimeUiDiagnosticKind::SurfaceUnbound,
+                    file: definition.source.clone(),
+                    subject: namespace.to_owned(),
+                    reason: format!(
+                        "nothing publishes namespace `{namespace}`; author a prim with \
+                         lunco:ui:surfaceId = \"{namespace}\" or publish it from a producer"
+                    ),
+                });
+            }
+            None => {}
+        }
+    }
+    diagnostics.replace_kind(RuntimeUiDiagnosticKind::PolicyFailed, failed);
+    diagnostics.replace_kind(RuntimeUiDiagnosticKind::SurfaceUnbound, unbound);
+}
+
+/// Every manifest surface that loads `path` as its template or stylesheet.
+fn surfaces_loading(
+    manifest: Option<&RuntimeUiManifest>,
+    path: &bevy::asset::AssetPath<'_>,
+    stylesheet: bool,
+) -> Vec<String> {
+    let loads = |authored: &str| {
+        lunco_assets_core::asset_path::load_asset_path(authored, None, None, None)
+            .is_ok_and(|loaded| &loaded == path)
+    };
+    manifest
+        .into_iter()
+        .flat_map(|manifest| manifest.surfaces.iter())
+        .filter(|definition| {
+            let own = if stylesheet {
+                &definition.stylesheet
+            } else {
+                &definition.template
+            };
+            loads(own)
+                || definition.workspace.as_ref().is_some_and(|workspace| {
+                    workspace.pages.iter().any(|page| {
+                        loads(if stylesheet {
+                            &page.stylesheet
+                        } else {
+                            &page.template
+                        })
+                    })
+                })
+        })
+        .map(|definition| definition.id.clone())
+        .collect()
+}
+
+/// Report template and stylesheet load failures against the surfaces that use
+/// them, and withdraw them when the file loads again.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn report_runtime_ui_asset_failures(
+    server: Res<AssetServer>,
+    manifest_state: Res<RuntimeUiManifestState>,
+    mut template_failures: MessageReader<AssetLoadFailedEvent<HtmlTemplate>>,
+    mut stylesheet_failures: MessageReader<AssetLoadFailedEvent<StyleSheet>>,
+    mut templates: MessageReader<AssetEvent<HtmlTemplate>>,
+    mut stylesheets: MessageReader<AssetEvent<StyleSheet>>,
+    mut diagnostics: ResMut<RuntimeUiDiagnostics>,
+) {
+    fn loaded<A: Asset>(event: &AssetEvent<A>) -> Option<AssetId<A>> {
+        match event {
+            AssetEvent::LoadedWithDependencies { id } | AssetEvent::Modified { id } => Some(*id),
+            _ => None,
+        }
+    }
+    for id in templates.read().filter_map(loaded) {
+        if let Some(path) = server.get_path(id) {
+            diagnostics.resolve_file(RuntimeUiDiagnosticKind::TemplateInvalid, &path.to_string());
+        }
+    }
+    for id in stylesheets.read().filter_map(loaded) {
+        if let Some(path) = server.get_path(id) {
+            diagnostics.resolve_file(
+                RuntimeUiDiagnosticKind::StylesheetInvalid,
+                &path.to_string(),
+            );
+        }
+    }
+    let failures = template_failures
+        .read()
+        .map(|failure| (false, &failure.path, plain_text(&failure.error.to_string())))
+        .collect::<Vec<_>>();
+    let failures = failures.into_iter().chain(
+        stylesheet_failures
+            .read()
+            .map(|failure| (true, &failure.path, plain_text(&failure.error.to_string()))),
+    );
+    for (stylesheet, path, reason) in failures {
+        let kind = if stylesheet {
+            RuntimeUiDiagnosticKind::StylesheetInvalid
+        } else {
+            RuntimeUiDiagnosticKind::TemplateInvalid
+        };
+        let file = path.to_string();
+        let mut surfaces = surfaces_loading(manifest_state.manifest(), path, stylesheet);
+        if surfaces.is_empty() {
+            surfaces.push(String::new());
+        }
+        for surface in surfaces {
+            diagnostics.report(RuntimeUiDiagnostic {
+                surface,
+                kind,
+                file: file.clone(),
+                subject: file.clone(),
+                reason: reason.clone(),
+            });
+        }
+    }
+}
+
+/// Loader reports are written for a terminal: drop ANSI colour sequences and
+/// fold the report onto one line for notices and the API.
+fn plain_text(report: &str) -> String {
+    let mut text = String::with_capacity(report.len());
+    let mut chars = report.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        text.push(c);
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Name a non-scalar exposure value for a dropped-value diagnostic.
+pub(crate) fn value_shape(value: &ExposureValue) -> &'static str {
+    match value {
+        ExposureValue::Array(_) => "list",
+        ExposureValue::Map(_) => "map",
+        _ => "value",
+    }
+}
+
+/// Raise new diagnostics in Recent Events, and keep the
+/// `runtime-ui` findings of [`lunco_core::RuntimeDiagnostics`] equal to the
+/// current set, including after scene teardown clears them.
+pub(crate) fn publish_runtime_ui_diagnostics(
+    mut diagnostics: ResMut<RuntimeUiDiagnostics>,
+    findings: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
+    status: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
+) {
+    let raised = std::mem::take(&mut diagnostics.bypass_change_detection().raised);
+    if let Some(mut status) = status {
+        for diagnostic in &raised {
+            status.push(
+                lunco_status_core::status_bus::RUNTIME_UI_SOURCE,
+                lunco_status_core::status_bus::StatusLevel::Warn,
+                diagnostic.message(),
+            );
+        }
+    }
+    for diagnostic in &raised {
+        warn!("[runtime-ui] {}", diagnostic.message());
+    }
+    let Some(mut findings) = findings else {
+        return;
+    };
+    let current = diagnostics
+        .iter()
+        .map(|diagnostic| lunco_core::RuntimeDiagnostic {
+            code: format!("{PRODUCER}-{}", diagnostic.kind.name()),
+            severity: lunco_core::DiagnosticSeverity::Warning,
+            producer: PRODUCER.to_owned(),
+            subject: diagnostic.surface.clone(),
+            message: diagnostic.message(),
+        })
+        .collect::<Vec<_>>();
+    let published = findings
+        .findings
+        .iter()
+        .filter(|finding| finding.producer == PRODUCER);
+    if !published.eq(current.iter()) {
+        findings.replace_producer(PRODUCER, current);
+    }
+}
