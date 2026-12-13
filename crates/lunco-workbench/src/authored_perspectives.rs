@@ -192,6 +192,25 @@ fn facts(layout: &WorkbenchLayout, revision: &Revision) -> HookValue {
     ])
 }
 
+/// The window size the active Twin's screens were authored for, from
+/// `"ui.design_size" = "WIDTHxHEIGHT"` in its `[settings]`.
+pub(crate) fn twin_design_size(
+    workspace: Option<&lunco_workspace::WorkspaceResource>,
+) -> Option<Vec2> {
+    let workspace = workspace?;
+    let manifest = workspace.twin(workspace.active_twin?)?.manifest.as_ref()?;
+    match manifest.setting("ui.design_size") {
+        Some(lunco_twin::TwinSettingValue::Text(value)) => parse_design_size(value),
+        _ => None,
+    }
+}
+
+fn parse_design_size(value: &str) -> Option<Vec2> {
+    let (width, height) = value.split_once('x')?;
+    let size = Vec2::new(width.trim().parse().ok()?, height.trim().parse().ok()?);
+    (size.is_finite() && size.x > 0.0 && size.y > 0.0).then_some(size)
+}
+
 /// A scalar Boolean from the active Twin's `[settings]`, when it sets one.
 pub(crate) fn twin_flag(
     workspace: Option<&lunco_workspace::WorkspaceResource>,

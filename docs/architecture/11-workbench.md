@@ -1431,6 +1431,9 @@ theme, and window geometry.
 A product Twin can also trim the shell with two scalar settings: `"ui.status_bar" = false`
 removes the status strip, and `"ui.hide_app_tabs" = true` keeps only the View task of the
 application's perspectives in the title bar. The camera status HUD shows only in View.
+A Twin whose screens are authored for one window size sets `"ui.design_size" = "WIDTHxHEIGHT"`:
+the whole interface is then scaled to fit the window it is shown in, such as a projector's, and
+the operator's interface scale multiplies that.
 
 #### 9b.4 Twin settings view
 
