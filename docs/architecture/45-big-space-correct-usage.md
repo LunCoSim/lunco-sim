@@ -117,11 +117,28 @@ publish `PrescribedSimulationPose` at communication boundaries in the active
 frame; pending, stale, invalid or ambiguous ownership is unavailable. Spatial
 placement reads use
 `ActiveFramePoseQuery`, `grid_relative_pose`, or the typed frame conversion
-helpers. For a placement command whose
-semantic input is in one grid, use `pose_in_grid_to_parent_storage` for a new
-scene child or `position_in_grid_to_parent_local` for an existing entity; both
-perform the complete parent-pose inverse and split a `CellCoord` only for a
-Grid parent.
+helpers.
+
+### Writing live poses
+
+A body has two poses. `Position`/`Rotation` hold the pose physics has solved.
+`Transform` holds, outside the fixed step, the interpolated pose being drawn,
+which trails it by up to one step. A write expressed against one while its value
+was read from the other leaves that difference behind as an error that changes
+every drawn frame. So:
+
+| Write | Owner |
+|---|---|
+| Active-frame pose of an existing entity | `SimulationPoseQuery::child_storage` (or `to_local` for an arbitrary parent) |
+| Active-frame pose of a new child of a `Grid` | `pose_in_grid_to_child_storage` |
+| Orientation of a mounted part relative to its parent | `RotateEntityLocal` / `set_local_rotation`, which reads no pose |
+
+The `Transform`-walking converter accepts only a `Grid` parent, so a moving
+parent cannot be passed to it; spawns under a plain scene root convert with
+`SimulationPoseQuery::to_local`. A pose command writes a physics body's
+translation and rotation together, both from the physics pose, and publishes the
+same pose to `Position`/`Rotation`: the bridge reads an external `Transform`
+write as the body's whole pose.
 
 Environment direction projections follow the same boundary. A source id names
 one finite target entity or one explicitly framed infinite ray; the resolver

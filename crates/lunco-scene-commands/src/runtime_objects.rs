@@ -214,8 +214,8 @@ fn prepare(
         if !translation.is_finite() {
             return Err(format!("Invalid position for {}", spec.key));
         }
-        let (Some(cell), local_position, rotation) =
-            lunco_spatial::coords::pose_in_grid_to_parent_storage(
+        let (cell, local_position, rotation) =
+            lunco_spatial::coords::pose_in_grid_to_child_storage(
                 translation,
                 DQuat::IDENTITY,
                 root,
@@ -224,10 +224,7 @@ fn prepare(
                 &grids,
                 &poses,
             )
-            .ok_or("Runtime object is outside the active physics frame")?
-        else {
-            return Err("Runtime object parent is not a grid".into());
-        };
+            .ok_or("Runtime object root is not a grid in the active physics frame")?;
         if !local_position.is_finite() || !rotation.is_finite() {
             return Err("Runtime object pose exceeds storage range".into());
         }

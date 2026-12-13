@@ -381,12 +381,12 @@ fn on_set_scene_view_object_position(
     views: Query<&SceneViewObject, With<view_objects::PreviewOf>>,
     backed: Res<lunco_usd_bevy_twin::DocBackedTwinScenes>,
     entities: Res<lunco_api::registry::ApiEntityRegistry>,
-    active_frame: Option<Res<ActivePhysicsFrame>>,
     q_prim: Query<&lunco_usd_bevy_scene::UsdPrimPath>,
-    q_parents: Query<&ChildOf>,
-    q_grids: Query<&Grid>,
     mut spatial: ParamSet<(
-        Query<(Option<&CellCoord>, &Transform)>,
+        (
+            lunco_physics::SimulationPoseQuery,
+            Query<Option<&CellCoord>>,
+        ),
         Query<&mut Transform>,
     )>,
     mut commands: Commands,
@@ -409,10 +409,6 @@ fn on_set_scene_view_object_position(
     if lunco_usd_bevy_twin::scene_document_for(&backed, prim.stage_handle.id()) != Some(doc) {
         return Err("Presentation target belongs to another document".into());
     }
-    let frame = active_frame
-        .as_deref()
-        .map(|frame| frame.0)
-        .ok_or_else(|| "preview transform has no active physics frame".to_string())?;
     let position = DVec3::from_array(command.translation);
     if !position.is_finite() {
         return Err("preview transform position must be finite".to_string());
@@ -422,13 +418,15 @@ fn on_set_scene_view_object_position(
     // frame through its real parent hierarchy, using BigSpace's canonical cell
     // split before narrowing into Bevy's local render transform.
     let (old_cell, new_cell, local_translation) = {
-        let spatial = spatial.p0();
-        let (old_cell, _) = spatial
+        let (poses, cells) = spatial.p0();
+        let old_cell = cells
             .get(entity)
-            .map_err(|_| "preview transform target has no live transform".to_string())?;
-        let (new_cell, local_translation) =
-            lunco_spatial::coords::position_in_grid_to_parent_local(
-                entity, position, frame, &q_parents, &q_grids, &spatial,
+            .map_err(|_| "preview transform target is no longer live".to_string())?;
+        let (new_cell, local_translation, _) = poses
+            .child_storage(
+                entity,
+                lunco_spatial::coords::GridPos(position),
+                lunco_spatial::coords::GridRot(bevy::math::DQuat::IDENTITY),
             )
             .ok_or_else(|| {
                 "preview transform target is disconnected from the active frame".to_string()
