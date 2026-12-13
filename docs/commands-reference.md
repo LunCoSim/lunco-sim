@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**342 commands** across **62** crates. All documented.
+**347 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -43,6 +43,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Vessels, mobility & control**
 
 - [`lunco-controller`](#lunco-controller) (4 commands)
+- [`lunco-hardware`](#lunco-hardware) (5 commands)
 
 **Embodiment & possession**
 
@@ -1294,6 +1295,65 @@ actually call, with the fields the deserializer actually accepts. See the
 | `intent` | `String` |  Intent name (`action`, `release`, `forward`, …). |
 | `edge` | `String` |  `pressed`, `released`, or `pulse`. |
 | `producer_id` | `Option < u64 >` |  Stable caller identity for API, direct typed, and actorless Rhai input.  It must be nonzero and remain the same across that producer's session.  Twin Rhai scenarios use their stable actor identity instead. |
+
+### `lunco-hardware` <a id="lunco-hardware"></a>
+
+#### `OpenWebPage`
+
+ Open a page in the user's web browser.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `url` | `String` |   |
+
+#### `UnwatchJson`
+
+ End the JSON watch named `id`.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `String` |   |
+
+#### `UnwatchModbus`
+
+ End the Modbus watch started for `prefix`; its threads close their ports.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `prefix` | `String` |   |
+
+#### `WatchJson`
+
+ Fetch a JSON document now and then every `every_s` seconds.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `String` |  Name carried by the `fetch.json` events of this watch. |
+| `url` | `String` |   |
+| `every_s` | `u64` |   |
+
+#### `WatchModbus`
+
+ Poll the same register block on every serial port whose path starts with `prefix`.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `prefix` | `String` |  `/dev/ttyUSB` or `/dev/ttyACM`. |
+| `baud` | `u32` |   |
+| `address` | `u8` |   |
+| `start` | `u16` |   |
+| `count` | `u16` |   |
+| `period_ms` | `u64` |   |
 
 ## Embodiment & possession
 

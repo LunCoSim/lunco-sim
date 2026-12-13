@@ -11,6 +11,7 @@ lunco-port-core = { path = "../lunco-port-core" }
 lunco-core = { path = "../lunco-core" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
+lunco-workspace = { path = "../lunco-workspace" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

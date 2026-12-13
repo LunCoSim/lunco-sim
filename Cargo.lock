@@ -8895,6 +8895,7 @@ dependencies = [
  "lunco-core",
  "lunco-port-core",
  "lunco-telemetry-core",
+ "lunco-workspace",
  "serde_json",
  "ureq",
  "webbrowser",

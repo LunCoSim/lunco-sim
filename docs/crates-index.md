@@ -103,7 +103,7 @@ The "Brains and Brawn" — Flight Software (FSW), On-Board Computer (OBC), mobil
 | **`lunco-avatar-camera`** | Avatar-specific camera realization: typed subject-binding and release transactions, explicit inertial BigSpace orbital placement, focus/return transactions, interactive-camera initialization, bounded body resolution, vessel spring-arm follow, collision-aware local locomotion, and the surface/orbit lifecycle handoff. It consumes avatar camera contracts as a focused runtime package. |
 | **`lunco-avatar`** | Headless-safe specialized local-avatar runtime: control authority, scene interaction, and avatar control transactions. A successful camera-bound possession emits a generic camera transaction; subject binding, follow policy, and presentation transitions are realized by `lunco-avatar-camera`. Semantic input projection lives in `lunco-avatar-input`; generic camera realization and easing ownership live in `lunco-camera-runtime`, and optional egui presentation in `lunco-avatar-ui`. Camera selection lives in `lunco-usd-bevy-camera`; the shared viewport contract lives in `lunco-viewport-core`. |
 | **`lunco-avatar-ui`** | Optional egui presentation adapter for `lunco-camera-core`, `lunco-embodiment-core`, and `lunco-avatar-policy`: avatar status panel, camera/name-tag and notification overlays, and the Avatar settings row. It does not depend on the avatar runtime implementation. |
-| **`lunco-hardware`** | Concrete physical actuators and sensors bridging `Port` values to the `avian3d` physics engine. |
+| **`lunco-hardware`** | Generic physical sensors bridging `Port` values to `avian3d`, plus read-only external watches (`WatchModbus`, `WatchJson`, `UnwatchModbus`, `UnwatchJson`) delivered to scripts as `modbus.snapshot`/`fetch.json` events. |
 | **`lunco-controller`** | Specialized vessel-control adapter: translates semantic `UserIntent` actions into authored port writes, handles control authority and input injection, and yields a vessel to its owning session (spec 034). Shared keymap settings live in `lunco-input-core`. |
 
 ---
@@ -713,7 +713,7 @@ The application UI shell adds it explicitly when avatar presentation is
 enabled; headless avatar consumers do not compile it.
 
 **`lunco-hardware`**
-Physical actuator and sensor implementations. Bridges `Port` values to the `avian3d` physics engine, providing concrete motor, brake, and sensor components that interact with the simulation world.
+Generic physical sensors that bridge `Port` values to the `avian3d` physics engine, and the external watches in `external.rs`. `WatchModbus` polls Modbus RTU holding registers on matching serial ports; `WatchJson` fetches allow-listed HTTPS JSON. Each watch runs on its own thread until `UnwatchModbus`/`UnwatchJson` ends it, it is reconfigured, or the Twin whose script started it closes (`TwinClosed`). A serial port is held exclusively (advisory lock plus `TIOCEXCL`) while a watch reads it; a second reader gets an error naming the port in that port's snapshot entry. Gate: `luncosim test --scene scenes/tests/hardware_watch_lifecycle.usda`.
 
 **`lunco-input-core`**
 Shared input settings and projection. It owns the persisted `InputBindingsSettings`

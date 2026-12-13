@@ -7,6 +7,11 @@
 //!
 //! `OpenWebPage` shows an allow-listed page in the user's browser.
 //!
+//! A watch runs until `UnwatchModbus`/`UnwatchJson` ends it, the same name is
+//! configured again, or the Twin whose script started it closes. A serial port
+//! is held exclusively while a watch reads it, so a second reader — another
+//! LunCoSim included — gets an error naming the port instead of sharing it.
+//!
 //! What a register or a JSON field means is decided by the scripts that receive
 //! them; nothing here knows a device or a service.
 
@@ -18,8 +23,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
-use lunco_command_contracts::{Ack, OpId};
-use lunco_core::{Command, on_command, register_commands};
+use lunco_command_contracts::{Ack, OpId, Reject};
+use lunco_core::{
+    ActiveCommandId, Command, CommandOrigin, RuntimeScope, on_command, register_commands,
+};
 use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
 
 /// Poll the same register block on every serial port whose path starts with `prefix`.
@@ -43,6 +50,18 @@ pub struct WatchJson {
     pub every_s: u64,
 }
 
+/// End the Modbus watch started for `prefix`; its threads close their ports.
+#[Command(default)]
+pub struct UnwatchModbus {
+    pub prefix: String,
+}
+
+/// End the JSON watch named `id`.
+#[Command(default)]
+pub struct UnwatchJson {
+    pub id: String,
+}
+
 /// Open a page in the user's web browser.
 #[Command(default)]
 pub struct OpenWebPage {
@@ -63,8 +82,15 @@ const HEARTBEAT: Duration = Duration::from_millis(500);
 struct Sources {
     sender: Sender<(&'static str, TelemetryValue)>,
     receiver: Mutex<Receiver<(&'static str, TelemetryValue)>>,
-    /// Stop flag and configuration of each running watch.
-    watches: HashMap<String, (String, Arc<AtomicBool>)>,
+    watches: HashMap<String, Watch>,
+}
+
+/// One running watch: its configuration, stop flag and owning Twin.
+struct Watch {
+    config: String,
+    stop: Arc<AtomicBool>,
+    /// The Twin whose script started it; `None` for an API or application caller.
+    twin: Option<u64>,
 }
 
 impl Default for Sources {
@@ -80,29 +106,86 @@ impl Default for Sources {
 
 impl Sources {
     /// The stop flag for a new watch, or `None` if it already runs as configured.
-    fn start(&mut self, name: String, config: String) -> Option<Arc<AtomicBool>> {
-        if let Some((running, stop)) = self.watches.get(&name) {
-            if *running == config {
+    /// The latest caller owns the watch either way.
+    fn start(
+        &mut self,
+        name: String,
+        config: String,
+        twin: Option<u64>,
+    ) -> Option<Arc<AtomicBool>> {
+        if let Some(watch) = self.watches.get_mut(&name) {
+            if watch.config == config {
+                watch.twin = twin;
                 return None;
             }
-            stop.store(true, Ordering::Relaxed);
+            watch.stop.store(true, Ordering::Relaxed);
         }
         let stop = Arc::new(AtomicBool::new(false));
-        self.watches.insert(name, (config, stop.clone()));
+        self.watches.insert(
+            name,
+            Watch {
+                config,
+                stop: stop.clone(),
+                twin,
+            },
+        );
         Some(stop)
     }
 
     /// End a watch, so that the next [`Sources::start`] of this name runs anew.
-    fn stop(&mut self, name: &str) {
-        if let Some((_, stop)) = self.watches.remove(name) {
-            stop.store(true, Ordering::Relaxed);
-        }
+    /// Returns whether the watch was running.
+    fn stop(&mut self, name: &str) -> bool {
+        self.watches
+            .remove(name)
+            .inspect(|watch| watch.stop.store(true, Ordering::Relaxed))
+            .is_some()
+    }
+
+    /// End every watch started by a script of `twin`.
+    fn stop_owned_by(&mut self, twin: u64) {
+        self.watches.retain(|_, watch| {
+            let owned = watch.twin == Some(twin);
+            if owned {
+                watch.stop.store(true, Ordering::Relaxed);
+            }
+            !owned
+        });
     }
 }
 
 pub(crate) fn build(app: &mut App) {
-    app.init_resource::<Sources>().add_systems(Update, deliver);
+    app.init_resource::<Sources>()
+        .add_systems(Update, deliver)
+        .add_observer(retire_twin_watches);
     register_all_commands(app);
+}
+
+/// A Twin's watches end with it, before its names can be reused.
+fn retire_twin_watches(closed: On<lunco_workspace::TwinClosed>, mut sources: ResMut<Sources>) {
+    sources.stop_owned_by(closed.twin.raw());
+}
+
+/// The Twin whose script issued the command being handled, if any.
+fn calling_twin(active: &ActiveCommandId) -> Option<u64> {
+    match active.origin()? {
+        CommandOrigin::Rhai { context, .. } => context
+            .route
+            .filter(|route| route.scope == RuntimeScope::Twin)
+            .and_then(|route| route.owner_id),
+        _ => None,
+    }
+}
+
+/// Sleep for `duration`, waking early once `stop` is set.
+fn pause(duration: Duration, stop: &AtomicBool) {
+    let until = Instant::now() + duration;
+    while !stop.load(Ordering::Relaxed) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        std::thread::sleep(left.min(CHECK));
+    }
 }
 
 fn deliver(sources: Res<Sources>, mut commands: Commands) {
@@ -159,6 +242,7 @@ struct Request {
 fn on_watch_modbus(
     trigger: On<WatchModbus>,
     mut sources: ResMut<Sources>,
+    active: Option<Res<ActiveCommandId>>,
 ) -> Result<Ack, String> {
     let command = trigger.event();
     if !matches!(command.prefix.as_str(), "/dev/ttyUSB" | "/dev/ttyACM") {
@@ -191,7 +275,11 @@ fn on_watch_modbus(
         "{} {} {} {} {}",
         command.baud, command.address, command.start, command.count, command.period_ms
     );
-    if let Some(stop) = sources.start(format!("modbus:{prefix}"), config) {
+    if let Some(stop) = sources.start(
+        format!("modbus:{prefix}"),
+        config,
+        active.as_deref().and_then(calling_twin),
+    ) {
         let sender = sources.sender.clone();
         std::thread::Builder::new()
             .name("modbus-scan".to_owned())
@@ -228,7 +316,9 @@ fn scan(
     while !stop.load(Ordering::Relaxed) {
         let present = present_ports(&prefix);
         for port in &present {
-            let running = readers.get(port).is_some_and(|reader| !reader.is_finished());
+            let running = readers
+                .get(port)
+                .is_some_and(|reader| !reader.is_finished());
             let waiting = retry_at.get(port).is_some_and(|at| Instant::now() < *at);
             if !running && !waiting {
                 let (port_name, states, stop) = (port.clone(), states.clone(), stop.clone());
@@ -241,7 +331,7 @@ fn scan(
         }
         let (ports, stamps) = {
             let Ok(mut states) = states.lock() else {
-                return;
+                break;
             };
             states.retain(|port, _| present.contains(port));
             let stamps: Vec<(String, f64)> = states
@@ -283,18 +373,30 @@ fn scan(
             ("ports", TelemetryValue::Array(ports)),
         ]);
         if sender.send(("modbus.snapshot", snapshot)).is_err() {
-            return;
+            break;
         }
         std::thread::sleep(CHECK);
     }
+    // The readers see the same flag; the watch ends once every port is closed.
+    stop.store(true, Ordering::Relaxed);
+    for reader in readers.into_values() {
+        let _ = reader.join();
+    }
 }
 
-struct Port(libc::c_int);
+/// An open descriptor; `exclusive` when this value set the tty's TIOCEXCL.
+struct Port(libc::c_int, bool);
 
 impl Drop for Port {
     fn drop(&mut self) {
         // SAFETY: the descriptor is owned by this value and closed exactly once.
-        unsafe { libc::close(self.0) };
+        // TIOCEXCL belongs to the tty, so the reader that set it clears it.
+        unsafe {
+            if self.1 {
+                libc::ioctl(self.0, libc::TIOCNXCL);
+            }
+            libc::close(self.0)
+        };
     }
 }
 
@@ -307,6 +409,13 @@ fn os_error() -> String {
     }
 }
 
+fn in_use(path: &CString) -> String {
+    format!(
+        "{} is in use by another program or LunCoSim",
+        path.to_string_lossy()
+    )
+}
+
 fn open_port(path: &str, baud: libc::speed_t) -> Result<Port, String> {
     let path = CString::new(path).map_err(|error| error.to_string())?;
     // SAFETY: `path` is a valid C string and `tty` is initialised by `tcgetattr`
@@ -317,9 +426,24 @@ fn open_port(path: &str, baud: libc::speed_t) -> Result<Port, String> {
             libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC,
         );
         if fd < 0 {
+            return Err(
+                if std::io::Error::last_os_error().raw_os_error() == Some(libc::EBUSY) {
+                    in_use(&path)
+                } else {
+                    os_error()
+                },
+            );
+        }
+        let mut port = Port(fd, false);
+        // One reader per port: an advisory lock excludes other LunCoSim
+        // instances, and TIOCEXCL refuses further opens by other programs.
+        if libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) != 0 {
+            return Err(in_use(&path));
+        }
+        if libc::ioctl(fd, libc::TIOCEXCL) != 0 {
             return Err(os_error());
         }
-        let port = Port(fd);
+        port.1 = true;
         let mut tty: libc::termios = std::mem::zeroed();
         if libc::tcgetattr(fd, &mut tty) != 0 {
             return Err(os_error());
@@ -457,7 +581,7 @@ fn read_port(
                 }
             }
         }
-        std::thread::sleep(request.period.saturating_sub(started.elapsed()));
+        pause(request.period.saturating_sub(started.elapsed()), &stop);
     }
 }
 
@@ -510,11 +634,17 @@ fn fetch(url: &str) -> Result<TelemetryValue, String> {
 }
 
 #[on_command(WatchJson)]
-fn on_watch_json(trigger: On<WatchJson>, mut sources: ResMut<Sources>) -> Result<Ack, String> {
+fn on_watch_json(
+    trigger: On<WatchJson>,
+    mut sources: ResMut<Sources>,
+    active: Option<Res<ActiveCommandId>>,
+) -> Result<Ack, String> {
     let command = trigger.event();
     let hosts = std::env::var(HOSTS_ENV).unwrap_or_else(|_| DEFAULT_HOSTS.to_owned());
     if !host_allowed(&command.url, &hosts) {
-        return Err(format!("only https URLs on these hosts are allowed: {hosts}"));
+        return Err(format!(
+            "only https URLs on these hosts are allowed: {hosts}"
+        ));
     }
     let (id, url) = (command.id.clone(), command.url.clone());
     let every = Duration::from_secs(command.every_s.max(60));
@@ -523,13 +653,13 @@ fn on_watch_json(trigger: On<WatchJson>, mut sources: ResMut<Sources>) -> Result
     // A repeated request comes from a script that started over and has no document,
     // so it is fetched at once rather than at the old watch's next turn.
     sources.stop(&name);
-    if let Some(stop) = sources.start(name, config) {
+    if let Some(stop) = sources.start(name, config, active.as_deref().and_then(calling_twin)) {
         let sender = sources.sender.clone();
         std::thread::Builder::new()
             .name("json-watch".to_owned())
             .spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
-                    let (ok, error, body, pause) = match fetch(&url) {
+                    let (ok, error, body, wait) = match fetch(&url) {
                         Ok(body) => (true, String::new(), body, every),
                         Err(error) => (false, error, map([]), Duration::from_secs(60)),
                     };
@@ -543,10 +673,33 @@ fn on_watch_json(trigger: On<WatchJson>, mut sources: ResMut<Sources>) -> Result
                     if sender.send(("fetch.json", event)).is_err() {
                         return;
                     }
-                    std::thread::sleep(pause);
+                    pause(wait, &stop);
                 }
             })
             .map_err(|error| error.to_string())?;
+    }
+    Ok(Ack::new(OpId::new()))
+}
+
+#[on_command(UnwatchModbus)]
+fn on_unwatch_modbus(
+    trigger: On<UnwatchModbus>,
+    mut sources: ResMut<Sources>,
+) -> Result<Ack, Reject> {
+    let prefix = &trigger.event().prefix;
+    if !sources.stop(&format!("modbus:{prefix}")) {
+        return Err(Reject::InvalidOp(format!(
+            "no Modbus watch runs for {prefix}"
+        )));
+    }
+    Ok(Ack::new(OpId::new()))
+}
+
+#[on_command(UnwatchJson)]
+fn on_unwatch_json(trigger: On<UnwatchJson>, mut sources: ResMut<Sources>) -> Result<Ack, Reject> {
+    let id = &trigger.event().id;
+    if !sources.stop(&format!("json:{id}")) {
+        return Err(Reject::InvalidOp(format!("no JSON watch named {id}")));
     }
     Ok(Ack::new(OpId::new()))
 }
@@ -555,13 +708,21 @@ fn on_watch_json(trigger: On<WatchJson>, mut sources: ResMut<Sources>) -> Result
 fn on_open_web_page(trigger: On<OpenWebPage>) -> Result<Ack, String> {
     let url = &trigger.event().url;
     if !host_allowed(url, PAGE_HOSTS) {
-        return Err(format!("only https pages on these hosts are allowed: {PAGE_HOSTS}"));
+        return Err(format!(
+            "only https pages on these hosts are allowed: {PAGE_HOSTS}"
+        ));
     }
     webbrowser::open(url).map_err(|error| error.to_string())?;
     Ok(Ack::new(OpId::new()))
 }
 
-register_commands!(on_watch_modbus, on_watch_json, on_open_web_page);
+register_commands!(
+    on_watch_modbus,
+    on_watch_json,
+    on_unwatch_modbus,
+    on_unwatch_json,
+    on_open_web_page
+);
 
 #[cfg(test)]
 mod tests {
@@ -584,25 +745,116 @@ mod tests {
         reply.extend(crc16(&reply).to_le_bytes());
         assert_eq!(decode_reply(request(1), &reply), Ok(vec![25]));
         reply[4] = 26;
-        assert_eq!(decode_reply(request(1), &reply), Err("bad checksum".to_owned()));
+        assert_eq!(
+            decode_reply(request(1), &reply),
+            Err("bad checksum".to_owned())
+        );
         assert_eq!(decode_reply(request(1), &[]), Err("no reply".to_owned()));
     }
 
     #[test]
     fn a_stopped_watch_starts_again_with_the_same_configuration() {
         let mut sources = Sources::default();
-        let first = sources.start("json:sky".to_owned(), "a".to_owned()).unwrap();
-        assert!(sources.start("json:sky".to_owned(), "a".to_owned()).is_none());
-        sources.stop("json:sky");
+        let first = sources
+            .start("json:sky".to_owned(), "a".to_owned(), None)
+            .unwrap();
+        assert!(
+            sources
+                .start("json:sky".to_owned(), "a".to_owned(), None)
+                .is_none()
+        );
+        assert!(sources.stop("json:sky"));
         assert!(first.load(Ordering::Relaxed));
-        assert!(sources.start("json:sky".to_owned(), "a".to_owned()).is_some());
+        assert!(!sources.stop("json:sky"));
+        assert!(
+            sources
+                .start("json:sky".to_owned(), "a".to_owned(), None)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn closing_a_twin_stops_only_its_watches() {
+        let mut app = App::new();
+        app.init_resource::<Sources>()
+            .add_observer(retire_twin_watches);
+        let (own, other, application) = {
+            let mut sources = app.world_mut().resource_mut::<Sources>();
+            (
+                sources
+                    .start("json:a".to_owned(), "a".to_owned(), Some(7))
+                    .unwrap(),
+                sources
+                    .start("json:b".to_owned(), "b".to_owned(), Some(8))
+                    .unwrap(),
+                sources
+                    .start("modbus:/dev/ttyUSB".to_owned(), "m".to_owned(), None)
+                    .unwrap(),
+            )
+        };
+        app.world_mut().trigger(lunco_workspace::TwinClosed {
+            twin: lunco_workspace::TwinId::new(7),
+            root: std::path::PathBuf::from("/twin/a"),
+            was_active: true,
+        });
+        assert!(own.load(Ordering::Relaxed));
+        assert!(!other.load(Ordering::Relaxed));
+        assert!(!application.load(Ordering::Relaxed));
+        let sources = app.world().resource::<Sources>();
+        assert!(!sources.watches.contains_key("json:a"));
+        assert_eq!(sources.watches.len(), 2);
+    }
+
+    #[test]
+    fn a_second_open_of_a_port_fails_naming_it() {
+        // A pseudo-terminal stands in for a serial adapter.
+        // SAFETY: each call's result is checked before the next use.
+        let (master, path) = unsafe {
+            let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+            assert!(master >= 0);
+            assert_eq!(libc::grantpt(master), 0);
+            assert_eq!(libc::unlockpt(master), 0);
+            let name = libc::ptsname(master);
+            assert!(!name.is_null());
+            (
+                Port(master, false),
+                std::ffi::CStr::from_ptr(name)
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        };
+        let first = open_port(&path, libc::B9600).expect("the first reader opens the port");
+        let second = open_port(&path, libc::B9600)
+            .err()
+            .expect("a second reader is refused");
+        assert!(second.contains(&path), "{second}");
+        drop(first);
+        drop(open_port(&path, libc::B9600).expect("the port opens again once released"));
+        drop(master);
+    }
+
+    #[test]
+    fn a_stopped_pause_returns_at_once() {
+        let stop = AtomicBool::new(true);
+        let started = Instant::now();
+        pause(Duration::from_secs(60), &stop);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
     fn fetches_only_from_allowed_https_hosts() {
-        assert!(host_allowed("https://api.open-meteo.com/v1/forecast?x=1", DEFAULT_HOSTS));
+        assert!(host_allowed(
+            "https://api.open-meteo.com/v1/forecast?x=1",
+            DEFAULT_HOSTS
+        ));
         assert!(!host_allowed("http://api.open-meteo.com/v1", DEFAULT_HOSTS));
-        assert!(!host_allowed("https://api.open-meteo.com.evil.test/", DEFAULT_HOSTS));
-        assert!(!host_allowed("https://user@evil.test/api.open-meteo.com", DEFAULT_HOSTS));
+        assert!(!host_allowed(
+            "https://api.open-meteo.com.evil.test/",
+            DEFAULT_HOSTS
+        ));
+        assert!(!host_allowed(
+            "https://user@evil.test/api.open-meteo.com",
+            DEFAULT_HOSTS
+        ));
     }
 }
