@@ -2307,7 +2307,7 @@ impl Plugin for RuntimeUiPlugin {
             .init_resource::<RuntimeUiCaptureState>()
             .init_resource::<RuntimeUiGates>()
             .init_resource::<RuntimeUiCursorMirror>()
-            .init_resource::<RuntimeUiDiagnostics>()
+            .init_scene_resource::<RuntimeUiDiagnostics>()
             .add_systems(
                 Update,
                 (
@@ -6517,7 +6517,8 @@ mod tests {
         workspace.active_twin = Some(TwinId::new(41));
         app.insert_resource(exposures)
             .insert_resource(workspace)
-            .insert_resource(RuntimeUiForms::default());
+            .insert_resource(RuntimeUiForms::default())
+            .init_resource::<RuntimeUiDiagnostics>();
         let definition: RuntimeUiSurfaceDefinition = serde_json::from_str(
             r#"{
                 "id":"factory-studio",
@@ -6766,7 +6767,8 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(exposures)
             .insert_resource(forms)
-            .insert_resource(workspace);
+            .insert_resource(workspace)
+            .init_resource::<RuntimeUiDiagnostics>();
         let root = app
             .world_mut()
             .spawn((Node::default(), surface, Visibility::Visible))
@@ -8105,6 +8107,7 @@ mod tests {
             .add_message::<RuntimeUiSurfaceResized>()
             .add_message::<RuntimeUiSurfaceReset>()
             .init_resource::<RuntimeSurfaceLayouts>()
+            .init_resource::<RuntimeUiDiagnostics>()
             .add_systems(Update, apply_runtime_ui_surface_interactions);
         app.world_mut().spawn((Window::default(), PrimaryWindow));
 
@@ -8214,6 +8217,7 @@ mod tests {
             .add_message::<RuntimeUiSurfaceResized>()
             .add_message::<RuntimeUiSurfaceReset>()
             .init_resource::<RuntimeSurfaceLayouts>()
+            .init_resource::<RuntimeUiDiagnostics>()
             .add_systems(Update, apply_runtime_ui_surface_interactions);
         app.world_mut().spawn((Window::default(), PrimaryWindow));
 
@@ -8535,6 +8539,7 @@ mod tests {
         let initial_revision = exposures.revision;
         app.insert_resource(exposures)
             .init_resource::<RuntimeSurfaceLayouts>()
+            .init_resource::<RuntimeUiDiagnostics>()
             .insert_resource(RuntimeUiManifestState {
                 applied: Some(1),
                 rebuild_pending: false,
@@ -8705,6 +8710,7 @@ mod tests {
             let revision = exposures.revision;
             app.insert_resource(exposures)
                 .init_resource::<RuntimeSurfaceLayouts>()
+                .init_resource::<RuntimeUiDiagnostics>()
                 .insert_resource(RuntimeUiManifestState {
                     applied: Some(1),
                     rebuild_pending: false,
@@ -8786,6 +8792,7 @@ mod tests {
         let revision = exposures.revision;
         app.insert_resource(exposures)
             .init_resource::<RuntimeSurfaceLayouts>()
+            .init_resource::<RuntimeUiDiagnostics>()
             .insert_resource(RuntimeUiManifestState {
                 applied: Some(1),
                 rebuild_pending: false,

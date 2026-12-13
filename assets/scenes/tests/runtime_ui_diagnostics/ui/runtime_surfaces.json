@@ -52,12 +52,7 @@
       "template": "ui/ok.html",
       "stylesheet": "ui/ok.css",
       "bindings": {
-        "label": {
-          "source": "repl_sequence",
-          "map": {
-            "never": "unreachable"
-          }
-        }
+        "label": {"source": "command_sequence", "map": {"never": "unreachable"}}
       },
       "placement": {
         "mode": "window",
@@ -78,7 +73,7 @@
       "stylesheet": "ui/ok.css",
       "bindings": {
         "label": {
-          "source": "repl_sequence"
+          "source": "command_sequence"
         }
       },
       "placement": {

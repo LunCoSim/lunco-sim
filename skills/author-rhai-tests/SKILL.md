@@ -99,6 +99,16 @@ preserved native mass in both headless and windowed hosts.
 `connection_transaction` also verifies that a rejected live Modelica sample
 leaves its companion target unchanged and prevents native integration.
 
+## Twin verification suites
+
+A Twin author runs every registered case with one command,
+`"$LUNCOSIM_BIN" test-twin --twin <folder>`. It runs the preflight plus each
+`[verification]` case, prints a per-case verdict with the engine build, and
+exits non-zero if anything fails; see
+[sysml-requirements](../sysml-requirements/SKILL.md#run-every-verification-case-of-a-twin).
+Register each case in `twin.toml` so the suite runs it. Do not gate a case
+behind an environment variable or a manual step.
+
 ## Authoring workflow
 
 1. Split the behavior into the smallest independently verifiable component

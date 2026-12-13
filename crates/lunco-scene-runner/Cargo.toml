@@ -38,6 +38,7 @@ lunco-settings = { path = "../lunco-settings", optional = true }
 lunco-time = { path = "../lunco-time" }
 lunco-terrain-surface = { path = "../lunco-terrain-surface" }
 lunco-twin = { path = "../lunco-twin" }
+lunco-luncosim-core = { path = "../lunco-luncosim-core" }
 lunco-workspace = { path = "../lunco-workspace", optional = true }
 lunco-usd-avian-contracts = { path = "../lunco-usd-avian-contracts" }
 lunco-usd-avian-joints = { path = "../lunco-usd-avian-joints" }

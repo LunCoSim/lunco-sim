@@ -305,6 +305,13 @@ package checks after changing skill metadata or packaging.
   seams. Do not duplicate an observable runtime assertion in Rust merely because
   the implementation is Rust; tutorial behavior tests belong in authored Rhai so
   tutorial edits do not require a core rebuild.
+- Do not add Python scripts or Python-driven tests unless Python is the only
+  option. Prefer an authored Rhai scene test: headless, `graphics`, or
+  `editor` (`TEST_KIND`), driving the public command/query surface,
+  including Twin file edits through `SaveSourceText` and document commands.
+  Python is admissible only for a contract no Rhai test can observe, such as a
+  process exit code, a launch/packaging boundary, or a multi-process session,
+  and the review must name why Rhai cannot reach it.
 - Do not embed repository or Twin asset paths in Rust tests. That is a strong
   signal that the test is exercising an asset/runtime contract and belongs in an
   authored USD + Rhai production scene gate (or through `ValidateAsset`/the live

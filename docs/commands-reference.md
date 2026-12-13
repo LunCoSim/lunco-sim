@@ -4602,6 +4602,10 @@ actually call, with the fields the deserializer actually accepts. See the
 
  Persist an editable source buffer, optionally refreshing its owning domain.
 
+ The file must be a safe relative path inside an open Twin; otherwise the
+ command is rejected. The file is written whether or not a source tab shows
+ it; a failed write with no tab is reported in Recent Events.
+
 - *defined in:* `crates/lunco-workbench-core/src/source.rs`
 
 | Field | Type | Description |

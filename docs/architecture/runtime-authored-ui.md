@@ -1100,10 +1100,12 @@ changing value does not raise it again. There is no on-screen notice. The
 current set is projected into `RuntimeDiagnostics` under the `runtime-ui`
 producer, which `GetDiagnostics { scope: "runtime" }` reads, and is republished
 after scene teardown. An entry is withdrawn when its cause is gone. None of
-them holds or faults the simulation. `scripts/api/test_runtime_ui_diagnostics.py`
-with `assets/scenarios/tests/runtime_ui_diagnostics.rhai` breaks each kind,
-repairs it on disk through Twin file watching, and requires every entry to
-clear.
+them holds or faults the simulation. The editor scene test
+`scenes/tests/runtime_ui_diagnostics/runner.usda`
+(`assets/scenarios/tests/runtime_ui_diagnostics.rhai`) checks each kind and a
+failed scene projection policy. It then repairs the Twin's files through
+`SaveSourceText` and Twin file watching and requires every entry to clear.
+Finally it writes the broken files back and requires them to be raised again.
 
 ## Debugging checklist
 

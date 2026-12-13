@@ -167,6 +167,13 @@ report. Layers outside the declared scenes are referenced content and are not
 validated as scenes. The production gate is
 `luncosim test --scene scenes/tests/twin_scene_validation/runner.usda`.
 
+Validation never compiles Modelica. An undeclared authored input, an
+incompatible connection unit, or a `.connect` target that the model does not
+declare is known only after compilation, so it is reported when the simulation
+admits the program, by the runtime: the `modelica-compile-failed` fault, the
+connection unit check, and `BrokenConnection`. The readiness item then names
+the failed program.
+
 Workspace Twin opens tolerate unknown `twin.toml` fields and publish a
 `TWIN_MANIFEST_UNKNOWN_FIELDS` Warning to Recent Events and telemetry. Unknown
 values are ignored and are not retained when the manifest is next saved;

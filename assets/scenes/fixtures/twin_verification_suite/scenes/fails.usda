@@ -1,0 +1,21 @@
+#usda 1.0
+(
+    defaultPrim = "SuiteFails"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "SuiteFails"
+{
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @twin://twin_verification_suite/fails.rhai@
+    }
+}

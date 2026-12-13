@@ -495,6 +495,31 @@ if [[ ${#EDITOR_SCENES[@]} -gt 0 ]]; then
     fi
 fi
 
+# ── Twin verification suite pass ────────────────────────────────────────────
+# `luncosim test-twin` answers with a process exit code, which no scene test
+# can observe. The fixture Twin has one passing and one failing case: the suite
+# must name both verdicts and exit 1; a Twin whose cases all pass exits 0.
+if [[ -z "$FILTER" || "twin_verification_suite" == *"$FILTER"* ]]; then
+    echo
+    echo "==> Twin verification suite pass (luncosim test-twin)"
+    suite_log="$LOG_DIR/twin_verification_suite.log"
+    "$BIN" test-twin --twin assets/scenes/fixtures/twin_verification_suite >"$suite_log" 2>/dev/null
+    suite_status=$?
+    if [[ $suite_status -ne 1 ]] \
+        || ! grep -q "^  PASS  Suite::Passes" "$suite_log" \
+        || ! grep -q "^  FAIL  Suite::Fails" "$suite_log" \
+        || ! grep -q "engine=" "$suite_log"; then
+        echo "FAIL  twin_verification_suite: expected exit 1 with one PASS and one FAIL case (exit $suite_status, log $suite_log)"
+        overall=1
+    else
+        echo "PASS  twin_verification_suite: mixed Twin reports both cases and exits 1"
+    fi
+    if ! "$BIN" test-twin --twin assets/scenes/tests/sysml_async_analysis >>"$suite_log" 2>/dev/null; then
+        echo "FAIL  twin_verification_suite: a passing Twin must exit 0 (log $suite_log)"
+        overall=1
+    fi
+fi
+
 # Route runtime persistence is a separate two-launch boundary gate: the
 # ordinary scene suite deliberately runs with runtime-overlay I/O disabled.
 runtime_persistence_selected=0

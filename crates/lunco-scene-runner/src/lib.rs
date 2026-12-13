@@ -149,6 +149,8 @@
 //! load-bearing when an asynchronous Modelica participant holds the shared
 //! barrier: update iterations may continue while simulation time is frozen.
 
+mod twin_suite;
+
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -1040,6 +1042,7 @@ USAGE:
                [--max-ticks N] [--tick-hz HZ] [--verdict-channel NAME]
                [--threads N] [--jitter FRAC] [--seed U64] [--readiness-timeout SECS]
     luncosim test --list
+    luncosim test-twin --twin <PATH>   (preflight plus every [verification] case; see `test-twin --help`)
 
     --list                   Print the execution kind and every discovered test scene,
                              using the test Rhai program's literal TEST_KIND declaration.
@@ -1993,6 +1996,9 @@ fn dirty_authored_scene_document(world: &World) -> Option<String> {
 
 /// Run the production authored-scene command and return its process exit code.
 pub fn run() -> u8 {
+    if std::env::args().nth(1).as_deref() == Some("test-twin") {
+        return twin_suite::run();
+    }
     if std::env::args().any(|argument| argument == "--list") {
         return list_scene_tests();
     }

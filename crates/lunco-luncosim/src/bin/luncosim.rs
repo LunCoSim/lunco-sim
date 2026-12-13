@@ -26,7 +26,7 @@ fn main() -> lunco_luncosim_core::AppExit {
     #[cfg(not(target_family = "wasm"))]
     if std::env::args()
         .skip(1)
-        .any(|a| a == "test" || a == "test-component")
+        .any(|a| a == "test" || a == "test-component" || a == "test-twin")
     {
         std::process::exit(lunco_scene_runner::run() as i32);
     }

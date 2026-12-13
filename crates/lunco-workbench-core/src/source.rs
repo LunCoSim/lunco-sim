@@ -46,6 +46,10 @@ pub struct OpenTwinSource {
 }
 
 /// Persist an editable source buffer, optionally refreshing its owning domain.
+///
+/// The file must be a safe relative path inside an open Twin; otherwise the
+/// command is rejected. The file is written whether or not a source tab shows
+/// it; a failed write with no tab is reported in Recent Events.
 #[Command(default)]
 pub struct SaveSourceText {
     /// Absolute root of the already-open Twin.

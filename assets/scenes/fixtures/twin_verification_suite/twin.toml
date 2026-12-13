@@ -1,0 +1,17 @@
+name = "twin_verification_suite"
+version = "0.1.0"
+
+# `luncosim test-twin` fixture: one case passes and one fails, so the suite
+# must report both verdicts and exit non-zero.
+[verification]
+[[verification.cases]]
+name = "Suite::Passes"
+scene = "scenes/passes.usda"
+script = "passes.rhai"
+verdict_channel = "SUITE_PASSES"
+
+[[verification.cases]]
+name = "Suite::Fails"
+scene = "scenes/fails.usda"
+script = "fails.rhai"
+verdict_channel = "SUITE_FAILS"

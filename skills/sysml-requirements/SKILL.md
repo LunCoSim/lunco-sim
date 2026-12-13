@@ -812,6 +812,26 @@ evaluator cannot decide; an empty check set is inconclusive. Do not turn either
 case into a pass. The next performance seam is a native batch USD query; do not
 implement an ad-hoc Rhai cache that outlives one evaluation.
 
+## Run every verification case of a Twin
+
+One command answers pass or fail for a whole Twin:
+
+```bash
+"$LUNCOSIM_BIN" test-twin --twin /work/rover-twin [--max-ticks N] [--readiness-timeout SECS]
+```
+
+It runs the `ValidateTwin` preflight (namespaces and every loadable scene),
+then each `[verification]` case in its own headless `luncosim test --scene
+<scene> --verification <name>` process, and prints one line per case:
+`PASS`, `FAIL` or `NO-VERDICT`, followed by the case's verdict and detail
+lines. The header names the engine version and build. The LunCo Modelica
+library ships inside the engine, so the engine version is also the library
+version. The exit code is 0 only when the preflight passed and every case
+passed; it is 1 otherwise, and 2 for bad arguments or a Twin with no case. The
+diagnostic flags are forwarded to each case. `run_scene_tests.sh` checks the
+contract on `assets/scenes/fixtures/twin_verification_suite`, which has one
+passing and one failing case.
+
 ## Select and run a verification case
 
 Use the same resolved production executable and a qualified name:

@@ -81,6 +81,15 @@ pub struct RuntimeUiDiagnostics {
     raised: Vec<RuntimeUiDiagnostic>,
 }
 
+/// The manifest outlives a scene, but Recent Events does not: scene teardown
+/// clears its history. Every diagnostic still current is raised again so the
+/// replacement scene's Recent Events shows it.
+impl lunco_core::SceneResource for RuntimeUiDiagnostics {
+    fn clear_scene(&mut self) {
+        self.raised = self.entries.values().cloned().collect();
+    }
+}
+
 /// Producer and code prefix of runtime UI findings in `RuntimeDiagnostics`.
 const PRODUCER: &str = "runtime-ui";
 
@@ -291,9 +300,11 @@ pub(crate) fn report_runtime_ui_asset_failures(
     mut stylesheets: MessageReader<AssetEvent<StyleSheet>>,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
 ) {
+    // Only a completed load proves the file parses. `Modified` also follows
+    // an in-memory change to the last good asset, which a failed reload keeps.
     fn loaded<A: Asset>(event: &AssetEvent<A>) -> Option<AssetId<A>> {
         match event {
-            AssetEvent::LoadedWithDependencies { id } | AssetEvent::Modified { id } => Some(*id),
+            AssetEvent::LoadedWithDependencies { id } => Some(*id),
             _ => None,
         }
     }
@@ -381,7 +392,9 @@ pub(crate) fn publish_runtime_ui_diagnostics(
     findings: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
     status: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
 ) {
-    let raised = std::mem::take(&mut diagnostics.bypass_change_detection().raised);
+    let mut raised = std::mem::take(&mut diagnostics.bypass_change_detection().raised);
+    // A diagnostic withdrawn before this pass is no longer news.
+    raised.retain(|diagnostic| diagnostics.entries.get(&diagnostic.key()) == Some(diagnostic));
     if let Some(mut status) = status {
         for diagnostic in &raised {
             status.push(
