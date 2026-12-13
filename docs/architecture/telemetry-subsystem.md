@@ -309,6 +309,21 @@ settings, retention, and query/history integration. The dependency direction is
 deliberate: `lunco-core` emits generic facts and does not depend on telemetry;
 the telemetry crates consume those facts.
 
+The black-box logger is a console presentation, not a recorder. Scenarios and
+API telemetry subscriptions receive every event with its full typed payload.
+The console gets one line per event under the `blackbox` log target:
+`[BLACKBOX] EVENT: name=…, severity=…, data=…, sim_secs=…, sim_tick=…`. The
+`data` field is a bounded summary: a uniform array prints as `[24× 0]`, a large
+map of strings as a value histogram (`{250 keys: running=118 waiting=62 …}`),
+and anything longer than 120 characters ends in an explicit `…(+N chars)`
+marker. An event whose emitter repeats the last printed payload is not printed
+again; the next change carries `hidden_repeats=N`, and scene teardown reports
+repeats still pending. Mechanical events (`cmd:*`, `key:*`, `link.*` and the raw
+`scene.pointer` observation) log at debug. Use `RUST_LOG=info,blackbox=warn` to
+silence the console stream or `RUST_LOG=info,blackbox=debug` to include
+mechanical events; read full payloads through an API telemetry subscription.
+The console layer omits INFO-level span context, which is kept for Tracy.
+
 Discrete producers emit `TelemetryEvent`. The telemetry owner stamps a copy
 and dispatches `StampedTelemetryEvent`, whose payload cannot be constructed by
 subscribers. Rust observers subscribe to that stamped boundary; Rhai and API
