@@ -442,6 +442,13 @@ scale factor times the operator's interface scale
 `physical_rect`; pass `physical_rect` as a `CaptureScreenshot` `region`. See
 [units and interface scale](../../docs/architecture/runtime-authored-ui.md#units-and-interface-scale).
 
+Never stretch a surface to make it bigger: CSS `scale` (or a `transform`) on
+anything holding text stretches glyphs rasterized at the old size, so they look
+soft, and the surface's window can clip the result. To enlarge one panel, raise
+its authored `font-size`, box sizes and manifest `width`/`height`, and the same
+factor in any script that positions nodes in `px` (charts, diagrams). To enlarge
+everything, use the interface scale. Verify with a screenshot at full size.
+
 Only a `window` surface may set `draggable: true`. The primary-button drag
 stores a finite logical top-left override by stable surface id, clamps it to
 the live target after resize/DPI changes, and persists it in the active Twin's
@@ -658,6 +665,7 @@ Useful diagnosis order:
 - blank value → declared `<property>`, exact binding source, exact `map` key;
 - dead button → callback spelling, manifest action, host observer;
 - tofu → explicit bundled font import and asset path;
+- soft or blurry text → a `scale`/`transform` above it; author the size instead;
 - startup jump → manifest placement and change-detected post-style boundary;
 - slow frame → exposure revision/cadence, tree size, egui, physics, and GPU
   measurements separately. Do not infer that HTML is the bottleneck from FPS
