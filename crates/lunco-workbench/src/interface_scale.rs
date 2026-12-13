@@ -9,7 +9,6 @@
 //! the setting instead of being overridden.
 
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use bevy_egui::{EguiContext, PrimaryEguiContext};
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, on_command, register_commands};
@@ -70,73 +69,29 @@ fn decide_zoom(setting: f32, egui_zoom: f32, last_seen: Option<f32>) -> ZoomSync
     }
 }
 
-/// Smallest and largest factor a fitted layout is shown at.
-const FIT_MIN: f32 = 0.35;
-const FIT_MAX: f32 = 3.0;
-/// Passes to wait for egui to show a zoom that was asked for.
-const PENDING_FRAMES: u8 = 8;
-
-/// The factor that makes a layout authored for `design` show whole in `window`.
-fn fit_factor(window: Vec2, design: Option<Vec2>) -> f32 {
-    match design {
-        Some(design) if window.x > 0.0 && window.y > 0.0 => (window / design).min_element(),
-        _ => 1.0,
-    }
-}
-
 fn sync_interface_scale(
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mut pending: Local<Option<(f32, u8)>>,
     mut settings: ResMut<WorkbenchAppearanceSettings>,
     mut scale: ResMut<InterfaceScale>,
     mut contexts: Query<&mut EguiContext, With<PrimaryEguiContext>>,
     mut last_seen: Local<Option<f32>>,
 ) {
-    let chosen = if InterfaceScale::is_valid(settings.interface_scale) {
+    let mut wanted = if InterfaceScale::is_valid(settings.interface_scale) {
         settings.interface_scale
     } else {
         1.0
     };
-    // A Twin authored for one window size is scaled to the one it is shown in,
-    // so a projector gets the same layout; the operator's scale multiplies that.
-    let fit = windows.single().map_or(1.0, |window| {
-        fit_factor(
-            window.resolution.size(),
-            crate::authored_perspectives::twin_design_size(workspace.as_deref()),
-        )
-    });
-    let mut wanted = (chosen * fit).clamp(FIT_MIN, FIT_MAX);
     for mut context in &mut contexts {
         let ctx = context.get_mut();
         let zoom = ctx.zoom_factor();
-        // A zoom asked for here shows up a pass or two later. Until it does,
-        // nothing egui reports is the operator's doing, and asking again would
-        // make the earlier request look like it was.
-        if let Some((value, waited)) = *pending {
-            if (zoom - value).abs() <= SCALE_EPSILON {
-                *last_seen = Some(zoom);
-                *pending = None;
-            } else if waited < PENDING_FRAMES {
-                *pending = Some((value, waited + 1));
-                continue;
-            } else {
-                // Egui never took it: forget it and look again.
-                *last_seen = None;
-                *pending = None;
-            }
-        }
         match decide_zoom(wanted, zoom, *last_seen) {
             ZoomSync::Keep => {}
-            ZoomSync::Apply(value) => {
-                info!("[interface] scale {value} (fit {fit}, operator {chosen}, egui had {zoom})");
-                ctx.set_zoom_factor(value);
-                *pending = Some((value, 0));
-            }
+            ZoomSync::Apply(value) => ctx.set_zoom_factor(value),
             ZoomSync::Adopt(value) => {
-                info!("[interface] operator zoom {value} at fit {fit}");
-                settings.interface_scale = InterfaceScale::clamped(value / fit);
                 wanted = value;
+                settings.interface_scale = value;
+                if (zoom - value).abs() > SCALE_EPSILON {
+                    ctx.set_zoom_factor(value);
+                }
             }
         }
         *last_seen = Some(zoom);
@@ -160,15 +115,6 @@ pub(crate) fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_fitted_layout_shows_whole_in_a_smaller_window() {
-        let design = Some(Vec2::new(2560.0, 1568.0));
-        assert_eq!(fit_factor(Vec2::new(2560.0, 1568.0), design), 1.0);
-        assert_eq!(fit_factor(Vec2::new(1280.0, 1568.0), design), 0.5);
-        assert_eq!(fit_factor(Vec2::new(5120.0, 3136.0), design), 2.0);
-        assert_eq!(fit_factor(Vec2::new(800.0, 600.0), None), 1.0);
-    }
 
     #[test]
     fn matching_zoom_is_kept() {
