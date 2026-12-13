@@ -5,6 +5,9 @@
 //!   `modbus.snapshot` events;
 //! - JSON documents over HTTPS from an allow-listed host, sent as `fetch.json`.
 //!
+//! `SampleRaster` averages a remote GeoTIFF over polygons once and sends `raster.zones`
+//! (see [`crate::raster`]).
+//!
 //! `OpenWebPage` shows an allow-listed page in the user's browser.
 //!
 //! What a register or a JSON field means is decided by the scripts that receive
@@ -21,6 +24,8 @@ use bevy::prelude::*;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, on_command, register_commands};
 use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
+
+use crate::raster;
 
 /// Poll the same register block on every serial port whose path starts with `prefix`.
 #[Command(default)]
@@ -43,6 +48,20 @@ pub struct WatchJson {
     pub every_s: u64,
 }
 
+/// Average a remote Cloud-Optimized GeoTIFF over polygons, once.
+#[Command(default)]
+pub struct SampleRaster {
+    /// Name carried by the `raster.zones` event.
+    pub id: String,
+    pub url: String,
+    /// JSON: a list of polygons, each a list of rings of `[x, y]` in the raster's coordinates.
+    pub zones: String,
+    /// Optional classification raster over the same ground; empty for none.
+    pub mask_url: String,
+    /// Comma-separated classes of `mask_url` that count as unseen.
+    pub mask_skip: String,
+}
+
 /// Open a page in the user's web browser.
 #[Command(default)]
 pub struct OpenWebPage {
@@ -51,9 +70,9 @@ pub struct OpenWebPage {
 
 /// Hosts a script may show in the browser.
 const PAGE_HOSTS: &str = "www.google.com,www.openstreetmap.org";
-/// Comma-separated hosts `WatchJson` may contact; replaces the default.
+/// Comma-separated hosts `WatchJson` and `SampleRaster` may contact; replaces the default.
 const HOSTS_ENV: &str = "LUNCO_FETCH_HOSTS";
-const DEFAULT_HOSTS: &str = "api.open-meteo.com";
+const DEFAULT_HOSTS: &str = "api.open-meteo.com,sentinel-cogs.s3.us-west-2.amazonaws.com";
 const REPLY_TIMEOUT: Duration = Duration::from_millis(400);
 /// How often the scanner looks for a new reading.
 const CHECK: Duration = Duration::from_millis(20);
@@ -149,10 +168,7 @@ struct Request {
 }
 
 #[on_command(WatchModbus)]
-fn on_watch_modbus(
-    trigger: On<WatchModbus>,
-    mut sources: ResMut<Sources>,
-) -> Result<Ack, String> {
+fn on_watch_modbus(trigger: On<WatchModbus>, mut sources: ResMut<Sources>) -> Result<Ack, String> {
     let command = trigger.event();
     if !matches!(command.prefix.as_str(), "/dev/ttyUSB" | "/dev/ttyACM") {
         return Err("prefix must be /dev/ttyUSB or /dev/ttyACM".to_owned());
@@ -221,7 +237,9 @@ fn scan(
     while !stop.load(Ordering::Relaxed) {
         let present = present_ports(&prefix);
         for port in &present {
-            let running = readers.get(port).is_some_and(|reader| !reader.is_finished());
+            let running = readers
+                .get(port)
+                .is_some_and(|reader| !reader.is_finished());
             let waiting = retry_at.get(port).is_some_and(|at| Instant::now() < *at);
             if !running && !waiting {
                 let (port_name, states, stop) = (port.clone(), states.clone(), stop.clone());
@@ -507,7 +525,9 @@ fn on_watch_json(trigger: On<WatchJson>, mut sources: ResMut<Sources>) -> Result
     let command = trigger.event();
     let hosts = std::env::var(HOSTS_ENV).unwrap_or_else(|_| DEFAULT_HOSTS.to_owned());
     if !host_allowed(&command.url, &hosts) {
-        return Err(format!("only https URLs on these hosts are allowed: {hosts}"));
+        return Err(format!(
+            "only https URLs on these hosts are allowed: {hosts}"
+        ));
     }
     let (id, url) = (command.id.clone(), command.url.clone());
     let every = Duration::from_secs(command.every_s.max(60));
@@ -540,17 +560,90 @@ fn on_watch_json(trigger: On<WatchJson>, mut sources: ResMut<Sources>) -> Result
     Ok(Ack::new(OpId::new()))
 }
 
+#[on_command(SampleRaster)]
+fn on_sample_raster(trigger: On<SampleRaster>, sources: Res<Sources>) -> Result<Ack, String> {
+    let command = trigger.event();
+    let hosts = std::env::var(HOSTS_ENV).unwrap_or_else(|_| DEFAULT_HOSTS.to_owned());
+    let mask_url = command.mask_url.clone();
+    if !host_allowed(&command.url, &hosts)
+        || !(mask_url.is_empty() || host_allowed(&mask_url, &hosts))
+    {
+        return Err(format!(
+            "only https URLs on these hosts are allowed: {hosts}"
+        ));
+    }
+    let zones = raster::parse_zones(&command.zones)?;
+    let skip: Vec<f64> = command
+        .mask_skip
+        .split(',')
+        .filter(|class| !class.trim().is_empty())
+        .map(|class| class.trim().parse())
+        .collect::<Result<_, _>>()
+        .map_err(|_| "mask_skip must be comma-separated numbers".to_owned())?;
+    let (id, url) = (command.id.clone(), command.url.clone());
+    let sender = sources.sender.clone();
+    std::thread::Builder::new()
+        .name("raster-sample".to_owned())
+        .spawn(move || {
+            let result = raster::sample(&url, &zones, &mask_url, &skip);
+            let (ok, error, stats) = match result {
+                Ok(stats) => (true, String::new(), stats),
+                Err(error) => (false, error, Vec::new()),
+            };
+            let list = |values: Vec<TelemetryValue>| TelemetryValue::Array(values);
+            let event = map([
+                ("id", TelemetryValue::String(id)),
+                ("ok", TelemetryValue::Bool(ok)),
+                ("error", TelemetryValue::String(error)),
+                ("time_s", TelemetryValue::F64(unix_s())),
+                ("url", TelemetryValue::String(url)),
+                (
+                    "means",
+                    list(stats.iter().map(|z| TelemetryValue::F64(z.mean)).collect()),
+                ),
+                (
+                    "seen",
+                    list(
+                        stats
+                            .iter()
+                            .map(|z| TelemetryValue::I64(z.seen as i64))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "pixels",
+                    list(
+                        stats
+                            .iter()
+                            .map(|z| TelemetryValue::I64(z.pixels as i64))
+                            .collect(),
+                    ),
+                ),
+            ]);
+            let _ = sender.send(("raster.zones", event));
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(Ack::new(OpId::new()))
+}
+
 #[on_command(OpenWebPage)]
 fn on_open_web_page(trigger: On<OpenWebPage>) -> Result<Ack, String> {
     let url = &trigger.event().url;
     if !host_allowed(url, PAGE_HOSTS) {
-        return Err(format!("only https pages on these hosts are allowed: {PAGE_HOSTS}"));
+        return Err(format!(
+            "only https pages on these hosts are allowed: {PAGE_HOSTS}"
+        ));
     }
     webbrowser::open(url).map_err(|error| error.to_string())?;
     Ok(Ack::new(OpId::new()))
 }
 
-register_commands!(on_watch_modbus, on_watch_json, on_open_web_page);
+register_commands!(
+    on_watch_modbus,
+    on_watch_json,
+    on_sample_raster,
+    on_open_web_page
+);
 
 #[cfg(test)]
 mod tests {
@@ -573,15 +666,27 @@ mod tests {
         reply.extend(crc16(&reply).to_le_bytes());
         assert_eq!(decode_reply(request(1), &reply), Ok(vec![25]));
         reply[4] = 26;
-        assert_eq!(decode_reply(request(1), &reply), Err("bad checksum".to_owned()));
+        assert_eq!(
+            decode_reply(request(1), &reply),
+            Err("bad checksum".to_owned())
+        );
         assert_eq!(decode_reply(request(1), &[]), Err("no reply".to_owned()));
     }
 
     #[test]
     fn fetches_only_from_allowed_https_hosts() {
-        assert!(host_allowed("https://api.open-meteo.com/v1/forecast?x=1", DEFAULT_HOSTS));
+        assert!(host_allowed(
+            "https://api.open-meteo.com/v1/forecast?x=1",
+            DEFAULT_HOSTS
+        ));
         assert!(!host_allowed("http://api.open-meteo.com/v1", DEFAULT_HOSTS));
-        assert!(!host_allowed("https://api.open-meteo.com.evil.test/", DEFAULT_HOSTS));
-        assert!(!host_allowed("https://user@evil.test/api.open-meteo.com", DEFAULT_HOSTS));
+        assert!(!host_allowed(
+            "https://api.open-meteo.com.evil.test/",
+            DEFAULT_HOSTS
+        ));
+        assert!(!host_allowed(
+            "https://user@evil.test/api.open-meteo.com",
+            DEFAULT_HOSTS
+        ));
     }
 }

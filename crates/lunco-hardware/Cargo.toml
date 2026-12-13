@@ -17,6 +17,8 @@ libc = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde_json = { workspace = true }
+lunco-geotiff = { path = "../lunco-geotiff" }
+tiff = { workspace = true }
 webbrowser = "1.2"
 ureq = { workspace = true, features = ["rustls", "gzip"] }
 

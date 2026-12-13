@@ -8895,9 +8895,11 @@ dependencies = [
  "libc",
  "lunco-command-contracts",
  "lunco-core",
+ "lunco-geotiff",
  "lunco-port-core",
  "lunco-telemetry-core",
  "serde_json",
+ "tiff",
  "ureq",
  "webbrowser",
 ]

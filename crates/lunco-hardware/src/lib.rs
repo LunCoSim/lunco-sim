@@ -3,10 +3,13 @@
 //! Vehicle control laws are authored in Modelica/Rhai and terminate at the
 //! generic cosimulation/physics ports. This crate therefore contains only
 //! reusable sensor projections; it has no vehicle steering policy. [`external`]
-//! reads devices and web services outside the simulation for scripts to decode.
+//! reads devices and web services outside the simulation for scripts to decode, and `raster`
+//! averages remote imagery over polygons for them.
 
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub mod external;
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+mod raster;
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
