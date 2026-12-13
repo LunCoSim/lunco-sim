@@ -63,9 +63,18 @@ pub struct ApiCommandEvent {
 }
 
 /// System counter for generating unique IDs.
-#[derive(Resource, Default)]
+///
+/// Ids start at 1: command owners treat a zero correlation id as absent, so the
+/// first command of a session must not receive it.
+#[derive(Resource)]
 pub struct ApiIdCounter {
     next: u64,
+}
+
+impl Default for ApiIdCounter {
+    fn default() -> Self {
+        Self { next: 1 }
+    }
 }
 impl ApiIdCounter {
     /// Mint the next correlation id.
@@ -1327,9 +1336,9 @@ mod tests {
     #[test]
     fn internal_command_id_generation() {
         let mut counter = ApiIdCounter::default();
-        assert_eq!(counter.next_id(), 0);
         assert_eq!(counter.next_id(), 1);
         assert_eq!(counter.next_id(), 2);
+        assert_eq!(counter.next_id(), 3);
     }
 
     #[test]
