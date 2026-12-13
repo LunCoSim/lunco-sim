@@ -62,6 +62,8 @@ pub use native_reader::NativeAssetReader;
 /// [`register_lunco_asset_sources`].
 pub mod scheme_registry;
 pub mod twin_source;
+#[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
+mod twin_watch;
 /// Browser fetch and Cache Storage primitives shared by all wasm asset clients.
 #[cfg(target_arch = "wasm32")]
 pub mod web_fetch;

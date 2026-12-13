@@ -611,8 +611,10 @@ inactive target fails visibly. Reload cancels a pending source edit for that
 asset. `SetShaderSource` validates syntax and queues dependency preparation
 through Bevy’s registered readers. Only the latest edit for the captured Twin
 mount can publish; GPU validation follows in the renderer. `RunScenario`
-hot-reloads Rhai. HTML/CSS use their asset owners. The native file watcher is
-absent from the headless server; web builds use bundled static assets and
+hot-reloads Rhai. HTML/CSS use their asset owners. The windowed app's native
+file watcher covers `assets/` and every mounted Twin root, so saving a Twin's
+`.rhai`, HTML, CSS or manifest reloads it without a restart. Watching is off
+offscreen and absent from the headless server; web builds use bundled static assets and
 browser cache rules.
 
 HUI caveats: one root per template component, no recursive imports, and a

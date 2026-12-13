@@ -330,6 +330,8 @@ struct TwinRootRegistry {
     logical_identities: HashMap<String, String>,
     overlays: HashMap<PathBuf, Arc<Vec<u8>>>,
     revision: u64,
+    #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
+    watch: crate::twin_watch::TwinWatchHub,
 }
 
 /// Immutable live logical source paths for background authored-file readers. No overlay bytes
@@ -844,6 +846,13 @@ impl TwinRoots {
                 asset_routes,
             },
         );
+        #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
+        {
+            let TwinRootRegistry { roots, watch, .. } = &mut *registry;
+            if let Some(mount) = roots.get(&authority) {
+                watch.watch(&authority, &mount.root);
+            }
+        }
         registry
             .logical_identities
             .insert(authority.clone(), requested_identity);
@@ -1254,6 +1263,42 @@ impl TwinRoots {
         Ok(self.root_for(&authority)?.map(|root| (authority, root)))
     }
 
+    /// Give Bevy's `twin://` event sender to the registry and watch every live
+    /// mount. Later admissions start their own watcher; retirements stop it.
+    #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
+    fn install_watch(
+        &self,
+        sender: async_channel::Sender<bevy::asset::io::AssetSourceEvent>,
+    ) -> Result<(), TwinRootsError> {
+        let mut registry = self
+            .registry
+            .write()
+            .map_err(|_| TwinRootsError::RegistryPoisoned)?;
+        let TwinRootRegistry { roots, watch, .. } = &mut *registry;
+        watch.install(
+            sender,
+            roots
+                .iter()
+                .map(|(authority, mount)| (authority, mount.root.as_path())),
+        );
+        Ok(())
+    }
+
+    #[cfg(all(test, feature = "file_watcher", not(target_arch = "wasm32")))]
+    pub(crate) fn watching(&self, authority: &str) -> bool {
+        self.registry
+            .read()
+            .is_ok_and(|registry| registry.watch.watched(authority))
+    }
+
+    /// Stop every Twin watcher when Bevy drops the `twin://` source watcher.
+    #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
+    pub(crate) fn uninstall_watch(&self) {
+        if let Ok(mut registry) = self.registry.write() {
+            registry.watch.uninstall();
+        }
+    }
+
     /// Retire every registered Twin authority backed by `root`, including its
     /// composed-document overlays. A closed workspace Twin must not remain a
     /// valid source for a late asset request from the outgoing scene.
@@ -1277,6 +1322,8 @@ impl TwinRoots {
         }
         for name in &removed {
             registry.roots.remove(name);
+            #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
+            registry.watch.unwatch(name);
         }
         Self::clear_overlays_for_authorities(&mut registry.overlays, &removed);
         Ok(())
@@ -1298,6 +1345,8 @@ impl TwinRoots {
                 .checked_add(1)
                 .ok_or(TwinRootsError::RegistryExhausted)?;
             registry.roots.remove(authority);
+            #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
+            registry.watch.unwatch(authority);
         }
         Self::clear_overlays_for_authorities(&mut registry.overlays, &[authority.to_string()]);
         Ok(())
@@ -1407,14 +1456,30 @@ impl Reader for OverlayReader {
 
 /// Build the `twin://` [`AssetSourceBuilder`] over `roots`. Register in each
 /// binary BEFORE `AssetPlugin` builds, and insert the same `roots` handle as a
-/// resource so the Twin-open flow can register roots.
+/// resource so the Twin-open flow can register roots. With the `file_watcher`
+/// feature and Bevy watching enabled, every live mount is watched so authored
+/// edits hot-reload; retiring the mount stops its watcher.
 pub fn twin_asset_source(roots: &TwinRoots) -> AssetSourceBuilder {
-    let roots = roots.clone();
-    AssetSourceBuilder::new(move || {
+    let reader_roots = roots.clone();
+    let builder = AssetSourceBuilder::new(move || {
         Box::new(TwinReader {
-            roots: roots.clone(),
+            roots: reader_roots.clone(),
         }) as Box<dyn ErasedAssetReader>
-    })
+    });
+    #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
+    let builder = {
+        let roots = roots.clone();
+        builder.with_watcher(move |sender| match roots.install_watch(sender) {
+            Ok(()) => Some(Box::new(crate::twin_watch::TwinSourceWatcher {
+                roots: roots.clone(),
+            }) as Box<dyn bevy::asset::io::AssetWatcher>),
+            Err(error) => {
+                warn!("Twin roots are not watched; edits need a reload: {error}");
+                None
+            }
+        })
+    };
+    builder
 }
 
 /// `AssetReader` that splits `<name>/<rel>`, looks up the Twin's manifest route,

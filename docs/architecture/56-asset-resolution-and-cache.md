@@ -236,6 +236,16 @@ they do not depend on `AssetEvent::Added` being consumed in the same update as
 the asset server reports readiness. Later asset events publish revisions and
 hot reload through the same cache.
 
+File watching follows the source registration. `lunco://` watches only the
+authored `assets/` tree. `twin://` is mounted at runtime, so `TwinRoots` owns
+its watchers: when Bevy watching is on (the windowed app with the
+`lunco-assets-core/file_watcher` feature; offscreen turns it off), each
+admitted mount authority gets a platform watcher on its canonical root, and its
+events reach the `twin://` source as `<authority>/<rel>`, the same address the
+reader serves. Retiring the mount (`TwinClosed` → `unregister_root`, or
+`unregister_authority`) drops that watcher. A watcher that cannot start logs a
+warning naming the root; the Twin stays readable without hot reload.
+
 There is no global Rhai preload. An unused scenario or library does no I/O, and a
 Twin mount does not trigger a project-wide script scan. Scenario preparation
 captures the loaded transitive source closure and compiles its ASTs off-thread;

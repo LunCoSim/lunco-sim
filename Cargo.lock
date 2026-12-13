@@ -8223,6 +8223,7 @@ dependencies = [
 name = "lunco-assets-core"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "bevy",
  "dirs",
  "futures-lite",

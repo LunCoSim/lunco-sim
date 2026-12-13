@@ -393,7 +393,12 @@ The subject follows the route points. Re-issue `RunScenario` on the same entity 
 no rebuild, no restart (the outgoing program's `on_stop` runs first). For a
 scene-authored file-backed program, use
 `uniform asset info:sourceAsset = @lunco://scenarios/my_rover_mission.rhai@` instead;
-the asset pipeline owns loading and hot replacement.
+the asset pipeline owns loading and hot replacement. Saving a watched file
+reloads it: the windowed app watches the engine `assets/` tree and every
+mounted Twin root (`twin://`), wherever the Twin folder lives, including its
+`.rhai`, HTML, CSS and JSON manifests. Closing the Twin stops its watcher.
+Offscreen and headless runs do not watch files; re-issue `RunScenario` or
+reload the scene there.
 
 ### Run authored tests without rebuilding
 

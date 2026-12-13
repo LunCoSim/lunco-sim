@@ -5,7 +5,13 @@ edition = "2024"
 license.workspace = true
 description = "Lightweight LunCoSim asset identity, resolution, storage, and shared fetch contracts"
 
+[features]
+# Watch mounted `twin://` roots so authored edits hot-reload. Enabled by the
+# windowed application; offscreen runs still disable watching through Bevy.
+file_watcher = ["bevy/file_watcher", "dep:async-channel"]
+
 [dependencies]
+async-channel = { version = "2.5", optional = true }
 bevy = { workspace = true, features = ["bevy_asset"] }
 lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-hooks = { path = "../lunco-hooks" }
