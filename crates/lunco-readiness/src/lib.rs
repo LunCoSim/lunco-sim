@@ -66,9 +66,12 @@
 //! `world_hold` into a `PhysicsHolds` reason and [`HeldForReadiness`] into
 //! disabled bodies and colliders.
 
+pub mod presentation;
+
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use lunco_core::AppSceneExt;
 use lunco_core::{RuntimeClock, RuntimeCycle, RuntimeExecutionContext, RuntimePhase, RuntimeRoute};
 use lunco_hooks::HookValue as H;
 use lunco_settings::{AppSettingsExt, SettingsSection};
@@ -591,12 +594,14 @@ impl Plugin for ReadinessPlugin {
             .init_resource::<ReadinessRegistry>()
             .init_resource::<ReadinessState>()
             .init_resource::<lunco_core::RuntimeFaults>()
+            .init_scene_resource::<presentation::PresentationReadiness>()
             .add_systems(
                 PreUpdate,
                 (evaluate_readiness, apply_readiness_marks)
                     .chain()
                     .in_set(ReadinessSet),
             );
+        app.add_systems(PreUpdate, presentation::redecide_presentation_needs);
     }
 }
 

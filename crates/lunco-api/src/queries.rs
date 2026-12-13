@@ -553,7 +553,11 @@ impl ApiQueryProvider for ReadPortsProvider {
 /// participant init) and enumerates what is still pending.
 ///
 /// Combines the [`ReadinessRegistry`], owner-issued simulation preparation holds,
-/// and runtime faults. An untracked host reports
+/// runtime faults, and presentation readiness (runtime UI mounted, the first
+/// complete viewport frame, declared datasets). The `readiness.presentation`
+/// policy marks each presentation item required or optional: a required item
+/// keeps `ready` false and is listed in `presentation`; an optional one is
+/// listed in `degraded` and does not. An untracked host reports
 /// `ready: false, readiness_tracked: false`.
 ///
 /// params: none · returns:
@@ -561,6 +565,7 @@ impl ApiQueryProvider for ReadPortsProvider {
 /// command/query loop, including while simulation is waiting or faulted.
 /// `{ application_available, ready, world_hold, faulted, fault: {kind, subject, detail} | null,
 ///    preparation_held, preparation: [reason],
+///    presentation: [{kind, label, detail}], degraded: [{kind, label, detail}],
 ///    readiness_tracked, pending_count, pending: [{kind, subject, label, elapsed_s, action}] }`
 pub struct ReadinessProvider;
 impl ApiQueryProvider for ReadinessProvider {
@@ -627,7 +632,25 @@ impl ApiQueryProvider for ReadinessProvider {
         {
             preparation.push(ApiValue::str("Applying admitted scene transition"));
         }
+        let mut presentation = Vec::new();
+        let mut degraded = Vec::new();
+        for item in world
+            .get_resource::<lunco_readiness::presentation::PresentationReadiness>()
+            .into_iter()
+            .flat_map(|readiness| readiness.items())
+        {
+            let entry = ApiValue::map([
+                ("kind", ApiValue::str(item.kind)),
+                ("label", ApiValue::str(item.label.clone())),
+                ("detail", ApiValue::str(item.detail.clone())),
+            ]);
+            match item.need {
+                lunco_readiness::presentation::Need::Required => presentation.push(entry),
+                lunco_readiness::presentation::Need::Optional => degraded.push(entry),
+            }
+        }
         let ready = registry.is_some()
+            && presentation.is_empty()
             && pending.is_empty()
             && !world_hold
             && preparation.is_empty()
@@ -647,6 +670,8 @@ impl ApiQueryProvider for ReadinessProvider {
             ("fault", fault.into_api_value()),
             ("preparation_held", ApiValue::Bool(!preparation.is_empty())),
             ("preparation", ApiValue::Array(preparation)),
+            ("presentation", ApiValue::Array(presentation)),
+            ("degraded", ApiValue::Array(degraded)),
             ("readiness_tracked", ApiValue::Bool(registry.is_some())),
             ("pending_count", ApiValue::Int(pending.len() as i64)),
             ("pending", ApiValue::Array(pending)),

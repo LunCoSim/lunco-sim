@@ -168,8 +168,10 @@ curl -s http://127.0.0.1:4148/api/ready | jq
 curl -s http://127.0.0.1:4148/api/commands/schema | jq
 ```
 
-`/api/ready` proves that the world has crossed its authored readiness gates; it
-is not a substitute for observing the behaviour. For an authored scenario gate,
+`/api/ready` proves that the world has crossed its authored readiness gates,
+including the first complete viewport frame and every dataset the Twin's
+`readiness.presentation` policy requires; datasets it marks optional are listed
+under `degraded`. It is not a substitute for observing the behaviour. For an authored scenario gate,
 use the production test command:
 
 ```bash

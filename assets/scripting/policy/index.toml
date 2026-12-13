@@ -52,6 +52,12 @@ entry = "readiness_action"
 deterministic = true
 
 [[policies]]
+hook = "readiness.presentation"
+source = "readiness.rhai"
+entry = "presentation_requirement"
+deterministic = true
+
+[[policies]]
 hook = "scene.time.select"
 source = "scene_time.rhai"
 entry = "select_scene_time"

@@ -1741,26 +1741,8 @@ fn scene_visuals_ready(
     }
 
     // (2) Mesh assets and their dependency closure.
-    //
-    // `get_recursive_dependency_load_state` returns `None` for a handle the
-    // AssetServer never issued — one built at runtime and handed to
-    // `Assets<Mesh>::add`. MEASURED: the first cut of this used
-    // `is_loaded_with_dependencies`, which is `false` for such handles, and every
-    // shot of episode_02 reported "27/27 mesh assets still loading" for the full
-    // 20 s timeout — because USD prims build their meshes procedurally, so NONE of
-    // them are server-tracked. An untracked handle is already resident in
-    // `Assets<Mesh>` by the time the component exists, so it is ready by
-    // construction; only server-issued handles can be mid-flight.
-    let unloaded = meshes
-        .iter()
-        .filter(|m| {
-            asset_server
-                .get_recursive_dependency_load_state(m.0.id())
-                .is_some_and(|s| !s.is_loaded())
-        })
-        .count();
-    if unloaded > 0 {
-        return Some(format!("{unloaded}/{total} mesh assets still loading"));
+    if let Some(blocker) = unloaded_mesh_blocker(meshes, asset_server) {
+        return Some(blocker);
     }
 
     // The offscreen target must have one active render camera before the first
@@ -1829,6 +1811,48 @@ fn scene_visuals_ready(
     }
 
     // (3) Visual subsystems that report their own progress.
+    visual_bus_blocker(bus)
+}
+
+/// Clauses (2) and (3) of [`scene_visuals_ready`]: whether the scene still has
+/// mesh assets loading or a visual subsystem reporting in-flight work. The
+/// interactive viewport's first-frame readiness shares this definition with
+/// the recorder; an empty scene has nothing outstanding here.
+pub fn scene_visual_work_pending(
+    meshes: &Query<&bevy::mesh::Mesh3d>,
+    asset_server: &AssetServer,
+    bus: Option<&lunco_status_core::status_bus::StatusBus>,
+) -> Option<String> {
+    unloaded_mesh_blocker(meshes, asset_server).or_else(|| visual_bus_blocker(bus))
+}
+
+fn unloaded_mesh_blocker(
+    meshes: &Query<&bevy::mesh::Mesh3d>,
+    asset_server: &AssetServer,
+) -> Option<String> {
+    let total = meshes.iter().len();
+    //
+    // `get_recursive_dependency_load_state` returns `None` for a handle the
+    // AssetServer never issued — one built at runtime and handed to
+    // `Assets<Mesh>::add`. MEASURED: the first cut of this used
+    // `is_loaded_with_dependencies`, which is `false` for such handles, and every
+    // shot of episode_02 reported "27/27 mesh assets still loading" for the full
+    // 20 s timeout — because USD prims build their meshes procedurally, so NONE of
+    // them are server-tracked. An untracked handle is already resident in
+    // `Assets<Mesh>` by the time the component exists, so it is ready by
+    // construction; only server-issued handles can be mid-flight.
+    let unloaded = meshes
+        .iter()
+        .filter(|m| {
+            asset_server
+                .get_recursive_dependency_load_state(m.0.id())
+                .is_some_and(|s| !s.is_loaded())
+        })
+        .count();
+    (unloaded > 0).then(|| format!("{unloaded}/{total} mesh assets still loading"))
+}
+
+fn visual_bus_blocker(bus: Option<&lunco_status_core::status_bus::StatusBus>) -> Option<String> {
     if let Some(bus) = bus {
         let mut busy: Vec<String> = bus
             .entries_in(lunco_status_core::status_bus::BusyScope::Global)

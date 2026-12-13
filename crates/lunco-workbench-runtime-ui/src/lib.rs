@@ -2427,6 +2427,9 @@ impl Plugin for RuntimeUiPlugin {
                         .after(update_runtime_ui_recording_contract)
                         .after(apply_runtime_ui_placement_after_style)
                         .after(bevy::ui::UiSystems::PostLayout),
+                    report_runtime_ui_mount_readiness
+                        .after(apply_runtime_ui_placement_after_style)
+                        .after(bevy::ui::UiSystems::PostLayout),
                 )
                     .in_set(lunco_core::RuntimeCycleSet::Ui),
             );
@@ -3607,6 +3610,57 @@ fn runtime_ui_recording_context(time: &Time<Real>) -> lunco_core::RuntimeExecuti
         delta_seconds: Some(time.delta_secs_f64()),
         sequence: None,
         producer: None,
+    }
+}
+
+/// Label of the runtime UI item in presentation readiness.
+const RUNTIME_UI_READINESS_LABEL: &str = "runtime UI";
+
+/// Report visible runtime UI surfaces that are not yet mounted and laid out as
+/// a presentation-readiness fact. The mount pass mounts every surface whose
+/// exposure is visible and which its setting, gates and placement allow, so an
+/// unmounted surface is one presentation does not want now. A mounted surface
+/// counts while the presentation system shows it and it has no layout yet.
+fn report_runtime_ui_mount_readiness(
+    manifest_state: Res<RuntimeUiManifestState>,
+    exposures: Res<EngineExposures>,
+    roots: Query<(&RuntimeUiSurface, &Visibility, Option<&ComputedNode>)>,
+    readiness: Option<ResMut<lunco_readiness::presentation::PresentationReadiness>>,
+) {
+    use lunco_readiness::presentation::kinds::UI_MOUNT;
+    let Some(mut readiness) = readiness else {
+        return;
+    };
+    let mut waiting = Vec::new();
+    if manifest_state.rebuild_pending {
+        waiting.push("applying the runtime UI manifest".to_owned());
+    }
+    for (surface, visibility, node) in &roots {
+        let visible = exposures
+            .surfaces
+            .get(&surface.namespace)
+            .is_some_and(|exposure| exposure.visible);
+        let laid_out = node.is_some_and(|node| {
+            node.size.x.is_finite()
+                && node.size.y.is_finite()
+                && node.size.x > 0.0
+                && node.size.y > 0.0
+        });
+        if visible && surface.mounted && matches!(*visibility, Visibility::Visible) && !laid_out {
+            waiting.push(surface.layout_id.clone());
+        }
+    }
+    if waiting.is_empty() {
+        if readiness.is_pending(UI_MOUNT, RUNTIME_UI_READINESS_LABEL) {
+            readiness.resolve(UI_MOUNT, RUNTIME_UI_READINESS_LABEL);
+        }
+    } else {
+        waiting.sort();
+        readiness.report(
+            UI_MOUNT,
+            RUNTIME_UI_READINESS_LABEL,
+            &format!("not yet mounted: {}", waiting.join(", ")),
+        );
     }
 }
 

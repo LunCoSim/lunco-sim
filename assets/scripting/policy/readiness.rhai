@@ -91,3 +91,29 @@ fn readiness_action(ctx) {
     // An unrecognised kind is not an emergency. Track it, report it, keep moving.
     "proceed"
 }
+
+// ── Presentation readiness — what `ready` waits for on screen ───────────────
+//
+// `readiness.presentation` is called when a presentation item appears, when its
+// detail changes, and when a policy is installed or replaced, with:
+//
+//   kind    "ui_mount"     visible runtime UI surfaces are not yet mounted
+//           "first_frame"  the viewport has not drawn a complete frame yet
+//           "dataset"      a dataset the scene declares is not installed
+//   label   "runtime UI" | "viewport" | the dataset id
+//   detail  the owner's current reason
+//
+// and must return "required" (`GetReadiness.ready` stays false and lists the
+// item in `presentation`; a required dataset also holds the simulation) or
+// "optional" (`ready` may be true; the item is listed in `degraded`).
+//
+// The shipped rule requires everything: a screenshot taken at `ready` shows
+// the complete scene. A Twin that can run without one of its datasets binds
+// its own rule in its policy manifest, for example:
+//
+//   fn presentation_requirement(ctx) {
+//       if ctx.kind == "dataset" && ctx.label.ends_with("/hires_albedo") { "optional" } else { "required" }
+//   }
+fn presentation_requirement(ctx) {
+    "required"
+}

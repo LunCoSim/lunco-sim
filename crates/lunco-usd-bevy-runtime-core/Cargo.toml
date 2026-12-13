@@ -18,6 +18,7 @@ lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-core = { path = "../lunco-core" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
+lunco-readiness = { path = "../lunco-readiness" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-cosim-core = { path = "../lunco-cosim-core" }

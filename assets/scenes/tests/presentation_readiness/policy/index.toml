@@ -1,0 +1,12 @@
+kind = "lunco.policy.v1"
+scope = "twin"
+
+[startup]
+source = "startup.rhai"
+entry = "install_policies"
+
+[[policies]]
+hook = "readiness.presentation"
+source = "readiness.rhai"
+entry = "presentation_requirement"
+deterministic = true

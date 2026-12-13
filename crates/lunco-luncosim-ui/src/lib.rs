@@ -22,6 +22,7 @@ mod save_scenario;
 mod ui;
 #[cfg(all(feature = "networking", not(target_family = "wasm")))]
 mod url_scheme;
+mod viewport_readiness;
 
 pub use application::run_gui;
 #[cfg(windows)]

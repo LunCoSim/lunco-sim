@@ -134,6 +134,7 @@ Queries return structured data from the simulation. They use the same `POST /api
 | Query | Parameters | Description |
 |---|---|---|
 | `GetDiagnostics` | Exactly one of `{"doc_id": u64}` or `{"scope": "loaded_stages" | "twin"}` | Read the current diagnostics snapshot for an open document or an explicit lint scope. `doc_id: 0` selects the active document when Workspace is installed. The query returns source channels, completion state, severity counts, and standardized diagnostics with stable code, owner, URI, source range, related locations, and remediation guidance. It is listed in `DiscoverSchema` with its parameter and response contract. |
+| `GetReadiness` | `{}` | Read whether the scene is ready (`GET /api/ready`): simulation waits, preparation holds, faults, and presentation readiness. See [GetReadiness](#getreadiness). |
 | `ListBundled` | `{}` | List the runtime example-model inventory (`bundled://` ids retained for the API contract) and the complete source inventory (`sources[]`) used by authored validation. |
 | `ListOpenDocuments` | `{}` | List all documents currently open in the workspace, including origin and dirty state. |
 | `ListRecentFiles` | `{}` | List recently opened files and Twins from `recents.json`. |
@@ -172,6 +173,31 @@ Queries return structured data from the simulation. They use the same `POST /api
 hosts whenever the API and Workspace plugins are enabled. Modelica registers
 only Modelica-specific queries; a USD document does not depend on the Modelica
 UI to appear in `ListOpenDocuments`.
+
+### GetReadiness
+
+`ready` is true only when nothing holds the simulation (`pending`,
+`world_hold`, `preparation`), nothing has faulted, and no **required**
+presentation item is pending. Presentation items are facts their owners
+report into `lunco_readiness::presentation::PresentationReadiness`:
+
+| Kind | Label | Owner | Pending while |
+|---|---|---|---|
+| `ui_mount` | `runtime UI` | `lunco-workbench-runtime-ui` | the manifest is being applied, or a surface with a visible exposure is not yet mounted and laid out |
+| `first_frame` | `viewport` | `lunco-luncosim-ui` (windowed host) | mesh assets are loading, a visual subsystem reports work on the status bus, or the window's render views have not drawn the scene's mesh items with compiled pipelines; reported once per scene |
+| `dataset` | the dataset id | `lunco-usd-bevy-runtime-core` | a dataset the composed scene consumes is not installed |
+
+The `readiness.presentation` Rhai policy (`assets/scripting/policy/readiness.rhai`,
+entry `presentation_requirement`) answers `required` or `optional` for each
+item from `#{kind, label, detail}`. A required item is listed in
+`presentation` and keeps `ready` false; a required dataset also holds the
+simulation and the scene load. An optional item is listed in `degraded`: the
+scene loads and runs without it. The shipped rule requires everything; a Twin
+binds its own rule in its policy manifest, and a policy change re-decides
+every pending item. The headless host has no viewport item, and the offscreen
+recorder keeps its own render gate. The editor scene test
+`scenes/tests/presentation_readiness/runner.usda` covers the optional, required
+and restored cases.
 
 ### GetDiagnostics
 
