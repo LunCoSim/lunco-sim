@@ -4,7 +4,7 @@
 //! single menu for visibility; camera and time menus retain their domain controls.
 
 use bevy::prelude::*;
-use lunco_capture::camera_feed::{CameraFeeds, CreateCameraFeed, MAX_CAMERA_FEEDS};
+use lunco_capture::camera_feed::{CameraFeeds, MAX_CAMERA_FEEDS};
 use lunco_settings::{AppSettingsExt, SettingsSection};
 use lunco_workbench_core::{
     HudVisibility, MenuCtx, SetAllHudVisibility, WorkbenchMenuRegistry, WorkbenchSnapshot,
@@ -154,7 +154,7 @@ fn register_hud_settings_menu(world: &mut World) {
                     )
                     .clicked()
                 {
-                    ctx.trigger(CreateCameraFeed {});
+                    ctx.trigger(super::camera_feed::AddCameraHud);
                 }
             });
         } else {
