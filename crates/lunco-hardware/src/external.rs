@@ -91,6 +91,13 @@ impl Sources {
         self.watches.insert(name, (config, stop.clone()));
         Some(stop)
     }
+
+    /// End a watch, so that the next [`Sources::start`] of this name runs anew.
+    fn stop(&mut self, name: &str) {
+        if let Some((_, stop)) = self.watches.remove(name) {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 pub(crate) fn build(app: &mut App) {
@@ -512,7 +519,11 @@ fn on_watch_json(trigger: On<WatchJson>, mut sources: ResMut<Sources>) -> Result
     let (id, url) = (command.id.clone(), command.url.clone());
     let every = Duration::from_secs(command.every_s.max(60));
     let config = format!("{url} {}", command.every_s);
-    if let Some(stop) = sources.start(format!("json:{id}"), config) {
+    let name = format!("json:{id}");
+    // A repeated request comes from a script that started over and has no document,
+    // so it is fetched at once rather than at the old watch's next turn.
+    sources.stop(&name);
+    if let Some(stop) = sources.start(name, config) {
         let sender = sources.sender.clone();
         std::thread::Builder::new()
             .name("json-watch".to_owned())
@@ -575,6 +586,16 @@ mod tests {
         reply[4] = 26;
         assert_eq!(decode_reply(request(1), &reply), Err("bad checksum".to_owned()));
         assert_eq!(decode_reply(request(1), &[]), Err("no reply".to_owned()));
+    }
+
+    #[test]
+    fn a_stopped_watch_starts_again_with_the_same_configuration() {
+        let mut sources = Sources::default();
+        let first = sources.start("json:sky".to_owned(), "a".to_owned()).unwrap();
+        assert!(sources.start("json:sky".to_owned(), "a".to_owned()).is_none());
+        sources.stop("json:sky");
+        assert!(first.load(Ordering::Relaxed));
+        assert!(sources.start("json:sky".to_owned(), "a".to_owned()).is_some());
     }
 
     #[test]
