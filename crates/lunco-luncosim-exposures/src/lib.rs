@@ -3160,7 +3160,6 @@ pub(crate) fn on_camera_selection_status_changed(
         &mut exposures,
         &status,
         presentation_execution_context(&time, lunco_core::RuntimePhase::Event),
-        status.last_changed().get(),
     );
 }
 
@@ -3177,7 +3176,6 @@ pub(crate) fn publish_initial_camera_exposure(
         &mut exposures,
         &status,
         presentation_execution_context(&time, lunco_core::RuntimePhase::Initialization),
-        status.last_changed().get(),
     );
 }
 
@@ -3186,7 +3184,6 @@ fn queue_camera_exposure(
     exposures: &mut EngineExposures,
     status: &lunco_usd_bevy_camera::camera_switch::CameraSelectionStatus,
     runtime_context: lunco_core::RuntimeExecutionContext,
-    source_revision: u32,
 ) {
     // Keep the full path as the authoritative fact for Rhai/diagnostics, and
     // derive one deterministic identity label for compact status surfaces.
@@ -3256,7 +3253,7 @@ fn queue_camera_exposure(
     preparation.queue(
         ProjectionInput {
             namespace: "camera-status".to_owned(),
-            identity: InputIdentity::Camera(source_revision),
+            identity: InputIdentity::Camera,
             facts: ProjectionFacts::Ready(facts),
             context: runtime_context,
             telemetry: Vec::new(),

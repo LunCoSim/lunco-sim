@@ -857,7 +857,9 @@ async admission. Headless and windowed consumers use this same path. The owner
 retains one job plus the latest pending input per surface, and atomically commits
 validated results. Policy generation, active source revision and subject identity
 fence stale completions; closing a Twin retires its surfaces immediately.
-Existing ready samples remain available during continuous refresh. New surfaces
+Existing ready samples remain available during continuous refresh, and a
+stage edit or policy reload in the same scene re-prepares every surface while
+its last values stay mounted; only another scene root resets them. New surfaces
 or replaced identities start `pending`, hidden with no properties. Invalid
 policy results become `failed`, with an error and no partial view. Such failures
 remain terminal until the source or identity changes. Native synchronous domain

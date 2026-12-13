@@ -18,13 +18,15 @@ pub(super) enum InputIdentity {
         subject: Option<GlobalEntityId>,
         control_owner: String,
     },
-    Camera(u32),
+    /// The application's one camera-status surface. Its content changes are
+    /// facts, not a new identity, so a camera change never blanks it.
+    Camera,
 }
 impl InputIdentity {
     fn subject(&self) -> Option<GlobalEntityId> {
         match self {
             Self::Runtime { subject, .. } => *subject,
-            Self::Camera(_) => None,
+            Self::Camera => None,
         }
     }
 }
@@ -156,6 +158,20 @@ impl RuntimeExposurePreparation {
         self.clear_scene();
     }
 
+    /// Re-prepare every surface of the same scene from fresh inputs while its
+    /// last published values stay mounted. The in-flight result belongs to the
+    /// previous source and is dropped; failed surfaces get another attempt.
+    fn reprepare(&mut self, admission: &mut AsyncWorkAdmission) {
+        if let Some(flight) = self.flight.take() {
+            admission.cancel_queued(flight.key);
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        self.pending.clear();
+        self.admitted_inputs.clear();
+        self.failed.clear();
+        self.refresh_camera = true;
+    }
+
     fn fail(
         &mut self,
         namespace: &str,
@@ -250,23 +266,29 @@ pub(super) fn begin_preparation(
         stage: stage.map(|stage| stage.0),
         scene: scene.active_root(),
     };
-    if owner
-        .source
-        .as_ref()
-        .is_some_and(|previous| previous != &stamp)
-    {
-        let names = owner.identities.keys().cloned().collect::<Vec<_>>();
-        owner.invalidate(&mut admission);
-        for name in names {
-            exposures.replace_surface(
-                &name,
-                ExposureSurface {
-                    state: ExposureState::Pending,
-                    ..Default::default()
-                },
-            );
+    match owner.source.as_ref() {
+        // Another scene: its surfaces have no valid values until prepared.
+        Some(previous) if previous.scene != stamp.scene => {
+            let names = owner.identities.keys().cloned().collect::<Vec<_>>();
+            owner.invalidate(&mut admission);
+            for name in names {
+                exposures.replace_surface(
+                    &name,
+                    ExposureSurface {
+                        state: ExposureState::Pending,
+                        ..Default::default()
+                    },
+                );
+            }
+            refresh.first_update = true;
         }
-        refresh.first_update = true;
+        // A stage edit or policy reload in the same scene: mounted surfaces
+        // keep their last values until the re-prepared projection replaces them.
+        Some(previous) if previous != &stamp => {
+            owner.reprepare(&mut admission);
+            refresh.first_update = true;
+        }
+        _ => {}
     }
     owner.source = Some(stamp);
     let driven = local_avatar
@@ -286,7 +308,6 @@ pub(super) fn begin_preparation(
             &mut exposures,
             &camera,
             presentation_execution_context(&time, lunco_core::RuntimePhase::Event),
-            camera.last_changed().get(),
         );
     }
     owner.collect(&mut exposures);
@@ -533,7 +554,7 @@ mod tests {
         let mut world = World::new();
         let mut owner = RuntimeExposurePreparation::default();
         let mut registry = EngineExposures::default();
-        let initial = input(InputIdentity::Camera(1));
+        let initial = input(InputIdentity::Camera);
         owner
             .admitted_inputs
             .insert("view".into(), Arc::new(initial.clone()));
@@ -604,17 +625,17 @@ mod tests {
     fn ui_projection_stale_completion_cannot_republish_a_retired_epoch() {
         let mut owner = RuntimeExposurePreparation::default();
         let mut registry = EngineExposures::default();
-        owner.queue(input(InputIdentity::Camera(1)), &mut registry);
-        let sender = flight(&mut owner, InputIdentity::Camera(1));
+        owner.queue(input(InputIdentity::Camera), &mut registry);
+        let sender = flight(&mut owner, InputIdentity::Camera);
         owner.invalidate(&mut AsyncWorkAdmission::default());
         assert!(
             owner.flight.is_none(),
             "retirement must release the old result receiver immediately"
         );
-        owner.queue(input(InputIdentity::Camera(2)), &mut registry);
+        owner.queue(input(InputIdentity::Camera), &mut registry);
         assert!(
             sender
-                .send(Ok(vec![ready(InputIdentity::Camera(1), "retired")]))
+                .send(Ok(vec![ready(InputIdentity::Camera, "retired")]))
                 .is_err(),
             "late workers cannot retain a publication destination"
         );
@@ -649,20 +670,25 @@ mod tests {
     fn ui_projection_failure_is_terminal_until_its_source_changes() {
         let mut owner = RuntimeExposurePreparation::default();
         let mut registry = EngineExposures::default();
-        owner.queue(input(InputIdentity::Camera(1)), &mut registry);
+        owner.queue(input(InputIdentity::Camera), &mut registry);
         owner.fail(
             "view",
-            &InputIdentity::Camera(1),
+            &InputIdentity::Camera,
             "invalid".into(),
             &mut registry,
         );
-        owner.queue(input(InputIdentity::Camera(1)), &mut registry);
+        owner.queue(input(InputIdentity::Camera), &mut registry);
         assert!(owner.pending.is_empty());
         assert_eq!(
             registry.surfaces["view"].state,
             ExposureState::Failed("invalid".into())
         );
-        owner.queue(input(InputIdentity::Camera(2)), &mut registry);
+        let subject = InputIdentity::Runtime {
+            entity: Entity::from_bits(2),
+            subject: None,
+            control_owner: "local".into(),
+        };
+        owner.queue(input(subject), &mut registry);
         assert_eq!(registry.surfaces["view"].state, ExposureState::Pending);
         assert_eq!(owner.pending.len(), 1);
     }
@@ -680,7 +706,7 @@ mod tests {
             .unwrap();
         let mut registry = EngineExposures::default();
         let mut owner = RuntimeExposurePreparation::default();
-        owner.queue(input(InputIdentity::Camera(1)), &mut registry);
+        owner.queue(input(InputIdentity::Camera), &mut registry);
         world.insert_resource(admission);
         world.insert_resource(registry);
         world.insert_resource(owner);
