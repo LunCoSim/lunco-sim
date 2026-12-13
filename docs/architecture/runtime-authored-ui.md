@@ -1323,3 +1323,16 @@ assistive action, invokes the authored camera callback, and verifies that hidden
 controls are withdrawn. It restores the prior desktop accessibility setting and
 exits its owned process through the API. Protocol acceptance is narrower than
 formal screen-reader or cross-platform conformance.
+
+## Text rendering
+
+HUI text is Bevy UI text, drawn by the LunCoSim forks of `bevy_text` and `bevy_ui_render`
+(`[patch.crates-io]` in the workspace `Cargo.toml`). The forks keep it as sharp as egui text:
+
+- antialiased glyphs are rasterized at four horizontal subpixel positions and their quads
+  sit on whole pixels, so linear sampling never splits a stem across two pixels;
+- unrotated, unscaled text origins are rounded to the pixel grid;
+- glyph coverage is corrected for linear-space blending, which otherwise makes dark text
+  thin and grey.
+
+Carry these three changes over when upgrading Bevy.
