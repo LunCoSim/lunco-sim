@@ -1342,6 +1342,18 @@ actually call, with the fields the deserializer actually accepts. See the
 | `use_authored_colors` | `Option < bool >` |   |
 | `show_hover_values` | `Option < bool >` |   |
 
+#### `PostRecentEvent`
+
+ Add an entry to Recent Events under the `script` source, without an
+ on-screen notice. `level` is `info` (the default), `warn` or `error`.
+
+- *defined in:* `crates/lunco-workbench/src/recent_events.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `text` | `String` |  The message text. |
+| `level` | `String` |  `info`, `warn` or `error`; empty means `info`. |
+
 #### `SetCommandKeyBinding`
 
  Set a named application command shortcut, including its typed arguments and

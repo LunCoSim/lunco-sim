@@ -470,13 +470,13 @@ fn verdict(s) {
     f.push(t_bounded(s.hull_pos, 100.0, "hull"));      // still a vehicle
     f.push(t_range(s.tilt, 0.0, 5.0, "tilt at rest (deg)"));
     f.push(t_moved(s.distance, 1.0, "rover travel"));  // and it actually drove
-    report_verdict(f, "LANDING LEGS", "LANDING_LEGS"); // prints, emits, toasts
+    report_verdict(f, "LANDING LEGS", "LANDING_LEGS"); // prints, emits, records in Recent Events
 }
 ```
 
 `report_verdict(fails, title, channel)` prints the greppable `<title>: PASS|FAIL`
 line, emits the verdict on `channel` — which is what sets `luncosim test`'s exit
-code — and raises a toast. Call it once after assertions. For a test that
+code — and records the result in Recent Events, with no on-screen notice. Call it once after assertions. For a test that
 intentionally loads a scene expected to fail, call
 `expect_scene_load_failure(path, detail_contains)` before the verdict and call
 `load_scene(path)` after it. Name Twin scenes by their stable source address

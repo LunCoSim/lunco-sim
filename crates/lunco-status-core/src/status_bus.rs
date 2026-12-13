@@ -316,6 +316,9 @@ pub const RUNTIME_UI_SOURCE: &str = "runtime-ui";
 /// The status source for the shared input-bindings projection.
 pub const INPUT_SOURCE: &str = "input";
 
+/// The status source for events a script posts with `PostRecentEvent`.
+pub const SCRIPT_SOURCE: &str = "script";
+
 /// Workbench-wide status bus. Insert via [`StatusBusPlugin`].
 ///
 /// Carries two flavours of state — discrete history events (info / warn /
