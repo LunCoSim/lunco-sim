@@ -307,6 +307,13 @@ recipes and their acceptance scenes stay in the owning Twin.
    ./scripts/run_scene_tests.sh --no-build route
    ```
 
+   The runners work in Bash on Linux and macOS, and in Git Bash on Windows.
+   `scripts/python_interpreter.sh` picks the Python that runs the API helpers
+   (`LUNCOSIM_PYTHON` overrides it), and pixel assertions need ImageMagick
+   (`magick` or `convert`). `scripts/api/runtime.py` `ProductionSession` checks
+   that every process it launches runs this checkout's binary from the
+   repository root, so callers do not repeat that check.
+
    This reuses `target/debug/luncosim` and runs each authored scene through
    `luncosim test --scene`, with a single-Compute fixed-step profile
    (`--threads 1 --jitter 0`) and a real telemetry verdict. This controls the

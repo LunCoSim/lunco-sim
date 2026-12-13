@@ -207,7 +207,8 @@ behind an environment variable or a manual step.
 
 For cross-run determinism, keep profile selection and state comparison in the
 authored Rhai test. It reads the runner's typed parameters, selects a matching
-profile from `scripts/tests/fixtures/deterministic-physics-reference.json`, and
+profile from the host platform's
+`scripts/tests/fixtures/deterministic-physics-reference-<os>-<arch>.json`, and
 requests only the expected row for each selected state. Rust decodes that JSON
 at the `luncosim test --determinism-reference PATH` process boundary and serves
 typed rows through the existing `query(...)` bridge. Rhai compares the six

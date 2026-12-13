@@ -6,11 +6,10 @@ import argparse
 import json
 import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 
-from runtime import BINARY, ROOT, ProductionSession, assert_render_log_clean, port_is_open
+from runtime import ROOT, ProductionSession, assert_render_log_clean, port_is_open
 from run_editor_scene_test import wait_for_scene, wait_for_scene_time_selection
 
 
@@ -33,11 +32,6 @@ def main():
     rows = []
     with ProductionSession(args.port, windowed=True, extra_args=render_args, log_path=log) as session:
         pid = session.process.pid
-        if sys.platform.startswith("linux") and (
-            Path(f"/proc/{pid}/cwd").resolve() != ROOT
-            or Path(f"/proc/{pid}/exe").resolve() != BINARY.resolve()
-        ):
-            raise RuntimeError("session does not match this checkout and production binary")
 
         def execute(command, **params):
             response = session.post({"type": "ExecuteCommand", "command": command, "params": params})

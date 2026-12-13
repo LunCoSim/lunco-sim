@@ -60,6 +60,9 @@ set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 1
+# shellcheck source=python_interpreter.sh
+source "$REPO_ROOT/scripts/python_interpreter.sh"
+PYTHON="$(resolve_python)" || exit 2
 
 # Acceptance runs use a throwaway configuration root, in-memory settings, and
 # no runtime-overlay reads or writes. The configuration root isolates process
@@ -88,7 +91,9 @@ SCENE_API_PORT_BASE="${SCENE_API_PORT_BASE:-4900}"
 SCENE_TIMEOUT="${SCENE_TIMEOUT:-900}"
 READINESS_TIMEOUT="${READINESS_TIMEOUT:-420}"
 SCENE_MAX_TICKS="${SCENE_MAX_TICKS:-36000}"
-DETERMINISM_REFERENCE="${LUNCOSIM_DETERMINISM_REFERENCE:-$REPO_ROOT/scripts/tests/fixtures/deterministic-physics-reference.json}"
+# shellcheck source=determinism_reference.sh
+source "$REPO_ROOT/scripts/determinism_reference.sh"
+DETERMINISM_REFERENCE="$(resolve_determinism_reference "$REPO_ROOT")" || exit 2
 
 # ── Arguments ───────────────────────────────────────────────────────────────
 #
@@ -205,9 +210,18 @@ if [[ ! -x "$BIN" ]]; then
     echo "production binary is missing or not executable: $BIN" >&2
     exit 2
 fi
+# An explicit reference must exist. A host without its own platform reference
+# still runs every scene; the gates that compare against one report FAIL.
+DETERMINISM_ARGS=(--determinism-reference "$DETERMINISM_REFERENCE")
 if [[ ! -f "$DETERMINISM_REFERENCE" ]]; then
-    echo "determinism reference is missing: $DETERMINISM_REFERENCE" >&2
-    exit 2
+    if [[ -n "${LUNCOSIM_DETERMINISM_REFERENCE:-}" ]]; then
+        echo "determinism reference is missing: $DETERMINISM_REFERENCE" >&2
+        exit 2
+    fi
+    echo "WARNING: no determinism reference for this platform ($DETERMINISM_REFERENCE);" \
+        "capture one with scripts/capture_deterministic_physics_reference.py." \
+        "Determinism gates will fail." >&2
+    DETERMINISM_ARGS=()
 fi
 
 # Classify through the production binary's composed-USD + Rhai discovery. This
@@ -316,10 +330,10 @@ run_one_scene() {
     # can spin forever inside one physics step, so the runner must report a
     # named hang rather than wedge the complete gate.
     LUNCOSIM_CONFIG="$LOG_DIR/config-${name}${suffix}-$$-$index" \
-        LUNCOSIM_BIN="$BIN" python3 scripts/api/run_headless_scene_test.py \
+        LUNCOSIM_BIN="$BIN" "$PYTHON" scripts/api/run_headless_scene_test.py \
         --port "$((SCENE_API_PORT_BASE + index))" --log "$log" --timeout "$SCENE_TIMEOUT" -- \
         --scene "$scene" --max-ticks "$SCENE_MAX_TICKS" \
-        --determinism-reference "$DETERMINISM_REFERENCE" \
+        "${DETERMINISM_ARGS[@]}" \
         "$@" --readiness-timeout "$READINESS_TIMEOUT"
     code=$?
 
@@ -532,7 +546,7 @@ done
 if ((runtime_persistence_selected)); then
     echo
     echo "==> route runtime persistence pass (manifest-backed production Twin)"
-    if ! LUNCOSIM_BIN="$BIN" python3 scripts/api/test_route_runtime_persistence.py; then
+    if ! LUNCOSIM_BIN="$BIN" "$PYTHON" scripts/api/test_route_runtime_persistence.py; then
         overall=1
     fi
 fi
@@ -547,7 +561,7 @@ done
 if ((startup_fault_selected)); then
     echo
     echo "==> terminal startup-fault process boundary"
-    if ! LUNCOSIM_BIN="$BIN" python3 scripts/api/test_scene_runner_startup_fault.py \
+    if ! LUNCOSIM_BIN="$BIN" "$PYTHON" scripts/api/test_scene_runner_startup_fault.py \
         --port "${STARTUP_FAULT_API_PORT:-4721}" --log "$LOG_DIR/startup_runtime_fault.log"; then
         overall=1
     fi

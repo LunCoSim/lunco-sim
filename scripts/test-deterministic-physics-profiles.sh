@@ -3,7 +3,9 @@ set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 binary="${LUNCOSIM_BIN:-$root/target/debug/luncosim}"
-reference="${LUNCOSIM_DETERMINISM_REFERENCE:-$root/scripts/tests/fixtures/deterministic-physics-reference.json}"
+# shellcheck source=determinism_reference.sh
+source "$root/scripts/determinism_reference.sh"
+reference="$(resolve_determinism_reference "$root")"
 
 if [[ "$binary" == */* ]]; then
     [[ -x "$binary" ]] || { printf 'luncosim binary is not executable: %s\n' "$binary" >&2; exit 2; }

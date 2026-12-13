@@ -22,9 +22,19 @@ elseif (-not [System.IO.Path]::IsPathRooted($binary)) {
     }
 }
 
+# Exact references are per platform; see scripts/determinism_reference.sh.
 $reference = $env:LUNCOSIM_DETERMINISM_REFERENCE
 if ([string]::IsNullOrWhiteSpace($reference)) {
-    $reference = Join-Path $root 'scripts/tests/fixtures/deterministic-physics-reference.json'
+    $architecture = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+        'X64' { 'x86_64' }
+        'Arm64' { 'aarch64' }
+        default {
+            [Console]::Error.WriteLine("determinism reference: unknown architecture $_")
+            exit 2
+        }
+    }
+    $os = if ($IsLinux) { 'linux' } elseif ($IsMacOS) { 'macos' } else { 'windows' }
+    $reference = Join-Path $root "scripts/tests/fixtures/deterministic-physics-reference-$os-$architecture.json"
 }
 elseif (-not [System.IO.Path]::IsPathRooted($reference)) {
     $reference = Join-Path $root $reference

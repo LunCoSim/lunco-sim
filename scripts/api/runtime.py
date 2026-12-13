@@ -24,6 +24,10 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 _binary = Path(os.environ.get("LUNCOSIM_BIN", "target/debug/luncosim"))
+# Windows executables carry `.exe`. POSIX shells on Windows resolve the bare
+# name, but a Python path must name the actual file.
+if os.name == "nt" and not _binary.suffix:
+    _binary = _binary.with_suffix(".exe")
 BINARY = _binary if _binary.is_absolute() else ROOT / _binary
 REQUEST_TIMEOUT_S = float(os.environ.get("LUNCOSIM_API_REQUEST_TIMEOUT_S", "10"))
 READY_TIMEOUT_S = float(os.environ.get("LUNCOSIM_API_READY_TIMEOUT_S", "120"))
@@ -179,8 +183,64 @@ def _stop_with_controller() -> None:
     ctypes.CDLL(None, use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
 
 
+def _windows_image_path(pid: int) -> Path:
+    """Executable path of a Windows process, read through its own handle."""
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.QueryFullProcessImageNameW.argtypes = (
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+    )
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        size = wintypes.DWORD(32768)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return Path(buffer.value)
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def verify_owned_process(pid: int) -> None:
+    """Require that `pid` runs this checkout's production binary from ROOT.
+
+    Linux reads `/proc`; macOS asks `lsof`. Windows exposes no other process's
+    working directory, so it checks the executable image and relies on the
+    `cwd=ROOT` this module passes to `Popen` for the working directory.
+    """
+    expected_binary = BINARY.resolve()
+    if sys.platform.startswith("linux"):
+        cwd = Path(f"/proc/{pid}/cwd").resolve()
+        exe = Path(f"/proc/{pid}/exe").resolve()
+    elif sys.platform == "darwin":
+        listing = subprocess.run(
+            ["lsof", "-a", "-p", str(pid), "-d", "cwd,txt", "-Fn"],
+            capture_output=True, text=True, check=True,
+        ).stdout.splitlines()
+        names = [line[1:] for line in listing if line.startswith("n")]
+        if len(names) < 2:
+            raise RuntimeErrorWithLog(f"lsof did not report cwd and executable for pid {pid}")
+        cwd, exe = Path(names[0]).resolve(), Path(names[1]).resolve()
+    elif sys.platform == "win32":
+        cwd = ROOT
+        exe = _windows_image_path(pid).resolve()
+    else:
+        raise RuntimeErrorWithLog(f"process identity check is not available on {sys.platform}")
+    if cwd != ROOT or exe != expected_binary:
+        raise RuntimeErrorWithLog(
+            f"pid {pid} runs {exe} from {cwd}; expected {expected_binary} from {ROOT}"
+        )
+
+
 class ProductionSession:
-    """Run one production `luncosim` API session with verified shutdown."""
+    """Run one production `luncosim` API session with verified ownership and shutdown."""
 
     def __init__(
         self,
@@ -232,6 +292,7 @@ class ProductionSession:
             preexec_fn=_stop_with_controller if sys.platform.startswith("linux") else None,
         )
         try:
+            verify_owned_process(self.process.pid)
             if self.require_readiness:
                 wait_for_ready(self.port)
         except Exception as error:

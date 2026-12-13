@@ -405,9 +405,10 @@ package checks after changing skill metadata or packaging.
   record concurrent workloads that may affect the result instead of stopping
   someone else's app.
   Launch from the same repository checkout and working directory being used
-  for the task. Verify `/proc/<pid>/cwd`, the binary path, PID, and port match
-  your checkout before controlling or replacing your own session; never use
-  `pkill`.
+  for the task. Verify the process working directory, binary path, PID, and
+  port match your checkout before controlling or replacing your own session
+  (`ProductionSession` in `scripts/api/runtime.py` does this on Linux, macOS
+  and Windows); never use `pkill`.
 - Open LunCoSim windows in the current agent’s desktop workspace when the
   compositor can reliably place the window there before it appears. Keep the
   user’s active workspace and keyboard focus undisturbed. When the agent has no
