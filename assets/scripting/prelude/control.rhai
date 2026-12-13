@@ -107,6 +107,10 @@ fn set_world_pos(id, p)        { cmd("MoveEntity", #{ entity_id: id, translation
 /// same form `world_rotation(id)` returns. A degenerate quaternion is refused.
 fn set_world_rotation(id, q)   { cmd("RotateEntity", #{ entity_id: id, rotation: q }) }
 
+/// Turn a mounted part (gimbal, propeller, dish) relative to its parent. No pose
+/// is read, so it stays exact while the parent moves. Physics bodies are refused.
+fn set_local_rotation(id, q)   { cmd("RotateEntityLocal", #{ entity_id: id, rotation: q }) }
+
 /// Write both halves of a live pose. The runtime converts the complete
 /// active-frame pose to the entity's actual parent/cell storage without authoring USD.
 fn set_world_pose(id, p, q) {

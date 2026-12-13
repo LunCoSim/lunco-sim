@@ -105,7 +105,7 @@ The isolated USD preview measures the gesture in parent-local space.
    kinematic.
 2. **`apply_gizmo_proxy_drag`** — live poses use
    `render_pose_to_grid_absolute` and
-   `position_in_grid_to_parent_local`/`rotation_in_grid_to_parent_local`;
+   `SimulationPoseQuery::child_storage`;
    preview poses use Bevy's `GlobalTransform::reparented_to`.
 3. **`capture_final_gizmo_pose`** — snapshot the proxy after its `Last`-schedule
    write on every transaction frame, including release, because the normal

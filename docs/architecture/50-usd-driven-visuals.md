@@ -177,8 +177,10 @@ edits author the document and leave independent scene-view opinions intact.
 
 `MoveEntity`, `RotateEntity`, `TransformEntity`, and compound poses share one
 native pose preparation and commit owner. Partial poses preserve the omitted
-transform and velocity channel; only the scheduled joint propagation pulses
-are cleared after physics.
+transform and velocity channel of a non-body; only the scheduled joint
+propagation pulses are cleared after physics. `RotateEntityLocal` turns a
+mounted non-body part relative to its parent and writes only its `Transform`
+rotation.
 
 Do not use `ApplyUsdOps`, `ApplyUsdTransientOps`, or authored time samples
 to record live door toggles, equipment status, or continuously changing cart

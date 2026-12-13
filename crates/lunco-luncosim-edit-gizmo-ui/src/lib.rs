@@ -342,7 +342,10 @@ fn local_transform_pose(tf: &Transform) -> Option<(DVec3, bevy::math::DQuat)> {
 fn apply_gizmo_proxy_drag(
     q_proxies: Query<(&Transform, &GizmoProxy, &GizmoTarget)>,
     mut world: ParamSet<(
-        Query<(Option<&big_space::prelude::CellCoord>, &Transform), Without<GizmoProxy>>,
+        (
+            lunco_physics::SimulationPoseQuery<Without<GizmoProxy>>,
+            Query<Option<&big_space::prelude::CellCoord>, Without<GizmoProxy>>,
+        ),
         Query<&mut Transform, Without<GizmoProxy>>,
         Query<&mut lunco_physics::KinematicDrive, (With<GizmoDragState>, Without<GizmoProxy>)>,
         Query<&mut GizmoDragState, Without<GizmoProxy>>,
@@ -402,29 +405,14 @@ fn apply_gizmo_proxy_drag(
         };
 
         let (old_cell, new_cell, new_translation, new_rotation) = {
-            let q_spatial = world.p0();
-            let Ok((old_cell, _)) = q_spatial.get(link.target) else {
+            let (poses, cells) = world.p0();
+            let Ok(old_cell) = cells.get(link.target) else {
                 continue;
             };
-            let Some((new_cell, new_translation)) =
-                lunco_spatial::coords::position_in_grid_to_parent_local(
-                    link.target,
-                    position,
-                    drag_frame,
-                    &q_parents,
-                    &q_grids,
-                    &q_spatial,
-                )
-            else {
-                continue;
-            };
-            let Some(new_rotation) = lunco_spatial::coords::rotation_in_grid_to_parent_local(
+            let Some((new_cell, new_translation, new_rotation)) = poses.child_storage(
                 link.target,
-                rotation,
-                drag_frame,
-                &q_parents,
-                &q_grids,
-                &q_spatial,
+                lunco_spatial::coords::GridPos(position),
+                lunco_spatial::coords::GridRot(rotation),
             ) else {
                 continue;
             };
@@ -433,7 +421,7 @@ fn apply_gizmo_proxy_drag(
 
         if let Ok(mut target_tf) = world.p1().get_mut(link.target) {
             target_tf.translation = new_translation;
-            target_tf.rotation = new_rotation.as_quat();
+            target_tf.rotation = new_rotation;
         } else {
             continue;
         }
@@ -733,11 +721,12 @@ fn restore_gizmo_dynamic(
     mut q_vel: Query<(Option<&mut LinearVelocity>, Option<&mut AngularVelocity>)>,
     q_gid: Query<&lunco_core::GlobalEntityId>,
     mut spatial: ParamSet<(
-        Query<(Option<&big_space::prelude::CellCoord>, &Transform)>,
+        (
+            lunco_physics::SimulationPoseQuery,
+            Query<Option<&big_space::prelude::CellCoord>>,
+        ),
         Query<&mut Transform>,
     )>,
-    q_parents: Query<&ChildOf>,
-    q_grids: Query<&big_space::prelude::Grid>,
     mut session: ResMut<GizmoDragSession>,
     pointer_capture: Option<Res<GizmoPointerCapture>>,
     mut simulation_progress: ResMut<lunco_core_runtime::SimulationProgress>,
@@ -904,27 +893,15 @@ fn restore_gizmo_dynamic(
 
         if cancel_transaction && !frame_changed {
             let rollback = {
-                let q_spatial = spatial.p0();
-                q_spatial.get(entity).ok().and_then(|(old_cell, _)| {
-                    let GizmoDragOwner::Live { active_frame, .. } = &drag.owner else {
+                let (poses, cells) = spatial.p0();
+                cells.get(entity).ok().and_then(|old_cell| {
+                    let GizmoDragOwner::Live { .. } = &drag.owner else {
                         return None;
                     };
-                    let (new_cell, new_translation) =
-                        lunco_spatial::coords::position_in_grid_to_parent_local(
-                            entity,
-                            drag.original_position,
-                            *active_frame,
-                            &q_parents,
-                            &q_grids,
-                            &q_spatial,
-                        )?;
-                    let new_rotation = lunco_spatial::coords::rotation_in_grid_to_parent_local(
+                    let (new_cell, new_translation, new_rotation) = poses.child_storage(
                         entity,
-                        drag.original_rotation,
-                        *active_frame,
-                        &q_parents,
-                        &q_grids,
-                        &q_spatial,
+                        lunco_spatial::coords::GridPos(drag.original_position),
+                        lunco_spatial::coords::GridRot(drag.original_rotation),
                     )?;
                     Some((old_cell.copied(), new_cell, new_translation, new_rotation))
                 })
@@ -932,7 +909,7 @@ fn restore_gizmo_dynamic(
             if let Some((old_cell, new_cell, new_translation, new_rotation)) = rollback {
                 if let Ok(mut tf) = spatial.p1().get_mut(entity) {
                     tf.translation = new_translation;
-                    tf.rotation = new_rotation.as_quat();
+                    tf.rotation = new_rotation;
                     match (new_cell, old_cell) {
                         (Some(cell), _) => {
                             commands.entity(entity).try_insert(cell);
