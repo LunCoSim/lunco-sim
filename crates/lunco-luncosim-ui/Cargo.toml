@@ -99,6 +99,7 @@ lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-capture = { path = "../lunco-capture", features = ["api"] }
 lunco-embodiment-core = { path = "../lunco-embodiment-core" }
 lunco-environment = { path = "../lunco-environment" }
+lunco-avatar = { path = "../lunco-avatar" }
 lunco-avatar-camera = { path = "../lunco-avatar-camera" }
 lunco-avatar-input = { path = "../lunco-avatar-input" }
 lunco-avatar-ui = { path = "../lunco-avatar-ui", optional = true }

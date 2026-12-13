@@ -145,6 +145,10 @@ in `PresentedLocalIntents`; the controller samples it for the local
 embodiment where it samples that World's own device `ActionState`, so vessel
 driving and the free avatar take the same `PhysicalIntentFrame` path in both
 hosts. No `Entity` crosses: the target is the simulation's local embodiment.
+The window's camera locomotion owns the presented avatar pose: its local
+embodiment carries the controller's input state (`LocalControllerStatePlugin`)
+for mouse look, and the command ports the simulation resolves for the free
+avatar return as `MirroredLocalEmbodimentPorts`.
 UI callback leases (`ToolHookBinding`) cross the same way: the window surface
 keeps its lease and dispatches `RunRhaiToolHook` with the lease value, which the
 simulation validates against its tool registry, Twin and scene generation.
@@ -695,7 +699,10 @@ the stage that moves it.
       gravity and sampling stay in `CelestialPlugin` and `EnvironmentPlugin`.
       `mirror_component_to_presentation` sends a World-portable projection of
       a component to the presentation entity with the same `GlobalEntityId`,
-      holding rows until the prim is projected there. Through it the window
+      holding rows until the prim is projected there.
+      `forward_event_projection_to_presentation` sends an event that names
+      entities as a projection carrying their `GlobalEntityId`s. Through the
+      component mirror the window
       receives each terrain's `TerrainVisualSource` (the surface oracle and
       its visual settings) and streams its own tiles without a second DEM
       build, the projected `UsdBillboard` and `ScreenConstantMarker`, and
@@ -743,14 +750,25 @@ the stage that moves it.
       The window samples USD `timeSamples` animation itself
       (`UsdAnimationPlugin`): visibility, appearance and the transforms of
       prims without a body. A mirrored body carries `UsdPoseExternal`, so the
-      sampler leaves its pose to the snapshot.
+      sampler leaves its pose to the snapshot. A physical wheel body's pose
+      excludes its primitive geometry basis: the simulation mounts the
+      generated mesh on a basis child, and the window makes the same split
+      from the mirrored `MirroredWheelVisual`.
 
       Both Worlds share one Twin mount registry: the window's `TwinRoots`
       passes through `SimulationThread::spawn` into the simulation's asset
       sources, so `twin://` assets the simulation mounts resolve in the
       window. The simulation's USD projection assigns the avatar role
       (`Embodiment`, `LocalEmbodiment`); the window mirrors it, so its camera
-      policy seats the view on the authored avatar camera. The window
+      policy seats the view on the authored avatar camera.
+      `lunco-camera-runtime` orders `CameraUpdateSet` between the
+      interaction step's restore and record. Scene clicks resolve through the
+      `PossessionRole` that the avatar owner derives in the simulation from
+      `InputPorts`, `ControlBinding`, `MobilityRoot` and `Embodiment`; the
+      window mirrors it with `ControlBinding`. Possession commits in the
+      simulation, and its local `BindCameraTarget` and `ClearCameraBinding`
+      cross by subject `GlobalEntityId`, so the window binds its own avatar
+      camera and `ControlLink` to the same subject. The window
       installs `TerrainFramePosePlugin` and the occlusion budget through
       `TerrainSurfaceVisualizationPlugin`, so its tile publication and
       terrain picking resolve terrains in the mirrored active frame.

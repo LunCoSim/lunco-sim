@@ -814,6 +814,31 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
                 lunco_embodiment_core::roles::LocalEmbodiment,
             >(app);
+            // The window's camera locomotion flies the local avatar from the
+            // command ports the simulation resolves from the presented intents.
+            lunco_luncosim_runtime::mirror_component_to_presentation(
+                app,
+                lunco_controller::MirroredLocalEmbodimentPorts::of,
+                lunco_controller::MirroredLocalEmbodimentPorts::apply,
+            );
+            // The window poses a physical wheel body from the simulation and
+            // mounts its generated mesh on the same geometry-basis child.
+            lunco_luncosim_runtime::mirror_component_to_presentation(
+                app,
+                lunco_usd_sim::MirroredWheelVisual::of,
+                lunco_usd_sim::MirroredWheelVisual::apply,
+            );
+            // Scene clicks resolve to the possession roles the simulation
+            // derives, the HUD lists the authored control profile, and the
+            // window binds its own avatar camera to the subject the
+            // simulation binds.
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_avatar::PossessionRole,
+            >(app);
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_control_core::ControlBinding,
+            >(app);
+            crate::camera::present_camera_bindings(app);
             lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
                 lunco_usd_bevy_scene::billboard::UsdBillboard,
             >(app);

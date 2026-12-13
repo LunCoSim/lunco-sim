@@ -819,6 +819,54 @@ fn on_present_local_intents(
     Ok(Ack::new(OpId::new()))
 }
 
+/// The local embodiment's command ports, as the World that presents it reads
+/// them. The simulation resolves the free avatar's ports from the presented
+/// intents; a window World that presents the avatar mirrors them so its
+/// camera locomotion integrates the same commands. Other entities project to
+/// `None` and their ports stay in the simulation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MirroredLocalEmbodimentPorts(Option<Vec<(String, f64)>>);
+
+impl MirroredLocalEmbodimentPorts {
+    /// Project an entity's [`lunco_port_core::InputPorts`] for mirroring.
+    pub fn of(ports: &lunco_port_core::InputPorts, entity: EntityRef) -> Self {
+        Self(
+            entity
+                .contains::<lunco_embodiment_core::roles::LocalEmbodiment>()
+                .then(|| {
+                    ports
+                        .values
+                        .iter()
+                        .map(|(name, value)| (name.to_owned(), *value))
+                        .collect()
+                }),
+        )
+    }
+
+    /// Apply a mirrored projection to the presenting World's entity.
+    pub fn apply(entity: &mut EntityWorldMut, ports: Option<Self>) {
+        match ports {
+            Some(Self(Some(values))) => {
+                if let Some(mut live) = entity.get_mut::<lunco_port_core::InputPorts>() {
+                    for (name, value) in &values {
+                        live.values.set(name, *value);
+                    }
+                } else {
+                    let mut live = lunco_port_core::InputPorts::default();
+                    for (name, value) in &values {
+                        live.values.set(name, *value);
+                    }
+                    entity.insert(live);
+                }
+            }
+            Some(Self(None)) => {}
+            None => {
+                entity.remove::<lunco_port_core::InputPorts>();
+            }
+        }
+    }
+}
+
 /// Send the local user's held intents, read from this World's
 /// [`lunco_control_core::LocalIntentSurface`], to the simulation World
 /// whenever they change. Installed in the World that owns the window and its devices.
@@ -826,6 +874,11 @@ pub struct LocalIntentPresenterPlugin;
 
 impl Plugin for LocalIntentPresenterPlugin {
     fn build(&self, app: &mut App) {
+        // The window World owns the devices, so its local embodiment carries
+        // the device intent state its camera input projection reads.
+        if !app.is_plugin_added::<LocalControllerStatePlugin>() {
+            app.add_plugins(LocalControllerStatePlugin);
+        }
         app.add_systems(Update, present_local_intents);
     }
 }
@@ -1193,6 +1246,23 @@ register_commands!(
 /// Plugin for managing vessel input and command translation.
 pub struct LunCoControllerPlugin;
 
+/// Give the local embodiment its device intent state ([`ActionState`], the
+/// active [`InputMap`] and [`lunco_control_core::IntentAnalogState`]) in the
+/// World that installs it. Both the simulation controller and a window World
+/// that owns the devices install it, so each World's local embodiment samples
+/// the same bindings.
+pub struct LocalControllerStatePlugin;
+
+impl Plugin for LocalControllerStatePlugin {
+    fn build(&self, app: &mut App) {
+        ensure_control_plugin(app);
+        if !app.is_plugin_added::<lunco_input_core::InputBindingsPlugin>() {
+            app.add_plugins(lunco_input_core::InputBindingsPlugin);
+        }
+        app.add_observer(initialize_local_controller);
+    }
+}
+
 // Semantic control state belongs to the controller even when the host has no
 // render projection. Camera realization must not decide whether a pilot exists.
 fn initialize_local_controller(
@@ -1261,7 +1331,9 @@ impl Plugin for LunCoControllerPlugin {
         }
         app.init_resource::<SimulatedIntents>()
             .init_resource::<PresentedLocalIntents>();
-        app.add_observer(initialize_local_controller);
+        if !app.is_plugin_added::<LocalControllerStatePlugin>() {
+            app.add_plugins(LocalControllerStatePlugin);
+        }
         app.init_resource::<lunco_core_session::CommandPolicyRegistry>();
         app.world_mut()
             .resource_mut::<lunco_core_session::CommandPolicyRegistry>()

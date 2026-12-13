@@ -528,7 +528,7 @@ pub fn parse_user_intent(name: &str) -> Option<UserIntent> {
 /// remotely controlled with `SetPorts` without an avatar-keyboard binding.
 /// Adding a `Controls` scope only makes shared `UserIntent`s (keyboard, gamepad,
 /// simulated intent) translate into those exposed ports.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, PartialEq)]
 pub struct ControlBinding {
     /// `(intent, port_name, scale)` — each active intent adds its scale to the
     /// port; contributions to one port are summed then clamped to [-1, 1].

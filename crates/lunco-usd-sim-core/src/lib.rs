@@ -174,6 +174,9 @@ pub struct PhysicalWheel {
     /// Render-root rest rotation composed with its generated geometry basis.
     /// Mesh vertices already express their canonical prim frame.
     pub geometry_basis: Quat,
+    /// The wheel prim's own generated primitive mesh is its visual: no authored
+    /// render root exists, and `geometry_basis` mounts that mesh on the body.
+    pub generated_visual: bool,
     /// Integrated roll angle (rad), wrapped to `[0, 2π)`. Client display state;
     /// unused on the host (the body carries the real rotation there).
     pub spin_angle: f32,

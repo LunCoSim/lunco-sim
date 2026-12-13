@@ -262,6 +262,36 @@ where
     });
 }
 
+/// Send every `E` the simulation World triggers to the presentation World as
+/// the World-portable projection `P`, for an event that names entities.
+/// `project` reads the event in the simulation World and translates its
+/// entities to [`GlobalEntityId`]s; it returns `None` for an occurrence the
+/// presentation does not show. `apply` realizes `P` in the presentation World
+/// in feed order, after the mirrored state of the same update. Call it after
+/// [`install_presentation_feed`].
+pub fn forward_event_projection_to_presentation<E, P>(
+    app: &mut App,
+    project: fn(&E, &World) -> Option<P>,
+    apply: fn(&mut World, P),
+) where
+    E: Event,
+    P: Send + Sync + 'static,
+{
+    app.add_observer(
+        move |event: On<E>, mut world: bevy::ecs::world::DeferredWorld| {
+            let Some(projection) = project(event.event(), &world) else {
+                return;
+            };
+            world
+                .resource_mut::<PresentationFeed>()
+                .events
+                .push(FeedApply(Box::new(move |world: &mut World| {
+                    apply(world, projection)
+                })));
+        },
+    );
+}
+
 /// Send every `M` the simulation World writes to the presentation World,
 /// which writes it in feed order, with the update that wrote it and after
 /// its mirrored resources and documents. The presentation World registers
@@ -451,7 +481,8 @@ fn send_mirrored_documents<D>(
 /// sends a row when an identified entity's `C` changes to a new projection or
 /// is removed. The presentation World applies a row with `apply` at once when
 /// the identity is bound, and otherwise when the prim that carries it is
-/// projected there.
+/// projected there. A component that precedes its entity's identity is
+/// sent when the identity is assigned.
 pub fn mirror_component_to_presentation<C, P>(
     app: &mut App,
     project: fn(&C, EntityRef) -> P,
@@ -462,7 +493,10 @@ pub fn mirror_component_to_presentation<C, P>(
 {
     let send = move |changed: Query<
         (Entity, &GlobalEntityId, &C, EntityRef),
-        (Changed<C>, Without<bevy::ecs::resource::IsResource>),
+        (
+            Or<(Changed<C>, Changed<GlobalEntityId>)>,
+            Without<bevy::ecs::resource::IsResource>,
+        ),
     >,
                      mut removed: RemovedComponents<C>,
                      mut sent: Local<HashMap<Entity, (GlobalEntityId, P)>>,

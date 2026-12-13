@@ -3659,6 +3659,99 @@ fn spawn_wheel_visual(
     Some(visual_entity)
 }
 
+/// Presentation projection of a physical wheel's generated visual.
+///
+/// The simulation keeps the primitive geometry basis off the wheel body's pose
+/// and mounts the generated mesh on a child with that basis. A presentation
+/// World that poses the body from the simulation applies the same split to its
+/// own projected mesh, so the body pose and the mesh basis compose once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MirroredWheelVisual(Option<Quat>);
+
+impl MirroredWheelVisual {
+    /// The geometry basis of a wheel whose visual is its own generated mesh.
+    /// An authored render root is projected with its own authored transform.
+    pub fn of(wheel: &PhysicalWheel, _: EntityRef) -> Self {
+        Self(wheel.generated_visual.then_some(wheel.geometry_basis))
+    }
+
+    /// Mount the presentation mesh on its basis child, update that basis, or
+    /// return the mesh to the wheel entity when the split no longer applies.
+    pub fn apply(entity: &mut EntityWorldMut, visual: Option<Self>) {
+        let basis = visual.and_then(|visual| visual.0);
+        let target = entity
+            .get::<lunco_usd_bevy_scene::UsdVisualMeshTarget>()
+            .map(|target| target.0);
+        match (basis, target) {
+            (Some(basis), Some(child)) => entity.world_scope(|world| {
+                if let Some(mut transform) = world.get_mut::<Transform>(child) {
+                    transform.rotation = basis;
+                }
+            }),
+            (Some(basis), None) => {
+                let Some(prim_path) = entity.get::<UsdPrimPath>().cloned() else {
+                    error!(
+                        "[usd-sim] physical wheel {} has no USD identity; its visual stays unsplit",
+                        entity.id()
+                    );
+                    return;
+                };
+                let id = entity.id();
+                let mesh = entity.get::<Mesh3d>().cloned();
+                let look = entity.get::<PbrLook>().cloned();
+                let shader = entity.get::<ShaderLook>().cloned();
+                let pending = entity.contains::<UsdSceneGeometryPending>();
+                let shader_bound = entity.contains::<lunco_usd_bevy_scene::UsdVisualShaderBound>();
+                entity.world_scope(|world| {
+                    let mut commands = world.commands();
+                    spawn_wheel_visual(
+                        &mut commands,
+                        id,
+                        &prim_path,
+                        Transform::from_rotation(basis),
+                        mesh.as_ref(),
+                        look.as_ref(),
+                        shader.as_ref(),
+                        pending,
+                        shader_bound,
+                    );
+                    world.flush();
+                });
+            }
+            (None, Some(child)) => {
+                let id = entity.id();
+                entity.world_scope(|world| {
+                    let Ok(mut visual) = world.get_entity_mut(child) else {
+                        return;
+                    };
+                    let mesh = visual.take::<Mesh3d>();
+                    let look = visual.take::<PbrLook>();
+                    let shader = visual.take::<ShaderLook>();
+                    let shader_bound = visual.take::<lunco_usd_bevy_scene::UsdVisualShaderBound>();
+                    visual.despawn();
+                    let Ok(mut owner) = world.get_entity_mut(id) else {
+                        return;
+                    };
+                    owner.remove::<lunco_usd_bevy_scene::UsdVisualMeshTarget>();
+                    if let Some(mesh) = mesh {
+                        owner.insert(mesh);
+                    }
+                    if let Some(look) = look {
+                        owner.insert(look);
+                    }
+                    if let Some(shader) = shader {
+                        owner.insert(shader);
+                    }
+                    if let Some(bound) = shader_bound {
+                        owner.insert(bound);
+                    }
+                });
+            }
+            (None, None) => {}
+        }
+    }
+}
+
 /// Sets up a raycast wheel with entity splitting for correct raycasting.
 ///
 /// The probe retains its mechanical frame; an authored render root or a
@@ -3921,6 +4014,7 @@ fn setup_physical_wheel(
                 wheel_width: params.width as f32,
                 axis_rot: wheel_axis_rot,
                 geometry_basis: visual_basis,
+                generated_visual: render_root.is_none(),
                 spin_angle: 0.0,
                 // Authored wheel offset in the vehicle frame. The physical wheel is
                 // nested under its suspension carrier, so this is separate from
@@ -6258,6 +6352,7 @@ mod proxy_wheel_tests {
                 wheel_width: 0.3,
                 axis_rot: Quat::IDENTITY,
                 geometry_basis: Quat::IDENTITY,
+                generated_visual: true,
                 spin_angle: 0.0,
                 mount_local: DVec3::ZERO,
             },
@@ -6348,6 +6443,7 @@ mod proxy_wheel_tests {
                 wheel_width: 0.3,
                 axis_rot: Quat::IDENTITY,
                 geometry_basis: Quat::IDENTITY,
+                generated_visual: true,
                 spin_angle: 0.0,
                 mount_local: DVec3::ZERO,
             },
@@ -6429,6 +6525,7 @@ mod proxy_wheel_tests {
                 wheel_width: 0.3,
                 axis_rot: Quat::IDENTITY,
                 geometry_basis: Quat::IDENTITY,
+                generated_visual: true,
                 spin_angle: 0.0,
                 mount_local: mount_local.as_dvec3(),
             },

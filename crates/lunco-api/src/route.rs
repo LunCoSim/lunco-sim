@@ -471,11 +471,27 @@ fn forward_local_command(
     name: &'static str,
     command: Box<dyn bevy::reflect::PartialReflect>,
 ) {
+    // A routed command crosses like an API call: its entity fields name
+    // entities by their global identity, which the owner resolves.
     let params = {
         let registry = world.resource::<AppTypeRegistry>().read();
         let serializer =
             bevy::reflect::serde::TypedReflectSerializer::new(command.as_ref(), &registry);
         lunco_api_core::api_value_from_serializable(&serializer)
+            .map_err(|error| error.to_string())
+            .and_then(|mut params| {
+                let type_id = command
+                    .get_represented_type_info()
+                    .ok_or_else(|| "the command has no reflected type".to_owned())?
+                    .type_id();
+                crate::executor::globalize_command_ids_value(
+                    &mut params,
+                    type_id,
+                    &registry,
+                    world.resource::<crate::ApiEntityRegistry>(),
+                )?;
+                Ok(params)
+            })
     };
     let params = match params {
         Ok(params) => params,

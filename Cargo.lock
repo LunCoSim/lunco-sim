@@ -9504,6 +9504,7 @@ dependencies = [
  "lunco-assets-core",
  "lunco-assets-datasets",
  "lunco-assets-runtime",
+ "lunco-avatar",
  "lunco-avatar-camera",
  "lunco-avatar-input",
  "lunco-avatar-ui",
