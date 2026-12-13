@@ -18,7 +18,6 @@ def main():
         if not source.is_file(): continue
         relative = source.relative_to(sources)
         target = fixture / relative
-        if target.suffix == '.fixture': target = target.with_suffix('')
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
     with ProductionSession(args.port, windowed=True, extra_args=('--no-throttle',), log_path=args.log) as session:

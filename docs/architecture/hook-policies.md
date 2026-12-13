@@ -235,7 +235,9 @@ scripts retain workspace selectors; no script scope receives a mount lease.
 
 The generic asset layer owns asynchronous JSON reads and publishes
 `JsonAssetScopeLoading` and `JsonAssetScopeChanged` events for the engine
-library and each opened Twin. The application manifest installs the optional,
+library and each opened Twin. A folder of the engine library that holds a
+`twin.toml` is a Twin: its files belong to that Twin's scope when it is opened
+and never to the engine scope. The application manifest installs the optional,
 installable `application.asset.lifecycle(event: String, ctx: Map) -> Map` hook
 before those events can fire; the shipped application manifest requires this
 policy to install successfully. Its context carries the stable `provider`, the

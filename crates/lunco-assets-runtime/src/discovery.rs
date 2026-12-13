@@ -782,8 +782,12 @@ fn scene_globs_of_twin(_root: &Path) -> Result<Vec<String>, lunco_assets_core::T
 /// `import` a module from any asset source, and on the web the manifest is the
 /// only way a file is discoverable at all. Omitting it made script modules a
 /// native-only feature by accident.
+///
+/// `toml` is catalogued for Twin manifests: a folder of the library that holds a
+/// `twin.toml` is a Twin, and its files are that Twin's documents rather than
+/// engine configuration.
 #[cfg(not(target_arch = "wasm32"))]
-const MANIFEST_EXTS: &[&str] = &["json", "rhai", "usda", "wesl"];
+const MANIFEST_EXTS: &[&str] = &["json", "rhai", "toml", "usda", "wesl"];
 
 #[cfg(not(target_arch = "wasm32"))]
 fn catalog_files(dir: &Path, extensions: &[&str]) -> std::io::Result<Vec<String>> {
