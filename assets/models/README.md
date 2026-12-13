@@ -42,3 +42,31 @@ simulation clock, so a paused simulation does not report a stale feed.
 frames or stop the simulated board from printing. The outputs keep the same
 names either way, so a scene flips sources by changing that one authored input.
 `assets/scenes/tests/soil_probe_feed.usda` is the gate.
+
+## Library version and interface changes
+
+`LunCo/package.mo` carries the library `version` and `versionDate`
+annotations. The version follows semantic versioning over the public
+interface of every class: connectors, inputs, outputs and parameters.
+
+- Major: a port or parameter is removed or renamed, or its meaning or unit
+  changes.
+- Minor: a port, parameter or class is added.
+- Patch: equations change behind an unchanged interface.
+
+Every interface change bumps the version in the same commit and adds a note
+below, newest first: the class, what was added, removed or changed, and the
+commit.
+
+### 1.0.0 (2026-12-13)
+
+First versioned release. It includes this interface change:
+
+- `LunCo.Sensors.SoilProbe.ProbeFeed` takes raw serial frames
+  (`985eb0895`). Removed inputs `moisture`, `sample_seq`, `sample_valid` and
+  `sample_time_s`, and the live `feed_mode` value `1`. Added inputs
+  `frame_counts`, `line_id`, `line_frames`, `frame_readable` and
+  `frame_time_s`, parameters `dry_raw` and `wet_raw`, and output
+  `frames_seen`. `raw_counts` now reports the last frame on the line for both
+  sources. A bridge or scene that wrote the removed inputs must write the raw
+  frames instead.
