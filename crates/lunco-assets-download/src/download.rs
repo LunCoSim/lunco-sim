@@ -103,7 +103,7 @@ pub fn download_source(
 
     // Cache hit: a `.version` marker for versioned archives, or the pinned
     // `sha256` (file digest or extracted-file integrity marker).
-    let installed = installed_destination_present(entry, &dest);
+    let installed = installed_destination_present(entry, &dest) && !entry.is_stale(&dest);
     if installed && policy.install_mode == InstallMode::Reject {
         return Err(DownloadError::PolicyDenied(format!(
             "asset `{key}` is already installed and the download policy rejects replacement"
@@ -1370,6 +1370,7 @@ mod tests {
             sha256: None,
             recommended: false,
             auto: false,
+            refresh_hours: None,
             process: None,
             bundle: Vec::new(),
             package_only: false,
@@ -1398,6 +1399,7 @@ mod tests {
             sha256: None,
             recommended: false,
             auto: false,
+            refresh_hours: None,
             process: None,
             bundle: Vec::new(),
             package_only: false,
@@ -1437,6 +1439,7 @@ mod tests {
             sha256: None,
             recommended: false,
             auto: false,
+            refresh_hours: None,
             process: None,
             bundle: Vec::new(),
             package_only: false,

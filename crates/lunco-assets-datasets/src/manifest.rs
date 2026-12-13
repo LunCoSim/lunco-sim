@@ -35,6 +35,12 @@ pub struct AssetEntry {
     /// an `https` URL with a pinned `sha256` (see [`AssetEntry::fetches_itself`]).
     #[serde(default)]
     pub auto: bool,
+    /// Download again once the installed copy is older than this many hours, for
+    /// sources that change behind a stable URL. The first download still follows
+    /// `auto` or the user's request; the old copy stays until the new one is in.
+    /// Leave `sha256` empty: a pinned digest cannot change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_hours: Option<u64>,
     /// Binary names for which the delivered artifact belongs in the package.
     #[serde(default)]
     pub bundle: Vec<String>,
@@ -58,6 +64,19 @@ impl AssetEntry {
         self.auto
             && self.url.starts_with("https://")
             && self.sha256.as_deref().is_some_and(|hash| hash.len() == 64)
+    }
+
+    /// Whether the installed file is due to be downloaded again.
+    pub fn is_stale(&self, installed: &Path) -> bool {
+        let Some(hours) = self.refresh_hours else {
+            return false;
+        };
+        installed
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age.as_secs() >= hours.saturating_mul(3600))
     }
 
     /// Whether this entry is bundled for `binary`.
@@ -886,6 +905,15 @@ mod auto_tests {
 
     fn entry(toml: &str) -> AssetEntry {
         toml::from_str(toml).unwrap()
+    }
+
+    #[test]
+    fn only_an_entry_with_a_refresh_interval_goes_stale() {
+        let file = std::env::current_exe().unwrap();
+        let base = "name = \"f\"\nurl = \"https://example.invalid/f.json\"";
+        assert!(!entry(base).is_stale(&file));
+        assert!(entry(&format!("{base}\nrefresh_hours = 0")).is_stale(&file));
+        assert!(!entry(&format!("{base}\nrefresh_hours = 876000")).is_stale(&file));
     }
 
     #[test]

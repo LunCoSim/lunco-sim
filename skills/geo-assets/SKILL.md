@@ -68,6 +68,10 @@ For distance-dependent missing tiles after asset readiness, use `render-quality`
 actual drawing still require visual acceptance. The visual metric uses each
 node's sampled height envelope in the shared `big_space` terrain frame.
 
+A source that changes behind a stable URL sets `refresh_hours`: an installed
+copy older than that is downloaded again when the Twin opens, and stays in place
+until the new one is complete. Leave its `sha256` empty.
+
 ## Quick commands (run from this repo's root)
 
 ```bash

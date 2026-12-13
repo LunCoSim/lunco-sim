@@ -1428,6 +1428,10 @@ diagnostic preference. User-global settings remain in
 `~/.lunco/settings.json` for concerns such as perf HUDs, input visualisation,
 theme, and window geometry.
 
+A product Twin can also trim the shell with two scalar settings: `"ui.status_bar" = false`
+removes the status strip, and `"ui.hide_app_tabs" = true` keeps only the View task of the
+application's perspectives in the title bar. The camera status HUD shows only in View.
+
 #### 9b.4 Twin settings view
 
 The workbench's **Twin settings** panel walks the active Twin's generic

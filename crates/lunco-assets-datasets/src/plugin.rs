@@ -694,7 +694,8 @@ fn commit_engine_manifest_scan(
     });
 }
 
-/// Request every missing `auto` dataset of a scope as soon as it is discovered.
+/// Request every missing `auto` dataset of a scope as soon as it is discovered,
+/// and every installed one that is due for a refresh.
 /// The installed artifact then reaches its consumers through the usual reload.
 fn request_auto_datasets(
     ready: On<crate::DatasetScopeReady>,
@@ -703,8 +704,8 @@ fn request_auto_datasets(
 ) {
     for entry in registry.entries() {
         if entry.scope.same_storage(&ready.event().scope)
-            && matches!(entry.state, crate::DatasetState::Missing)
-            && entry.spec.fetches_itself()
+            && ((matches!(entry.state, crate::DatasetState::Missing) && entry.spec.fetches_itself())
+                || (matches!(entry.state, crate::DatasetState::Installed) && entry.is_stale()))
         {
             info!("[datasets] fetching '{}' on demand", entry.id);
             commands.trigger(crate::RequestDataset {
