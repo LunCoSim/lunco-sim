@@ -733,7 +733,10 @@ world time. This gate covers session construction; the first normal
 co-simulation step remains governed by the per-step barrier after activation.
 A terminal Modelica error also releases the preparation key, while the
 readiness owner keeps the failure visible as `program_failed` and applies its
-configured failed-participant action.
+configured failed-participant action. The item's label is
+`<program> failed: <reason>`. It is a settled failure, not an open wait, so the
+readiness deadline never reports it as an unclosed ticket or overrides the
+policy's action.
 This includes a USD program rejected before it has a `ModelicaModel`: its
 `SimComponent::Error` is already a terminal preparation fact. The USD readiness
 producer derives one ticket per program from the current solver or pre-solver

@@ -189,9 +189,11 @@ impl Action {
     ///   away, but a second rover that is ready has no reason to wait for it.
     /// - The same wait for the world as a whole holds the world.
     /// - The deadline ([`Self::DEADLINE_TICKS`], stated here in the seconds the
-    ///   caller measures in) is a terminal failure boundary. It is enforced by
-    ///   [`evaluate_readiness`], which raises a runtime fault and keeps the world
-    ///   held; it is never a permission to proceed with an unresolved item.
+    ///   caller measures in) is a terminal failure boundary for an open wait. It
+    ///   is enforced by [`evaluate_readiness`], which raises a runtime fault and
+    ///   keeps the world held; it is never a permission to proceed with an
+    ///   unresolved item. A [`kinds::PROGRAM_FAILED`] item is not an open wait:
+    ///   its label names the failure and the policy decides its effect.
     pub fn builtin(kind: &str, subject: Subject, _elapsed_s: f64) -> Action {
         match (kind, subject) {
             (kinds::SCENE_LOAD, _) => Action::HoldWorld,
@@ -492,7 +494,10 @@ pub fn evaluate_readiness(
     for item in registry.items.values_mut() {
         item.elapsed_ticks += steps;
         item.elapsed_s = item.elapsed_ticks as f64 * timestep;
-        if item.elapsed_ticks >= Action::DEADLINE_TICKS {
+        // A failed program is a settled fact, not a wait that can be left open:
+        // its label names the failure and policy alone decides its effect.
+        let can_leak = item.kind != kinds::PROGRAM_FAILED;
+        if can_leak && item.elapsed_ticks >= Action::DEADLINE_TICKS {
             if !item.warned {
                 item.warned = true;
                 let (fault_entity, subject) = match item.subject {
@@ -726,6 +731,47 @@ mod tests {
                 .expect("the failed ticket remains visible")
                 .action,
             Action::HoldWorld
+        );
+    }
+
+    /// A failed program is a settled fact the policy acts on, not an open wait:
+    /// past the deadline it raises no leaked-ticket fault, and a best-effort
+    /// setting keeps the world running.
+    #[test]
+    fn a_failed_program_past_the_deadline_keeps_its_policy_action() {
+        let _guard = policy_lock();
+        let mut app = app();
+        app.insert_resource(ReadinessSettings {
+            ignore_failed_models: true,
+        });
+        let e = app.world_mut().spawn_empty().id();
+        app.world_mut().resource_mut::<ReadinessRegistry>().begin(
+            Subject::Entity(e),
+            kinds::PROGRAM_FAILED,
+            "Guidance.mo failed: USD input `throttle` has no checked Modelica input",
+        );
+        app.world_mut()
+            .resource_mut::<Time<Fixed>>()
+            .advance_by(std::time::Duration::from_secs_f64(Action::DEADLINE_S));
+
+        app.update();
+
+        assert!(
+            app.world()
+                .resource::<lunco_core::RuntimeFaults>()
+                .first
+                .is_none(),
+            "a failed program must not be reported as a leaked readiness ticket"
+        );
+        assert!(!app.world().resource::<ReadinessState>().world_hold);
+        assert_eq!(
+            app.world()
+                .resource::<ReadinessRegistry>()
+                .pending()
+                .next()
+                .expect("the failure stays listed")
+                .action,
+            Action::Proceed
         );
     }
 

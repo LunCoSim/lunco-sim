@@ -213,6 +213,21 @@ fn track_program_readiness(
             }
             (None, None) => continue,
         };
+        // A failed program names its failure, so the hold it causes says why.
+        let failure = (kind == Some(kinds::PROGRAM_FAILED))
+            .then(|| {
+                component
+                    .and_then(|component| match &component.status {
+                        lunco_cosim_core::SimStatus::Error(error) => Some(error.as_str()),
+                        _ => None,
+                    })
+                    .or_else(|| model.and_then(|model| model.last_error.as_deref()))
+            })
+            .flatten();
+        let label = match failure {
+            Some(error) => format!("{label} failed: {error}"),
+            None => label.to_owned(),
+        };
         let wait = waits.get(entity).ok().map(|(_, wait)| wait);
         let Some(kind) = kind else {
             if let Some(wait) = wait {
@@ -229,12 +244,12 @@ fn track_program_readiness(
         if let Some(wait) = wait {
             registry.finish(wait.ticket);
         }
-        let ticket = registry.begin(Subject::Entity(owner), kind, label.to_owned());
+        let ticket = registry.begin(Subject::Entity(owner), kind, label.clone());
         commands.entity(entity).try_insert(ProgramReadinessWait {
             ticket,
             kind,
             owner,
-            label: label.to_owned(),
+            label,
         });
     }
     for (entity, wait) in &waits {

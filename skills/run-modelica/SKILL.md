@@ -472,8 +472,8 @@ same surface is `assembly_edit::attach_program(...)` with
 `assembly_edit::program_output(...)` helpers. Verify the
 result with `ListPorts`, `CosimStatus`, and `GetBrokenConnections`; a source
 without declared ports is reported as source-only and does not step.
-Inspect `GetReadiness` as well: a rejected program has a named `program_failed`
-item even when no solver was created. Removing that program retires its exact
+Inspect `GetReadiness` as well: a rejected program has a `program_failed`
+item labelled `<program> failed: <reason>`, even when no solver was created. Removing that program retires its exact
 readiness ticket while preserving its physical host. A terminal `CosimStatus`
 error is a failed admission, not an unfinished compile or a performance sample.
 
