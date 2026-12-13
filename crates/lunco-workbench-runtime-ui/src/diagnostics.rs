@@ -26,6 +26,8 @@ pub enum RuntimeUiDiagnosticKind {
     SurfaceUnbound,
     /// A bound value or collection field is not a scalar and was not shown.
     ValueDropped,
+    /// A binding names a port that the active scene does not have.
+    BindingSourceMissing,
 }
 
 impl RuntimeUiDiagnosticKind {
@@ -37,6 +39,7 @@ impl RuntimeUiDiagnosticKind {
             Self::StylesheetInvalid => "stylesheet-invalid",
             Self::SurfaceUnbound => "surface-unbound",
             Self::ValueDropped => "value-dropped",
+            Self::BindingSourceMissing => "binding-source-missing",
         }
     }
 }
@@ -161,6 +164,18 @@ impl RuntimeUiDiagnostics {
 
 /// The namespace a surface currently mounts from: its selected workspace page
 /// or its own namespace.
+fn binds_ports(
+    definition: &RuntimeUiSurfaceDefinition,
+    workspace: Option<&WorkspaceResource>,
+) -> bool {
+    let bindings = definition
+        .workspace
+        .as_ref()
+        .and_then(|pages| selected_workspace_page_definition(pages, workspace))
+        .map_or(&definition.bindings, |page| &page.bindings);
+    bindings.values().any(|binding| binding.port.is_some())
+}
+
 fn mounted_namespace<'a>(
     definition: &'a RuntimeUiSurfaceDefinition,
     workspace: Option<&WorkspaceResource>,
@@ -171,6 +186,20 @@ fn mounted_namespace<'a>(
         .and_then(|pages| selected_workspace_page_definition(pages, workspace))
         .map(|page| page.namespace.as_str())
         .unwrap_or(definition.namespace.as_str())
+}
+
+/// A Twin surface's namespace appears when the exposure owner projects the
+/// scene's surface prims, and a port it binds when the scene projects its prim.
+/// Before the scene is mounted, published once and free of pending readiness
+/// work, absence is not yet a fault.
+fn scene_settled(
+    scene: Option<&lunco_core::SceneMountState>,
+    refresh: Option<&lunco_exposure_core::ExposureRefresh>,
+    readiness: Option<&lunco_readiness::ReadinessRegistry>,
+) -> bool {
+    scene.is_some_and(|scene| scene.active_root().is_some())
+        && refresh.is_some_and(|refresh| !refresh.first_update)
+        && readiness.is_some_and(|readiness| readiness.is_empty())
 }
 
 /// Report failed projection policies and Twin surfaces whose namespace has no
@@ -186,18 +215,7 @@ pub(crate) fn reconcile_runtime_ui_surface_diagnostics(
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut seen: Local<Option<(u64, Option<u64>, bool)>>,
 ) {
-    // A Twin surface's namespace appears when the exposure owner projects the
-    // scene's surface prims. Before the scene is mounted, published once and
-    // free of pending readiness work, absence is not yet a fault.
-    let settled = scene
-        .as_ref()
-        .is_some_and(|scene| scene.active_root().is_some())
-        && refresh
-            .as_ref()
-            .is_some_and(|refresh| !refresh.first_update)
-        && readiness
-            .as_ref()
-            .is_some_and(|readiness| readiness.is_empty());
+    let settled = scene_settled(scene.as_deref(), refresh.as_deref(), readiness.as_deref());
     let workspace_changed = workspace.as_ref().is_some_and(|w| w.is_changed());
     let stamp = (exposures.revision, manifest_state.applied, settled);
     if *seen == Some(stamp) && !workspace_changed {
@@ -227,8 +245,11 @@ pub(crate) fn reconcile_runtime_ui_surface_diagnostics(
                     });
                 }
             }
+            // Port bindings publish their own namespace, or report the
+            // binding whose port is missing.
             None if settled
                 && definition.twin_authored
+                && !binds_ports(definition, workspace.as_deref())
                 && manifest_state.hud_enabled(
                     &definition.id,
                     definition.setting.as_deref(),
@@ -426,5 +447,111 @@ pub(crate) fn publish_runtime_ui_diagnostics(
         .filter(|finding| finding.producer == PRODUCER);
     if !published.eq(current.iter()) {
         findings.replace_producer(PRODUCER, current);
+    }
+}
+
+/// Owner of one port readout request: the binding that asked for it.
+#[derive(Clone, Debug)]
+pub(crate) struct PortReadoutOwner {
+    surface: String,
+    target: String,
+    file: String,
+}
+
+/// Bindings behind each requested port readout, for reporting a missing one.
+#[derive(Resource, Default)]
+pub(crate) struct RuntimeUiPortReadoutOwners(
+    std::collections::BTreeMap<lunco_exposure_core::PortReadoutRequest, Vec<PortReadoutOwner>>,
+);
+
+/// Request a port readout for every port binding of the applied manifest, and
+/// report a readout the reader could not satisfy against the binding that
+/// asked for it.
+pub(crate) fn sync_runtime_ui_port_readouts(
+    manifest_state: Res<RuntimeUiManifestState>,
+    readouts: Option<ResMut<lunco_exposure_core::PortReadouts>>,
+    mut owners: ResMut<RuntimeUiPortReadoutOwners>,
+    mut diagnostics: ResMut<RuntimeUiDiagnostics>,
+    scene: Option<Res<lunco_core::SceneMountState>>,
+    refresh: Option<Res<lunco_exposure_core::ExposureRefresh>>,
+    readiness: Option<Res<lunco_readiness::ReadinessRegistry>>,
+    mut was_settled: Local<bool>,
+) {
+    let Some(mut readouts) = readouts else {
+        return;
+    };
+    let settled = scene_settled(scene.as_deref(), refresh.as_deref(), readiness.as_deref());
+    let settled_changed = std::mem::replace(&mut *was_settled, settled) != settled;
+    let manifest_changed = manifest_state.is_changed();
+    if manifest_changed {
+        let mut next = std::collections::BTreeMap::<_, Vec<PortReadoutOwner>>::new();
+        for surface in manifest_state
+            .manifest()
+            .into_iter()
+            .flat_map(|manifest| &manifest.surfaces)
+        {
+            let pages = surface
+                .workspace
+                .iter()
+                .flat_map(|workspace| &workspace.pages)
+                .map(|page| (&page.namespace, &page.bindings));
+            for (namespace, bindings) in
+                std::iter::once((&surface.namespace, &surface.bindings)).chain(pages)
+            {
+                for (target, binding) in bindings {
+                    if let Some(request) = binding.port_readout(namespace) {
+                        next.entry(request).or_default().push(PortReadoutOwner {
+                            surface: surface.id.clone(),
+                            target: target.clone(),
+                            file: surface.source.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        // Withdraw diagnostics of bindings that no longer exist.
+        let kept: HashSet<(&str, &str)> = next
+            .values()
+            .flatten()
+            .map(|owner| (owner.surface.as_str(), owner.target.as_str()))
+            .collect();
+        for owner in owners.0.values().flatten() {
+            if kept.contains(&(owner.surface.as_str(), owner.target.as_str())) {
+                continue;
+            }
+            diagnostics.resolve(
+                &owner.surface,
+                RuntimeUiDiagnosticKind::BindingSourceMissing,
+                &owner.target,
+            );
+        }
+        if readouts.requests().len() != next.len() || !readouts.requests().iter().eq(next.keys()) {
+            readouts.set_requests(next.keys().cloned().collect());
+        }
+        owners.0 = next;
+    }
+    if !manifest_changed && !settled_changed && !readouts.is_changed() {
+        return;
+    }
+    for (request, owners) in &owners.0 {
+        for owner in owners {
+            match readouts.missing.get(request).filter(|_| settled) {
+                Some(reason) => diagnostics.report(RuntimeUiDiagnostic {
+                    surface: owner.surface.clone(),
+                    kind: RuntimeUiDiagnosticKind::BindingSourceMissing,
+                    file: owner.file.clone(),
+                    subject: owner.target.clone(),
+                    reason: format!(
+                        "binding `{}` reads port `{}` of `{}`: {reason}",
+                        owner.target, request.port, request.prim
+                    ),
+                }),
+                None => diagnostics.resolve(
+                    &owner.surface,
+                    RuntimeUiDiagnosticKind::BindingSourceMissing,
+                    &owner.target,
+                ),
+            }
+        }
     }
 }

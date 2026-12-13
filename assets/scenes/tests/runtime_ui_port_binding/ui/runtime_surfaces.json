@@ -1,0 +1,27 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "port-readout",
+      "title": "port-readout",
+      "namespace": "port-readout",
+      "template": "ui/readout.html",
+      "stylesheet": "ui/readout.css",
+      "bindings": {
+        "position": {
+          "port": { "prim": "/RuntimeUiPortBinding/Block", "name": "translation_x", "decimals": 2 }
+        },
+        "missing": {
+          "port": { "prim": "/RuntimeUiPortBinding/Block", "name": "no_such_port" }
+        }
+      },
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [20, 80],
+        "width": 240,
+        "height": 60
+      }
+    }
+  ]
+}

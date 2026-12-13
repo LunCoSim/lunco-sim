@@ -345,6 +345,14 @@ Declare every property that the bridge should write:
 </template>
 ```
 
+To show one model output or scene value, bind the port directly instead of
+writing a projection policy: `"altitude": { "port": { "prim": "/Lander",
+"name": "altitude", "decimals": 1 } }`. The value is read through the port's
+owner once per simulation tick, with the unit from its metadata (`"unit":
+false` drops it). A surface made only of port bindings needs no publisher. Find
+port names with `ListPorts`; a wrong name raises
+`runtime-ui-binding-source-missing`.
+
 Only bindings with `"css": true` also project `--ui-<property-name>` into CSS.
 For collection rows, explicitly list presentation fields in the collection's
 `css` array. Each row publishes its own `--ui-<field-name>` custom properties.
@@ -659,7 +667,8 @@ For a markup/style-only change:
    `runtime-ui-policy-failed`, `runtime-ui-surface-unbound` (a Twin surface
    whose namespace nothing publishes once the scene has settled) and
    `runtime-ui-value-dropped` (a binding whose value is not a scalar, or has
-   no `map` entry). A finding is raised once in Recent Events, with no
+   no `map` entry) and `runtime-ui-binding-source-missing` (a `port` binding
+   whose prim or port the scene does not have). A finding is raised once in Recent Events, with no
    on-screen notice, and is withdrawn when the file or binding is repaired.
    A stylesheet with any CSS error fails to load rather than half-applying.
 

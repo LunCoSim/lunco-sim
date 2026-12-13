@@ -321,7 +321,7 @@ The fields are:
 | `id` | Stable manifest identity; unique within the manifest. |
 | `template`, `stylesheet` | Asset paths under the normal Bevy asset root. |
 | `namespace` | Exact key in `EngineExposures`; use a capability name, not a widget name. |
-| `bindings` | Optional map from template property name to exposure property name. A `map` translates exact rendered values. `css: true` explicitly projects a binding into a CSS custom property; prose stays in template text. |
+| `bindings` | Optional map from template property name to a value source: either `source`, an exposure property name, or `port`, `{ "prim": "/Path", "name": "port_name", "decimals": 2, "unit": true }`, which reads a declared port directly (see below). A `map` translates exact rendered values. `css: true` explicitly projects a binding into a CSS custom property; prose stays in template text. |
 | `actions` | Maps a unique HUI callback name to a built-in semantic action or a Twin-authored action identifier. Built-ins are handled by the host or shared Rhai action policy; unclaimed identifiers become the typed `runtime.ui.action` event for the Twin. |
 | `title` | Optional nonblank human-readable HUD menu label. The stable identity is still `id`. |
 | `built_in_hud` | Application manifest only: lists a dismissible surface in Built-in HUDs even when scene composition has not admitted it. Twin layers cannot assign this classification. Other dismissible runtime surfaces list under Twin HUDs for the active Twin. |
@@ -571,6 +571,22 @@ by the template; otherwise the bridge ignores it. If `bindings` is omitted, the
 bridge tries every exposure property against a template property with the same
 name. This is convenient for small surfaces, but explicit bindings are easier
 to review when a capability is shared by several interfaces.
+
+#### Port bindings
+
+A binding with `port` shows one port of one prim without a projection policy.
+The surface records a `PortReadoutRequest` in `lunco_exposure_core::PortReadouts`.
+The application reader (`lunco-luncosim-exposures::port_readouts`) resolves the
+prim in the mounted scene through `UsdPrimIndex` and reads the port through
+`PortRegistry`. It runs once per simulation tick, and when the requests or the
+mounted scene change. It writes the formatted value into the surface namespace:
+`decimals` fixes the number of decimals, and `unit` (default true) appends the
+unit from the port's `PortMetadata`. A namespace that nothing else publishes
+belongs to the reader, which shows it while it carries a value. A missing prim
+or port withdraws the value and raises `runtime-ui-binding-source-missing`,
+naming the binding and the port. A port with no sample yet shows nothing.
+Requests come from the applied manifest, so closing a Twin or unmounting the
+scene withdraws its readouts. Discover port names with `ListPorts`.
 
 ### 2. Declare properties and structure
 

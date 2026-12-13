@@ -1455,13 +1455,96 @@ pub struct RuntimeUiSurfaceDefinition {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeUiBindingDefinition {
+    /// Property of the surface's exposure namespace. Exactly one of `source`
+    /// and `port` is authored.
+    #[serde(default)]
     pub source: String,
+    /// Read the value straight from a port instead of a projected property.
+    #[serde(default)]
+    pub port: Option<RuntimeUiPortBinding>,
     /// Project this authored presentation value into a CSS custom property.
     /// Text-only template values must not enter the CSS token stream.
     #[serde(default)]
     pub css: bool,
     #[serde(default)]
     pub map: HashMap<String, String>,
+}
+
+/// A binding that reads one port of one prim. The application's port reader
+/// publishes it once per simulation tick, formatted, with the unit from the
+/// port's metadata; no projection policy or display model is needed.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiPortBinding {
+    /// USD prim path of the entity that owns the port.
+    pub prim: String,
+    /// Port name, as `ListPorts` reports it.
+    pub name: String,
+    /// Fixed number of decimals; omitted prints the shortest exact form.
+    #[serde(default)]
+    pub decimals: Option<u8>,
+    /// Append the port's unit. Defaults to true.
+    #[serde(default = "default_true")]
+    pub unit: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl RuntimeUiBindingDefinition {
+    /// The exposure property this binding reads: its `source`, or the
+    /// property its port readout is published to.
+    pub fn source_key(&self) -> std::borrow::Cow<'_, str> {
+        match &self.port {
+            Some(port) => format!(
+                "port:{}#{}:{}:{}",
+                port.prim,
+                port.name,
+                port.decimals
+                    .map_or_else(|| "-".to_owned(), |d| d.to_string()),
+                port.unit
+            )
+            .into(),
+            None => self.source.as_str().into(),
+        }
+    }
+
+    /// The port readout this binding needs, published to `namespace`.
+    pub fn port_readout(&self, namespace: &str) -> Option<lunco_exposure_core::PortReadoutRequest> {
+        let port = self.port.as_ref()?;
+        Some(lunco_exposure_core::PortReadoutRequest {
+            namespace: namespace.to_owned(),
+            property: self.source_key().into_owned(),
+            prim: port.prim.clone(),
+            port: port.name.clone(),
+            decimals: port.decimals,
+            unit: port.unit,
+        })
+    }
+}
+
+/// A binding names exactly one source: a namespace property or a port.
+fn validate_binding_source(
+    label: &str,
+    binding: &RuntimeUiBindingDefinition,
+) -> Result<(), String> {
+    match &binding.port {
+        None => require_non_empty(&format!("{label} source"), &binding.source),
+        Some(_) if !binding.source.is_empty() => Err(format!(
+            "{label} names both `source` `{}` and a `port`; keep one",
+            binding.source
+        )),
+        Some(port) => {
+            if !port.prim.starts_with('/') {
+                return Err(format!(
+                    "{label} port prim `{}` must be an absolute USD prim path",
+                    port.prim
+                ));
+            }
+            require_non_empty(&format!("{label} port name"), &port.name)
+        }
+    }
 }
 
 /// Twin-authored pages composed inside one persistent runtime UI surface.
@@ -1821,7 +1904,7 @@ impl RuntimeUiManifest {
                     }
                     for (target, binding) in &page.bindings {
                         require_non_empty("workspace page binding target", target)?;
-                        require_non_empty("workspace page binding source", &binding.source)?;
+                        validate_binding_source("workspace page binding", binding)?;
                         for (source_value, rendered_value) in &binding.map {
                             require_non_empty("workspace page binding map key", source_value)?;
                             require_non_empty("workspace page binding map value", rendered_value)?;
@@ -2012,7 +2095,7 @@ impl RuntimeUiManifest {
 
             for (target, binding) in &surface.bindings {
                 require_non_empty("binding target", target)?;
-                require_non_empty("binding source", &binding.source)?;
+                validate_binding_source("binding", binding)?;
                 for (source_value, rendered_value) in &binding.map {
                     require_non_empty("binding map key", source_value)?;
                     require_non_empty("binding map value", rendered_value)?;
@@ -2308,13 +2391,17 @@ impl Plugin for RuntimeUiPlugin {
             .init_resource::<RuntimeUiGates>()
             .init_resource::<RuntimeUiCursorMirror>()
             .init_scene_resource::<RuntimeUiDiagnostics>()
+            .init_resource::<lunco_exposure_core::PortReadouts>()
+            .init_resource::<diagnostics::RuntimeUiPortReadoutOwners>()
             .add_systems(
                 Update,
                 (
                     diagnostics::reconcile_runtime_ui_surface_diagnostics
                         .after(sync_runtime_ui_manifest),
                     diagnostics::report_runtime_ui_asset_failures,
+                    diagnostics::sync_runtime_ui_port_readouts.after(sync_runtime_ui_manifest),
                     diagnostics::publish_runtime_ui_diagnostics
+                        .after(diagnostics::sync_runtime_ui_port_readouts)
                         .after(diagnostics::reconcile_runtime_ui_surface_diagnostics)
                         .after(diagnostics::report_runtime_ui_asset_failures)
                         .after(apply_runtime_ui_exposures)
@@ -5006,7 +5093,8 @@ fn apply_runtime_ui_exposures(
             }
         } else {
             for (target, binding) in &surface.bindings {
-                let Some(value) = exposure.properties.get(&binding.source) else {
+                let source = binding.source_key();
+                let Some(value) = exposure.properties.get(source.as_ref()) else {
                     continue;
                 };
                 let dropped = |reason: String| RuntimeUiDiagnostic {
@@ -5018,8 +5106,7 @@ fn apply_runtime_ui_exposures(
                 };
                 let Some(source_value) = value.scalar_render() else {
                     diagnostics.report(dropped(format!(
-                        "binding `{target}` reads `{}`, a {}; bind a scalar value",
-                        binding.source,
+                        "binding `{target}` reads `{source}`, a {}; bind a scalar value",
                         diagnostics::value_shape(value)
                     )));
                     continue;
@@ -5029,8 +5116,7 @@ fn apply_runtime_ui_exposures(
                 } else {
                     let Some(mapped) = binding.map.get(&source_value) else {
                         diagnostics.report(dropped(format!(
-                            "binding `{target}` has no map entry for `{source_value}` from `{}`",
-                            binding.source
+                            "binding `{target}` has no map entry for `{source_value}` from `{source}`"
                         )));
                         continue;
                     };
@@ -5590,7 +5676,7 @@ fn apply_runtime_ui_workspace_page_exposures(
             }
         } else {
             for (target, binding) in &page.bindings {
-                let Some(value) = exposure.properties.get(&binding.source) else {
+                let Some(value) = exposure.properties.get(binding.source_key().as_ref()) else {
                     continue;
                 };
                 let Some(source_value) = value.scalar_render() else {

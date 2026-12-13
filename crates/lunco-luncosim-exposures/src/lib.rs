@@ -44,6 +44,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod policy_projection;
+mod port_readouts;
 use policy_projection::{
     InputIdentity, ProjectionInput, RuntimeExposurePreparation, begin_preparation, on_twin_closed,
     submit_preparation,
@@ -70,6 +71,8 @@ impl Plugin for RuntimeExposuresPlugin {
             app.add_plugins(UsdPrimIndexPlugin);
         }
         install_exposure_state(app);
+        app.init_resource::<lunco_exposure_core::PortReadouts>()
+            .add_systems(Update, port_readouts::publish_port_readouts);
         app.add_systems(Startup, publish_initial_camera_exposure)
             .add_observer(on_camera_selection_status_changed)
             .add_observer(on_twin_closed)

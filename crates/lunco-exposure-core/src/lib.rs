@@ -6,3 +6,6 @@ pub use exposure::{
     EXPOSURE_UPDATE_HZ, EngineExposures, ExposureRefresh, ExposureState, ExposureSurface,
     ExposureValue, ExposureWriter,
 };
+
+pub mod port_readout;
+pub use port_readout::{PortReadoutRequest, PortReadouts};
