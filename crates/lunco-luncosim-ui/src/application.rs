@@ -331,9 +331,10 @@ FLAGS:
         --load-default-scene     Enable automatic default-scene loading for this run.
         --no-load-default-scene  Disable automatic default-scene loading for this run.
         --window-pos SPEC  Place the OS window, e.g. 1920x1080+0+0.
-        --validate PATH…   Pre-flight-check asset files (.mo/.usda/.sysml/.kerml/.wesl/.rhai):
-                         parse-only, no window/GPU/app. Prints a report and
-                         exits 0 (all ok) or 1 (any failed).
+        --validate PATH…   Pre-flight-check asset files (.mo/.usda/.sysml/.kerml/.wesl/.rhai)
+                         or a Twin folder (its namespaces and every loadable
+                         scene): parse-only, no window/GPU/app. Prints a report
+                         and exits 0 (all ok) or 1 (any failed).
 
 RECORDING:
         --record-offline <dir|out.mp4>

@@ -1,0 +1,8 @@
+name = "twin_scene_validation"
+version = "0.1.0"
+
+# `ValidateTwin` validates the default scene and every scene matched here;
+# `parts/` holds a referenced layer that is deliberately not a scene.
+[usd]
+default_scene = "runner.usda"
+scenes = ["scenes/*.usda"]

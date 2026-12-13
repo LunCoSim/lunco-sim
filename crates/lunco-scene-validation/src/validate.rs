@@ -198,14 +198,10 @@ pub(crate) fn validate_prepared_bytes(
             Ok(stage) => stage,
             Err(error) => return (report.error(format!("compose: {error}")), String::new()),
         };
-        let mut report = validate_usd_stage(report, &stage);
-        report.errors.extend(
-            recipe
-                .dependency_diagnostics
-                .iter()
-                .map(ToString::to_string),
+        return (
+            validate_composed_usd(reference, &stage, &recipe),
+            String::new(),
         );
-        return (report.finish(), String::new());
     }
     let text = match String::from_utf8(bytes) {
         Ok(text) => text,
@@ -329,6 +325,9 @@ pub struct TwinValidationReport {
     pub read_errors: Vec<String>,
     /// Structured policy findings, for callers that do not parse display lines.
     pub findings: Vec<TwinValidationFinding>,
+    /// Every loadable scene of the Twin, validated as `ValidateAsset` validates
+    /// one `.usda` file. A scene error fails the Twin report.
+    pub scenes: Vec<ValidationReport>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -350,6 +349,7 @@ fn twin_validation_error(
         collisions: Vec::new(),
         read_errors: Vec::new(),
         findings: Vec::new(),
+        scenes: Vec::new(),
     }
 }
 
@@ -394,12 +394,23 @@ pub fn validate_twin(reference: &str, requested_policy: &str) -> TwinValidationR
     };
     let snapshot = crate::twin_lint::inspect_twin(&twin);
     let findings = lunco_lint::run_lint("twin", crate::twin_lint::facts(&snapshot, policy));
+    let scenes = twin
+        .loadable_scenes()
+        .into_iter()
+        .map(|scene| {
+            let mut report =
+                validate_asset(&twin.root.join(&scene.relative_path).to_string_lossy());
+            report.path = scene.relative_path.to_string_lossy().replace('\\', "/");
+            report
+        })
+        .collect();
     finish_twin_report(
         reference,
         policy,
         snapshot,
         crate::twin_lint::TwinInspectionInput::capture(&twin).registry_errors,
         findings,
+        scenes,
     )
 }
 
@@ -409,6 +420,7 @@ pub(crate) fn finish_twin_report(
     snapshot: crate::twin_lint::TwinNamespaceSnapshot,
     registry_errors: Vec<String>,
     lint_findings: Vec<Diagnostic>,
+    scenes: Vec<ValidationReport>,
 ) -> TwinValidationReport {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -430,6 +442,20 @@ pub(crate) fn finish_twin_report(
     }
     errors.extend(registry_errors);
     errors.extend(snapshot.read_errors.iter().cloned());
+    for scene in &scenes {
+        errors.extend(
+            scene
+                .errors
+                .iter()
+                .map(|error| format!("scene {}: {error}", scene.path)),
+        );
+        warnings.extend(
+            scene
+                .warnings
+                .iter()
+                .map(|warning| format!("scene {}: {warning}", scene.path)),
+        );
+    }
     TwinValidationReport {
         path: reference.to_string(),
         twin: snapshot.twin,
@@ -442,6 +468,7 @@ pub(crate) fn finish_twin_report(
         collisions: snapshot.collisions,
         read_errors: snapshot.read_errors,
         findings,
+        scenes,
     }
 }
 
@@ -584,6 +611,23 @@ fn validate_modelica(reference: &str, path: &Path, text: &str) -> ValidationRepo
 }
 
 // ─── .usda ──────────────────────────────────────────────────────────────────
+
+/// The `ValidateAsset` checks of one composed USD stage, before its lint
+/// policy: the shared reader for single files and for the scenes of a Twin.
+pub(crate) fn validate_composed_usd(
+    reference: &str,
+    stage: &CanonicalStage,
+    recipe: &lunco_usd_compose::recipe::StageRecipe,
+) -> ValidationReport {
+    let mut report = validate_usd_stage(ValidationReport::new(reference, "usd"), stage);
+    report.errors.extend(
+        recipe
+            .dependency_diagnostics
+            .iter()
+            .map(ToString::to_string),
+    );
+    report.finish()
+}
 
 fn validate_usd_stage(mut report: ValidationReport, stage: &CanonicalStage) -> ValidationReport {
     let view = stage.view();
@@ -798,6 +842,23 @@ fn validate_rhai(reference: &str, text: &str) -> ValidationReport {
 pub fn run_cli(paths: &[String]) -> i32 {
     let mut failed = false;
     for p in paths {
+        if Path::new(p).is_dir() {
+            let report = validate_twin(p, "warn");
+            let verdict = if report.ok { "OK" } else { "FAIL" };
+            println!(
+                "{verdict}  {} (twin, {} scenes)",
+                report.path,
+                report.scenes.len()
+            );
+            for e in &report.errors {
+                println!("  error: {e}");
+            }
+            for w in &report.warnings {
+                println!("  warning: {w}");
+            }
+            failed |= !report.ok;
+            continue;
+        }
         let report = validate_asset(p);
         let verdict = if report.ok { "OK" } else { "FAIL" };
         println!("{verdict}  {} ({})", report.path, report.kind);

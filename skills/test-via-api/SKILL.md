@@ -594,7 +594,8 @@ curl -s -X POST http://127.0.0.1:4101/api/commands \
 ```
 
 Poll the returned `operation_id`; `ready.report` contains indexed entries,
-resolver scopes, collisions, source-read errors, and namespace findings. For a
+resolver scopes, collisions, source-read errors, namespace findings, and one
+`ValidateAsset` report per loadable scene in `scenes`. For a
 mounted browser Twin pass its stable `twin://<source-identity>` address instead
 of a native folder. For the active Twin after `OpenFolder`/`OpenTwin`, use
 `cmd("RunLint", #{scope: "twin", policy: "warn"})` and read

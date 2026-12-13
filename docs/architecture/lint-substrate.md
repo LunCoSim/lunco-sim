@@ -306,6 +306,16 @@ native directory/file URI, then uses the operation protocol above. Prepared
 source-read failures fail its report; namespace collision severity remains
 controlled by the authored policy.
 
+`ValidateTwin` (not Twin `RunLint`) also validates every loadable scene of the Twin — the
+`[usd] default_scene` plus each `.usda` matched by `[usd] scenes` (or the
+default `scenes/**`/`sim/scenes/**` globs) — exactly as `ValidateAsset`
+validates one `.usda`: composition, wheel and program-parameter checks, and the
+authored `lint.usd` policy. `report.scenes` holds one asset report per scene;
+each scene error also enters `report.errors` as `scene <path>: …` and fails the
+report. Layers outside the declared scenes are referenced content and are not
+validated as scenes. The production gate is
+`luncosim test --scene scenes/tests/twin_scene_validation/runner.usda`.
+
 Twin `RunLint` captures its exact Workspace Twin, live mount, lint revision,
 scene generation, and caller runtime context at dispatch. Its queued typed Ack
 identifies the requested scope revision. The deferred admission boundary checks

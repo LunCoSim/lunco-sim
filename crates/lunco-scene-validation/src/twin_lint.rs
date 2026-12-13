@@ -87,6 +87,8 @@ pub(crate) struct TwinInspectionInput {
     pub name: String,
     pub source_name: String,
     pub files: Vec<PathBuf>,
+    /// The Twin's loadable scenes, validated scene by scene by `ValidateTwin`.
+    pub scenes: Vec<PathBuf>,
     modelica_roots: Vec<PathBuf>,
     engine_tools: Vec<NamespaceEntry>,
     pub registry_errors: Vec<String>,
@@ -139,6 +141,11 @@ impl TwinInspectionInput {
             files: twin
                 .files()
                 .iter()
+                .map(|file| file.relative_path.clone())
+                .collect(),
+            scenes: twin
+                .loadable_scenes()
+                .into_iter()
                 .map(|file| file.relative_path.clone())
                 .collect(),
             modelica_roots: modelica_roots(twin),

@@ -208,6 +208,7 @@ impl PolicyPreparation {
         reference: &str,
         policy: &str,
         snapshot: TwinNamespaceSnapshot,
+        scenes: Vec<ValidationReport>,
         registry_errors: Vec<String>,
         revisions: &[ReadRevision],
     ) -> Result<PreparedTwinResult, String> {
@@ -219,12 +220,18 @@ impl PolicyPreparation {
         );
         match self.kind {
             QueryKind::Twin => {
+                // The same `lint.usd` policy `ValidateAsset` applies to one file.
+                let scenes = scenes
+                    .into_iter()
+                    .map(|scene| self.finish_asset(scene, ""))
+                    .collect();
                 let report = crate::validate::finish_twin_report(
                     reference,
                     policy,
                     snapshot,
                     registry_errors,
                     findings,
+                    scenes,
                 );
                 Ok(PreparedTwinResult::Query {
                     report: lunco_api_core::api_value_from_serializable(&report)
@@ -300,7 +307,10 @@ fn capture_fence(
             mount = Some((authority, twin.root.clone()));
         }
     }
-    let domains: &[&'static str] = if matches!(kind, QueryKind::Twin | QueryKind::TwinLint) {
+    // `ValidateTwin` also validates each loadable scene with the USD policy.
+    let domains: &[&'static str] = if kind == QueryKind::Twin {
+        &["twin", "usd"]
+    } else if kind == QueryKind::TwinLint {
         &["twin"]
     } else {
         &["modelica", "usd", "sysml", "wesl", "rhai"]
@@ -851,6 +861,7 @@ async fn prepare(
                     &reference,
                     &policy,
                     inspect_prepared_twin(&input, &prepared.sources),
+                    prepared_scenes(&input, &prepared.sources),
                     input.registry_errors,
                     &prepared.revisions,
                 )?),
@@ -891,6 +902,7 @@ async fn prepare(
                         &reference,
                         &policy,
                         inspect_prepared_twin(&input, &prepared.sources),
+                        prepared_scenes(&input, &prepared.sources),
                         input.registry_errors,
                         &prepared.revisions,
                     )?),
@@ -1144,6 +1156,8 @@ enum PreparedTwinSource {
     Usd {
         entries: Vec<crate::twin_lint::NamespaceEntry>,
         errors: Vec<String>,
+        /// For a loadable scene, its `ValidateAsset` report before lint policy.
+        scene: Option<ValidationReport>,
     },
 }
 struct PreparedTwinSources {
@@ -1320,13 +1334,31 @@ async fn prepare_twin_sources(
                         .iter()
                         .map(ToString::to_string)
                         .collect::<Vec<_>>();
+                    let scene_path = input
+                        .scenes
+                        .contains(relative)
+                        .then(|| relative.to_string_lossy().replace('\\', "/"));
+                    let scene;
                     match lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe) {
                         Ok(stage) => {
-                            crate::twin_lint::inspect_usd_stage(&stage, relative, &mut entries)
+                            crate::twin_lint::inspect_usd_stage(&stage, relative, &mut entries);
+                            scene = scene_path.map(|path| {
+                                crate::validate::validate_composed_usd(&path, &stage, &recipe)
+                            });
                         }
-                        Err(error) => errors.push(format!("{}: {error}", relative.display())),
+                        Err(error) => {
+                            errors.push(format!("{}: {error}", relative.display()));
+                            scene = scene_path.map(|path| {
+                                ValidationReport::new(&path, "usd")
+                                    .error(format!("compose: {error}"))
+                            });
+                        }
                     }
-                    Ok(PreparedTwinSource::Usd { entries, errors })
+                    Ok(PreparedTwinSource::Usd {
+                        entries,
+                        errors,
+                        scene,
+                    })
                 }
                 None => {
                     let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
@@ -1355,6 +1387,29 @@ async fn prepare_twin_sources(
         .sort_by(|left, right| (&left.path, &left.cid).cmp(&(&right.path, &right.cid)));
     Ok(prepared)
 }
+/// The scene reports prepared for `input`'s loadable scenes, in its order. A
+/// scene whose source could not be read is a failed report.
+fn prepared_scenes(
+    input: &TwinInspectionInput,
+    sources: &HashMap<PathBuf, Result<PreparedTwinSource, String>>,
+) -> Vec<ValidationReport> {
+    input
+        .scenes
+        .iter()
+        .map(|relative| {
+            let path = relative.to_string_lossy().replace('\\', "/");
+            match sources.get(relative) {
+                Some(Ok(PreparedTwinSource::Usd {
+                    scene: Some(scene), ..
+                })) => scene.clone(),
+                Some(Err(error)) => ValidationReport::new(&path, "usd").error(error.clone()),
+                _ => ValidationReport::new(&path, "usd")
+                    .error("the scene source was not prepared".to_owned()),
+            }
+        })
+        .collect()
+}
+
 fn inspect_prepared_twin(
     input: &TwinInspectionInput,
     sources: &HashMap<PathBuf, Result<PreparedTwinSource, String>>,
@@ -1373,6 +1428,7 @@ fn inspect_prepared_twin(
             Some(Ok(PreparedTwinSource::Usd {
                 entries: prepared_entries,
                 errors: prepared_errors,
+                ..
             })) => {
                 entries.extend(prepared_entries.iter().cloned());
                 errors.extend(prepared_errors.iter().cloned());

@@ -528,6 +528,52 @@ impl Twin {
         &self.files
     }
 
+    /// The indexed files that are loadable scenes: `.usda` files matching the
+    /// `[usd] scenes` globs (or [`DEFAULT_SCENE_GLOBS`]), the declared
+    /// `default_scene`, and, for a folder without `twin.toml`, USD files at its
+    /// root. The order follows [`files`](Self::files).
+    pub fn loadable_scenes(&self) -> Vec<&FileEntry> {
+        let globs: Vec<String> = self
+            .manifest
+            .as_ref()
+            .and_then(|manifest| manifest.usd.as_ref())
+            .and_then(|usd| usd.scenes.clone())
+            .unwrap_or_else(|| {
+                DEFAULT_SCENE_GLOBS
+                    .iter()
+                    .map(|g| (*g).to_owned())
+                    .collect()
+            });
+        let default_scene = self
+            .manifest
+            .as_ref()
+            .and_then(|manifest| manifest.usd.as_ref())
+            .and_then(|usd| usd.default_scene.as_deref())
+            .map(|path| path.replace('\\', "/"));
+        let is_usd = |rel: &str| {
+            matches!(
+                Path::new(&rel.to_ascii_lowercase())
+                    .extension()
+                    .and_then(|extension| extension.to_str()),
+                Some("usda" | "usdc" | "usd")
+            )
+        };
+        self.files
+            .iter()
+            .filter(|file| {
+                let Some(rel) = file.relative_path.to_str() else {
+                    return false;
+                };
+                let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
+                (rel.ends_with(".usda") && globs.iter().any(|glob| glob_matches(glob, &rel)))
+                    || (default_scene.as_deref() == Some(rel.as_str()) && is_usd(&rel))
+                    || (self.manifest.is_none()
+                        && file.relative_path.components().count() == 1
+                        && is_usd(&rel))
+            })
+            .collect()
+    }
+
     /// Discover the indexed parent directories for files with `extension`.
     ///
     /// The result is the smallest deterministic set of relative directories

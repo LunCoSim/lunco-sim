@@ -8339,7 +8339,6 @@ dependencies = [
  "lunco-settings",
  "lunco-storage",
  "lunco-twin",
- "lunco-usd-core",
  "lunco-workspace",
  "mime_guess2",
  "serde",

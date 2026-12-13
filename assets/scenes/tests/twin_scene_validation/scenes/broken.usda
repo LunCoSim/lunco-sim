@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "Broken"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "Broken"
+{
+    def Cube "Panel"
+    {
+        custom bool physics:collisionEnabled = true
+    }
+}

@@ -92,7 +92,9 @@ query("ValidateTwin", #{path: "/work/rover-twin", policy: "error"});
 ```
 
 Retain the returned `operation_id` and poll `ValidateTwin` with only that ID.
-Read `ready.report`; `failed.diagnostic` is terminal. Mounted browser callers
+Read `ready.report`; `failed.diagnostic` is terminal. `report.scenes` holds
+the `ValidateAsset` report of every loadable scene, and a scene error fails the
+Twin report. Mounted browser callers
 use the current assigned `twin://<authority>` instead of a native folder. See
 [validate-assets](../validate-assets/SKILL.md#api--against-a-running-luncosim).
 

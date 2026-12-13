@@ -39,6 +39,10 @@ verification cases).
   requirements/system.sysml
 ```
 
+A directory path is validated as a Twin, like `ValidateTwin` with the `warn`
+policy: namespaces plus every loadable scene, printed as
+`OK|FAIL  <folder> (twin, N scenes)` with `scene <path>:` error lines.
+
 The flag is intercepted in `crates/lunco-luncosim/src/bin/luncosim.rs`
 **before** the Bevy `App` is built, and the process `exit`s — nothing is
 rendered, no window opens, no port is bound. Run it anywhere, any time.
@@ -127,10 +131,11 @@ Runtime `ready.report` contains this shape; native CLI reports use it directly.
 passed, *not* the resolved disk path — if you need to know which file was read,
 pass an unambiguous one.
 
-### Twin-wide namespace pre-flight
+### Twin-wide pre-flight
 
 Use `ValidateTwin` when the question spans the complete Twin rather than one
-file. It reads the indexed Twin folder and compares only names that share a
+file. It reads the indexed Twin folder, validates its loadable scenes, and
+compares only names that share a
 real resolver namespace and scope. The report includes each entry's owner,
 source, domain, scope, and resolution rule, plus the complete collision group.
 Equal names in independent Modelica roots, asset directories, or USD stages are
@@ -151,6 +156,16 @@ Poll its returned operation ID using the same protocol as `ValidateAsset`.
 prepared report. The query does not rename files or choose a winner. Its Rhai policy
 is `assets/scripting/policy/lint_twin.rhai`, so a running session can replace
 `lint.twin` for the next explicit check.
+
+`ValidateTwin` also validates every loadable scene of the Twin — the
+`[usd] default_scene` plus each `.usda` matched by `[usd] scenes` (or the
+default `scenes/**`/`sim/scenes/**` globs) — exactly as `ValidateAsset`
+validates one `.usda`: composition, wheel and program-parameter checks, and the
+authored `lint.usd` policy. `report.scenes` holds one asset report per scene;
+each scene error also enters `report.errors` as `scene <path>: …` and fails the
+report. Layers outside the declared scenes are referenced content and are not
+validated as scenes. The production gate is
+`luncosim test --scene scenes/tests/twin_scene_validation/runner.usda`.
 
 Workspace Twin opens tolerate unknown `twin.toml` fields and publish a
 `TWIN_MANIFEST_UNKNOWN_FIELDS` Warning to Recent Events and telemetry. Unknown
