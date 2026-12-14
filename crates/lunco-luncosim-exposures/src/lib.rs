@@ -44,6 +44,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod policy_projection;
+mod chart_feeds;
 mod port_readouts;
 use policy_projection::{
     InputIdentity, ProjectionInput, RuntimeExposurePreparation, begin_preparation, on_twin_closed,
@@ -72,7 +73,10 @@ impl Plugin for RuntimeExposuresPlugin {
         }
         install_exposure_state(app);
         app.init_resource::<lunco_exposure_core::PortReadouts>()
-            .add_systems(Update, port_readouts::publish_port_readouts);
+            .add_systems(Update, port_readouts::publish_port_readouts)
+            .init_resource::<lunco_exposure_core::ChartFeeds>()
+            .add_systems(Update, chart_feeds::feed_charts)
+            .add_observer(chart_feeds::record_chart_markers);
         app.add_systems(Startup, publish_initial_camera_exposure)
             .add_observer(on_camera_selection_status_changed)
             .add_observer(on_twin_closed)

@@ -40,28 +40,34 @@ enum Reading {
     Missing(String),
 }
 
+/// The live entity of `prim` in the mounted scene `root`, or why there is none.
+pub(crate) fn resolve_live_prim(
+    world: &World,
+    root: Option<Entity>,
+    prim: &str,
+) -> Result<Entity, String> {
+    let root = root.ok_or_else(|| "no scene is mounted".to_owned())?;
+    let stage = world
+        .get::<UsdPrimPath>(root)
+        .map(|prim| prim.stage_handle.id())
+        .ok_or_else(|| "the mounted scene has no USD stage".to_owned())?;
+    let index = world
+        .get_resource::<UsdPrimIndex>()
+        .ok_or_else(|| "the USD prim index is not installed".to_owned())?;
+    index
+        .unique_live_prim(world, stage, Some(root), prim)?
+        .ok_or_else(|| "the active scene has no such prim".to_owned())
+}
+
 fn read(
     world: &World,
     registry: &PortRegistry,
     root: Option<Entity>,
     request: &PortReadoutRequest,
 ) -> Reading {
-    let Some(root) = root else {
-        return Reading::Missing("no scene is mounted".to_owned());
-    };
-    let Some(stage) = world
-        .get::<UsdPrimPath>(root)
-        .map(|prim| prim.stage_handle.id())
-    else {
-        return Reading::Missing("the mounted scene has no USD stage".to_owned());
-    };
-    let Some(index) = world.get_resource::<UsdPrimIndex>() else {
-        return Reading::Missing("the USD prim index is not installed".to_owned());
-    };
-    let entity = match index.unique_live_prim(world, stage, Some(root), &request.prim) {
-        Ok(Some(entity)) => entity,
-        Ok(None) => return Reading::Missing("the active scene has no such prim".to_owned()),
-        Err(error) => return Reading::Missing(error),
+    let entity = match resolve_live_prim(world, root, &request.prim) {
+        Ok(entity) => entity,
+        Err(reason) => return Reading::Missing(reason),
     };
     let infos =
         registry.entity_port_infos_for_names(world, entity, std::slice::from_ref(&request.port));

@@ -132,6 +132,7 @@ simulation. Choose the owner by what the value is:
 | Option lists and rows | Twin data source | `SetRuntimeUiDataSource` |
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
 | A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
+| Recent history of a recorded signal | A manifest chart | `charts` + `<chart tag:ui_chart="id">`, `InspectRuntimeUiCharts` |
 
 Screen values are typed, never JSON: from Rhai pass
 `#{ Text: "soil" }`, `#{ Number: 4.25 }`, `#{ Bool: true }` or
@@ -145,6 +146,15 @@ shown for another Twin and are dropped on `TwinClosed`. A screen action is
 handled in Rhai (`runtime.ui.action`) and only sets values, so opening a
 dropdown or switching a tab never touches the simulation.
 `assets/scenarios/tests/runtime_ui_values.rhai` is the reference test.
+
+Charts read history the signal registry already records; do not copy samples
+into screen values. Declare the chart in the manifest (prim, signal, label,
+window, optional reference line, event markers and axis limits) and place
+`<chart tag:ui_chart="id" tag:class="...">`; style the chart as a column with a
+size, plus `chart-legend`, `chart-series` and `chart-axis`. The plot is drawn on
+the GPU and resizes with its node. See "Charts" in
+`docs/architecture/runtime-authored-ui.md`;
+`assets/scenarios/tests/runtime_ui_chart.rhai` is the reference test.
 
 ## User visibility
 

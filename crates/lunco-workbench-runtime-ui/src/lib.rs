@@ -26,6 +26,7 @@ mod diagnostics;
 mod select;
 mod ui_probe;
 mod values;
+mod chart;
 pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDiagnostics};
 pub use values::{
     ClearRuntimeUiValues, InspectRuntimeUiValues, RuntimeUiValue, RuntimeUiValues,
@@ -1402,6 +1403,9 @@ pub struct RuntimeUiSurfaceDefinition {
     /// action dispatch. The runtime does not know what the options represent.
     #[serde(default)]
     pub dropdowns: Vec<RuntimeUiDropdownDefinition>,
+    /// Signal charts; a `<chart tag:ui_chart="id">` element draws each one.
+    #[serde(default)]
+    pub charts: Vec<RuntimeUiChartDefinition>,
     /// Compose one authored page at a time inside this stable surface root.
     /// The shell template owns the tab controls and must include a node with
     /// `id` equal to `workspace.host`; each page remains a separate Twin HTML
@@ -1627,6 +1631,49 @@ pub struct RuntimeUiDataSourceDefinition {
     pub key: String,
 }
 
+/// A chart of recent signal history, drawn by `<chart tag:ui_chart="id">`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartDefinition {
+    pub id: String,
+    /// Seconds of simulation time shown, ending at the newest sample.
+    pub window_s: f64,
+    /// One to four series; they share the chart's unit.
+    pub series: Vec<RuntimeUiChartSeriesDefinition>,
+    /// A horizontal line at a fixed value, in the series' unit.
+    #[serde(default)]
+    pub reference: Option<RuntimeUiChartReference>,
+    /// Telemetry event names drawn as vertical markers when they occur.
+    #[serde(default)]
+    pub markers: Vec<String>,
+    /// Fixed axis limits; omitted limits follow the visible data.
+    #[serde(default)]
+    pub y_min: Option<f64>,
+    #[serde(default)]
+    pub y_max: Option<f64>,
+}
+
+/// One charted signal: the prim that records it and its signal path.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartSeriesDefinition {
+    pub prim: String,
+    pub signal: String,
+    pub label: String,
+    /// Theme colour: `accent`, `ok`, `caution`, `danger`, `text` or `muted`.
+    /// Omitted, series take `accent`, `ok`, `caution` and `danger` in order.
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// A labelled horizontal reference line.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartReference {
+    pub value: f64,
+    pub label: String,
+}
+
 /// Generic dropdown mechanics for an authored runtime surface.
 ///
 /// `width_source` and `max_height_source` name text or numeric exposure
@@ -1829,9 +1876,10 @@ impl RuntimeUiManifest {
                     || !surface.collections.is_empty()
                     || !surface.data_sources.is_empty()
                     || !surface.dropdowns.is_empty()
+                    || !surface.charts.is_empty()
                 {
                     return Err(format!(
-                        "workspace `{}` must declare bindings, collections, data sources, and dropdowns on its pages",
+                        "workspace `{}` must declare bindings, collections, data sources, and dropdowns on its pages; charts belong to a surface without a workspace",
                         surface.id
                     ));
                 }
@@ -2141,6 +2189,7 @@ impl RuntimeUiManifest {
                     ));
                 }
             }
+            chart::validate_charts(&surface.id, &surface.charts)?;
             let mut dropdown_ids = HashSet::new();
             let mut dropdown_sources = HashSet::new();
             for dropdown in &surface.dropdowns {
@@ -2386,6 +2435,7 @@ impl Plugin for RuntimeUiPlugin {
         select::install(app);
         ui_probe::install(app);
         values::install(app);
+        chart::install(app);
         app.init_resource::<RemSize>()
             .add_systems(Update, sync_runtime_rem_size);
         app.add_systems(Startup, register_runtime_hud_menu)

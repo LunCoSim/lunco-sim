@@ -25,7 +25,7 @@ The shipped contract deliberately uses the smallest stable subset:
 
 | Capability | Runtime contract |
 |---|---|
-| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>`, and authored row templates |
+| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>`, signal `<chart>`, and authored row templates |
 | HUI events | semantic `on_press` callbacks, including Rhai-authored `tag:action` values and typed `tag:*` parameters; `on_enter`, `on_exit`, `on_spawn`, and `on_change` remain available for a tested surface-specific need |
 | Flair styling | authored `#id` selectors, flex/limited grid layout, overflow clipping, custom properties, transitions, animations, media queries, and bundled font imports where supported by the current Bevy style components |
 | LunCo bridge | revision-gated typed exposures, Rhai-owned view models, keyed collections, retained scrolling, explicit placement, and typed command/event dispatch |
@@ -725,6 +725,46 @@ and the form's fields. The list is drawn with retained nodes and styled by the
 surface's stylesheet through `select`, `select-label`, `select-chevron`,
 `select-popup`, `select-option` and `selected`.
 
+### Charts
+
+`<chart tag:ui_chart="id">` draws recent signal history. The surface manifest
+declares each chart under `charts`:
+
+```json
+{ "id": "height", "window_s": 20,
+  "series": [ { "prim": "/Scene/Probe", "signal": "position.y", "label": "Height", "color": "accent" } ],
+  "reference": { "value": 40, "label": "Release check" },
+  "markers": [ "probe.mark" ], "y_min": 0 }
+```
+
+A chart has one to four series, each a prim path and a recorded signal path
+from the signal registry (`ListSignals`), and a window of simulation seconds
+ending at the newest sample. Series share the chart's unit. `color` names a
+theme colour (`accent`, `ok`, `caution`, `danger`, `text`, `muted`).
+`reference` draws a dashed horizontal line. `markers` names telemetry events
+(`emit(...)` in Rhai) that are drawn as vertical lines at their simulation time.
+`y_min`/`y_max` fix axis limits; omitted ones follow the visible data and the
+reference. A surface with a workspace declares no charts.
+
+The surface asks `ChartFeeds` (`lunco-exposure-core`) for the series. The
+application feeder (`lunco-luncosim-exposures`) resolves each prim in the
+mounted scene, snapshots its history when the requests, scene or recorded
+signals change (at most at the exposure cadence) and decimates it on the async
+compute pool to at most 256 points that keep each bucket's minimum and maximum.
+The plot is one `MaterialNode` drawn by `assets/shaders/runtime_ui_chart.wesl`:
+lines, gaps for non-finite samples, a grid, the reference line and markers, so
+it resizes with its node and costs one draw call. The legend and the axis
+labels (the top and bottom of the axis with the unit, and the window) are text
+nodes. The stylesheet lays out the chart (`flex-direction: column` and a size)
+and styles `chart-legend`, `chart-series`, `chart-reference`, `chart-plot` and
+`chart-axis` (`chart-axis-max`, `chart-axis-min`, `chart-axis-span`); series
+and the reference line colour their own legend entries. A series whose prim or signal is missing raises
+`binding-source-missing`, and one in another unit `value-dropped`; neither is
+drawn. `InspectRuntimeUiCharts` reports what each chart shows. The editor scene
+test `scenes/tests/runtime_ui_chart/runner.usda`
+(`assets/scenarios/tests/runtime_ui_chart.rhai`) checks a falling probe, the
+negative cases, resizing and the frame time with six charts.
+
 ### Twin-authored tabbed workspaces
 
 Use a manifest `workspace` on one runtime surface when several page templates
@@ -1136,8 +1176,9 @@ surface, kind and subject, naming the surface, the authored file and the
 reason. The kinds are a template or stylesheet that fails to load (a CSS error
 fails the stylesheet load, so the surface never half-applies a style), a failed
 projection policy, a Twin surface whose namespace nothing publishes once the
-scene has mounted and settled, and a bound value that is dropped because it is
-not a scalar or has no `map` entry. A new entry is raised once in Recent Events
+scene has mounted and settled, a binding or chart series whose source is
+missing, and a bound value or chart series that is dropped because it is
+not a scalar, has no `map` entry or is in another unit than its chart. A new entry is raised once in Recent Events
 under the `runtime-ui` source; a known entry only takes its current reason, so a
 changing value does not raise it again. There is no on-screen notice. The
 current set is projected into `RuntimeDiagnostics` under the `runtime-ui`

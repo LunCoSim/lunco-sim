@@ -207,7 +207,7 @@ impl SceneSettlement<'_, '_> {
     /// the scene transition has committed, the scene is mounted, its exposures
     /// are published once, no readiness work is pending and the scene's
     /// programs have had one simulation tick to publish.
-    fn settled(&mut self) -> bool {
+    pub(crate) fn settled(&mut self) -> bool {
         if !self.committed() {
             *self.committed_at = None;
             return false;

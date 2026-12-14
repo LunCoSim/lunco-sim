@@ -1,0 +1,14 @@
+<template>
+  <property name="title">waiting</property>
+  <node id="board">
+    <text id="board-title">{title}</text>
+    <node id="grid">
+      <chart id="chart-height" tag:ui_chart="height" tag:class="probe-chart" />
+      <chart id="chart-speed" tag:ui_chart="speed" tag:class="probe-chart" />
+      <chart id="chart-fall-rate" tag:ui_chart="fall-rate" tag:class="probe-chart" />
+      <chart id="chart-pair" tag:ui_chart="pair" tag:class="probe-chart" />
+      <chart id="chart-mixed" tag:ui_chart="mixed" tag:class="probe-chart" />
+      <chart id="chart-missing" tag:ui_chart="missing" tag:class="probe-chart" />
+    </node>
+  </node>
+</template>

@@ -11,3 +11,8 @@ pub mod port_readout;
 pub use port_readout::{PortReadoutRequest, PortReadouts};
 pub mod held;
 pub use held::{HeldProperties, HeldValues};
+pub mod chart_feed;
+pub use chart_feed::{
+    CHART_MAX_MARKERS, CHART_MAX_POINTS, ChartFeeds, ChartSeries, ChartSeriesRequest,
+    decimate_chart_samples,
+};
