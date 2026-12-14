@@ -1,7 +1,7 @@
 # Classroom onboarding: Lunar Rover Lab
 
 Lunar Rover Lab is the default first activity for a workshop participant.
-Choose **Scenarios → Start Here → Lunar Rover Lab**. The welcome screen offers
+Choose **Scenarios → Tutorials → Start Here → Lunar Rover Lab**. The welcome screen offers
 **Open Example Mission "Crater Cup"** to watch the mine, refinery and launchpad
 operate together, or **Open Twin** to choose a project. Click a tank for live
 readings, drive the camera rover or try the timed jump.
