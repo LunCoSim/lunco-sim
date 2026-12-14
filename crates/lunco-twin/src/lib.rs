@@ -65,6 +65,7 @@ mod document_kind_registry;
 mod error;
 mod file_kind;
 mod manifest;
+mod settings_schema;
 
 #[cfg(feature = "bevy")]
 pub use document_kind_registry::DocumentKindRegistryPlugin;
@@ -76,6 +77,10 @@ pub use manifest::{
     ModelicaManifest, NativePluginManifest, RESULTS_DIR_NAME, SysmlManifest, TwinChildRef,
     TwinManifest, TwinSettingValue, UsdManifest, VerificationCase, VerificationManifest,
     glob_matches,
+};
+pub use settings_schema::{
+    __inventory, TwinSettingDeclaration, TwinSettingKind, TwinSettingProblem, check_twin_settings,
+    declared_twin_setting, declared_twin_settings,
 };
 
 // Re-export lunco-doc and lunco-storage so downstream crates don't need

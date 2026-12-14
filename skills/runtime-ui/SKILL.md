@@ -118,6 +118,10 @@ Project-owned visibility policy belongs in the active Twin manifest's generic
 input visualisation, and window preferences in `lunco-settings`. Missing Twin
 keys use the surface's authored default, so Rust does not grow a field for
 each new preference.
+A value of the wrong type for a surface or page `setting` (boolean) or a
+workspace `selection_setting` (text) is reported by the Twin settings check
+(`twin-setting-wrong-type`, in Recent Events and `GetDiagnostics`); see
+`docs/architecture/13-twin-and-workflow.md`.
 
 ## Where UI state lives
 

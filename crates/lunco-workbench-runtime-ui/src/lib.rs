@@ -2453,6 +2453,12 @@ impl Plugin for RuntimeUiPlugin {
         app.world_mut()
             .resource_mut::<UiPickingSettings>()
             .require_markers = true;
+        // Twins are checked for misspelled settings only after this owner
+        // has published the keys their runtime UI manifests read.
+        app.init_resource::<lunco_workspace::settings_check::TwinSettingDeclarations>();
+        app.world_mut()
+            .resource_mut::<lunco_workspace::settings_check::TwinSettingDeclarations>()
+            .expect_provider(TWIN_SETTINGS_PROVIDER);
         // The operator's interface scale reaches Bevy UI as `UiScale` before
         // any placement or layout of this frame reads it.
         app.add_systems(PreUpdate, sync_ui_scale_from_interface_scale);
@@ -4272,6 +4278,7 @@ fn admit_runtime_ui_manifest(
     event: On<JsonAssetScopeChanged>,
     workspace: Option<Res<WorkspaceResource>>,
     mut state: ResMut<RuntimeUiManifestState>,
+    mut settings: ResMut<lunco_workspace::settings_check::TwinSettingDeclarations>,
 ) {
     let scope = event.event();
     if let Some(id) = scope.twin_id {
@@ -4340,11 +4347,53 @@ fn admit_runtime_ui_manifest(
         }
         Ok(selected)
     })();
+    // The Twin settings check needs the keys this manifest names.
+    match &result {
+        Ok(manifest) => settings.declare(
+            TWIN_SETTINGS_PROVIDER,
+            scope.twin_id,
+            manifest
+                .as_ref()
+                .map(manifest_setting_keys)
+                .unwrap_or_default(),
+            true,
+        ),
+        Err(_) => settings.declare(TWIN_SETTINGS_PROVIDER, scope.twin_id, Vec::new(), false),
+    }
     state.scopes.insert(scope.twin_id, result);
     state.revision += 1;
     if scope.twin_id.is_none() {
         state.application_revision = state.revision;
     }
+}
+
+/// Provider name of the runtime UI in the Twin settings check.
+const TWIN_SETTINGS_PROVIDER: &str = "runtime-ui";
+
+/// The `[settings]` keys a manifest reads: surface and page switches are
+/// booleans, a workspace page selection is text.
+fn manifest_setting_keys(
+    manifest: &RuntimeUiManifest,
+) -> Vec<(String, lunco_twin::TwinSettingKind)> {
+    use lunco_twin::TwinSettingKind::{Bool, Text};
+    let mut keys = Vec::new();
+    for surface in &manifest.surfaces {
+        keys.extend(surface.setting.iter().map(|key| (key.clone(), Bool)));
+        if let Some(workspace) = &surface.workspace {
+            keys.extend(
+                workspace
+                    .selection_setting
+                    .iter()
+                    .map(|key| (key.clone(), Text)),
+            );
+            for page in &workspace.pages {
+                keys.extend(page.setting.iter().map(|key| (key.clone(), Bool)));
+            }
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    keys
 }
 
 fn retire_runtime_ui_manifest(event: On<TwinClosed>, mut state: ResMut<RuntimeUiManifestState>) {

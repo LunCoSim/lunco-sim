@@ -230,6 +230,7 @@ impl Plugin for WorkspacePlugin {
         app.init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::CommandResults>();
         crate::scene_settings::install(app);
+        crate::settings_check::install(app);
         app.init_resource::<WorkspaceResource>()
             .add_observer(on_register_document)
             .add_observer(on_unregister_document)

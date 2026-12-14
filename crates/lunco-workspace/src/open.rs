@@ -99,23 +99,21 @@ fn on_set_twin_setting(
     pending: Res<PendingTwinOpens>,
 ) -> Result<lunco_core::CommandOutcome, String> {
     let event = trigger.event();
-    if event.key == crate::scene_settings::SCENE_LOAD_DEFAULT_KEY
-        && !matches!(&event.value, TwinSettingInput::Bool(_))
-    {
-        let error = "scene.load_default must be a boolean";
-        warn!("SetTwinSetting rejected: {error}");
-        return Ok(lunco_core::CommandOutcome::Rejected(
-            lunco_command_contracts::Reject::InvalidOp(error.into()),
-        ));
-    }
-    if event.key == crate::FINITE_WORLD_ESCAPE_GUARD_KEY
-        && !matches!(&event.value, TwinSettingInput::Bool(_))
-    {
-        let error = format!("{} must be a boolean", crate::FINITE_WORLD_ESCAPE_GUARD_KEY);
-        warn!("SetTwinSetting rejected: {error}");
-        return Ok(lunco_core::CommandOutcome::Rejected(
-            lunco_command_contracts::Reject::InvalidOp(error),
-        ));
+    // A key an engine owner declared takes only its declared type.
+    if let Some(declaration) = lunco_twin::declared_twin_setting(&event.key) {
+        let found = lunco_twin::TwinSettingKind::of(&into_twin_setting(event.value.clone()));
+        if found != declaration.kind {
+            let error = format!(
+                "{} must be {}, found {}",
+                event.key,
+                declaration.kind.name(),
+                found.name()
+            );
+            warn!("SetTwinSetting rejected: {error}");
+            return Ok(lunco_core::CommandOutcome::Rejected(
+                lunco_command_contracts::Reject::InvalidOp(error),
+            ));
+        }
     }
     if event.key == crate::TELEMETRY_MAX_CHANNELS_KEY
         && !matches!(&event.value, TwinSettingInput::Integer(value) if *value > 0)

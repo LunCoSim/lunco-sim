@@ -192,6 +192,19 @@ fn facts(layout: &WorkbenchLayout, revision: &Revision) -> HookValue {
     ])
 }
 
+lunco_twin::declare_twin_setting! {
+    key: "ui.hide_app_tabs",
+    kind: Bool,
+    owner: "lunco-workbench",
+    description: "Hide the application perspective tabs.",
+}
+lunco_twin::declare_twin_setting! {
+    key: "ui.status_bar",
+    kind: Bool,
+    owner: "lunco-workbench",
+    description: "Show the workbench status bar (default true).",
+}
+
 /// A scalar Boolean from the active Twin's `[settings]`, when it sets one.
 pub(crate) fn twin_flag(
     workspace: Option<&lunco_workspace::WorkspaceResource>,

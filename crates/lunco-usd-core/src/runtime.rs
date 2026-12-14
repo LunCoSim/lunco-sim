@@ -2,6 +2,21 @@
 
 /// Twin-manifest key controlling persistence of generated USD runtime edits.
 pub const RUNTIME_PERSISTENCE_SETTING: &str = "usd.runtime_persistence";
+lunco_twin::declare_twin_setting! {
+    key: RUNTIME_PERSISTENCE_SETTING,
+    kind: Bool,
+    owner: "lunco-usd-core",
+    description: "Load the Twin's saved runtime state when its scene opens.",
+}
+
+// Read by the shipped `editor_workflow` Rhai tool, not by Rust; declared here,
+// beside the other `usd` key, so the settings check knows the `usd` namespace.
+lunco_twin::declare_twin_setting! {
+    key: "usd.editor_autosave",
+    kind: Bool,
+    owner: "assets/scripting/tools/editor_workflow.rhai",
+    description: "Save the authored document after each reviewed editor workflow checkpoint.",
+}
 
 /// Read the runtime-persistence policy from one Twin manifest.
 ///

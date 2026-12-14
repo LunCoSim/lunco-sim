@@ -5,6 +5,21 @@ use bevy::prelude::*;
 use lunco_render::{RenderingBackend, TwinRendererOverride};
 use lunco_workspace::{TwinSettingValue, WorkspaceResource};
 
+const RENDER_BACKEND_SETTING: &str = "render.backend";
+const RENDER_SAMPLES_SETTING: &str = "render.samples_per_pixel";
+lunco_twin::declare_twin_setting! {
+    key: RENDER_BACKEND_SETTING,
+    kind: Text,
+    owner: "lunco-luncosim-ui",
+    description: "Rendering backend for this Twin, overriding the user preference.",
+}
+lunco_twin::declare_twin_setting! {
+    key: RENDER_SAMPLES_SETTING,
+    kind: Integer,
+    owner: "lunco-luncosim-ui",
+    description: "Path-tracing samples per pixel for this Twin (a positive integer).",
+}
+
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<TwinRendererOverride>()
         .add_systems(PreUpdate, project_active_twin_renderer);
@@ -23,7 +38,7 @@ fn project_active_twin_renderer(
         .and_then(|id| workspace.twin(id))
         .and_then(|twin| twin.manifest.as_ref());
     if let Some(manifest) = manifest {
-        match manifest.setting("render.backend") {
+        match manifest.setting(RENDER_BACKEND_SETTING) {
             None => {}
             Some(TwinSettingValue::Text(value)) => match RenderingBackend::parse(value) {
                 Ok(value) => next.backend = Some(value),
@@ -31,7 +46,7 @@ fn project_active_twin_renderer(
             },
             Some(_) => next.error = Some("Twin render.backend must be text".into()),
         }
-        match manifest.setting("render.samples_per_pixel") {
+        match manifest.setting(RENDER_SAMPLES_SETTING) {
             None => {}
             Some(TwinSettingValue::Integer(value)) => match u32::try_from(*value) {
                 Ok(value) if value > 0 => next.samples_per_pixel = Some(value),

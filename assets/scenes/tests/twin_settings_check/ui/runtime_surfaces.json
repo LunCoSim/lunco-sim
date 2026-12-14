@@ -1,0 +1,14 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "settings-panel",
+      "title": "Settings panel",
+      "template": "ui/panel.html",
+      "stylesheet": "ui/panel.css",
+      "namespace": "settings-panel",
+      "setting": "ui.status_bars",
+      "placement": { "mode": "viewport" }
+    }
+  ]
+}

@@ -8,6 +8,12 @@ use std::path::{Path, PathBuf};
 
 /// Twin manifest key for the automatic-loading override.
 pub const SCENE_LOAD_DEFAULT_KEY: &str = "scene.load_default";
+lunco_twin::declare_twin_setting! {
+    key: SCENE_LOAD_DEFAULT_KEY,
+    kind: Bool,
+    owner: "lunco-workspace",
+    description: "Load the Twin's default scene when the Twin opens.",
+}
 const SCENE_SECTION: &str = "scene";
 const LOAD_DEFAULT_FIELD: &str = "load_default";
 

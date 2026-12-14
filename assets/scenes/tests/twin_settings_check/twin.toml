@@ -1,0 +1,20 @@
+name = "Twin settings check"
+version = "0.1.0"
+
+[usd]
+default_scene = "runner.usda"
+
+# `telemetry.max_chanels` misspells a key in a namespace the engine owns, and
+# `ui.status_bar` has the wrong type: both are reported. The other keys are
+# valid: `ui.staus_bar` is in `ui`, which runtime UI manifests share with the
+# engine; `ui.camera_status` is read by the application's runtime UI manifest,
+# `ui.status_bars` by this Twin's; `soil.irrigation` is in the Twin's own
+# namespace; `telemetry.max_channels` is a declared integer.
+[settings]
+"telemetry.max_chanels" = 100
+"ui.staus_bar" = true
+"ui.status_bar" = "yes"
+"ui.camera_status" = true
+"ui.status_bars" = true
+"soil.irrigation" = true
+"telemetry.max_channels" = 5000

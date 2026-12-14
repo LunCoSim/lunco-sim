@@ -49,6 +49,7 @@ pub mod recents;
 pub mod rename;
 pub mod scene_settings;
 pub mod session;
+pub mod settings_check;
 pub mod telemetry_settings;
 pub mod twin_data;
 pub mod ui_settings;
@@ -77,7 +78,9 @@ pub use ui_settings::ProjectUiSettings;
 
 pub use lunco_doc::{DocumentId, DocumentOrigin};
 pub use lunco_storage::StorageHandle;
-pub use lunco_twin::{DocumentKindId, FileKind, Twin, TwinMode, TwinSettingValue};
+pub use lunco_twin::{
+    DocumentKindId, FileKind, Twin, TwinMode, TwinSettingValue, declare_twin_setting,
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TwinId

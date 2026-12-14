@@ -17,6 +17,12 @@ use lunco_usd_bevy_stage::UsdStageAsset;
 use lunco_usd_bevy_stage::read::UsdReadObject;
 
 const TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET: &str = "celestial.globe_lod.max_resident_mesh_bytes";
+lunco_workspace::declare_twin_setting! {
+    key: TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET,
+    kind: Integer,
+    owner: "lunco-luncosim-runtime",
+    description: "Resident globe LOD mesh budget in bytes.",
+}
 
 /// Install the application-level scripting and policy integration.
 pub struct LunCoSimRuntimePlugin {

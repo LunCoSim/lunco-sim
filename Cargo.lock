@@ -11199,6 +11199,7 @@ name = "lunco-twin"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "inventory",
  "lunco-doc",
  "lunco-storage",
  "serde",

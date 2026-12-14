@@ -43,8 +43,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-mod policy_projection;
 mod chart_feeds;
+mod policy_projection;
 mod port_readouts;
 use policy_projection::{
     InputIdentity, ProjectionInput, RuntimeExposurePreparation, begin_preparation, on_twin_closed,
@@ -232,6 +232,12 @@ fn publish_application_cadence_exposure(
 }
 
 const LUNAR_MAP_SETTING_KEY: &str = "ui.lunar_map";
+lunco_twin::declare_twin_setting! {
+    key: LUNAR_MAP_SETTING_KEY,
+    kind: Bool,
+    owner: "lunco-luncosim-exposures",
+    description: "Publish the lunar map surface.",
+}
 const RUNTIME_UI_SURFACE_HOOK: &str = "runtime.ui.surface";
 
 fn runtime_ui_execution_context(time: &Time<Real>) -> lunco_core::RuntimeExecutionContext {
