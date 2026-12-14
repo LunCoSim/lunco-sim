@@ -202,6 +202,55 @@ mod native {
         }
     }
 
+    impl HttpClient {
+        /// GET bytes `start..=end` of `url`. The body is read only for a
+        /// `206 Partial Content` reply, at most `end - start + 1` bytes; any
+        /// other status comes back with an empty body.
+        pub fn get_range(
+            &self,
+            url: &str,
+            start: u64,
+            end: u64,
+        ) -> Result<HttpResponse, HttpError> {
+            let request = ureq::http::Request::builder()
+                .method("GET")
+                .uri(url)
+                .header("Range", format!("bytes={start}-{end}"))
+                .body(())
+                .map_err(|_| HttpError::InvalidRequest)?;
+            let mut response = self.0.run(request).map_err(|error| match error {
+                ureq::Error::Timeout(_) => HttpError::Timeout,
+                ureq::Error::HostNotFound => HttpError::HostNotFound,
+                ureq::Error::ConnectionFailed => HttpError::Connection,
+                ureq::Error::Rustls(_) => HttpError::Tls,
+                _ => HttpError::Transport,
+            })?;
+            let status = response.status().as_u16();
+            let headers = response
+                .headers()
+                .iter()
+                .map(|(name, value)| (name.as_str().to_owned(), value.as_bytes().to_vec()))
+                .collect();
+            let body = if status == 206 {
+                response
+                    .body_mut()
+                    .with_config()
+                    // ureq refuses a body that reaches its limit, so allow one
+                    // byte more; the caller checks the length it received.
+                    .limit(end - start + 2)
+                    .read_to_vec()
+                    .map_err(|_| HttpError::Body)?
+            } else {
+                Vec::new()
+            };
+            Ok(HttpResponse {
+                status,
+                headers,
+                body,
+            })
+        }
+    }
+
     /// Failure reported by the shared resumable byte-transfer primitive.
     #[derive(Debug)]
     pub enum TransferError {
@@ -646,6 +695,11 @@ mod native {
         .map_err(|error| error.to_string())
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod range;
+#[cfg(not(target_arch = "wasm32"))]
+pub use range::RangeReader;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{

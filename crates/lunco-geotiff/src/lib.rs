@@ -47,11 +47,13 @@ use tiff::tags::Tag;
 
 mod crop;
 mod projection;
+mod window;
 pub use crop::{CropError, CropLattice, SampleFilter};
 pub use projection::{
     Datum, RasterProjection, SourceRaster, equirectangular_geographic_offset,
     orthographic_geographic_offset, read_source_raster,
 };
+pub use window::{GeographicBox, WindowError, copy_geographic_window};
 
 // GeoKey ids (OGC 01-004, Annex F). `geotiff-core` names the ones it models; the
 // projection-parameter keys below are not in its constant set, so they are spelled

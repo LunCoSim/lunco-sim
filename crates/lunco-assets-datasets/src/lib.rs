@@ -13,9 +13,10 @@ mod plugin;
 mod registry;
 
 pub use manifest::{
-    AssetCatalog, AssetEntry, PROCESS_PIPELINE_VERSION, ProcessConfig, archive_extension,
-    bake_stamp_path, dataset_cache_root, default_dem_pixel_scale_m, entry_artifact_path,
-    entry_dest_path, install_marker_path, process_output_path, source_pool_path,
+    AssetCatalog, AssetEntry, GeoWindow, PROCESS_PIPELINE_VERSION, ProcessConfig,
+    archive_extension, bake_stamp_path, dataset_cache_root, default_dem_pixel_scale_m,
+    entry_artifact_path, entry_dest_path, install_marker_path, process_output_path,
+    source_pool_path,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use manifest::{

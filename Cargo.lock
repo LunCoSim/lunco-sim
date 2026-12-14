@@ -8313,6 +8313,7 @@ dependencies = [
  "lunco-assets-datasets",
  "lunco-assets-path",
  "lunco-assets-transport",
+ "lunco-geotiff",
  "lunco-hooks",
  "lunco-settings",
  "lunco-storage",
@@ -8321,6 +8322,7 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.18",
+ "tiff",
  "toml 1.1.2+spec-1.1.0",
 ]
 

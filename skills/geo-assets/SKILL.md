@@ -72,6 +72,25 @@ A source that changes behind a stable URL sets `refresh_hours`: an installed
 copy older than that is downloaded again when the Twin opens, and stays in place
 until the new one is complete. Leave its `sha256` empty.
 
+A cloud-optimized GeoTIFF (a Sentinel-2 band, a Copernicus DEM tile) does not
+have to be downloaded whole. A `window` reads only the samples inside a
+latitude/longitude box, through HTTP byte ranges, and installs them at `dest`
+as a GeoTIFF with the source's CRS, nodata and sample type:
+
+```toml
+[s2_20250512_b04]
+name = "Sentinel-2 B04, 2025-05-12, field"
+url = "https://data.example.org/sentinel-2/20250512/B04.tif"  # the band asset href a STAC search returns
+dest = "imagery/S2_20250512_B04.tif"
+window = { min_lat = 45.33, min_lon = 19.85, max_lat = 45.36, max_lon = 19.90 }
+```
+
+The server must answer byte ranges; one that does not is reported by name. A
+read is limited to 256 MiB fetched and 8192² samples; a box off the raster is
+an error. A window cannot be combined with an archive or `extract`. A pinned
+`sha256` is the digest of the installed window. A Twin script can declare the
+same entry at runtime with `declare_dataset`.
+
 ## Quick commands (run from this repo's root)
 
 ```bash

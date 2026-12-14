@@ -47,6 +47,10 @@ pub struct AssetEntry {
     /// Build-time package input, excluded from the runtime download catalog.
     #[serde(default)]
     pub package_only: bool,
+    /// Read only this latitude/longitude box of a cloud-optimized GeoTIFF at
+    /// `url`, through HTTP byte ranges, and store it as a GeoTIFF at `dest`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<GeoWindow>,
     /// Optional native post-processing declaration.
     #[serde(default)]
     pub process: Option<ProcessConfig>,
@@ -186,6 +190,20 @@ fn default_dem_height_scale() -> f64 {
     1.0
 }
 
+/// A latitude/longitude box, in degrees, on the source raster's body.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeoWindow {
+    /// Southern edge, degrees north.
+    pub min_lat: f64,
+    /// Western edge, degrees east.
+    pub min_lon: f64,
+    /// Northern edge, degrees north.
+    pub max_lat: f64,
+    /// Eastern edge, degrees east.
+    pub max_lon: f64,
+}
+
 /// Typed catalog projection supplied by the application policy.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AssetCatalog {
@@ -197,7 +215,15 @@ pub struct AssetCatalog {
 impl AssetCatalog {
     /// Validate native recipe topology before admitting operations.
     pub fn validate(&self) -> std::io::Result<()> {
-        for entry in self.assets.values() {
+        for (key, entry) in &self.assets {
+            if entry.window.is_some()
+                && (entry.extract.is_some() || archive_extension(&entry.url).is_some())
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("dataset '{key}': a window reads a GeoTIFF, not an archive"),
+                ));
+            }
             if let Some(pipeline) = entry
                 .process
                 .as_ref()
