@@ -830,6 +830,89 @@ impl Plugin for ModelicaSourceRootsPlugin {
         app.add_observer(unload_twin_modelica_source_roots);
         app.add_systems(PreUpdate, flush_pending_source_root_unloads);
         register_twin_modelica_commands(app);
+        #[cfg(not(target_arch = "wasm32"))]
+        library_versions::install(app);
+    }
+}
+
+/// Publishes the `version` annotation of each bundled structured package as
+/// the component `modelica.<Package>`, for the Twin `[requires]` check.
+#[cfg(not(target_arch = "wasm32"))]
+mod library_versions {
+    use bevy::prelude::*;
+    use bevy::tasks::{Task, block_on, poll_once};
+    use lunco_workspace::requirements_check::ComponentVersions;
+
+    const OWNER: &str = "modelica-libraries";
+
+    type Versions = Vec<(String, Result<Option<String>, String>)>;
+
+    #[derive(Resource)]
+    struct LibraryVersionRead(Task<Versions>);
+
+    /// Read each package's `package.mo` and its root class `version`.
+    fn read_versions() -> Versions {
+        let packages = match lunco_assets_runtime::models::package_roots() {
+            Ok(packages) => packages,
+            Err(error) => return vec![("*".to_owned(), Err(error))],
+        };
+        packages
+            .into_iter()
+            .map(|package| {
+                let version = lunco_assets_runtime::models::package_declaration(&package)
+                    .and_then(|source| {
+                        lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
+                            .parse(format!("{package}/package.mo"), source)
+                    })
+                    .map(|snapshot| {
+                        snapshot
+                            .definition
+                            .classes
+                            .get(package.as_str())
+                            .and_then(|class| {
+                                lunco_modelica_ast::ast_extract::class_annotation_string(
+                                    &class.annotation,
+                                    "version",
+                                )
+                            })
+                    });
+                (package, version)
+            })
+            .collect()
+    }
+
+    fn publish_versions(
+        mut commands: Commands,
+        read: Option<ResMut<LibraryVersionRead>>,
+        mut versions: ResMut<ComponentVersions>,
+    ) {
+        let Some(mut read) = read else {
+            return;
+        };
+        let Some(results) = block_on(poll_once(&mut read.0)) else {
+            return;
+        };
+        commands.remove_resource::<LibraryVersionRead>();
+        for (package, version) in results {
+            let published = version.and_then(|version| match version {
+                Some(version) => versions.publish(format!("modelica.{package}"), &version),
+                None => Ok(()),
+            });
+            if let Err(error) = published {
+                bevy::log::warn!("[source-roots] Modelica library `{package}` version: {error}");
+            }
+        }
+        versions.finish(OWNER);
+    }
+
+    pub(super) fn install(app: &mut App) {
+        app.init_resource::<ComponentVersions>();
+        app.world_mut()
+            .resource_mut::<ComponentVersions>()
+            .expect(OWNER);
+        let task = bevy::tasks::IoTaskPool::get().spawn(async { read_versions() });
+        app.insert_resource(LibraryVersionRead(task))
+            .add_systems(Update, publish_versions);
     }
 }
 

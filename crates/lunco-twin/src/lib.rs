@@ -65,6 +65,7 @@ mod document_kind_registry;
 mod error;
 mod file_kind;
 mod manifest;
+mod requirements;
 mod settings_schema;
 
 #[cfg(feature = "bevy")]
@@ -78,6 +79,7 @@ pub use manifest::{
     TwinManifest, TwinSettingValue, UsdManifest, VerificationCase, VerificationManifest,
     glob_matches,
 };
+pub use requirements::{TwinRequirementProblem, check_twin_requirements};
 pub use settings_schema::{
     __inventory, TwinSettingDeclaration, TwinSettingKind, TwinSettingProblem, check_twin_settings,
     declared_twin_setting, declared_twin_settings,
@@ -1445,6 +1447,7 @@ version = "0.1.0"
             journal: None,
             native_plugins: Vec::new(),
             settings: Default::default(),
+            requires: Default::default(),
         };
         twin.promote_to_twin(manifest).unwrap();
         assert!(twin.has_manifest());

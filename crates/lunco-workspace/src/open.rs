@@ -286,6 +286,7 @@ fn write_new_twin_manifest(
     path: &std::path::Path,
     name: &str,
     default_scene: &str,
+    requires: std::collections::BTreeMap<String, String>,
 ) -> Result<(), TwinError> {
     if path.as_os_str().is_empty() {
         return Err(TwinError::Io {
@@ -332,6 +333,7 @@ fn write_new_twin_manifest(
         name.trim()
     };
     let mut manifest = TwinManifest::new(display_name);
+    manifest.requires = requires;
     if !default_scene.trim().is_empty() {
         manifest.usd = Some(UsdManifest {
             default_scene: Some(default_scene.trim().to_string()),
@@ -343,11 +345,11 @@ fn write_new_twin_manifest(
 
 /// Create a new on-disk Twin and return its freshly indexed representation.
 ///
-/// This pure helper is used by tests and headless callers. The command-side
-/// observer uses the manifest-only half above before starting the asynchronous
-/// workspace scan.
+/// This pure helper is used by tests and headless callers; it writes no
+/// `[requires]`. The command-side observer uses the manifest-only half above
+/// before starting the asynchronous workspace scan.
 pub fn create_twin(path: &std::path::Path, name: &str) -> Result<TwinMode, TwinError> {
-    write_new_twin_manifest(path, name, "")?;
+    write_new_twin_manifest(path, name, "", Default::default())?;
     TwinMode::open(path)
 }
 
@@ -370,6 +372,7 @@ pub struct CreateTwin {
 fn on_create_twin(
     trigger: On<CreateTwin>,
     mut pending: ResMut<PendingTwinOpens>,
+    versions: Res<crate::requirements_check::ComponentVersions>,
     mut commands: Commands,
 ) -> Result<lunco_command_contracts::Ack, String> {
     let event = trigger.event();
@@ -377,7 +380,13 @@ fn on_create_twin(
         return Ok(lunco_command_contracts::Ack::default());
     }
     let path = std::path::PathBuf::from(&event.path);
-    match write_new_twin_manifest(&path, &event.name, &event.default_scene) {
+    // A new Twin requires the component versions it is created with.
+    let requires = versions
+        .versions()
+        .iter()
+        .map(|(component, version)| (component.clone(), version.to_string()))
+        .collect();
+    match write_new_twin_manifest(&path, &event.name, &event.default_scene, requires) {
         Ok(()) => {
             spawn_twin_from_path(&path, &mut pending, "CreateTwin", TwinOpenMode::Replace);
             Ok(lunco_command_contracts::Ack::default())

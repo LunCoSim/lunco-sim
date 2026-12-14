@@ -160,6 +160,14 @@ pub struct TwinManifest {
     /// a new global application setting section.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, TwinSettingValue>,
+
+    /// Lowest component versions this Twin needs (`[requires]`): `engine` for
+    /// the LunCoSim build, `modelica.<Library>` for a bundled Modelica library,
+    /// each a SemVer version. Checked on open by
+    /// [`check_twin_requirements`](crate::check_twin_requirements); absent
+    /// means nothing is checked.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub requires: BTreeMap<String, String>,
 }
 
 /// A scalar value persisted in a Twin's generic `[settings]` map.
@@ -421,6 +429,7 @@ impl TwinManifest {
             journal: None,
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
+            requires: BTreeMap::new(),
         }
     }
 
@@ -615,6 +624,7 @@ mod tests {
             journal: None,
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
+            requires: BTreeMap::new(),
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         let parsed: TwinManifest = toml::from_str(&text).unwrap();
@@ -677,6 +687,7 @@ mod tests {
                 ("simulation.rate".into(), TwinSettingValue::Number(2.5)),
                 ("mission.name".into(), TwinSettingValue::Text("demo".into())),
             ]),
+            requires: BTreeMap::from([("engine".into(), "0.6.0".into())]),
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         let parsed: TwinManifest = toml::from_str(&text).unwrap();
@@ -701,6 +712,7 @@ mod tests {
             journal: None,
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
+            requires: BTreeMap::new(),
         };
         let temp = tempfile::tempdir().expect("temporary manifest directory");
         let path = temp.path().join("twin.toml");
@@ -950,6 +962,7 @@ uuid = "{id}"
             journal: None,
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
+            requires: BTreeMap::new(),
         };
         let minted = bare.ensure_uuid();
         assert!(bare.uuid == Some(minted));

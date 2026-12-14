@@ -62,6 +62,12 @@ impl Plugin for LunCoSimServicesPlugin {
         if self.headless && !app.is_plugin_added::<lunco_workspace::WorkspacePlugin>() {
             app.add_plugins(lunco_workspace::WorkspacePlugin);
         }
+        // `twin.toml` `[requires] engine` is checked against this build.
+        app.init_resource::<lunco_workspace::requirements_check::ComponentVersions>();
+        app.world_mut()
+            .resource_mut::<lunco_workspace::requirements_check::ComponentVersions>()
+            .publish("engine", lunco_luncosim_core::PRODUCT_VERSION)
+            .expect("the stamped product version is SemVer");
 
         #[cfg(feature = "api-transport")]
         {

@@ -47,11 +47,13 @@ pub mod open;
 pub mod physics_escape_settings;
 pub mod recents;
 pub mod rename;
+pub mod requirements_check;
 pub mod scene_settings;
 pub mod session;
 pub mod settings_check;
 pub mod telemetry_settings;
 pub mod twin_data;
+pub mod twin_findings;
 pub mod ui_settings;
 
 pub use collision_settings::ContinuousCollisionSettings;

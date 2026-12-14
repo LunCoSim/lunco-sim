@@ -1,6 +1,6 @@
-//! Reports `twin.toml` `[settings]` entries the engine cannot use: a key that
-//! nothing reads and is within two edits of a known key (a misspelling), and a
-//! known key with a value of the wrong type.
+//! Reports `twin.toml` `[settings]` entries the engine cannot use: an
+//! undeclared key in a namespace the engine owns, and a known key with a value
+//! of the wrong type (rules in `lunco_twin::check_twin_settings`).
 //!
 //! The keys come from two places. Engine owners declare the keys they read
 //! with `lunco_twin::declare_twin_setting!`. Owners whose keys are named by
@@ -8,16 +8,15 @@
 //! per Twin, in [`TwinSettingDeclarations`]; a Twin is checked once every such
 //! provider has published for it. A build with no provider (the headless
 //! runtime has no runtime UI) cannot know the keys Twin data names, so it
-//! reports wrong types only. Each finding is raised in Recent Events when
-//! it appears, and again after a scene change clears that history, and is kept
-//! in `RuntimeDiagnostics` under the `twin-settings` producer while the entry
-//! stays wrong. Nothing is held: the owner of the key keeps its
+//! reports wrong types only. Findings are reported through
+//! [`TwinFindings`](crate::twin_findings::TwinFindings) under the
+//! `twin-settings` producer. Nothing is held: the owner of the key keeps its
 //! default, as before.
 
+use crate::twin_findings::{TwinFinding, TwinFindings};
 use crate::{TwinClosed, TwinId, WorkspaceResource};
 use bevy::prelude::*;
-use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
-use lunco_twin::{TwinSettingKind, TwinSettingProblem};
+use lunco_twin::TwinSettingKind;
 use std::collections::{BTreeSet, HashMap};
 
 /// Producer of the findings in `RuntimeDiagnostics`.
@@ -83,117 +82,46 @@ impl TwinSettingDeclarations {
     }
 }
 
-#[derive(Resource, Default)]
-struct TwinSettingsReport {
-    current: Vec<(TwinId, TwinSettingProblem)>,
-    /// Findings to raise in Recent Events.
-    raise: Vec<(TwinId, TwinSettingProblem)>,
-}
-
-impl lunco_core::SceneResource for TwinSettingsReport {
-    /// The findings belong to the Twin, not the scene: the scene change clears
-    /// Recent Events, so raise them again in the next scene.
-    fn clear_scene(&mut self) {
-        self.raise = self.current.clone();
-    }
-}
-
-fn diagnostic(twin: &str, problem: &TwinSettingProblem) -> lunco_core::RuntimeDiagnostic {
-    lunco_core::RuntimeDiagnostic {
-        code: problem.code().to_owned(),
-        severity: lunco_core::DiagnosticSeverity::Warning,
-        producer: TWIN_SETTINGS_PRODUCER.to_owned(),
-        subject: problem.key().to_owned(),
-        message: format!("Twin `{twin}`: {}", problem.message()),
-    }
-}
-
-fn twin_name(workspace: &WorkspaceResource, twin: TwinId) -> String {
-    workspace
-        .twin(twin)
-        .and_then(|twin| twin.manifest.as_ref())
-        .map(|manifest| manifest.name.clone())
-        .unwrap_or_else(|| format!("{twin:?}"))
-}
-
 fn check_twin_settings(
     workspace: Option<Res<WorkspaceResource>>,
     declarations: Res<TwinSettingDeclarations>,
-    mut report: ResMut<TwinSettingsReport>,
-    diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
-    mut commands: Commands,
+    mut findings: ResMut<TwinFindings>,
 ) {
     let Some(workspace) = workspace else {
         return;
     };
-    if workspace.is_changed() || declarations.is_changed() {
-        let mut current = Vec::new();
-        for (id, twin) in workspace.twins() {
-            let Some(manifest) = twin.manifest.as_ref() else {
-                continue;
-            };
-            if !declarations.ready(id) {
-                // Keep this Twin's last findings until it can be checked.
-                current.extend(
-                    report
-                        .current
-                        .iter()
-                        .filter(|(twin, _)| *twin == id)
-                        .cloned(),
-                );
-                continue;
-            }
-            let (keys, complete) = declarations.keys_for(id);
-            current.extend(
-                lunco_twin::check_twin_settings(&manifest.settings, &keys, complete)
-                    .into_iter()
-                    .map(|problem| (id, problem)),
-            );
-        }
-        let new = current
-            .iter()
-            .filter(|finding| !report.current.contains(finding))
-            .cloned()
-            .collect::<Vec<_>>();
-        report.raise.extend(new);
-        report.current = current;
-    }
-    if !report.raise.is_empty() {
-        let raise = std::mem::take(&mut report.raise);
-        for (twin, problem) in raise {
-            if !report.current.contains(&(twin, problem.clone())) {
-                continue;
-            }
-            commands.trigger(TelemetryEvent {
-                name: TWIN_SETTINGS_INVALID.into(),
-                source: 0,
-                severity: Severity::Warning,
-                data: TelemetryValue::String(
-                    diagnostic(&twin_name(&workspace, twin), &problem).message,
-                ),
-                timestamp: 0.0,
-                sim_secs: 0.0,
-                sim_tick: 0,
-            });
-        }
-    }
-    // Scene teardown clears `RuntimeDiagnostics`; these findings belong to the
-    // Twin, so republish them whenever the published set differs.
-    let Some(mut diagnostics) = diagnostics else {
+    if !workspace.is_changed() && !declarations.is_changed() {
         return;
-    };
-    let wanted = report
-        .current
-        .iter()
-        .map(|(twin, problem)| diagnostic(&twin_name(&workspace, *twin), problem))
-        .collect::<Vec<_>>();
-    let published = diagnostics
-        .findings
-        .iter()
-        .filter(|finding| finding.producer == TWIN_SETTINGS_PRODUCER);
-    if !published.eq(wanted.iter()) {
-        diagnostics.replace_producer(TWIN_SETTINGS_PRODUCER, wanted);
     }
+    let mut current = Vec::new();
+    for (id, twin) in workspace.twins() {
+        let Some(manifest) = twin.manifest.as_ref() else {
+            continue;
+        };
+        if !declarations.ready(id) {
+            // Keep this Twin's last findings until it can be checked.
+            current.extend(
+                findings
+                    .current(TWIN_SETTINGS_PRODUCER)
+                    .iter()
+                    .filter(|finding| finding.twin == id)
+                    .cloned(),
+            );
+            continue;
+        }
+        let (keys, complete) = declarations.keys_for(id);
+        current.extend(
+            lunco_twin::check_twin_settings(&manifest.settings, &keys, complete)
+                .into_iter()
+                .map(|problem| TwinFinding {
+                    twin: id,
+                    code: problem.code().to_owned(),
+                    subject: problem.key().to_owned(),
+                    message: problem.message(),
+                }),
+        );
+    }
+    findings.replace(TWIN_SETTINGS_PRODUCER, TWIN_SETTINGS_INVALID, current);
 }
 
 fn forget_closed_twin(closed: On<TwinClosed>, mut declarations: ResMut<TwinSettingDeclarations>) {
@@ -204,9 +132,7 @@ fn forget_closed_twin(closed: On<TwinClosed>, mut declarations: ResMut<TwinSetti
 }
 
 pub(crate) fn install(app: &mut App) {
-    use lunco_core::AppSceneExt;
     app.init_resource::<TwinSettingDeclarations>()
-        .init_scene_resource::<TwinSettingsReport>()
         .add_systems(Update, check_twin_settings)
         .add_observer(forget_closed_twin);
 }

@@ -172,7 +172,10 @@ end Packer;
   change notes in [`assets/models/README.md`](../../assets/models/README.md)
   in the same commit. The README states which change bumps which part of
   the version. Running scenes, bridges and Twins write those ports by name,
-  so an unannounced change breaks them on the next reload.
+  so an unannounced change breaks them on the next reload. A Twin states the
+  library version it was built against in `twin.toml`
+  (`[requires] "modelica.LunCo" = "1.0.0"`); opening it with an older or a
+  different-major library raises a `twin-requirement-unmet` warning.
 
 ## Ledgers and limits
 

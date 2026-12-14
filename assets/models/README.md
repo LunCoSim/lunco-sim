@@ -58,6 +58,10 @@ Every interface change bumps the version in the same commit and adds a note
 below, newest first: the class, what was added, removed or changed, and the
 commit.
 
+The engine publishes this version as the component `modelica.LunCo`, which a
+Twin's `twin.toml` `[requires]` table is checked against on open (see
+`docs/architecture/13-twin-and-workflow.md`).
+
 ### 1.0.0 (2026-12-13)
 
 First versioned release. It includes this interface change:

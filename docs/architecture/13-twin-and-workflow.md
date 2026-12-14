@@ -408,6 +408,44 @@ with `setting_default`; the shipped camera-status surface declares `true`.
 Twin settings are authored in `twin.toml`; user-global preferences are stored
 in `<OS config dir>/lunco/settings.json` (or `LUNCOSIM_CONFIG/settings.json`).
 
+#### Required component versions
+
+`[requires]` names the lowest version of each component the Twin needs, as
+SemVer: `engine` for the LunCoSim build, `modelica.<Library>` for a bundled
+Modelica library.
+
+```toml
+[requires]
+engine = "0.6.0"
+"modelica.LunCo" = "1.0.0"
+```
+
+Owners publish what this build provides in
+`lunco_workspace::requirements_check::ComponentVersions`: the application
+publishes `engine` from its stamped product version, and the Modelica source
+roots publish `modelica.<Package>` from the `version` annotation of each
+bundled package's `package.mo`, read off the main thread at startup. Once all
+owners have published, `lunco_workspace::requirements_check` checks every
+open Twin (rules in `lunco_twin::check_twin_requirements`):
+
+- an older version is `twin-requirement-unmet` ("needs X or newer; this build
+  has Y");
+- a newer version with another major version is also
+  `twin-requirement-unmet` (its interface may differ);
+- a component this build does not provide is `twin-requirement-unknown`, and a
+  value that is not SemVer is `twin-requirement-invalid`.
+
+The Twin still opens; findings are warnings in Recent Events
+(`TWIN_REQUIREMENT_UNMET`) and in `GetDiagnostics` under the
+`twin-requirements` producer. A Twin without `[requires]` is not checked.
+`CreateTwin` writes the versions of every published component. The gate is
+`assets/scenarios/tests/twin_requirements_check.rhai`.
+
+Both this check and the settings check below report through
+`lunco_workspace::twin_findings::TwinFindings`, which raises a finding once in
+Recent Events, raises it again after a scene change clears that history, and
+keeps it in `GetDiagnostics` while it stands.
+
 #### Known keys and the settings check
 
 An engine owner declares each `[settings]` key it reads with
