@@ -86,7 +86,7 @@ fn sample_detail_cell(
 fn sample_regolith_detail(
     albedo_tex: texture_2d<f32>, normal_tex: texture_2d<f32>, surface_tex: texture_2d<f32>,
     detail_sampler: sampler, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>,
-    with_normal: bool, with_surface: bool,
+    with_normal: bool, with_surface: bool, synthesized: bool,
 ) -> DetailSample {
     let st = uv * 3.4641016;
     let skewed = vec2(st.x - 0.57735027 * st.y, 1.15470054 * st.y);
@@ -115,6 +115,18 @@ fn sample_regolith_detail(
     out.normal = normalize(a.normal * w.x + b.normal * w.y + c.normal * w.z);
     out.surface = a.surface * w.x + b.surface * w.y + c.surface * w.z;
     out.horizon = a.horizon * w.x + b.horizon * w.y + c.horizon * w.z;
+    // Reuse the baked slope map at a finer pitch where its grains are
+    // resolvable. The extra slope fades out before the coarse mip levels.
+    // The primary surface owns the horizon, occlusion and mean reflectance.
+    let grain_scale = 5.3;
+    let footprint = max(length(dx), length(dy)) * grain_scale;
+    let grain = 1.0 - smoothstep(0.004, 0.022, footprint);
+    if (synthesized && with_normal && grain > 0.0) {
+        let fine = textureSampleGrad(normal_tex, detail_sampler,
+            uv * grain_scale + vec2(0.37, 0.61), dx * grain_scale, dy * grain_scale);
+        let slope = (fine.xy * 2.0 - vec2(1.0)) * (0.46 * grain);
+        out.normal = normalize(vec3(out.normal.xy + slope * out.normal.z, out.normal.z));
+    }
     return out;
 }
 

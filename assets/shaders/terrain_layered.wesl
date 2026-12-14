@@ -438,7 +438,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         let detail_uv = vec2(detail_p.x, -detail_p.z) / detail_span;
         let detail = sample_regolith_detail(detail_albedo_tex, detail_normal_tex,
             detail_surface_tex, detail_sampler, detail_uv, dpdx(detail_uv), dpdy(detail_uv),
-            with_normal, with_surface);
+            with_normal, with_surface, regolith);
         albedo *= regolith_detail_tone(detail, mat.detail_albedo_mean, detail_albedo_weight);
         var axis_x = vec3(1.0, 0.0, 0.0);
         @if((VERTEX_UVS_A)) axis_x = normalize(mesh_functions::get_world_from_local(in.instance_index)[0].xyz);
