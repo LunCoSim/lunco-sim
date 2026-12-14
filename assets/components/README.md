@@ -78,3 +78,24 @@ high-gain antenna.
 `cameras/visual_review_camera.usda` is the shared observer for deterministic
 tutorial captures. Visual fixtures reference it and author only their
 subject-specific pose; numeric scenes keep their own lean camera contract.
+
+## Vehicle detail parts
+
+Use these as child references under the indicated host. Their geometry follows
+the host. The existing body, joint, collision shape and ports stay on the
+assembly. Each part brings its own local bindings to the
+[vehicle finishes](../materials/README.md). Dimensions below are in metres.
+
+| Part | Reference root | Placement |
+|---|---|---|
+| [Landing foot](mobility/footpad_crown.usda) | `/FootpadCrown` | Centre on the top face of a radius 0.455 pad, +Y up. |
+| [Strut fittings](mobility/strut_collars.usda) | `/StrutCollars` | Centre on the fixed radius 0.22, length 3.2 housing with the moving rod exiting along −Y. |
+| [Wheel hub](mobility/hub_cover.usda) | `/HubCover` | Put the origin on the outer face, +X outboard. Scale uniformly by wheel radius divided by 0.4. |
+| [Chevron tread](mobility/wheel_tread.usda) | `/WheelTread` | Centre on an X-axis wheel. Scale by (width, radius, radius). The bars extend 1.2% above the contact radius. |
+| [Chassis trim](mobility/chassis/box_trim.usda) | `/ChassisTrim` | Inherit the unit box's scale. The front grille faces −Z. |
+| [Optical windows](cameras/inspection_optics.usda) | `/InspectionOptics` | Centre on the −Z face of a camera enclosure. The two optical centres are 0.09 apart. |
+| [Array rails and backsheet](power/array_frame.usda) | `/ArrayFrame` | Inherit a unit backing plate's scale, with active cells above +Y. |
+
+The [assembly examples](../vessels/README.md#assembling-the-gallery-vehicles)
+show how to mount these alongside a working [solar panel](power/solar_panel.usda),
+[battery](power/battery.usda) and [dish](comms/antenna.usda).

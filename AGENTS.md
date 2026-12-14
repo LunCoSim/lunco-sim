@@ -175,9 +175,15 @@ package checks after changing skill metadata or packaging.
   crates do not read asset bytes with `std::fs`. `lunco-usd-compose` owns USD
   dependency interpretation and assembly (sublayers, references, payloads,
   variants), consumed directly by the USD runtime packages.
-- Modelica owns continuous equations/state; behavior trees own sequencing; Rhai
-  owns scenario glue/policy; Rust owns engine mechanisms. Production Rhai must
-  not use `on_tick` except for test verdicts. Prefer events to polling.
+- Modelica owns every model of the simulated system: anything that carries
+  state between steps or has physical units, including sampled step-by-step
+  and demo models. Behavior trees own sequencing; Rhai owns parameters,
+  scenario glue, policy, display formatting and verdicts; Rust owns engine
+  mechanisms. Ask at every task acceptance which layer owns each model; the
+  rule is stated in
+  [`rust-rhai-modelica-boundary`](skills/rust-rhai-modelica-boundary/SKILL.md#models-of-the-simulated-system-are-modelica).
+  Production Rhai must not use `on_tick` except for test verdicts. Prefer
+  events to polling.
 - Assembly tools follow the same ownership rule: Rhai chooses component/socket/
   joint identities and builds explicit plans from composed USD queries; Rust
   validates generic USD topology and commits the plan through the existing
