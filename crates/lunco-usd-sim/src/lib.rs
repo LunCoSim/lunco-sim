@@ -2891,6 +2891,7 @@ fn process_usd_sim_prim_read(
                 return;
             }
         };
+        let render_root_path = render_path.as_ref().map(|path| path.as_str().to_owned());
         let render_root = if let Some(path) = render_path {
             let Some(visual) = usd_entity_for_path(
                 all_prims,
@@ -3386,6 +3387,11 @@ fn process_usd_sim_prim_read(
                 commands.entity(entity).try_insert(UsdSimProcessed);
                 return;
             };
+            if let Some(path) = &render_root_path {
+                commands
+                    .entity(entity)
+                    .try_insert(WheelRenderRoot(path.clone()));
+            }
             setup_raycast_wheel(
                 commands,
                 entity,
@@ -3748,6 +3754,113 @@ impl MirroredWheelVisual {
                 });
             }
             (None, None) => {}
+        }
+    }
+}
+
+/// Authored render root of a raycast wheel, by prim path.
+///
+/// A presentation World resolves the same child prim of its own projection.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct WheelRenderRoot(pub String);
+
+/// Presentation projection of a raycast wheel's visual mount.
+///
+/// A raycast wheel has no body, so its roll, steering and suspension travel
+/// reach a presentation World as [`lunco_physics::PhysicsWheelAxle`] rows of
+/// the simulation snapshot. This mount names how that World poses its own
+/// projected visual from them.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct MirroredRaycastWheelVisual {
+    /// Authored wheel-local axle the visual rolls about.
+    pub axle_axis: DVec3,
+    /// Rest rotation of the visual under the wheel probe.
+    pub base_rotation: Quat,
+    /// Prim path of the authored render root; `None` for a generated mesh.
+    pub render_root: Option<String>,
+}
+
+impl MirroredRaycastWheelVisual {
+    /// The simulation's mount of one raycast wheel's visual.
+    pub fn of(wheel: &WheelRaycast, entity: EntityRef) -> Self {
+        Self {
+            axle_axis: wheel.axle_axis,
+            base_rotation: wheel.visual_base_rotation,
+            render_root: entity.get::<WheelRenderRoot>().map(|root| root.0.clone()),
+        }
+    }
+
+    /// Mount the presentation visual as the simulation does: a generated mesh
+    /// moves to a child with the rest basis, an authored render root stays
+    /// the prim it is.
+    pub fn apply(entity: &mut EntityWorldMut, visual: Option<Self>) {
+        let basis = visual
+            .as_ref()
+            .filter(|visual| visual.render_root.is_none())
+            .map(|visual| visual.base_rotation);
+        MirroredWheelVisual::apply(entity, Some(MirroredWheelVisual(basis)));
+        match visual {
+            Some(visual) => {
+                entity.insert(visual);
+            }
+            None => {
+                entity.remove::<Self>();
+            }
+        }
+    }
+}
+
+/// Pose presented raycast wheels from the axle state of the latest snapshot:
+/// the probe carries the steering rotation and the visual the travel and roll.
+pub fn pose_presented_raycast_wheels(
+    mut wheels: Query<
+        (
+            &lunco_physics::PhysicsWheelAxle,
+            &MirroredRaycastWheelVisual,
+            &mut Transform,
+            Option<&lunco_usd_bevy_scene::UsdVisualMeshTarget>,
+            Option<&Children>,
+        ),
+        Or<(
+            Changed<lunco_physics::PhysicsWheelAxle>,
+            Changed<MirroredRaycastWheelVisual>,
+        )>,
+    >,
+    mut visuals: Query<(&mut Transform, Option<&UsdPrimPath>), Without<MirroredRaycastWheelVisual>>,
+) {
+    for (axle, mount, mut probe, generated, children) in &mut wheels {
+        let heading = axle.heading.as_quat();
+        if probe.rotation != heading {
+            probe.rotation = heading;
+        }
+        let target = match &mount.render_root {
+            None => generated.map(|target| target.0),
+            Some(path) => children.and_then(|children| {
+                children.iter().find(|child| {
+                    visuals
+                        .get(*child)
+                        .is_ok_and(|(_, prim)| prim.is_some_and(|prim| prim.path == *path))
+                })
+            }),
+        };
+        let Some(target) = target else {
+            continue;
+        };
+        let Some((translation, rotation)) = lunco_mobility::wheel_axle::wheel_visual_pose(
+            axle,
+            mount.axle_axis,
+            mount.base_rotation,
+        ) else {
+            continue;
+        };
+        let Ok((mut transform, _)) = visuals.get_mut(target) else {
+            continue;
+        };
+        if transform.translation.y != translation.y {
+            transform.translation.y = translation.y;
+        }
+        if transform.rotation != rotation {
+            transform.rotation = rotation;
         }
     }
 }

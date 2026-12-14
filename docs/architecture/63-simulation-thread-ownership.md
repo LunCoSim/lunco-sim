@@ -231,7 +231,9 @@ the stage that moves it.
      tick, physics time, pause state, holds, fault state and one f64 row per
      rigid body with a `GlobalEntityId`: position, rotation, linear and
      angular velocity, mass and the force-integrated velocity increment, plus
-     the solved reaction of every joint with an id.
+     the solved reaction of every joint with an id and the axle state of every
+     raycast wheel with an id (`PhysicsWheelAxle`: steering heading, roll angle
+     and rate, suspension travel), which mobility publishes after each step.
      `SimSnapshots` keeps the previous and latest `Arc` and reuses the retiring
      row allocation when no reader holds it.
    - Cost. `SimSnapshots::cost()` records last, mean and max publication time
@@ -753,7 +755,11 @@ the stage that moves it.
       sampler leaves its pose to the snapshot. A physical wheel body's pose
       excludes its primitive geometry basis: the simulation mounts the
       generated mesh on a basis child, and the window makes the same split
-      from the mirrored `MirroredWheelVisual`.
+      from the mirrored `MirroredWheelVisual`. A raycast wheel has no body:
+      the window mounts its visual from the mirrored
+      `MirroredRaycastWheelVisual` and `pose_presented_raycast_wheels` poses it
+      from the snapshot's `PhysicsWheelAxle` rows through the same
+      `wheel_axle::wheel_visual_pose` the simulation uses.
 
       Both Worlds share one Twin mount registry: the window's `TwinRoots`
       passes through `SimulationThread::spawn` into the simulation's asset

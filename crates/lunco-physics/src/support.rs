@@ -6,7 +6,7 @@
 //! support geometry. It publishes that geometry here instead of making the
 //! terrain know about the model that produced it.
 
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 
 /// The terrain material for a streamed tile is owned by this surface entity.
@@ -450,6 +450,24 @@ pub struct PhysicsWheelContact {
     pub ray_max_distance_m: f64,
     /// Fixed-step sample at which this snapshot was published.
     pub sample_tick: u64,
+}
+
+/// Mechanical state of one raycast wheel's axle at the end of a fixed tick.
+///
+/// A raycast wheel has no rigid body, so its roll, steering and suspension
+/// travel are not carried by any body pose. The mobility owner publishes them
+/// here once per tick; the simulation snapshot carries them to every World
+/// that presents the wheel.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct PhysicsWheelAxle {
+    /// Steering rotation of the wheel frame about its authored heading axis.
+    pub heading: DQuat,
+    /// Roll angle about the authored axle, radians, wrapped to `[0, 2π)`.
+    pub roll_angle: f64,
+    /// Roll rate about the authored axle, rad/s; positive is forward roll.
+    pub roll_rate: f64,
+    /// Hub displacement along the suspension axis from the unloaded mount, m.
+    pub travel: f64,
 }
 
 /// The effective collider exclusion set used by one raycast wheel.

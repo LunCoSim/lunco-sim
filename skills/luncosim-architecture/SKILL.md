@@ -559,6 +559,7 @@ Every `#[Command]` names its owner World, `simulation` or `window`, and every
 `ApiQueryProvider` implements `owner()`. Simulation owns bodies, the editable
 USD stage, scripts, Modelica, co-simulation, time and sessions; window owns
 input capture, panels, cameras and viewports. Presentation reads body motion
+and raycast-wheel axle state (`PhysicsWheelAxle`)
 from `lunco_physics::snapshot::SimSnapshots` (keyed by `GlobalEntityId`, f64,
 published after `FixedCycleVerificationSet`), not from Avian components. Each
 snapshot names its `scene_generation`. The scene-test host runs a second

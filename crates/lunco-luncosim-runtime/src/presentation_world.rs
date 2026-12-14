@@ -1980,6 +1980,22 @@ fn take_latest_snapshot(
         }
         mirrored += 1;
     }
+    // A raycast wheel has no body row; its axle state is presented from the
+    // wheel rows of the same tick.
+    for wheel in snapshot.wheels() {
+        let Some(entity) = by_id(world, &wheel.id) else {
+            continue;
+        };
+        let mut entity = world.entity_mut(entity);
+        match entity.get_mut::<lunco_physics::PhysicsWheelAxle>() {
+            Some(mut axle) => {
+                axle.set_if_neq(wheel.axle);
+            }
+            None => {
+                entity.insert(wheel.axle);
+            }
+        }
+    }
     let frame = match snapshot.physics_frame {
         SnapshotFrame::None => Err("the snapshot names no active physics frame".to_owned()),
         SnapshotFrame::WorldGrid => grids

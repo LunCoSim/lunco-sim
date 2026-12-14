@@ -90,8 +90,9 @@ pub use support::{
     PhysicsInitializationSubject, PhysicsJointDetachRequested, PhysicsJointDetachSet,
     PhysicsJointLink, PhysicsJointPending, PhysicsJointPrepared, PhysicsJointTopologyPending,
     PhysicsSupportContact, PhysicsSupportFootprint, PhysicsSupportSet, PhysicsSupportState,
-    PhysicsWheelContact, PhysicsWheelRaycastFilter, STRICT_AUTHORED_INITIALIZATION_POLICY,
-    evaluate_initialization_policy, physics_initialization_context, physics_initialization_facts,
+    PhysicsWheelAxle, PhysicsWheelContact, PhysicsWheelRaycastFilter,
+    STRICT_AUTHORED_INITIALIZATION_POLICY, evaluate_initialization_policy,
+    physics_initialization_context, physics_initialization_facts,
 };
 
 /// Number of Avian solver substeps in one authoritative fixed physics tick.

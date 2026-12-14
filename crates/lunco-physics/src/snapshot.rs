@@ -3,8 +3,8 @@
 //! The simulation publishes one immutable [`SimSnapshot`] after each integrated
 //! fixed cycle, in `FixedLast` after [`lunco_time::FixedCycleVerificationSet`].
 //! Presentation reads simulation state from [`SimSnapshots`] instead of
-//! querying Avian components. Body and solved joint-reaction rows carry
-//! canonical f64 state keyed by
+//! querying Avian components. Body, solved joint-reaction and raycast-wheel
+//! axle rows carry canonical f64 state keyed by
 //! [`GlobalEntityId`]; raw `Entity` values never appear in a snapshot, so the
 //! same contract serves a window World on another thread.
 //!
@@ -57,6 +57,15 @@ pub struct JointSample {
     pub torque: DVec3,
 }
 
+/// Axle state of one raycast wheel at the end of a tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelSample {
+    /// Stable identity of the wheel.
+    pub id: GlobalEntityId,
+    /// Roll, steering and suspension travel of the wheel's axle.
+    pub axle: crate::PhysicsWheelAxle,
+}
+
 /// Identity of the active physics frame, which another World resolves to its
 /// own frame entity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,9 +107,16 @@ pub struct SimSnapshot {
     bodies: Vec<BodySample>,
     /// Joints with a stable identity and solved reactions, sorted by id.
     joints: Vec<JointSample>,
+    /// Raycast wheels with a stable identity, sorted by id.
+    wheels: Vec<WheelSample>,
 }
 
 impl SimSnapshot {
+    /// Every raycast wheel row, sorted by id.
+    pub fn wheels(&self) -> &[WheelSample] {
+        &self.wheels
+    }
+
     /// Every body row, sorted by id.
     pub fn bodies(&self) -> &[BodySample] {
         &self.bodies
@@ -216,7 +232,7 @@ impl SimSnapshots {
     }
 
     /// Take the retiring snapshot's row allocation when no reader holds it.
-    fn reusable_rows(&mut self) -> (Vec<BodySample>, Vec<JointSample>) {
+    fn reusable_rows(&mut self) -> (Vec<BodySample>, Vec<JointSample>, Vec<WheelSample>) {
         let retiring = if self.latest.is_some() {
             self.previous.take()
         } else {
@@ -225,10 +241,12 @@ impl SimSnapshots {
         retiring
             .and_then(|snapshot| Arc::try_unwrap(snapshot).ok())
             .map(|snapshot| {
-                let (mut bodies, mut joints) = (snapshot.bodies, snapshot.joints);
+                let (mut bodies, mut joints, mut wheels) =
+                    (snapshot.bodies, snapshot.joints, snapshot.wheels);
                 bodies.clear();
                 joints.clear();
-                (bodies, joints)
+                wheels.clear();
+                (bodies, joints, wheels)
             })
             .unwrap_or_default()
     }
@@ -269,11 +287,12 @@ fn publish_sim_snapshot(
     faults: Res<lunco_core::RuntimeFaults>,
     bodies: Query<BodyRow, With<RigidBody>>,
     joints: Query<(&GlobalEntityId, &JointForces)>,
+    wheels: Query<(&GlobalEntityId, &crate::PhysicsWheelAxle)>,
     mut snapshots: ResMut<SimSnapshots>,
 ) {
     let _span = bevy::log::info_span!("publish_sim_snapshot").entered();
     let started = Instant::now();
-    let (mut rows, mut joint_rows) = snapshots.reusable_rows();
+    let (mut rows, mut joint_rows, mut wheel_rows) = snapshots.reusable_rows();
     rows.extend(bodies.iter().map(
         |(id, position, rotation, linear, angular, mass, integration)| BodySample {
             id: *id,
@@ -293,6 +312,11 @@ fn publish_sim_snapshot(
         torque: forces.torque().as_dvec3(),
     }));
     joint_rows.sort_unstable_by_key(|joint| joint.id.get());
+    wheel_rows.extend(wheels.iter().map(|(id, axle)| WheelSample {
+        id: *id,
+        axle: *axle,
+    }));
+    wheel_rows.sort_unstable_by_key(|wheel| wheel.id.get());
     let snapshot = SimSnapshot {
         tick: tick.map_or(0, |tick| tick.0),
         scene_generation: scenes.and_then(|scenes| scenes.lifecycle_generation()),
@@ -308,6 +332,7 @@ fn publish_sim_snapshot(
         faulted: faults.active(),
         bodies: rows,
         joints: joint_rows,
+        wheels: wheel_rows,
     };
     snapshots.publish(snapshot, started.elapsed());
 }
@@ -332,7 +357,7 @@ mod tests {
     fn publication_keeps_two_ticks_and_reuses_unheld_rows() {
         let mut snapshots = SimSnapshots::default();
         for tick in 1..=3 {
-            let (mut rows, _) = snapshots.reusable_rows();
+            let (mut rows, _, _) = snapshots.reusable_rows();
             rows.extend([sample(9, tick as f64), sample(4, -(tick as f64))]);
             rows.sort_unstable_by_key(|body| body.id.get());
             snapshots.publish(

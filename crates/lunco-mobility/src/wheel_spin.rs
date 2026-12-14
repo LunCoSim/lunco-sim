@@ -36,8 +36,8 @@ use crate::{Suspension, WheelBodyMount, WheelRaycast};
 /// - **Braking**: brake torque opposes the spin and, when it beats the available
 ///   traction, locks the tire into a skid while the chassis keeps moving.
 ///
-/// The integrated angle is composed with the steer yaw to drive the mesh:
-/// `R = steer · roll_about_authored_axle(−θ) · visual_rest`.
+/// The integrated angle is published as the wheel's axle state; see
+/// [`crate::wheel_axle`] for how every World poses the mesh from it.
 pub(crate) fn update_wheel_spin(
     mut q_wheels: Query<
         (
@@ -72,7 +72,6 @@ pub(crate) fn update_wheel_spin(
         // suspension carrier, so its ECS parent is not a physics ownership edge.
         (With<RigidBody>, Without<RigidBodyDisabled>),
     >,
-    mut q_visual: Query<&mut Transform, Without<WheelRaycast>>,
     q_child_of: Query<&ChildOf>,
     q_inputs: Query<&InputPorts>,
     q_collider_owners: Query<&ColliderOf>,
@@ -381,21 +380,6 @@ pub(crate) fn update_wheel_spin(
         }
         wheel.tire_force = basis.0 * f_long + basis.1 * f_lat;
         wheel.tire_rolling_torque = basis.1 * rolling_moment;
-        // Compose the visual mesh rotation from the fixed-step wheel state:
-        // steering rotation · roll about the axle · cylinder-on-its-side base.
-        // Rebuilding from the wrapped absolute angle
-        // every tick means no incremental quaternion drift and no jitter at the
-        // 2π wrap — the same `spin_quat()` any other system would read.
-        if let Some(visual_entity) = wheel.visual_entity {
-            if let Ok(mut visual_tf) = q_visual.get_mut(visual_entity) {
-                let steer = wheel.heading_rotation.as_quat();
-                let base = wheel.visual_base_rotation;
-                let rotation = (steer * wheel.spin_quat() * base).normalize();
-                if visual_tf.rotation != rotation {
-                    visual_tf.rotation = rotation;
-                }
-            }
-        }
     }
 }
 
@@ -671,10 +655,6 @@ mod tests {
             (w - expected).abs() < 0.05,
             "free wheel must follow the torque/bearing integration law: {w} vs {expected}"
         );
-        // The running system retains the authored Z axle and mesh rest pose.
-        let rotation = app.world().get::<Transform>(visual).unwrap().rotation;
-        assert!((rotation * Vec3::Y).abs_diff_eq(Vec3::Z, 1e-5));
-        assert!(rotation.angle_between(Quat::from_rotation_arc(Vec3::Y, Vec3::Z)) > 0.01);
     }
 
     #[test]

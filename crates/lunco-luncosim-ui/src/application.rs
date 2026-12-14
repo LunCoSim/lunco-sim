@@ -828,6 +828,13 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 lunco_usd_sim::MirroredWheelVisual::of,
                 lunco_usd_sim::MirroredWheelVisual::apply,
             );
+            // A raycast wheel has no body: the window mounts its visual as the
+            // simulation does and poses it from the snapshot's axle rows.
+            lunco_luncosim_runtime::mirror_component_to_presentation(
+                app,
+                lunco_usd_sim::MirroredRaycastWheelVisual::of,
+                lunco_usd_sim::MirroredRaycastWheelVisual::apply,
+            );
             // Scene clicks resolve to the possession roles the simulation
             // derives, the HUD lists the authored control profile, and the
             // window binds its own avatar camera to the subject the
@@ -939,6 +946,8 @@ fn build_split_window_app(
         lunco_usd_bevy_runtime::UsdVisualPlugin,
         lunco_usd_bevy_runtime::UsdAnimationPlugin,
     ));
+    // Raycast wheels roll, steer and travel from the snapshot's axle rows.
+    app.add_systems(Update, lunco_usd_sim::pose_presented_raycast_wheels);
     app.insert_resource(ClearColor(Color::srgb_u8(0x1a, 0x1a, 0x1a)));
     app.insert_resource(bevy::light::GlobalAmbientLight {
         brightness: 0.0,
