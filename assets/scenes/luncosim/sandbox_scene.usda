@@ -23,12 +23,6 @@ def Xform "SandboxScene" (
     )
     {
     }
-    def Xform "Sky" (
-        prepend apiSchemas = ["LunCoProceduralSkyAPI", "MaterialBindingAPI"]
-    )
-    {
-        rel material:binding = </SandboxScene/Looks/Starfield>
-    }
     def Scope "Looks"
     {
         def Material "Blueprint_Ground"
@@ -50,17 +44,6 @@ def Xform "SandboxScene" (
                 float inputs:minor_line_fade = 0.15000000596046448
                 token outputs:surface
                 uniform asset info:wesl:sourceAsset = @lunco://shaders/blueprint.wesl@
-            }
-        }
-        def Material "Starfield"
-        {
-            token outputs:surface
-            token outputs:surface.connect = </SandboxScene/Looks/Starfield/Shader.outputs:surface>
-            def Shader "Shader"
-            {
-                uniform token info:implementationSource = "sourceAsset"
-                token outputs:surface
-                uniform asset info:wesl:sourceAsset = @lunco://shaders/starfield.wesl@
             }
         }
         def Material "Blueprint_Ramp"
@@ -553,5 +536,10 @@ def Xform "SandboxScene" (
         double3 lunco:cameraLookAt = (0.0, 1.2, 0.0)
         float focalLength = 28.0
         float2 clippingRange = (0.10000000149011612, 100000.0)
+    }
+    def Xform "Sky" (
+        prepend references = @lunco://components/environment/catalogue_sky.usda@</CatalogueSky>
+    )
+    {
     }
 }
