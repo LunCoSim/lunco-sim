@@ -726,7 +726,9 @@ leaves and `mission(me, ctx)` declaration.
 A **tool library** is a named bundle of reusable policy, callable as
 `libname::fn(...)` from any hook. A library may also lazily import another
 registered tool with ordinary Rhai syntax (`import "other_tool" as other_tool`);
-the tool resolver uses the registry and does not read dependency files.
+the tool resolver uses the registry and does not read dependency files. A Twin
+tool may import an engine tool this way; a name that no tool provides keeps the
+importing tool from loading.
 That namespace call does not declare an asset dependency. A scenario that needs
 a source-defined tool before its first lifecycle hook should import the explicit
 `lunco://` asset URI; see [Rhai asset dependencies](architecture/56-asset-resolution-and-cache.md#rhai-imports-use-the-shared-asset-identity).

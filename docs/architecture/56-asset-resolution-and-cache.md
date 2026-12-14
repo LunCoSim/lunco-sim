@@ -259,6 +259,11 @@ tool during its first lifecycle hook must use a literal asset import such as
 `import "lunco://scripting/tools/waypoint_editor" as waypoint_editor;`. This
 keeps the tool source in the scenario's normal asynchronous dependency closure;
 the bare tool-registry import form is for composing already registered tools.
+A bare import (`import "assembly_edit"`, no folder and no scheme) declares a
+source dependency only when a file of that name sits beside the importer;
+otherwise the tool registry owns it, so a Twin tool may import an engine tool by
+name. A bare name that neither provides fails the importing tool's validation.
+A path or URI import always names a file, and a missing one fails the load.
 
 ## `lunco-assets-path` owns URI/path algebra; assets core/runtime own resolution
 

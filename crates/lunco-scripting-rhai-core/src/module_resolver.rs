@@ -22,7 +22,9 @@
 //! [`ModuleResolver::resolve`] is synchronous and `Send + Sync`, and runs mid-tick
 //! inside script evaluation; asset loading is async and, on wasm, must not block.
 //! `RhaiSourceLoader` therefore declares each literal import as a normal Bevy asset
-//! dependency. Once the owning scenario is ready, the event-driven publisher has
+//! dependency. A bare name (`import "assembly_edit"`) is a dependency only when a
+//! file of that name sits beside the importer; otherwise it belongs to the tool
+//! registry, which resolves before this resolver. Once the owning scenario is ready, the event-driven publisher has
 //! registered the complete dependency graph. Scenario `resolve` reads only the
 //! source registry and owner-committed AST cache; it does not compile module
 //! source on the lifecycle path.

@@ -38,8 +38,21 @@ pub struct RhaiSource {
 }
 
 #[cfg(feature = "rhai")]
-#[derive(Default, TypePath)]
-pub struct RhaiSourceLoader;
+#[derive(TypePath)]
+pub struct RhaiSourceLoader {
+    /// Probes whether a bare import has a file beside its importer without
+    /// recording that probe as a dependency of the importer.
+    asset_server: AssetServer,
+}
+
+#[cfg(feature = "rhai")]
+impl FromWorld for RhaiSourceLoader {
+    fn from_world(world: &mut World) -> Self {
+        Self {
+            asset_server: world.resource::<AssetServer>().clone(),
+        }
+    }
+}
 
 /// Convert the resolved Bevy path into the stable identity used by Rhai imports.
 /// The default Bevy source is the engine `lunco://` library, so it must retain
@@ -108,7 +121,8 @@ impl AssetLoader for RhaiSourceLoader {
         reader.read_to_end(&mut bytes).await?;
         let text = String::from_utf8(bytes)?;
         let importer = canonical_asset_id(load_context.path());
-        let dependencies = load_import_dependencies(&text, load_context)?;
+        let dependencies =
+            load_import_dependencies(&text, load_context, &self.asset_server).await?;
         #[cfg(not(target_arch = "wasm32"))]
         let (text, ast) = AsyncComputeTaskPool::get()
             .spawn(async move { compile_rhai_source(text, importer) })
@@ -139,23 +153,45 @@ fn compile_rhai_source(
     Ok((text, ast))
 }
 
+/// Declare each literal import as a source dependency.
+///
+/// A bare name such as `import "assembly_edit"` is resolved at run time first
+/// by the tool registry and then as a file beside the importer. A missing
+/// sibling file therefore is not a load failure: the import belongs to the
+/// registry, which resolves it or fails the import visibly when it executes.
+/// A path or URI import always names a file, so a missing one fails the load.
 #[cfg(feature = "rhai")]
-fn load_import_dependencies(
+async fn load_import_dependencies(
     source: &str,
     load_context: &mut LoadContext<'_>,
+    asset_server: &AssetServer,
 ) -> Result<Vec<Handle<RhaiSource>>, anyhow::Error> {
-    let paths = import_dependency_paths(source, load_context.path())?;
-    Ok(paths
-        .into_iter()
-        .map(|path| load_context.load(path))
-        .collect())
+    let mut dependencies = Vec::new();
+    for (import, path) in import_dependency_paths(source, load_context.path())? {
+        if registry_import_name(&import) {
+            let reader = asset_server.get_source(path.source())?.reader();
+            match reader.read(path.path()).await {
+                Ok(_) => {}
+                Err(bevy::asset::io::AssetReaderError::NotFound(_)) => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        dependencies.push(load_context.load(path));
+    }
+    Ok(dependencies)
+}
+
+/// Whether an import string can name a registered tool: no scheme, no folder.
+#[cfg(feature = "rhai")]
+fn registry_import_name(import: &str) -> bool {
+    !import.contains("://") && !import.contains('/') && !import.contains('\\')
 }
 
 #[cfg(feature = "rhai")]
 fn import_dependency_paths(
     source: &str,
     origin: &AssetPath<'_>,
-) -> Result<Vec<AssetPath<'static>>, anyhow::Error> {
+) -> Result<Vec<(String, AssetPath<'static>)>, anyhow::Error> {
     let importer = canonical_asset_id(origin);
     let paths = lunco_scripting_rhai_core::module_resolver::imported_paths(source)
         .map_err(|error| anyhow::anyhow!("cannot inspect Rhai imports in {importer}: {error}"))?;
@@ -172,6 +208,7 @@ fn import_dependency_paths(
             // that reference to the asset owner without applying a second anchor;
             // filenames are paths, while interpreter/cache identities remain keys.
             lunco_assets_core::asset_path::load_asset_path(&canonical, None, None, None)
+                .map(|asset| (path, asset))
                 .map_err(anyhow::Error::from)
         })
         .collect()
@@ -584,18 +621,38 @@ mod tests {
             )
             .unwrap(),
             [
-                AssetPath::parse("twin://mission/helpers.rhai"),
-                AssetPath::parse("scripting/lib/shots.rhai")
+                (
+                    "helpers".to_owned(),
+                    AssetPath::parse("twin://mission/helpers.rhai")
+                ),
+                (
+                    "/scripting/lib/shots".to_owned(),
+                    AssetPath::parse("scripting/lib/shots.rhai")
+                )
             ]
         );
+    }
+
+    #[test]
+    fn only_a_bare_import_can_name_a_registered_tool() {
+        assert!(registry_import_name("assembly_edit"));
+        assert!(registry_import_name("assembly_edit.rhai"));
+        assert!(!registry_import_name("./driver_setup"));
+        assert!(!registry_import_name("../tools/wheel_state"));
+        assert!(!registry_import_name(
+            "lunco://scripting/tools/modelica_editor"
+        ));
     }
     #[test]
     fn imported_assets_preserve_source_parent_and_filename_characters() {
         let origin =
             AssetPath::from_path_buf(std::path::PathBuf::from("mission/# 100% 月/main.rhai"))
                 .with_source(lunco_assets_core::TWIN_SCHEME);
-        let paths = import_dependency_paths(r##"import "helpers#%" as helpers;"##, &origin)
-            .expect("literal import");
+        let paths: Vec<_> = import_dependency_paths(r##"import "helpers#%" as helpers;"##, &origin)
+            .expect("literal import")
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect();
         assert_eq!(paths.len(), 1);
         assert_eq!(paths[0].source(), origin.source());
         assert_eq!(
