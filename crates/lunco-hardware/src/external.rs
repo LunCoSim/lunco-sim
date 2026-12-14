@@ -1,8 +1,8 @@
 //! Readings from outside the simulation, handed to scripts as events.
 //!
 //! Two read-only sources, both polled on their own threads:
-//! - Modbus RTU holding registers on serial ports (function 0x03 only), sent as
-//!   `modbus.snapshot` events. Ports are opened through the `serialport` crate
+//! - Modbus RTU holding registers (function 0x03) or input registers (0x04) on
+//!   serial ports, read only and sent as `modbus.snapshot` events. Ports are opened through the `serialport` crate
 //!   on Linux, macOS and Windows; a port is named by its device path, its
 //!   stable `/dev/serial/by-id` link, or its `COM` name;
 //! - JSON documents over HTTPS, sent as `fetch.json`.
@@ -49,9 +49,15 @@ pub struct WatchModbus {
     /// port, `COM3` for one.
     pub prefix: String,
     pub baud: u32,
+    /// `none`, `even` or `odd`; omitted means `none` (8N1).
+    pub parity: String,
     pub address: u8,
+    /// `holding` (function 0x03) or `input` (function 0x04); omitted means
+    /// `holding`.
+    pub registers: String,
     pub start: u16,
     pub count: u16,
+    /// Time between reads, 20 to 60000 ms.
     pub period_ms: u64,
 }
 
@@ -371,7 +377,10 @@ struct PortState {
 #[derive(Clone, Copy)]
 struct Request {
     baud: u32,
+    parity: serialport::Parity,
     address: u8,
+    /// Read function: 0x03 holding or 0x04 input registers.
+    function: u8,
     start: u16,
     count: u16,
     period: Duration,
@@ -400,17 +409,44 @@ fn on_watch_modbus(
     if command.count == 0 || command.count > 125 {
         return Err("count must be 1 to 125 registers".to_owned());
     }
+    if !(20..=60_000).contains(&command.period_ms) {
+        return Err(format!(
+            "period_ms must be 20 to 60000, not {}",
+            command.period_ms
+        ));
+    }
+    let parity = match command.parity.as_str() {
+        "" | "none" => serialport::Parity::None,
+        "even" => serialport::Parity::Even,
+        "odd" => serialport::Parity::Odd,
+        other => return Err(format!("parity must be none, even or odd, not `{other}`")),
+    };
+    let function = match command.registers.as_str() {
+        "" | "holding" => 0x03,
+        "input" => 0x04,
+        other => {
+            return Err(format!("registers must be holding or input, not `{other}`"));
+        }
+    };
     let request = Request {
         baud,
+        parity,
         address: command.address,
+        function,
         start: command.start,
         count: command.count,
-        period: Duration::from_millis(command.period_ms.clamp(20, 60_000)),
+        period: Duration::from_millis(command.period_ms),
     };
     let prefix = command.prefix.clone();
     let config = format!(
-        "{} {} {} {} {}",
-        command.baud, command.address, command.start, command.count, command.period_ms
+        "{} {:?} {} {} {} {} {}",
+        command.baud,
+        parity,
+        command.address,
+        function,
+        command.start,
+        command.count,
+        command.period_ms
     );
     if let Some(stop) = sources.start(
         format!("modbus:{prefix}"),
@@ -621,10 +657,10 @@ fn group_name(gid: u32) -> Option<String> {
     }
 }
 
-fn open_port(path: &str, baud: u32) -> Result<Port, String> {
+fn open_port(path: &str, baud: u32, parity: serialport::Parity) -> Result<Port, String> {
     serialport::new(path, baud)
         .data_bits(serialport::DataBits::Eight)
-        .parity(serialport::Parity::None)
+        .parity(parity)
         .stop_bits(serialport::StopBits::One)
         .flow_control(serialport::FlowControl::None)
         .timeout(REPLY_TIMEOUT)
@@ -645,7 +681,7 @@ fn crc16(bytes: &[u8]) -> u16 {
 }
 
 fn request_frame(request: Request) -> Vec<u8> {
-    let mut frame = vec![request.address, 0x03];
+    let mut frame = vec![request.address, request.function];
     frame.extend(request.start.to_be_bytes());
     frame.extend(request.count.to_be_bytes());
     let crc = crc16(&frame);
@@ -665,10 +701,10 @@ fn decode_reply(request: Request, reply: &[u8]) -> Result<Vec<u16>, String> {
     if body[0] != request.address {
         return Err("reply from another address".to_owned());
     }
-    if body[1] == 0x83 {
+    if body[1] == request.function | 0x80 {
         return Err(format!("device exception {}", body[2]));
     }
-    if body[1] != 0x03 || usize::from(body[2]) != 2 * usize::from(request.count) {
+    if body[1] != request.function || usize::from(body[2]) != 2 * usize::from(request.count) {
         return Err("unexpected reply".to_owned());
     }
     Ok(body[3..]
@@ -686,7 +722,7 @@ fn exchange(port: &mut Port, request: Request) -> Result<Vec<u16>, String> {
     let mut reply = Vec::with_capacity(expected);
     let deadline = Instant::now() + REPLY_TIMEOUT;
     let mut buffer = [0u8; 256];
-    while reply.len() < expected && !(reply.len() >= 5 && reply[1] == 0x83) {
+    while reply.len() < expected && !(reply.len() >= 5 && reply[1] == request.function | 0x80) {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             break;
@@ -721,7 +757,7 @@ fn read_port(
             );
         }
     };
-    let mut port = match open_port(&path, request.baud) {
+    let mut port = match open_port(&path, request.baud, request.parity) {
         Ok(port) => port,
         Err(error) => return publish(Vec::new(), error),
     };
@@ -885,7 +921,9 @@ mod tests {
     fn request(count: u16) -> Request {
         Request {
             baud: 4800,
+            parity: serialport::Parity::None,
             address: 1,
+            function: 0x03,
             start: 0,
             count,
             period: Duration::from_millis(500),
@@ -904,6 +942,29 @@ mod tests {
             Err("bad checksum".to_owned())
         );
         assert_eq!(decode_reply(request(1), &[]), Err("no reply".to_owned()));
+    }
+
+    #[test]
+    fn reads_input_registers_with_function_four() {
+        let input = Request {
+            function: 0x04,
+            ..request(1)
+        };
+        assert_eq!(request_frame(input), [1, 4, 0, 0, 0, 1, 0x31, 0xCA]);
+        let mut reply = vec![1, 4, 2, 0x01, 0x02];
+        reply.extend(crc16(&reply).to_le_bytes());
+        assert_eq!(decode_reply(input, &reply), Ok(vec![0x0102]));
+        assert_eq!(
+            decode_reply(request(1), &reply),
+            Err("unexpected reply".to_owned()),
+            "an input-register reply does not answer a holding-register read"
+        );
+        let mut exception = vec![1, 0x84, 2];
+        exception.extend(crc16(&exception).to_le_bytes());
+        assert_eq!(
+            decode_reply(input, &exception),
+            Err("device exception 2".to_owned())
+        );
     }
 
     #[test]
@@ -966,8 +1027,9 @@ mod tests {
         let (master, slave) = serialport::TTYPort::pair().expect("a pseudo-terminal opens");
         let path = serialport::SerialPort::name(&slave).expect("the pseudo-terminal has a name");
         drop(slave);
-        let first = open_port(&path, 9600).expect("the first reader opens the port");
-        let second = open_port(&path, 9600)
+        let first = open_port(&path, 9600, serialport::Parity::None)
+            .expect("the first reader opens the port");
+        let second = open_port(&path, 9600, serialport::Parity::None)
             .err()
             .expect("a second reader is refused");
         assert!(
@@ -975,7 +1037,10 @@ mod tests {
             "{second}"
         );
         drop(first);
-        drop(open_port(&path, 9600).expect("the port opens again once released"));
+        drop(
+            open_port(&path, 9600, serialport::Parity::None)
+                .expect("the port opens again once released"),
+        );
         drop(master);
     }
 
@@ -992,7 +1057,9 @@ mod tests {
         std::fs::write(&path, b"").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
         let path = path.to_str().unwrap();
-        let error = open_port(path, 9600).err().expect("the port is refused");
+        let error = open_port(path, 9600, serialport::Parity::None)
+            .err()
+            .expect("the port is refused");
         assert!(
             error.contains("no permission to open") && error.contains("sudo usermod -aG"),
             "{error}"

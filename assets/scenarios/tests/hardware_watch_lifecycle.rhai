@@ -1,7 +1,9 @@
 // Production contract for hardware watch lifetime. A Modbus watch reports a
 // heartbeat snapshot even when no port is present; `UnwatchModbus` must end it
 // so no snapshot follows, and unwatching a watch that is not running is a
-// visible rejection, as is a prefix that names no serial ports. Twin-close
+// visible rejection, as is a prefix that names no serial ports or an unknown
+// parity, register kind or out-of-range period. The watch reads input
+// registers (function 0x04) with even parity. Twin-close
 // retirement is covered by the owner's unit test.
 
 const PREFIX = "/dev/ttyUSB";
@@ -19,11 +21,24 @@ fn on_start(me, ctx) {
     this.snapshots = 0;
     this.after_unwatch = 0;
     this.unwatched_at = ();
-    let watch = cmd("WatchModbus", #{ prefix: PREFIX, baud: 9600, address: 1, start: 0, count: 1, period_ms: 500 });
+    let watch = cmd("WatchModbus", #{ prefix: PREFIX, baud: 9600, parity: "even", address: 1,
+        registers: "input", start: 0, count: 1, period_ms: 500 });
     this.checks.push(t_true(watch.ok == true, "WatchModbus starts a watch: " + watch.to_string()));
     let bad = cmd("WatchModbus", #{ prefix: "ttyUSB", baud: 9600, address: 1, start: 0, count: 1, period_ms: 500 });
     this.checks.push(t_true(bad.ok == false && bad.error.contains("prefix must name serial ports"),
         "a prefix that names no serial ports is rejected: " + bad.to_string()));
+    let refused = [
+        [#{ parity: "mark" }, "parity must be none, even or odd, not `mark`"],
+        [#{ registers: "coils" }, "registers must be holding or input, not `coils`"],
+        [#{ period_ms: 5 }, "period_ms must be 20 to 60000, not 5"],
+    ];
+    for refusal in refused {
+        let params = #{ prefix: "/dev/ttyLUNCOREFUSED", baud: 9600, address: 1, start: 0, count: 1, period_ms: 500 };
+        params.mixin(refusal[0]);
+        let result = cmd("WatchModbus", params);
+        this.checks.push(t_true(result.ok == false && result.error.contains(refusal[1]),
+            "WatchModbus rejects " + refusal[0].to_string() + ": " + result.to_string()));
+    }
 }
 
 fn on_event(me, evt, ctx) {
