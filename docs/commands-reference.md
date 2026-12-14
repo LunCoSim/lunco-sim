@@ -1908,7 +1908,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `ClearTerrainImagery`
 
- Remove the runtime imagery drape, restoring the authored material.
+ Remove every runtime imagery drape, on terrains and prims, restoring the
+ authored material.
 
 - *defined in:* `crates/lunco-terrain-surface/src/imagery.rs`
 - *fields:* none — call with `ClearTerrainImagery` (no params)
@@ -2017,7 +2018,7 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `SetTerrainImagery`
 
  Drape georeferenced imagery over every DEM terrain whose crop is
- georeferenced. The selection — which acquisition, which bands, which
+ georeferenced, or over the prim `target`. The selection — which acquisition, which bands, which
  classes to mask, the display range — is the caller's policy; this command
  only executes it.
 
@@ -2025,12 +2026,13 @@ actually call, with the fields the deserializer actually accepts. See the
  reads: `lunco://…` for library assets, or a Twin file's stable address
  (`twin_address("twin:/…")` in Rhai), which must belong to an open Twin. Each must lie on the terrain's body: a WGS84
  source needs a terrain whose DEM declares `WGS84`, and a spherical source
- must share the terrain's sphere.
+ must share the terrain's sphere. A prim target is on the site anchor's body.
 
 - *defined in:* `crates/lunco-terrain-surface/src/imagery.rs`
 
 | Field | Type | Description |
 |---|---|---|
+| `target` | `Option < Entity >` |  Prim to drape instead of the DEM terrains: a mesh (or a prim with one  generated mesh child) carrying a shader material that declares the  overlay layer, whose texture coordinates are a planar map of its  footprint, in a scene with one site anchor. `None` drapes every DEM  terrain. |
 | `product` | `String` |  `"ndvi"` or `"reflectance"`. |
 | `red` | `String` |  Red band source (Sentinel-2 B04). |
 | `nir` | `String` |  Near-infrared band source (Sentinel-2 B08); required for `"ndvi"`. |

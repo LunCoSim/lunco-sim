@@ -11169,6 +11169,8 @@ dependencies = [
  "lunco-api-core",
  "lunco-assets-core",
  "lunco-camera-core",
+ "lunco-celestial",
+ "lunco-celestial-spatial-core",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",

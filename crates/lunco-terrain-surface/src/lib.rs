@@ -48,6 +48,7 @@ pub mod far_horizon;
 mod draw_collision;
 pub mod georef;
 pub mod imagery;
+mod imagery_prim;
 pub mod raster_layers;
 mod occlusion;
 pub mod oracle;

@@ -435,7 +435,11 @@ class, masked classes transparent) and reports progress through
 `points: [[x, z], ...]` for analysis; `ClearTerrainImagery` removes the drape.
 Band sources are a Twin file's stable address (`twin_address("twin:/...")`) or a
 `lunco://` library address; never stage Twin bands in the engine asset folder.
-The terrain's DEM must declare `WGS84`. See
+The terrain's DEM must declare `WGS84`. A scene without a DEM drapes a prim
+instead: add `target: find_path("/Site/Field")` to the request. The target is a
+field plane or authored ground with a shader material that declares the overlay
+(such as `terrain_layered.wesl`) and UVs that map its footprint. Its query entry
+has `prim: true` and `overlay`, and takes site-frame `points`. See
 [runtime imagery drapes](../../docs/architecture/57-dem-georeferencing.md#runtime-imagery-drapes).
 
 Values without a terrain: `cmd("LoadRasterLayer", #{ layer, source, unit })`

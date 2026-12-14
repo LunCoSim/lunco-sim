@@ -1,0 +1,54 @@
+#usda 1.0
+(
+    defaultPrim = "PrimImagery"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "PrimImagery" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 45.25
+    double lunco:anchor:lon = 20.4
+    double lunco:anchor:height = 78.0
+    double lunco:time:epochJd = 2460808.0
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 3.0
+        custom double3 xformOp:rotateXYZ = (-40.0, 30.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Scope "Looks" (
+        prepend references = @lunco://scenes/tests/terrain_shader_appearance.usda@</TerrainShaderAppearance/Looks>
+    )
+    {
+    }
+    def Plane "Field" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double width = 1600.0
+        double length = 1600.0
+        uniform token axis = "Y"
+        custom rel material:binding = </PrimImagery/Looks/LunarTerrain>
+    }
+    def Cube "Marker"
+    {
+        double size = 4.0
+        custom double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/prim_imagery.rhai@
+    }
+}
