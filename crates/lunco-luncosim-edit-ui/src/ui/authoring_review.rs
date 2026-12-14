@@ -577,6 +577,7 @@ mod tests {
                     vertical_offset: 0.0,
                     track_heading: false,
                     attitude: Default::default(),
+                    zoom_range_m: lunco_camera_core::DEFAULT_FOLLOW_ZOOM_RANGE_M,
                 },
             ))
             .id();

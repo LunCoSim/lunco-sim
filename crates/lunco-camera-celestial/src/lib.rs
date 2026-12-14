@@ -49,14 +49,17 @@ fn update_celestial_clip_planes(
             &mut Projection,
             &GlobalTransform,
             &lunco_camera_core::AdaptiveNearPlane,
+            Option<&lunco_camera_core::SpringArmCamera>,
+            Option<&lunco_camera_core::OrbitCamera>,
         ),
         With<Camera>,
     >,
     q_bodies: Query<(&CelestialBody, &GlobalTransform)>,
+    q_subjects: Query<&GlobalTransform>,
     mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
 ) {
     let mut failures = Vec::new();
-    for (entity, mut projection, cam_gt, source) in q_camera.iter_mut() {
+    for (entity, mut projection, cam_gt, source, spring_arm, orbit) in q_camera.iter_mut() {
         let Projection::Perspective(current) = &*projection else {
             commands
                 .entity(entity)
@@ -86,8 +89,21 @@ fn update_celestial_clip_planes(
             min_dist = min_dist.min(distance - body.radius_m);
             max_far = max_far.max(distance + body.radius_m);
         }
+        // The followed subject keeps the near plane in front of it.
+        let subject_distance = spring_arm
+            .map(|arm| arm.target)
+            .or(orbit.map(|orbit| orbit.target))
+            .and_then(|target| q_subjects.get(target).ok())
+            .map(|subject| cam_pos.distance(subject.translation().as_dvec3()));
         let next = (!invalid)
-            .then(|| lunco_camera_core::math::adaptive_clip_planes(min_dist, max_far, source))
+            .then(|| {
+                lunco_camera_core::math::adaptive_clip_planes(
+                    min_dist,
+                    max_far,
+                    subject_distance,
+                    source,
+                )
+            })
             .flatten();
         let Some((near, far)) = next else {
             failures.push(lunco_core::RuntimeDiagnostic{

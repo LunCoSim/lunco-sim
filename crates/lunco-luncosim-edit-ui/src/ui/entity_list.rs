@@ -213,7 +213,7 @@ pub(crate) struct EntityTreeSceneQueries<'w, 's> {
             Changed<lunco_usd_bevy_scene::UsdPreviewOnly>,
         )>,
     >,
-    entities: Query<'w, 's, Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers<'w, 's>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -324,7 +324,7 @@ fn belongs_to_active_scene(
     scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
     preview_roots: &Query<(), With<lunco_usd_bevy_scene::UsdPreviewOnly>>,
     parents: &Query<&ChildOf>,
-    entities: &Query<Entity>,
+    entities: &lunco_usd_bevy_scene::SceneMembers,
 ) -> Result<bool, String> {
     let Some(active_root) = active_scene_root else {
         return Ok(false);
@@ -439,7 +439,7 @@ pub(crate) fn populate_entity_tree_view(
     scene_roots: Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
     preview_roots: Query<(), With<lunco_usd_bevy_scene::UsdPreviewOnly>>,
     parents: Query<&ChildOf>,
-    entities: Query<Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers,
     named_q: Query<(
         Entity,
         &Name,

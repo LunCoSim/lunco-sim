@@ -340,6 +340,12 @@ at the preceding boundary for inputs and the completed boundary for outputs.
 Initialization samples the current boundary. Physics and Modelica keep their
 ordinary fixed cadence. Physical directions and solar visibility use the shared
 `SimulationPoseQuery`, including seeded native poses for moving mounts.
+A prim on an authored Kepler orbit is placed every frame from the current
+celestial time, in its body's rotating grid, so a fast orbiter moves smoothly
+while the tree solve stays gated: in LEO the 0.01° budget opens about every
+0.16 s, during which the orbiter covers more than a kilometre. Typed
+`SetCelestialCadence` sets the budget for the session without persisting it;
+the scene runner solves every frame unless a test sets the production budget.
 The celestial presentation gate applies its certified angular error budget and
 stays closed while a mounted scene is waiting for the required
 `scene.time.select` policy to commit its epoch. The first celestial solve then

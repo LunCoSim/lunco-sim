@@ -1382,7 +1382,7 @@ image, and processing dependencies.
 
 **`lunco-capture`**
 Render-bound application capability for screenshots and deterministic offline
-recording and windowed live camera observations. It owns typed capture/feed commands, GPU readback, frame pacing, image targets and PNG/video sinks. The workbench installs it for windowed API hosts; the
+recording and windowed live camera observations. It owns typed capture/feed commands, GPU readback, frame pacing, image targets and PNG/video sinks. `MeasureScreenshot` publishes the window's luma statistics (`viewport.image.measured`) so a test can judge what a camera shows. The workbench installs it for windowed API hosts; the
 offscreen application host installs the same capability without the workbench
 shell.
 

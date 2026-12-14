@@ -601,7 +601,13 @@ pub struct SpringArmCamera {
     pub track_heading: bool,
     /// How target attitude contributes to orientation.
     pub attitude: FollowAttitude,
+    /// Scroll-zoom limits of the arm length in metres, `[min, max]`, sized to
+    /// the subject so a small spacecraft and a large lander both stay framed.
+    pub zoom_range_m: [f64; 2],
 }
+
+/// Scroll-zoom limits of a follow arm for a rover-sized subject, in metres.
+pub const DEFAULT_FOLLOW_ZOOM_RANGE_M: [f64; 2] = [5.0, 200.0];
 
 /// Survey camera that orbits a target in an external frame.
 #[derive(Component, Reflect, Clone, Debug)]

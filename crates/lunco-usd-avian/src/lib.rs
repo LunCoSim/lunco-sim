@@ -1005,7 +1005,7 @@ fn process_usd_avian_prims(
     trigger: On<Add<UsdSceneProjected>>,
     query: Query<(&UsdPrimPath, Option<&UsdInstanceMember>), Without<UsdPhysicsProjected>>,
     q_child_of: Query<&ChildOf>,
-    q_entities: Query<Entity>,
+    q_entities: lunco_usd_bevy_scene::SceneMembers,
     q_preview_only: Query<(), With<UsdPreviewOnly>>,
     q_scene_root: Query<(), With<UsdSceneRoot>>,
     mount_state: Option<Res<lunco_core::SceneMountState>>,

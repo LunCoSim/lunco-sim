@@ -12,6 +12,10 @@ const ZOOM_FACTOR_MAX: f64 = 1.25;
 
 const CAMERA_NEAR_SURFACE_RATIO: f64 = 0.001;
 const CAMERA_NEAR_MAX_M: f64 = 10_000.0;
+/// The near plane stays at this fraction of the distance to the subject the
+/// camera follows, so a small spacecraft framed from metres away is not
+/// clipped by a plane sized for the planet below it.
+const CAMERA_NEAR_SUBJECT_RATIO: f64 = 0.05;
 
 /// Explicit f64 source/adaptation to f32 rendering boundary. Round upward when
 /// needed so either clipping plane retains its source floor after conversion.
@@ -35,11 +39,17 @@ pub fn projection_clip_range(near_m: f64, far_m: f64) -> Option<(f32, f32)> {
 /// Derive perspective precision above the camera's valid source clipping floors.
 /// No celestial bodies is the explicit (positive infinity, zero) empty extent;
 /// it retains the source range. Invalid bounds reject adaptation visibly.
+/// `subject_distance_m` is the distance to the followed subject, when the
+/// camera follows one; it caps the near plane, never below the source floor.
 pub fn adaptive_clip_planes(
     nearest_surface_distance_m: f64,
     farthest_body_distance_m: f64,
+    subject_distance_m: Option<f64>,
     source: &crate::AdaptiveNearPlane,
 ) -> Option<(f32, f32)> {
+    if subject_distance_m.is_some_and(|distance| !distance.is_finite() || distance < 0.0) {
+        return None;
+    }
     projection_clip_range(source.source_near_m, source.source_far_m)?;
     if nearest_surface_distance_m == f64::INFINITY && farthest_body_distance_m == 0.0 {
         return projection_clip_range(source.source_near_m, source.source_far_m);
@@ -50,8 +60,10 @@ pub fn adaptive_clip_planes(
     {
         return None;
     }
+    let subject_cap = subject_distance_m.map_or(f64::INFINITY, |d| d * CAMERA_NEAR_SUBJECT_RATIO);
     let near = (nearest_surface_distance_m * CAMERA_NEAR_SURFACE_RATIO)
         .min(CAMERA_NEAR_MAX_M)
+        .min(subject_cap)
         .max(source.source_near_m);
     let far = (farthest_body_distance_m * 1.05).max(source.source_far_m);
     projection_clip_range(near, far)
@@ -167,25 +179,43 @@ mod tests {
     #[test]
     fn close_surface_approach_retains_the_declared_near_floor() {
         let source = crate::AdaptiveNearPlane::new(0.01, 1_000_000.0).unwrap();
-        let (near, far) = adaptive_clip_planes(5.0, 1_000_000.0, &source).unwrap();
+        let (near, far) = adaptive_clip_planes(5.0, 1_000_000.0, None, &source).unwrap();
         assert!(f64::from(near) >= source.source_near_m && near < 0.011);
         assert!(f64::from(far) >= 1_050_000.0);
         let source = crate::AdaptiveNearPlane::new(0.5, 2_000_000.0).unwrap();
-        let (near, far) = adaptive_clip_planes(5.0, 1_000_000.0, &source).unwrap();
+        let (near, far) = adaptive_clip_planes(5.0, 1_000_000.0, None, &source).unwrap();
         assert_eq!((near, far), (0.5, 2_000_000.0));
     }
 
     #[test]
     fn orbital_adaptation_keeps_its_ceiling_and_larger_source_floors() {
         let source = crate::AdaptiveNearPlane::new(0.01, 1_000_000.0).unwrap();
-        let (near, _) = adaptive_clip_planes(5_000_000.0, 100_000_000.0, &source).unwrap();
+        let (near, _) = adaptive_clip_planes(5_000_000.0, 100_000_000.0, None, &source).unwrap();
         assert_eq!(near, 5_000.0);
-        let (near, _) = adaptive_clip_planes(20_000_000.0, 100_000_000.0, &source).unwrap();
+        let (near, _) = adaptive_clip_planes(20_000_000.0, 100_000_000.0, None, &source).unwrap();
         assert_eq!(near, CAMERA_NEAR_MAX_M as f32);
         let source = crate::AdaptiveNearPlane::new(20_000.0, 200_000_000.0).unwrap();
         assert_eq!(
-            adaptive_clip_planes(20_000_000.0, 100_000_000.0, &source),
+            adaptive_clip_planes(20_000_000.0, 100_000_000.0, None, &source),
             Some((20_000.0, 200_000_000.0))
+        );
+    }
+
+    #[test]
+    fn a_followed_subject_caps_the_orbital_near_plane() {
+        let source = crate::AdaptiveNearPlane::new(0.1, 1_000_000.0).unwrap();
+        // 550 km above the surface, 15 m behind a small satellite.
+        let (near, _) = adaptive_clip_planes(550_000.0, 13_000_000.0, Some(15.0), &source).unwrap();
+        assert_eq!(near, 0.75);
+        // The source floor still holds for a subject at the lens.
+        let (near, _) = adaptive_clip_planes(550_000.0, 13_000_000.0, Some(0.5), &source).unwrap();
+        assert_eq!(f64::from(near), 0.1_f32 as f64);
+        // A distant subject leaves the surface-derived plane alone.
+        let (near, _) = adaptive_clip_planes(550_000.0, 13_000_000.0, Some(1e9), &source).unwrap();
+        assert_eq!(near, 550.0);
+        assert_eq!(
+            adaptive_clip_planes(550_000.0, 13_000_000.0, Some(f64::NAN), &source),
+            None
         );
     }
 
@@ -193,12 +223,15 @@ mod tests {
     fn bodyless_invalid_and_unrepresentable_ranges_are_explicit() {
         let source = crate::AdaptiveNearPlane::new(0.01, 1_000_000.0).unwrap();
         assert_eq!(
-            adaptive_clip_planes(f64::INFINITY, 0.0, &source),
+            adaptive_clip_planes(f64::INFINITY, 0.0, None, &source),
             projection_clip_range(0.01, 1_000_000.0)
         );
-        assert_eq!(adaptive_clip_planes(f64::NAN, 1_000.0, &source), None);
-        assert_eq!(adaptive_clip_planes(1.0, f64::INFINITY, &source), None);
-        assert_eq!(adaptive_clip_planes(1.0, 0.0, &source), None);
+        assert_eq!(adaptive_clip_planes(f64::NAN, 1_000.0, None, &source), None);
+        assert_eq!(
+            adaptive_clip_planes(1.0, f64::INFINITY, None, &source),
+            None
+        );
+        assert_eq!(adaptive_clip_planes(1.0, 0.0, None, &source), None);
         assert!(crate::AdaptiveNearPlane::new(0.0, 1.0).is_none());
         assert!(crate::AdaptiveNearPlane::new(1.0, f64::MAX).is_none());
         let (near, far) = projection_clip_range(0.010000000123, 1_000_000.000123).unwrap();

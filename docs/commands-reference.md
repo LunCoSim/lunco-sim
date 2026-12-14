@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**372 commands** across **64** crates. All documented.
+**374 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -94,8 +94,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - [`lunco-assets-datasets`](#lunco-assets-datasets) (4 commands)
 - [`lunco-camera-core`](#lunco-camera-core) (8 commands)
-- [`lunco-capture`](#lunco-capture) (13 commands)
-- [`lunco-celestial-spatial`](#lunco-celestial-spatial) (3 commands)
+- [`lunco-capture`](#lunco-capture) (14 commands)
+- [`lunco-celestial-spatial`](#lunco-celestial-spatial) (4 commands)
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
 - [`lunco-core-runtime`](#lunco-core-runtime) (1 command)
 - [`lunco-core-session`](#lunco-core-session) (6 commands)
@@ -2454,6 +2454,28 @@ actually call, with the fields the deserializer actually accepts. See the
 | `feed` | `Option < u64 >` |   |
 | `source` | `Option < GlobalEntityId >` |   |
 
+#### `MeasureScreenshot`
+
+ Measure the brightness of the rendered window, or of a region of it, so a
+ test can judge what a camera actually shows.
+
+ The frame is read back from the GPU after this command returns. The result
+ arrives as the event `viewport.image.measured` with `request`, `width`,
+ `height`, `mean_luma`, `max_luma`, `lit_count`, `lit_fraction` and, when
+ any pixel is lit, `lit_bbox` (`[x, y, w, h]` within the region). A failed
+ measurement publishes `viewport.image.failed` with `request` and `error`.
+ Luma is display-referred Rec. 709 of the sRGB-encoded pixels, in `0..=1`.
+ One capture of the window runs at a time; a request made while another is
+ pending is refused.
+
+- *defined in:* `crates/lunco-capture/src/screenshot.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `region` | `Vec < u32 >` |  Optional region `[x, y, w, h]` in physical pixels. Empty measures the  whole frame; a region outside the frame fails the measurement. |
+| `threshold` | `f64` |  A pixel is lit when its luma exceeds this; strictly between 0 and 1. |
+| `request` | `String` |  Caller token echoed in the result event. |
+
 #### `ProjectCameraFeedSubject`
 
  Project an exact scene subject into a live feed's image coordinates.
@@ -2552,6 +2574,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `target` | `Entity` |  The avatar entity leaving the surface. |
+
+#### `SetCelestialCadence`
+
+ Set the celestial angular error budget for this session, in degrees (any
+ client or language). It is not persisted; the Settings menu owns the
+ saved preference. A scene test uses it to run under the production budget,
+ since the scene runner otherwise solves every frame.
+
+- *defined in:* `crates/lunco-celestial-spatial/src/cadence.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tolerance_deg` | `f64` |  Allowed angular error in degrees; finite and greater than zero. |
 
 #### `SetLinkCadence`
 
@@ -5393,7 +5428,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 372 commands from the runtime schema; scanned 1188 .rs files for docs (0 parse failure(s) skipped).
+<!-- 374 commands from the runtime schema; scanned 1195 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, HiddenCommand, InternalEvent, PluginCommand, ReflectedEvent, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand
 -->

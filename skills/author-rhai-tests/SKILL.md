@@ -319,6 +319,21 @@ the task contract. The shared `auto_tests.rhai` prelude already owns assertions
 and terminal verdicts; do not add a parallel test DSL unless the Rhai task
 surface demonstrably cannot express a required contract.
 
+## Pixel evidence
+
+When a contract is about what a camera shows, measure the rendered window
+instead of trusting entity poses. `cmd("MeasureScreenshot", #{ threshold,
+region, request })` reads back the next frame and publishes
+`viewport.image.measured` (`width`, `height`, `mean_luma`, `max_luma`,
+`lit_count`, `lit_fraction`, `lit_bbox`) or `viewport.image.failed` with the
+same `request`; handle them in `on_event`. Luma is display-referred Rec. 709
+in `0..=1`. Compare two measurements that differ only in the subject, for
+example shown and hidden through `SetSceneView`, so window chrome and the
+background cancel. One window capture runs at a time and a second request is
+refused while one is pending; the offline recorder owns the target during a
+`graphics` run, so pixel gates use `TEST_KIND = "editor"`. The orbit camera
+gate `orbit_follow.rhai` is the reference.
+
 ## Production commands
 
 Resolve the production binary once:

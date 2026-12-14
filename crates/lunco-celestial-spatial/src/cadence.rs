@@ -90,6 +90,37 @@ impl SettingsSection for CelestialCadenceSettings {
     }
 }
 
+/// Set the celestial angular error budget for this session, in degrees (any
+/// client or language). It is not persisted; the Settings menu owns the
+/// saved preference. A scene test uses it to run under the production budget,
+/// since the scene runner otherwise solves every frame.
+#[lunco_core::Command(default)]
+pub struct SetCelestialCadence {
+    /// Allowed angular error in degrees; finite and greater than zero.
+    pub tolerance_deg: f64,
+}
+
+#[lunco_core::on_command(SetCelestialCadence)]
+fn on_set_celestial_cadence(
+    trigger: On<SetCelestialCadence>,
+    mut settings: ResMut<CelestialCadenceSettings>,
+) -> Result<lunco_command_contracts::Ack, String> {
+    let next = CelestialCadenceSettings {
+        tolerance_deg: trigger.event().tolerance_deg,
+    };
+    next.validate_section()?;
+    *settings = next;
+    info!(
+        "[celestial] cadence tolerance set to {}°",
+        next.tolerance_deg
+    );
+    Ok(lunco_command_contracts::Ack::new(
+        lunco_command_contracts::OpId::new(),
+    ))
+}
+
+lunco_core::register_commands!(on_set_celestial_cadence);
+
 /// Motion bound used by the shared celestial solve gate.
 ///
 /// The value is assembled from three authoritative owners: the active

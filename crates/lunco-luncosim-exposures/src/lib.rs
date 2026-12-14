@@ -1994,7 +1994,7 @@ pub(crate) struct ExposureQueries<'w, 's> {
         ),
     >,
     usd_paths: Query<'w, 's, (Entity, &'static lunco_usd_bevy_scene::UsdPrimPath)>,
-    entities: Query<'w, 's, Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers<'w, 's>,
     /// Preview descendants also carry `UsdPrimPath`, but are render-only
     /// projections and must never populate live operator exposures.
     scene_roots: Query<'w, 's, (), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
@@ -2638,7 +2638,7 @@ impl RuntimeSurfaceRootCache {
         q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
         q_parents: &Query<&ChildOf>,
         q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-        q_entities: &Query<Entity>,
+        q_entities: &lunco_usd_bevy_scene::SceneMembers,
         stages: &Assets<UsdStageAsset>,
         canonical: &CanonicalStages,
     ) {
@@ -2896,7 +2896,7 @@ fn authored_runtime_surfaces(
     q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
     q_parents: &Query<&ChildOf>,
     q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-    q_entities: &Query<Entity>,
+    q_entities: &lunco_usd_bevy_scene::SceneMembers,
     stages: &Assets<UsdStageAsset>,
     canonical: &CanonicalStages,
 ) -> Vec<AuthoredRuntimeSurface> {
@@ -2971,7 +2971,7 @@ fn is_active_scene_entity(
     scene_mount: &SceneMountState,
     q_parents: &Query<&ChildOf>,
     q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-    q_entities: &Query<Entity>,
+    q_entities: &lunco_usd_bevy_scene::SceneMembers,
 ) -> bool {
     scene_root_ancestor(entity, q_scene_roots, q_parents, q_entities)
         .is_ok_and(|root| is_active_scene_root(scene_mount, root))
@@ -3027,7 +3027,7 @@ fn authored_runtime_programs(
     scene_mount: &SceneMountState,
     q_parents: &Query<&ChildOf>,
     q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-    q_entities: &Query<Entity>,
+    q_entities: &lunco_usd_bevy_scene::SceneMembers,
 ) -> Vec<AuthoredRuntimeProgram> {
     // A surface may own programs directly, or bind them through the generic
     // USD `programs` relationship. The latter keeps programs in a separate

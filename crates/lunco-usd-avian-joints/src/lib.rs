@@ -445,7 +445,7 @@ fn synchronize_joint_preparation_batch(
     >,
     scene_roots: Query<(), With<UsdSceneRoot>>,
     parents: Query<&ChildOf>,
-    entities: Query<Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers,
     mut batch: ResMut<JointPreparationBatch>,
 ) {
     let primary_projection_pending = mount
