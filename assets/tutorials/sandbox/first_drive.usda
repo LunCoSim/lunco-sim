@@ -42,8 +42,8 @@ def Xform "FirstDrive" (
     )
     {
         uniform bool lunco:avatar = true
-        double3 lunco:cameraLookAt = (0.1, 0.83, -5.8)
-        double3 xformOp:translate = (4.2, 2.8, 6.3)
+        double3 lunco:cameraLookAt = (0.15, 1.21, -3.8)
+        double3 xformOp:translate = (4.15, 2.65, 6.85)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float focalLength = 22.0
         def "Controls" (
@@ -56,7 +56,7 @@ def Xform "FirstDrive" (
         prepend references = @lunco://lighting/sun.usda@</Sun>
     )
     {
-        double3 xformOp:rotateXYZ = (-21.0, 68.0, 0.0)
+        double3 xformOp:rotateXYZ = (-34.0, 48.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
         float inputs:shadow:distance = 66.0
     }
