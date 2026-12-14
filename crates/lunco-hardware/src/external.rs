@@ -44,8 +44,9 @@ use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
 #[Command(default)]
 pub struct WatchModbus {
     /// Start of the port names to read. On Linux and macOS a `/dev/` path:
-    /// `/dev/ttyUSB`, `/dev/ttyACM`, or a stable `/dev/serial/by-id/usb-…`
-    /// name that survives a replug. On Windows a `COM` name: `COM` for every
+    /// `/dev/ttyUSB`, `/dev/ttyACM`, a stable `/dev/serial/by-id/usb-…`
+    /// name that survives a replug, or a `/dev/serial/by-path/…` name for an
+    /// adapter with no serial number, fixed to the USB socket it is in. On Windows a `COM` name: `COM` for every
     /// port, `COM3` for one.
     pub prefix: String,
     pub baud: u32,

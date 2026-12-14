@@ -1352,7 +1352,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `prefix` | `String` |  Start of the port names to read. On Linux and macOS a `/dev/` path:  `/dev/ttyUSB`, `/dev/ttyACM`, or a stable `/dev/serial/by-id/usb-…`  name that survives a replug. On Windows a `COM` name: `COM` for every  port, `COM3` for one. |
+| `prefix` | `String` |  Start of the port names to read. On Linux and macOS a `/dev/` path:  `/dev/ttyUSB`, `/dev/ttyACM`, a stable `/dev/serial/by-id/usb-…`  name that survives a replug, or a `/dev/serial/by-path/…` name for an  adapter with no serial number, fixed to the USB socket it is in. On Windows a `COM` name: `COM` for every  port, `COM3` for one. |
 | `baud` | `u32` |   |
 | `parity` | `String` |  `none`, `even` or `odd`; omitted means `none` (8N1). |
 | `address` | `u8` |   |
