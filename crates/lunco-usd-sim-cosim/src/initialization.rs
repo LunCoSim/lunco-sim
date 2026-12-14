@@ -1611,11 +1611,14 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<lunco_port_core::ports::PortRegistry>();
         world.init_resource::<lunco_cosim_core::PortHolds>();
+        // Every candidate is stalled: its port surface is still preparing, so
+        // it has no first sample. Only the wire graph separates the coupled
+        // cycle from its consumer.
         let participant = |world: &mut World| {
             let mut component = SimComponent::default();
             component.inputs.declare("x".into());
             world
-                .spawn((component, lunco_port_core::InputPorts::new(&["x"])))
+                .spawn((component, lunco_port_core::PortSurfacePending))
                 .id()
         };
         let (a, b, consumer) = (

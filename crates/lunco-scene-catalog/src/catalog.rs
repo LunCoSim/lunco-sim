@@ -1657,7 +1657,7 @@ mod tests {
         let Ok(Some(data)) = SpawnCatalogProvider.execute(&world, &ApiValue::Unit) else {
             panic!("expected catalog response");
         };
-        assert_eq!(data.get("count").and_then(ApiValue::as_i64), Some(2));
+        assert_eq!(data.get("count").and_then(ApiValue::as_u64), Some(2));
         let Some(ApiValue::Array(entries)) = data.get("entries") else {
             panic!("catalog entries must be an array");
         };
@@ -1700,7 +1700,7 @@ mod tests {
         assert_eq!(
             entries[1]
                 .get("origin")
-                .and_then(|value| value.get("name"))
+                .and_then(|value| value.get("display_name"))
                 .and_then(ApiValue::as_str),
             Some("summer-space-school")
         );
@@ -1738,7 +1738,7 @@ mod tests {
             panic!("expected metadata response");
         };
         assert_eq!(data.get("ready"), Some(&ApiValue::Bool(false)));
-        assert_eq!(data.get("count").and_then(ApiValue::as_i64), Some(2));
+        assert_eq!(data.get("count").and_then(ApiValue::as_u64), Some(2));
         let Some(ApiValue::Array(entries)) = data.get("entries") else {
             panic!("metadata entries must be an array");
         };
