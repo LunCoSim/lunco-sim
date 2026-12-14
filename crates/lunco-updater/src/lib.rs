@@ -281,6 +281,7 @@ fn update_http_agent() -> ureq::Agent {
         .timeout_connect(Some(UPDATE_HTTP_TIMEOUT))
         .timeout_recv_response(Some(UPDATE_HTTP_TIMEOUT))
         .timeout_recv_body(Some(UPDATE_HTTP_TIMEOUT))
+        .tls_config(lunco_assets_transport::tls_config())
         .build()
         .into()
 }

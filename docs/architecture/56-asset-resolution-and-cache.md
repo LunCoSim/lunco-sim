@@ -14,7 +14,8 @@ discovery.
 `lunco-assets-datasets` owns the typed catalog projection and lifecycle contract.
 `lunco-assets-catalog` binds the application Rhai catalog policy before a
 live Twin is mounted. Native provisioning is layered on top:
-`lunco-assets-transport` owns bounded HTTP methods and streaming transfer,
+`lunco-assets-transport` owns bounded HTTP methods, streaming transfer and
+TLS verification against the operating-system trust store,
 `lunco-assets-download` owns single-source verification and atomic installation, `lunco-assets-processing` owns native decode/raster/glTF
 baking, and `lunco-assets` composes those workers for the explicit application
 boundary and CLI. Runtime readers depend on the core/contract packages;
