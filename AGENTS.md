@@ -66,9 +66,19 @@ package checks after changing skill metadata or packaging.
   dependencies for an existing capability and its authoritative owner. Reuse
   that mechanism or extend it minimally; add a new mechanism only when no
   suitable owner exists, and record the reason in the change review.
-- Do not reinvent the wheel. First check whether an existing mechanism can cover
-  the feature with a small extension or composition. Add a new feature or
-  refactor only when it is necessary and the outcome is materially better.
+- **Do not reinvent the wheel (strict).** First check whether an existing
+  mechanism can cover the feature with a small extension or composition. Add a
+  new feature or refactor only when it is necessary and the outcome is
+  materially better. Before hand-writing a parser, encoder, file format,
+  protocol, data structure, numeric or geometric algorithm, or other general
+  routine, search for an existing solution in this order: the repository's own
+  crates, crates already in `Cargo.lock`, then maintained crates on crates.io.
+  Use the existing solution when it fits, and prefer a pure-Rust crate that is
+  already in the tree. A dependency that needs a system C library on users'
+  machines (GDAL, PROJ, for example) needs explicit approval, because it changes
+  every packaged build. Hand-written code is allowed only when no maintained
+  option fits. The change review then names the options checked and why each
+  was rejected.
 - Use the current authoritative contract. Invalid state must fail visibly at its
   owner.
 - Never hide invalid or missing state behind a fabricated zero, empty value,
