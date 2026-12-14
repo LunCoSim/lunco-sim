@@ -2,13 +2,14 @@
 
 Centralised design tokens for every LunCoSim UI surface. One Bevy `Resource`
 (`Theme`) holds the active palette, semantic tokens, spacing, and rounding.
+Colors, text sizes, spacing and radii come from CSS theme stylesheets; the
+crate has no notion of dark or light.
 Every panel, overlay, or widget reads from it — **no hard-coded colors in
 downstream crates**.
 
 ## What's inside
 
 - **`Theme`** (`Resource`, `Clone`) — the single source of truth.
-  - `mode: ThemeMode` (`Dark` | `Light`)
   - `colors: ColorPalette` — 26 Catppuccin swatches (`mauve`, `mantle`,
     `surface0`, …), represented directly as the workspace `egui::Color32`
     type.
@@ -31,10 +32,11 @@ downstream crates**.
     slot**: `register_override(domain, token, colour)` pins a value
     and detaches it from the palette. Use for theme-author or
     end-user customisation, **not** for defaults.
-- **`ThemePlugin`** — registers `Theme` as a `Resource` (default = `dark`).
+- **`ThemePlugin`** — registers `Theme` as a `Resource` (default = the bundled system
+  stylesheet).
   Auto-added by `lunco-workbench`; add it yourself for headless-UI tests.
 
-`Theme::revision()` tracks active-mode and override changes for consumers that
+`Theme::revision()` tracks color and override changes for consumers that
 cache derived UI state. Workbench visual caching also reads Bevy change
 detection, so edits to public fields such as `Theme.typography` are applied
 without requiring a palette revision.
@@ -49,9 +51,8 @@ Default roles are display 32, title 24, section 20, body/button 16, label/tree
 11-point monospace; `Code` is 14-point monospace. Use Caption for secondary
 metadata and compact status-bar summaries. Use DenseData and DenseCode only for
 compact information such as chart labels, timestamps, and log rows. Ordinary
-help, status messages, and guidance use Body. Change public fields on
-`Theme.typography` to customize the application ramp; palette changes preserve
-these values.
+help, status messages, and guidance use Body. Change
+`--font-<role>` in a theme stylesheet to customize the application ramp.
 
 | Role | Default | Typical use |
 |---|---:|---|
@@ -77,7 +78,7 @@ that set. Authored Modelica text, icon annotations, and world-space labels keep
 their content-owned or spatial typography because their size is part of those
 respective contracts.
 
-`lunco_theme::ThemePlugin`, `ThemeApplySet`, `Theme`, `ThemeMode`,
+`lunco_theme::ThemePlugin`, `ThemeApplySet`, `Theme`,
 `TypographyScale`, and `TypographyRole` are re-exported from
 `lunco_ui::prelude`, so most call sites import from there.
 
@@ -85,17 +86,15 @@ respective contracts.
 
 Pick the tier that matches the scope of the colour:
 
-| Tier | Where | Populated by | Used for |
+| Tier | Where | Declared by | Used for |
 |------|-------|--------------|----------|
-| **Generic semantic** | `theme.tokens.*` (`DesignTokens`) | `DesignTokens::from_palette` | Colours every UI uses — accent, success, error, body text |
-| **Schematic-editor semantic** | `theme.schematic.*` (`SchematicTokens`) | `SchematicTokens::from_palette` | Colours any block-diagram editor uses — wire colours, class badges, diagram text |
+| **Generic semantic** | `theme.tokens.*` (`DesignTokens`) | `--<token>` | Colours every UI uses — accent, success, error, body text |
+| **Schematic-editor semantic** | `theme.schematic.*` (`SchematicTokens`) | `--<token>` | Colours any block-diagram editor uses — wire colours, class badges, diagram text |
 | **Domain translation** | extension trait on `Theme` inside the domain crate | trait body maps domain types → schematic/generic tokens | Domain-specific translations ("a Modelica `Pin` is an electrical wire") |
 | **User override** | `theme.overrides` via `register_override` / `get_token` | registered at runtime | Theme-author / end-user customisations that pin a colour and deliberately detach from the palette |
 
-**Palette reads (`theme.colors.*`) are only legitimate inside the
-`from_palette` builders, or inside a domain extension trait that's
-deriving a schematic-token fallback via `get_token(domain, token,
-default)`.** Never in a panel / overlay / widget.
+**Prefer a semantic token to a palette read (`theme.colors.*`).** A panel that
+needs a color with no token declares a new one.
 
 ## Using it
 
@@ -145,17 +144,42 @@ let theme = {
 ### 4. Styling an `egui::Ui` wholesale
 
 `Theme::to_visuals()` returns a full `egui::Visuals` mapped from the
-palette. The workbench shell applies it when the theme changes — don't
+tokens. The workbench shell applies it when the theme changes — don't
 reapply it from panels.
 
-### 5. Toggling dark/light
+### 5. Stylesheets and theme selection
 
-```rust
-world.resource_mut::<lunco_theme::Theme>().toggle_mode();
+`assets/theme/system.css` is compiled into the crate and declares every token:
+the palette (`--palette-*`), then semantic, widget, schematic, journal, plot and
+Modelica icon tokens. `Theme::from_stylesheets` cascades further stylesheets
+over it; a later declaration wins, and `var()` references follow the winner.
+
+A stylesheet holds `:root { --token: value; }` blocks and nothing else. A color
+is hex, `rgb()`, a named color, `var(--token)` or
+`color-mix(in srgb, <color> <percent>%, <color>)`. A size is `<number>px`; text
+sizes are larger than zero. A missing or invalid token
+rejects the whole set; tokens nothing reads are reported as warnings.
+
+Which stylesheets apply is the `ui.theme.select` policy, shipped as
+`assets/scripting/policy/ui_theme.rhai`:
+
+```
+facts:  #{ preference: name | (), twin: () | #{ root_uri, stylesheets: [path] } }
+result: #{ selected: id, choices: [#{ id, label }], stylesheets: [asset uri] }
 ```
 
-`toggle_mode` preserves registered overrides across the swap. The
-workbench status bar wires this to a 🌙/☀ button.
+The shipped policy offers `dark` (the system stylesheet) and `light` (which adds
+`assets/theme/light.css`). A Twin changes colors with `theme.css` in its root,
+and `theme.<id>.css` for one theme only:
+
+```css
+:root { --accent: #ff8800; --font-body: 18px; }
+```
+
+`SetTheme { name, persist }` selects an offered name; Settings lists the same
+names. `InspectTheme` reports the selection, the layered stylesheets and the
+last error. Closing a Twin retires its colors. Editing a loaded stylesheet
+applies it again.
 
 ### 6. Domain-specific translation (the extension-trait pattern)
 
@@ -170,7 +194,7 @@ not determine physical domains or connection colors.
 ### 7. User overrides (pinning a specific value)
 
 When a theme author or end-user wants to pin a colour that should
-**not** track the palette on dark/light toggle:
+**not** track the stylesheets:
 
 ```rust
 theme.register_override("modelica.diagram", "port.fill", MY_CUSTOM_COLOR);
@@ -200,10 +224,10 @@ for.
 ## Adding a new token
 
 1. **Generic semantic (universal to all UI)** — add a field to
-   `DesignTokens`, populate in `DesignTokens::from_palette`. All
+   `DesignTokens`, declare `--<name>` in `assets/theme/system.css`. All
    panels get it.
 2. **Schematic-editor semantic** (any block-diagram editor) — add a
-   field to `SchematicTokens`, populate in `SchematicTokens::from_palette`.
+   field to `SchematicTokens`, declare `--<name>` in `assets/theme/system.css`.
    All schematic domains (Modelica, SysML, electrical CAD) share it.
 3. **Domain translation** (mapping a domain type name to an existing
    schematic token) — add a method to the domain's extension trait on

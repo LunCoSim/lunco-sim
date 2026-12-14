@@ -61,7 +61,7 @@ impl CanvasThemeSnapshot {
 }
 
 /// Modelica-diagram colours derived from the theme published for this
-/// frame (or `Theme::dark()` outside our panel — tests / demos).
+/// frame (or the system theme outside our panel — tests / demos).
 pub(super) fn canvas_theme_from_ctx(ctx: &egui::Context) -> CanvasThemeSnapshot {
     CanvasThemeSnapshot::from_theme(&lunco_theme::active(ctx))
 }

@@ -1461,14 +1461,14 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SetTheme`
 
- Set or toggle the active theme mode. Omit `mode` to toggle.
+ Select a theme by one of the names the theme policy offers.
 
 - *defined in:* `crates/lunco-workbench/src/theme_command.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `mode` | `Option < String >` |  `"dark"` / `"light"` (case-insensitive). When `None`, toggles. |
-| `persist` | `Option < bool >` |  `false` = apply for this session only, leave `settings.json` alone.  Default `true` (the historical behavior). |
+| `name` | `String` |   |
+| `persist` | `Option < bool >` |  `false` = apply for this session only, leave `settings.json` alone.  Default `true`. |
 
 ## Scripting & scenarios
 

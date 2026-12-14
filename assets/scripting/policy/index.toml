@@ -263,3 +263,9 @@ hook = "workbench.perspectives.defaults"
 source = "workbench_perspectives.rhai"
 entry = "assemble"
 skip_when_hook_unavailable = true
+
+[[policies]]
+hook = "ui.theme.select"
+source = "ui_theme.rhai"
+entry = "select_theme"
+skip_when_hook_unavailable = true

@@ -23,8 +23,8 @@
 //! `tag:ui_resize_handle="true"`.
 mod accessibility;
 mod chart;
-mod diagnostics;
 mod choice;
+mod diagnostics;
 mod select;
 mod table;
 mod ui_probe;
@@ -950,6 +950,7 @@ fn on_runtime_ui_form_owner_closed(
 }
 
 fn attach_runtime_ui_text_inputs(
+    theme: Option<Res<lunco_theme::Theme>>,
     mut commands: Commands,
     candidates: Query<
         (Entity, &Tags, Option<&Text>, Option<&TemplateProperties>),
@@ -1026,7 +1027,10 @@ fn attach_runtime_ui_text_inputs(
             bevy_ui_widgets::SelectAllOnFocus,
             editable,
             bevy::text::TextCursorStyle {
-                color: Color::srgb(0.44, 0.85, 0.77),
+                color: bevy_color(theme.as_deref().map_or_else(
+                    || lunco_theme::Theme::default().tokens.accent,
+                    |t| t.tokens.accent,
+                )),
                 ..default()
             },
             Pickable::default(),
@@ -2634,7 +2638,7 @@ impl Plugin for RuntimeUiPlugin {
                         .before(hand_runtime_ui_styling_to_flair)
                         .before(bevy_hui::HuiSystems::Style),
                     register_runtime_ui_input_regions.after(apply_runtime_ui_exposures),
-                    sync_runtime_ui_scrollbar_theme,
+                    sync_runtime_ui_theme_colors,
                     dismiss_runtime_ui,
                 )
                     .in_set(lunco_core::RuntimeCycleSet::Ui),
@@ -4554,6 +4558,7 @@ fn parse_runtime_ui_manifest(
 /// manifest before HUI builds it. This keeps HUI's private build state and all
 /// template-owned presentation components within one lifecycle.
 pub fn mount_runtime_ui_surfaces(
+    theme: Option<Res<lunco_theme::Theme>>,
     mut commands: Commands,
     manifest_state: Res<RuntimeUiManifestState>,
     server: Res<AssetServer>,
@@ -4644,7 +4649,7 @@ pub fn mount_runtime_ui_surfaces(
         commands.entity(entity).try_insert((
             HtmlNode(surface.template.clone()),
             Styled::new(surface.stylesheet.clone()),
-            InlineStyle::default(),
+            themed_inline_style(theme.as_deref()),
         ));
         surface.mounted = true;
     }
@@ -4879,6 +4884,7 @@ fn sync_runtime_ui_workspace_selection(
 /// The page entity owns the ordinary HUI template lifecycle; the draggable,
 /// resizable root and its persisted layout identity remain unchanged.
 fn mount_runtime_ui_workspace_page(
+    theme: Option<Res<lunco_theme::Theme>>,
     mut commands: Commands,
     roots: Query<(Entity, &RuntimeUiSurface, &Visibility)>,
     ids: Query<(Entity, &UiId)>,
@@ -4925,7 +4931,7 @@ fn mount_runtime_ui_workspace_page(
             Node::default(),
             HtmlNode(page.template.clone()),
             Styled::new(page.stylesheet.clone()),
-            InlineStyle::default(),
+            themed_inline_style(theme.as_deref()),
             TemplateProperties::default(),
             RuntimeUiWorkspacePageRoot {
                 owner: root,
@@ -5293,7 +5299,7 @@ fn apply_runtime_ui_exposures(
         let theme = if let Some(theme) = theme.as_deref() {
             theme
         } else {
-            default_theme = lunco_theme::Theme::dark();
+            default_theme = lunco_theme::Theme::default();
             &default_theme
         };
         apply_runtime_theme(theme, &mut style, &mut style_changed);
@@ -5694,10 +5700,15 @@ fn reconcile_runtime_ui_collections(
     }
 }
 
-/// Native thumb styling follows the same application theme as authored CSS.
-fn sync_runtime_ui_scrollbar_theme(
+fn bevy_color(color: egui::Color32) -> Color {
+    Color::srgba_u8(color.r(), color.g(), color.b(), color.a())
+}
+
+/// Native thumb and caret styling follow the same theme as authored CSS.
+fn sync_runtime_ui_theme_colors(
     theme: Option<Res<lunco_theme::Theme>>,
     mut thumbs: Query<&mut BackgroundColor, With<RuntimeUiScrollbarThumb>>,
+    mut carets: Query<&mut bevy::text::TextCursorStyle, With<RuntimeUiTextInput>>,
 ) {
     let Some(theme) = theme else {
         return;
@@ -5705,9 +5716,12 @@ fn sync_runtime_ui_scrollbar_theme(
     if !theme.is_changed() {
         return;
     }
-    let color = theme.tokens.accent;
+    let color = bevy_color(theme.tokens.accent);
     for mut background in &mut thumbs {
-        background.0 = Color::srgba_u8(color.r(), color.g(), color.b(), color.a());
+        background.0 = color;
+    }
+    for mut caret in &mut carets {
+        caret.color = color;
     }
 }
 
@@ -5728,6 +5742,23 @@ pub fn collection_item_fields(
         .then_some(fields)
 }
 
+/// The inline style a retained root mounts with: every theme variable its
+/// stylesheets read.
+fn themed_inline_style(theme: Option<&lunco_theme::Theme>) -> InlineStyle {
+    let mut style = InlineStyle::default();
+    let mut changed = false;
+    let default_theme;
+    let theme = match theme {
+        Some(theme) => theme,
+        None => {
+            default_theme = lunco_theme::Theme::default();
+            &default_theme
+        }
+    };
+    apply_runtime_theme(theme, &mut style, &mut changed);
+    style
+}
+
 fn apply_runtime_theme(theme: &lunco_theme::Theme, style: &mut InlineStyle, changed: &mut bool) {
     let tokens = &theme.tokens;
     let values = [
@@ -5744,6 +5775,7 @@ fn apply_runtime_theme(theme: &lunco_theme::Theme, style: &mut InlineStyle, chan
         ("--caution-color", css_color(tokens.warning)),
         ("--warm-color", css_color(tokens.warning)),
         ("--danger-color", css_color(tokens.error)),
+        ("--highlight-color", css_color(tokens.selection_fill)),
     ];
     let spacing = &theme.spacing;
     let rounding = &theme.rounding;
@@ -5762,8 +5794,10 @@ fn apply_runtime_theme(theme: &lunco_theme::Theme, style: &mut InlineStyle, chan
         ("--font-body", typography.body),
         ("--font-button", typography.button),
         ("--font-label", typography.label),
+        ("--font-tree", typography.tree),
         ("--font-caption", typography.caption),
         ("--font-dense", typography.dense_data),
+        ("--font-dense-code", typography.dense_code),
         ("--font-code", typography.code),
     ]
     .map(|(name, size)| (name, format!("{size}px")));
@@ -5901,7 +5935,8 @@ fn apply_runtime_ui_workspace_page_exposures(
     )>,
 ) {
     for (entity, mut page, properties, existing_style) in &mut pages {
-        if page.applied_revision == Some(exposures.revision) {
+        let theme_changed = theme.as_ref().is_some_and(|theme| theme.is_changed());
+        if page.applied_revision == Some(exposures.revision) && !theme_changed {
             continue;
         }
         let Some(exposure) = exposures.surfaces.get(&page.namespace) else {
@@ -5917,7 +5952,7 @@ fn apply_runtime_ui_workspace_page_exposures(
         let theme = if let Some(theme) = theme.as_deref() {
             theme
         } else {
-            default_theme = lunco_theme::Theme::dark();
+            default_theme = lunco_theme::Theme::default();
             &default_theme
         };
         apply_runtime_theme(theme, &mut style, &mut style_changed);
@@ -6610,7 +6645,7 @@ mod tests {
     fn theme_sizes_reach_the_surface_style_and_rem() {
         use super::*;
 
-        let mut theme = lunco_theme::Theme::dark();
+        let mut theme = lunco_theme::Theme::default();
         let mut style = InlineStyle::default();
         let mut changed = false;
         apply_runtime_theme(&theme, &mut style, &mut changed);
@@ -7541,8 +7576,8 @@ mod tests {
                 .get::<bevy::text::TextCursorStyle>(field)
                 .unwrap()
                 .color,
-            Color::srgb(0.44, 0.85, 0.77),
-            "native inputs need a high-contrast visible caret"
+            bevy_color(lunco_theme::Theme::default().tokens.accent),
+            "native inputs need a caret in the theme accent"
         );
         assert_eq!(app.world().get::<EditableText>(field).unwrap().value(), "2");
         assert_eq!(

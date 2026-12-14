@@ -1376,7 +1376,7 @@ fn draw_runtime_ui_dropdowns(
 
     let theme = theme
         .map(|theme| theme.clone())
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
     let popup_id = egui::Id::new(("runtime_ui_dropdown", open_key.as_str()));
     let mut open = true;
     let ignore_opening_click = dropdowns.ignore_opening_click;

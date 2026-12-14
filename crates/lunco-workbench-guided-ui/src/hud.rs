@@ -279,7 +279,7 @@ impl Panel for GuidancePanel {
         let theme = ctx
             .resource::<lunco_theme::Theme>()
             .cloned()
-            .unwrap_or_else(lunco_theme::Theme::dark);
+            .unwrap_or_else(lunco_theme::Theme::default);
         let Some(huds) = ctx.resource::<GuidedHuds>() else {
             return;
         };
@@ -1021,7 +1021,7 @@ pub(crate) fn draw_guided_hud(
     let screen = ctx.viewport_rect();
     let theme = theme
         .map(|t| t.clone())
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
     let accent = theme.tokens.accent;
 
     let viewport = panels.as_ref().and_then(|panels| {

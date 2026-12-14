@@ -11209,6 +11209,8 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_egui",
+ "cssparser",
+ "cssparser-color",
  "lunco-assets-datasets",
  "lunco-assets-runtime",
  "lunco-settings",

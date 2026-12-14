@@ -502,7 +502,7 @@ source marker when no lease metadata can map them to a stable identity.
 | | `NewDocument` | Create a new untitled document. |
 | | `CreateTwin` | Create a new Twin folder and manifest. |
 | | `AddTwin` | Add an existing Twin folder to the workspace. |
-| **System** | `SetTheme` | Switch between Dark and Light modes. |
+| **System** | `SetTheme` | Select one of the themes the `ui.theme.select` policy offers. |
 | | `TogglePerfHud` | Show/hide the performance overlay. |
 | **Test harness** | `RunPython` | Execute a Python script snippet. |
 

@@ -59,7 +59,7 @@ fn draw_control_blackout(
     let Some(paths) = paths else { return };
     let theme = theme
         .map(|t| t.clone())
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
     let alert = theme.tokens.error;
 
     // Name the affected vessels. Cheap: the query is only walked when something is

@@ -27,8 +27,8 @@ decision guide for *where* colors/spacing come from in this repo.
    or gizmo routes through the `Theme` resource. If the color you
    want doesn't exist yet, **add a typed field** at the right tier —
    don't inline the value.
-2. **Palette reads (`theme.colors.*`) only inside `from_palette`
-   builders.** Anywhere else — including inside extension traits that
+2. **Palette reads (`theme.colors.*`) only when defining a new
+   token.** Anywhere else — including inside extension traits that
    provide defaults via `get_token` — is a smell. If the default you
    want is a palette entry, that's a sign you should be adding a
    field to `SchematicTokens` or `DesignTokens` first.
@@ -41,10 +41,11 @@ decision guide for *where* colors/spacing come from in this repo.
    that render directly before the workbench should run after that set; the
    workbench orders its panels and overlays around it. The shell owns chrome
    styling.
-5. **Dark/light is `theme.toggle_mode()`, not a branch on
-   `ThemeMode`.** Overrides survive the toggle automatically.
+5. **Themes are policy, colors are stylesheets.** Rust has no dark or light
+   concept and never branches on a theme name. See
+   [§ Stylesheets and policy](#stylesheets-and-policy).
 6. **Spacing and rounding come from `theme.spacing` and
-   `theme.rounding`**, not ad-hoc `4.0` / `6.0` / `Margin::same(8.0)`
+   `theme.rounding`** (declared in the theme stylesheets), not ad-hoc `4.0` / `6.0` / `Margin::same(8.0)`
    literals. The merged workbench title bar uses
    `theme.spacing.titlebar_height` and
    `theme.spacing.titlebar_control_size` for one shared alignment contract.
@@ -69,21 +70,20 @@ decision guide for *where* colors/spacing come from in this repo.
 Runtime surfaces under `assets/ui/` are the explicit exception to the egui
 consumer rules above: their authored presentation belongs in Flair CSS. The
 runtime bridge writes the theme into every surface root as CSS custom
-properties when the theme changes (never per frame), and sets `rem` to the
-theme's body text size. Stylesheets use these tokens instead of pixel values;
-`assets/ui/runtime_theme.css` holds the same defaults for the moment before a
-root mounts. Use `--ui-<property>` bindings for engine-driven state.
+properties when it mounts and when the theme changes (never per frame), and sets
+`rem` to the theme's body text size. Stylesheets read these variables instead of
+declaring colors or pixel sizes for these roles. Use `--ui-<property>` bindings for engine-driven state.
 
 | Tokens | Theme source |
 |---|---|
-| `--panel-background`, `--panel-border`, `--panel-inner`, `--button-background`, `--button-border`, `--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`, `--ok-color`, `--caution-color`, `--warm-color`, `--danger-color` | `DesignTokens` colours |
+| `--panel-background`, `--panel-border`, `--panel-inner`, `--button-background`, `--button-border`, `--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`, `--ok-color`, `--caution-color`, `--warm-color`, `--danger-color`, `--highlight-color` | `DesignTokens` colours |
 | `--space-item`, `--space-panel`, `--button-padding-x`, `--button-padding-y` | `SpacingScale` |
 | `--radius-window`, `--radius-button`, `--radius-panel` | `RoundingScale` |
-| `--font-display`, `--font-title`, `--font-section`, `--font-body`, `--font-button`, `--font-label`, `--font-caption`, `--font-dense`, `--font-code` | `TypographyScale` |
+| `--font-display`, `--font-title`, `--font-section`, `--font-body`, `--font-button`, `--font-label`, `--font-tree`, `--font-caption`, `--font-dense`, `--font-dense-code`, `--font-code` | `TypographyScale` |
 | `1rem` | `TypographyScale::body` (Bevy `RemSize`) |
 
 To add a token, add it to `apply_runtime_theme` in
-`lunco-workbench-runtime-ui` and to `runtime_theme.css` together; do not add a
+`lunco-workbench-runtime-ui`; do not add a
 second Rust system that copies `Theme` fields into the HTML tree.
 
 ## Tier guide
@@ -94,7 +94,7 @@ at the wrong tier — go up a level and add a field.
 
 ### Tier 1 — `DesignTokens` (generic semantic, universal to any UI)
 
-Fields on `DesignTokens`, populated by `DesignTokens::from_palette`.
+Fields on `DesignTokens`, read from the stylesheet token of the same name.
 Colours *every* UI uses regardless of domain.
 
 ```rust
@@ -112,7 +112,7 @@ Add a field here when the token is cross-cutting (e.g. a new
 
 ### Tier 2 — `SchematicTokens` (typed block-diagram editors)
 
-Fields on `SchematicTokens`, populated by `SchematicTokens::from_palette`.
+Fields on `SchematicTokens`, read from the stylesheet token of the same name.
 Colours that any schematic editor uses — Modelica, SysML, electrical
 CAD, flow charts. Shared vocabulary, one palette→intent mapping.
 
@@ -158,7 +158,7 @@ Rumoca's resolved facts; spelling does not select a domain or color.
 `theme.register_override(domain, token, colour)` + `theme.get_token(domain, token, fallback)`. Use **only** when:
 
 - A theme author or end-user needs to pin a specific colour that
-  should *not* track the palette on dark/light toggle, or
+  should *not* track the stylesheets, or
 - You're resolving a token whose default is itself a tier 2
   field (e.g. `theme.get_token("modelica", "class.model", theme.schematic.class_model_badge)`).
 
@@ -197,9 +197,9 @@ let theme = world.resource::<lunco_theme::Theme>().clone();
 ### Imports
 
 ```rust
-use lunco_ui::prelude::{Theme, ThemeMode, ThemePlugin}; // re-exported
+use lunco_ui::prelude::{Theme, ThemePlugin}; // re-exported
 // or directly:
-use lunco_theme::{Theme, ThemeMode, ThemePlugin, DesignTokens, SchematicTokens, ColorPalette};
+use lunco_theme::{Theme, ThemePlugin, DesignTokens, SchematicTokens, ColorPalette};
 // Domain extension (if any):
 use crate::ui::theme::ModelicaThemeExt;
 ```
@@ -238,18 +238,20 @@ Don't default tier 3 with palette picks.
   harness without the workbench must apply `theme.to_visuals()` itself
   (e.g. `ui.style_mut().visuals = theme.to_visuals();`).
 
-## Dark / light toggle
+## Stylesheets and policy
 
-```rust
-world.resource_mut::<lunco_theme::Theme>().toggle_mode();
-```
+`assets/theme/system.css` is compiled into `lunco-theme` and declares every
+token. The `ui.theme.select` policy
+(`assets/scripting/policy/ui_theme.rhai`) names the offered themes and the
+stylesheets layered over it; `light` is `assets/theme/light.css`. A Twin ships
+`theme.css` (every theme) or `theme.<id>.css` (one theme) in its root.
+`lunco-workbench::theme_command` loads and applies the layers, owns `SetTheme`,
+`InspectTheme` and the persisted name, and retires a Twin's colors when it
+closes. Value syntax and facts: `crates/lunco-theme/README.md`.
 
-- Preserves all registered overrides.
-- The workbench status bar 🌙/☀ button already wires this — don't
-  duplicate it in other panels.
-- Don't branch on `theme.mode` in panel code to pick colors; pick the
-  token and trust `Theme::dark()` / `Theme::light()` to have remapped
-  it correctly.
+The stylesheets hold colors, text sizes, spacing and radii.
+To add a token: add the `Theme` field and declare `--<token>` in `system.css`.
+Verify with `assets/scenes/tests/ui_theme_policy/runner.usda`.
 
 ## What NOT to do
 
@@ -259,7 +261,7 @@ world.resource_mut::<lunco_theme::Theme>().toggle_mode();
 | `theme.colors.blue` in a panel                        | Add a field to `SchematicTokens` or `DesignTokens`      |
 | `self.colors.blue` as a default in an extension trait | `self.schematic.wire_electrical` field (add if missing) |
 | `ui.visuals_mut().override_text_color = Some(...)`    | Let `lunco-workbench` apply `theme.to_visuals()`        |
-| `if mode == Dark { red } else { dark_red }`           | One token; palette handles the swap                     |
+| `if theme_name == "dark" { red } else { dark_red }`   | One token; each stylesheet declares its value           |
 | Infer wire domain from a connector name               | Render authored colors; use the neutral token when omitted |
 | `Margin::same(8.0)`                                   | `theme.spacing.window_padding`                          |
 | Add a new `catppuccin-egui` dep in a domain crate     | Consume colors via `Theme`; bridging lives in `lunco-theme` only |
@@ -269,7 +271,7 @@ world.resource_mut::<lunco_theme::Theme>().toggle_mode();
 Before merging any UI change, scan the diff for:
 
 - [ ] No new `Color32::from_rgb`, hex, or RGBA tuples outside `lunco-theme`.
-- [ ] No `theme.colors.*` reads outside `from_palette` builders or
+- [ ] No `theme.colors.*` reads in new code outside
       tier-4 `get_token` fallbacks.
 - [ ] Every new colour goes through `theme.tokens.*`, `theme.schematic.*`,
       or a domain extension trait mapping domain types → those fields.
@@ -284,7 +286,9 @@ Before merging any UI change, scan the diff for:
       remain in ordinary widget or painter text.
 - [ ] Guidance and status use Body; DenseData/DenseCode are limited to compact
       data such as charts, timestamps, and log rows.
-- [ ] No `theme.mode == Dark` branches picking colors.
+- [ ] No branches on a theme name picking colors.
+- [ ] A new token is declared in `assets/theme/system.css`, and in `light.css`
+      when its light value is not the same palette reference.
 
 ## Quick sanity check on an existing file
 
@@ -293,10 +297,9 @@ Before merging any UI change, scan the diff for:
 grep -rn "Color32::from_rgb\|Color32::from_rgba" crates/ \
   | grep -v "crates/lunco-theme/"
 
-# Palette reads outside lunco-theme and from_palette builders:
+# Palette reads outside lunco-theme:
 grep -rn "theme\.colors\." crates/ \
-  | grep -v "crates/lunco-theme/" \
-  | grep -v "from_palette"
+  | grep -v "crates/lunco-theme/"
 
 # ctx.set_visuals calls (should only be in the workbench theme refresh):
 grep -rn "set_visuals" crates/

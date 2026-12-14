@@ -37,7 +37,7 @@ impl Panel for ModelicaWorkspacePanel {
         let theme = ctx
             .resource::<lunco_theme::Theme>()
             .cloned()
-            .unwrap_or_else(lunco_theme::Theme::dark);
+            .unwrap_or_else(lunco_theme::Theme::default);
         let has_model_view = ctx
             .resource::<lunco_workspace::WorkspaceResource>()
             .and_then(|workspace| workspace.active_document)

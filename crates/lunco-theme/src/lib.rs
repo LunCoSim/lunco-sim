@@ -35,7 +35,7 @@
 //! `lunco-usd-document`/`lunco-usd-bevy`, `lunco-render`/`lunco-render-bevy`:
 //!
 //! * **`lunco-theme` (core, render-free)** — [`ColorPalette`], [`DesignTokens`],
-//!   [`SchematicTokens`], [`PlotTokens`], [`JournalTokens`], [`ThemeMode`] and
+//!   [`SchematicTokens`], [`PlotTokens`], [`JournalTokens`] and
 //!   the override map, with colours expressed as `bevy_color::Srgba`
 //!   (render-free and already in the graph — do not invent a colour type).
 //! * **`lunco-theme-egui` (binding)** — `From<Srgba> for egui::Color32`,
@@ -62,7 +62,11 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+mod stylesheet;
+use stylesheet::Tokens;
+pub use stylesheet::{SYSTEM_STYLESHEET, ThemeStylesheetError};
 
 /// Shared viewport HUD chrome for graph and camera windows.
 pub fn hud_window_frame(theme: &Theme) -> egui::Frame {
@@ -110,11 +114,11 @@ pub fn store_active(ctx: &egui::Context, theme: &Theme) {
     ctx.data_mut(|d| d.insert_temp(active_theme_id(), Arc::new(theme.clone())));
 }
 
-/// Read the active theme published this frame, or a dark-mode default
+/// Read the active theme published this frame, or the system theme
 /// (tests, standalone demos, or a frame before the app pushed one).
 pub fn active(ctx: &egui::Context) -> Arc<Theme> {
     ctx.data(|d| d.get_temp::<Arc<Theme>>(active_theme_id()))
-        .unwrap_or_else(|| Arc::new(Theme::dark()))
+        .unwrap_or_else(|| Arc::new(Theme::default()))
 }
 
 /// Diagram paint policy over the same active theme transport. An authored dark
@@ -128,16 +132,6 @@ pub fn diagram_icon_palette(ctx: &egui::Context) -> ModelicaIconPalette {
     } else {
         active(ctx).modelica_icons.clone()
     }
-}
-
-/// Supported theme modes.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Reflect, serde::Serialize, serde::Deserialize,
-)]
-pub enum ThemeMode {
-    #[default]
-    Dark,
-    Light,
 }
 
 /// Helper for fast, allocation-free keys
@@ -184,127 +178,39 @@ pub struct ColorPalette {
     pub crust: egui::Color32,
 }
 
-#[derive(Clone, Copy)]
-struct CatppuccinRgb {
-    rosewater: [u8; 3],
-    flamingo: [u8; 3],
-    pink: [u8; 3],
-    mauve: [u8; 3],
-    red: [u8; 3],
-    maroon: [u8; 3],
-    peach: [u8; 3],
-    yellow: [u8; 3],
-    green: [u8; 3],
-    teal: [u8; 3],
-    sky: [u8; 3],
-    sapphire: [u8; 3],
-    blue: [u8; 3],
-    lavender: [u8; 3],
-    text: [u8; 3],
-    subtext1: [u8; 3],
-    subtext0: [u8; 3],
-    overlay2: [u8; 3],
-    overlay1: [u8; 3],
-    overlay0: [u8; 3],
-    surface2: [u8; 3],
-    surface1: [u8; 3],
-    surface0: [u8; 3],
-    base: [u8; 3],
-    mantle: [u8; 3],
-    crust: [u8; 3],
-}
-
 impl ColorPalette {
-    fn from_catppuccin(f: CatppuccinRgb) -> Self {
-        let rgb = |[r, g, b]: [u8; 3]| egui::Color32::from_rgb(r, g, b);
-        Self {
-            rosewater: rgb(f.rosewater),
-            flamingo: rgb(f.flamingo),
-            pink: rgb(f.pink),
-            mauve: rgb(f.mauve),
-            red: rgb(f.red),
-            maroon: rgb(f.maroon),
-            peach: rgb(f.peach),
-            yellow: rgb(f.yellow),
-            green: rgb(f.green),
-            teal: rgb(f.teal),
-            sky: rgb(f.sky),
-            sapphire: rgb(f.sapphire),
-            blue: rgb(f.blue),
-            lavender: rgb(f.lavender),
-            text: rgb(f.text),
-            subtext1: rgb(f.subtext1),
-            subtext0: rgb(f.subtext0),
-            overlay2: rgb(f.overlay2),
-            overlay1: rgb(f.overlay1),
-            overlay0: rgb(f.overlay0),
-            surface2: rgb(f.surface2),
-            surface1: rgb(f.surface1),
-            surface0: rgb(f.surface0),
-            base: rgb(f.base),
-            mantle: rgb(f.mantle),
-            crust: rgb(f.crust),
-        }
+    fn from_tokens(t: &Tokens) -> Result<Self, ThemeStylesheetError> {
+        let c = |name: &str| t.color(&format!("palette-{name}"));
+        Ok(Self {
+            rosewater: c("rosewater")?,
+            flamingo: c("flamingo")?,
+            pink: c("pink")?,
+            mauve: c("mauve")?,
+            red: c("red")?,
+            maroon: c("maroon")?,
+            peach: c("peach")?,
+            yellow: c("yellow")?,
+            green: c("green")?,
+            teal: c("teal")?,
+            sky: c("sky")?,
+            sapphire: c("sapphire")?,
+            blue: c("blue")?,
+            lavender: c("lavender")?,
+            text: c("text")?,
+            subtext1: c("subtext1")?,
+            subtext0: c("subtext0")?,
+            overlay2: c("overlay2")?,
+            overlay1: c("overlay1")?,
+            overlay0: c("overlay0")?,
+            surface2: c("surface2")?,
+            surface1: c("surface1")?,
+            surface0: c("surface0")?,
+            base: c("base")?,
+            mantle: c("mantle")?,
+            crust: c("crust")?,
+        })
     }
 }
-
-const MOCHA: CatppuccinRgb = CatppuccinRgb {
-    rosewater: [245, 224, 220],
-    flamingo: [242, 205, 205],
-    pink: [245, 194, 231],
-    mauve: [203, 166, 247],
-    red: [243, 139, 168],
-    maroon: [235, 160, 172],
-    peach: [250, 179, 135],
-    yellow: [249, 226, 175],
-    green: [166, 227, 161],
-    teal: [148, 226, 213],
-    sky: [137, 220, 235],
-    sapphire: [116, 199, 236],
-    blue: [137, 180, 250],
-    lavender: [180, 190, 254],
-    text: [205, 214, 244],
-    subtext1: [186, 194, 222],
-    subtext0: [166, 173, 200],
-    overlay2: [147, 153, 178],
-    overlay1: [127, 132, 156],
-    overlay0: [108, 112, 134],
-    surface2: [88, 91, 112],
-    surface1: [69, 71, 90],
-    surface0: [49, 50, 68],
-    base: [30, 30, 46],
-    mantle: [24, 24, 37],
-    crust: [17, 17, 27],
-};
-
-const LATTE: CatppuccinRgb = CatppuccinRgb {
-    rosewater: [220, 138, 120],
-    flamingo: [221, 120, 120],
-    pink: [234, 118, 203],
-    mauve: [136, 57, 239],
-    red: [210, 15, 57],
-    maroon: [230, 69, 83],
-    peach: [254, 100, 11],
-    yellow: [223, 142, 29],
-    green: [64, 160, 43],
-    teal: [23, 146, 153],
-    sky: [4, 165, 229],
-    sapphire: [32, 159, 181],
-    blue: [30, 102, 245],
-    lavender: [114, 135, 253],
-    text: [76, 79, 105],
-    subtext1: [92, 95, 119],
-    subtext0: [108, 111, 133],
-    overlay2: [124, 127, 147],
-    overlay1: [140, 143, 161],
-    overlay0: [156, 160, 176],
-    surface2: [172, 176, 190],
-    surface1: [188, 192, 204],
-    surface0: [204, 208, 218],
-    base: [239, 241, 245],
-    mantle: [230, 233, 239],
-    crust: [220, 224, 232],
-};
 
 /// Semantic design tokens for functional UI styling.
 #[derive(Clone, Debug)]
@@ -329,25 +235,15 @@ pub struct DesignTokens {
     pub text: egui::Color32,
     /// Subdued/secondary text.
     pub text_subdued: egui::Color32,
-    /// Card / button background — always **lighter** than the panel
-    /// fill in both modes so "raised" tiles read as raised. Catppuccin
-    /// Latte inverts the surface scale (surface0 < mantle in lightness),
-    /// so a naive `surface0` here gives dark cards on a light panel.
+    /// Card / button background. Reads as raised above the panel fill.
     pub surface_raised: egui::Color32,
-    /// Inset background (text inputs, code editor gutter) — always
-    /// **darker** than the panel fill in both modes for the opposite
-    /// "sunken" affordance.
+    /// Inset background (text inputs, code editor gutter). Reads as sunken
+    /// below the panel fill.
     pub surface_sunken: egui::Color32,
-    /// Border for raised tiles. Visible against both the panel and
-    /// the raised surface in both modes.
+    /// Border for raised tiles, visible against the panel and the raised surface.
     pub surface_raised_border: egui::Color32,
-    /// Full-viewport dimming wash behind a modal or help overlay.
-    ///
-    /// Semi-transparent BLACK in both modes, deliberately not a palette
-    /// colour: a scrim darkens what is behind it, and a light-mode scrim built
-    /// from a light surface would *brighten* the backdrop and destroy the depth
-    /// cue it exists to create. Only the alpha varies by mode — a light UI needs
-    /// less wash to read as the same separation.
+    /// Full-viewport dimming wash behind a modal or help overlay. A
+    /// semi-transparent black: a scrim darkens what is behind it.
     pub scrim: egui::Color32,
     /// Background for a translucent surface drawn OVER the 3D viewport
     /// (workbench panel, input overlay, guidance card, telemetry readout).
@@ -390,68 +286,40 @@ pub struct DesignTokens {
     pub port_output: egui::Color32,
     /// Hairline around a port dot, separating it from the card fill beneath.
     pub port_outline: egui::Color32,
+    /// Fill behind selected or highlighted content.
+    pub selection_fill: egui::Color32,
 }
 
 impl DesignTokens {
-    pub fn from_palette(p: &ColorPalette, mode: ThemeMode) -> Self {
-        let (raised, sunken, raised_border) = match mode {
-            // Mocha: surface scale climbs *lighter* than mantle, so
-            // surface0 reads as raised and crust as sunken.
-            ThemeMode::Dark => (p.surface0, p.crust, p.surface2),
-            // Latte: surface scale climbs *darker* than mantle, so we
-            // pick `base` (lighter than mantle) for raised and stick
-            // with surface0 for sunken (darker than mantle).
-            ThemeMode::Light => (p.base, p.surface0, p.overlay0),
-        };
-        Self {
-            accent: p.mauve,
-            success: p.green,
-            warning: p.yellow,
-            error: p.red,
-            success_subdued: p.green.linear_multiply(0.4),
-            warning_subdued: p.yellow.linear_multiply(0.4),
-            error_subdued: p.red.linear_multiply(0.4),
-            text: p.text,
-            text_subdued: p.subtext0,
-            surface_raised: raised,
-            surface_sunken: sunken,
-            surface_raised_border: raised_border,
-            // Black wash in BOTH modes — see the field docs on why a light-mode
-            // scrim must not be built from a light surface. Latte needs less of
-            // it because the contrast step from a light backdrop is larger.
-            scrim: match mode {
-                ThemeMode::Dark => egui::Color32::from_black_alpha(160),
-                ThemeMode::Light => egui::Color32::from_black_alpha(96),
-            },
-            // `mantle`/`crust` are the darkest palette steps, so they carry
-            // `text` over a bright viewport. Alpha is high enough to stay
-            // legible against a sunlit regolith frame and low enough to keep
-            // the scene readable behind a HUD.
-            overlay_backdrop: match mode {
-                ThemeMode::Dark => p.mantle.alpha(235),
-                ThemeMode::Light => p.crust.alpha(235),
-            },
-            alert_backdrop: match mode {
-                ThemeMode::Dark => p.crust.lerp_to_gamma(p.red, 0.18).alpha(235),
-                ThemeMode::Light => p.mantle.lerp_to_gamma(p.red, 0.12).alpha(242),
-            },
-            overlay_border: p.overlay0,
-            inactive: p.overlay1,
-            // Node cards are raised tiles that happen to live on a canvas, so
-            // the body/selected variants are *tints* of the raised fill rather
-            // than colours of their own — a tinted card still reads as a card,
-            // whereas an accent-coloured one reads as a button. Gamma lerp
-            // keeps them opaque; a premultiplied `linear_multiply` would let
-            // the canvas grid show through the card.
-            node_card: raised,
-            node_card_body: raised.lerp_to_gamma(p.peach, 0.18),
-            node_card_selected: raised.lerp_to_gamma(p.blue, 0.35),
-            node_border: raised_border,
-            node_border_selected: p.blue,
-            port_input: p.sky,
-            port_output: p.green,
-            port_outline: sunken,
-        }
+    fn from_tokens(t: &Tokens) -> Result<Self, ThemeStylesheetError> {
+        Ok(Self {
+            accent: t.color("accent")?,
+            success: t.color("success")?,
+            warning: t.color("warning")?,
+            error: t.color("error")?,
+            success_subdued: t.color("success-subdued")?,
+            warning_subdued: t.color("warning-subdued")?,
+            error_subdued: t.color("error-subdued")?,
+            text: t.color("text")?,
+            text_subdued: t.color("text-subdued")?,
+            surface_raised: t.color("surface-raised")?,
+            surface_sunken: t.color("surface-sunken")?,
+            surface_raised_border: t.color("surface-raised-border")?,
+            scrim: t.color("scrim")?,
+            overlay_backdrop: t.color("overlay-backdrop")?,
+            alert_backdrop: t.color("alert-backdrop")?,
+            overlay_border: t.color("overlay-border")?,
+            inactive: t.color("inactive")?,
+            node_card: t.color("node-card")?,
+            node_card_body: t.color("node-card-body")?,
+            node_card_selected: t.color("node-card-selected")?,
+            node_border: t.color("node-border")?,
+            node_border_selected: t.color("node-border-selected")?,
+            port_input: t.color("port-input")?,
+            port_output: t.color("port-output")?,
+            port_outline: t.color("port-outline")?,
+            selection_fill: t.color("selection-fill")?,
+        })
     }
 }
 
@@ -459,10 +327,10 @@ impl DesignTokens {
 /// connector domain (electrical, mechanical, signal, …) and class /
 /// component badges by kind (model, block, package, …).
 ///
-/// Theme authors customise these through light/dark overrides. Domain
+/// Theme authors set these in theme stylesheets. Domain
 /// crates (Modelica, SysML, electrical CAD) read them as plain
 /// fields — no string lookups, no per-call defaults — so the palette
-/// → intent mapping lives in **one** place: [`Self::from_palette`].
+/// → intent mapping lives in **one** place: the system stylesheet.
 #[derive(Clone, Debug)]
 pub struct SchematicTokens {
     // Wire colours
@@ -505,8 +373,7 @@ pub struct SchematicTokens {
     /// Modelica blue icon strokes and fills stay contrasty.
     pub canvas_card: egui::Color32,
     /// The diagram's "paper" — the area the grid dots sit on.
-    /// Reads as a subtle warm grey in dark mode and near-white in
-    /// Latte, so source library components look like they're on a drafting
+    /// It sits just off the panel chrome, so source library components look like they're on a drafting
     /// sheet rather than a UI surface.
     pub canvas_paper: egui::Color32,
 }
@@ -519,9 +386,8 @@ pub struct SchematicTokens {
 /// across sessions.
 ///
 /// It used to be a 12-entry Tab10 palette hardcoded inside `lunco-viz`, which meant plot
-/// colours ignored the active theme entirely (the same garish blues on a light theme as a
-/// dark one) and could not be re-themed. Deriving it from [`ColorPalette`] here puts plot
-/// colour where every other colour in the app already lives.
+/// colours ignored the active theme. The `--plot-series-<n>` tokens put plot colour
+/// where every other colour in the app lives.
 ///
 /// **Only ever APPEND to this list.** The index is a hash modulo its length, so changing
 /// the length re-colours every existing saved layout.
@@ -535,21 +401,18 @@ pub struct PlotTokens {
 }
 
 impl PlotTokens {
-    /// Map the raw palette onto the plot-series intent. The only site that does so.
-    ///
-    /// Twelve accents, ordered so that consecutive signals are maximally distinguishable
-    /// (warm/cool alternating) rather than in palette order, which would put four blues
-    /// next to each other.
-    pub fn from_palette(p: &ColorPalette) -> Self {
-        Self {
-            series: vec![
-                p.blue, p.peach, p.green, p.red, p.mauve, p.teal, p.yellow, p.pink, p.sky,
-                p.lavender, p.maroon, p.sapphire,
-            ],
-            series_invalid: p.overlay0,
-        }
-    }
+    /// Number of `--plot-series-<n>` tokens. The series index is a hash modulo
+    /// this count, so changing it re-colours every saved layout.
+    const SERIES: usize = 12;
 
+    fn from_tokens(t: &Tokens) -> Result<Self, ThemeStylesheetError> {
+        Ok(Self {
+            series: (1..=Self::SERIES)
+                .map(|index| t.color(&format!("plot-series-{index}")))
+                .collect::<Result<_, _>>()?,
+            series_invalid: t.color("plot-series-invalid")?,
+        })
+    }
     /// Deterministic colour for a signal path. Same path ⇒ same colour, on every plot
     /// surface and across sessions.
     ///
@@ -569,54 +432,32 @@ impl PlotTokens {
 }
 
 impl SchematicTokens {
-    /// Build the semantic schematic-editor colours from a raw
-    /// palette. This is the *only* site that maps palette entries
-    /// to intent — all consumer code reads the resulting fields.
-    pub fn from_palette(p: &ColorPalette) -> Self {
-        Self {
-            wire_electrical: p.blue,
-            wire_mechanical: p.maroon,
-            wire_thermal: p.peach,
-            wire_fluid: p.teal,
-            wire_signal: p.mauve,
-            wire_boolean: p.red,
-            wire_integer: p.green,
-            wire_multibody: p.lavender,
-            wire_unknown: p.overlay1,
-
-            class_model_badge: p.blue,
-            class_block_badge: p.green,
-            class_class_badge: p.overlay1,
-            class_connector_badge: p.peach,
-            class_record_badge: p.mauve,
-            class_type_badge: p.overlay0,
-            class_package_badge: p.red,
-            class_function_badge: p.sapphire,
-            class_operator_badge: p.yellow,
-            class_badge_fg: p.base,
-
-            text_muted: p.subtext0,
-            text_heading: p.text,
-
-            // The Catppuccin palette's `surface1` is a neutral
-            // mid-tone that, unlike `surface0` / `base` / `mantle`
-            // (which all carry the theme's cool blue wash), reads
-            // warm-neutral in both Mocha and Latte. That's exactly
-            // what Modelica blue icons want underneath them.
-            canvas_card: p.surface1,
-            // One step warmer for the paper — `rosewater` in Mocha
-            // lifts the canvas off the panel chrome just enough to
-            // separate it; in Latte `rosewater` is a soft cream,
-            // which reads as "drafting sheet" rather than UI.
-            //
-            // Actually, use `surface0` with a slight warm tint via
-            // blending toward `rosewater`. Since the palette is
-            // fixed, we pick the nearest palette entry that matches
-            // the drafting-sheet intent: `surface0` in Mocha (a bit
-            // warmer than `mantle`) and the identical slot in Latte
-            // reads near-white with a faint cream cast.
-            canvas_paper: p.surface0,
-        }
+    fn from_tokens(t: &Tokens) -> Result<Self, ThemeStylesheetError> {
+        Ok(Self {
+            wire_electrical: t.color("wire-electrical")?,
+            wire_mechanical: t.color("wire-mechanical")?,
+            wire_thermal: t.color("wire-thermal")?,
+            wire_fluid: t.color("wire-fluid")?,
+            wire_signal: t.color("wire-signal")?,
+            wire_boolean: t.color("wire-boolean")?,
+            wire_integer: t.color("wire-integer")?,
+            wire_multibody: t.color("wire-multibody")?,
+            wire_unknown: t.color("wire-unknown")?,
+            class_model_badge: t.color("class-model-badge")?,
+            class_block_badge: t.color("class-block-badge")?,
+            class_class_badge: t.color("class-class-badge")?,
+            class_connector_badge: t.color("class-connector-badge")?,
+            class_record_badge: t.color("class-record-badge")?,
+            class_type_badge: t.color("class-type-badge")?,
+            class_package_badge: t.color("class-package-badge")?,
+            class_function_badge: t.color("class-function-badge")?,
+            class_operator_badge: t.color("class-operator-badge")?,
+            class_badge_fg: t.color("class-badge-fg")?,
+            text_muted: t.color("schematic-text-muted")?,
+            text_heading: t.color("schematic-text-heading")?,
+            canvas_card: t.color("canvas-card")?,
+            canvas_paper: t.color("canvas-paper")?,
+        })
     }
 }
 
@@ -624,7 +465,7 @@ impl SchematicTokens {
 /// edit-category intent (add / remove / modify / wire / …). The journal panel
 /// (and any CLI / API surface that colours rows) reads these as plain fields,
 /// mapping its `EntryCategory` onto them; the palette → intent mapping lives
-/// only in [`Self::from_palette`], like [`SchematicTokens`]. Kept domain-free
+/// in the system stylesheet, like [`SchematicTokens`]. Kept domain-free
 /// (no `lunco-twin-journal` dependency) so the theme crate stays standalone.
 #[derive(Clone, Debug)]
 pub struct JournalTokens {
@@ -649,27 +490,24 @@ pub struct JournalTokens {
 }
 
 impl JournalTokens {
-    /// Map the raw palette to journal-row intents. The single mapping site —
-    /// theme authors retune by swapping palette entries here.
-    pub fn from_palette(p: &ColorPalette) -> Self {
-        Self {
-            add: p.green,
-            remove: p.red,
-            modify: p.yellow,
-            wire: p.blue,
-            unwire: p.peach,
-            text: p.subtext0,
-            snapshot: p.lavender,
-            lifecycle: p.teal,
-            other: p.overlay1,
-        }
+    fn from_tokens(t: &Tokens) -> Result<Self, ThemeStylesheetError> {
+        Ok(Self {
+            add: t.color("journal-add")?,
+            remove: t.color("journal-remove")?,
+            modify: t.color("journal-modify")?,
+            wire: t.color("journal-wire")?,
+            unwire: t.color("journal-unwire")?,
+            text: t.color("journal-text")?,
+            snapshot: t.color("journal-snapshot")?,
+            lifecycle: t.color("journal-lifecycle")?,
+            other: t.color("journal-other")?,
+        })
     }
 }
 
 /// Core design tokens — color, typography, spacing, and rounding.
 #[derive(Resource, Clone, Debug)]
 pub struct Theme {
-    pub mode: ThemeMode,
     /// The raw color palette.
     pub colors: ColorPalette,
     /// The functional design tokens (Semantic).
@@ -687,8 +525,10 @@ pub struct Theme {
     pub typography: TypographyScale,
     /// Anchor + invert rules for re-coloring authored Modelica icon
     /// primitives so source library (designed for paper-white backgrounds) reads
-    /// well under the active theme. Identity in light mode.
+    /// well under the active theme.
     pub modelica_icons: ModelicaIconPalette,
+    /// Window, panel and widget colors behind [`Self::to_visuals`].
+    widgets: WidgetColors,
     pub spacing: SpacingScale,
     pub rounding: RoundingScale,
     /// Generic registry for domain-specific theme overrides.
@@ -700,7 +540,7 @@ pub struct Theme {
 /// Color-mapping rules for Modelica icon primitives.
 ///
 /// source library was authored against a paper-white canvas with black outlines
-/// and saturated accents. Rendered untouched on a dark theme, the
+/// and saturated accents. Rendered untouched on a dark background, the
 /// black outlines vanish into the bg and the bright primary blue/red
 /// scream against the muted UI palette.
 ///
@@ -713,8 +553,8 @@ pub struct Theme {
 ///      `[invert_l_min, invert_l_max]` so user-authored colors stay
 ///      readable without losing identity.
 ///
-/// Light theme defaults to identity (no remap) — source library already looks
-/// right on a light background.
+/// A stylesheet declares `--modelica-icon-remap: none` where authored colors
+/// already read well.
 #[derive(Clone, Debug)]
 pub struct ModelicaIconPalette {
     pub enabled: bool,
@@ -740,52 +580,54 @@ impl ModelicaIconPalette {
         }
     }
 
-    /// Dark-theme defaults: re-color the canonical source library palette so it
-    /// sits naturally on a dark Catppuccin-mocha-ish bg, invert the
-    /// rest. Tuned by eye; iterate via theme JSON as needed.
-    pub fn dark_default(c: &ColorPalette) -> Self {
-        // Anchor RGBs: the values source library uses everywhere. We match these
-        // ±eps and substitute the theme-mapped equivalent.
-        let anchors: Vec<(egui::Color32, egui::Color32)> = vec![
-            // Pure black — outlines, default text. Map to high-contrast
-            // theme text so outlines read on dark bg.
-            (egui::Color32::from_rgb(0, 0, 0), c.text),
-            // Pure white — default fillColor (the "page" feel). Map to
-            // a slightly lighter surface than the canvas bg so source library
-            // bodies (Inertia rectangle, white-fill rects) feel like
-            // they sit on a card, not blend into the background.
-            (egui::Color32::from_rgb(255, 255, 255), c.surface2),
-            // Pure blue — `%name` titles, signal block accents. Use
-            // the theme's blue/sapphire so it harmonises with wires.
-            (egui::Color32::from_rgb(0, 0, 255), c.sapphire),
-            // Pure red — error markers. Slightly desaturated.
-            (egui::Color32::from_rgb(255, 0, 0), c.red),
-            // source library "warm red" 191,0,0 — heat ports, thermal indicators.
-            (egui::Color32::from_rgb(191, 0, 0), c.maroon),
-            // Pure green — sensors, "ok" markers.
-            (egui::Color32::from_rgb(0, 255, 0), c.green),
-            // Modest green 0,128,0 — same family.
-            (egui::Color32::from_rgb(0, 128, 0), c.green),
-            // Light gray 192,192,192 — flange axles, cylinder rims.
-            // Theme overlay2 is a near-equivalent on dark.
-            (egui::Color32::from_rgb(192, 192, 192), c.overlay2),
-            // Mid gray 128,128,128 — secondary outlines, hatching.
-            (egui::Color32::from_rgb(128, 128, 128), c.overlay1),
-            // Dark gray 64,64,64 — secondary text (e.g. parameter
-            // labels like `tau`). Map to subtext so it reads.
-            (egui::Color32::from_rgb(64, 64, 64), c.subtext0),
-            // 95-ish gray (often used for transmission shading).
-            (egui::Color32::from_rgb(95, 95, 95), c.overlay0),
-            // Lighter "gray ramp" 224,224,224 — light shading.
-            (egui::Color32::from_rgb(224, 224, 224), c.surface2),
-        ];
-        Self {
+    /// Read `--modelica-icon-remap` and, for `invert`, the anchor targets and
+    /// lightness bounds.
+    fn from_tokens(t: &Tokens) -> Result<Self, ThemeStylesheetError> {
+        let remap = match t.keyword("modelica-icon-remap")? {
+            "none" => false,
+            "invert" => true,
+            other => {
+                return Err(ThemeStylesheetError(format!(
+                    "token `--modelica-icon-remap` is `{other}`; use `invert` or `none`"
+                )));
+            }
+        };
+        // The anchor and bound tokens are validated under either keyword.
+        let invert_l_min = t.number("modelica-invert-min")?;
+        let invert_l_max = t.number("modelica-invert-max")?;
+        if !(0.0 <= invert_l_min && invert_l_min <= invert_l_max && invert_l_max <= 1.0) {
+            return Err(ThemeStylesheetError(
+                "the Modelica invert bounds must satisfy 0 <= min <= max <= 1".into(),
+            ));
+        }
+        // The canonical library colors, matched within `anchor_eps`.
+        let anchors = [
+            ([0, 0, 0], "modelica-black"),
+            ([255, 255, 255], "modelica-white"),
+            ([0, 0, 255], "modelica-blue"),
+            ([255, 0, 0], "modelica-red"),
+            ([191, 0, 0], "modelica-dark-red"),
+            ([0, 255, 0], "modelica-green"),
+            ([0, 128, 0], "modelica-dark-green"),
+            ([192, 192, 192], "modelica-light-gray"),
+            ([128, 128, 128], "modelica-gray"),
+            ([64, 64, 64], "modelica-dark-gray"),
+            ([95, 95, 95], "modelica-mid-gray"),
+            ([224, 224, 224], "modelica-pale-gray"),
+        ]
+        .into_iter()
+        .map(|([r, g, b], name)| Ok((egui::Color32::from_rgb(r, g, b), t.color(name)?)))
+        .collect::<Result<_, ThemeStylesheetError>>()?;
+        if !remap {
+            return Ok(Self::identity());
+        }
+        Ok(Self {
             enabled: true,
             anchors,
             anchor_eps: 8,
-            invert_l_min: 0.18,
-            invert_l_max: 0.92,
-        }
+            invert_l_min,
+            invert_l_max,
+        })
     }
 
     /// Apply remap rules to `(r, g, b, a)`. Alpha preserved.
@@ -897,15 +739,18 @@ pub struct SpacingScale {
     pub titlebar_control_size: Vec2,
 }
 
-impl Default for SpacingScale {
-    fn default() -> Self {
-        Self {
-            window_padding: 8.0,
-            item_spacing: 4.0,
-            button_padding: Vec2::new(6.0, 2.0),
-            titlebar_height: 32.0,
-            titlebar_control_size: Vec2::new(28.0, 28.0),
-        }
+impl SpacingScale {
+    fn from_tokens(t: &Tokens) -> Result<Self, ThemeStylesheetError> {
+        Ok(Self {
+            window_padding: t.length("space-panel")?,
+            item_spacing: t.length("space-item")?,
+            button_padding: Vec2::new(t.length("button-padding-x")?, t.length("button-padding-y")?),
+            titlebar_height: t.length("titlebar-height")?,
+            titlebar_control_size: Vec2::new(
+                t.length("titlebar-control-width")?,
+                t.length("titlebar-control-height")?,
+            ),
+        })
     }
 }
 
@@ -935,21 +780,27 @@ pub struct TypographyScale {
     pub code: f32,
 }
 
-impl Default for TypographyScale {
-    fn default() -> Self {
-        Self {
-            display: 32.0,
-            title: 24.0,
-            section: 20.0,
-            body: 16.0,
-            button: 16.0,
-            label: 14.0,
-            tree: 14.0,
-            caption: 12.0,
-            dense_data: 11.0,
-            dense_code: 11.0,
-            code: 14.0,
-        }
+impl TypographyScale {
+    fn from_tokens(t: &Tokens) -> Result<Self, ThemeStylesheetError> {
+        let size = |role: &str| match t.length(&format!("font-{role}")) {
+            Ok(0.0) => Err(ThemeStylesheetError(format!(
+                "token `--font-{role}` must be larger than 0px"
+            ))),
+            size => size,
+        };
+        Ok(Self {
+            display: size("display")?,
+            title: size("title")?,
+            section: size("section")?,
+            body: size("body")?,
+            button: size("button")?,
+            label: size("label")?,
+            tree: size("tree")?,
+            caption: size("caption")?,
+            dense_data: size("dense")?,
+            dense_code: size("dense-code")?,
+            code: size("code")?,
+        })
     }
 }
 
@@ -1127,66 +978,82 @@ impl TypographyScale {
     }
 }
 
-impl Default for RoundingScale {
-    fn default() -> Self {
-        Self {
-            window: 6.0,
-            button: 4.0,
-            panel: 0.0,
-        }
+impl RoundingScale {
+    fn from_tokens(t: &Tokens) -> Result<Self, ThemeStylesheetError> {
+        Ok(Self {
+            window: t.length("radius-window")?,
+            button: t.length("radius-button")?,
+            panel: t.length("radius-panel")?,
+        })
+    }
+}
+
+/// Window, panel and widget colors.
+#[derive(Clone, Debug)]
+struct WidgetColors {
+    window_fill: egui::Color32,
+    panel_fill: egui::Color32,
+    extreme_background: egui::Color32,
+    widget_text: egui::Color32,
+    widget_text_inactive: egui::Color32,
+    widget_text_hovered: egui::Color32,
+    widget_text_active: egui::Color32,
+    widget_hovered_fill: egui::Color32,
+    widget_active_fill: egui::Color32,
+    widget_border: egui::Color32,
+    selection_stroke: egui::Color32,
+}
+
+impl WidgetColors {
+    fn from_tokens(t: &Tokens) -> Result<Self, ThemeStylesheetError> {
+        Ok(Self {
+            window_fill: t.color("window-fill")?,
+            panel_fill: t.color("panel-fill")?,
+            extreme_background: t.color("extreme-background")?,
+            widget_text: t.color("widget-text")?,
+            widget_text_inactive: t.color("widget-text-inactive")?,
+            widget_text_hovered: t.color("widget-text-hovered")?,
+            widget_text_active: t.color("widget-text-active")?,
+            widget_hovered_fill: t.color("widget-hovered-fill")?,
+            widget_active_fill: t.color("widget-active-fill")?,
+            widget_border: t.color("widget-border")?,
+            selection_stroke: t.color("selection-stroke")?,
+        })
     }
 }
 
 impl Default for Theme {
+    /// The bundled system stylesheet on its own.
     fn default() -> Self {
-        Self::dark()
+        static SYSTEM: LazyLock<Theme> = LazyLock::new(|| {
+            Theme::from_stylesheets(&[SYSTEM_STYLESHEET])
+                .expect("the bundled system stylesheet declares every token")
+                .0
+        });
+        SYSTEM.clone()
     }
 }
 
 impl Theme {
-    pub fn dark() -> Self {
-        let colors = ColorPalette::from_catppuccin(MOCHA);
-        let tokens = DesignTokens::from_palette(&colors, ThemeMode::Dark);
-        let schematic = SchematicTokens::from_palette(&colors);
-        let journal = JournalTokens::from_palette(&colors);
-        let plot = PlotTokens::from_palette(&colors);
-        let modelica_icons = ModelicaIconPalette::dark_default(&colors);
-        Self {
-            mode: ThemeMode::Dark,
-            colors,
-            tokens,
-            schematic,
-            journal,
-            plot,
-            typography: TypographyScale::default(),
-            modelica_icons,
-            spacing: SpacingScale::default(),
-            rounding: RoundingScale::default(),
+    /// Build a theme from stylesheets cascaded in order, returning the declared
+    /// tokens that nothing read.
+    pub fn from_stylesheets(sheets: &[&str]) -> Result<(Self, Vec<String>), ThemeStylesheetError> {
+        let t = Tokens::cascade(sheets)?;
+        let theme = Self {
+            colors: ColorPalette::from_tokens(&t)?,
+            tokens: DesignTokens::from_tokens(&t)?,
+            schematic: SchematicTokens::from_tokens(&t)?,
+            journal: JournalTokens::from_tokens(&t)?,
+            plot: PlotTokens::from_tokens(&t)?,
+            typography: TypographyScale::from_tokens(&t)?,
+            modelica_icons: ModelicaIconPalette::from_tokens(&t)?,
+            widgets: WidgetColors::from_tokens(&t)?,
+            spacing: SpacingScale::from_tokens(&t)?,
+            rounding: RoundingScale::from_tokens(&t)?,
             overrides: HashMap::new(),
             revision: 1,
-        }
-    }
-
-    pub fn light() -> Self {
-        let colors = ColorPalette::from_catppuccin(LATTE);
-        let tokens = DesignTokens::from_palette(&colors, ThemeMode::Light);
-        let schematic = SchematicTokens::from_palette(&colors);
-        let journal = JournalTokens::from_palette(&colors);
-        let plot = PlotTokens::from_palette(&colors);
-        Self {
-            mode: ThemeMode::Light,
-            colors,
-            tokens,
-            schematic,
-            journal,
-            plot,
-            typography: TypographyScale::default(),
-            modelica_icons: ModelicaIconPalette::identity(),
-            spacing: SpacingScale::default(),
-            rounding: RoundingScale::default(),
-            overrides: HashMap::new(),
-            revision: 1,
-        }
+        };
+        Ok((theme, t.unread()))
     }
 
     /// Resolve a theme token.
@@ -1209,103 +1076,49 @@ impl Theme {
         self.revision
     }
 
-    /// Toggle between Dark and Light mode.
-    pub fn toggle_mode(&mut self) {
-        let new_mode = match self.mode {
-            ThemeMode::Dark => ThemeMode::Light,
-            ThemeMode::Light => ThemeMode::Dark,
+    /// Take the stylesheet values of `source`, keeping registered overrides.
+    pub fn adopt(&mut self, source: Theme) {
+        let overrides = std::mem::take(&mut self.overrides);
+        let revision = self.revision.wrapping_add(1);
+        *self = Theme {
+            overrides,
+            revision,
+            ..source
         };
-        self.set_mode(new_mode);
-    }
-
-    /// Apply an explicit [`ThemeMode`], preserving registered overrides.
-    ///
-    /// Prefer this over [`Self::toggle_mode`] when a caller knows the
-    /// target mode: toggling only happens to land on the right value for
-    /// a 2-state enum and silently breaks the moment a third mode (e.g.
-    /// System) is added (CQ-519).
-    pub fn set_mode(&mut self, mode: ThemeMode) {
-        if self.mode == mode {
-            return;
-        }
-        let mut new_theme = match mode {
-            ThemeMode::Dark => Self::dark(),
-            ThemeMode::Light => Self::light(),
-        };
-        // Preserve user-selected presentation across palette changes.
-        new_theme.overrides = self.overrides.clone();
-        new_theme.typography = self.typography.clone();
-        new_theme.revision = self.revision.wrapping_add(1);
-        *self = new_theme;
     }
 
     /// Map theme tokens to egui::Visuals.
     pub fn to_visuals(&self) -> egui::Visuals {
-        let mut visuals = match self.mode {
-            ThemeMode::Dark => egui::Visuals::dark(),
-            ThemeMode::Light => egui::Visuals::light(),
+        let w = &self.widgets;
+        // egui's own light/dark defaults (shadows, code highlighting) follow
+        // the panel background the stylesheets chose.
+        let mut visuals = if egui::Rgba::from(w.panel_fill).intensity() < 0.5 {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
         };
 
-        let f = &self.colors;
+        visuals.window_fill = w.window_fill;
+        visuals.panel_fill = w.panel_fill;
+        visuals.extreme_bg_color = w.extreme_background;
 
-        let to_c32 = |c: egui::Color32| c;
+        visuals.override_text_color = Some(self.tokens.text);
+        visuals.widgets.noninteractive.fg_stroke.color = w.widget_text;
+        visuals.widgets.inactive.fg_stroke.color = w.widget_text_inactive;
+        visuals.widgets.hovered.fg_stroke.color = w.widget_text_hovered;
+        visuals.widgets.active.fg_stroke.color = w.widget_text_active;
 
-        // Base surface colors
-        visuals.window_fill = to_c32(f.crust);
-        visuals.panel_fill = to_c32(f.mantle);
-        visuals.extreme_bg_color = to_c32(f.base);
-
-        // Text colors. In light mode the Catppuccin Latte `subtext0`
-        // (~#6c6f85) sits at borderline contrast on the lighter
-        // surfaces and most secondary labels render gray-on-white. Use
-        // `text` for noninteractive and `subtext1` for inactive in
-        // light mode to keep button/tab labels legible; dark mode
-        // already has plenty of contrast so the original mapping
-        // stands.
-        visuals.override_text_color = Some(to_c32(f.text));
-        let (noninteractive_fg, inactive_fg, hovered_fg, active_fg) = match self.mode {
-            ThemeMode::Dark => (f.subtext1, f.subtext0, f.text, f.text),
-            ThemeMode::Light => (f.text, f.subtext1, f.text, f.text),
-        };
-        visuals.widgets.noninteractive.fg_stroke.color = to_c32(noninteractive_fg);
-        visuals.widgets.inactive.fg_stroke.color = to_c32(inactive_fg);
-        visuals.widgets.hovered.fg_stroke.color = to_c32(hovered_fg);
-        visuals.widgets.active.fg_stroke.color = to_c32(active_fg);
-
-        // Widget fills. Use the semantic `surface_raised` token so
-        // buttons read as "raised" in both modes — in Latte the raw
-        // `surface0` is darker than `mantle` and produces dark
-        // buttons on a light panel.
         let raised = self.tokens.surface_raised;
-        let raised_hover = match self.mode {
-            ThemeMode::Dark => f.surface1,
-            // Light: convention says hover gets *darker*; surface0
-            // is the closest darker step that still has contrast
-            // against the surrounding panel (mantle).
-            ThemeMode::Light => f.surface0,
-        };
-        let raised_active = match self.mode {
-            ThemeMode::Dark => f.surface2,
-            ThemeMode::Light => f.surface1,
-        };
-        visuals.widgets.inactive.bg_fill = to_c32(raised);
-        visuals.widgets.inactive.weak_bg_fill = to_c32(raised);
-        visuals.widgets.hovered.bg_fill = to_c32(raised_hover);
-        visuals.widgets.active.bg_fill = to_c32(raised_active);
+        visuals.widgets.inactive.bg_fill = raised;
+        visuals.widgets.inactive.weak_bg_fill = raised;
+        visuals.widgets.hovered.bg_fill = w.widget_hovered_fill;
+        visuals.widgets.active.bg_fill = w.widget_active_fill;
 
-        // Borders. In light mode `surface1` is barely distinct from
-        // `surface0`/`mantle` so widget outlines vanish — bump to
-        // `overlay0` for visible separation between adjacent buttons.
-        let border = match self.mode {
-            ThemeMode::Dark => f.surface1,
-            ThemeMode::Light => f.overlay0,
-        };
-        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, to_c32(border));
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, to_c32(border));
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, w.widget_border);
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, w.widget_border);
 
-        // Selection / Accent
-        visuals.selection.bg_fill = to_c32(f.mauve).linear_multiply(0.4);
-        visuals.selection.stroke = egui::Stroke::new(1.0, to_c32(f.mauve));
+        visuals.selection.bg_fill = self.tokens.selection_fill;
+        visuals.selection.stroke = egui::Stroke::new(1.0, w.selection_stroke);
 
         visuals
     }
@@ -1358,7 +1171,7 @@ impl Plugin for ThemePlugin {
 ///
 /// Nothing did. The only `store_active` caller was the Modelica canvas, which fills the
 /// cache inside its own render for its own subtree, so [`active`] silently returned its
-/// `Theme::dark()` fallback for every other caller — dark text on the light theme's
+/// system-theme fallback for every other caller — system-theme text on another theme's
 /// panels, with no error. Publishing it here makes the transport true app-wide, which is
 /// what World-less paint callbacks (canvas layers, node/edge painters, overlays) depend
 /// on: they hold only a `Ui`/`Painter` and cannot read `Res<Theme>`.
@@ -1484,7 +1297,7 @@ mod tests {
         assert!(UI_ORDER < egui::Order::Foreground);
         assert!(HudTier::ORDER < UI_ORDER);
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let ctx = &ui.ctx().clone();
             let general = HudTier::General.area(ctx, egui::Id::new("general"));
             let specific = HudTier::Specific.area(ctx, egui::Id::new("specific"));
@@ -1493,6 +1306,7 @@ mod tests {
             specific.show(ctx, |ui| ui.label("specific"));
             stack_hud_layers(ctx);
         });
+        output.textures_delta.clear();
         let order = ctx.memory(|memory| memory.layer_ids().collect::<Vec<_>>());
         let position = |name: &str| {
             order
@@ -1505,7 +1319,7 @@ mod tests {
 
     #[test]
     fn theme_revision_changes_only_when_derived_visuals_can_change() {
-        let mut theme = Theme::dark();
+        let mut theme = Theme::default();
         let initial = theme.revision();
 
         theme.register_override("test", "accent", egui::Color32::WHITE);
@@ -1515,13 +1329,89 @@ mod tests {
         theme.register_override("test", "accent", egui::Color32::WHITE);
         assert_eq!(theme.revision(), changed);
 
-        theme.set_mode(ThemeMode::Light);
+        theme.adopt(Theme::default());
         assert!(theme.revision() > changed);
+        assert_eq!(
+            theme.get_token("test", "accent", egui::Color32::BLACK),
+            egui::Color32::WHITE
+        );
+    }
+
+    #[test]
+    fn a_later_stylesheet_replaces_tokens_and_their_references() {
+        let (theme, unread) = Theme::from_stylesheets(&[
+            SYSTEM_STYLESHEET,
+            ":root { --palette-mauve: #010203; --warning: rgb(4 5 6); --typo: red; }",
+        ])
+        .unwrap();
+        let mauve = egui::Color32::from_rgb(1, 2, 3);
+        assert_eq!(theme.colors.mauve, mauve);
+        assert_eq!(theme.tokens.accent, mauve);
+        assert_eq!(theme.tokens.warning, egui::Color32::from_rgb(4, 5, 6));
+        assert_eq!(unread, ["typo"]);
+        let (_, unread) =
+            Theme::from_stylesheets(&[SYSTEM_STYLESHEET, ":root { --modelica-icon-remap: none; }"])
+                .unwrap();
+        assert!(unread.is_empty(), "{unread:?}");
+    }
+
+    #[test]
+    fn a_stylesheet_sets_sizes() {
+        let (theme, unread) = Theme::from_stylesheets(&[
+            SYSTEM_STYLESHEET,
+            ":root { --font-body: 18px; --radius-button: 5.5px; --space-item: 0px; }",
+        ])
+        .unwrap();
+        assert!(unread.is_empty(), "{unread:?}");
+        assert_eq!(theme.typography.body, 18.0);
+        assert_eq!(theme.rounding.button, 5.5);
+        assert_eq!(theme.spacing.item_spacing, 0.0);
+        for sheet in [
+            ":root { --font-body: 18; }",
+            ":root { --font-body: 0px; }",
+            ":root { --space-panel: -1px; }",
+            ":root { --radius-window: NaNpx; }",
+        ] {
+            assert!(
+                Theme::from_stylesheets(&[SYSTEM_STYLESHEET, sheet]).is_err(),
+                "{sheet}"
+            );
+        }
+    }
+
+    #[test]
+    fn color_mix_interpolates_premultiplied_srgb() {
+        let (theme, _) = Theme::from_stylesheets(&[
+            SYSTEM_STYLESHEET,
+            ":root { --accent: color-mix(in srgb, #ff0000 25%, #0000ff); \
+                     --error: color-mix(in srgb, #ff0000 40%, transparent); }",
+        ])
+        .unwrap();
+        assert_eq!(theme.tokens.accent, egui::Color32::from_rgb(64, 0, 191));
+        assert_eq!(theme.tokens.error.a(), 102);
+    }
+
+    #[test]
+    fn invalid_stylesheets_are_rejected() {
+        for sheet in [
+            "body { --accent: red; }",
+            ":root { color: red; }",
+            ":root { --accent: nonsense; }",
+            ":root { --accent: var(--missing); }",
+            ":root { --accent: var(--accent); }",
+            ":root { --modelica-icon-remap: maybe; }",
+        ] {
+            assert!(
+                Theme::from_stylesheets(&[SYSTEM_STYLESHEET, sheet]).is_err(),
+                "{sheet}"
+            );
+        }
+        assert!(Theme::from_stylesheets(&[":root { --accent: red; }"]).is_err());
     }
 
     #[test]
     fn typography_roles_resolve_from_the_shared_scale() {
-        let typography = TypographyScale::default();
+        let typography = Theme::default().typography;
         let mut style = egui::Style::default();
         typography.apply_to_style(&mut style);
 

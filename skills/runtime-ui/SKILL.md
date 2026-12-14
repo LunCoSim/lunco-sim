@@ -434,10 +434,10 @@ Size a surface from theme tokens and `rem`, never from a private pixel scale:
 
 | Tokens | Theme source |
 |---|---|
-| `--panel-background`, `--panel-border`, `--panel-inner`, `--button-background`, `--button-border`, `--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`, `--ok-color`, `--caution-color`, `--warm-color`, `--danger-color` | `DesignTokens` colours |
+| `--panel-background`, `--panel-border`, `--panel-inner`, `--button-background`, `--button-border`, `--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`, `--ok-color`, `--caution-color`, `--warm-color`, `--danger-color`, `--highlight-color` | `DesignTokens` colours |
 | `--space-item`, `--space-panel`, `--button-padding-x`, `--button-padding-y` | `SpacingScale` |
 | `--radius-window`, `--radius-button`, `--radius-panel` | `RoundingScale` |
-| `--font-display`, `--font-title`, `--font-section`, `--font-body`, `--font-button`, `--font-label`, `--font-caption`, `--font-dense`, `--font-code` | `TypographyScale` |
+| `--font-display`, `--font-title`, `--font-section`, `--font-body`, `--font-button`, `--font-label`, `--font-tree`, `--font-caption`, `--font-dense`, `--font-dense-code`, `--font-code` | `TypographyScale` |
 | `1rem` | `TypographyScale::body` (Bevy `RemSize`) |
 
 Let content reflow instead of restating sizes per screen: flex rows with
