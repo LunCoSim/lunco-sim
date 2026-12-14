@@ -558,6 +558,45 @@ The headless scene test `scenes/tests/runtime_ui_scale_lint.usda`
 clean and an unpaired stylesheet of the fixture Twin
 `scenes/tests/runtime_ui_scale_lint/`.
 
+### Runtime UI manifest rules
+
+The Twin inspector shared by `ValidateTwin` and `RunLint { scope: "twin" }`
+also reads every JSON file of the Twin; each one of kind
+`lunco.runtime-ui-manifest.v1` becomes one `lint.runtime_ui` call with
+`facts.document == "manifest"`:
+
+```
+facts.manifest     the manifest's Twin-relative path
+facts.surfaces[]   one per surface and per workspace page (`surface/page`):
+                   #{ id, files[] #{ role, path, external, readable, error },
+                      template_checked, template_error, declared[], used[],
+                      bindings[] #{ name, css } }
+```
+
+`declared` lists the template's `<property name>` declarations; `used` lists
+every `{name}` it interpolates in text or attribute values. Templates are read
+as the HUI parser reads them: a bare `&` is text and attribute values are taken
+as written. A path with a scheme names an asset outside the Twin
+(`external: true`) and is not read. The runtime projects a bound or
+script-supplied value only into a declared property, which is what makes these
+rules exact rather than heuristic:
+
+| Rule | Severity | Says |
+|---|---|---|
+| `ui-file-missing` | error | a template, stylesheet or row template the manifest names is not in the Twin or cannot be read |
+| `ui-template-invalid` | error | the surface's template does not parse |
+| `ui-binding-undeclared` | warn | a binding targets a property the template does not declare, so its value is never shown |
+| `ui-property-undeclared` | warn | the template interpolates `{name}` without declaring it, so nothing can supply it |
+
+Whether a binding's exposure, port or signal exists, and whether a Twin
+surface's namespace is ever published, are facts of the running scene. The
+runtime reports them as the `binding-source-missing` and `surface-unbound`
+surface diagnostics (see "Surface diagnostics" in
+`runtime-authored-ui.md`). The headless scene test
+`scenes/tests/runtime_ui_manifest_lint/runner.usda`
+(`assets/scenarios/tests/runtime_ui_manifest_lint.rhai`) runs `ValidateTwin`
+over a Twin with one clean surface and one with each fault.
+
 ### Two rules that were measured firing on the whole fleet
 
 Both were tightened after the shipped sweep reported them 387 times, and both

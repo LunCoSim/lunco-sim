@@ -157,6 +157,12 @@ prepared report. The query does not rename files or choose a winner. Its Rhai po
 is `assets/scripting/policy/lint_twin.rhai`, so a running session can replace
 `lint.twin` for the next explicit check.
 
+`ValidateTwin` also applies the `lint.runtime_ui` manifest rules to each
+runtime UI manifest of the Twin: `ui-file-missing` and `ui-template-invalid`
+are errors; `ui-binding-undeclared` and `ui-property-undeclared` warn about a
+value the template can never show. The production gate is
+`luncosim test --scene scenes/tests/runtime_ui_manifest_lint/runner.usda`.
+
 `ValidateTwin` also validates every loadable scene of the Twin — the
 `[usd] default_scene` plus each `.usda` matched by `[usd] scenes` (or the
 default `scenes/**`/`sim/scenes/**` globs) — exactly as `ValidateAsset`

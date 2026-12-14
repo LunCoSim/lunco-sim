@@ -1229,6 +1229,12 @@ failed scene projection policy. It then repairs the Twin's files through
 `SaveSourceText` and Twin file watching and requires every entry to clear.
 Finally it writes the broken files back and requires them to be raised again.
 
+Before a run, `ValidateTwin` and `RunLint { scope: "twin" }` apply the
+`lint.runtime_ui` manifest rules to the Twin's manifests: a named file that is
+missing, a template that does not parse, a binding to a property its template
+does not declare, and a `{name}` the template uses without declaring it (see
+"Runtime UI manifest rules" in `lint-substrate.md`).
+
 ## Debugging checklist
 
 - Start with the surface diagnostics: `GetDiagnostics { scope: "runtime" }` or

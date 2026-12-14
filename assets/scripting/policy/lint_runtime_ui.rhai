@@ -1,4 +1,7 @@
-// Runtime UI stylesheet rules. Rust supplies each rule's selector and
+// Runtime UI rules for stylesheets (ValidateAsset on a `.css` file) and for
+// the runtime UI manifests of a Twin (ValidateTwin, RunLint scope "twin").
+//
+// Stylesheet facts: Rust supplies each rule's selector and
 // declarations, the template nodes the selector matches through the manifest
 // beside the stylesheet, and whether each node shows text; this policy decides
 // what is a fault.
@@ -10,6 +13,17 @@
 // scale-unchecked: a scaling rule whose targets could not be read (no
 // manifest beside the stylesheet, an unreadable template, or a selector the
 // matcher does not model), so the text check did not run.
+// Manifest facts: each surface and workspace page with the files it names,
+// the properties its template declares and interpolates, and its bindings.
+// The runtime projects a value only into a declared property.
+//
+// ui-file-missing: a template, stylesheet or row template the manifest names
+// is not in the Twin or cannot be read, so the surface cannot render.
+// ui-template-invalid: the template does not parse.
+// ui-binding-undeclared: a binding targets a property the template does not
+// declare with <property>, so its value is never shown.
+// ui-property-undeclared: the template interpolates {name} without declaring
+// it, so nothing can supply it and the text shows the placeholder.
 fn finding(rule, severity, subject, message) {
   #{ rule: rule, severity: severity, subject: subject, message: message }
 }
@@ -30,7 +44,44 @@ fn node_name(node) {
   if node.id != () { node.element + "#" + node.id } else { node.element }
 }
 
+fn lint_manifest(facts) {
+  let findings = [];
+  for surface in facts.surfaces {
+    for file in surface.files {
+      if !file.external && !file.readable {
+        findings.push(finding("ui-file-missing", "error", surface.id,
+          facts.manifest + ": surface `" + surface.id + "` names " + file.role + " `" + file.path
+            + "`: " + file.error + "."));
+      }
+    }
+    if surface.template_error != () {
+      findings.push(finding("ui-template-invalid", "error", surface.id,
+        facts.manifest + ": surface `" + surface.id + "` template does not parse: "
+          + surface.template_error + "."));
+    }
+    if !surface.template_checked { continue; }
+    for binding in surface.bindings {
+      if !surface.declared.contains(binding.name) {
+        findings.push(finding("ui-binding-undeclared", "warn", surface.id + "/" + binding.name,
+          facts.manifest + ": surface `" + surface.id + "` binds `" + binding.name
+            + "`, but its template declares no <property name=\"" + binding.name
+            + "\">, so the value is never shown."));
+      }
+    }
+    for name in surface.used {
+      if !surface.declared.contains(name) {
+        findings.push(finding("ui-property-undeclared", "warn", surface.id + "/" + name,
+          facts.manifest + ": surface `" + surface.id + "` template uses {" + name
+            + "} without declaring <property name=\"" + name
+            + "\">, so nothing can supply it."));
+      }
+    }
+  }
+  findings
+}
+
 fn lint_runtime_ui(facts) {
+  if facts.document == "manifest" { return lint_manifest(facts); }
   let findings = [];
   // A stylesheet that does not parse has no rule facts; its parse error is
   // already the report's error.

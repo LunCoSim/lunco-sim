@@ -67,6 +67,9 @@ pub struct TwinNamespaceSnapshot {
     /// Source reads that could not be completed. These stay visible to policy;
     /// the inspector never treats an unreadable source as an empty namespace.
     pub read_errors: Vec<String>,
+    /// `lint.runtime_ui` facts for each runtime UI manifest of the Twin.
+    #[serde(skip)]
+    pub runtime_ui: Vec<H>,
 }
 
 /// Normalize the only supported Twin namespace severity policies.
@@ -245,6 +248,22 @@ pub(crate) fn inspect_input(
         ));
     }
 
+    let mut runtime_ui = Vec::new();
+    for rel in &input.files {
+        if !has_extension(rel, "json") {
+            continue;
+        }
+        match read_text(rel) {
+            Ok(text) => runtime_ui.extend(crate::runtime_ui_lint::manifest_facts(
+                &slashed(rel),
+                &text,
+                &input.files,
+                &read_text,
+            )),
+            Err(error) => read_errors.push(format!("{}: {error}", slashed(rel))),
+        }
+    }
+
     entries.sort_by(|a, b| {
         (&a.namespace, &a.scope, &a.name, &a.source).cmp(&(
             &b.namespace,
@@ -261,6 +280,7 @@ pub(crate) fn inspect_input(
         entries,
         collisions,
         read_errors,
+        runtime_ui,
     }
 }
 
@@ -524,6 +544,14 @@ fn modelica_scope(rel: &Path, roots: &[PathBuf]) -> String {
         .map(|root| slashed(root))
         .unwrap_or_else(|| slashed(parent));
     format!("modelica source root `{root}`")
+}
+
+/// Whether the Twin inspector reads `path` as text: Modelica sources and the
+/// runtime UI manifests, templates and stylesheets.
+pub(crate) fn is_inspected_text(path: &Path) -> bool {
+    ["mo", "json", "html", "css"]
+        .iter()
+        .any(|extension| has_extension(path, extension))
 }
 
 fn has_extension(path: &Path, extension: &str) -> bool {

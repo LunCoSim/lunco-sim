@@ -722,6 +722,14 @@ not leave a stale progress card in the render tree.
 
 ## Verification
 
+Before running, `ValidateTwin` (or `luncosim --validate <twin folder>`)
+checks the Twin's manifests: a named template or stylesheet that is missing
+(`ui-file-missing`), a template that does not parse, a binding to a property
+the template does not declare (`ui-binding-undeclared`, the value is never
+shown) and a `{name}` the template uses without declaring it
+(`ui-property-undeclared`). Sources and surface visibility are checked at
+runtime by the diagnostics below.
+
 For a markup/style-only change:
 
 1. Start the already-built production binary with an explicit free API port.

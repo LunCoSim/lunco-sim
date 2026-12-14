@@ -1,0 +1,29 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "clean-readout",
+      "title": "Clean readout",
+      "template": "ui/clean.html",
+      "stylesheet": "ui/readout.css",
+      "namespace": "clean-readout",
+      "bindings": {
+        "title": { "source": "title" },
+        "speed": { "source": "speed" }
+      },
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "broken-readout",
+      "title": "Broken readout",
+      "template": "ui/broken.html",
+      "stylesheet": "ui/missing.css",
+      "namespace": "broken-readout",
+      "bindings": {
+        "title": { "source": "title" },
+        "altitude": { "source": "altitude" }
+      },
+      "placement": { "mode": "viewport" }
+    }
+  ]
+}

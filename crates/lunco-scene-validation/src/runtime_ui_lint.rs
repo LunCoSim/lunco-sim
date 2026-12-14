@@ -9,6 +9,13 @@
 //! authored policy decides which declarations are faults. A manifest or
 //! template that cannot be read is reported as such, so a missing pairing is
 //! never read as a clean stylesheet.
+//!
+//! The Twin inspector also reports each runtime UI manifest of a Twin: the
+//! files every surface and workspace page names, whether each exists, and the
+//! properties each template declares and interpolates beside the surface's
+//! bindings. The runtime projects a bound value only into a property its
+//! template declares, so these facts are enough to find bindings and
+//! interpolations that can never show a value.
 
 use lunco_hooks::HookValue as H;
 
@@ -266,9 +273,17 @@ const TEXT_ELEMENTS: [&str; 4] = ["input", "select", "table", "chart"];
 
 /// Read a HUI template's elements: name, `id`, `tag:class` and whether text is
 /// shown at or below each one. `<property>` and `<template>` are not drawn.
+/// A reader that accepts templates as the HUI parser does: a bare `&` in text
+/// is text, and attribute values are taken as written.
+fn template_reader(text: &str) -> quick_xml::Reader<&[u8]> {
+    let mut reader = quick_xml::Reader::from_str(text);
+    reader.config_mut().allow_dangling_amp = true;
+    reader
+}
+
 pub(crate) fn parse_template(text: &str) -> Result<Vec<TemplateNode>, String> {
     use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_str(text);
+    let mut reader = template_reader(text);
     let mut nodes: Vec<TemplateNode> = Vec::new();
     let mut stack: Vec<Option<usize>> = Vec::new();
     let open = |nodes: &mut Vec<TemplateNode>,
@@ -283,10 +298,7 @@ pub(crate) fn parse_template(text: &str) -> Result<Vec<TemplateNode>, String> {
         let mut classes = Vec::new();
         for attribute in start.attributes() {
             let attribute = attribute.map_err(|error| error.to_string())?;
-            let value = attribute
-                .unescape_value()
-                .map_err(|error| error.to_string())?
-                .to_string();
+            let value = String::from_utf8_lossy(&attribute.value).into_owned();
             match attribute.key.as_ref() {
                 b"id" => id = Some(value),
                 b"tag:class" => classes = value.split_whitespace().map(str::to_owned).collect(),
@@ -535,6 +547,7 @@ pub(crate) fn facts(stylesheet: &str, rules: &[CssRule], companions: &UiCompanio
             read(path, text.as_ref().map(|_| ()))
         });
     H::map([
+        ("document", H::str("stylesheet")),
         ("stylesheet", H::str(stylesheet.to_owned())),
         ("manifest", manifest),
         (
@@ -548,6 +561,224 @@ pub(crate) fn facts(stylesheet: &str, rules: &[CssRule], companions: &UiCompanio
         ),
         ("rules", H::Array(rule_facts)),
     ])
+}
+
+/// The manifest kind the runtime UI owner admits.
+pub(crate) const MANIFEST_KIND: &str = "lunco.runtime-ui-manifest.v1";
+
+/// The properties one template declares with `<property name>` and the ones
+/// it interpolates as `{name}` in text or attribute values.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct TemplateProperties {
+    pub declared: Vec<String>,
+    pub used: Vec<String>,
+}
+
+pub(crate) fn template_properties(text: &str) -> Result<TemplateProperties, String> {
+    use quick_xml::events::Event;
+    let mut reader = template_reader(text);
+    let mut out = TemplateProperties::default();
+    let mut in_property = 0usize;
+    let scan = |value: &str, used: &mut Vec<String>| {
+        let mut rest = value;
+        while let Some(open) = rest.find('{') {
+            let after = &rest[open + 1..];
+            let Some(close) = after.find('}') else { break };
+            let name = &after[..close];
+            if !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                && !used.iter().any(|known| known == name)
+            {
+                used.push(name.to_owned());
+            }
+            rest = &after[close + 1..];
+        }
+    };
+    let element = |start: &quick_xml::events::BytesStart,
+                   out: &mut TemplateProperties,
+                   in_property: usize|
+     -> Result<(), String> {
+        for attribute in start.attributes() {
+            let attribute = attribute.map_err(|error| error.to_string())?;
+            let value = String::from_utf8_lossy(&attribute.value);
+            if start.name().as_ref() == b"property" && attribute.key.as_ref() == b"name" {
+                if !out.declared.iter().any(|known| *known == value) {
+                    out.declared.push(value.to_string());
+                }
+            } else if in_property == 0 {
+                scan(&value, &mut out.used);
+            }
+        }
+        Ok(())
+    };
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(start)) => {
+                element(&start, &mut out, in_property)?;
+                if start.name().as_ref() == b"property" {
+                    in_property += 1;
+                }
+            }
+            Ok(Event::Empty(start)) => element(&start, &mut out, in_property)?,
+            Ok(Event::End(end)) => {
+                if end.name().as_ref() == b"property" {
+                    in_property = in_property.saturating_sub(1);
+                }
+            }
+            Ok(Event::Text(text)) if in_property == 0 => {
+                scan(&String::from_utf8_lossy(text.as_ref()), &mut out.used);
+            }
+            Ok(Event::Eof) => return Ok(out),
+            Ok(_) => {}
+            Err(error) => {
+                return Err(format!(
+                    "template position {}: {error}",
+                    reader.buffer_position()
+                ));
+            }
+        }
+    }
+}
+
+/// Lint facts for one runtime UI manifest of a Twin, or `None` when `text` is
+/// not a runtime UI manifest. `files` are the Twin's files; manifest paths are
+/// relative to the Twin root, and a path with a scheme names an asset outside
+/// the Twin, which this inspection does not read.
+pub(crate) fn manifest_facts(
+    manifest: &str,
+    text: &str,
+    files: &[std::path::PathBuf],
+    read_text: &dyn Fn(&std::path::Path) -> Result<String, String>,
+) -> Option<H> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    if value.get("kind").and_then(|kind| kind.as_str()) != Some(MANIFEST_KIND) {
+        return None;
+    }
+    let field = |value: &serde_json::Value, key: &str| {
+        value.get(key).and_then(|v| v.as_str()).map(str::to_owned)
+    };
+    let array = |value: &serde_json::Value, key: &str| {
+        value
+            .get(key)
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let read = |path: &str| -> (bool, Result<String, String>) {
+        if path.contains("://") {
+            return (true, Err("outside the Twin".to_owned()));
+        }
+        let relative = std::path::Path::new(path.trim_start_matches("./"));
+        if !files.iter().any(|file| file == relative) {
+            return (false, Err("no such file in the Twin".to_owned()));
+        }
+        (false, read_text(relative))
+    };
+    let file_fact = |role: &str, path: &str, external: bool, read: &Result<String, String>| {
+        H::map([
+            ("role", H::str(role.to_owned())),
+            ("path", H::str(path.to_owned())),
+            ("external", H::Bool(external)),
+            ("readable", H::Bool(read.is_ok())),
+            (
+                "error",
+                match read {
+                    Ok(_) => H::Unit,
+                    Err(error) => H::str(error.clone()),
+                },
+            ),
+        ])
+    };
+    let names = |names: &[String]| H::Array(names.iter().cloned().map(H::str).collect());
+    let entry = |id: String, owner: &serde_json::Value| -> H {
+        let mut files = Vec::new();
+        let template = field(owner, "template").unwrap_or_default();
+        let (external, template_text) = read(&template);
+        files.push(file_fact("template", &template, external, &template_text));
+        let stylesheet = field(owner, "stylesheet").unwrap_or_default();
+        let (external, stylesheet_text) = read(&stylesheet);
+        files.push(file_fact(
+            "stylesheet",
+            &stylesheet,
+            external,
+            &stylesheet_text,
+        ));
+        for collection in array(owner, "collections") {
+            let row = field(&collection, "template").unwrap_or_default();
+            let (external, row_text) = read(&row);
+            files.push(file_fact("row template", &row, external, &row_text));
+        }
+        let properties = template_text
+            .as_ref()
+            .ok()
+            .map(|text| template_properties(text));
+        let bindings = owner
+            .get("bindings")
+            .and_then(|b| b.as_object())
+            .map(|bindings| {
+                bindings
+                    .iter()
+                    .map(|(name, binding)| {
+                        H::map([
+                            ("name", H::str(name.clone())),
+                            (
+                                "css",
+                                H::Bool(binding.get("css").and_then(|c| c.as_bool()) == Some(true)),
+                            ),
+                        ])
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        H::map([
+            ("id", H::str(id)),
+            ("files", H::Array(files)),
+            (
+                "template_checked",
+                H::Bool(matches!(properties, Some(Ok(_)))),
+            ),
+            (
+                "template_error",
+                match &properties {
+                    Some(Err(error)) => H::str(error.clone()),
+                    _ => H::Unit,
+                },
+            ),
+            (
+                "declared",
+                match &properties {
+                    Some(Ok(properties)) => names(&properties.declared),
+                    _ => H::Array(Vec::new()),
+                },
+            ),
+            (
+                "used",
+                match &properties {
+                    Some(Ok(properties)) => names(&properties.used),
+                    _ => H::Array(Vec::new()),
+                },
+            ),
+            ("bindings", H::Array(bindings)),
+        ])
+    };
+    let mut surfaces = Vec::new();
+    for surface in array(&value, "surfaces") {
+        let id = field(&surface, "id").unwrap_or_default();
+        surfaces.push(entry(id.clone(), &surface));
+        if let Some(workspace) = surface.get("workspace") {
+            for page in array(workspace, "pages") {
+                let page_id = field(&page, "id").unwrap_or_default();
+                surfaces.push(entry(format!("{id}/{page_id}"), &page));
+            }
+        }
+    }
+    Some(H::map([
+        ("document", H::str("manifest")),
+        ("manifest", H::str(manifest.to_owned())),
+        ("surfaces", H::Array(surfaces)),
+    ]))
 }
 
 #[cfg(test)]
@@ -625,5 +856,37 @@ mod tests {
             manifest_path("/twin/ui/a.css"),
             "/twin/ui/runtime_surfaces.json"
         );
+    }
+
+    #[test]
+    fn template_properties_separate_declarations_from_interpolations() {
+        let properties = template_properties(
+            r#"<template>
+  <property name="title">{not_used}</property>
+  <node id="root" tag:action="{action}">
+    <text>{title} of {count}</text>
+  </node>
+</template>"#,
+        )
+        .expect("template parses");
+        assert_eq!(properties.declared, ["title"]);
+        assert_eq!(properties.used, ["action", "title", "count"]);
+    }
+
+    #[test]
+    fn manifest_facts_report_missing_files_and_ignore_other_json() {
+        let files = [std::path::PathBuf::from("ui/a.html")];
+        let read = |_: &std::path::Path| Ok("<template><node/></template>".to_owned());
+        assert!(manifest_facts("data.json", r#"{"kind":"other"}"#, &files, &read).is_none());
+        let facts = manifest_facts(
+            "ui/runtime_surfaces.json",
+            r#"{"kind":"lunco.runtime-ui-manifest.v1","surfaces":[
+                {"id":"a","template":"ui/a.html","stylesheet":"ui/a.css"}]}"#,
+            &files,
+            &read,
+        )
+        .expect("a manifest");
+        let text = format!("{facts:?}");
+        assert!(text.contains("no such file in the Twin"), "{text}");
     }
 }

@@ -1,0 +1,5 @@
+name = "runtime_ui_manifest_lint"
+version = "0.1.0"
+
+[usd]
+default_scene = "runner.usda"

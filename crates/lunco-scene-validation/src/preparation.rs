@@ -212,12 +212,20 @@ impl PolicyPreparation {
         registry_errors: Vec<String>,
         revisions: &[ReadRevision],
     ) -> Result<PreparedTwinResult, String> {
-        let findings = lunco_lint::run_lint_with_registration(
+        let mut findings = lunco_lint::run_lint_with_registration(
             "twin",
             crate::twin_lint::facts(&snapshot, policy),
             self.context,
             self.registration("twin"),
         );
+        for manifest in &snapshot.runtime_ui {
+            findings.extend(lunco_lint::run_lint_with_registration(
+                "runtime_ui",
+                manifest.clone(),
+                self.context,
+                self.registration("runtime_ui"),
+            ));
+        }
         match self.kind {
             QueryKind::Twin => {
                 // The same `lint.usd` policy `ValidateAsset` applies to one file.
@@ -309,9 +317,9 @@ fn capture_fence(
     }
     // `ValidateTwin` also validates each loadable scene with the USD policy.
     let domains: &[&'static str] = if kind == QueryKind::Twin {
-        &["twin", "usd"]
+        &["twin", "runtime_ui", "usd"]
     } else if kind == QueryKind::TwinLint {
-        &["twin"]
+        &["twin", "runtime_ui"]
     } else {
         &["modelica", "usd", "sysml", "wesl", "rhai", "runtime_ui"]
     };
@@ -1200,7 +1208,8 @@ fn read_identities(
     Ok((revisions, mounts))
 }
 enum PreparedTwinSource {
-    Modelica(String),
+    /// Modelica source, or a runtime UI manifest, template or stylesheet.
+    Text(String),
     Usd {
         entries: Vec<crate::twin_lint::NamespaceEntry>,
         errors: Vec<String>,
@@ -1249,7 +1258,7 @@ async fn prepare_twin_sources(
         );
     }
     // USD bytes live only through this source's inspection. The persistent
-    // source-byte allowance is occupied only by retained Modelica text.
+    // source-byte allowance is occupied only by retained source text.
     let mut retained_bytes = 0_usize;
     let mut read_revisions = HashMap::<String, String>::new();
     let mut prepared = PreparedTwinSources {
@@ -1259,12 +1268,7 @@ async fn prepare_twin_sources(
     };
     for relative in &input.files {
         let usd = crate::validate::is_usd_path(relative);
-        if !usd
-            && relative
-                .extension()
-                .and_then(|extension| extension.to_str())
-                != Some("mo")
-        {
+        if !usd && !crate::twin_lint::is_inspected_text(relative) {
             continue;
         }
         let result = async {
@@ -1419,7 +1423,7 @@ async fn prepare_twin_sources(
                                 .to_owned(),
                         );
                     }
-                    Ok(PreparedTwinSource::Modelica(text))
+                    Ok(PreparedTwinSource::Text(text))
                 }
             }
         }
@@ -1465,9 +1469,9 @@ fn inspect_prepared_twin(
     crate::twin_lint::inspect_input(
         input,
         |relative| match sources.get(relative) {
-            Some(Ok(PreparedTwinSource::Modelica(text))) => Ok(text.clone()),
+            Some(Ok(PreparedTwinSource::Text(text))) => Ok(text.clone()),
             Some(Ok(PreparedTwinSource::Usd { .. })) => {
-                Err("USD facts have no Modelica source text".to_owned())
+                Err("USD facts have no source text".to_owned())
             }
             Some(Err(error)) => Err(error.clone()),
             None => Err("Indexed source was not prepared".to_owned()),
@@ -1481,9 +1485,9 @@ fn inspect_prepared_twin(
                 entries.extend(prepared_entries.iter().cloned());
                 errors.extend(prepared_errors.iter().cloned());
             }
-            Some(Ok(PreparedTwinSource::Modelica(_))) => {
+            Some(Ok(PreparedTwinSource::Text(_))) => {
                 errors.push(format!(
-                    "{}: Modelica source has no USD facts",
+                    "{}: a text source has no USD facts",
                     relative.display()
                 ));
             }

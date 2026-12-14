@@ -404,7 +404,10 @@ pub fn validate_twin(reference: &str, requested_policy: &str) -> TwinValidationR
         }
     };
     let snapshot = crate::twin_lint::inspect_twin(&twin);
-    let findings = lunco_lint::run_lint("twin", crate::twin_lint::facts(&snapshot, policy));
+    let mut findings = lunco_lint::run_lint("twin", crate::twin_lint::facts(&snapshot, policy));
+    for manifest in &snapshot.runtime_ui {
+        findings.extend(lunco_lint::run_lint("runtime_ui", manifest.clone()));
+    }
     let scenes = twin
         .loadable_scenes()
         .into_iter()
