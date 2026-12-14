@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**369 commands** across **64** crates. All documented.
+**370 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -24,7 +24,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Scene editing & authoring**
 
 - [`lunco-luncosim-edit-core`](#lunco-luncosim-edit-core) (1 command)
-- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (31 commands)
+- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (32 commands)
 - [`lunco-scene-commands`](#lunco-scene-commands) (4 commands)
 
 **USD / scenes**
@@ -510,6 +510,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `show` | `bool` |  Whether asset consumers include test content in their listings. |
+
+#### `SetViewportRect`
+
+ Draw or clear a screen-space rectangle over the main 3D view.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/scene_drag.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `key` | `String` |  Caller-chosen key; one rectangle per key. |
+| `rect` | `Vec < f64 >` |  `[min_x, min_y, max_x, max_y]` in the same logical viewport  coordinates as Rhai `viewport_position(id)` and the drag hook. Empty  clears the rectangle. |
 
 #### `UndoConnectionView`
 
@@ -5353,7 +5364,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 369 commands from the runtime schema; scanned 1181 .rs files for docs (0 parse failure(s) skipped).
+<!-- 370 commands from the runtime schema; scanned 1182 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, HiddenCommand, InternalEvent, PluginCommand, ReflectedEvent, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand
 -->

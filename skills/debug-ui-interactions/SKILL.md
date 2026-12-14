@@ -218,6 +218,14 @@ when several documents can mount the same authored path. Generic `MoveEntity`
 persistence resolves the write document from the moved entity's stage, not the
 active editor tab.
 
+A primary drag on the main 3D view becomes `scene_interaction::on_drag` once it
+travels 6 logical px, and its release is not a click. Drive one with
+`input_pointer_press`, two or more `input_pointer_move` steps and
+`input_pointer_release`, each in its own input frame; hold a modifier key
+around the whole gesture for Shift extend or Ctrl remove. In the simulation
+perspective a plain click possesses or activates, so prove "a drag is not a
+click" with a Shift gesture, as `assets/scenarios/tests/box_select.rhai` does.
+
 Scene `PointerMove` and `PointerEnter` observers may collect raw hits, but
 the viewport must dispatch movement only for a document with an active typed
 `SetScenePointerMoveHook` subscription. Supply a caller-owned `interaction_id`

@@ -226,7 +226,7 @@ impl InputBindingsSettings {
     /// Build the live leafwing map from the resolved settings section.
     pub fn input_map(&self) -> Result<InputMap<UserIntent>, String> {
         let bindings = self.key_bindings()?;
-        let Some(button) = self.look_button_value() else {
+        let Some(button) = self.look_button() else {
             return Err(format!("invalid look_button '{}'", self.look_button_name()));
         };
         self.validate_section()?;
@@ -301,7 +301,7 @@ impl InputBindingsSettings {
             return (!command.keys.is_empty()).then(|| shortcut_label(&command.keys));
         }
         if binding == "look_button" {
-            self.look_button_value()?;
+            self.look_button()?;
             return Some(format!(
                 "{} mouse button",
                 self.look_button_name().to_lowercase()
@@ -333,7 +333,8 @@ impl InputBindingsSettings {
             .unwrap_or_else(|| "unbound".to_owned()))
     }
 
-    fn look_button_value(&self) -> Option<MouseButton> {
+    /// The pointer button that activates semantic `Look`, if any.
+    pub fn look_button(&self) -> Option<MouseButton> {
         parse_look_button(self.look_button_name())
     }
 
@@ -743,7 +744,7 @@ mod tests {
     fn neutral_settings_accept_authored_defaults_without_masking_them() {
         let mut settings = InputBindingsSettings::default();
         assert!(settings.input_map().is_ok());
-        assert_eq!(settings.look_button_value(), Some(MouseButton::Right));
+        assert_eq!(settings.look_button(), Some(MouseButton::Right));
         assert!(settings.key_bindings().unwrap().is_empty());
 
         settings = InputBindingsSettings::from_json(
@@ -757,7 +758,7 @@ mod tests {
         .overridden_by(&settings);
 
         let resolved = settings.input_map().expect("resolved map is valid");
-        assert_eq!(settings.look_button_value(), Some(MouseButton::Middle));
+        assert_eq!(settings.look_button(), Some(MouseButton::Middle));
         assert!(resolved.get_buttonlike(&UserIntent::MoveForward).is_some());
     }
 
