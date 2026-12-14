@@ -740,6 +740,6 @@ bevy_flair_css_parser = { git = "https://github.com/LunCoSim/bevy_flair", rev = 
 # prismatic stops, contact impulses honour a per-point cap, joint velocity solves
 # unroll by mobile rank, and coupled contacts keep exact graph rows. A diverged
 # drive budget reaches body state, where escape containment reports it, instead
-# of panicking.
-avian3d = { git = "https://github.com/LunCoSim/avian", rev = "e0d3683a48daaa5f7b8f817feaceae5c12c68c16" }
+# of panicking. A revolute joint's armature is a rotor on its free-axis row.
+avian3d = { git = "https://github.com/LunCoSim/avian", rev = "2fd4c509c5bd914bcdfee23fbfc190e21765be88" }
 transform-gizmo-bevy = { git = "https://github.com/LunCoSim/mitchty-transform-gizmo", rev = "6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41" }

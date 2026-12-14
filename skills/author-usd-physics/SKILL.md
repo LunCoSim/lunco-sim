@@ -97,6 +97,16 @@ top of its Coulomb impulses. The raycast realization consumes its vehicle tire
 curve independently of collider materials. Command ownership must remain
 explicit when a reset-stack body leaves its vessel transform subtree; the
 joint actuator stores its authored vehicle command owner.
+A geared actuator's rotor inertia is the standard `PhysxJointAPI` attribute
+`float physxJoint:armature` (kg m^2, reflected to the joint axis) on a
+`PhysicsRevoluteJoint`. The native solver treats it as a rotor turning with the
+hinge: a torque about the axis accelerates body and rotor together, so a joint
+with inertia `I` about its axis responds as `I + armature`. It adds no inertia to
+either body and works with or without a drive. A negative or non-finite value,
+or an armature on another joint type, is reported by `joint-armature-invalid`
+and the runtime rejects the joint (`usd-physics-joint-armature-invalid`).
+`joint_armature` is the production gate.
+
 Physical wheel brakes use a native zero-speed velocity motor with the authored
 torque cap. Contact relaxation retains that driven axis and shares one bounded
 substep impulse across its passes. Co-simulation publishes solved motor effort

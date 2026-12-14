@@ -1,0 +1,87 @@
+#usda 1.0
+(
+    defaultPrim = "JointArmature"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "JointArmature" (
+    doc = "Two unit-inertia spheres spin up on world-anchored hinges under the same velocity drive (target 1 rad/s, damping 2 N m s/rad). The geared hinge carries a 1 kg m2 armature, so its time constant doubles. Lint-only joints author invalid armatures."
+)
+{
+    def PhysicsScene "Physics"
+    {
+        float physics:gravityMagnitude = 0.0
+        vector3f physics:gravityDirection = (0.0, -1.0, 0.0)
+    }
+    def Sphere "Plain" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double radius = 0.5
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        custom double3 xformOp:translate = (-3.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Geared" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double radius = 0.5
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        custom double3 xformOp:translate = (3.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def PhysicsRevoluteJoint "PlainHinge" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body1 = </JointArmature/Plain>
+        uniform token physics:axis = "Y"
+        point3f physics:localPos0 = (-3.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetVelocity = 57.295780181884766
+        float drive:angular:physics:damping = 0.03490658476948738
+    }
+    def PhysicsRevoluteJoint "GearedHinge" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body1 = </JointArmature/Geared>
+        uniform token physics:axis = "Y"
+        point3f physics:localPos0 = (3.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetVelocity = 57.295780181884766
+        float drive:angular:physics:damping = 0.03490658476948738
+        custom float physxJoint:armature = 1.0
+    }
+    def PhysicsRevoluteJoint "NegativeArmature"
+    {
+        rel physics:body1 = </JointArmature/Plain>
+        uniform token physics:axis = "Y"
+        point3f physics:localPos0 = (-3.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        custom float physxJoint:armature = -1.0
+        custom bool lunco:lintOnly = true
+    }
+    def PhysicsPrismaticJoint "SliderArmature"
+    {
+        rel physics:body1 = </JointArmature/Plain>
+        uniform token physics:axis = "Y"
+        point3f physics:localPos0 = (-3.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        custom float physxJoint:armature = 0.5
+        custom bool lunco:lintOnly = true
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/joint_armature.rhai@
+    }
+}

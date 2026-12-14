@@ -117,6 +117,10 @@
 //       runtime projection. `realization` is `force_based` or
 //       `acceleration_based`; dimensional coefficients remain authoritative.
 //
+//   facts.armatures[]  #{ path, joint_type, armature, valid, error }
+//       authored `physxJoint:armature` (kg m^2) judged by the runtime joint
+//       reader; `error` names the violated contract when `valid` is false.
+//
 //   facts.gear_drives[]  #{ path, valid, realization, ratio, rest_offset,
 //                           target_velocity, stiffness, damping, max_force }
 //       semantic facts produced by the `lunco-usd-sim-authoring` gear reader. The
@@ -418,6 +422,7 @@ fn lint_usd(facts) {
     for f in dynamic_body_no_collider(facts) { out.push(f); }
     for f in mass_outside_any_body(facts) { out.push(f); }
     for f in invalid_joint_drive_coefficients(facts) { out.push(f); }
+    for f in invalid_joint_armature(facts) { out.push(f); }
     for f in invalid_gear_drive(facts) { out.push(f); }
     for f in invalid_wheel_attachment_topology(facts) { out.push(f); }
     for f in sprung_foot_not_lowest(facts) { out.push(f); }
@@ -769,6 +774,18 @@ fn invalid_joint_drive_coefficients(facts) {
             out.push(finding("joint-drive-negative-damping","error",drive.path,
                 "Negative damping injects energy; author finite damping >= 0."));
         }
+    }
+    out
+}
+
+/// The revolute solve installs an armature only when it is finite and
+/// non-negative on a hinge; the runtime rejects the joint otherwise.
+fn invalid_joint_armature(facts) {
+    let out=[];
+    for armature in facts.armatures {
+        if armature.valid { continue; }
+        out.push(finding("joint-armature-invalid","error",armature.path,
+            armature.error + ". Author physxJoint:armature as a finite rotor inertia >= 0 on a PhysicsRevoluteJoint."));
     }
     out
 }

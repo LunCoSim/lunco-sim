@@ -22,8 +22,8 @@ large rebound on a hard landing and slow inverse kinematics in Rhai.
 These are indications, not acceptance values. We do not have the comparison's
 scene, data or controller, the Avian pin has changed since that nightly, and
 none of the figures is reproduced on the current build. Its other engine also
-adds joint armature, which LunCoSim does not have, so servo behavior was not
-compared like for like.
+added joint armature, which LunCoSim lacked at the time, so servo behavior was
+not compared like for like.
 
 ## Current contract
 
@@ -33,7 +33,9 @@ compared like for like.
 - The default is 8 solver substeps per 60 Hz fixed tick. Rhai can set 1 to 64
   live with `set_physics_substeps`; a scene cannot author the count.
 - A USD drive lowers to Avian's force or acceleration motor model.
-- No joint armature, arm Jacobian or mass-matrix query was found in the code.
+- A revolute joint reads `physxJoint:armature` (kg m^2): a rotor geared to the
+  hinge, solved in the Avian fork's free-axis velocity row; `joint_armature`
+  gates it. No arm Jacobian or mass-matrix query was found in the code.
 - The shared Rhai limits are 1,000,000 operations and 10,000 array elements.
 - `StepSimulation` holds the simulation and admits an exact number of fixed
   cycles ([time and clock](../architecture/19-unified-time-and-clock.md)). Its
@@ -76,8 +78,8 @@ stiffness 4500/3500/2000, velocity gain 450/350/200 and torque limits of
    have not run it.
 2. **Benchmarks.** The exact-answer tests and the five arm tests, as Rhai scene
    tests with negative cases. Python only produces the MuJoCo reference.
-3. **Solver.** Author armature from a standard USD attribute, find the cause of
-   the soft joints and fix it in the Avian fork.
+3. **Solver.** Armature is authored from `physxJoint:armature`. Find the cause
+   of the soft joints and fix it in the Avian fork.
 4. **Gate.** Proposed targets at 8 substeps: sag under 2 mrad, gravity torque
    error under 1 %, placement under 1 mm. The baseline comparison confirms or
    revises them.
