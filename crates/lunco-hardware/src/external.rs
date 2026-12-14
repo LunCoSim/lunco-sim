@@ -2,7 +2,9 @@
 //!
 //! Two read-only sources, both polled on their own threads:
 //! - Modbus RTU holding registers on serial ports (function 0x03 only), sent as
-//!   `modbus.snapshot` events;
+//!   `modbus.snapshot` events. Ports are opened through the `serialport` crate
+//!   on Linux, macOS and Windows; a port is named by its device path, its
+//!   stable `/dev/serial/by-id` link, or its `COM` name;
 //! - JSON documents over HTTPS, sent as `fetch.json`.
 //!
 //! `OpenWebPage` shows a page in the user's browser.
@@ -23,7 +25,7 @@
 //! them; nothing here knows a device or a service.
 
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::CString;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -36,10 +38,14 @@ use lunco_core::{
 };
 use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
 
-/// Poll the same register block on every serial port whose path starts with `prefix`.
+/// Poll the same register block on every serial port whose name starts with
+/// `prefix`.
 #[Command(default)]
 pub struct WatchModbus {
-    /// `/dev/ttyUSB` or `/dev/ttyACM`.
+    /// Start of the port names to read. On Linux and macOS a `/dev/` path:
+    /// `/dev/ttyUSB`, `/dev/ttyACM`, or a stable `/dev/serial/by-id/usb-…`
+    /// name that survives a replug. On Windows a `COM` name: `COM` for every
+    /// port, `COM3` for one.
     pub prefix: String,
     pub baud: u32,
     pub address: u8,
@@ -403,7 +409,7 @@ struct PortState {
 
 #[derive(Clone, Copy)]
 struct Request {
-    baud: libc::speed_t,
+    baud: u32,
     address: u8,
     start: u16,
     count: u16,
@@ -417,18 +423,16 @@ fn on_watch_modbus(
     active: Option<Res<ActiveCommandId>>,
 ) -> Result<Ack, String> {
     let command = trigger.event();
-    if !matches!(command.prefix.as_str(), "/dev/ttyUSB" | "/dev/ttyACM") {
-        return Err("prefix must be /dev/ttyUSB or /dev/ttyACM".to_owned());
+    if !port_prefix_allowed(&command.prefix) {
+        return Err(format!(
+            "prefix must name serial ports: {}, not `{}`",
+            PREFIX_FORM, command.prefix
+        ));
     }
-    let baud = match command.baud {
-        2400 => libc::B2400,
-        4800 => libc::B4800,
-        9600 => libc::B9600,
-        19200 => libc::B19200,
-        38400 => libc::B38400,
-        115200 => libc::B115200,
-        other => return Err(format!("unsupported baud rate {other}")),
-    };
+    let baud = command.baud;
+    if !matches!(baud, 2400 | 4800 | 9600 | 19200 | 38400 | 115200) {
+        return Err(format!("unsupported baud rate {baud}"));
+    }
     if command.address == 0 || command.address > 247 {
         return Err("address must be 1 to 247".to_owned());
     }
@@ -461,14 +465,51 @@ fn on_watch_modbus(
     Ok(Ack::new(OpId::new()))
 }
 
+#[cfg(unix)]
+const PREFIX_FORM: &str = "a /dev/ path such as /dev/ttyUSB or /dev/serial/by-id/usb-";
+#[cfg(windows)]
+const PREFIX_FORM: &str = "a COM name such as COM or COM3";
+
+fn port_prefix_allowed(prefix: &str) -> bool {
+    if cfg!(windows) {
+        prefix.starts_with("COM")
+    } else {
+        prefix.starts_with("/dev/") && prefix.len() > "/dev/".len()
+    }
+}
+
+/// The serial ports present now whose names start with `prefix`.
+#[cfg(unix)]
 fn present_ports(prefix: &str) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir("/dev") else {
-        return Vec::new();
-    };
-    let mut ports: Vec<String> = entries
-        .filter_map(|entry| Some(entry.ok()?.path().to_str()?.to_owned()))
-        .filter(|path| path.starts_with(prefix))
-        .collect();
+    // Device nodes, plus the stable links udev keeps for each adapter.
+    let mut ports = Vec::new();
+    for dir in ["/dev", "/dev/serial/by-id", "/dev/serial/by-path"] {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        ports.extend(
+            entries
+                .filter_map(|entry| Some(entry.ok()?.path().to_str()?.to_owned()))
+                .filter(|path| path.starts_with(prefix)),
+        );
+    }
+    ports.sort();
+    ports.dedup();
+    ports
+}
+
+/// The serial ports present now whose names start with `prefix`.
+#[cfg(windows)]
+fn present_ports(prefix: &str) -> Vec<String> {
+    let mut ports = serialport::available_ports()
+        .map(|ports| {
+            ports
+                .into_iter()
+                .map(|port| port.port_name)
+                .filter(|name| name.starts_with(prefix))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     ports.sort();
     ports
 }
@@ -556,80 +597,78 @@ fn scan(
     }
 }
 
-/// An open descriptor; `exclusive` when this value set the tty's TIOCEXCL.
-struct Port(libc::c_int, bool);
+/// An open serial port, held exclusively: on Unix `serialport` sets TIOCEXCL
+/// and an exclusive `flock`, on Windows a COM port opens only once.
+type Port = Box<dyn serialport::SerialPort>;
 
-impl Drop for Port {
-    fn drop(&mut self) {
-        // SAFETY: the descriptor is owned by this value and closed exactly once.
-        // TIOCEXCL belongs to the tty, so the reader that set it clears it.
-        unsafe {
-            if self.1 {
-                libc::ioctl(self.0, libc::TIOCNXCL);
-            }
-            libc::close(self.0)
-        };
+/// Why `path` could not be opened, saying what to do where there is a fix.
+fn open_error(path: &str, error: &serialport::Error) -> String {
+    use serialport::ErrorKind;
+    match error.kind() {
+        ErrorKind::NoDevice | ErrorKind::Io(std::io::ErrorKind::WouldBlock) => {
+            format!("{path} is in use by another program or LunCoSim")
+        }
+        ErrorKind::Io(std::io::ErrorKind::PermissionDenied) => permission_hint(path),
+        _ => format!("{path}: {error}"),
     }
 }
 
-fn os_error() -> String {
-    let error = std::io::Error::last_os_error();
-    if error.kind() == std::io::ErrorKind::PermissionDenied {
-        "no permission".to_owned()
-    } else {
-        error.to_string()
+/// On Unix a serial device is usually readable by its owning group only.
+#[cfg(unix)]
+fn permission_hint(path: &str) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let group = std::fs::metadata(path)
+        .ok()
+        .map(|meta| group_name(meta.gid()).unwrap_or_else(|| format!("group {}", meta.gid())));
+    match group {
+        Some(group) => format!(
+            "no permission to open {path}: it belongs to the `{group}` group. Add your user to it (`sudo usermod -aG {group} $USER`), then log out and in again."
+        ),
+        None => format!("no permission to open {path}."),
     }
 }
 
-fn in_use(path: &CString) -> String {
-    format!(
-        "{} is in use by another program or LunCoSim",
-        path.to_string_lossy()
-    )
+#[cfg(windows)]
+fn permission_hint(path: &str) -> String {
+    format!("{path} is in use by another program, or Windows denied access to it")
 }
 
-fn open_port(path: &str, baud: libc::speed_t) -> Result<Port, String> {
-    let path = CString::new(path).map_err(|error| error.to_string())?;
-    // SAFETY: `path` is a valid C string and `tty` is initialised by `tcgetattr`
-    // before any other use; every return value is checked.
+#[cfg(unix)]
+fn group_name(gid: u32) -> Option<String> {
+    let mut group: libc::group = unsafe { std::mem::zeroed() };
+    let mut buffer = vec![0 as libc::c_char; 4096];
+    let mut found: *mut libc::group = std::ptr::null_mut();
+    // SAFETY: every pointer refers to a live local of the stated size, and the
+    // name is read only when the call reports a result.
     unsafe {
-        let fd = libc::open(
-            path.as_ptr(),
-            libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        );
-        if fd < 0 {
-            return Err(
-                if std::io::Error::last_os_error().raw_os_error() == Some(libc::EBUSY) {
-                    in_use(&path)
-                } else {
-                    os_error()
-                },
-            );
+        if libc::getgrgid_r(
+            gid,
+            &mut group,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        ) != 0
+            || found.is_null()
+        {
+            return None;
         }
-        let mut port = Port(fd, false);
-        // One reader per port: an advisory lock excludes other LunCoSim
-        // instances, and TIOCEXCL refuses further opens by other programs.
-        if libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) != 0 {
-            return Err(in_use(&path));
-        }
-        if libc::ioctl(fd, libc::TIOCEXCL) != 0 {
-            return Err(os_error());
-        }
-        port.1 = true;
-        let mut tty: libc::termios = std::mem::zeroed();
-        if libc::tcgetattr(fd, &mut tty) != 0 {
-            return Err(os_error());
-        }
-        libc::cfmakeraw(&mut tty);
-        tty.c_cflag &= !(libc::CSTOPB | libc::PARENB | libc::CRTSCTS);
-        tty.c_cflag |= libc::CLOCAL | libc::CREAD | libc::CS8;
-        libc::cfsetispeed(&mut tty, baud);
-        libc::cfsetospeed(&mut tty, baud);
-        if libc::tcsetattr(fd, libc::TCSANOW, &tty) != 0 {
-            return Err(os_error());
-        }
-        Ok(port)
+        Some(
+            std::ffi::CStr::from_ptr(group.gr_name)
+                .to_string_lossy()
+                .into_owned(),
+        )
     }
+}
+
+fn open_port(path: &str, baud: u32) -> Result<Port, String> {
+    serialport::new(path, baud)
+        .data_bits(serialport::DataBits::Eight)
+        .parity(serialport::Parity::None)
+        .stop_bits(serialport::StopBits::One)
+        .flow_control(serialport::FlowControl::None)
+        .timeout(REPLY_TIMEOUT)
+        .open()
+        .map_err(|error| open_error(path, &error))
 }
 
 fn crc16(bytes: &[u8]) -> u16 {
@@ -677,15 +716,11 @@ fn decode_reply(request: Request, reply: &[u8]) -> Result<Vec<u16>, String> {
         .collect())
 }
 
-fn exchange(port: &Port, request: Request) -> Result<Vec<u16>, String> {
+fn exchange(port: &mut Port, request: Request) -> Result<Vec<u16>, String> {
     let frame = request_frame(request);
-    // SAFETY: the descriptor is open and both buffers outlive the calls.
-    unsafe {
-        libc::tcflush(port.0, libc::TCIOFLUSH);
-        if libc::write(port.0, frame.as_ptr().cast(), frame.len()) != frame.len() as isize {
-            return Err(os_error());
-        }
-    }
+    port.clear(serialport::ClearBuffer::All)
+        .map_err(|error| error.to_string())?;
+    port.write_all(&frame).map_err(|error| error.to_string())?;
     let expected = 5 + 2 * usize::from(request.count);
     let mut reply = Vec::with_capacity(expected);
     let deadline = Instant::now() + REPLY_TIMEOUT;
@@ -695,21 +730,12 @@ fn exchange(port: &Port, request: Request) -> Result<Vec<u16>, String> {
         if left.is_zero() {
             break;
         }
-        let mut waiting = libc::pollfd {
-            fd: port.0,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: one valid pollfd and a buffer of the stated length.
-        unsafe {
-            if libc::poll(&mut waiting, 1, left.as_millis() as libc::c_int) <= 0 {
-                break;
-            }
-            let read = libc::read(port.0, buffer.as_mut_ptr().cast(), buffer.len());
-            if read <= 0 {
-                return Err("port closed".to_owned());
-            }
-            reply.extend_from_slice(&buffer[..read as usize]);
+        port.set_timeout(left).map_err(|error| error.to_string())?;
+        match port.read(&mut buffer) {
+            Ok(0) => return Err("port closed".to_owned()),
+            Ok(read) => reply.extend_from_slice(&buffer[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => break,
+            Err(error) => return Err(error.to_string()),
         }
     }
     decode_reply(request, &reply)
@@ -734,14 +760,14 @@ fn read_port(
             );
         }
     };
-    let port = match open_port(&path, request.baud) {
+    let mut port = match open_port(&path, request.baud) {
         Ok(port) => port,
         Err(error) => return publish(Vec::new(), error),
     };
     let mut failures = 0;
     while failures < 5 && !stop.load(Ordering::Relaxed) {
         let started = Instant::now();
-        match exchange(&port, request) {
+        match exchange(&mut port, request) {
             Ok(registers) => {
                 failures = 0;
                 publish(registers, String::new());
@@ -892,7 +918,7 @@ mod tests {
 
     fn request(count: u16) -> Request {
         Request {
-            baud: libc::B4800,
+            baud: 4800,
             address: 1,
             start: 0,
             count,
@@ -967,32 +993,59 @@ mod tests {
         assert_eq!(sources.watches.len(), 2);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_second_open_of_a_port_fails_naming_it() {
-        // A pseudo-terminal stands in for a serial adapter.
-        // SAFETY: each call's result is checked before the next use.
-        let (master, path) = unsafe {
-            let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
-            assert!(master >= 0);
-            assert_eq!(libc::grantpt(master), 0);
-            assert_eq!(libc::unlockpt(master), 0);
-            let name = libc::ptsname(master);
-            assert!(!name.is_null());
-            (
-                Port(master, false),
-                std::ffi::CStr::from_ptr(name)
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        };
-        let first = open_port(&path, libc::B9600).expect("the first reader opens the port");
-        let second = open_port(&path, libc::B9600)
+        // A pseudo-terminal pair stands in for a serial adapter.
+        let (master, slave) = serialport::TTYPort::pair().expect("a pseudo-terminal opens");
+        let path = serialport::SerialPort::name(&slave).expect("the pseudo-terminal has a name");
+        drop(slave);
+        let first = open_port(&path, 9600).expect("the first reader opens the port");
+        let second = open_port(&path, 9600)
             .err()
             .expect("a second reader is refused");
-        assert!(second.contains(&path), "{second}");
+        assert!(
+            second.contains(&path) && second.contains("in use"),
+            "{second}"
+        );
         drop(first);
-        drop(open_port(&path, libc::B9600).expect("the port opens again once released"));
+        drop(open_port(&path, 9600).expect("the port opens again once released"));
         drop(master);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_permission_says_which_group_to_join() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: plain query of the effective user id.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root opens any file; the diagnostic cannot be observed
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ttyUSB9");
+        std::fs::write(&path, b"").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let path = path.to_str().unwrap();
+        let error = open_port(path, 9600).err().expect("the port is refused");
+        assert!(
+            error.contains("no permission to open") && error.contains("sudo usermod -aG"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn port_prefixes_name_serial_ports() {
+        if cfg!(windows) {
+            assert!(port_prefix_allowed("COM") && port_prefix_allowed("COM3"));
+            assert!(!port_prefix_allowed("/dev/ttyUSB"));
+        } else {
+            for prefix in ["/dev/ttyUSB", "/dev/ttyACM", "/dev/serial/by-id/usb-1a86"] {
+                assert!(port_prefix_allowed(prefix), "{prefix}");
+            }
+            for prefix in ["", "/dev/", "COM3", "ttyUSB"] {
+                assert!(!port_prefix_allowed(prefix), "{prefix}");
+            }
+        }
     }
 
     #[test]

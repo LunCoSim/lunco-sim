@@ -5,7 +5,7 @@
 //! reusable sensor projections; it has no vehicle steering policy. [`external`]
 //! reads devices and web services outside the simulation for scripts to decode.
 
-#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[cfg(all(any(unix, windows), not(target_arch = "wasm32")))]
 pub mod external;
 
 use bevy::math::DVec3;
@@ -17,7 +17,7 @@ pub struct LunCoHardwarePlugin;
 
 impl Plugin for LunCoHardwarePlugin {
     fn build(&self, app: &mut App) {
-        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        #[cfg(all(any(unix, windows), not(target_arch = "wasm32")))]
         external::build(app);
         app.register_type::<AngularVelocitySensor>().add_systems(
             FixedUpdate,

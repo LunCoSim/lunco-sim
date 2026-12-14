@@ -1,7 +1,8 @@
 // Production contract for hardware watch lifetime. A Modbus watch reports a
 // heartbeat snapshot even when no port is present; `UnwatchModbus` must end it
 // so no snapshot follows, and unwatching a watch that is not running is a
-// visible rejection. Twin-close retirement is covered by the owner's unit test.
+// visible rejection, as is a prefix that names no serial ports. Twin-close
+// retirement is covered by the owner's unit test.
 
 const PREFIX = "/dev/ttyUSB";
 const QUIET_S = 2.0;
@@ -20,6 +21,9 @@ fn on_start(me, ctx) {
     this.unwatched_at = ();
     let watch = cmd("WatchModbus", #{ prefix: PREFIX, baud: 9600, address: 1, start: 0, count: 1, period_ms: 500 });
     this.checks.push(t_true(watch.ok == true, "WatchModbus starts a watch: " + watch.to_string()));
+    let bad = cmd("WatchModbus", #{ prefix: "ttyUSB", baud: 9600, address: 1, start: 0, count: 1, period_ms: 500 });
+    this.checks.push(t_true(bad.ok == false && bad.error.contains("prefix must name serial ports"),
+        "a prefix that names no serial ports is rejected: " + bad.to_string()));
 }
 
 fn on_event(me, evt, ctx) {

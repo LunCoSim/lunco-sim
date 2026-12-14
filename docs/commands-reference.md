@@ -1344,13 +1344,14 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `WatchModbus`
 
- Poll the same register block on every serial port whose path starts with `prefix`.
+ Poll the same register block on every serial port whose name starts with
+ `prefix`.
 
 - *defined in:* `crates/lunco-hardware/src/external.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `prefix` | `String` |  `/dev/ttyUSB` or `/dev/ttyACM`. |
+| `prefix` | `String` |  Start of the port names to read. On Linux and macOS a `/dev/` path: `/dev/ttyUSB`, `/dev/ttyACM`, or a stable `/dev/serial/by-id/usb-…` name that survives a replug. On Windows a `COM` name: `COM` for every port, `COM3` for one. |
 | `baud` | `u32` |   |
 | `address` | `u8` |   |
 | `start` | `u16` |   |
