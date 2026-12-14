@@ -581,8 +581,10 @@ prim in the mounted scene through `UsdPrimIndex` and reads the port through
 `PortRegistry`. It runs once per simulation tick, and when the requests or the
 mounted scene change. It writes the formatted value into the surface namespace:
 `decimals` fixes the number of decimals, and `unit` (default true) appends the
-unit from the port's `PortMetadata`. A namespace that nothing else publishes
-belongs to the reader, which shows it while it carries a value. A missing prim
+unit from the port's `PortMetadata`. A namespace that no producer presents
+(`ExposureSurface::presented`; form data-source rows do not present one)
+belongs to the reader, which shows it while it carries a value; if another
+producer hides it, that producer decides. A missing prim
 or port withdraws the value and raises `runtime-ui-binding-source-missing`,
 naming the binding and the port. A port with no sample yet shows nothing.
 Requests come from the applied manifest, so closing a Twin or unmounting the

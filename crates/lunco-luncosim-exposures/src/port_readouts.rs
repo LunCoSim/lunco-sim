@@ -9,9 +9,11 @@
 //! [`PortReadouts::missing`] and its property is withdrawn, so a stale value
 //! is never shown.
 //!
-//! A namespace that no other producer publishes belongs to the readouts: the
-//! reader shows it while it carries a value and withdraws it after its last
-//! one, so a surface made only of port bindings needs no projection policy.
+//! A namespace that no producer presents (see `ExposureSurface::presented`)
+//! belongs to the readouts: the reader shows it while it carries a value and
+//! withdraws its presentation after the last one, so a surface made only of
+//! port bindings needs no projection policy. If another producer hides an
+//! owned namespace, the reader leaves its visibility to that producer.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -113,7 +115,15 @@ pub(crate) fn publish_port_readouts(world: &mut World, mut state: Local<ReadoutS
             let key = (request.namespace.clone(), request.property.clone());
             match reading {
                 Reading::Value(text) => {
-                    if !exposures.surfaces.contains_key(&request.namespace) {
+                    let current = exposures.surfaces.get(&request.namespace);
+                    let presented = current.is_some_and(|surface| surface.presented);
+                    let shown = current.is_some_and(|surface| surface.visible);
+                    if state.owned.contains(&request.namespace) {
+                        if presented && !shown {
+                            // Another producer hid it: that producer decides.
+                            state.owned.remove(&request.namespace);
+                        }
+                    } else if !presented {
                         state.owned.insert(request.namespace.clone());
                     }
                     if state.owned.contains(&request.namespace) {
@@ -144,7 +154,9 @@ pub(crate) fn publish_port_readouts(world: &mut World, mut state: Local<ReadoutS
             .cloned()
             .collect();
         for namespace in retired {
-            exposures.remove_surface(&namespace);
+            if exposures.surfaces.contains_key(&namespace) {
+                exposures.writer(&namespace).withdraw_presentation();
+            }
             state.owned.remove(&namespace);
         }
     }

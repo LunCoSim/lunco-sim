@@ -188,18 +188,37 @@ fn mounted_namespace<'a>(
         .unwrap_or(definition.namespace.as_str())
 }
 
-/// A Twin surface's namespace appears when the exposure owner projects the
-/// scene's surface prims, and a port it binds when the scene projects its prim.
-/// Before the scene is mounted, published once and free of pending readiness
-/// work, absence is not yet a fault.
-fn scene_settled(
-    scene: Option<&lunco_core::SceneMountState>,
-    refresh: Option<&lunco_exposure_core::ExposureRefresh>,
-    readiness: Option<&lunco_readiness::ReadinessRegistry>,
-) -> bool {
-    scene.is_some_and(|scene| scene.active_root().is_some())
-        && refresh.is_some_and(|refresh| !refresh.first_update)
-        && readiness.is_some_and(|readiness| readiness.is_empty())
+/// The scene facts that decide whether a missing producer is a fault.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct SceneSettlement<'w> {
+    scene: Option<Res<'w, lunco_core::SceneMountState>>,
+    transition: Option<Res<'w, lunco_core::SceneTransitionCoordinator>>,
+    refresh: Option<Res<'w, lunco_exposure_core::ExposureRefresh>>,
+    readiness: Option<Res<'w, lunco_readiness::ReadinessRegistry>>,
+}
+
+impl SceneSettlement<'_> {
+    /// A Twin surface's namespace appears when the exposure owner projects
+    /// the scene's surface prims, and a port it binds when the scene projects
+    /// its prim. Until the scene transition has committed, the scene is
+    /// mounted, its exposures are published once and no readiness work is
+    /// pending, absence is not yet a fault.
+    fn settled(&self) -> bool {
+        self.scene
+            .as_ref()
+            .is_some_and(|scene| scene.active_root().is_some())
+            && self.transition.as_ref().is_some_and(|transition| {
+                transition.active().is_none() && !transition.has_admitted()
+            })
+            && self
+                .refresh
+                .as_ref()
+                .is_some_and(|refresh| !refresh.first_update)
+            && self
+                .readiness
+                .as_ref()
+                .is_some_and(|readiness| readiness.is_empty())
+    }
 }
 
 /// Report failed projection policies and Twin surfaces whose namespace has no
@@ -209,13 +228,11 @@ pub(crate) fn reconcile_runtime_ui_surface_diagnostics(
     manifest_state: Res<RuntimeUiManifestState>,
     exposures: Res<EngineExposures>,
     workspace: Option<Res<WorkspaceResource>>,
-    scene: Option<Res<lunco_core::SceneMountState>>,
-    refresh: Option<Res<lunco_exposure_core::ExposureRefresh>>,
-    readiness: Option<Res<lunco_readiness::ReadinessRegistry>>,
+    settlement: SceneSettlement,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut seen: Local<Option<(u64, Option<u64>, bool)>>,
 ) {
-    let settled = scene_settled(scene.as_deref(), refresh.as_deref(), readiness.as_deref());
+    let settled = settlement.settled();
     let workspace_changed = workspace.as_ref().is_some_and(|w| w.is_changed());
     let stamp = (exposures.revision, manifest_state.applied, settled);
     if *seen == Some(stamp) && !workspace_changed {
@@ -272,7 +289,11 @@ pub(crate) fn reconcile_runtime_ui_surface_diagnostics(
         }
     }
     diagnostics.replace_kind(RuntimeUiDiagnosticKind::PolicyFailed, failed);
-    diagnostics.replace_kind(RuntimeUiDiagnosticKind::SurfaceUnbound, unbound);
+    // While a scene settles, absence is not news either way: keep what was
+    // known until the settled scene answers.
+    if settled {
+        diagnostics.replace_kind(RuntimeUiDiagnosticKind::SurfaceUnbound, unbound);
+    }
 }
 
 /// Every manifest surface that loads `path` as its template or stylesheet.
@@ -472,15 +493,13 @@ pub(crate) fn sync_runtime_ui_port_readouts(
     readouts: Option<ResMut<lunco_exposure_core::PortReadouts>>,
     mut owners: ResMut<RuntimeUiPortReadoutOwners>,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
-    scene: Option<Res<lunco_core::SceneMountState>>,
-    refresh: Option<Res<lunco_exposure_core::ExposureRefresh>>,
-    readiness: Option<Res<lunco_readiness::ReadinessRegistry>>,
+    settlement: SceneSettlement,
     mut was_settled: Local<bool>,
 ) {
     let Some(mut readouts) = readouts else {
         return;
     };
-    let settled = scene_settled(scene.as_deref(), refresh.as_deref(), readiness.as_deref());
+    let settled = settlement.settled();
     let settled_changed = std::mem::replace(&mut *was_settled, settled) != settled;
     let manifest_changed = manifest_state.is_changed();
     if manifest_changed {
@@ -530,12 +549,13 @@ pub(crate) fn sync_runtime_ui_port_readouts(
         }
         owners.0 = next;
     }
-    if !manifest_changed && !settled_changed && !readouts.is_changed() {
+    // Ports are read against the settled scene; until then, keep what was known.
+    if !settled || (!manifest_changed && !settled_changed && !readouts.is_changed()) {
         return;
     }
     for (request, owners) in &owners.0 {
         for owner in owners {
-            match readouts.missing.get(request).filter(|_| settled) {
+            match readouts.missing.get(request) {
                 Some(reason) => diagnostics.report(RuntimeUiDiagnostic {
                     surface: owner.surface.clone(),
                     kind: RuntimeUiDiagnosticKind::BindingSourceMissing,

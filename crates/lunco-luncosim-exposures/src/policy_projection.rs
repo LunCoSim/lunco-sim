@@ -129,6 +129,7 @@ impl RuntimeExposurePreparation {
                 ExposureSurface {
                     state: ExposureState::Pending,
                     subject: input.identity.subject(),
+                    presented: true,
                     ..Default::default()
                 },
             );
@@ -193,6 +194,7 @@ impl RuntimeExposurePreparation {
             ExposureSurface {
                 state: ExposureState::Failed(message),
                 subject: identity.subject(),
+                presented: true,
                 ..Default::default()
             },
         );
@@ -276,6 +278,7 @@ pub(super) fn begin_preparation(
                     &name,
                     ExposureSurface {
                         state: ExposureState::Pending,
+                        presented: true,
                         ..Default::default()
                     },
                 );
@@ -472,6 +475,7 @@ fn prepare_surface(
     let mut surface = ExposureSurface {
         subject: input.identity.subject(),
         visible,
+        presented: true,
         ..Default::default()
     };
     for (name, value) in values {
