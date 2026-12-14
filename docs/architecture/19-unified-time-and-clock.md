@@ -242,9 +242,12 @@ failure faults scene-time admission and holds the coupled simulation. The sky
 clock displays unavailable UTC explicitly, and rejected seeks/Now actions emit
 a warning instead of committing a value from another time scale.
 
-Until the selection is installed, `SceneTimeState` holds the physical fixed
-loop and gates USD time-sample animation, celestial placement/presentation, and
-USD DEM terrain construction. Applying the selection reanchors the mission
+While a scene is loading and until its selection is installed, `SceneTimeState`
+holds the physical fixed loop; USD time-sample animation, celestial
+placement/presentation, and USD DEM terrain construction run only once the
+selection is ready. With no scene mounted, the fixed loop is not held by scene
+time, so an Application participant such as a workbench Modelica model advances
+whenever the transport runs. Applying the selection reanchors the mission
 calendar at the current global `SimTick` and installs the selected scene epoch;
 it does not reset `SimTick` or `Time<Fixed>`. A replacement scene therefore
 starts its local mission time at zero while every fixed-cycle consumer retains

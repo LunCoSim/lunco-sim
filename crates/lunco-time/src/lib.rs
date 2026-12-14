@@ -251,8 +251,10 @@ pub struct SceneTimeSelection {
 ///
 /// Full USD applications hold time-dependent scene consumers until the stage
 /// has completed its load and projection transaction and the installed Rhai
-/// policy has selected the scene epoch. Small hosts that do not install this
-/// resource retain the standalone time-spine behavior.
+/// policy has selected the scene epoch. The shared fixed simulation is held
+/// only while a scene is selecting its epoch; with no scene, application
+/// participants such as an open Modelica model still advance. Small hosts that
+/// do not install this resource retain the standalone time-spine behavior.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub struct SceneTimeState {
     /// Transition whose scene-time decision is being admitted or has committed.
@@ -318,6 +320,15 @@ impl SceneTimeState {
     /// Whether scene-time consumers may run.
     pub fn is_ready(&self) -> bool {
         self.phase == SceneTimePhase::Ready
+    }
+
+    /// Whether a scene is selecting its epoch, so the shared fixed simulation
+    /// must wait for it.
+    pub fn holds_simulation(&self) -> bool {
+        matches!(
+            self.phase,
+            SceneTimePhase::Loading | SceneTimePhase::Applying
+        )
     }
 }
 
@@ -574,14 +585,14 @@ fn fixed_scene_admission_open(world: &World) -> bool {
     let progress_held = world
         .get_resource::<lunco_core_runtime::SimulationProgress>()
         .is_some_and(lunco_core_runtime::SimulationProgress::is_held);
-    let scene_time_ready = world
+    let scene_time_held = world
         .get_resource::<SceneTimeState>()
-        .is_none_or(SceneTimeState::is_ready);
+        .is_some_and(SceneTimeState::holds_simulation);
 
     let faulted = world
         .get_resource::<lunco_core::RuntimeFaults>()
         .is_some_and(lunco_core::RuntimeFaults::active);
-    !progress_held && scene_time_ready && !faulted
+    !progress_held && !scene_time_held && !faulted
 }
 
 fn fixed_simulation_is_admitted(world: &World) -> bool {
@@ -1160,7 +1171,7 @@ pub fn project_time_transport(world: &mut World) {
         .is_some_and(lunco_core_runtime::SimulationProgress::is_held);
     let scene_time_pending = world
         .get_resource::<SceneTimeState>()
-        .is_some_and(|state| !state.is_ready());
+        .is_some_and(SceneTimeState::holds_simulation);
     let held = world.resource::<SimulationStepControl>().is_held();
     let faulted = world.resource::<lunco_core::RuntimeFaults>().active();
     let result = {
@@ -1661,6 +1672,55 @@ mod tests {
             );
             assert_eq!(app.world().resource::<FixedRunCount>().0, 3);
         }
+    }
+
+    #[test]
+    fn scene_time_holds_the_fixed_simulation_only_while_a_scene_selects_its_epoch() {
+        fn cycle(mut count: ResMut<FixedRunCount>) {
+            count.0 += 1;
+        }
+        let mut app = App::new();
+        app.add_plugins((bevy::time::TimePlugin, TimePlugin))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::ZERO,
+            ))
+            .init_resource::<FixedRunCount>()
+            .init_resource::<SceneTimeState>()
+            .add_systems(FixedUpdate, cycle);
+        app.update();
+        let step = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<SimulationStepControl>()
+                .request(Some(true), Some(1), true)
+                .unwrap();
+            app.update();
+            app.world().resource::<FixedRunCount>().0
+        };
+        assert_eq!(
+            step(&mut app),
+            1,
+            "no scene: application participants advance"
+        );
+        let load = lunco_core::SceneTransitionCoordinator::default().start(
+            lunco_core::SceneTransition::Load {
+                path: "scene.usda".to_owned(),
+                root_prim: String::new(),
+            },
+        );
+        app.world_mut()
+            .resource_mut::<SceneTimeState>()
+            .begin_scene_load(load);
+        assert_eq!(step(&mut app), 1, "a loading scene holds the simulation");
+        app.world_mut()
+            .resource_mut::<SceneTimeState>()
+            .finish_selection_application();
+        assert_eq!(app.world().resource::<FixedRunCount>().0, 1);
+        app.update();
+        assert_eq!(
+            app.world().resource::<FixedRunCount>().0,
+            2,
+            "the held step runs once the epoch is installed"
+        );
     }
 
     #[test]
