@@ -188,12 +188,17 @@ mod native {
                 .iter()
                 .map(|(name, value)| (name.as_str().to_owned(), value.as_bytes().to_vec()))
                 .collect();
+            // ureq refuses a body that reaches its limit, so allow one byte
+            // more and hold the reply to `max_bytes` here.
             let body = response
                 .body_mut()
                 .with_config()
-                .limit(max_bytes)
+                .limit(max_bytes.saturating_add(1))
                 .read_to_vec()
                 .map_err(|_| HttpError::Body)?;
+            if body.len() as u64 > max_bytes {
+                return Err(HttpError::Body);
+            }
             Ok(HttpResponse {
                 status,
                 headers,
@@ -235,8 +240,8 @@ mod native {
                 response
                     .body_mut()
                     .with_config()
-                    // ureq refuses a body that reaches its limit, so allow one
-                    // byte more; the caller checks the length it received.
+                    // One byte over the range, as in `request`; the caller
+                    // checks the length it received.
                     .limit(end - start + 2)
                     .read_to_vec()
                     .map_err(|_| HttpError::Body)?
@@ -712,6 +717,32 @@ pub use native::{
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_of_exactly_the_limit_is_accepted_and_one_more_byte_is_not() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata",
+                    )
+                    .unwrap();
+            }
+        });
+        let client = HttpClient::new(std::time::Duration::from_secs(10), 0);
+        let reply = client.request("GET", &url, &[], None, 4).unwrap();
+        assert_eq!(reply.body, b"data");
+        assert_eq!(
+            client.request("GET", &url, &[], None, 3).err(),
+            Some(HttpError::Body)
+        );
+    }
     use lunco_settings::DownloadSettings;
 
     #[test]
