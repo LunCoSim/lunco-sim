@@ -465,7 +465,7 @@ pub fn run_headless() -> lunco_luncosim_core::AppExit {
     lunco_luncosim_core::log_build_identity(mode);
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "luncosim-server — headless LunCoSim runtime\n\nUsage: luncosim-server [--api PORT] [--scene PATH] [--load-default-scene | --no-load-default-scene] [--headless-max-speed] [--host [PORT] | --connect ADDRESS] [--datasets]\n\nNetworking is idle unless --host or --connect is supplied.\n--datasets installs dataset provisioning, so the API's RequestDataset,\nProcessDataset and CancelDataset download and prepare engine and Twin data."
+            "luncosim-server — headless LunCoSim runtime\n\nUsage: luncosim-server [--version] [--api PORT] [--scene PATH] [--load-default-scene | --no-load-default-scene] [--headless-max-speed] [--host [PORT] | --connect ADDRESS] [--datasets]\n\nNetworking is idle unless --host or --connect is supplied.\n--datasets installs dataset provisioning, so the API's RequestDataset,\nProcessDataset and CancelDataset download and prepare engine and Twin data."
         );
         return lunco_luncosim_core::AppExit::Success;
     }

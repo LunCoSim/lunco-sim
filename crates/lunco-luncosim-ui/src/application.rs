@@ -320,6 +320,7 @@ USAGE:
 
 FLAGS:
     -h, --help           Print this help and exit.
+    -V, --version        Print the version and build identity and exit.
         --no-ui          Run headless (no window). Also via LUNCO_NO_UI=1.
         --api [PORT]     Serve the HTTP command API (default {api}). NOT implied
                          by --no-ui: without this flag there is no API port.

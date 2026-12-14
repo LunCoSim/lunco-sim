@@ -22,10 +22,11 @@ pub const GIT_SHA: &str = env!("LUNCO_GIT_SHA");
 /// Public GitHub repository containing the stamped source revision.
 pub const REPOSITORY_URL: &str = env!("LUNCO_REPOSITORY_URL");
 
-/// Print the build identity shared by every production LunCoSim host.
-pub fn log_build_identity(mode: &str) {
-    println!(
-        "[lunco] luncosim {ver} ({sha}) {profile} {mode} {os}/{arch}",
+/// The build identity shared by every production LunCoSim host: product
+/// version, source revision, build profile and platform.
+pub fn build_identity() -> String {
+    format!(
+        "luncosim {ver} ({sha}) {profile} {os}/{arch}",
         ver = PRODUCT_VERSION,
         sha = GIT_SHA,
         profile = if cfg!(debug_assertions) {
@@ -35,7 +36,26 @@ pub fn log_build_identity(mode: &str) {
         },
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
-    );
+    )
+}
+
+/// Print the build identity and host mode as the first line of a run's log.
+pub fn log_build_identity(mode: &str) {
+    println!("[lunco] {} {mode}", build_identity());
+}
+
+/// Answer `--version`/`-V` with the build identity. Hosts call this before they
+/// build an app, so the answer never opens a window, starts the GPU or loads a
+/// scene. Returns whether the flag was given.
+pub fn print_version_if_requested() -> bool {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--version" || arg == "-V")
+    {
+        println!("{}", build_identity());
+        return true;
+    }
+    false
 }
 
 /// Product-owned logging defaults for both desktop and headless runtimes.

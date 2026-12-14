@@ -24,6 +24,11 @@ fn main() -> lunco_luncosim_core::AppExit {
     lunco_updater::initialize_velopack();
 
     #[cfg(not(target_family = "wasm"))]
+    if lunco_luncosim_core::print_version_if_requested() {
+        return lunco_luncosim_core::AppExit::Success;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     if std::env::args()
         .skip(1)
         .any(|a| a == "test" || a == "test-component" || a == "test-twin")
