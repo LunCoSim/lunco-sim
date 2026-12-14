@@ -165,6 +165,14 @@ end Packer;
   `input Real reactor_up = 1`. With only `start=1`, RunExperiment fails with
   "input has neither a checked default nor a runtime value" unless every
   run passes `inputs`.
+- **A port change in the `LunCo` library is a version bump and a note.**
+  Adding, removing or renaming a connector, input, output or parameter of a
+  `LunCo` class, or changing its meaning or unit, bumps `version` and
+  `versionDate` in `assets/models/LunCo/package.mo` and adds an entry to the
+  change notes in [`assets/models/README.md`](../../assets/models/README.md)
+  in the same commit. The README states which change bumps which part of
+  the version. Running scenes, bridges and Twins write those ports by name,
+  so an unannounced change breaks them on the next reload.
 
 ## Ledgers and limits
 

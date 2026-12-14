@@ -83,7 +83,8 @@ root mounts. Use `--ui-<property>` bindings for engine-driven state.
 | `1rem` | `TypographyScale::body` (Bevy `RemSize`) |
 
 To add a token, add it to `apply_runtime_theme` in
-`lunco-workbench-runtime-ui` and to `runtime_theme.css` together.
+`lunco-workbench-runtime-ui` and to `runtime_theme.css` together; do not add a
+second Rust system that copies `Theme` fields into the HTML tree.
 
 ## Tier guide
 

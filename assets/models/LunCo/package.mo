@@ -1,6 +1,6 @@
 within;
 package LunCo "LunCoSim's Modelica library — the math a lunar base is made of"
-  annotation(Documentation(info = "<html>
+  annotation(version = "1.0.0", versionDate = "2026-12-13", Documentation(info = "<html>
 <p>The equations LunCoSim simulates, as a Modelica library rather than a pile of files.</p>
 
 <p>A package, not a folder of loose models, so that a model can USE another model:
@@ -19,5 +19,9 @@ VALUE; this library holds what the parameters MEAN.</p>
 <p>ON THE FLY. A model is bound by <code>info:sourceAsset</code>, an
 <code>asset</code> — so the resolver sees it, the reference closure ships it, and editing
 the <code>.mo</code> changes the law the vessel flies without touching the vessel.</p>
+
+<p>VERSION. <code>version</code> follows semantic versioning over the public interface:
+connectors, inputs, outputs and parameters. Every interface change bumps it and adds a
+note to <code>assets/models/README.md</code>.</p>
 </html>"));
 end LunCo;
