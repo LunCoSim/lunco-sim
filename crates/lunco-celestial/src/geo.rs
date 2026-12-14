@@ -798,7 +798,8 @@ mod tests {
             let jd = el.epoch_jd + period_days * (k as f64) / 400.0;
             // The chain `placement` uses: elements → body equatorial frame →
             // inertial → body-fixed.
-            let p_inertial = equatorial_frame(&earth, jd) * el.position_bevy_m(earth.gm, jd);
+            let p_inertial =
+                equatorial_frame(&earth, jd) * el.position_bevy_m(&earth.central_gravity(), jd);
             let p_fixed = body_rotation(&earth, jd).inverse() * p_inertial;
             let lat = body_fixed_to_geodetic(p_fixed, earth.radius_m).lat_deg;
             max_lat = max_lat.max(lat.abs());

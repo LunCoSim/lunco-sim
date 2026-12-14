@@ -1,4 +1,10 @@
-//! Two-body Keplerian propagation (doc 43 §2.2).
+//! Keplerian propagation with an optional secular J2 term (doc 43 §2.2).
+//!
+//! Without a J2 value on the central body the orbit is pure two-body. With
+//! one, the node, the argument of periapsis and the mean anomaly drift at the
+//! first-order secular J2 rates (Vallado, *Fundamentals of Astrodynamics*,
+//! §9.6): the orbit plane precesses, which is what makes a sun-synchronous
+//! orbit sun-synchronous. Short-period J2 terms are not modeled.
 //!
 //! Elements are referenced to the **body's equator**: inclination is measured
 //! from the body's equatorial plane and RAAN about the body's pole — the same
@@ -53,6 +59,35 @@ impl Default for KeplerianElements {
             epoch_jd: lunco_time::J2000_JD,
         }
     }
+}
+
+/// Second zonal harmonic of a central body's gravity field.
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
+pub struct ZonalJ2 {
+    /// Unnormalized J2 coefficient (dimensionless).
+    pub j2: f64,
+    /// Equatorial reference radius the coefficient is defined for, in meters.
+    pub reference_radius_m: f64,
+}
+
+/// The central-body gravity an orbit is propagated in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CentralGravity {
+    /// Gravitational parameter G·M in m³/s².
+    pub gm: f64,
+    /// Oblateness term; `None` propagates pure two-body motion.
+    pub j2: Option<ZonalJ2>,
+}
+
+/// Secular element rates in rad/s.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SecularRates {
+    /// Rate of the right ascension of the ascending node.
+    pub raan_rad_s: f64,
+    /// Rate of the argument of periapsis.
+    pub arg_periapsis_rad_s: f64,
+    /// Rate of the mean anomaly (mean motion plus its J2 correction).
+    pub mean_anomaly_rad_s: f64,
 }
 
 /// Puts an entity on a Keplerian orbit around a registry body.
@@ -115,22 +150,52 @@ impl KeplerianElements {
         TAU * (a * a * a / gm).sqrt()
     }
 
-    /// Body-centered position at `epoch_jd` in **Bevy axes, meters** (pole = +Y).
-    pub fn position_bevy_m(&self, gm: f64, epoch_jd: f64) -> DVec3 {
+    /// Secular rates of the node, argument of periapsis and mean anomaly.
+    ///
+    /// Two-body motion has only the mean motion `n = sqrt(GM/a³)`. With J2,
+    /// with `p = a(1 − e²)` and `k = 1.5·J2·(R/p)²·n`:
+    /// `dΩ/dt = −k·cos i`, `dω/dt = k·(2 − 2.5·sin² i)` and
+    /// `dM/dt = n + k·sqrt(1 − e²)·(1 − 1.5·sin² i)`.
+    pub fn secular_rates(&self, central: &CentralGravity) -> SecularRates {
         let a = self.semi_major_axis_m;
         let e = self.eccentricity.clamp(0.0, 0.999_999);
-        let n = (gm / (a * a * a)).sqrt(); // mean motion, rad/s
+        let n = (central.gm / (a * a * a)).sqrt();
+        let Some(zonal) = central.j2 else {
+            return SecularRates {
+                raan_rad_s: 0.0,
+                arg_periapsis_rad_s: 0.0,
+                mean_anomaly_rad_s: n,
+            };
+        };
+        let p = a * (1.0 - e * e);
+        let k = 1.5 * zonal.j2 * (zonal.reference_radius_m / p).powi(2) * n;
+        let (sin_i, cos_i) = self.inclination_deg.to_radians().sin_cos();
+        let sin2_i = sin_i * sin_i;
+        SecularRates {
+            raan_rad_s: -k * cos_i,
+            arg_periapsis_rad_s: k * (2.0 - 2.5 * sin2_i),
+            mean_anomaly_rad_s: n + k * (1.0 - e * e).sqrt() * (1.0 - 1.5 * sin2_i),
+        }
+    }
+
+    /// Body-centered position at `epoch_jd` in **Bevy axes, meters** (pole = +Y).
+    pub fn position_bevy_m(&self, central: &CentralGravity, epoch_jd: f64) -> DVec3 {
+        let a = self.semi_major_axis_m;
+        let e = self.eccentricity.clamp(0.0, 0.999_999);
+        let rates = self.secular_rates(central);
         let dt_s = (epoch_jd - self.epoch_jd) * 86_400.0;
-        let m = self.mean_anomaly_deg.to_radians() + n * dt_s;
+        let m = self.mean_anomaly_deg.to_radians() + rates.mean_anomaly_rad_s * dt_s;
+        let raan = self.raan_deg.to_radians() + rates.raan_rad_s * dt_s;
+        let arg_periapsis = self.arg_periapsis_deg.to_radians() + rates.arg_periapsis_rad_s * dt_s;
         let ecc_anom = solve_kepler(m, e);
         let (sin_e, cos_e) = ecc_anom.sin_cos();
         // Perifocal (z-up math axes): x toward periapsis, z = orbit normal.
         let x_pf = a * (cos_e - e);
         let y_pf = a * (1.0 - e * e).sqrt() * sin_e;
 
-        let (sin_o, cos_o) = self.raan_deg.to_radians().sin_cos();
+        let (sin_o, cos_o) = raan.sin_cos();
         let (sin_i, cos_i) = self.inclination_deg.to_radians().sin_cos();
-        let (sin_w, cos_w) = self.arg_periapsis_deg.to_radians().sin_cos();
+        let (sin_w, cos_w) = arg_periapsis.sin_cos();
 
         // Rz(Ω)·Rx(i)·Rz(ω) applied to (x_pf, y_pf, 0).
         let x1 = cos_w * x_pf - sin_w * y_pf;
@@ -151,6 +216,10 @@ mod tests {
     use super::*;
 
     const GM_MOON: f64 = 4.9048695e12;
+    const MOON: CentralGravity = CentralGravity {
+        gm: GM_MOON,
+        j2: None,
+    };
 
     #[test]
     fn kepler_solver_converges() {
@@ -176,17 +245,17 @@ mod tests {
             ..Default::default()
         };
         let period_days = el.period_s(GM_MOON) / 86_400.0;
-        let p0 = el.position_bevy_m(GM_MOON, el.epoch_jd);
+        let p0 = el.position_bevy_m(&MOON, el.epoch_jd);
         assert!((p0.length() - 2000.0e3).abs() < 1.0);
         for frac in [0.25, 0.5, 0.75] {
-            let p = el.position_bevy_m(GM_MOON, el.epoch_jd + frac * period_days);
+            let p = el.position_bevy_m(&MOON, el.epoch_jd + frac * period_days);
             assert!(
                 (p.length() - 2000.0e3).abs() < 1.0,
                 "radius drifted at {frac}"
             );
         }
         // Full period returns to the start.
-        let p1 = el.position_bevy_m(GM_MOON, el.epoch_jd + period_days);
+        let p1 = el.position_bevy_m(&MOON, el.epoch_jd + period_days);
         assert!(
             (p1 - p0).length() < 10.0,
             "period return error {}",
@@ -206,10 +275,10 @@ mod tests {
             mean_anomaly_deg: 0.0,
             ..Default::default()
         };
-        let p_peri = el.position_bevy_m(GM_MOON, el.epoch_jd);
+        let p_peri = el.position_bevy_m(&MOON, el.epoch_jd);
         assert!((p_peri.length() - a * (1.0 - e)).abs() < 1.0);
         let half_period_days = 0.5 * el.period_s(GM_MOON) / 86_400.0;
-        let p_apo = el.position_bevy_m(GM_MOON, el.epoch_jd + half_period_days);
+        let p_apo = el.position_bevy_m(&MOON, el.epoch_jd + half_period_days);
         assert!((p_apo.length() - a * (1.0 + e)).abs() < 1.0);
         // ω=90° with i>0 puts periapsis at +Y (north) and apoapsis south — the
         // ELFO "apolune dwells over the south pole" shape.
@@ -228,7 +297,7 @@ mod tests {
         let period_days = el.period_s(GM_MOON) / 86_400.0;
         let mut max_lat: f64 = 0.0;
         for k in 0..200 {
-            let p = el.position_bevy_m(GM_MOON, el.epoch_jd + period_days * (k as f64) / 200.0);
+            let p = el.position_bevy_m(&MOON, el.epoch_jd + period_days * (k as f64) / 200.0);
             let lat = (p.y / p.length()).asin().to_degrees();
             max_lat = max_lat.max(lat.abs());
         }
@@ -236,5 +305,93 @@ mod tests {
             (max_lat - 30.0).abs() < 0.5,
             "max |lat| {max_lat} for i=30°"
         );
+    }
+
+    const EARTH: CentralGravity = CentralGravity {
+        gm: 3.986004418e14,
+        j2: Some(ZonalJ2 {
+            j2: 1.082_626_68e-3,
+            reference_radius_m: 6_378_137.0,
+        }),
+    };
+
+    /// A sun-synchronous orbit's plane turns east at the Sun's mean rate,
+    /// 360°/365.2422 d ≈ 0.9856°/day.
+    #[test]
+    fn j2_turns_a_sun_synchronous_plane_at_the_suns_rate() {
+        let el = KeplerianElements {
+            semi_major_axis_m: 6_921.0e3,
+            eccentricity: 0.0,
+            inclination_deg: 97.6,
+            ..Default::default()
+        };
+        let raan_deg_day = el.secular_rates(&EARTH).raan_rad_s.to_degrees() * 86_400.0;
+        assert!(
+            (raan_deg_day - 0.9856).abs() < 0.01,
+            "RAAN drift {raan_deg_day} °/day"
+        );
+
+        // The propagated node moves with it: after 30 days the ascending
+        // node's longitude has advanced by about 30 × 0.9856°.
+        let node_longitude = |jd: f64| {
+            let r = |t: f64| el.position_bevy_m(&EARTH, t);
+            // Find the first ascending node crossing (y from − to +) at least
+            // a quarter orbit after `jd`, and return its longitude in the
+            // equator plane.
+            let period = el.period_s(EARTH.gm) / 86_400.0;
+            let start = jd + 0.25 * period;
+            let steps = 2_000;
+            let mut previous = r(start);
+            for k in 1..=steps {
+                let t = start + period * (k as f64) / (steps as f64);
+                let p = r(t);
+                if previous.y < 0.0 && p.y >= 0.0 {
+                    // Bevy (x, y, z) = math (x, z, −y): longitude = atan2(math y, math x).
+                    return (-p.z).atan2(p.x).to_degrees();
+                }
+                previous = p;
+            }
+            panic!("no ascending node within one period");
+        };
+        let start = node_longitude(el.epoch_jd);
+        let later = node_longitude(el.epoch_jd + 30.0);
+        let advanced = (later - start).rem_euclid(360.0);
+        assert!(
+            (advanced - 30.0 * 0.9856).abs() < 0.3,
+            "node advanced {advanced}° in 30 days"
+        );
+    }
+
+    #[test]
+    fn without_j2_the_orbit_plane_stays_fixed() {
+        let el = KeplerianElements {
+            semi_major_axis_m: 6_921.0e3,
+            eccentricity: 0.01,
+            inclination_deg: 97.6,
+            raan_deg: 40.0,
+            arg_periapsis_deg: 10.0,
+            ..Default::default()
+        };
+        let two_body = CentralGravity {
+            gm: EARTH.gm,
+            j2: None,
+        };
+        let rates = el.secular_rates(&two_body);
+        assert_eq!(rates.raan_rad_s, 0.0);
+        assert_eq!(rates.arg_periapsis_rad_s, 0.0);
+        let n = (EARTH.gm / el.semi_major_axis_m.powi(3)).sqrt();
+        assert_eq!(rates.mean_anomaly_rad_s, n);
+        // A whole number of periods later, two-body motion returns to the
+        // same point; J2 does not.
+        let later = el.epoch_jd + 100.0 * el.period_s(EARTH.gm) / 86_400.0;
+        let back =
+            el.position_bevy_m(&two_body, later) - el.position_bevy_m(&two_body, el.epoch_jd);
+        assert!(
+            back.length() < 50.0,
+            "two-body return error {}",
+            back.length()
+        );
+        let drifted = el.position_bevy_m(&EARTH, later) - el.position_bevy_m(&EARTH, el.epoch_jd);
+        assert!(drifted.length() > 10_000.0, "J2 drift {}", drifted.length());
     }
 }

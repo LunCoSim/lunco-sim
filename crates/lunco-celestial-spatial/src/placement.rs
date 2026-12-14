@@ -419,7 +419,7 @@ pub fn place_orbiting_entities(
         // them out of the orbit frame with `equatorial_frame` before cancelling
         // the body's spin; without the lift, inclination would be measured
         // about the ecliptic pole, ±23.4° of ground-track error on Earth.
-        let p_orbit = orbit.elements.position_bevy_m(desc.gm, jd);
+        let p_orbit = orbit.elements.position_bevy_m(&desc.central_gravity(), jd);
         let p_inertial = equatorial_frame(desc, jd) * p_orbit;
         let local = grid_transform.rotation.as_dquat().inverse() * p_inertial;
         match (parent, cell, transform) {

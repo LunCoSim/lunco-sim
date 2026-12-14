@@ -520,7 +520,7 @@ compile both consuming browser worker paths when changing this transport.
 ### Simulation Engine
 
 **`lunco-celestial`**
-Headless celestial semantics. Owns the canonical natural-body catalog and named semantic reference frames, the typed f64 `FrameTree`, body-fixed rotation, geodesy, Kepler propagation, and the `EphemerisResource` abstraction. It has no scene hierarchy, BigSpace, terrain, rendering, or UI dependency. The analytic natural-body provider lives in `lunco-celestial-ephemeris`.
+Headless celestial semantics. Owns the canonical natural-body catalog and named semantic reference frames, the typed f64 `FrameTree`, body-fixed rotation, geodesy, Kepler propagation (with a secular J2 drift for bodies whose catalog entry has one), and the `EphemerisResource` abstraction. It has no scene hierarchy, BigSpace, terrain, rendering, or UI dependency. The analytic natural-body provider lives in `lunco-celestial-ephemeris`.
 
 **`lunco-celestial-spatial-core`**
 The lightweight ECS boundary for celestial spatial facts. It owns the semantic

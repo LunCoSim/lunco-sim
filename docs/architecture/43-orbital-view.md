@@ -38,7 +38,13 @@ never replaced with the Sun's centre or identity rotation.
 User-facing components describe physical intent:
 
 - `GeodeticAnchor` places a point on a named body's surface;
-- `KeplerOrbit` describes a body-centred orbit;
+- `KeplerOrbit` describes a body-centred orbit. It is two-body Keplerian
+  motion unless the central body's catalog entry carries a `ZonalJ2`; then the
+  node, argument of periapsis and mean anomaly drift at the secular J2 rates,
+  so a sun-synchronous Earth orbit precesses at about 0.9856°/day. Earth
+  carries J2; the Moon does not, because low lunar orbits are dominated by
+  mascons and Earth's pull rather than lunar J2. Short-period terms are not
+  modeled, and TLE/SGP4 import is not part of this propagator;
 - `LibrationAnchor` describes an Earth–Moon/Sun–body libration point;
 Natural bodies are evaluated from the shared `EphemerisResource`; moving scene
 objects use ordinary USD time-sampled transforms. A model's catalog and geometry
