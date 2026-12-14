@@ -25,6 +25,10 @@ const POPUP_Z: i32 = 9000;
 #[derive(Component)]
 pub(super) struct RuntimeUiHtmlSelect;
 
+/// One choosable row of an open select list.
+#[derive(Component)]
+pub(super) struct RuntimeUiSelectOption;
+
 /// The nodes a select owns once attached.
 #[derive(Component)]
 struct SelectParts {
@@ -323,6 +327,7 @@ fn toggle_select(
                 },
                 ClassList::new(classes),
                 Pickable::default(),
+                RuntimeUiSelectOption,
                 ChildOf(popup),
             ))
             .with_child((

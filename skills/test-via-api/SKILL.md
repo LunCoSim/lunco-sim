@@ -441,9 +441,42 @@ view-model. Use `CaptureScreenshot` for the visual check. `ReloadShader` and
 `RunScenario` reload WESL and Rhai respectively; neither reloads HTML/CSS.
 
 Runtime UI is a small native HUI/Flair language, not a browser DOM. Do not
-expect JavaScript, forms, text inputs, full CSS, or host-font fallback. Read the
+expect JavaScript, full CSS, or host-font fallback; forms are the typed
+`tag:ui_form` inputs and selects. Read the
 [runtime UI skill](../runtime-ui/SKILL.md) for the supported surface contract,
 placement/dock ownership, font rules, and performance gates.
+
+### Drive runtime UI by element id or label
+
+Address runtime UI controls by their template `id` or exact visible label,
+never by pixel coordinates:
+
+- `InspectRuntimeUiNodes { surface }` lists every button, input, select, text
+  and identified node of the mounted surfaces with its role, label, visible
+  text (an input's current value, a select's chosen label), logical window
+  `rect`, `visible` and `enabled`. Its `issues` report text that does not fit
+  its box (`clipped-text`), controls hidden by an enclosing box (`clipped`),
+  overlapping controls in one surface (`overlap`) and controls outside the
+  window (`outside-window`). `window` is the logical window size.
+- `PressRuntimeUiNode { id | label, surface? }` presses a button, select or open
+  select option; `TypeRuntimeUiNode { id | label, text }` clicks a text input and
+  types into it. Both queue native pointer and key events, one per frame,
+  through `InjectWindowInput`, so picking, focus and callbacks run exactly as
+  for a user. Assert the effect afterwards (`InspectRuntimeUiForm`, the node's
+  `text`), not the acknowledgement.
+- A control that cannot be used fails with a reason prefix: `not-found`,
+  `ambiguous` (two visible controls share the label; name it by id),
+  `hidden` (not shown, including `display: none` or not yet laid out),
+  `disabled` or `unreachable` (a surface that takes no input, outside the
+  window, or scrolled out of view).
+- `SetWindowSize { width, height }` sets the logical window size for a layout
+  sweep. A tiling or maximizing compositor keeps its own geometry, so read
+  `window` back and run the sweep on a private display (see
+  [`debug-ui-interactions`](../debug-ui-interactions/SKILL.md#display-and-workspace-handling)).
+
+`assets/scenarios/tests/runtime_ui_probe.rhai` is the reference editor scene
+test: it types, chooses an option, checks every refusal and sweeps 1280x720,
+1366x768, 1920x1080 and 2560x1440.
 
 ## Session lifecycle
 

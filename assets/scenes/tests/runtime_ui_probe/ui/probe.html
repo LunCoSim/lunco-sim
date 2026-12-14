@@ -1,0 +1,17 @@
+<template>
+  <property name="position">waiting</property>
+  <node id="probe-root">
+    <text id="probe-title">Probe panel {position}</text>
+    <input id="probe-name" type="text" tag:ui_form="probe" tag:ui_field="name" />
+    <select id="probe-crop" tag:ui_form="probe" tag:ui_field="crop" tag:ui_source="crops" tag:ui_placeholder="Pick a crop" />
+    <node id="probe-twins">
+      <button id="probe-twin-a" on_press="runtime_ui_authored_action" tag:action="probe.noop"><text>Twin</text></button>
+      <button id="probe-twin-b" on_press="runtime_ui_authored_action" tag:action="probe.noop"><text>Twin</text></button>
+    </node>
+    <button id="probe-hidden" on_press="runtime_ui_authored_action" tag:action="probe.noop"><text>Hidden</text></button>
+    <button id="probe-far" on_press="runtime_ui_authored_action" tag:action="probe.noop"><text>Far</text></button>
+    <text id="probe-cramped">This sentence is far too long for its little box</text>
+    <button id="probe-over-a" on_press="runtime_ui_authored_action" tag:action="probe.noop"><text>Over A</text></button>
+    <button id="probe-over-b" on_press="runtime_ui_authored_action" tag:action="probe.noop"><text>Over B</text></button>
+  </node>
+</template>

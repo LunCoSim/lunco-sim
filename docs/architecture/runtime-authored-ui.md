@@ -1335,7 +1335,13 @@ same `ActivateControl` admission observer. It checks the current exact entity,
 surface ancestry, visibility and disabled state at delivery. Reparenting outside
 an interactive surface or removing callbacks retires the menu entry, native node
 and tab stop. Authored `tag:ui_tab_index` is preserved when a control is enabled
-again; omitted button indices use the shared zero-order navigation group.
+again; omitted button and input indices use the shared zero-order navigation
+group. Every input is a tab stop, because pointer focus only lands on one.
+
+UI tests address these controls by element id or label: `InspectRuntimeUiNodes`
+lists roles, labels, visible text, rectangles and layout faults, and
+`PressRuntimeUiNode`/`TypeRuntimeUiNode` deliver real pointer and key input to
+one resolved control (see `skills/test-via-api`).
 
 Keyboard routing and the focus outline query the primary egui context directly.
 Windowless recordings can run the same surface systems without an egui camera.

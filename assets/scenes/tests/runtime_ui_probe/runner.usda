@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "RuntimeUiProbe"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "RuntimeUiProbe"
+{
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/runtime_ui_probe.rhai@
+    }
+    def Cube "Block"
+    {
+        custom double3 xformOp:translate = (1.5, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

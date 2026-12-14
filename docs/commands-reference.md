@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**347 commands** across **63** crates. All documented.
+**351 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -4898,6 +4898,30 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `form_id` | `String` |   |
 
+#### `InspectRuntimeUiNodes`
+
+ List runtime UI nodes and layout faults. `surface` limits the list to one
+ surface id; empty lists every mounted surface.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `PressRuntimeUiNode`
+
+ Press a button or select by element `id` or exact `label`, with the real
+ pointer. `surface` narrows the search to one surface id.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `label` | `String` |   |
+
 #### `SetRuntimeHudVisibility`
 
  Set whether a dismissible HUD in the current scene may be displayed.
@@ -4946,6 +4970,20 @@ actually call, with the fields the deserializer actually accepts. See the
 | `form_id` | `String` |   |
 | `values` | `BTreeMap < String, String >` |   |
 
+#### `TypeRuntimeUiNode`
+
+ Click a text input by element `id` or exact `label` and type `text` into
+ it, one native key press per character. The text is appended.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `label` | `String` |   |
+| `text` | `String` |   |
+
 ### `lunco-workbench-window` <a id="lunco-workbench-window"></a>
 
 #### `CloseWindow`
@@ -4972,6 +5010,19 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-workbench-window/src/window_command.rs`
 - *fields:* none — call with `MinimizeWindow` (no params)
+
+#### `SetWindowSize`
+
+ Set the primary window's logical size, so a UI test can check a layout at
+ several screen sizes. The window manager may still refuse a size that does
+ not fit the screen; read the result back with `InspectRuntimeUiNodes`.
+
+- *defined in:* `crates/lunco-workbench-window/src/window_command.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `width` | `f32` |  Logical width in points, 320..=7680. |
+| `height` | `f32` |  Logical height in points, 240..=4320. |
 
 ### `lunco-workspace` <a id="lunco-workspace"></a>
 

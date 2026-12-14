@@ -12467,6 +12467,7 @@ dependencies = [
  "lunco-assets-path",
  "lunco-assets-runtime",
  "lunco-command-contracts",
+ "lunco-controller",
  "lunco-core",
  "lunco-exposure-core",
  "lunco-hooks",
@@ -12535,6 +12536,7 @@ name = "lunco-workbench-window"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "lunco-command-contracts",
  "lunco-core",
  "lunco-settings",
  "serde",

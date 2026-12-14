@@ -13,6 +13,7 @@ lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-core = { path = "../lunco-core" }
+lunco-controller = { path = "../lunco-controller" }
 bevy = { workspace = true, features = [
     "bevy_asset",
     "bevy_render",

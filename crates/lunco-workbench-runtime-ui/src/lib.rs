@@ -24,6 +24,7 @@
 mod accessibility;
 mod diagnostics;
 mod select;
+mod ui_probe;
 pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDiagnostics};
 
 use bevy::ecs::entity::EntityHashSet;
@@ -981,23 +982,23 @@ fn attach_runtime_ui_text_inputs(
             },
             Pickable::default(),
         ));
+        // Pointer focus only lands on a `TabIndex` target, so every input has
+        // one; `tag:ui_tab_index` orders it among the surface's controls.
         let tab_index = tags
             .get("ui_tab_index")
             .and_then(|value| value.parse::<i32>().ok());
-        if let Some(tab_index) = tab_index {
-            entity_commands.insert(bevy::input_focus::tab_navigation::TabIndex(tab_index));
-        }
+        entity_commands.insert(bevy::input_focus::tab_navigation::TabIndex(
+            tab_index.unwrap_or(0),
+        ));
         if kind == "number" {
             entity_commands.insert(EditableTextFilter::new(|character| {
                 character.is_ascii_digit() || matches!(character, '.' | '-')
             }));
         }
         drop(entity_commands);
-        if tab_index.is_some() {
-            commands
-                .entity(surface_root)
-                .insert(bevy::input_focus::tab_navigation::TabGroup::default());
-        }
+        commands
+            .entity(surface_root)
+            .insert(bevy::input_focus::tab_navigation::TabGroup::default());
     }
 }
 
@@ -2378,6 +2379,7 @@ impl Plugin for RuntimeUiPlugin {
             });
         accessibility::install(app);
         select::install(app);
+        ui_probe::install(app);
         app.add_systems(Startup, register_runtime_hud_menu)
             .add_observer(set_runtime_hud_visibility)
             .add_observer(set_all_runtime_hud_visibility)

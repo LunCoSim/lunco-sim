@@ -1,0 +1,10 @@
+#probe-root { width: 100%; height: 100%; flex-direction: column; padding: 8px; row-gap: 6px; }
+#probe-name { width: 200px; height: 28px; }
+#probe-crop { width: 200px; height: 28px; }
+#probe-twins { flex-direction: row; column-gap: 8px; }
+#probe-twin-a, #probe-twin-b { width: 80px; height: 28px; }
+#probe-hidden { display: none; }
+#probe-far { position: absolute; left: 5000px; top: 0px; width: 80px; height: 28px; }
+#probe-cramped { width: 60px; height: 18px; }
+#probe-over-a { position: absolute; left: 180px; top: 230px; width: 80px; height: 28px; }
+#probe-over-b { position: absolute; left: 220px; top: 240px; width: 80px; height: 28px; }
