@@ -29,8 +29,7 @@
   `sandbox_scene.usda` is the engineering regression yard, `lander_ops.usda` is the
   interactive powered-descent mission, `lander_cinematic.usda` demonstrates
   event-led camera direction, and `solar_rover_demo.usda` demonstrates solar
-  power and route following. `selection_intents.usda` is an editor review
-  fixture for replacing and extending selected USD targets.
+  power and route following.
 - `tests/` contains focused executable regression scenes.
 - `celestial/` contains celestial-specific examples.
 

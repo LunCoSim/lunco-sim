@@ -17,7 +17,7 @@ fn steps() {
         // 2
         #{ anchor: "panel.center",          focus: (),             title: "Move around",            body: "Move with " + input_hint("forward") + "/" + input_hint("backward") + ". Strafe with " + input_hint("left") + "/" + input_hint("right") + ". Turn with " + input_hint("yaw_left") + "/" + input_hint("yaw_right") + ". Try the controls, then click Next when you are ready.", require: "cmd:GuidedNext" },
         // 3
-        #{ anchor: "panel.entity_list",     focus: "entity_list",     title: "Select an object",       body: "In Entities, click the Rover to select it. Its selection persists when you switch to Build, where Inspector shows its properties.", require: "cmd:SelectEntity" },
+        #{ anchor: "panel.entity_list",     focus: "entity_list",     title: "Select an object",       body: "In Entities, click the Rover to select it. Its selection persists when you switch to Build, where Inspector shows its properties.", require: "cmd:SelectEntities" },
         // 4
         #{ anchor: "panel.spawn_palette",   focus: "spawn_palette",   title: "Spawn an object",        body: "Open Spawn in the right dock. Click a rover, prop, or structure, then place it in the scene. Cancel with " + input_hint("cancel") + ".", require: "cmd:SpawnEntity" },
         // 5

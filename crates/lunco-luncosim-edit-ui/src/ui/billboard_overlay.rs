@@ -229,7 +229,9 @@ pub fn compute_billboard_occlusion(
     };
     let up = scene_up_render(grid);
     let eye = cam_gtf.translation();
-    let selected = selected.as_deref().map_or(&[][..], |s| s.entities.as_slice());
+    let selected = selected
+        .as_deref()
+        .map_or(&[][..], |s| s.entities.as_slice());
     let mut filter = None;
     for (entity, bb, live, vis, gtf) in &q_billboards {
         if !billboard_occludes(bb, live) || vis.is_some_and(|v| !v.get()) {
@@ -598,12 +600,28 @@ mod tests {
         let caption = world.spawn(ChildOf(person)).id();
         let other = world.spawn_empty().id();
         let parent_of = |e: Entity| world.get::<ChildOf>(e).map(ChildOf::parent);
-        assert!(is_selected_or_below_selection(caption, &[person], parent_of));
-        assert!(is_selected_or_below_selection(caption, &[caption], parent_of));
-        assert!(!is_selected_or_below_selection(caption, &[other], parent_of));
+        assert!(is_selected_or_below_selection(
+            caption,
+            &[person],
+            parent_of
+        ));
+        assert!(is_selected_or_below_selection(
+            caption,
+            &[caption],
+            parent_of
+        ));
+        assert!(!is_selected_or_below_selection(
+            caption,
+            &[other],
+            parent_of
+        ));
         assert!(!is_selected_or_below_selection(caption, &[], parent_of));
         // Selecting the label does not exempt its parent's other labels.
-        assert!(!is_selected_or_below_selection(person, &[caption], parent_of));
+        assert!(!is_selected_or_below_selection(
+            person,
+            &[caption],
+            parent_of
+        ));
     }
 
     /// One ray along +X through, in order: a hidden wall, an invisible
@@ -622,11 +640,21 @@ mod tests {
         app.init_asset::<Mesh>();
         app.finish();
         app.cleanup();
-        let wall = |x: f32| (Collider::cuboid(0.2, 4.0, 4.0), Transform::from_xyz(x, 0.0, 0.0));
+        let wall = |x: f32| {
+            (
+                Collider::cuboid(0.2, 4.0, 4.0),
+                Transform::from_xyz(x, 0.0, 0.0),
+            )
+        };
         let world = app.world_mut();
         world.spawn((RigidBody::Static, wall(2.0), InheritedVisibility::HIDDEN));
         world.spawn((RigidBody::Static, wall(3.0)));
-        world.spawn((RigidBody::Static, Sensor, wall(4.0), InheritedVisibility::VISIBLE));
+        world.spawn((
+            RigidBody::Static,
+            Sensor,
+            wall(4.0),
+            InheritedVisibility::VISIBLE,
+        ));
         let source = world.spawn(InheritedVisibility::VISIBLE).id();
         let body = world
             .spawn((RigidBody::Kinematic, Transform::from_xyz(6.0, 0.0, 0.0)))
@@ -653,7 +681,8 @@ mod tests {
                 Query<&InheritedVisibility>,
                 Query<&ColliderSourceEntity>,
             )> = SystemState::new(world);
-            let (rays, sensors, visibility, sources) = state.get(world).expect("ray query parameters are valid");
+            let (rays, sensors, visibility, sources) =
+                state.get(world).expect("ray query parameters are valid");
             rays.cast_ray_predicate(
                 bevy::math::DVec3::ZERO,
                 Dir3::X,

@@ -14,13 +14,7 @@ fn on_click(context) {
     if context == () || context.button != "primary" || context.target_entity_id == () {
         return;
     }
-    cmd("SelectEntity", #{
-        entity_id: context.target_entity_id,
-        inspector_part_entity_id: 0,
-        extend: false,
-        toggle: false,
-        remove_only: false,
-    });
+    cmd("SelectEntities", #{ entity_ids: [context.target_entity_id], gizmo: true });
 }
 
 /// Replace the standard USD control net at `path` in the explicit document.

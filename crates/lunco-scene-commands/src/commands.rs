@@ -25,94 +25,70 @@ use lunco_scene_catalog::catalog::{SpawnAnchor, SpawnCatalog, SpawnSource, spawn
 use lunco_scene_command_contracts::{
     DeleteEntity, MoveEntity, SetColliderEnabled, TransformEntity,
 };
-use lunco_scene_selection::SelectedEntities;
+use lunco_scene_selection::{SelectedEntities, SelectionIntent};
 use lunco_spatial::coords::{GridPos, GridRot};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_core::commands::ApplyUsdOps;
 use lunco_usd_document::document::UsdDocument;
 use lunco_usd_document::document::{LayerId, UsdOp};
 
-/// Select one live scene entity through the render-free shared selection
-/// resource. Editor packages may add highlights or gizmos, but authored tools
-/// only need this canonical entity selection so a later pointer context can
-/// carry the selected USD path in both interactive and headless runs.
+/// Change the live scene selection. The one selection command for the API,
+/// Rhai and tools, in Editor and runtime modes alike; the editor projects its
+/// highlight and transform gizmo from the resulting [`SelectedEntities`].
 #[Command(default)]
-pub struct SelectSceneEntity {
-    /// API-stable global entity ID from the live entity registry. `0` clears.
-    pub entity_id: u64,
-    /// Retain the current selection and add this entity.
-    pub extend: bool,
-    /// Toggle this entity in the current selection.
-    pub toggle: bool,
-    /// Remove this entity without adding it.
-    pub remove_only: bool,
+pub struct SelectEntities {
+    /// API-stable global entity IDs from `ListEntities`. Every id must name a
+    /// live entity, or the command is rejected and nothing changes.
+    pub entity_ids: Vec<u64>,
+    /// `Replace` (default; an empty list clears), `Extend`, `Toggle` or
+    /// `Remove`.
+    #[serde(default)]
+    #[reflect(default)]
+    pub intent: SelectionIntent,
+    /// Show the editor's transform gizmo on the resulting selection.
+    pub gizmo: bool,
 }
 
-#[on_command(SelectSceneEntity)]
-pub fn on_select_scene_entity(
-    trigger: On<SelectSceneEntity>,
+#[on_command(SelectEntities)]
+pub fn on_select_entities(
+    trigger: On<SelectEntities>,
     registry: Res<lunco_api::registry::ApiEntityRegistry>,
     selected: Option<ResMut<SelectedEntities>>,
     q_paths: Query<&UsdPrimPath>,
-) {
-    let Some(mut selected) = selected else {
-        return;
-    };
+) -> Result<Ack, Reject> {
     let command = trigger.event();
-    if command.entity_id == 0 {
-        selected.entities.clear();
-        selected.stable_paths.clear();
-        return;
-    }
-    let Some(target) = registry.resolve(&lunco_core::GlobalEntityId::from_raw(command.entity_id))
-    else {
-        return;
+    let Some(mut selected) = selected else {
+        return Err(Reject::InvalidOp(
+            "SELECT_ENTITIES: this host has no scene selection".to_owned(),
+        ));
     };
-    let path = q_paths.get(target).ok().map(|prim| prim.path.clone());
-    if command.remove_only {
-        selected.entities.retain(|entity| *entity != target);
-        if let Some(path) = path {
-            selected.stable_paths.retain(|selected| selected != &path);
-        }
-    } else if command.toggle {
-        if selected.entities.contains(&target) {
-            selected.entities.retain(|entity| *entity != target);
-            if let Some(path) = path {
-                selected.stable_paths.retain(|selected| selected != &path);
-            }
-        } else {
-            selected.entities.push(target);
-            if let Some(path) = path {
-                if !selected
-                    .stable_paths
-                    .iter()
-                    .any(|selected| selected == &path)
-                {
-                    selected.stable_paths.push(path);
-                }
-            }
-        }
-    } else if command.extend {
-        if !selected.entities.contains(&target) {
-            selected.entities.push(target);
-        }
-        if let Some(path) = path {
-            if !selected
-                .stable_paths
-                .iter()
-                .any(|selected| selected == &path)
-            {
-                selected.stable_paths.push(path);
-            }
-        }
-    } else {
-        selected.entities.clear();
-        selected.entities.push(target);
-        selected.stable_paths.clear();
-        if let Some(path) = path {
-            selected.stable_paths.push(path);
-        }
+    if command.entity_ids.is_empty() && command.intent != SelectionIntent::Replace {
+        return Err(Reject::InvalidOp(format!(
+            "SELECT_ENTITIES: {:?} needs at least one entity id",
+            command.intent
+        )));
     }
+    let mut targets = Vec::with_capacity(command.entity_ids.len());
+    for id in &command.entity_ids {
+        let Some(target) = registry.resolve(&lunco_core::GlobalEntityId::from_raw(*id)) else {
+            return Err(Reject::InvalidOp(format!(
+                "SELECT_ENTITIES: no live entity has API id {id}"
+            )));
+        };
+        targets.push(target);
+    }
+    selected.apply(&targets, command.intent);
+    selected.gizmo = command.gizmo && !selected.entities.is_empty();
+    // Stable paths let the selection survive a re-projection. They are kept
+    // only when every selected entity has one, so reconciliation never drops
+    // a selected entity that has no USD path.
+    let paths: Option<Vec<String>> = selected
+        .entities
+        .iter()
+        .map(|entity| q_paths.get(*entity).ok().map(|prim| prim.path.clone()))
+        .collect();
+    selected.stable_paths = paths.unwrap_or_default();
+    Ok(Ack::new(OpId::new()))
 }
 
 /// Re-resolve stable scene selection paths after USD replaces their ECS
@@ -1759,7 +1735,7 @@ register_commands!(
     on_rotate_entity_command,
     on_rotate_entity_local_command,
     on_spawn_entity_command,
-    on_select_scene_entity,
+    on_select_entities,
     on_set_collider_enabled,
     on_transform_entity_command,
 );
@@ -1802,10 +1778,6 @@ impl Plugin for SpawnCommandPlugin {
         crate::scene_participation::install(app);
         crate::runtime_objects::install(app);
         crate::runtime_markers::install(app);
-        // NOTE: `SelectEntity`/`on_select_entity` are editor-only (they drive the
-        // Inspector highlight + gizmo) and live in the `ui`-gated `selection`
-        // module; `SceneEditPlugin` registers them. The headless server has no
-        // selection, so they're absent here by design.
         app.add_systems(FixedPostUpdate, clear_kinematic_pulse_velocity);
         // Resources this plugin's OWN systems read, so it stands alone without the
         // UI-layer `SceneEditPlugin` / the render-layer `ShaderMaterialPlugin`

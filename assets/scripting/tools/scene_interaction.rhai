@@ -51,23 +51,15 @@ fn on_pointer(context) {
 
     if drill && context.selected_entity_id == target
         && context.inspector_part_entity_id != () {
-        cmd("SelectEntity", #{
+        cmd("FocusInspectorPart", #{
             entity_id: target,
-            inspector_part_entity_id: context.inspector_part_entity_id,
-            extend: false,
-            toggle: false,
-            remove_only: false,
+            part_entity_id: context.inspector_part_entity_id,
         });
         return #{ ok: true, handled: true, action: "inspect_part" };
     }
 
-    cmd("SelectEntity", #{
-        entity_id: target,
-        inspector_part_entity_id: 0,
-        extend: extend || drill,
-        toggle: false,
-        remove_only: remove,
-    });
+    let intent = if remove { "Remove" } else if extend || drill { "Extend" } else { "Replace" };
+    cmd("SelectEntities", #{ entity_ids: [target], intent: intent, gizmo: true });
     #{ ok: true, handled: true, action: "select" }
 }
 

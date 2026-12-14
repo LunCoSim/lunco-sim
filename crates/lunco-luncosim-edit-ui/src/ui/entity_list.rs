@@ -1329,7 +1329,7 @@ fn entity_list_content(
     }
 
     // Route selection through the same selection owner the viewport click and
-    // `SelectEntity` API use — keyed by `Entity` (sub-parts share api_ids, so id
+    // `SelectEntities` command use — keyed by `Entity` (sub-parts share api_ids, so id
     // round-trips select the wrong instance). Explorer Shift-click retains its
     // established toggle behavior; viewport Shift-click uses Extend.
     if let Some((entity, shift_held)) = to_select {

@@ -9261,6 +9261,7 @@ dependencies = [
  "lunco-render",
  "lunco-scene-camera",
  "lunco-scene-catalog",
+ "lunco-scene-commands",
  "lunco-scene-selection",
  "lunco-scripting-bridge-core",
  "lunco-scripting-rhai-core",
@@ -10639,6 +10640,8 @@ dependencies = [
  "lunco-api-core",
  "lunco-core",
  "lunco-signal",
+ "lunco-telemetry-core",
+ "serde",
 ]
 
 [[package]]

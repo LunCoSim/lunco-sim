@@ -190,8 +190,6 @@ fn sync_editor_session_selection(
     mut inspector_target: ResMut<lunco_scene_selection::SelectionTarget>,
     q_paths: Query<(Entity, &UsdPrimPath)>,
     q_parents: Query<&ChildOf>,
-    q_selected: Query<Entity, With<crate::selection::Selected>>,
-    mut commands: Commands,
     mut sessions: ResMut<EditorSessionSelections>,
     mut last_preview: Local<Option<lunco_usd_viewport_core::UsdPreviewId>>,
 ) {
@@ -277,23 +275,10 @@ fn sync_editor_session_selection(
     if desired.matches(&selected, &inspector_target) {
         return;
     }
-    for entity in q_selected
-        .iter()
-        .filter(|entity| !desired.entities.contains(entity))
-    {
-        commands
-            .entity(entity)
-            .remove::<crate::selection::Selected>()
-            .remove::<edit_gizmo::GizmoSelected>();
-    }
-    for &entity in &desired.entities {
-        if !q_selected.contains(entity) {
-            commands
-                .entity(entity)
-                .try_insert((crate::selection::Selected, edit_gizmo::GizmoSelected));
-        }
-    }
+    // Each session's selection is an edit selection, so it carries the gizmo;
+    // `project_selection_highlight` applies the components.
     selected.entities.clone_from(&desired.entities);
+    selected.gizmo = !selected.entities.is_empty();
     inspector_target.part = desired.target;
 }
 
@@ -482,6 +467,7 @@ impl Plugin for SceneEditUiPlugin {
         app.add_observer(terrain_tools::on_terrain_ui_action);
         app.add_observer(crate::selection::on_select_entity_target);
         app.add_systems(Update, crate::selection::handle_deselect_keys);
+        app.add_systems(PostUpdate, crate::selection::project_selection_highlight);
         app.add_observer(crate::script_tools::on_scene_pointer_event);
         app.add_observer(crate::script_tools::on_scene_pointer_move_event);
         app.add_observer(crate::script_tools::on_scene_pointer_enter_event);

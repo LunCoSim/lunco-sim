@@ -1310,13 +1310,7 @@ fn on_select(context) {
         if entity_id < 0 {
             return #{ ok: true, path: point, selected: false, pending: true };
         }
-        cmd("SelectEntity", #{
-            entity_id: entity_id,
-            extend: false,
-            toggle: false,
-            remove_only: false,
-            inspector_part_entity_id: 0,
-        })
+        cmd("SelectEntities", #{ entity_ids: [entity_id], gizmo: true })
     };
     if result == () {
         return failure("the route selection command is unavailable in this host");

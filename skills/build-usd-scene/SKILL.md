@@ -130,7 +130,7 @@ placement math. A `position` you pass to `SpawnEntity` is Y-up metres.
 | `MoveEntity` | `{entity_id, translation, intent?}` | Reposition a live entity; explicit Persistent authors the translation. |
 | `TransformEntity` | `{entity_id, translation, rotation, intent?}` | Set an existing entity's complete active-frame pose. Interactive (default) changes only live state; explicit Persistent journals one USD edit. |
 | `SetObjectProperty` | `{entity_id:u64, property, value, intent?}` | Set a named property. The default `Interactive` intent updates live state. Use `Persistent` for a document commit and check the terminal result. Vehicle properties require the corresponding wheel or suspension component. |
-| `SelectEntity` | `{…}` | Select (drives the gizmo/inspector). |
+| `SelectEntities` | `{entity_ids:[u64], intent?, gizmo?}` | Change the scene selection in any host. `intent` is `Replace` (default; `[]` clears), `Extend`, `Toggle` or `Remove`; `gizmo: true` shows the editor transform gizmo. An unknown id rejects the command and leaves the selection unchanged. |
 | `SetPorts` | `{target, writes:[[name,val]], producer_id?}` | Set a persistent input intent (e.g. drive a spawned rover); external API/direct and actorless Rhai callers provide a stable nonzero `producer_id` and receive the next-tick admission stamp. Twin Rhai uses its actor identity. For live targets, the local Port Inspector uses the active `LocalUser` session identity and also commits at a fixed tick. Use `ReleasePort` or `ReleaseControl` to release it — see [`author-scenario`](../author-scenario/SKILL.md) for behavior. |
 | `ReleasePort` | `{target, name, producer_id?}` | Release a named hold at its ordered fixed-tick commit after earlier admitted writes. External API/direct and actorless Rhai callers provide a stable nonzero `producer_id` and receive the admission stamp. Twin Rhai uses its actor identity. |
 | `ReleaseControl` | `{target, producer_id?}` | Release all local input holds after earlier admitted writes. It does not change endpoint values; authored stop policy writes named values through `SetPorts`. External API/direct and actorless Rhai callers provide a stable nonzero `producer_id` and receive the admission stamp. Twin Rhai uses its actor identity. |
@@ -138,8 +138,12 @@ placement math. A `position` you pass to `SpawnEntity` is Y-up metres.
 Discover the live set with `DiscoverSchema`; discover spawnables with `list_bundled`.
 For scene selection readback, use `query("InspectSelection")`; it returns
 stable API ids in selection order, the current primary id, stable selected USD
-paths, and the current stale-entry count. The query is available in GUI and
-headless hosts. A tool that must retain selection across structural scene
+paths, the gizmo flag, and the current stale-entry count. The query is
+available in GUI and headless hosts. Every change publishes the
+`selection.changed` telemetry event with `selected` (API ids in order),
+`primary` (absent when empty) and `gizmo`; prefer it to polling.
+`FocusInspectorPart {entity_id, part_entity_id}` (editor) focuses the
+Inspector on a descendant of the primary selection without changing it. A tool that must retain selection across structural scene
 projection should use the returned USD path rather than authoring a transient
 runtime prim or caching an entity id.
 
