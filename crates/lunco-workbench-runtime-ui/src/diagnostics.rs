@@ -28,6 +28,9 @@ pub enum RuntimeUiDiagnosticKind {
     ValueDropped,
     /// A binding names a port that the active scene does not have.
     BindingSourceMissing,
+    /// A data source publication broke the data source limits and was
+    /// rejected; the rows already shown stay.
+    DataRejected,
 }
 
 impl RuntimeUiDiagnosticKind {
@@ -40,6 +43,7 @@ impl RuntimeUiDiagnosticKind {
             Self::SurfaceUnbound => "surface-unbound",
             Self::ValueDropped => "value-dropped",
             Self::BindingSourceMissing => "binding-source-missing",
+            Self::DataRejected => "data-rejected",
         }
     }
 }

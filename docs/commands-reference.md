@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**355 commands** across **63** crates. All documented.
+**356 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -131,7 +131,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (6 commands)
 - [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (14 commands)
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
-- [`lunco-workbench-runtime-ui`](#lunco-workbench-runtime-ui) (13 commands)
+- [`lunco-workbench-runtime-ui`](#lunco-workbench-runtime-ui) (14 commands)
 - [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
 - [`lunco-workspace`](#lunco-workspace) (11 commands)
 
@@ -4926,6 +4926,17 @@ actually call, with the fields the deserializer actually accepts. See the
  surface id; empty lists every mounted surface.
 
 - *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiTables`
+
+ List the tables of mounted surfaces with what each one shows. `surface`
+ limits the list to one surface id; empty lists every table.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/table.rs`
 
 | Field | Type | Description |
 |---|---|---|

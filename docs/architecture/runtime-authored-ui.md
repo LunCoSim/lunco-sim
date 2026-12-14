@@ -25,7 +25,7 @@ The shipped contract deliberately uses the smallest stable subset:
 
 | Capability | Runtime contract |
 |---|---|
-| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>`, signal `<chart>`, and authored row templates |
+| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>`, signal `<chart>`, data-source `<table>`, and authored row templates |
 | HUI events | semantic `on_press` callbacks, including Rhai-authored `tag:action` values and typed `tag:*` parameters; `on_enter`, `on_exit`, `on_spawn`, and `on_change` remain available for a tested surface-specific need |
 | Flair styling | authored `#id` selectors, flex/limited grid layout, overflow clipping, custom properties, transitions, animations, media queries, and bundled font imports where supported by the current Bevy style components |
 | LunCo bridge | revision-gated typed exposures, Rhai-owned view models, keyed collections, retained scrolling, explicit placement, and typed command/event dispatch |
@@ -765,6 +765,43 @@ test `scenes/tests/runtime_ui_chart/runner.usda`
 (`assets/scenarios/tests/runtime_ui_chart.rhai`) checks a falling probe, the
 negative cases, resizing and the frame time with six charts.
 
+### Tables
+
+`<table tag:ui_table="id">` shows the rows of one data source under a header.
+The surface manifest declares each table under `tables`:
+
+```json
+{ "id": "plots", "source": "plots", "empty": "No plots surveyed yet",
+  "row_action": "plot.open",
+  "columns": [
+    { "field": "name", "header": "Plot", "width": "8rem" },
+    { "field": "crop", "header": "Crop" },
+    { "field": "harvest", "header": "Yield t/ha", "width": "7rem", "align": "end" } ] }
+```
+
+`source` is one of the surface's `data_sources`; the Twin publishes its rows
+with `SetRuntimeUiDataSource`. A table has 1 to 12 columns, each a row field and
+header text, with an optional width (`px`, `rem` or `%`; columns without one
+share the rest) and alignment (`start`, `center`, `end`). `empty` is shown while
+the source has no rows or has not been published. A publication over the data
+source limits (128 rows, 32 fields a row, 2048 characters a value, 256 KiB in
+all) is rejected: the rows already shown stay and a `data-rejected` diagnostic
+names the source until it is published within its limits. Rows are kept by
+key, so republishing updates cells in place and keeps focus. Every row is a
+control: Tab, the pointer and the Controls menu focus it, Up and Down move
+between rows, the focused row scrolls into view, and Enter, Space or a press
+emits `row_action` with the row's `key` and the `table` id. The body scrolls
+with the wheel. The stylesheet lays out the table (`flex-direction: column` and
+a size, or `flex-grow` with `min-height: 0px`) and styles `table-header`,
+`table-heading`, `table-body`, `table-row`, `table-row-odd`, `table-cell` and
+`table-empty`. `InspectRuntimeUiTables` reports headings, row keys, the rows in
+view, the scroll offset and the focused row. A surface with a workspace
+declares no tables. The editor scene test
+`scenes/tests/runtime_ui_table/runner.usda`
+(`assets/scenarios/tests/runtime_ui_table.rhai`) checks the empty state, 100
+rows, scrolling, the row action from pointer and keyboard, and the rejected
+publication.
+
 ### Twin-authored tabbed workspaces
 
 Use a manifest `workspace` on one runtime surface when several page templates
@@ -1177,7 +1214,8 @@ reason. The kinds are a template or stylesheet that fails to load (a CSS error
 fails the stylesheet load, so the surface never half-applies a style), a failed
 projection policy, a Twin surface whose namespace nothing publishes once the
 scene has mounted and settled, a binding or chart series whose source is
-missing, and a bound value or chart series that is dropped because it is
+missing, a data source publication rejected for breaking its limits, and a
+bound value or chart series that is dropped because it is
 not a scalar, has no `map` entry or is in another unit than its chart. A new entry is raised once in Recent Events
 under the `runtime-ui` source; a known entry only takes its current reason, so a
 changing value does not raise it again. There is no on-screen notice. The

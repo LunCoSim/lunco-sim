@@ -22,11 +22,12 @@
 //! window changes size only from a descendant tagged
 //! `tag:ui_resize_handle="true"`.
 mod accessibility;
+mod chart;
 mod diagnostics;
 mod select;
+mod table;
 mod ui_probe;
 mod values;
-mod chart;
 pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDiagnostics};
 pub use values::{
     ClearRuntimeUiValues, InspectRuntimeUiValues, RuntimeUiValue, RuntimeUiValues,
@@ -641,13 +642,14 @@ fn on_set_runtime_ui_data_source(
     manifest_state: Option<Res<RuntimeUiManifestState>>,
     mut forms: ResMut<RuntimeUiForms>,
     mut exposures: Option<ResMut<EngineExposures>>,
+    diagnostics: Option<ResMut<RuntimeUiDiagnostics>>,
 ) -> Result<Ack, String> {
     let active_twin = workspace
         .as_deref()
         .and_then(|workspace| workspace.active_twin)
         .ok_or_else(|| "SetRuntimeUiDataSource requires an active Twin".to_owned())?;
     let event = trigger.event();
-    publish_runtime_ui_data_source(
+    let result = publish_runtime_ui_data_source(
         active_twin,
         &event.namespace,
         &event.source,
@@ -656,7 +658,40 @@ fn on_set_runtime_ui_data_source(
         manifest_state.as_deref(),
         &mut forms,
         exposures.as_deref_mut(),
-    )
+    );
+    // A rejected publication is also shown where an author looks: the
+    // surface's diagnostics, until the source is published within its limits.
+    let surface = manifest_state.as_deref().and_then(|state| {
+        state
+            .manifest()
+            .into_iter()
+            .flat_map(|manifest| &manifest.surfaces)
+            .find(|surface| {
+                surface.namespace == event.namespace
+                    && surface
+                        .data_sources
+                        .iter()
+                        .any(|source| source.source == event.source)
+            })
+            .map(|surface| (surface.id.clone(), surface.source.clone()))
+    });
+    if let (Some(mut diagnostics), Some((surface, file))) = (diagnostics, surface) {
+        let subject = format!("data:{}", event.source);
+        match &result {
+            Ok(_) => diagnostics.resolve(&surface, RuntimeUiDiagnosticKind::DataRejected, &subject),
+            Err(error) => diagnostics.report(RuntimeUiDiagnostic {
+                surface,
+                kind: RuntimeUiDiagnosticKind::DataRejected,
+                file,
+                subject,
+                reason: format!(
+                    "data source `{}` was not published and keeps its previous rows: {error}",
+                    event.source
+                ),
+            }),
+        }
+    }
+    result
 }
 
 fn publish_runtime_ui_data_source(
@@ -1406,6 +1441,10 @@ pub struct RuntimeUiSurfaceDefinition {
     /// Signal charts; a `<chart tag:ui_chart="id">` element draws each one.
     #[serde(default)]
     pub charts: Vec<RuntimeUiChartDefinition>,
+    /// Tables over the surface's data sources; a `<table tag:ui_table="id">`
+    /// element draws each one.
+    #[serde(default)]
+    pub tables: Vec<RuntimeUiTableDefinition>,
     /// Compose one authored page at a time inside this stable surface root.
     /// The shell template owns the tab controls and must include a node with
     /// `id` equal to `workspace.host`; each page remains a separate Twin HTML
@@ -1666,6 +1705,36 @@ pub struct RuntimeUiChartSeriesDefinition {
     pub color: Option<String>,
 }
 
+/// A table of one data source's rows, drawn by `<table tag:ui_table="id">`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiTableDefinition {
+    pub id: String,
+    /// One of the surface's `data_sources`.
+    pub source: String,
+    pub columns: Vec<RuntimeUiTableColumn>,
+    /// Text shown while the source has no rows.
+    pub empty: String,
+    /// Action emitted when a row is pressed or activated from the keyboard,
+    /// with the row's `key` and the table id as parameters.
+    #[serde(default)]
+    pub row_action: Option<String>,
+}
+
+/// One table column: the row field it shows and its header.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiTableColumn {
+    pub field: String,
+    pub header: String,
+    /// `px`, `rem` or `%`; omitted columns share the remaining width.
+    #[serde(default)]
+    pub width: Option<String>,
+    /// `start` (default), `center` or `end`.
+    #[serde(default)]
+    pub align: Option<String>,
+}
+
 /// A labelled horizontal reference line.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -1877,9 +1946,10 @@ impl RuntimeUiManifest {
                     || !surface.data_sources.is_empty()
                     || !surface.dropdowns.is_empty()
                     || !surface.charts.is_empty()
+                    || !surface.tables.is_empty()
                 {
                     return Err(format!(
-                        "workspace `{}` must declare bindings, collections, data sources, and dropdowns on its pages; charts belong to a surface without a workspace",
+                        "workspace `{}` must declare bindings, collections, data sources, and dropdowns on its pages; charts and tables belong to a surface without a workspace",
                         surface.id
                     ));
                 }
@@ -2190,6 +2260,7 @@ impl RuntimeUiManifest {
                 }
             }
             chart::validate_charts(&surface.id, &surface.charts)?;
+            table::validate_tables(surface)?;
             let mut dropdown_ids = HashSet::new();
             let mut dropdown_sources = HashSet::new();
             for dropdown in &surface.dropdowns {
@@ -2436,6 +2507,7 @@ impl Plugin for RuntimeUiPlugin {
         ui_probe::install(app);
         values::install(app);
         chart::install(app);
+        table::install(app);
         app.init_resource::<RemSize>()
             .add_systems(Update, sync_runtime_rem_size);
         app.add_systems(Startup, register_runtime_hud_menu)

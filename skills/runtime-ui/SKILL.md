@@ -129,7 +129,7 @@ simulation. Choose the owner by what the value is:
 |---|---|---|
 | Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
 | What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm` |
-| Option lists and rows | Twin data source | `SetRuntimeUiDataSource` |
+| Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
 | A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
 | Recent history of a recorded signal | A manifest chart | `charts` + `<chart tag:ui_chart="id">`, `InspectRuntimeUiCharts` |
@@ -155,6 +155,15 @@ size, plus `chart-legend`, `chart-series` and `chart-axis`. The plot is drawn on
 the GPU and resizes with its node. See "Charts" in
 `docs/architecture/runtime-authored-ui.md`;
 `assets/scenarios/tests/runtime_ui_chart.rhai` is the reference test.
+
+Tables replace flat per-cell fields (`s0..s10`): declare the table over a data
+source in the manifest (columns with field, header, width, alignment; the empty
+text; an optional `row_action`), place `<table tag:ui_table="id" tag:class="...">`
+and publish rows with `SetRuntimeUiDataSource`. Rows are keyboard controls and
+the body scrolls. A publication over the limits is rejected with a
+`data-rejected` diagnostic. See "Tables" in
+`docs/architecture/runtime-authored-ui.md`;
+`assets/scenarios/tests/runtime_ui_table.rhai` is the reference test.
 
 ## User visibility
 
