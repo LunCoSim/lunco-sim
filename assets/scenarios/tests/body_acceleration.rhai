@@ -36,7 +36,8 @@ fn on_tick(me, ctx) {
     if this.done { return; }
     this.t += dt();
     let b = this.body;
-    // Native force ports are a per-cycle additive sink, not a held command.
+    // A SetPorts force stays latched until written again, so every cycle
+    // writes its current value, including zero.
     let thrusting = this.t >= 1.2 && this.t < 2.0;
     cmd("SetPorts", #{target:b, writes:[
         ["force_y",if thrusting {this.mass*5.0} else {0.0}],

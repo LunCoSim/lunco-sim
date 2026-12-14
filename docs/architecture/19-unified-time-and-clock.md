@@ -507,7 +507,12 @@ or AsyncCompute. The snapshot also reports fixed and physics clock deltas, the n
 test can check whether physics advanced at the expected fixed boundary. A
 scenario's `FixedUpdate` callback runs before that tick's Avian
 `FixedPostUpdate` step, so `physics_elapsed_s` must equal
-`(sim_tick - 1) * fixed_dt_s` there. A hold or coupling barrier can clear
+`(sim_tick - 1) * fixed_dt_s` there: the physics state a scenario reads on
+tick k is from (k−1)·dt, one step behind its clock. A port write on tick k is
+admitted at the next fixed tick and acts over step k+1. This read-then-command
+ordering is intended. Label physics samples with `physics_elapsed_s`, and count
+the one-step command delay when comparing a controller with another simulator.
+`physics_clock_alignment.usda` checks both. A hold or coupling barrier can clear
 `physics_dt_s` when it pauses the clock; that sampled delta is not a
 physics-cycle counter. Use elapsed-time conservation to validate completed
 physics cycles. The native physics owner records completion at the end of

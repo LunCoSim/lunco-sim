@@ -164,9 +164,10 @@ Every public mutation now uses the existing command/port substrate:
   correlation, producer kind, optional stable producer id, and admission stamp.
   Editor-only models keep immediate writes; Simulation-clock Rhai writes
   remain derived behavior in their authored evaluation pass.
-- `SetPorts` / wires / the scalar-port form of Rhai `set(id,name,v)` →
-  `PortRegistry::write_port` → `SimComponent.inputs`. Rhai `set` also owns the
-  separate host-local reflected component/resource tuning surface.
+- `SetPorts` / wires / Rhai `write_ports()` → `PortRegistry::write_port` →
+  `SimComponent.inputs`. Rhai `set(id, "Component.field", v)` is only the
+  separate host-local reflected component/resource tuning surface; it never
+  writes a port.
 
 `sync_modelica_inputs` copies `SimComponent.inputs → ModelicaModel.inputs` **every
 tick**, so writing `ModelicaModel.inputs` directly is **clobbered** within one

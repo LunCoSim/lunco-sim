@@ -263,6 +263,16 @@ or mutating its completed scenario during subsequent ticks and scene replacement
 A fresh-scene startup test asserts that `on_start` observes tick 0 and the first
 `on_tick` observes tick 1; startup readiness must hold the shared clock until
 those callbacks can begin in order.
+
+A fixed tick runs the scenario before it steps physics. On tick k the scenario
+clock (`sim_tick()`, `clock_snapshot().fixed_elapsed_s`) already reads k·dt,
+while the physics state it reads is from (k−1)·dt, which is
+`clock_snapshot().physics_elapsed_s`. A port write (`write_ports()` or
+`SetPorts`) on tick k is admitted at the next fixed tick, acts over step k+1,
+and is first visible on tick k+2; `SetPorts` values stay latched until written
+again. Label physics samples with `physics_elapsed_s`, and allow the one-step
+command delay when a controller is compared with another simulator.
+`physics_clock_alignment.usda` is the gate for this contract.
 For USD Modelica networks, the startup gate also covers member-source resolution,
 network synthesis, and generated port-surface publication; the binding epoch
 must not classify authored connections while that interface is pending. Solver
