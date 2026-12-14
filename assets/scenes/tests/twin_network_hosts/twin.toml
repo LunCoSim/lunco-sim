@@ -1,0 +1,11 @@
+name = "Twin network hosts"
+version = "0.1.0"
+
+[usd]
+default_scene = "runner.usda"
+
+# `fixture.invalid` is a reserved name that never resolves, so the accepted
+# watch makes no real request. `Bad Host` is not a host name and is reported.
+[network]
+fetch_hosts = ["fixture.invalid"]
+page_hosts = ["Bad Host"]

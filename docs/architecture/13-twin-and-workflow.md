@@ -446,6 +446,28 @@ Both this check and the settings check below report through
 Recent Events, raises it again after a scene change clears that history, and
 keeps it in `GetDiagnostics` while it stands.
 
+#### Network hosts
+
+`[network]` lists the hosts the Twin's scripts may reach, as bare lower-case
+host names:
+
+```toml
+[network]
+fetch_hosts = ["api.open-meteo.com"]     # WatchJson
+page_hosts = ["www.openstreetmap.org"]   # OpenWebPage
+```
+
+`lunco-hardware` allows a `WatchJson` or `OpenWebPage` URL only when it is
+`https` and its host equals a declared host exactly; redirects are not
+followed. A Twin script is held to its own Twin's list; any other caller (the
+API, an application script) to the active Twin's; with no open Twin nothing is
+reachable. A rejection names the host and the list it is missing from. When a
+Twin opens, Recent Events lists its declared hosts (source `Twin network`),
+again after a scene change clears that history. An entry that is not a host
+name is ignored and reported as `twin-network-host-invalid`. There is no
+engine default and no environment override. The gate is
+`assets/scenarios/tests/twin_network_hosts.rhai`.
+
 #### Known keys and the settings check
 
 An engine owner declares each `[settings]` key it reads with

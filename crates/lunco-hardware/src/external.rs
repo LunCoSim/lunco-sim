@@ -3,9 +3,16 @@
 //! Two read-only sources, both polled on their own threads:
 //! - Modbus RTU holding registers on serial ports (function 0x03 only), sent as
 //!   `modbus.snapshot` events;
-//! - JSON documents over HTTPS from an allow-listed host, sent as `fetch.json`.
+//! - JSON documents over HTTPS, sent as `fetch.json`.
 //!
-//! `OpenWebPage` shows an allow-listed page in the user's browser.
+//! `OpenWebPage` shows a page in the user's browser.
+//!
+//! A Twin declares the hosts it may reach in `twin.toml` `[network]`:
+//! `fetch_hosts` for `WatchJson`, `page_hosts` for `OpenWebPage`. Only `https`
+//! URLs whose host is declared exactly are allowed, and redirects are not
+//! followed. A Twin script is held to its own Twin's hosts; any other caller
+//! (the API, an application script) to the active Twin's. When a Twin opens,
+//! Recent Events lists the hosts it declares.
 //!
 //! A watch runs until `UnwatchModbus`/`UnwatchJson` ends it, the same name is
 //! configured again, or the Twin whose script started it closes. A serial port
@@ -41,11 +48,13 @@ pub struct WatchModbus {
     pub period_ms: u64,
 }
 
-/// Fetch a JSON document now and then every `every_s` seconds.
+/// Fetch a JSON document now and then every `every_s` seconds. The URL must
+/// be `https` on a host the Twin declares in `twin.toml` `[network] fetch_hosts`.
 #[Command(default)]
 pub struct WatchJson {
     /// Name carried by the `fetch.json` events of this watch.
     pub id: String,
+    /// `https` URL on a declared fetch host.
     pub url: String,
     pub every_s: u64,
 }
@@ -62,17 +71,14 @@ pub struct UnwatchJson {
     pub id: String,
 }
 
-/// Open a page in the user's web browser.
+/// Open a page in the user's web browser. The URL must be `https` on a host the
+/// Twin declares in `twin.toml` `[network] page_hosts`.
 #[Command(default)]
 pub struct OpenWebPage {
+    /// `https` URL on a declared page host.
     pub url: String,
 }
 
-/// Hosts a script may show in the browser.
-const PAGE_HOSTS: &str = "www.google.com,www.openstreetmap.org";
-/// Comma-separated hosts `WatchJson` may contact; replaces the default.
-const HOSTS_ENV: &str = "LUNCO_FETCH_HOSTS";
-const DEFAULT_HOSTS: &str = "api.open-meteo.com";
 const REPLY_TIMEOUT: Duration = Duration::from_millis(400);
 /// How often the scanner looks for a new reading.
 const CHECK: Duration = Duration::from_millis(20);
@@ -154,10 +160,176 @@ impl Sources {
 }
 
 pub(crate) fn build(app: &mut App) {
+    use lunco_core::AppSceneExt;
     app.init_resource::<Sources>()
-        .add_systems(Update, deliver)
+        .init_scene_resource::<NetworkNotices>()
+        .add_systems(Update, (deliver, announce_network_hosts))
         .add_observer(retire_twin_watches);
     register_all_commands(app);
+}
+
+// --- Declared hosts ----------------------------------------------------------
+
+/// Status source of the host notices in Recent Events.
+const NETWORK_SOURCE: &str = "Twin network";
+/// Producer of malformed `[network]` entries in `RuntimeDiagnostics`.
+const NETWORK_PRODUCER: &str = "twin-network";
+const NETWORK_HOST_INVALID: &str = "TWIN_NETWORK_HOST_INVALID";
+
+/// Which list of `[network]` a command uses.
+#[derive(Clone, Copy)]
+enum HostList {
+    Fetch,
+    Page,
+}
+
+impl HostList {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Fetch => "fetch_hosts",
+            Self::Page => "page_hosts",
+        }
+    }
+
+    fn of(self, network: &lunco_twin::NetworkManifest) -> &[String] {
+        match self {
+            Self::Fetch => &network.fetch_hosts,
+            Self::Page => &network.page_hosts,
+        }
+    }
+}
+
+/// Allow `url` only if it is https and its host is declared by the Twin the
+/// caller acts for: the caller's own Twin for a Twin script, else the active
+/// Twin. The error names the host and the Twin.
+fn check_declared_host(
+    workspace: Option<&lunco_workspace::WorkspaceResource>,
+    caller: Option<u64>,
+    list: HostList,
+    url: &str,
+) -> Result<(), String> {
+    let Some(host) = https_host(url) else {
+        return Err(format!("only https URLs are allowed, not `{url}`"));
+    };
+    let twin = workspace.and_then(|workspace| match caller {
+        Some(raw) => workspace.twins().find(|(id, _)| id.raw() == raw),
+        None => workspace
+            .active_twin
+            .and_then(|id| workspace.twin(id).map(|twin| (id, twin))),
+    });
+    let Some((_, twin)) = twin else {
+        return Err(format!(
+            "`{host}` is not reachable: no open Twin declares network hosts for this caller"
+        ));
+    };
+    let manifest = twin.manifest.as_ref();
+    let name = manifest.map_or("(no twin.toml)", |manifest| manifest.name.as_str());
+    let hosts = manifest
+        .and_then(|manifest| manifest.network.as_ref())
+        .map(|network| list.of(network))
+        .unwrap_or_default();
+    if hosts
+        .iter()
+        .any(|declared| lunco_twin::NetworkManifest::is_host_name(declared) && declared == host)
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "host `{host}` is not declared in [network] {} of Twin `{name}`",
+        list.key()
+    ))
+}
+
+/// The host of an `https` URL, exactly as written.
+fn https_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    Some(rest.split(['/', '?', '#']).next().unwrap_or_default())
+}
+
+/// The `[network]` declarations already listed in Recent Events. Cleared with
+/// the scene, whose change also clears that history, so they are listed again.
+#[derive(Resource, Default)]
+struct NetworkNotices {
+    announced: Vec<(lunco_workspace::TwinId, lunco_twin::NetworkManifest)>,
+}
+
+impl lunco_core::SceneResource for NetworkNotices {
+    fn clear_scene(&mut self) {
+        self.announced.clear();
+    }
+}
+
+/// List each open Twin's declared hosts in Recent Events, and report entries
+/// that are not host names.
+fn announce_network_hosts(
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    mut notices: ResMut<NetworkNotices>,
+    status: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
+    findings: Option<ResMut<lunco_workspace::twin_findings::TwinFindings>>,
+) {
+    let Some(workspace) = workspace else {
+        return;
+    };
+    if !workspace.is_changed() && !notices.is_changed() {
+        return;
+    }
+    let declared = workspace
+        .twins()
+        .filter_map(|(id, twin)| {
+            let network = twin.manifest.as_ref()?.network.clone()?;
+            Some((id, twin.manifest.as_ref()?.name.clone(), network))
+        })
+        .collect::<Vec<_>>();
+    if let Some(mut findings) = findings {
+        let mut invalid = Vec::new();
+        for (id, _, network) in &declared {
+            for list in [HostList::Fetch, HostList::Page] {
+                for host in list.of(network) {
+                    if !lunco_twin::NetworkManifest::is_host_name(host) {
+                        invalid.push(lunco_workspace::twin_findings::TwinFinding {
+                            twin: *id,
+                            code: "twin-network-host-invalid".to_owned(),
+                            subject: host.clone(),
+                            message: format!(
+                                "twin.toml [network] {}: `{host}` is not a host name (a bare lower-case name such as `api.example.com`); it is ignored.",
+                                list.key()
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        findings.replace(NETWORK_PRODUCER, NETWORK_HOST_INVALID, invalid);
+    }
+    let Some(mut status) = status else {
+        return;
+    };
+    let mut announced = Vec::new();
+    for (id, name, network) in declared {
+        let entry = (id, network);
+        if !notices.announced.contains(&entry) {
+            let list = |hosts: &[String]| {
+                if hosts.is_empty() {
+                    "none".to_owned()
+                } else {
+                    hosts.join(", ")
+                }
+            };
+            status.push(
+                NETWORK_SOURCE,
+                lunco_status_core::status_bus::StatusLevel::Info,
+                format!(
+                    "Twin `{name}` may reach these hosts. Fetch: {}. Open pages: {}.",
+                    list(&entry.1.fetch_hosts),
+                    list(&entry.1.page_hosts)
+                ),
+            );
+        }
+        announced.push(entry);
+    }
+    if notices.announced != announced {
+        notices.announced = announced;
+    }
 }
 
 /// A Twin's watches end with it, before its names can be reused.
@@ -587,14 +759,6 @@ fn read_port(
 
 // --- JSON over HTTPS -------------------------------------------------------
 
-fn host_allowed(url: &str, hosts: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    hosts.split(',').any(|allowed| allowed.trim() == host)
-}
-
 fn value_of(json: serde_json::Value) -> TelemetryValue {
     use serde_json::Value;
     match json {
@@ -638,14 +802,11 @@ fn on_watch_json(
     trigger: On<WatchJson>,
     mut sources: ResMut<Sources>,
     active: Option<Res<ActiveCommandId>>,
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
 ) -> Result<Ack, String> {
     let command = trigger.event();
-    let hosts = std::env::var(HOSTS_ENV).unwrap_or_else(|_| DEFAULT_HOSTS.to_owned());
-    if !host_allowed(&command.url, &hosts) {
-        return Err(format!(
-            "only https URLs on these hosts are allowed: {hosts}"
-        ));
-    }
+    let caller = active.as_deref().and_then(calling_twin);
+    check_declared_host(workspace.as_deref(), caller, HostList::Fetch, &command.url)?;
     let (id, url) = (command.id.clone(), command.url.clone());
     let every = Duration::from_secs(command.every_s.max(60));
     let config = format!("{url} {}", command.every_s);
@@ -653,7 +814,7 @@ fn on_watch_json(
     // A repeated request comes from a script that started over and has no document,
     // so it is fetched at once rather than at the old watch's next turn.
     sources.stop(&name);
-    if let Some(stop) = sources.start(name, config, active.as_deref().and_then(calling_twin)) {
+    if let Some(stop) = sources.start(name, config, caller) {
         let sender = sources.sender.clone();
         std::thread::Builder::new()
             .name("json-watch".to_owned())
@@ -705,13 +866,14 @@ fn on_unwatch_json(trigger: On<UnwatchJson>, mut sources: ResMut<Sources>) -> Re
 }
 
 #[on_command(OpenWebPage)]
-fn on_open_web_page(trigger: On<OpenWebPage>) -> Result<Ack, String> {
+fn on_open_web_page(
+    trigger: On<OpenWebPage>,
+    active: Option<Res<ActiveCommandId>>,
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+) -> Result<Ack, String> {
     let url = &trigger.event().url;
-    if !host_allowed(url, PAGE_HOSTS) {
-        return Err(format!(
-            "only https pages on these hosts are allowed: {PAGE_HOSTS}"
-        ));
-    }
+    let caller = active.as_deref().and_then(calling_twin);
+    check_declared_host(workspace.as_deref(), caller, HostList::Page, url)?;
     webbrowser::open(url).map_err(|error| error.to_string())?;
     Ok(Ack::new(OpId::new()))
 }
@@ -842,19 +1004,58 @@ mod tests {
     }
 
     #[test]
-    fn fetches_only_from_allowed_https_hosts() {
-        assert!(host_allowed(
-            "https://api.open-meteo.com/v1/forecast?x=1",
-            DEFAULT_HOSTS
-        ));
-        assert!(!host_allowed("http://api.open-meteo.com/v1", DEFAULT_HOSTS));
-        assert!(!host_allowed(
+    fn reaches_only_exactly_declared_https_hosts() {
+        let root = tempfile::tempdir().unwrap();
+        let mut manifest = lunco_twin::TwinManifest::new("Hosts");
+        manifest.network = Some(lunco_twin::NetworkManifest {
+            fetch_hosts: vec!["api.open-meteo.com".into(), "Not A Host".into()],
+            page_hosts: Vec::new(),
+        });
+        manifest
+            .write(&root.path().join(lunco_twin::MANIFEST_FILENAME))
+            .unwrap();
+        let lunco_twin::TwinMode::Twin(opened) = lunco_twin::TwinMode::open(root.path()).unwrap()
+        else {
+            panic!("expected a Twin");
+        };
+        let mut workspace = lunco_workspace::WorkspaceResource::default();
+        let twin = workspace.add_twin(opened);
+        workspace.active_twin = Some(twin);
+        let check = |caller, list, url| check_declared_host(Some(&workspace), caller, list, url);
+        assert_eq!(
+            check(None, HostList::Fetch, "https://api.open-meteo.com/v1?x=1"),
+            Ok(())
+        );
+        assert_eq!(
+            check(
+                Some(twin.raw()),
+                HostList::Fetch,
+                "https://api.open-meteo.com/v1"
+            ),
+            Ok(())
+        );
+        for url in [
+            "http://api.open-meteo.com/v1",
             "https://api.open-meteo.com.evil.test/",
-            DEFAULT_HOSTS
-        ));
-        assert!(!host_allowed(
             "https://user@evil.test/api.open-meteo.com",
-            DEFAULT_HOSTS
-        ));
+            "https://api.open-meteo.com:8443/v1",
+            "https://Not A Host/",
+        ] {
+            assert!(check(None, HostList::Fetch, url).is_err(), "{url}");
+        }
+        let error = check(None, HostList::Page, "https://api.open-meteo.com/").unwrap_err();
+        assert!(
+            error.contains("`api.open-meteo.com`") && error.contains("page_hosts"),
+            "{error}"
+        );
+        // A script of another Twin is held to its own (unknown here) Twin.
+        assert!(
+            check(
+                Some(twin.raw() + 1),
+                HostList::Fetch,
+                "https://api.open-meteo.com/"
+            )
+            .is_err()
+        );
     }
 }

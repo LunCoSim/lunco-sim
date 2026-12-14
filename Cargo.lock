@@ -8894,9 +8894,12 @@ dependencies = [
  "lunco-command-contracts",
  "lunco-core",
  "lunco-port-core",
+ "lunco-status-core",
  "lunco-telemetry-core",
+ "lunco-twin",
  "lunco-workspace",
  "serde_json",
+ "tempfile",
  "ureq",
  "webbrowser",
 ]

@@ -1300,13 +1300,14 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `OpenWebPage`
 
- Open a page in the user's web browser.
+ Open a page in the user's web browser. The URL must be `https` on a host the
+ Twin declares in `twin.toml` `[network] page_hosts`.
 
 - *defined in:* `crates/lunco-hardware/src/external.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `url` | `String` |   |
+| `url` | `String` |  `https` URL on a declared page host. |
 
 #### `UnwatchJson`
 
@@ -1330,14 +1331,15 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `WatchJson`
 
- Fetch a JSON document now and then every `every_s` seconds.
+ Fetch a JSON document now and then every `every_s` seconds. The URL must
+ be `https` on a host the Twin declares in `twin.toml` `[network] fetch_hosts`.
 
 - *defined in:* `crates/lunco-hardware/src/external.rs`
 
 | Field | Type | Description |
 |---|---|---|
 | `id` | `String` |  Name carried by the `fetch.json` events of this watch. |
-| `url` | `String` |   |
+| `url` | `String` |  `https` URL on a declared fetch host. |
 | `every_s` | `u64` |   |
 
 #### `WatchModbus`

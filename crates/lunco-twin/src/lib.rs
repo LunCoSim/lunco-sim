@@ -75,9 +75,9 @@ pub use error::TwinError;
 pub use file_kind::{FileEntry, FileKind};
 pub use manifest::{
     ComponentManifest, DEFAULT_SCENE_GLOBS, JournalManifest, MANIFEST_FILENAME, ModelicaExternal,
-    ModelicaManifest, NativePluginManifest, RESULTS_DIR_NAME, SysmlManifest, TwinChildRef,
-    TwinManifest, TwinSettingValue, UsdManifest, VerificationCase, VerificationManifest,
-    glob_matches,
+    ModelicaManifest, NativePluginManifest, NetworkManifest, RESULTS_DIR_NAME, SysmlManifest,
+    TwinChildRef, TwinManifest, TwinSettingValue, UsdManifest, VerificationCase,
+    VerificationManifest, glob_matches,
 };
 pub use requirements::{TwinRequirementProblem, check_twin_requirements};
 pub use settings_schema::{
@@ -1448,6 +1448,7 @@ version = "0.1.0"
             native_plugins: Vec::new(),
             settings: Default::default(),
             requires: Default::default(),
+            network: None,
         };
         twin.promote_to_twin(manifest).unwrap();
         assert!(twin.has_manifest());

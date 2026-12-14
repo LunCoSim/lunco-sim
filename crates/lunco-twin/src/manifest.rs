@@ -168,6 +168,42 @@ pub struct TwinManifest {
     /// means nothing is checked.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub requires: BTreeMap<String, String>,
+
+    /// Network hosts this Twin may reach (`[network]`). Absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<NetworkManifest>,
+}
+
+/// The `[network]` section of `twin.toml`: the hosts the Twin's scripts may
+/// reach, each a bare lower-case host name (`api.open-meteo.com`). Only
+/// `https` URLs whose host is listed exactly are allowed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct NetworkManifest {
+    /// Hosts `WatchJson` may fetch JSON from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fetch_hosts: Vec<String>,
+    /// Hosts whose pages `OpenWebPage` may open in the user's browser.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_hosts: Vec<String>,
+}
+
+impl NetworkManifest {
+    /// Whether `host` is a bare lower-case host name: labels of `a-z`, `0-9`
+    /// and inner `-`, joined by single dots. A scheme, port, path or user
+    /// name is not a host and is refused.
+    pub fn is_host_name(host: &str) -> bool {
+        !host.is_empty()
+            && host.len() <= 253
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                    })
+            })
+    }
 }
 
 /// A scalar value persisted in a Twin's generic `[settings]` map.
@@ -430,6 +466,7 @@ impl TwinManifest {
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
             requires: BTreeMap::new(),
+            network: None,
         }
     }
 
@@ -625,6 +662,7 @@ mod tests {
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
             requires: BTreeMap::new(),
+            network: None,
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         let parsed: TwinManifest = toml::from_str(&text).unwrap();
@@ -688,6 +726,10 @@ mod tests {
                 ("mission.name".into(), TwinSettingValue::Text("demo".into())),
             ]),
             requires: BTreeMap::from([("engine".into(), "0.6.0".into())]),
+            network: Some(NetworkManifest {
+                fetch_hosts: vec!["api.open-meteo.com".into()],
+                page_hosts: vec!["www.openstreetmap.org".into()],
+            }),
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         let parsed: TwinManifest = toml::from_str(&text).unwrap();
@@ -713,6 +755,7 @@ mod tests {
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
             requires: BTreeMap::new(),
+            network: None,
         };
         let temp = tempfile::tempdir().expect("temporary manifest directory");
         let path = temp.path().join("twin.toml");
@@ -931,6 +974,26 @@ uuid = "{id}"
     }
 
     #[test]
+    fn network_hosts_are_bare_host_names() {
+        for host in ["api.open-meteo.com", "localhost", "a-1.example"] {
+            assert!(NetworkManifest::is_host_name(host), "{host}");
+        }
+        for host in [
+            "",
+            "https://api.open-meteo.com",
+            "api.open-meteo.com/v1",
+            "api.open-meteo.com:443",
+            "user@example.com",
+            "Example.com",
+            "-a.example",
+            "a..example",
+            "*.example.com",
+        ] {
+            assert!(!NetworkManifest::is_host_name(host), "{host}");
+        }
+    }
+
+    #[test]
     fn new_mints_uuid_and_current_schema_version() {
         let m = TwinManifest::new("fresh");
         assert_eq!(m.name, "fresh");
@@ -963,6 +1026,7 @@ uuid = "{id}"
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
             requires: BTreeMap::new(),
+            network: None,
         };
         let minted = bare.ensure_uuid();
         assert!(bare.uuid == Some(minted));
