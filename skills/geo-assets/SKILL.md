@@ -91,6 +91,39 @@ an error. A window cannot be combined with an archive or `extract`. A pinned
 `sha256` is the digest of the installed window. A Twin script can declare the
 same entry at runtime with `declare_dataset`.
 
+One acquisition rarely covers a whole area: tiles end and clouds hide ground.
+A `composite` entry merges other rasters onto one WGS84 geographic grid
+instead of downloading. Each cell takes the first source in the list that has
+a valid value there. A value is invalid outside the source, over its no-data,
+or where its `classes` band holds one of its `mask_classes`. Tiles of one day
+listed together join, and the cells they leave unseen fall through to the next
+date. Sources are paths in the owning cache, as `dest` is, or `twin:/<path>` in
+the Twin; they must already be on disk, and no network is used:
+
+```toml
+[red_composite]
+name = "Red, May tiles then August"
+url = ""
+dest = "composites/red.tif"
+composite = { min_lat = 45.243, min_lon = 20.390, max_lat = 45.257, max_lon = 20.413, width = 180, height = 160, filter = "nearest", sources = [
+  { band = "imagery/S2_20250512_W_B04.tif", classes = "imagery/S2_20250512_W_SCL.tif", mask_classes = [3, 8, 9, 10], label = "2025-05-12", attribution = "Copernicus Sentinel-2 data 2025" },
+  { band = "imagery/S2_20250512_E_B04.tif", classes = "imagery/S2_20250512_E_SCL.tif", mask_classes = [3, 8, 9, 10], label = "2025-05-12", attribution = "Copernicus Sentinel-2 data 2025" },
+  { band = "imagery/S2_20250803_B04.tif", label = "2025-08-03", attribution = "Copernicus Sentinel-2 data 2025" },
+] }
+```
+
+Cells are sampled at their own centres from the grid's edges, so the grid
+need not line up with any source's pixels. `filter` is `bilinear` by default
+and `nearest` for classes. The composite is a Float32 EPSG:4326 GeoTIFF whose
+`GDAL_METADATA` holds the report: `composite_cells`,
+`composite_missing_cells`, `source_<i>_label`, `source_<i>_band`,
+`source_<i>_cells`, `source_<i>_attribution` and the combined `attribution`.
+`LoadRasterLayer` on its `artifact_uri` exposes them as the layer's `metadata`.
+A marker beside the file holds a digest of the declaration, so a request
+reuses the cached composite offline and a changed source list or grid rebuilds
+it. Every source must be on the WGS84 ellipsoid. The grid is at most 8192²
+cells. `assets/scenarios/tests/raster_composite.rhai` is the gate.
+
 ## Quick commands (run from this repo's root)
 
 ```bash

@@ -51,6 +51,10 @@ pub struct AssetEntry {
     /// `url`, through HTTP byte ranges, and store it as a GeoTIFF at `dest`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<GeoWindow>,
+    /// Build the artifact by merging other rasters onto one grid instead of
+    /// downloading: `url` stays empty and no network is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composite: Option<CompositeSpec>,
     /// Optional native post-processing declaration.
     #[serde(default)]
     pub process: Option<ProcessConfig>,
@@ -204,6 +208,106 @@ pub struct GeoWindow {
     pub max_lon: f64,
 }
 
+/// A raster composite: an ordered source list merged onto a WGS84 geographic
+/// grid. Each cell takes the first source with a valid value there, so tiles
+/// of one acquisition listed together join and cells they leave unseen fall
+/// through to the next acquisition. The order and the masks are the caller's
+/// policy.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompositeSpec {
+    /// Southern edge, degrees north.
+    pub min_lat: f64,
+    /// Western edge, degrees east.
+    pub min_lon: f64,
+    /// Northern edge, degrees north.
+    pub max_lat: f64,
+    /// Eastern edge, degrees east.
+    pub max_lon: f64,
+    /// Cells per row.
+    pub width: u32,
+    /// Rows.
+    pub height: u32,
+    /// `"bilinear"` (default) or `"nearest"` for the band values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
+    /// Sources, first choice first.
+    pub sources: Vec<CompositeSource>,
+}
+
+/// One composite source.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompositeSource {
+    /// GeoTIFF band: a path in the owning cache, as `dest` is, or
+    /// `twin:/<path>` in the declaring Twin.
+    pub band: String,
+    /// Optional class band (Sentinel-2 SCL) at the same kind of path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classes: Option<String>,
+    /// Class values that mark a cell unseen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mask_classes: Vec<u32>,
+    /// The acquisition this source belongs to (its date), reported back.
+    pub label: String,
+    /// Credit line of the source data, carried into the composite.
+    #[serde(default)]
+    pub attribution: String,
+}
+
+impl CompositeSpec {
+    /// Digest of the declaration; an installed composite is current only
+    /// while its marker holds this value.
+    pub fn digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let text = toml::to_string(self).unwrap_or_default();
+        Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    fn validate(&self, key: &str, entry: &AssetEntry) -> std::io::Result<()> {
+        let invalid = |message: String| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("dataset '{key}': {message}"),
+            ))
+        };
+        if !entry.url.is_empty()
+            || entry.window.is_some()
+            || entry.extract.is_some()
+            || entry.process.is_some()
+        {
+            return invalid(
+                "a composite is built from its sources: leave `url` empty and declare no window, extract or process".into(),
+            );
+        }
+        if entry.dest.is_none() {
+            return invalid("a composite needs a `dest`".into());
+        }
+        if self.sources.is_empty() {
+            return invalid("a composite needs at least one source".into());
+        }
+        if !matches!(self.filter.as_deref(), None | Some("bilinear" | "nearest")) {
+            return invalid("a composite `filter` is `bilinear` or `nearest`".into());
+        }
+        for (index, source) in self.sources.iter().enumerate() {
+            if source.band.trim().is_empty() || source.label.trim().is_empty() {
+                return invalid(format!(
+                    "composite source {index} needs a `band` and a `label`"
+                ));
+            }
+            if source.mask_classes.is_empty() != source.classes.is_none() {
+                return invalid(format!(
+                    "composite source {index}: `mask_classes` and `classes` go together"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Typed catalog projection supplied by the application policy.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AssetCatalog {
@@ -216,6 +320,9 @@ impl AssetCatalog {
     /// Validate native recipe topology before admitting operations.
     pub fn validate(&self) -> std::io::Result<()> {
         for (key, entry) in &self.assets {
+            if let Some(composite) = &entry.composite {
+                composite.validate(key, entry)?;
+            }
             if entry.window.is_some()
                 && (entry.extract.is_some() || archive_extension(&entry.url).is_some())
             {
@@ -295,6 +402,12 @@ pub fn entry_artifact_path(
         Some(process) => process_output_path(process, Some(cache_root), twin_root),
         None => entry_dest_path(entry, Some(cache_root)),
     }
+}
+
+/// Marker beside an installed composite holding its declaration digest.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn composite_marker_path(destination: &Path) -> PathBuf {
+    install_marker_path(destination, false, "composite")
 }
 
 /// Path of a version marker stored beside an installed destination.
@@ -386,6 +499,11 @@ pub(crate) fn hash_file_into(path: &Path, hasher: &mut sha2::Sha256) -> std::io:
 /// Check a non-processed destination against its manifest integrity contract.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn installed_destination_present(entry: &AssetEntry, destination: &Path) -> bool {
+    if let Some(composite) = &entry.composite {
+        return destination.is_file()
+            && std::fs::read_to_string(composite_marker_path(destination))
+                .is_ok_and(|digest| digest.trim() == composite.digest());
+    }
     let expects_directory = is_archive_url(&entry.url) && entry.extract.is_none();
     if expects_directory != destination.is_dir() {
         return false;

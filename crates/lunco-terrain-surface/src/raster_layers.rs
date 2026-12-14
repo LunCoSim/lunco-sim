@@ -203,7 +203,9 @@ fn finish_raster_layers(mut layers: ResMut<RasterLayers>) {
 /// params: `{ layer: string, points?: [[lat, lon], ...], filter?: "bilinear" |
 /// "nearest" }` with at most 65536 points in degrees of the raster's own datum;
 /// `filter` defaults to `bilinear`, use `nearest` for class maps · returns
-/// `{ layer, state, error, source, unit, width, height, values }`, where `state`
+/// `{ layer, state, error, source, unit, width, height, metadata, values }`,
+/// where `metadata` maps the raster's `GDAL_METADATA` items (a composite's
+/// report) to their text, and `state`
 /// is `loading`, `ready` or `failed` and `values` holds the value under each
 /// point (`()` outside the raster, over no-data, or until the layer is ready).
 pub struct RasterLayerProvider;
@@ -271,6 +273,14 @@ impl ApiQueryProvider for RasterLayerProvider {
             RasterLayerState::Ready(raster) => ("ready", None, Some(raster)),
             RasterLayerState::Failed(error) => ("failed", Some(error.clone()), None),
         };
+        let metadata = ApiValue::Map(
+            raster
+                .map(|raster| raster.metadata())
+                .unwrap_or_default()
+                .iter()
+                .map(|(name, value)| (name.clone(), ApiValue::Str(value.clone())))
+                .collect(),
+        );
         let values: Vec<Option<f64>> = points
             .iter()
             .map(|&(lat, lon)| raster.and_then(|raster| raster.sample(lat, lon, filter)))
@@ -283,6 +293,7 @@ impl ApiQueryProvider for RasterLayerProvider {
             "unit": layer.unit.clone(),
             "width": raster.map(|raster| raster.width() as i64),
             "height": raster.map(|raster| raster.height() as i64),
+            "metadata": metadata,
             "values": values,
         })))
     }

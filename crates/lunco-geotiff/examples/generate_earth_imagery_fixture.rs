@@ -12,7 +12,10 @@
 //! Two acquisitions describe the same four parcels: spring (cloud over the
 //! south-east parcel, SCL class 9) and late summer (wheat harvested,
 //! maize at full canopy, no cloud). `S2_OFFSITE_B04.tif` lies 30 km east of
-//! the site, for the no-overlap case. Values are synthetic and deterministic.
+//! the site, for the no-overlap case. `S2_20250512_{W,E}_<band>.tif` split the
+//! spring pass into two same-day tiles: each holds its half of the field
+//! (west of the centre, or from the centre east) and declares DN 0, the L2A
+//! no-data value, over the other half. Values are synthetic and deterministic.
 //!
 //! ```text
 //! cargo run -p lunco-geotiff --example generate_earth_imagery_fixture -- \
@@ -79,14 +82,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             write_band(
                 &root.join(format!("imagery/S2_{date}_{band}.tif")),
                 center,
+                None,
                 |east, north| field.sample(band, east, north),
             )?;
         }
     }
+    let spring = Field {
+        parcels: SPRING,
+        cloud: true,
+    };
+    for (tile, west) in [("W", true), ("E", false)] {
+        for band in ["B04", "B08", "SCL"] {
+            write_band(
+                &root.join(format!("imagery/S2_20250512_{tile}_{band}.tif")),
+                center,
+                Some(0),
+                |east, north| {
+                    if (east < 0.0) == west {
+                        spring.sample(band, east, north)
+                    } else {
+                        0
+                    }
+                },
+            )?;
+        }
+    }
     let offsite = [center[0] + 30_000.0, center[1]];
-    write_band(&root.join("imagery/S2_OFFSITE_B04.tif"), offsite, |_, _| {
-        reflectance_dn(0.1)
-    })?;
+    write_band(
+        &root.join("imagery/S2_OFFSITE_B04.tif"),
+        offsite,
+        None,
+        |_, _| reflectance_dn(0.1),
+    )?;
     Ok(())
 }
 
@@ -156,6 +183,7 @@ fn write_dem(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
 fn write_band(
     path: &Path,
     center: [f64; 2],
+    nodata: Option<u16>,
     value: impl Fn(f64, f64) -> u16,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let half = f64::from(BAND_PIXELS) * BAND_PIXEL_M / 2.0;
@@ -193,6 +221,12 @@ fn write_band(
         dir.write_tag(Tag::Unknown(TAG_GEO_ASCII_PARAMS), ascii.as_str())?;
     }
     dir.write_tag(Tag::Unknown(TAG_GEO_KEY_DIRECTORY), &directory[..])?;
+    if let Some(nodata) = nodata {
+        dir.write_tag(
+            Tag::Unknown(lunco_geotiff::GDAL_NODATA_TAG),
+            nodata.to_string().as_str(),
+        )?;
+    }
     image.write_data(&samples)?;
     Ok(())
 }

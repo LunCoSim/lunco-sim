@@ -45,6 +45,7 @@ pub struct GeoRaster {
     width: usize,
     height: usize,
     samples: Vec<f64>,
+    metadata: Vec<(String, String)>,
 }
 
 impl GeoRaster {
@@ -66,6 +67,7 @@ impl GeoRaster {
                 limit: max_samples,
             });
         }
+        let metadata = crate::composite::read_gdal_metadata(&mut decoder);
         let (width, height, samples) = crate::decode_gray_f64(Cursor::new(bytes))
             .map_err(|error| RasterError::Decode(error.to_string()))?;
         Ok(Self {
@@ -73,12 +75,18 @@ impl GeoRaster {
             width,
             height,
             samples,
+            metadata,
         })
     }
 
     /// The raster's projection and datum.
     pub fn source(&self) -> &SourceRaster {
         &self.source
+    }
+
+    /// The raster's `GDAL_METADATA` items, in order.
+    pub fn metadata(&self) -> &[(String, String)] {
+        &self.metadata
     }
 
     /// Samples per row.
@@ -101,7 +109,24 @@ impl GeoRaster {
         longitude_deg: f64,
         filter: SampleFilter,
     ) -> Option<f64> {
-        let [x, y] = self.source.pixel_at(latitude_deg, longitude_deg);
+        let [mut x, y] = self.source.pixel_at(latitude_deg, longitude_deg);
+        // A geographic column wraps eastward from the first pixel centre; the
+        // western half of the first column is a full turn back.
+        if matches!(self.source.projection, crate::RasterProjection::Geographic) {
+            let turn = 360.0 / self.source.pixel_size[0];
+            if x >= self.width as f64 - 0.5 && x - turn >= -0.5 {
+                x -= turn;
+            }
+        }
+        // Pixel centres are at integer coordinates, so a pixel's area reaches
+        // half a pixel past them: the raster covers `-0.5..width - 0.5`. The
+        // outer half pixel takes the edge pixel's value.
+        let inside = |v: f64, n: usize| v >= -0.5 && v < n as f64 - 0.5;
+        if !(inside(x, self.width) && inside(y, self.height)) {
+            return None;
+        }
+        let x = x.clamp(0.0, (self.width - 1) as f64);
+        let y = y.clamp(0.0, (self.height - 1) as f64);
         let value = reconstruct(&self.samples, self.width, self.height, x, y, filter);
         value.is_finite().then_some(value)
     }
@@ -171,8 +196,12 @@ mod tests {
         // No-data is no value, and bilinear leans on the neighbours that hold data.
         assert_eq!(raster.sample(7.5, 23.5, SampleFilter::Nearest), None);
         assert_eq!(raster.sample(7.5, 23.0, SampleFilter::Bilinear), Some(22.0));
+        // The outer half of an edge pixel is still that pixel.
+        assert_eq!(raster.sample(9.9, 20.1, SampleFilter::Bilinear), Some(0.0));
+        assert_eq!(raster.sample(7.1, 23.9, SampleFilter::Nearest), None);
         // Outside the raster.
         assert_eq!(raster.sample(20.0, 21.0, SampleFilter::Bilinear), None);
+        assert_eq!(raster.sample(9.5, 24.1, SampleFilter::Bilinear), None);
     }
 
     #[test]

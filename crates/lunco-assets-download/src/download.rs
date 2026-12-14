@@ -124,6 +124,18 @@ pub fn download_source(
         return Ok(());
     }
 
+    if let Some(composite) = &entry.composite {
+        return build_composite(
+            entry,
+            composite,
+            &dest,
+            dest_root,
+            &transfer_dir,
+            &policy,
+            &control,
+        );
+    }
+
     if !policy.allow_network {
         return Err(DownloadError::PolicyDenied(format!(
             "asset `{key}` is not installed and the download policy denies network access"
@@ -564,6 +576,146 @@ fn download_window(
     if entry.sha256.as_deref().unwrap_or("").is_empty() {
         println!("    sha256 = \"{hash}\"");
     }
+    Ok(())
+}
+
+/// Most cells a composite grid may hold, and most samples one source band
+/// may hold.
+#[cfg(not(target_arch = "wasm32"))]
+const COMPOSITE_CELL_LIMIT: u64 = 8192 * 8192;
+
+/// Resolve a composite source path: relative to the owning cache, as `dest`
+/// is, or `twin:/<path>` relative to the declaring Twin's root.
+#[cfg(not(target_arch = "wasm32"))]
+fn composite_source_path(
+    entry: &AssetEntry,
+    path: &str,
+    dest_root: Option<&Path>,
+) -> Result<std::path::PathBuf, DownloadError> {
+    let invalid = |message: String| DownloadError::InvalidDeclaration(message);
+    if let Some(relative) = path.strip_prefix("twin:/") {
+        let root = dest_root
+            .and_then(lunco_assets_core::twin_root_of_cache)
+            .ok_or_else(|| invalid(format!("`{path}` names a Twin file outside a Twin cache")))?;
+        let relative = Path::new(relative.trim_start_matches('/'));
+        if relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(invalid(format!("`{path}` must stay inside the Twin")));
+        }
+        return Ok(root.join(relative));
+    }
+    let mut source = entry.clone();
+    source.composite = None;
+    source.dest = Some(path.to_owned());
+    entry_dest_path(&source, dest_root).map_err(|error| invalid(format!("`{path}`: {error}")))
+}
+
+/// Merge the declared sources onto the composite grid and install the
+/// GeoTIFF at `dest`, its report as `GDAL_METADATA`, and a marker holding the
+/// declaration digest. Needs no network: every source must already be on disk.
+#[cfg(not(target_arch = "wasm32"))]
+fn build_composite(
+    entry: &AssetEntry,
+    spec: &lunco_assets_datasets::CompositeSpec,
+    dest: &Path,
+    dest_root: Option<&Path>,
+    transfer_dir: &Path,
+    policy: &DownloadPolicy,
+    control: &DownloadControl<'_>,
+) -> Result<(), DownloadError> {
+    println!(
+        "  ⧉ compositing {} from {} sources...",
+        entry.name,
+        spec.sources.len()
+    );
+    let read = |path: &str| -> Result<lunco_geotiff::GeoRaster, DownloadError> {
+        let file = composite_source_path(entry, path, dest_root)?;
+        let bytes = std::fs::read(&file).map_err(|error| {
+            DownloadError::ReadFailed(format!(
+                "composite source `{path}` ({}): {error}",
+                file.display()
+            ))
+        })?;
+        lunco_geotiff::GeoRaster::decode(&bytes, COMPOSITE_CELL_LIMIT).map_err(|error| {
+            DownloadError::InvalidDeclaration(format!("composite source `{path}`: {error}"))
+        })
+    };
+    let mut bands = Vec::with_capacity(spec.sources.len());
+    for source in &spec.sources {
+        let classes = source.classes.as_deref().map(read).transpose()?;
+        bands.push((read(&source.band)?, classes));
+    }
+    let inputs: Vec<lunco_geotiff::CompositeInput<'_>> = bands
+        .iter()
+        .zip(&spec.sources)
+        .map(|((band, classes), source)| lunco_geotiff::CompositeInput {
+            band,
+            classes: classes.as_ref(),
+            mask_classes: &source.mask_classes,
+        })
+        .collect();
+    let grid = lunco_geotiff::CompositeGrid {
+        min_lat: spec.min_lat,
+        min_lon: spec.min_lon,
+        max_lat: spec.max_lat,
+        max_lon: spec.max_lon,
+        width: spec.width,
+        height: spec.height,
+    };
+    let filter = match spec.filter.as_deref() {
+        Some("nearest") => lunco_geotiff::SampleFilter::Nearest,
+        _ => lunco_geotiff::SampleFilter::Bilinear,
+    };
+    let merged = lunco_geotiff::composite(&grid, &inputs, filter, COMPOSITE_CELL_LIMIT)
+        .map_err(|error| DownloadError::InvalidDeclaration(error.to_string()))?;
+    let mut metadata = vec![
+        (
+            "composite_sources".to_owned(),
+            spec.sources.len().to_string(),
+        ),
+        (
+            "composite_cells".to_owned(),
+            (u64::from(spec.width) * u64::from(spec.height)).to_string(),
+        ),
+        (
+            "composite_missing_cells".to_owned(),
+            merged.missing.to_string(),
+        ),
+    ];
+    let mut credits: Vec<&str> = Vec::new();
+    for (index, (source, cells)) in spec.sources.iter().zip(&merged.filled).enumerate() {
+        metadata.push((format!("source_{index}_label"), source.label.clone()));
+        metadata.push((format!("source_{index}_band"), source.band.clone()));
+        metadata.push((format!("source_{index}_cells"), cells.to_string()));
+        metadata.push((
+            format!("source_{index}_attribution"),
+            source.attribution.clone(),
+        ));
+        if !source.attribution.is_empty() && !credits.contains(&source.attribution.as_str()) {
+            credits.push(&source.attribution);
+        }
+    }
+    metadata.push(("attribution".to_owned(), credits.join("; ")));
+    let bytes = lunco_geotiff::write_geographic_band(&grid, &merged.samples, &metadata)
+        .map_err(|error| DownloadError::InvalidDeclaration(error.to_string()))?;
+    std::fs::create_dir_all(transfer_dir)
+        .map_err(|e| DownloadError::WriteFailed(transfer_dir.to_path_buf(), e.to_string()))?;
+    let staged = transfer_dir.join("composite.tif");
+    std::fs::write(&staged, &bytes)
+        .map_err(|e| DownloadError::WriteFailed(staged.clone(), e.to_string()))?;
+    let _stage = StagingPath::file(staged.clone());
+    install_staged_path(&staged, dest, None, None, policy, control)?;
+    let marker = lunco_assets_datasets::composite_marker_path(dest);
+    std::fs::write(&marker, spec.digest())
+        .map_err(|e| DownloadError::WriteFailed(marker.clone(), e.to_string()))?;
+    println!(
+        "  ✓ installed composite at {} ({} of {} cells missing)",
+        dest.display(),
+        merged.missing,
+        u64::from(spec.width) * u64::from(spec.height)
+    );
     Ok(())
 }
 
@@ -1612,6 +1764,7 @@ mod tests {
             auto: false,
             refresh_hours: None,
             window: None,
+            composite: None,
             process: None,
             bundle: Vec::new(),
             package_only: false,
@@ -1642,6 +1795,7 @@ mod tests {
             auto: false,
             refresh_hours: None,
             window: None,
+            composite: None,
             process: None,
             bundle: Vec::new(),
             package_only: false,
@@ -1683,6 +1837,7 @@ mod tests {
             auto: false,
             refresh_hours: None,
             window: None,
+            composite: None,
             process: None,
             bundle: Vec::new(),
             package_only: false,

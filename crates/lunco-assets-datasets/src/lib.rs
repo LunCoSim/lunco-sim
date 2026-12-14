@@ -13,16 +13,17 @@ mod plugin;
 mod registry;
 
 pub use manifest::{
-    AssetCatalog, AssetEntry, GeoWindow, PROCESS_PIPELINE_VERSION, ProcessConfig,
-    archive_extension, bake_stamp_path, dataset_cache_root, default_dem_pixel_scale_m,
-    entry_artifact_path, entry_dest_path, install_marker_path, process_output_path,
-    source_pool_path,
+    AssetCatalog, AssetEntry, CompositeSource, CompositeSpec, GeoWindow, PROCESS_PIPELINE_VERSION,
+    ProcessConfig, archive_extension, bake_stamp_path, dataset_cache_root,
+    default_dem_pixel_scale_m, entry_artifact_path, entry_dest_path, install_marker_path,
+    process_output_path, source_pool_path,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use manifest::{
-    BakeIdentity, bake_identity, bake_key, extracted_file_integrity_marker, file_digest,
-    installed_destination_present, pds_detached_label, prepared_cache_key, prepared_source_matches,
-    processed_output_present, source_cache_path, version_marker_path, write_leaf_receipt,
+    BakeIdentity, bake_identity, bake_key, composite_marker_path, extracted_file_integrity_marker,
+    file_digest, installed_destination_present, pds_detached_label, prepared_cache_key,
+    prepared_source_matches, processed_output_present, source_cache_path, version_marker_path,
+    write_leaf_receipt,
 };
 pub use plugin::{
     DatasetCatalogProvider, DatasetProvisioningActive, DatasetRegistryPlugin, declare_twin_dataset,

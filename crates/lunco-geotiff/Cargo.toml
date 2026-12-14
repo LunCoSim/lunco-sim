@@ -22,6 +22,9 @@ tiff = { workspace = true }
 # with its entries, or a missing ASCII terminator, yields a file that opens fine
 # and georeferences wrongly), and it had already been solved properly upstream.
 geotiff-core = "0.7"
+# GDAL_METADATA is XML; the workspace's XML reader/writer handles escaping and
+# attributes instead of a hand-rolled parser. Pure Rust, wasm-safe.
+quick-xml = "0.39"
 
 [lints]
 workspace = true

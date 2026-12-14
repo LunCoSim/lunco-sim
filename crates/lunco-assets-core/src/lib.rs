@@ -216,6 +216,12 @@ pub fn twin_cache_dir(twin_root: &std::path::Path) -> PathBuf {
     twin_root.join(TWIN_CACHE_DIR_NAME)
 }
 
+/// The Twin root whose default cache is `cache`, the inverse of
+/// [`twin_cache_dir`]; `None` for any other directory.
+pub fn twin_root_of_cache(cache: &std::path::Path) -> Option<&std::path::Path> {
+    (cache.file_name()? == TWIN_CACHE_DIR_NAME).then(|| cache.parent())?
+}
+
 /// Cross-platform temp directory for short-lived scratch files (panic
 /// logs, intermediate transcode output, extraction staging).
 ///

@@ -45,10 +45,15 @@ use geotiff_core::tags::{
 use tiff::encoder::{DirectoryEncoder, TiffKind};
 use tiff::tags::Tag;
 
+mod composite;
 mod crop;
 mod projection;
 mod raster;
 mod window;
+pub use composite::{
+    Composite, CompositeError, CompositeGrid, CompositeInput, GDAL_METADATA_TAG, composite,
+    read_gdal_metadata, write_geographic_band,
+};
 pub use crop::{CropError, CropLattice, SampleFilter};
 pub use projection::{
     Datum, RasterProjection, SourceRaster, equirectangular_geographic_offset,

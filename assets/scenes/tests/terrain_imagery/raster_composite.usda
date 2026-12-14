@@ -1,0 +1,28 @@
+#usda 1.0
+(
+    defaultPrim = "RasterComposite"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "RasterComposite" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 45.25
+    double lunco:anchor:lon = 20.4
+    double lunco:anchor:height = 78.0
+    double lunco:time:epochJd = 2460808.0
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/raster_composite.rhai@
+    }
+}
