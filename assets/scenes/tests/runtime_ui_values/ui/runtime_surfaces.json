@@ -1,0 +1,31 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "field-screen",
+      "title": "field-screen",
+      "namespace": "field-screen",
+      "template": "ui/screen.html",
+      "stylesheet": "ui/screen.css",
+      "interactive": true,
+      "bindings": {
+        "caption": { "source": "caption" },
+        "sown": { "source": "sown" },
+        "harvest": { "source": "harvest" },
+        "page_soil": { "source": "tab", "map": { "soil": "flex", "crops": "none" }, "css": true },
+        "page_crops": { "source": "tab", "map": { "soil": "none", "crops": "flex" }, "css": true },
+        "plan_display": { "source": "plan_open", "map": { "true": "flex", "false": "none" }, "css": true }
+      },
+      "data_sources": [
+        { "source": "crops", "key": "key" }
+      ],
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [20, 80],
+        "width": 360,
+        "height": 320
+      }
+    }
+  ]
+}

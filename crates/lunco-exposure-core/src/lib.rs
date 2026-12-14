@@ -9,3 +9,5 @@ pub use exposure::{
 
 pub mod port_readout;
 pub use port_readout::{PortReadoutRequest, PortReadouts};
+pub mod held;
+pub use held::{HeldProperties, HeldValues};

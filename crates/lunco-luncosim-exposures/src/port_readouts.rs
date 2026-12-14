@@ -9,16 +9,17 @@
 //! [`PortReadouts::missing`] and its property is withdrawn, so a stale value
 //! is never shown.
 //!
-//! A namespace that no producer presents (see `ExposureSurface::presented`)
-//! belongs to the readouts: the reader shows it while it carries a value and
-//! withdraws its presentation after the last one, so a surface made only of
-//! port bindings needs no projection policy. If another producer hides an
-//! owned namespace, the reader leaves its visibility to that producer.
+//! The values are held through [`HeldProperties`]: a projection that replaces
+//! the namespace gets them back without waiting for the next tick, and a
+//! namespace no producer presents is shown while it carries a readout, so a
+//! surface made only of port bindings needs no projection policy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use lunco_exposure_core::{EngineExposures, ExposureValue, PortReadoutRequest, PortReadouts};
+use lunco_exposure_core::{
+    EngineExposures, ExposureValue, HeldProperties, HeldValues, PortReadoutRequest, PortReadouts,
+};
 use lunco_port_core::ports::PortRegistry;
 use lunco_usd_bevy_scene::UsdPrimPath;
 use lunco_usd_bevy_scene::prim_index::UsdPrimIndex;
@@ -28,10 +29,9 @@ pub(crate) struct ReadoutState {
     revision: Option<u64>,
     tick: Option<u64>,
     root: Option<Entity>,
-    /// Properties this reader wrote, so a withdrawn request takes its value.
-    published: BTreeSet<(String, String)>,
-    /// Namespaces the reader created because no other producer publishes them.
-    owned: BTreeSet<String>,
+    /// The values of the last read, held in their namespaces.
+    values: HeldValues,
+    held: HeldProperties,
 }
 
 enum Reading {
@@ -88,79 +88,50 @@ pub(crate) fn publish_port_readouts(world: &mut World, mut state: Local<ReadoutS
     let root = world
         .get_resource::<lunco_core::SceneMountState>()
         .and_then(|mount| mount.active_root());
+    let disturbed = world
+        .get_resource::<EngineExposures>()
+        .is_some_and(|exposures| state.held.disturbed(exposures));
     if state.revision == Some(revision) && state.tick == tick && state.root == root {
+        // Nothing to read again; only put back values another producer
+        // replaced, such as a projection preparing the same namespace.
+        if disturbed {
+            let ReadoutState { held, values, .. } = &mut *state;
+            if let Some(mut exposures) = world.get_resource_mut::<EngineExposures>() {
+                held.apply(&mut exposures, values);
+            }
+        }
         return;
     }
     state.revision = Some(revision);
     state.tick = tick;
     state.root = root;
 
-    let requests: Vec<PortReadoutRequest> = readouts.requests().iter().cloned().collect();
     let registry = world.get_resource::<PortRegistry>().cloned();
-    let readings: Vec<(PortReadoutRequest, Reading)> = requests
-        .into_iter()
-        .map(|request| {
-            let reading = match &registry {
-                Some(registry) => read(world, registry, root, &request),
-                None => Reading::Missing("no port registry is installed".to_owned()),
-            };
-            (request, reading)
-        })
-        .collect();
-
+    let mut values = HeldValues::new();
     let mut missing = BTreeMap::new();
-    let mut published = BTreeSet::new();
-    if let Some(mut exposures) = world.get_resource_mut::<EngineExposures>() {
-        for (request, reading) in &readings {
-            let key = (request.namespace.clone(), request.property.clone());
-            match reading {
-                Reading::Value(text) => {
-                    let current = exposures.surfaces.get(&request.namespace);
-                    let presented = current.is_some_and(|surface| surface.presented);
-                    let shown = current.is_some_and(|surface| surface.visible);
-                    if state.owned.contains(&request.namespace) {
-                        if presented && !shown {
-                            // Another producer hid it: that producer decides.
-                            state.owned.remove(&request.namespace);
-                        }
-                    } else if !presented {
-                        state.owned.insert(request.namespace.clone());
-                    }
-                    if state.owned.contains(&request.namespace) {
-                        exposures.writer(&request.namespace).visible(true);
-                    }
-                    exposures
-                        .writer(&request.namespace)
-                        .property(&request.property, ExposureValue::Text(text.clone()));
-                    published.insert(key);
-                }
-                Reading::NoSample => {}
-                Reading::Missing(reason) => {
-                    missing.insert(request.clone(), reason.clone());
-                }
+    for request in readouts.requests() {
+        let reading = match &registry {
+            Some(registry) => read(world, registry, root, request),
+            None => Reading::Missing("no port registry is installed".to_owned()),
+        };
+        match reading {
+            Reading::Value(text) => {
+                values.insert(
+                    (request.namespace.clone(), request.property.clone()),
+                    ExposureValue::Text(text),
+                );
             }
-        }
-        for (namespace, property) in state.published.difference(&published) {
-            if exposures.surfaces.contains_key(namespace) {
-                exposures.writer(namespace).remove_property(property);
+            Reading::NoSample => {}
+            Reading::Missing(reason) => {
+                missing.insert(request.clone(), reason);
             }
-        }
-        let carrying: BTreeSet<&String> =
-            published.iter().map(|(namespace, _)| namespace).collect();
-        let retired: Vec<String> = state
-            .owned
-            .iter()
-            .filter(|namespace| !carrying.contains(namespace))
-            .cloned()
-            .collect();
-        for namespace in retired {
-            if exposures.surfaces.contains_key(&namespace) {
-                exposures.writer(&namespace).withdraw_presentation();
-            }
-            state.owned.remove(&namespace);
         }
     }
-    state.published = published;
+    state.values = values;
+    let ReadoutState { held, values, .. } = &mut *state;
+    if let Some(mut exposures) = world.get_resource_mut::<EngineExposures>() {
+        held.apply(&mut exposures, values);
+    }
 
     let mut readouts = world.resource_mut::<PortReadouts>();
     if readouts.missing != missing {

@@ -25,7 +25,12 @@ mod accessibility;
 mod diagnostics;
 mod select;
 mod ui_probe;
+mod values;
 pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDiagnostics};
+pub use values::{
+    ClearRuntimeUiValues, InspectRuntimeUiValues, RuntimeUiValue, RuntimeUiValues,
+    SetRuntimeUiValues,
+};
 
 use bevy::ecs::entity::EntityHashSet;
 use bevy::input::mouse::MouseScrollPixelsPerLine;
@@ -2380,6 +2385,7 @@ impl Plugin for RuntimeUiPlugin {
         accessibility::install(app);
         select::install(app);
         ui_probe::install(app);
+        values::install(app);
         app.add_systems(Startup, register_runtime_hud_menu)
             .add_observer(set_runtime_hud_visibility)
             .add_observer(set_all_runtime_hud_visibility)
@@ -2961,13 +2967,34 @@ impl RuntimeUiManifestState {
             .map(Option::flatten)
     }
 
+    /// Whether a workspace surface or page of the composed manifest uses
+    /// `namespace`; `None` before any manifest layer is known.
+    fn declares_namespace(
+        &self,
+        selected: Option<TwinId>,
+        namespace: &str,
+    ) -> Result<Option<bool>, String> {
+        self.resolve_manifest(selected, |manifest| {
+            manifest.surfaces.iter().any(|surface| {
+                surface.owner == RuntimeUiSurfaceOwner::Workspace
+                    && (surface.namespace == namespace
+                        || surface.workspace.as_ref().is_some_and(|workspace| {
+                            workspace
+                                .pages
+                                .iter()
+                                .any(|page| page.namespace == namespace)
+                        }))
+            })
+        })
+    }
+
     fn find_data_source(
         &self,
         selected: Option<TwinId>,
         namespace: &str,
         source: &str,
     ) -> Result<Option<Option<String>>, String> {
-        let resolve = |manifest: &RuntimeUiManifest| {
+        self.resolve_manifest(selected, |manifest| {
             manifest.surfaces.iter().find_map(|surface| {
                 if surface.owner != RuntimeUiSurfaceOwner::Workspace {
                     return None;
@@ -3006,14 +3033,23 @@ impl RuntimeUiManifestState {
                     })
                 })
             })
-        };
+        })
+    }
+
+    /// Answer `resolve` from the manifest composed for `selected`: the mounted
+    /// one, or for early Twin publication the same composition as retained
+    /// roots. `None` while no layer for it is known.
+    fn resolve_manifest<T>(
+        &self,
+        selected: Option<TwinId>,
+        resolve: impl Fn(&RuntimeUiManifest) -> T,
+    ) -> Result<Option<T>, String> {
         if self.selected == selected
             && let Some(manifest) = &self.manifest
         {
             return Ok(Some(resolve(manifest)));
         }
 
-        // Early Twin publication uses the same composition as retained roots.
         let app = self.scopes.get(&None);
         if app.is_none() && !selected.is_some_and(|id| self.scopes.contains_key(&Some(id))) {
             return Ok(None);

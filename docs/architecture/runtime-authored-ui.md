@@ -572,6 +572,23 @@ bridge tries every exposure property against a template property with the same
 name. This is convenient for small surfaces, but explicit bindings are easier
 to review when a capability is shared by several interfaces.
 
+#### Script-owned screen values
+
+`SetRuntimeUiValues { namespace, values }` stores typed screen values
+(`RuntimeUiValue::Text`, `Number`, `Bool`, `Timestamp { utc, format }`) for a
+namespace the active Twin's manifest declares; `InspectRuntimeUiValues` reads
+them back typed and `ClearRuntimeUiValues` removes them. `RuntimeUiValues` in
+`lunco-workbench-runtime-ui` owns them for the Twin that set them: they survive
+a scene reload, are not shown while another Twin is active and are dropped on
+`TwinClosed`. A timestamp is validated as RFC 3339, kept as a UTC instant and
+shown through its strftime format. The publisher writes them into
+`EngineExposures` through `lunco_exposure_core::HeldProperties`, so a surface
+binds them like any property, a projection that replaces the namespace gets them
+back at once, and a namespace no producer presents is shown while it holds a
+value. Nothing reaches Modelica, USD or the simulation clock. A surface with no
+other producer is reported unbound only after the scene's programs have had one
+simulation tick to publish.
+
 #### Port bindings
 
 A binding with `port` shows one port of one prim without a projection policy.
@@ -700,7 +717,9 @@ material, or other domain policy into Rust.
 
 `<select>` is a form field whose choices come from a published data source. Put
 `tag:ui_form`, `tag:ui_field`, `tag:ui_source` and `tag:ui_placeholder` on it;
-source rows carry `key` and `label`. Choosing a row stores its key as the form
+source rows carry `key` and `label`. A form exists once the Twin publishes it
+with `SetRuntimeUiFormValues`; until then inputs do not attach and a choice is
+not stored (a warning names the form). Choosing a row stores its key as the form
 value and, with `tag:ui_action`, emits that action with the select's tags, `key`
 and the form's fields. The list is drawn with retained nodes and styled by the
 surface's stylesheet through `select`, `select-label`, `select-chevron`,

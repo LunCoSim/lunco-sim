@@ -190,20 +190,35 @@ fn mounted_namespace<'a>(
 
 /// The scene facts that decide whether a missing producer is a fault.
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct SceneSettlement<'w> {
+pub(crate) struct SceneSettlement<'w, 's> {
     scene: Option<Res<'w, lunco_core::SceneMountState>>,
     transition: Option<Res<'w, lunco_core::SceneTransitionCoordinator>>,
     refresh: Option<Res<'w, lunco_exposure_core::ExposureRefresh>>,
     readiness: Option<Res<'w, lunco_readiness::ReadinessRegistry>>,
+    tick: Option<Res<'w, lunco_core_runtime::SimTick>>,
+    /// The simulation tick at which the scene was first seen committed.
+    committed_at: Local<'s, Option<u64>>,
 }
 
-impl SceneSettlement<'_> {
+impl SceneSettlement<'_, '_> {
     /// A Twin surface's namespace appears when the exposure owner projects
-    /// the scene's surface prims, and a port it binds when the scene projects
-    /// its prim. Until the scene transition has committed, the scene is
-    /// mounted, its exposures are published once and no readiness work is
-    /// pending, absence is not yet a fault.
-    fn settled(&self) -> bool {
+    /// the scene's surface prims or a scene program publishes it, and a port
+    /// it binds when the scene projects its prim. Absence is a fault only once
+    /// the scene transition has committed, the scene is mounted, its exposures
+    /// are published once, no readiness work is pending and the scene's
+    /// programs have had one simulation tick to publish.
+    fn settled(&mut self) -> bool {
+        if !self.committed() {
+            *self.committed_at = None;
+            return false;
+        }
+        let Some(tick) = self.tick.as_ref().map(|tick| tick.0) else {
+            return true;
+        };
+        tick > *self.committed_at.get_or_insert(tick)
+    }
+
+    fn committed(&self) -> bool {
         self.scene
             .as_ref()
             .is_some_and(|scene| scene.active_root().is_some())
@@ -228,7 +243,7 @@ pub(crate) fn reconcile_runtime_ui_surface_diagnostics(
     manifest_state: Res<RuntimeUiManifestState>,
     exposures: Res<EngineExposures>,
     workspace: Option<Res<WorkspaceResource>>,
-    settlement: SceneSettlement,
+    mut settlement: SceneSettlement,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut seen: Local<Option<(u64, Option<u64>, bool)>>,
 ) {
@@ -493,7 +508,7 @@ pub(crate) fn sync_runtime_ui_port_readouts(
     readouts: Option<ResMut<lunco_exposure_core::PortReadouts>>,
     mut owners: ResMut<RuntimeUiPortReadoutOwners>,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
-    settlement: SceneSettlement,
+    mut settlement: SceneSettlement,
     mut was_settled: Local<bool>,
 ) {
     let Some(mut readouts) = readouts else {

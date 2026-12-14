@@ -119,6 +119,33 @@ input visualisation, and window preferences in `lunco-settings`. Missing Twin
 keys use the surface's authored default, so Rust does not grow a field for
 each new preference.
 
+## Where UI state lives
+
+Keep screen state out of Modelica and USD. A panel model whose inputs only feed
+a screen couples the screen to the solver: an undeclared input stops the
+simulation. Choose the owner by what the value is:
+
+| State | Owner | API |
+|---|---|---|
+| Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
+| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm` |
+| Option lists and rows | Twin data source | `SetRuntimeUiDataSource` |
+| A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
+| A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
+
+Screen values are typed, never JSON: from Rhai pass
+`#{ Text: "soil" }`, `#{ Number: 4.25 }`, `#{ Bool: true }` or
+`#{ Timestamp: #{ utc: "2026-04-02T06:30:00+02:00", format: "%d %b %Y" } }`.
+A timestamp is stored as its UTC instant and shown through the strftime format
+(empty shows RFC 3339). Bind a value like any exposure property; `map` with
+`css: true` turns a tab name or a boolean into `display` for a page or form.
+The namespace must be one the active Twin's manifest declares; a malformed name,
+time or format rejects the whole write. Values survive a scene reload, are never
+shown for another Twin and are dropped on `TwinClosed`. A screen action is
+handled in Rhai (`runtime.ui.action`) and only sets values, so opening a
+dropdown or switching a tab never touches the simulation.
+`assets/scenarios/tests/runtime_ui_values.rhai` is the reference test.
+
 ## User visibility
 
 **View → HUDs** separates **Built-in HUDs** from **Twin HUDs**. An application

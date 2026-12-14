@@ -6,6 +6,7 @@ license.workspace = true
 description = "Reusable HUI/Flair runtime-authored surface presentation for LunCoSim hosts"
 
 [dependencies]
+chrono = { workspace = true }
 accesskit = { workspace = true }
 bevy_ui_widgets = { workspace = true }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
@@ -13,6 +14,7 @@ lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-core = { path = "../lunco-core" }
+lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-controller = { path = "../lunco-controller" }
 bevy = { workspace = true, features = [
     "bevy_asset",

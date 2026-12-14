@@ -1,0 +1,25 @@
+<template>
+  <property name="caption">waiting</property>
+  <property name="sown">waiting</property>
+  <property name="harvest">waiting</property>
+  <property name="page_soil">flex</property>
+  <property name="page_crops">none</property>
+  <property name="plan_display">none</property>
+  <node id="screen-root">
+    <text id="screen-caption">{caption}</text>
+    <node id="screen-tabs">
+      <button id="tab-soil" on_press="runtime_ui_authored_action" tag:action="screen.tab" tag:tab="soil"><text>Soil</text></button>
+      <button id="tab-crops" on_press="runtime_ui_authored_action" tag:action="screen.tab" tag:tab="crops"><text>Crops</text></button>
+      <button id="open-plan" on_press="runtime_ui_authored_action" tag:action="screen.plan"><text>Plan</text></button>
+    </node>
+    <node id="page-soil"><text id="soil-text">Soil moisture page</text></node>
+    <node id="page-crops">
+      <text id="crops-text">Crop page</text>
+      <select id="crop-pick" tag:ui_form="plan" tag:ui_field="crop" tag:ui_source="crops" tag:ui_placeholder="Pick a crop" />
+    </node>
+    <node id="plan-form">
+      <text id="sown-text">Sown {sown}</text>
+      <text id="harvest-text">Harvest {harvest} t/ha</text>
+    </node>
+  </node>
+</template>

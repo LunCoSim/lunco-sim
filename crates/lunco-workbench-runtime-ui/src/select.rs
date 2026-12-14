@@ -381,15 +381,19 @@ fn choose(
         return;
     };
     let values = tags.tags();
-    let form_values =
-        values
-            .get("ui_form")
-            .zip(values.get("ui_field"))
-            .and_then(|(form, field)| {
-                let form = forms.forms.get_mut(form)?;
-                form.values.insert(field.clone(), key.to_owned());
-                Some(form.values.clone())
-            });
+    let form_values = values.get("ui_form").zip(values.get("ui_field")).and_then(
+        |(form_id, field)| {
+            let Some(form) = forms.forms.get_mut(form_id) else {
+                warn!(
+                    "[runtime-ui] the choice `{key}` for `{field}` was not stored: the Twin has \
+                         not published form `{form_id}` with SetRuntimeUiFormValues"
+                );
+                return None;
+            };
+            form.values.insert(field.clone(), key.to_owned());
+            Some(form.values.clone())
+        },
+    );
     let Some(action) = values.get("ui_action") else {
         return;
     };
