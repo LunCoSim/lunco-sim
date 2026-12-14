@@ -3,8 +3,8 @@
 //! The windowed viewport has drawn a complete frame of the current scene when
 //! no mesh asset is loading, no visual subsystem reports in-flight work (the
 //! recorder's own definition, [`lunco_capture::screenshot::scene_visual_work_pending`]),
-//! and the render world has submitted the scene's mesh phase items to its
-//! views with every pipeline compiled. Until then the `first_frame` item is
+//! and the render world has rendered its views with every pipeline compiled,
+//! including mesh phase items whenever a mesh is visible to a view. Until then the `first_frame` item is
 //! pending. It is reported once per scene: later streaming does not make a
 //! frame that was already complete incomplete. While no 3D camera is active
 //! (a diagram or document perspective), no viewport is on screen and nothing
@@ -167,6 +167,7 @@ fn report_first_frame(
     mount: Res<lunco_core::SceneMountState>,
     cameras: Query<&Camera, With<Camera3d>>,
     meshes: Query<&bevy::mesh::Mesh3d>,
+    in_view: Query<&ViewVisibility, With<bevy::mesh::Mesh3d>>,
     asset_server: Res<AssetServer>,
     bus: Option<Res<lunco_status_core::status_bus::StatusBus>>,
     receipt: Res<WindowRenderReceipt>,
@@ -191,7 +192,9 @@ fn report_first_frame(
     .or_else(|| {
         if receipt.views == 0 {
             Some("the viewport has not rendered a view yet".to_owned())
-        } else if !meshes.is_empty() && receipt.items == 0 {
+        } else if in_view.iter().any(|visibility| visibility.get()) && receipt.items == 0 {
+            // A camera that sees no mesh draws none; only a visible mesh
+            // must reach the frame.
             Some("the viewport has not drawn the scene's meshes yet".to_owned())
         } else if !receipt.pipelines_ready {
             Some("render pipelines are still compiling".to_owned())
