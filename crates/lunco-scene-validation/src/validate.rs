@@ -408,12 +408,20 @@ pub fn validate_twin(reference: &str, requested_policy: &str) -> TwinValidationR
     for manifest in &snapshot.runtime_ui {
         findings.extend(lunco_lint::run_lint("runtime_ui", manifest.clone()));
     }
+    let source_name = lunco_assets_core::twin_source::logical_twin_source_identity(&twin);
+    let scope = match twin_read_scope(&source_name, &twin.root) {
+        Ok(scope) => scope,
+        Err(message) => return twin_validation_error(reference, policy, message),
+    };
     let scenes = twin
         .loadable_scenes()
         .into_iter()
         .map(|scene| {
-            let mut report =
-                validate_asset(&twin.root.join(&scene.relative_path).to_string_lossy());
+            let mut report = validate_asset_with_policy(
+                &twin.root.join(&scene.relative_path).to_string_lossy(),
+                true,
+                Some(&scope),
+            );
             report.path = scene.relative_path.to_string_lossy().replace('\\', "/");
             report
         })
@@ -426,6 +434,25 @@ pub fn validate_twin(reference: &str, requested_policy: &str) -> TwinValidationR
         findings,
         scenes,
     )
+}
+
+/// The read scope Twin validation composes scenes under, so `twin:/` and
+/// `twin://` references bind to the Twin and its declared asset routes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn twin_read_scope(
+    source_name: &str,
+    root: &Path,
+) -> Result<lunco_assets_core::TwinReadScope, String> {
+    let routes =
+        lunco_assets_catalog::read_twin_asset_routes(&lunco_assets_datasets::DatasetScope::Twin {
+            source_identity: source_name.to_owned(),
+            authority: None,
+            display_name: source_name.to_owned(),
+            root: root.to_path_buf(),
+        })
+        .map_err(|error| error.to_string())?;
+    lunco_assets_core::TwinReadScope::declared_with_routes(source_name, root, routes)
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn finish_twin_report(
@@ -1381,6 +1408,38 @@ def Xform \"Battery\" (\n\
             report.ok,
             "an external Twin gets the same lunco:// mount as runtime: {:?}",
             report.errors
+        );
+    }
+
+    #[test]
+    fn twin_validation_composes_scenes_with_twin_root_references() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (relative, body) in [
+            (
+                "twin.toml",
+                "name = \"fixture\"\nversion = \"0.1.0\"\n[usd]\nscenes = [\"scenes/*.usda\"]\n",
+            ),
+            (
+                "scenes/surface.usda",
+                "#usda 1.0\n(\n    metersPerUnit = 1\n    subLayers = [@twin:/environments/world.usda@]\n)\n",
+            ),
+            (
+                "environments/world.usda",
+                "#usda 1.0\ndef Scope \"World\" {}\n",
+            ),
+        ] {
+            let path = dir.path().join(relative);
+            lunco_storage::ensure_directory_sync(path.parent().expect("parent")).expect("parent");
+            lunco_storage::write_file_sync(&path, body.as_bytes()).expect("write fixture");
+        }
+
+        let report = validate_twin(dir.path().to_str().unwrap(), "warn");
+
+        assert_eq!(report.scenes.len(), 1, "{:?}", report.errors);
+        assert!(
+            report.scenes[0].errors.is_empty(),
+            "{:?}",
+            report.scenes[0].errors
         );
     }
 

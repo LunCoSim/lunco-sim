@@ -1325,22 +1325,10 @@ async fn prepare_twin_sources(
                                         .map_err(|error| error.to_string())?
                                         .as_path(),
                                 ),
-                                Some(
-                                    &lunco_assets_core::TwinReadScope::declared_with_routes(
-                                        &input.source_name,
-                                        &input.root,
-                                        lunco_assets_catalog::read_twin_asset_routes(
-                                            &lunco_assets_datasets::DatasetScope::Twin {
-                                                source_identity: input.source_name.clone(),
-                                                authority: None,
-                                                display_name: input.source_name.clone(),
-                                                root: input.root.clone(),
-                                            },
-                                        )
-                                        .map_err(|error| error.to_string())?,
-                                    )
-                                    .map_err(|error| error.to_string())?,
-                                ),
+                                Some(&crate::validate::twin_read_scope(
+                                    &input.source_name,
+                                    &input.root,
+                                )?),
                                 lunco_usd_compose::recipe::StageClosureLimits {
                                     max_bytes: limits.max_bytes.saturating_sub(retained_bytes),
                                     ..limits

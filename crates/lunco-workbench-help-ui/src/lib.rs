@@ -183,7 +183,7 @@ fn render_help_popup(
 
     let theme = theme
         .map(|t| t.clone())
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
     let accent = theme.tokens.accent;
     let muted = theme.tokens.text_subdued;
     let text = theme.colors.text;

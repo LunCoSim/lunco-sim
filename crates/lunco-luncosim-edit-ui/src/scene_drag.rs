@@ -421,7 +421,7 @@ pub(crate) fn draw_viewport_rects(
         .map_or(Vec2::ZERO, |rect| rect.min);
     let theme = theme
         .map(|theme| theme.clone())
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
     let accent = theme.tokens.accent;
     let painter = ctx.layer_painter(egui::LayerId::background());
     for rect in rects.0.values() {

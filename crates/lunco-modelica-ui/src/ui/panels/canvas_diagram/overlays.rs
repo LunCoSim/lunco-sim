@@ -119,7 +119,7 @@ pub(super) fn render_empty_diagram_overlay(
     let theme = ctx
         .resource::<lunco_theme::Theme>()
         .cloned()
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
     let class_name = document
         .strict_ast()
         .and_then(|ast| lunco_modelica_ast::ast_extract::extract_model_name_from_ast(&ast))

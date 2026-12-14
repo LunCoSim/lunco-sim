@@ -899,9 +899,10 @@ rectangle. Size the contents from the theme: `apply_runtime_theme` writes the
 `lunco-theme` colours, spacing (`--space-item`, `--space-panel`,
 `--button-padding-x/y`), radii (`--radius-window`, `--radius-button`,
 `--radius-panel`) and text sizes (`--font-display` … `--font-code`) into each
-surface root when the theme changes, and `sync_runtime_rem_size` sets Bevy's
-`RemSize` to the theme's body text size, so `rem` is the type scale.
-`assets/ui/runtime_theme.css` carries the same defaults until a root mounts. For a value that changes at runtime, expose a property and consume
+surface root when it mounts and when the theme changes, and
+`sync_runtime_rem_size` sets Bevy's `RemSize` to the theme's body text size, so
+`rem` is the type scale. The theme stylesheets are the only source of these
+values (see `crates/lunco-theme/README.md`). For a value that changes at runtime, expose a property and consume
 its explicitly selected `--ui-<property-name>` custom property (`"css": true`
 on the manifest binding):
 

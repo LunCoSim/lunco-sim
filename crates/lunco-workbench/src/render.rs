@@ -973,16 +973,20 @@ pub(crate) fn render_settings_menu(
             .text_style(lunco_theme::TypographyRole::Label.text_style())
             .weak(),
     );
-    let mut theme = world.resource_mut::<lunco_theme::Theme>();
-    let mode = theme.mode;
-
-    let label = match mode {
-        lunco_theme::ThemeMode::Dark => "Dark",
-        lunco_theme::ThemeMode::Light => "Light",
-    };
-
-    if ui.button(label).clicked() {
-        theme.toggle_mode();
+    let mut request = None;
+    if let Some(selection) = world.get_resource::<crate::theme_command::ThemeSelection>() {
+        for choice in selection.choices() {
+            let selected = selection.selected() == Some(choice.id.as_str());
+            if ui.radio(selected, &choice.label).clicked() && !selected {
+                request = Some(choice.id.clone());
+            }
+        }
+    }
+    if let Some(name) = request {
+        world.trigger(crate::theme_command::SetTheme {
+            name,
+            persist: None,
+        });
     }
     ui.separator();
 
@@ -1156,7 +1160,7 @@ pub(crate) fn render_time_menu(
     if !rate.is_finite() || rate > lunco_time::MAX_REALTIME_RATE {
         // `Res<Theme>`, NOT `lunco_theme::active(ctx)`: the latter reads a
         // per-frame copy that only the Modelica canvas ever publishes, so
-        // everywhere else it silently returns `Theme::dark()`.
+        // everywhere else it silently returns the system theme.
         let warn = world
             .get_resource::<lunco_theme::Theme>()
             .map(|t| t.tokens.warning)
@@ -3645,7 +3649,7 @@ mod tests {
 
     #[test]
     fn panel_surface_fill_uses_themed_translucency() {
-        let theme = lunco_theme::Theme::dark();
+        let theme = lunco_theme::Theme::default();
         let translucent = panel_surface_fill(&theme, true);
 
         assert_eq!(translucent, theme.tokens.overlay_backdrop);

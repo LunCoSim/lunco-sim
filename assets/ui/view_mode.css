@@ -1,5 +1,4 @@
 @import "runtime_fonts.css";
-@import "runtime_theme.css";
 
 :root {
   --ui-surface-background: var(--button-background);
@@ -107,7 +106,7 @@
 #runtime-lunar-map-longitude-east,
 #runtime-lunar-map-longitude-west {
   position: absolute;
-  border-color: rgba(166, 173, 200, 0.35);
+  border-color: var(--button-border);
 }
 
 #runtime-lunar-map-equator {
@@ -224,7 +223,7 @@
 #runtime-view-mode-moon:hover,
 #runtime-view-mode-earth:hover {
   border-color: var(--accent-color);
-  background-color: rgba(127, 212, 255, 0.24);
+  background-color: var(--highlight-color);
   color: var(--text-color);
 }
 
@@ -263,6 +262,6 @@
 
 #runtime-mission-site-action:hover {
   border-color: var(--accent-color);
-  background-color: rgba(127, 212, 255, 0.24);
+  background-color: var(--highlight-color);
   color: var(--text-color);
 }

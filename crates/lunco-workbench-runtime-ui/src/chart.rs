@@ -505,7 +505,7 @@ fn draw_charts(
     let theme = match theme.as_deref() {
         Some(theme) => theme,
         None => {
-            default_theme = lunco_theme::Theme::dark();
+            default_theme = lunco_theme::Theme::default();
             &default_theme
         }
     };

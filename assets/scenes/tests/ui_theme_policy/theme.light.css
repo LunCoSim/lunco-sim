@@ -1,0 +1,4 @@
+/* Twin colors under the light theme only. */
+:root {
+  --text: #004000;
+}

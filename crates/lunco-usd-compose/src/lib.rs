@@ -371,7 +371,16 @@ pub fn recipe_from_bytes_with_roots(
     twin_root: Option<&lunco_assets_core::TwinReadScope>,
     limits: StageClosureLimits,
 ) -> Result<recipe::StageRecipe> {
-    let root_id = canonicalize_at(root_id, None)?;
+    let mut root_id = canonicalize_at(root_id, None)?;
+    // A Twin file read from disk composes under its `twin://` identity, the
+    // same one the runtime loader gives it.
+    if let Some(scope) = twin_root {
+        if let Some(uri) =
+            lunco_storage::file_uri_to_path(&root_id)?.and_then(|path| scope.uri_of(&path))
+        {
+            root_id = uri;
+        }
+    }
     let input = recipe::StageRecipe::new(root_id.clone(), HashMap::from([(root_id, root_bytes)]));
     fetch_recipe_with_roots(input, assets_root, twin_root, limits)
 }
@@ -774,6 +783,41 @@ def Xform "Vehicle" (
             openusd_schemas::schema_registry(),
         )
         .expect("external Twin can resolve authored engine layers");
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn twin_root_references_bind_to_the_composing_twin() {
+        let temp = tempfile::tempdir().expect("temporary Twin root");
+        let root = lunco_storage::canonicalize_file_path(temp.path()).expect("canonical root");
+        let scene = root.join("scenes/surface.usda");
+        let world = root.join("environments/world.usda");
+        for (path, source) in [
+            (
+                &scene,
+                "#usda 1.0\n(\n    subLayers = [@twin:/environments/world.usda@]\n)\n",
+            ),
+            (&world, "#usda 1.0\ndef Scope \"World\" {}\n"),
+        ] {
+            lunco_storage::ensure_directory_sync(path.parent().expect("parent")).expect("parent");
+            lunco_storage::write_file_sync(path, source.as_bytes()).expect("write layer");
+        }
+        let scope = lunco_assets_core::TwinReadScope::declared("fixture", &root).unwrap();
+
+        let recipe = recipe_from_bytes_with_roots(
+            &lunco_storage::file_path_to_uri(&scene).expect("scene URI"),
+            lunco_storage::read_file_sync(&scene).expect("scene bytes"),
+            None,
+            Some(&scope),
+            StageClosureLimits::default(),
+        )
+        .expect("layer closure");
+
+        assert_eq!(recipe.dependency_diagnostics, Vec::new());
+        assert_eq!(recipe.bytes.len(), 2);
+        // Named by the Twin, not by the per-mount authority, so a second scope
+        // for the same Twin gives a layer the same identity.
+        assert_eq!(recipe.root_id, "twin://fixture/scenes/surface.usda");
     }
 
     #[test]

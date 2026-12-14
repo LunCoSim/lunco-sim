@@ -222,7 +222,7 @@ impl BrowserSection for ModelicaSection {
                 let theme = ctx
                     .resource::<lunco_theme::Theme>()
                     .cloned()
-                    .unwrap_or_else(lunco_theme::Theme::dark);
+                    .unwrap_or_else(lunco_theme::Theme::default);
                 let rows: Vec<&TwinModelicaFileEntry> = twin_model_rows.iter().collect();
                 render_twin_folder(
                     ui,
@@ -389,7 +389,7 @@ impl BrowserSection for GeneratedModelicaSection {
         let theme = ctx
             .resource::<lunco_theme::Theme>()
             .cloned()
-            .unwrap_or_else(lunco_theme::Theme::dark);
+            .unwrap_or_else(lunco_theme::Theme::default);
         let Some(sources) =
             ctx.resource::<lunco_modelica_runtime::generated_source::GeneratedModelicaSources>()
         else {
@@ -642,10 +642,10 @@ fn render_twin_modelica_file(
 ) {
     let id = ui.make_persistent_id(("twin.modelica.file", absolute_path));
     let path_label = entry.relative_path.to_string_lossy().into_owned();
-    let file_label = entry
-        .relative_path
-        .file_name()
-        .map_or_else(|| path_label.clone(), |name| name.to_string_lossy().into_owned());
+    let file_label = entry.relative_path.file_name().map_or_else(
+        || path_label.clone(),
+        |name| name.to_string_lossy().into_owned(),
+    );
     let mut open_file = false;
     let mut show_diagnostics = false;
     lunco_workbench_widgets::tree::branch(
@@ -1293,7 +1293,7 @@ pub(crate) fn render_workspace_doc(
     let theme = ctx
         .resource::<lunco_theme::Theme>()
         .cloned()
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
 
     let active_doc: Option<DocumentId> = ctx
         .resource::<lunco_workspace::WorkspaceResource>()

@@ -56,6 +56,12 @@ impl TwinReadScope {
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
+    /// The `twin://` identity of a file inside this Twin, `None` for any other
+    /// path. Layers composed under it anchor `twin:/` references to this Twin.
+    pub fn uri_of(&self, path: &Path) -> Option<String> {
+        let relative = path.strip_prefix(&self.root).ok()?;
+        Some(twin_uri(&self.logical_identity, relative))
+    }
     pub(crate) fn asset_routes(&self) -> &[TwinAssetRoute] {
         &self.asset_routes
     }

@@ -63,7 +63,7 @@ pub fn draw_input_overlay(
     let Ok(window) = windows.single() else { return };
     let theme = theme
         .map(|t| t.clone())
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
 
     let panel_w = 700.0;
     let panel_h = 86.0;
