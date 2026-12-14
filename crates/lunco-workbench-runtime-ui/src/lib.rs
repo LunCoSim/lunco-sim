@@ -24,6 +24,7 @@
 mod accessibility;
 mod chart;
 mod diagnostics;
+mod choice;
 mod select;
 mod table;
 mod ui_probe;
@@ -602,6 +603,7 @@ fn on_set_runtime_ui_form_values(
     workspace: Option<Res<WorkspaceResource>>,
     mut forms: ResMut<RuntimeUiForms>,
     mut exposures: Option<ResMut<EngineExposures>>,
+    diagnostics: Option<ResMut<RuntimeUiDiagnostics>>,
 ) -> Result<Ack, String> {
     let owner = workspace
         .as_deref()
@@ -631,6 +633,12 @@ fn on_set_runtime_ui_form_values(
     let form = forms.forms.entry(event.form_id.clone()).or_default();
     form.pending_fields.extend(event.values.keys().cloned());
     form.values.extend(event.values.clone());
+    if let Some(mut diagnostics) = diagnostics {
+        diagnostics.resolve_subject(
+            RuntimeUiDiagnosticKind::FormMissing,
+            &format!("form:{}", event.form_id),
+        );
+    }
     Ok(Ack::new(OpId::new()))
 }
 
@@ -2510,6 +2518,7 @@ impl Plugin for RuntimeUiPlugin {
             });
         accessibility::install(app);
         select::install(app);
+        choice::install(app);
         ui_probe::install(app);
         values::install(app);
         chart::install(app);

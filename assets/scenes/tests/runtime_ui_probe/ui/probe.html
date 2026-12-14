@@ -4,6 +4,11 @@
     <text id="probe-title">Probe panel {position}</text>
     <input id="probe-name" type="text" tag:ui_form="probe" tag:ui_field="name" />
     <select id="probe-crop" tag:ui_form="probe" tag:ui_field="crop" tag:ui_source="crops" tag:ui_placeholder="Pick a crop" />
+    <node id="probe-choices">
+      <choice id="probe-mode" tag:ui_form="probe" tag:ui_field="mode" tag:ui_source="modes" />
+      <choice id="probe-lost" tag:ui_form="unpublished" tag:ui_field="pump" tag:ui_source="pump" />
+      <choice id="probe-empty" tag:ui_form="probe" tag:ui_field="unused" tag:ui_source="unused" tag:ui_empty="No modes" />
+    </node>
     <node id="probe-twins">
       <button id="probe-twin-a" on_press="runtime_ui_authored_action" tag:action="probe.noop"><text>Twin</text></button>
       <button id="probe-twin-b" on_press="runtime_ui_authored_action" tag:action="probe.noop"><text>Twin</text></button>

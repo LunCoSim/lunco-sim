@@ -14,14 +14,17 @@
         }
       },
       "data_sources": [
-        { "source": "crops", "key": "key" }
+        { "source": "crops", "key": "key" },
+        { "source": "modes", "key": "key" },
+        { "source": "pump", "key": "key" },
+        { "source": "unused", "key": "key" }
       ],
       "placement": {
         "mode": "window",
         "anchor": "top_left",
         "offset": [20, 80],
         "width": 320,
-        "height": 300
+        "height": 400
       }
     }
   ]

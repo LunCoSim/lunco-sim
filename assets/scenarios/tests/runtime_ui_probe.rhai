@@ -3,7 +3,10 @@
 // The Twin around this scene ships one interactive surface. The test finds its
 // controls by element id and label, never by pixel: it types into a text field
 // and chooses a select option through real pointer and key input, then reads
-// the visible text back. Controls that cannot be pressed must fail with their
+// the visible text back. A `<choice>` shows its options inline: pressing one
+// stores its key; one that stores into a form the Twin never published raises
+// a `form-missing` diagnostic until the form is published, and a choice with
+// no rows shows its empty text. Controls that cannot be pressed must fail with their
 // own reason: an unknown id (`not-found`), a label two buttons share
 // (`ambiguous`), a `display: none` button (`hidden`) and a button placed
 // outside the surface (`unreachable`). Finally it lays the window out at four
@@ -14,11 +17,11 @@ const TEST_KIND = "editor";
 const TIMEOUT_TICKS = 3600;
 const SURFACE = "probe-panel";
 const SIZES = [[1280.0, 720.0], [1366.0, 768.0], [1920.0, 1080.0], [2560.0, 1440.0]];
-const WORKING = ["probe-name", "probe-crop", "probe-twin-a", "probe-twin-b"];
+const WORKING = ["probe-name", "probe-crop", "probe-mode", "probe-lost", "probe-empty", "probe-twin-a", "probe-twin-b"];
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: [], required_inputs: [] }
+       query_reads: ["GetDiagnostics"], required_inputs: [] }
 }
 
 // The listing, or an empty one while the command is refused.
@@ -48,6 +51,18 @@ fn refusal(result) {
     let reason = result.error.to_string();
     let colon = reason.index_of(":");
     if colon < 0 { reason } else { reason.sub_string(0, colon) }
+}
+
+fn form_missing() {
+    for finding in query("GetDiagnostics", #{ scope: "runtime" }).diagnostics {
+        if finding.code == "runtime-ui-form-missing" && finding.subject == SURFACE && finding.message.contains("`unpublished`") { return finding; }
+    }
+    ()
+}
+
+fn shows_text(view, text) {
+    for row in view.nodes { if row.role == "text" && row.text == text && row.visible { return true; } }
+    false
 }
 
 fn has_issue(view, kind, id) {
@@ -88,7 +103,11 @@ fn on_tick(me, ctx) {
         let values = cmd("SetRuntimeUiFormValues", #{ form_id: "probe", values: #{ name: "", crop: "" } });
         let rows = cmd("SetRuntimeUiDataSource", #{ namespace: SURFACE, source: "crops",
             items: [#{ key: "wheat", label: "Wheat" }, #{ key: "barley", label: "Barley" }] });
-        if values.ok != true || rows.ok != true { return; }
+        let modes = cmd("SetRuntimeUiDataSource", #{ namespace: SURFACE, source: "modes",
+            items: [#{ key: "drip", label: "Drip" }, #{ key: "sprinkler", label: "Sprinkler" }] });
+        let pump = cmd("SetRuntimeUiDataSource", #{ namespace: SURFACE, source: "pump",
+            items: [#{ key: "on", label: "On" }, #{ key: "off", label: "Off" }] });
+        if values.ok != true || rows.ok != true || modes.ok != true || pump.ok != true { return; }
         this.advance("mount");
         return;
     }
@@ -139,6 +158,42 @@ fn on_tick(me, ctx) {
         // The label follows the stored value a frame later.
         if form_field("crop") != "barley" || !node(inspect(), "probe-crop").text.contains("Barley") { return; }
         this.checks.push(t_true(true, "the chosen option is stored and shown as the select's text"));
+        this.advance("choice");
+        return;
+    }
+    if this.phase == "choice" {
+        let view = inspect();
+        let drip = labelled(view, "Drip");
+        let sprinkler = labelled(view, "Sprinkler");
+        if drip == () || sprinkler == () || !sprinkler.visible || !shows_text(view, "No modes") { return; }
+        this.checks.push(t_true(true, "a choice lists every option inline as a button, and an empty one shows its empty text"));
+        let pressed = cmd("PressRuntimeUiNode", #{ label: "Sprinkler" });
+        this.checks.push(t_true(pressed.ok == true, "a choice option can be pressed by label: " + pressed));
+        this.advance("choice-chosen");
+        return;
+    }
+    if this.phase == "choice-chosen" {
+        if form_field("mode") != "sprinkler" { return; }
+        this.checks.push(t_true(true, "pressing a choice option stores its key in the form"));
+        this.checks.push(t_true(form_missing() == (), "no form-missing diagnostic before a lost choice"));
+        let lost = cmd("PressRuntimeUiNode", #{ label: "Off" });
+        this.checks.push(t_true(lost.ok == true, "the option of a choice over an unpublished form can be pressed: " + lost));
+        this.advance("missing");
+        return;
+    }
+    if this.phase == "missing" {
+        let finding = form_missing();
+        if finding == () { return; }
+        this.checks.push(t_true(finding.message.contains("probe-panel") && finding.message.contains("`pump`"),
+            "a choice into an unpublished form names its surface and field: " + finding.message));
+        let published = cmd("SetRuntimeUiFormValues", #{ form_id: "unpublished", values: #{ pump: "" } });
+        this.checks.push(t_true(published.ok == true, "the missing form can be published: " + published));
+        this.advance("published");
+        return;
+    }
+    if this.phase == "published" {
+        if form_missing() != () { return; }
+        this.checks.push(t_true(true, "publishing the form withdraws its form-missing diagnostic"));
         this.advance("sizes");
         return;
     }

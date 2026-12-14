@@ -133,7 +133,7 @@ simulation. Choose the owner by what the value is:
 | State | Owner | API |
 |---|---|---|
 | Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
-| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm` |
+| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source |
 | Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
 | A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
@@ -881,8 +881,8 @@ dataset lifecycle transitions and verify Twin replacement retires the scope.
 ## Current non-goals
 
 Do not assume support for browser DOM APIs, JavaScript, form submission or
-validation beyond the [form contract](#forms), rich text editing, sliders or
-select inputs, virtualised lists, screen-reader conformance, arbitrary web
+validation beyond the [form contract](#forms), rich text editing, sliders, calendar
+date pickers (offer dates as `<select>`/`<choice>` rows), virtualised lists, screen-reader conformance, arbitrary web
 CSS, `!important`, global stylesheets, font fallback chains, `var()`
 fallbacks, or mixed-unit `calc()`. Add a deliberate engine/runtime contract and
 tests before expanding the surface language.

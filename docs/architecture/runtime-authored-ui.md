@@ -25,7 +25,7 @@ The shipped contract deliberately uses the smallest stable subset:
 
 | Capability | Runtime contract |
 |---|---|
-| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>`, signal `<chart>`, data-source `<table>`, and authored row templates |
+| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>` and `<choice>`, signal `<chart>`, data-source `<table>`, and authored row templates |
 | HUI events | semantic `on_press` callbacks, including Rhai-authored `tag:action` values and typed `tag:*` parameters; `on_enter`, `on_exit`, `on_spawn`, and `on_change` remain available for a tested surface-specific need |
 | Flair styling | authored `#id` selectors, flex/limited grid layout, overflow clipping, custom properties, transitions, animations, media queries, and bundled font imports where supported by the current Bevy style components |
 | LunCo bridge | revision-gated typed exposures, Rhai-owned view models, keyed collections, retained scrolling, explicit placement, and typed command/event dispatch |
@@ -719,11 +719,23 @@ material, or other domain policy into Rust.
 `tag:ui_form`, `tag:ui_field`, `tag:ui_source` and `tag:ui_placeholder` on it;
 source rows carry `key` and `label`. A form exists once the Twin publishes it
 with `SetRuntimeUiFormValues`; until then inputs do not attach and a choice is
-not stored (a warning names the form). Choosing a row stores its key as the form
+not stored: a `form-missing` diagnostic names the surface, form and field, and
+publishing the form withdraws it. Choosing a row stores its key as the form
 value and, with `tag:ui_action`, emits that action with the select's tags, `key`
 and the form's fields. The list is drawn with retained nodes and styled by the
 surface's stylesheet through `select`, `select-label`, `select-chevron`,
 `select-popup`, `select-option` and `selected`.
+
+`<choice>` takes the same tags and rows but draws every option inline, so the
+current one is always visible: a segmented control, or an on/off toggle over a
+two-row source. Pressing an option stores and emits exactly like a select.
+Classes: `choice`, `choice-option`, `choice-option-label`, `selected` on the
+stored option, and `choice-empty` for the `tag:ui_empty` text shown while the
+source has no rows. A date picker is a select or choice over a source of the
+dates the Twin offers, for example the acquisition dates of an imagery
+catalogue. `UI test commands` list choice options as buttons by label. The
+editor scene test `scenes/tests/runtime_ui_probe/runner.usda` covers choosing,
+the empty text and the `form-missing` diagnostic.
 
 ### Charts
 
@@ -1226,7 +1238,8 @@ reason. The kinds are a template or stylesheet that fails to load (a CSS error
 fails the stylesheet load, so the surface never half-applies a style), a failed
 projection policy, a Twin surface whose namespace nothing publishes once the
 scene has mounted and settled, a binding or chart series whose source is
-missing, a data source publication rejected for breaking its limits, and a
+missing, a data source publication rejected for breaking its limits, a select
+or choice that stores into a form the Twin has not published, and a
 bound value or chart series that is dropped because it is
 not a scalar, has no `map` entry or is in another unit than its chart. A new entry is raised once in Recent Events
 under the `runtime-ui` source; a known entry only takes its current reason, so a
