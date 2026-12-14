@@ -130,8 +130,9 @@ pub struct SynthesisPlan {
     pub units: Vec<SynthesisUnit>,
     /// Presentation placements selected by the synthesizer.
     pub layout: SynthesisLayout,
-    /// Communication period inherited from the composed Modelica members.
-    pub communication_period_secs: f64,
+    /// Communication period inherited from the composed Modelica members;
+    /// `None` exchanges on every master tick.
+    pub communication_period_secs: Option<f64>,
 }
 
 /// One way of turning a composed USD network root into ONE Modelica compilation unit.
@@ -2056,7 +2057,7 @@ impl ActuatorWrenchSynthesizer {
             member_output_aliases: Vec::new(),
             units: Vec::new(),
             layout: SynthesisLayout::default(),
-            communication_period_secs: lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS,
+            communication_period_secs: None,
         })))
     }
 }

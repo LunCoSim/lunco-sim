@@ -962,7 +962,9 @@ mod tests {
         world.insert_resource(PhysicsHolds::default());
         world.insert_resource(lunco_core::RuntimeFaults::default());
         world.insert_resource(lunco_core_runtime::SimTick(1));
-        world.insert_resource(Time::<Fixed>::from_hz(lunco_core_runtime::FIXED_HZ));
+        world.insert_resource(Time::<Fixed>::from_duration(
+            lunco_core_runtime::SimulationRate::default().timestep(),
+        ));
 
         let position = DVec3::new(0.0, -1510.0, 0.0);
         let velocity = Vec3::new(0.0, -100.0, 0.0);

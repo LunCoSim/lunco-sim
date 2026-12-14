@@ -1704,9 +1704,9 @@ fn process_usd_cosim_prim_read(
 
     // Modelica is a continuous-time participant, not a render callback. The
     // communication period is an authored co-simulation policy on the composed
-    // program prim. An omitted property resolves to the schema's documented
-    // 0.1 s default; an explicit invalid value is a terminal scene error, not
-    // an invitation to run under a different schedule.
+    // program prim. An omitted property exchanges on every master tick; an
+    // explicit invalid value is a terminal scene error, not an invitation to
+    // run under a different schedule.
     let communication_period_result = match modelica_path.as_ref() {
         None => Ok(None),
         Some(_) => {
@@ -4232,7 +4232,7 @@ def Scope \"Script\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
         assert_eq!(modelica_status(&model), SimStatus::Compiling);
         model.is_compiled = true;
         assert_eq!(modelica_status(&model), SimStatus::Idle);
-        model.current_time = lunco_core_runtime::SECS_PER_TICK;
+        model.current_time = 1.0 / 60.0;
         assert_eq!(modelica_status(&model), SimStatus::Running);
         model.paused = true;
         assert_eq!(modelica_status(&model), SimStatus::Paused);

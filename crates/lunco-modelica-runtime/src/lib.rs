@@ -62,11 +62,13 @@ pub struct ModelicaScalarMetadata {
     pub maximum: Option<f64>,
 }
 
-/// Maximum interval one live worker transaction may integrate.
-pub const MAX_MACRO_STEP_DT: f64 = lunco_core_runtime::SECS_PER_TICK / 3.0 * 32.0;
+/// Numerical step the live solver is configured with, in seconds. It is a
+/// solver setting, independent of the scene's step rate: a master tick shorter
+/// than it is integrated as one shorter step.
+pub const LIVE_INTERNAL_STEP_SECS: f64 = 1.0 / 180.0;
 
-/// Omitted communication periods exchange on every master physics tick.
-pub const DEFAULT_COMMUNICATION_PERIOD_SECS: f64 = lunco_core_runtime::SECS_PER_TICK;
+/// Maximum interval one live worker transaction may integrate, in seconds.
+pub const MAX_MACRO_STEP_DT: f64 = 32.0 * LIVE_INTERNAL_STEP_SECS;
 
 /// Worker cache budgets. Insert before `ModelicaExecutionPlugin` to configure them.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,42 +112,46 @@ impl ModelicaCacheLimits {
     }
 }
 
-const COMMUNICATION_EPS: f64 = 1e-9;
-
-/// Validate a Modelica communication period against the fixed-step master.
+/// Validate an authored Modelica communication period, in seconds. Whether it
+/// is a whole number of master ticks depends on the scene's step rate and is
+/// checked by [`ModelicaModel::communication_period_ticks`].
 pub fn validate_communication_period_secs(value: f64) -> Result<f64, String> {
-    if !value.is_finite()
-        || !(lunco_core_runtime::SECS_PER_TICK..=MAX_MACRO_STEP_DT).contains(&value)
-    {
+    if !value.is_finite() || value <= 0.0 || value > MAX_MACRO_STEP_DT {
         return Err(format!(
-            "invalid Modelica communication period {value:?}; expected a finite value in [{:.9}, {MAX_MACRO_STEP_DT:.9}]s",
-            lunco_core_runtime::SECS_PER_TICK
-        ));
-    }
-    let fixed_ticks = (value / lunco_core_runtime::SECS_PER_TICK).round();
-    let represented = fixed_ticks * lunco_core_runtime::SECS_PER_TICK;
-    if fixed_ticks < 1.0 || (represented - value).abs() > COMMUNICATION_EPS {
-        return Err(format!(
-            "invalid Modelica communication period {value:?}; it must be an integer multiple of the master fixed tick {:.9}s",
-            lunco_core_runtime::SECS_PER_TICK
+            "invalid Modelica communication period {value:?}; expected a finite value in (0, {MAX_MACRO_STEP_DT:.9}] s"
         ));
     }
     Ok(value)
 }
 
 /// Resolve the authored communication-period opinion shared by USD and the
-/// live participant. Omission uses the documented schema default; an explicit
+/// live participant. Omission means every master tick (`None`); an explicit
 /// malformed value is an authoring error.
 pub fn resolve_communication_period_secs(
     authored: bool,
     value: Option<f64>,
-) -> Result<f64, String> {
+) -> Result<Option<f64>, String> {
     if !authored {
-        return Ok(DEFAULT_COMMUNICATION_PERIOD_SECS);
+        return Ok(None);
     }
     value
         .ok_or_else(|| "not a valid authored real value".to_string())
         .and_then(validate_communication_period_secs)
+        .map(Some)
+}
+
+/// Master ticks in one communication period: one tick when omitted, else the
+/// authored seconds as a whole number of ticks at `rate`.
+pub fn communication_period_ticks(
+    period_secs: Option<f64>,
+    rate: &lunco_core_runtime::SimulationRate,
+) -> Result<u64, String> {
+    match period_secs {
+        None => Ok(1),
+        Some(period) => validate_communication_period_secs(period)
+            .and_then(|period| rate.whole_ticks(period))
+            .map_err(|error| format!("invalid Modelica communication period: {error}")),
+    }
 }
 
 /// Values exchanged in one accepted Modelica communication transaction.
@@ -805,15 +811,15 @@ pub struct ModelicaModel {
     pub current_time: f64,
     /// Seconds projected from `master_clock`, never an accumulated duration.
     pub target_time: f64,
-    pub communication_period_secs: f64,
+    /// Authored communication period in seconds; `None` exchanges on every
+    /// master tick.
+    pub communication_period_secs: Option<f64>,
     /// Resettable child of the authoritative physics tick.
     #[reflect(ignore)]
     pub master_clock: lunco_core_runtime::TickClock,
     /// Last accepted communication endpoint in master intervals.
     #[reflect(ignore)]
     pub communication_tick: u64,
-    #[reflect(ignore)]
-    pub next_communication_time: f64,
     pub last_step_time: f64,
     pub session_id: u64,
     pub paused: bool,
@@ -874,10 +880,9 @@ impl Default for ModelicaModel {
             source_uri: String::new(),
             current_time: 0.0,
             target_time: 0.0,
-            communication_period_secs: DEFAULT_COMMUNICATION_PERIOD_SECS,
+            communication_period_secs: None,
             master_clock: Default::default(),
             communication_tick: 0,
-            next_communication_time: DEFAULT_COMMUNICATION_PERIOD_SECS,
             last_step_time: 0.0,
             session_id: 0,
             paused: false,
@@ -906,24 +911,30 @@ impl Default for ModelicaModel {
 }
 
 impl ModelicaModel {
-    /// Validate the model's authored communication period.
+    /// Master ticks in one communication period at the scene's step rate.
     #[inline]
-    pub fn validated_communication_period_secs(&self) -> Result<f64, String> {
-        validate_communication_period_secs(self.communication_period_secs)
+    pub fn communication_period_ticks(
+        &self,
+        rate: &lunco_core_runtime::SimulationRate,
+    ) -> Result<u64, String> {
+        communication_period_ticks(self.communication_period_secs, rate)
     }
 
-    /// Recompute the next communication point on the integer master grid.
+    /// The next communication point, in seconds of this participant's clock.
     #[inline]
-    pub fn reset_communication_schedule(&mut self) -> Result<(), String> {
-        self.next_communication_time =
-            lunco_core_runtime::SimTick(self.next_communication_tick()?).seconds();
-        Ok(())
+    pub fn next_communication_time(
+        &self,
+        rate: &lunco_core_runtime::SimulationRate,
+    ) -> Result<f64, String> {
+        Ok(rate.span_seconds(self.next_communication_tick(rate)? as i64))
     }
 
     /// Next endpoint, validated before dispatch or publication.
-    pub fn next_communication_tick(&self) -> Result<u64, String> {
-        let period = self.validated_communication_period_secs()?;
-        let ticks = (period / lunco_core_runtime::SECS_PER_TICK).round() as u64;
+    pub fn next_communication_tick(
+        &self,
+        rate: &lunco_core_runtime::SimulationRate,
+    ) -> Result<u64, String> {
+        let ticks = self.communication_period_ticks(rate)?;
         self.communication_tick
             .checked_add(ticks)
             .ok_or_else(|| "Modelica communication tick range exhausted".to_owned())
@@ -934,11 +945,12 @@ impl ModelicaModel {
         &mut self,
         master: lunco_core_runtime::SimTick,
         active: bool,
+        rate: &lunco_core_runtime::SimulationRate,
     ) -> Result<(), String> {
         self.master_clock
             .observe(master, active)
             .map_err(str::to_owned)?;
-        self.target_time = self.master_clock.elapsed_secs();
+        self.target_time = self.master_clock.elapsed_secs(rate);
         Ok(())
     }
 
@@ -948,7 +960,6 @@ impl ModelicaModel {
         self.communication_tick = 0;
         self.current_time = 0.0;
         self.target_time = 0.0;
-        self.next_communication_time = 0.0;
         self.last_step_time = 0.0;
     }
 }

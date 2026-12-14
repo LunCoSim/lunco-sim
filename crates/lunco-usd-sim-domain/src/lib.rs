@@ -85,7 +85,9 @@ impl UsdModelicaPortContract {
 /// The authored co-simulation schedule for a USD Modelica participant.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UsdModelicaSchedule {
-    pub communication_period_secs: f64,
+    /// Authored communication period in seconds; `None` exchanges on every
+    /// master tick.
+    pub communication_period_secs: Option<f64>,
 }
 
 fn retire_sim_interface(commands: &mut Commands, entity: Entity) {
@@ -519,8 +521,9 @@ pub struct DomainNetwork {
     pub outputs: BTreeMap<String, String>,
     /// One master-clock communication period for the generated Modelica
     /// wrapper. Every composed member must resolve to the same lattice point;
-    /// a single solver cannot honor conflicting member schedules.
-    pub communication_period_secs: f64,
+    /// a single solver cannot honor conflicting member schedules. `None`
+    /// exchanges on every master tick.
+    pub communication_period_secs: Option<f64>,
     /// At least one member's `.mo` has not loaded and therefore its declared
     /// class is not available. The projector waits instead of compiling a
     /// partial network. See [`MemberClasses`].
@@ -3704,7 +3707,7 @@ mod tests {
                     "/Thermal/Right/Mass.outputs:temp_k".into(),
                 ),
             ]),
-            communication_period_secs: lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS,
+            communication_period_secs: None,
             pending_sources: false,
         };
 
@@ -3737,7 +3740,7 @@ mod tests {
             inputs: BTreeSet::new(),
             input_sources: BTreeMap::new(),
             outputs: BTreeMap::new(),
-            communication_period_secs: lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS,
+            communication_period_secs: None,
             pending_sources: false,
         };
         let units = vec![
@@ -4140,7 +4143,7 @@ def Scope "Rig"
             inputs: BTreeSet::new(),
             input_sources: BTreeMap::new(),
             outputs: BTreeMap::new(),
-            communication_period_secs: lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS,
+            communication_period_secs: None,
             pending_sources: false,
         };
         let errors = network::validate_network(&network);
@@ -4217,24 +4220,25 @@ def Scope "Rig"
     fn aggregates_one_schedule_and_rejects_conflicting_member_periods() {
         assert_eq!(
             network::aggregate_communication_periods(std::iter::empty()).unwrap(),
-            lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS
+            None
         );
-        let six_ticks = 6.0 * lunco_core_runtime::SECS_PER_TICK;
         assert_eq!(
             network::aggregate_communication_periods([
-                Ok(("/Rig/A".into(), six_ticks)),
-                Ok(("/Rig/B".into(), 0.1)),
+                Ok(("/Rig/A".into(), Some(0.1))),
+                Ok(("/Rig/B".into(), Some(0.1 + 1e-12))),
             ])
             .unwrap(),
-            six_ticks
+            Some(0.1)
         );
-        let errors = network::aggregate_communication_periods([
-            Ok(("/Rig/A".into(), six_ticks)),
-            Ok(("/Rig/B".into(), 12.0 * lunco_core_runtime::SECS_PER_TICK)),
-        ])
-        .unwrap_err();
-        assert_eq!(errors.len(), 1);
-        assert!(errors[0].message.contains("mixed member schedules"));
+        for conflicting in [Some(0.2), None] {
+            let errors = network::aggregate_communication_periods([
+                Ok(("/Rig/A".into(), Some(0.1))),
+                Ok(("/Rig/B".into(), conflicting)),
+            ])
+            .unwrap_err();
+            assert_eq!(errors.len(), 1);
+            assert!(errors[0].message.contains("mixed member schedules"));
+        }
     }
 
     #[test]
@@ -4248,7 +4252,7 @@ def Scope "Rig"
                 ("right".into(), "/Controls.outputs:throttle".into()),
             ]),
             outputs: BTreeMap::new(),
-            communication_period_secs: lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS,
+            communication_period_secs: None,
             pending_sources: false,
         };
         assert!(
@@ -4269,7 +4273,7 @@ def Scope "Rig"
             inputs: BTreeSet::from(["demand".into()]),
             input_sources: BTreeMap::new(),
             outputs: BTreeMap::new(),
-            communication_period_secs: lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS,
+            communication_period_secs: None,
             pending_sources: false,
         };
         assert!(

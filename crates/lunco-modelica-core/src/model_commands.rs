@@ -13,6 +13,7 @@ use lunco_api_core::ApiErrorCode;
 use lunco_command_contracts::{Ack, OpId};
 #[cfg(not(feature = "api"))]
 use lunco_core::CommandResults;
+#[cfg(feature = "api")]
 use lunco_core::PendingApiRequest;
 use lunco_core::{
     ActiveCommandId, Command, CommandOrigin, GlobalEntityId, on_command, register_commands,

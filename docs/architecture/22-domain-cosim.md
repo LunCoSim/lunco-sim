@@ -743,13 +743,16 @@ start coordinate; outputs are published at its declared endpoint. Intervening
 master ticks cannot overwrite that interval's inputs. The last validated output
 is held between endpoints. The USD
 `LunCoProgramAPI` property `lunco:program:communicationPeriod` is the source of
-truth. When the property is omitted, the schema and runtime use one master physics
-tick (1/60 second). Longer authored periods explicitly select multirate
+truth. When the property is omitted, the runtime exchanges on every master
+physics tick at the scene's `SimulationRate`; the schema declares no fallback
+seconds value. Longer authored periods explicitly select multirate
 exchange with held outputs. An authored non-finite, sub-tick, over-sized, or non-lattice
 value is a terminal model-configuration error and is never replaced by that
 semantic default. The live Rumoca participant accepts communication periods
 from one master fixed tick through `MAX_MACRO_STEP_DT`, in integer master-tick
-units. This master admits at most one asynchronous participant transaction per
+units of the scene's rate. Seconds are validated when the model is admitted;
+the whole-tick check runs at dispatch against the selected rate and raises
+`invalid-modelica-communication-period` when a period does not fit it. This master admits at most one asynchronous participant transaction per
 fixed tick, so a sub-tick period is rejected instead of being silently
 undersampled. The default exchanges state on every physics tick.
 

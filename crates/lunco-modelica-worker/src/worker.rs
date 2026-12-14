@@ -19,12 +19,12 @@ use crossbeam_channel::{Receiver, Sender};
 use lunco_experiments::solver;
 use lunco_modelica_compiler::{ModelicaCompiler, PreparedSourceRoot};
 use lunco_modelica_runtime::{
-    CompileRequested, InFlightModelicaStep, LoadSourceRootPayload, MAX_MACRO_STEP_DT,
-    ModelicaCacheLimits, ModelicaChannels, ModelicaCommand, ModelicaInitializationOutcome,
-    ModelicaInterfaceOutcome, ModelicaLiveSolverSnapshot, ModelicaModel, ModelicaNotice,
-    ModelicaPreparationOutcome, ModelicaPreparationResult, ModelicaResult, ModelicaRuntimeProfile,
-    ModelicaSessionStarted, ModelicaSolverCapabilities, ModelicaSolverParameters,
-    ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
+    CompileRequested, InFlightModelicaStep, LIVE_INTERNAL_STEP_SECS, LoadSourceRootPayload,
+    MAX_MACRO_STEP_DT, ModelicaCacheLimits, ModelicaChannels, ModelicaCommand,
+    ModelicaInitializationOutcome, ModelicaInterfaceOutcome, ModelicaLiveSolverSnapshot,
+    ModelicaModel, ModelicaNotice, ModelicaPreparationOutcome, ModelicaPreparationResult,
+    ModelicaResult, ModelicaRuntimeProfile, ModelicaSessionStarted, ModelicaSolverCapabilities,
+    ModelicaSolverParameters, ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_modelica_runtime::{ModelicaPreparationId, ModelicaResponseSender};
@@ -2525,10 +2525,6 @@ fn merge_initial_inputs(initial: &mut Vec<(String, f64)>, values: &[(String, f64
 /// model's `experiment(Tolerance=…)` annotation nor the batch runner's default —
 /// see [`live_stepper_options`] and the runtime solver capability contract.
 const LIVE_TOL: f64 = 1e-6;
-
-/// Numerical step setting supplied to the selected backend. Fixed prediction
-/// integrates on this lattice; adaptive integration owns its accepted steps.
-const LIVE_INTERNAL_STEP_SECS: f64 = lunco_core_runtime::SECS_PER_TICK / 3.0;
 
 const COMMUNICATION_TIME_ROUNDOFF: f64 = 32.0 * f64::EPSILON;
 
@@ -5165,75 +5161,63 @@ mod macro_step_tests {
 
     #[test]
     fn communication_schedule_is_derived_from_its_integer_endpoint() {
-        let mut model = ModelicaModel {
+        let model = ModelicaModel {
             current_time: 3.25,
             communication_tick: 195,
             ..Default::default()
         };
-
-        assert_eq!(
-            model.validated_communication_period_secs().unwrap(),
-            lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS
-        );
-        model.reset_communication_schedule().unwrap();
-        assert_eq!(
-            model.next_communication_time,
-            lunco_core_runtime::SimTick(196).seconds()
-        );
+        let rate = lunco_core_runtime::SimulationRate::default();
+        assert_eq!(model.communication_period_ticks(&rate), Ok(1));
+        assert_eq!(model.next_communication_time(&rate), Ok(196.0 / 60.0));
+        let fast = lunco_core_runtime::SimulationRate::fixed(1000).unwrap();
+        assert_eq!(model.next_communication_time(&fast), Ok(0.196));
     }
 
     #[test]
     fn invalid_authored_communication_schedule_is_not_defaulted() {
+        let rate = lunco_core_runtime::SimulationRate::default();
         for invalid in [
             f64::NAN,
             f64::INFINITY,
             0.0,
             LIVE_INTERNAL_STEP_SECS * 0.5,
             LIVE_INTERNAL_STEP_SECS,
+            MAX_MACRO_STEP_DT + LIVE_INTERNAL_STEP_SECS,
+            0.13,
         ] {
-            let mut model = ModelicaModel {
-                communication_period_secs: invalid,
+            let model = ModelicaModel {
+                communication_period_secs: Some(invalid),
                 ..Default::default()
             };
-
             let error = model
-                .validated_communication_period_secs()
+                .communication_period_ticks(&rate)
                 .expect_err("invalid authored schedule must be terminal");
             assert!(error.contains("invalid Modelica communication period"));
-            assert!(model.reset_communication_schedule().is_err());
-            assert_eq!(
-                model.next_communication_time,
-                lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS
-            );
+            assert!(model.next_communication_time(&rate).is_err());
         }
     }
 
     #[test]
-    fn communication_schedule_must_be_representable_and_bounded() {
-        assert!(
-            lunco_modelica_runtime::validate_communication_period_secs(
-                lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS
+    fn communication_schedule_must_be_a_whole_number_of_ticks_at_the_scene_rate() {
+        let at = |period: f64, steps: u32| {
+            lunco_modelica_runtime::communication_period_ticks(
+                Some(period),
+                &lunco_core_runtime::SimulationRate::fixed(steps).unwrap(),
             )
-            .is_ok()
-        );
-        assert!(
-            lunco_modelica_runtime::validate_communication_period_secs(
-                lunco_core_runtime::SECS_PER_TICK
-            )
-            .is_ok()
-        );
-        assert!(
-            lunco_modelica_runtime::validate_communication_period_secs(
-                3.0 * lunco_core_runtime::SECS_PER_TICK
-            )
-            .is_ok()
-        );
-        assert!(lunco_modelica_runtime::validate_communication_period_secs(0.13).is_err());
-        assert!(
-            lunco_modelica_runtime::validate_communication_period_secs(
-                MAX_MACRO_STEP_DT + LIVE_INTERNAL_STEP_SECS
-            )
-            .is_err()
+        };
+        assert_eq!(at(1.0 / 60.0, 60), Ok(1));
+        assert_eq!(at(0.05, 60), Ok(3));
+        assert_eq!(at(0.05, 1000), Ok(50));
+        assert_eq!(at(0.001, 1000), Ok(1));
+        assert!(at(0.001, 60).is_err(), "a period shorter than one tick");
+        assert!(at(0.0125, 60).is_err(), "a period between ticks");
+        assert_eq!(
+            lunco_modelica_runtime::communication_period_ticks(
+                None,
+                &lunco_core_runtime::SimulationRate::fixed(1000).unwrap()
+            ),
+            Ok(1),
+            "an omitted period exchanges on every tick"
         );
     }
 
@@ -5411,12 +5395,22 @@ mod macro_step_tests {
     #[test]
     fn resolves_only_omitted_period_to_the_documented_default() {
         assert_eq!(
-            lunco_modelica_runtime::resolve_communication_period_secs(false, None).unwrap(),
-            lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS
+            lunco_modelica_runtime::resolve_communication_period_secs(false, None),
+            Ok(None)
         );
         assert!(lunco_modelica_runtime::resolve_communication_period_secs(true, None).is_err());
         assert!(
-            lunco_modelica_runtime::resolve_communication_period_secs(true, Some(0.13)).is_err()
+            lunco_modelica_runtime::resolve_communication_period_secs(true, Some(f64::NAN))
+                .is_err()
+        );
+        assert!(
+            lunco_modelica_runtime::resolve_communication_period_secs(true, Some(1.0)).is_err(),
+            "a period above the macro-step bound is rejected at admission"
+        );
+        // Whole ticks are checked against the scene's rate, not at admission.
+        assert_eq!(
+            lunco_modelica_runtime::resolve_communication_period_secs(true, Some(0.13)),
+            Ok(Some(0.13))
         );
     }
 
@@ -5432,7 +5426,7 @@ mod macro_step_tests {
     #[test]
     fn communication_transaction_preserves_large_time_addition() {
         let start = 1e9;
-        let dt = lunco_core_runtime::SECS_PER_TICK;
+        let dt = 1.0 / 60.0;
         let stop = start + dt;
         assert!(validate_step_request(start, start, stop, dt).is_ok());
         assert!(validate_step_completion(stop, stop).is_ok());
@@ -5447,7 +5441,7 @@ mod macro_step_tests {
             assert!(validate_step_completion(0.1, invalid).is_err());
         }
         let start = 1e9;
-        let dt = lunco_core_runtime::SECS_PER_TICK;
+        let dt = 1.0 / 60.0;
         let stop = start + dt;
         assert!(validate_step_request(start - 1.0, start, stop, dt).is_err());
         assert!(validate_step_completion(stop - 1.0, stop).is_err());

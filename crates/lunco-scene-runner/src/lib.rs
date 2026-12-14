@@ -811,7 +811,7 @@ fn parse_args() -> Result<Cli, String> {
     let mut twin: Option<String> = None;
     let mut component: Option<String> = None;
     let mut max_ticks = DEFAULT_MAX_TICKS;
-    let mut tick_hz = lunco_core_runtime::FIXED_HZ;
+    let mut tick_hz = f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND);
     let mut verdict_channel: Option<String> = None;
     let mut verification: Option<String> = None;
     let mut expected_source_revision: Option<u64> = None;
@@ -1052,9 +1052,11 @@ USAGE:
     --max-ticks N            Safety bound on cumulative running fixed steps across scene
                              transitions (default {DEFAULT_MAX_TICKS}).
                              Exhausting it with no verdict exits 2.
-    --tick-hz HZ             Manual update rate (default {hz}, = lunco_core_runtime::FIXED_HZ).
-                             Selects the clock input duration per update;
-                             the shared runtime retains its physics timestep.
+    --tick-hz HZ             Manual update rate (default {hz}, the default scene step rate).
+                             Selects the clock input duration per update; the
+                             scene's physxScene:timeStepsPerSecond selects the
+                             simulation timestep, so one update may run several
+                             fixed ticks.
     --verdict-channel NAME   Only accept a recognized verdict from this channel.
                              Default: the first PASS/FAIL/INCONCLUSIVE/ERROR payload.
     --verification NAME      Require the scene to match a Twin manifest's
@@ -1094,7 +1096,7 @@ EXIT CODES:
     0  scenario emitted PASS
     1  scenario emitted FAIL
     2  no verdict (max ticks exhausted, early app exit, or bad arguments)",
-        hz = lunco_core_runtime::FIXED_HZ,
+        hz = lunco_core_runtime::DEFAULT_STEPS_PER_SECOND,
         seed = DEFAULT_SEED,
         readiness_timeout = DEFAULT_READINESS_TIMEOUT_SECS,
     )
@@ -2490,8 +2492,11 @@ pub fn run() -> u8 {
         }
         ticks = sim_tick;
         let fixed = app.world().resource::<Time<Fixed>>();
-        let expected_fixed_elapsed = fixed.timestep().as_nanos().saturating_mul(sim_tick as u128);
-        if fixed.elapsed().as_nanos() != expected_fixed_elapsed {
+        let expected_fixed_elapsed = app
+            .world()
+            .resource::<lunco_core_runtime::SimulationRate>()
+            .fixed_elapsed(lunco_core_runtime::SimTick(sim_tick));
+        if fixed.elapsed() != expected_fixed_elapsed {
             let world = app.world();
             let virtual_time = world.resource::<Time<Virtual>>();
             let blockers = world
@@ -2513,7 +2518,7 @@ pub fn run() -> u8 {
             let scenario_gate =
                 world.get_resource::<lunco_scripting::scenario::ScenarioExecutionGate>();
             let error = format!(
-                "fixed-cycle clocks diverged at SimTick={sim_tick}: Time<Fixed>::elapsed()={:?}, expected {} ns; Time<Virtual>(paused={}, delta={:?}); transport={transport:?}; progress={blockers:?}; barrier_held={barrier_held}; scene_time_phase={scene_time_phase:?}; scenario_gate={scenario_gate:?}",
+                "fixed-cycle clocks diverged at SimTick={sim_tick}: Time<Fixed>::elapsed()={:?}, expected {:?}; Time<Virtual>(paused={}, delta={:?}); transport={transport:?}; progress={blockers:?}; barrier_held={barrier_held}; scene_time_phase={scene_time_phase:?}; scenario_gate={scenario_gate:?}",
                 fixed.elapsed(),
                 expected_fixed_elapsed,
                 virtual_time.is_paused(),

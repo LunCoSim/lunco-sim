@@ -656,8 +656,11 @@ api ReadPorts '{"api_id":<joint id>,"port_names":["angle"]}'
 `StepSimulation` answers only after its cycles have completed, so no sleep or
 polling is needed, and the state read next belongs to `sim_tick`. `steps: 0`,
 and steps while the simulation runs unheld, are rejected; releasing the hold
-rejects an open request. The contract and the >60 Hz decision are in
-`docs/architecture/19-unified-time-and-clock.md`; `lockstep_control` is the gate.
+rejects an open request. One cycle is one tick of the scene's step rate; a
+scene that needs finer control authors `physxScene:timeStepsPerSecond` (see
+the author-usd-physics skill). The contract and the control-rate decision are
+in `docs/architecture/19-unified-time-and-clock.md`; `lockstep_control` and
+`simulation_rate` are the gates.
 
 ## Command ownership
 

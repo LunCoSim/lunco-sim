@@ -272,7 +272,7 @@ the value's measured width.
 |---|---|
 | Channel declaration | `lunco_telemetry_core::Parameter { name, unit, source, target, rate_hz, enabled, deadband, retention }` — a `Reflect` Component with `ReflectDefault`, so scripts can author it via `add(id, "Parameter", #{…})`; USD uses `LunCoTelemetryAPI`. A declaration on a prim with its own sampled port may omit `lunco:telemetry:target` and self-target; otherwise its optional target relationship names exactly one composed measured prim. Missing, multiple, or unresolved targets are runtime diagnostics and USD lint errors. Referenced component relationships stay on the stable assembly prim, while a variant deactivates an absent realization through standard USD `active` authoring. |
 | Sampling | `lunco-telemetry::sample_parameters` — reflection-driven, exclusive `&mut World`, `FixedLast` after fixed-cycle verification |
-| **Rate** | Per-channel `rate_hz` in the channel's bound simulation clock; `FIXED_HZ` is the execution ceiling |
+| **Rate** | Per-channel `rate_hz` in the channel's bound simulation clock; the scene's `SimulationRate` is the execution ceiling |
 | Transport | `SampledParameter` (pull/continuous) and `TelemetryEvent` (push/discrete) — Bevy events; both carry the simulation seconds and fixed tick used to correlate records |
 | Subscription | `lunco_api::subscription` with explicit name/severity/rate filtering |
 | Retention | `lunco_signal::SignalRegistry` scalar histories, with per-channel retention and deadband |
@@ -507,8 +507,11 @@ This inherits pause, warp, `TimeDomain::scale`, and `Playback` seek/loop **for f
 those already live in the domain. A channel bound to a `scale = 100` domain samples 100× the
 sim-seconds per wall-second — which is exactly what "speed only the factory" means.
 
-Rate ceiling is the fixed step: you cannot sample faster than `FIXED_HZ`. A requested
-`rate_hz > FIXED_HZ` is **clamped and warned**, not silently aliased. An omitted rate uses
+Rate ceiling is the fixed step: you cannot sample faster than the scene's step rate
+(`SimulationRate`, authored as `physxScene:timeStepsPerSecond`). A requested `rate_hz`
+above it is **clamped and warned** at sampling time, not silently aliased; a command that
+sets the rate stores the requested value, so the same channel samples faster in a faster
+scene. An omitted rate uses
 `TelemetrySettings::default_rate_hz`; an explicit non-positive or non-finite rate is invalid,
 warned, and skipped until corrected — it is never replaced by the subsystem default.
 
@@ -777,7 +780,7 @@ scope remains authoritative, including a lower limit.
 The resolution rules are deliberately narrow:
 
 - `Parameter.rate_hz = None` selects the configured `default_rate_hz`.
-- A rate above `FIXED_HZ` selects the fixed-step ceiling and emits a warning.
+- A rate above the scene's step rate samples at that rate and emits a warning.
 - A non-positive or non-finite explicit rate is rejected or skipped; no other rate is
   substituted.
 - An explicit channel deadband must be finite and non-negative. Invalid authored or command

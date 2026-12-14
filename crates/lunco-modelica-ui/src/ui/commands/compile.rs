@@ -28,6 +28,7 @@ use lunco_modelica_runtime::ModelicaModel;
 
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::ActiveCommandId;
+#[cfg(feature = "api")]
 use lunco_core::DeferredCommandAppExt;
 #[cfg(feature = "api")]
 use lunco_core::PendingApiRequest;

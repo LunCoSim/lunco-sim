@@ -36,8 +36,28 @@ requiring a Rhai hook. The retained application scenario
 duplicate/rejection, hold and teardown behavior in the production app; the
 private presentation bridge test checks exact history messages across reset.
 
-`lunco-core-runtime::SimTick` owns the integer lattice and its canonical seconds
-projection. `TickClock` admits participant intervals from that master exactly
+`lunco-core-runtime::SimTick` owns the integer lattice. `SimulationRate` owns
+its seconds projection: the scene's fixed steps per simulated second and the
+tick and seconds at which that rate began. `SimTick` runs continuously across
+scenes, so the lattice is piecewise; a new rate keeps every earlier tick's
+seconds. Consumers convert ticks and seconds only through this resource.
+
+**Scene step rate.** A scene authors its rate with the standard PhysxSceneAPI
+field `physxScene:timeStepsPerSecond` on its `PhysicsScene` prims. Omitted, it
+is 60 steps per second. The value must be an integer in `1..=10000`, and every
+`PhysicsScene` that authors it must agree, because one scene has one
+simulation clock. The shared reader is
+`lunco_usd_avian_reader::scene_steps_per_second`. The scene-time selection
+reads it with the epoch facts. `ApplySceneTimeSelection` selects the rate and
+sets Bevy's fixed timestep at the same tick that anchors the mission clock.
+Fixed ticks stay held until then, so a scene's first tick already runs at its
+rate. An invalid rate raises the runtime fault `simulation-rate-invalid` and
+holds scene-time admission. Lint reports the authored cause as
+`physics-scene-step-rate-invalid`. Physics, Modelica dispatch, FMUs, telemetry
+stamps, Rhai clocks and readiness ages all follow the selected rate. The
+headless host paces one tick of that rate per realtime cycle.
+
+`TickClock` admits participant intervals from that master exactly
 once, with checked tick arithmetic. Modelica demand and communication endpoints
 are integer ticks; floating seconds are derived at dispatch, never accumulated.
 A participant pause reanchors its child without accruing intervals; reset or
@@ -49,13 +69,14 @@ use the same lattice. `clock_snapshot().simulation_dt_s` is its logical quantum;
 `admitted_sim_elapsed_s` is the integer master's seconds projection. The native
 `fixed_*` and `physics_*` duration fields retain nanosecond-representable values
 for scheduler and solver diagnostics. They must not be accumulated as a second
-Modelica or timer clock. `simulation_timestep_seconds` rejects a native timestep
-that does not represent the canonical quantum.
+Modelica or timer clock. `SimulationRate::check_timestep` rejects a native
+timestep that does not represent the selected quantum.
+`clock_snapshot().steps_per_second` reports the selected rate.
 
 The live transport exposes one bounded ladder: `0.1x, 0.25x, 0.5x, 1x, 2x,
 4x, 8x, 16x, 32x, 64x`. Every accepted positive rate advances the fixed-step
-world. The fixed timestep does not change, so a higher rate performs more
-completed physics ticks per rendered frame.
+world. The transport rate does not change the fixed timestep, so a higher rate
+performs more completed physics ticks per rendered frame.
 
 Pause, scene preparation and manual holds use the native pacing clock's paused
 flag while retaining its configured positive rate. Transport commands validate
@@ -189,12 +210,14 @@ two-hinge gate scene, through HTTP on a local headless debug build: one cycle pe
 request took a median of 19 ms (2–23 ms); ten cycles took 17 ms; sixty cycles
 took 21 ms (0.36 ms per cycle).
 
-Decision on control above 60 Hz: the fixed rate is the simulation step, so an
-external controller does not speed it up by stepping faster. Per-cycle external
-control runs at about one request per host frame. A controller that needs a
-higher decision rate than that in wall time runs in-process, as Rhai or
-Modelica on the fixed schedule. A slower external controller requests several
-cycles per decision, which costs about one frame per request.
+Control rate: a controller's decision rate in simulated time is the scene's
+step rate. A scene that needs finer control authors a higher
+`physxScene:timeStepsPerSecond`, for example 1000 for a 1 kHz joint servo.
+`simulation_rate` gates that rate with lock-step joint control and the rejected
+rates. Each external request still costs about one host frame of wall time.
+A controller that needs a decision on every tick of a fast scene, faster in
+wall time than that, runs in-process as Rhai or Modelica on the fixed schedule.
+A slower external controller requests several cycles per decision.
 Native `PhysicsHolds` project their own `PhysicsIntegration` progress key;
 editor dragging owns a distinct `SceneInteraction` key. Both gate complete
 simulation admission. These are engine admission mechanisms; authored Rhai
@@ -236,7 +259,7 @@ accumulator.
 
 Native contact impulses describe the last solved master interval. The physics
 owner normalizes that graph through `contact_of`, using the native Duration
-representation of `SECS_PER_TICK`. Port and telemetry readers share this path.
+of the selected `SimulationRate` tick. Port and telemetry readers share this path.
 The live `Time<Physics>` delta is admission state: it becomes zero during holds
 and cannot reinterpret a retained physical sample. Pause, worker latency and
 presentation cadence therefore preserve the reported contact load.

@@ -260,6 +260,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(SimTick(2));
         world.insert_resource(MissionClock::anchored(2_451_545.0, 0));
+        world.init_resource::<lunco_core_runtime::SimulationRate>();
         world.insert_resource(CelestialBodyRegistry::default_system());
         world.init_resource::<ReferenceFrameIndex>();
         world.init_resource::<lunco_environment::LunarSun>();
@@ -339,8 +340,9 @@ mod tests {
             .run_system_once(lunco_celestial_spatial_core::update_reference_frame_index)
             .unwrap();
         world.run_system_once(publish_inputs).unwrap();
-        let expected_start =
-            2_451_545.0 + SimTick(1).seconds() * 100_000.0 / lunco_time::SECS_PER_DAY;
+        let expected_start = 2_451_545.0
+            + lunco_core_runtime::SimulationRate::default().seconds(SimTick(1)) * 100_000.0
+                / lunco_time::SECS_PER_DAY;
         assert!(!calls.lock().unwrap().is_empty());
         assert!(
             calls
@@ -363,8 +365,9 @@ mod tests {
         assert!(matches!(start_sun, PrescribedSimulationPose::Sample { .. }));
         calls.lock().unwrap().clear();
         world.run_system_once(publish_endpoint).unwrap();
-        let expected_end =
-            2_451_545.0 + SimTick(2).seconds() * 100_000.0 / lunco_time::SECS_PER_DAY;
+        let expected_end = 2_451_545.0
+            + lunco_core_runtime::SimulationRate::default().seconds(SimTick(2)) * 100_000.0
+                / lunco_time::SECS_PER_DAY;
         assert!(!calls.lock().unwrap().is_empty());
         assert!(
             calls

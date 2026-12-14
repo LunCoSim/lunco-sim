@@ -90,9 +90,12 @@ fn main() {
         std::process::exit(1);
     }
 
-    // Physics fixed timestep (lunco_core_runtime::FIXED_HZ). Modelica stepping runs in
-    // FixedUpdate so the worker receives a predictable per-tick dt.
-    app.insert_resource(Time::<Fixed>::from_hz(lunco_core_runtime::FIXED_HZ));
+    // The workbench has no scene to author a step rate, so it runs at the
+    // default `SimulationRate`. Modelica stepping runs in FixedUpdate so the
+    // worker receives a predictable per-tick dt.
+    app.insert_resource(Time::<Fixed>::from_duration(
+        lunco_core_runtime::SimulationRate::default().timestep(),
+    ));
 
     // wasm: match the index.html backdrop so the first wgpu clear paints
     // the same dark colour the canvas already has — kills the gray flash
@@ -156,7 +159,7 @@ fn main() {
             app.add_plugins(lunco_modelica_api::ModelicaApiQueriesPlugin);
         }
         app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
-            std::time::Duration::from_secs_f64(1.0 / lunco_core_runtime::FIXED_HZ),
+            lunco_core_runtime::SimulationRate::default().timestep(),
         ));
         info!("[lunica] running HEADLESS: Modelica compile core + API, no window/egui");
     }

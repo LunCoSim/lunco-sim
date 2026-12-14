@@ -676,6 +676,26 @@ global gravity, and celestial takeover keeps its selected surface model.
 Run `simulation_core_fifth_gravity.rhai` to verify typed live magnitude/direction
 edits and invalid-value containment in the production runtime.
 
+**The step rate is authored per scene too.** The standard PhysxSceneAPI field
+`physxScene:timeStepsPerSecond` on the `PhysicsScene` sets the fixed ticks per
+simulated second (default 60, admitted `1..=10000`). Author a higher rate for
+stiff joints or fast control loops, for example 1000 for a 1 kHz servo:
+
+```usda
+def PhysicsScene "Physics"
+{
+    custom uint physxScene:timeStepsPerSecond = 1000
+}
+```
+
+The rate is selected once, when the scene's time is selected at load; a live
+edit does not change a running scene's rate. Every PhysicsScene that authors
+the field must agree. An out-of-range or disagreeing rate faults the load with
+`simulation-rate-invalid`, and lint reports it as
+`physics-scene-step-rate-invalid`. Physics, Modelica communication periods
+(whole ticks at this rate), FMUs, telemetry and Rhai `dt()` all follow it.
+`simulation_rate` and `simulation_rate_invalid` are the gates.
+
 **Traction is gravity-dependent, and test thresholds must be too.** At 1.62 a
 rover is traction-limited well below its drivetrain's `omega_max * r` ceiling
 (measured 2.2–2.4 m/s against 4.8). A kinematic ceiling holds at any gravity — a

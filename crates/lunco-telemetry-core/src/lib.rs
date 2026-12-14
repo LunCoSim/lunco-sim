@@ -68,13 +68,14 @@ fn stamp_telemetry_event(
     trigger: On<TelemetryEvent>,
     tick: Option<bevy::prelude::Res<lunco_core_runtime::SimTick>>,
     clock: Option<bevy::prelude::Res<lunco_time::MissionClock>>,
+    rate: Option<bevy::prelude::Res<lunco_core_runtime::SimulationRate>>,
     mut commands: Commands,
 ) {
     stamp_event(
         trigger.event().clone(),
         EventOrdering::Simulation,
         tick.as_deref(),
-        clock.as_deref(),
+        clock.as_deref().zip(rate.as_deref()),
         &mut commands,
     );
 }
@@ -83,13 +84,14 @@ fn stamp_ordered_event(
     trigger: On<OrderedTelemetryEvent>,
     tick: Option<bevy::prelude::Res<lunco_core_runtime::SimTick>>,
     clock: Option<bevy::prelude::Res<lunco_time::MissionClock>>,
+    rate: Option<bevy::prelude::Res<lunco_core_runtime::SimulationRate>>,
     mut commands: Commands,
 ) {
     stamp_event(
         trigger.event().0.clone(),
         EventOrdering::Causal,
         tick.as_deref(),
-        clock.as_deref(),
+        clock.as_deref().zip(rate.as_deref()),
         &mut commands,
     );
 }
@@ -98,12 +100,15 @@ fn stamp_event(
     mut event: TelemetryEvent,
     ordering: EventOrdering,
     tick: Option<&lunco_core_runtime::SimTick>,
-    clock: Option<&lunco_time::MissionClock>,
+    clock: Option<(
+        &lunco_time::MissionClock,
+        &lunco_core_runtime::SimulationRate,
+    )>,
     commands: &mut Commands,
 ) {
-    if let (Some(tick), Some(clock)) = (tick, clock) {
-        let epoch = clock.epoch_jd(tick.0);
-        let seconds = clock.sim_secs(tick.0);
+    if let (Some(tick), Some((clock, rate))) = (tick, clock) {
+        let epoch = clock.epoch_jd(tick.0, rate);
+        let seconds = clock.sim_secs(tick.0, rate);
         if !epoch.is_finite() || !seconds.is_finite() {
             warn_once!("telemetry: event clock is non-finite; event rejected");
             return;

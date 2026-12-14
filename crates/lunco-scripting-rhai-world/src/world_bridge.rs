@@ -2748,7 +2748,7 @@ fn build_world_engine_base(
         time_bridge::sim_tick().map_err(value_boundary_error)
     });
 
-    // dt() -> f64 — the fixed-step integration delta in seconds (1/FIXED_HZ).
+    // dt() -> f64 — the fixed-step integration delta in seconds (one tick of the scene's step rate).
     // The per-tick `dt` an on_tick hook should multiply rates by for
     // frame-rate-independent integration. The fixed clock is mandatory in a
     // running simulation; a missing or invalid clock raises RuntimeFaults.

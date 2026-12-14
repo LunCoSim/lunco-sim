@@ -545,7 +545,7 @@ mod tests {
         let positive_time_without_snapshot = ModelicaModel {
             is_compiled: true,
             paused: false,
-            current_time: active.communication_period_secs,
+            current_time: lunco_core_runtime::SimulationRate::default().tick_seconds(),
             ..default()
         };
         assert_eq!(

@@ -675,6 +675,13 @@ impl lunco_api::ApiQueryProvider for CosimStatusProvider {
         "CosimStatus"
     }
     fn execute(&self, world: &World, params: &ApiValue) -> ApiQueryResult {
+        let rate = *world.resource::<lunco_core_runtime::SimulationRate>();
+        let period_secs = |model: &ModelicaModel| {
+            model
+                .communication_period_ticks(&rate)
+                .ok()
+                .map(|ticks| rate.span_seconds(ticks as i64))
+        };
         let include_values = match params.get("include_values") {
             None => true,
             Some(ApiValue::Bool(include_values)) => *include_values,
@@ -826,15 +833,12 @@ impl lunco_api::ApiQueryProvider for CosimStatusProvider {
                     "modelica_paused": model.map(|m| m.paused).unwrap_or(false),
                     "modelica_current_time": model.map(|m| m.current_time).unwrap_or(0.0),
                     "modelica_target_time": model.map(|m| m.target_time).unwrap_or(0.0),
-                    "modelica_communication_period_secs": model.and_then(|m| {
-                        m.communication_period_secs.is_finite().then_some(m.communication_period_secs)
-                    }),
+                    "modelica_communication_period_secs": model.and_then(period_secs),
                     "modelica_schedule_error": model.and_then(|m| {
-                        m.validated_communication_period_secs().err()
+                        m.communication_period_ticks(&rate).err()
                     }),
                     "modelica_next_communication_time": model
-                        .map(|m| m.next_communication_time)
-                        .unwrap_or(0.0),
+                        .and_then(|m| m.next_communication_time(&rate).ok()),
                     "modelica_is_stepping": model.is_some_and(|m| m.is_stepping),
                     "pending_initial_inputs": pending_initial_inputs,
                     "initial_input_sources": initial_sources,
@@ -866,12 +870,9 @@ impl lunco_api::ApiQueryProvider for CosimStatusProvider {
                         "modelica_paused": model.map(|m| m.paused).unwrap_or(false),
                         "modelica_current_time": model.map(|m| m.current_time).unwrap_or(0.0),
                         "modelica_target_time": model.map(|m| m.target_time).unwrap_or(0.0),
-                        "modelica_communication_period_secs": model.and_then(|m| {
-                            m.communication_period_secs.is_finite().then_some(m.communication_period_secs)
-                        }),
+                        "modelica_communication_period_secs": model.and_then(period_secs),
                         "modelica_next_communication_time": model
-                            .map(|m| m.next_communication_time)
-                            .unwrap_or(0.0),
+                            .and_then(|m| m.next_communication_time(&rate).ok()),
                         "modelica_is_stepping": model.is_some_and(|m| m.is_stepping),
                         "modelica_step_diagnostics": step_diagnostics,
                         "modelica_construction_profile": construction_profile,

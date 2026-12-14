@@ -13,11 +13,13 @@
 //                  authoritative age. Ticks, not wall-clock, so the terminal
 //                  verdict lands on the same tick on every machine and a replay
 //                  reproduces. A paused clock does not burn the deadline down.
-//   deadline_ticks the engine's terminal-fault threshold, same units
+//   deadline_ticks the engine's terminal-fault threshold, same units:
+//                  deadline_s at the scene's step rate
 //   elapsed_s      elapsed_ticks x the fixed timestep, for rules that prefer
 //                  seconds. Derived, so it is always a whole number of ticks
-//   deadline_s     deadline_ticks x the fixed timestep; reaching it faults and
-//                  holds the world before this policy may authorize proceed
+//   deadline_s     the terminal-fault bound in fixed-clock seconds; reaching
+//                  it faults and holds the world before this policy may
+//                  authorize proceed
 //   default_action  the persisted default selected by the engine
 //   ignore_failed_models explicit best-effort setting for failed Modelica
 //

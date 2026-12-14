@@ -30,6 +30,14 @@ pub fn sim_tick() -> Result<i64, String> {
     .ok_or_else(|| "sim_tick() requires an active script WorldScope".to_owned())?
 }
 
+/// The scene's step rate, which the time owner installs with the clock spine.
+fn simulation_rate(world: &World) -> Result<lunco_core_runtime::SimulationRate, String> {
+    world
+        .get_resource::<lunco_core_runtime::SimulationRate>()
+        .copied()
+        .ok_or_else(|| "deterministic simulation clock is missing SimulationRate".to_owned())
+}
+
 /// `dt()` — configured fixed-step integration period in seconds, including
 /// lifecycle calls before the first step. The production clock
 /// spine is mandatory; absence is a terminal contract fault, never a default.
@@ -40,7 +48,8 @@ pub fn dt() -> Result<f64, String> {
             report_runtime_contract_fault(world, "fixed-clock-missing", "Time<Fixed> is absent");
             return Err("deterministic simulation clock is missing Time<Fixed>".to_owned());
         };
-        let result = lunco_core_runtime::simulation_timestep_seconds(time);
+        let timestep = time.timestep();
+        let result = simulation_rate(world).and_then(|rate| rate.check_timestep(timestep));
         if let Err(error) = &result {
             report_runtime_contract_fault(world, "fixed-clock-invalid", error.clone());
         }
@@ -67,11 +76,13 @@ pub fn elapsed_seconds() -> Result<f64, String> {
             report_runtime_contract_fault(world, "fixed-clock-missing", "Time<Fixed> is absent");
             return Err("deterministic simulation clock is missing Time<Fixed>".to_owned());
         };
-        if let Err(error) = lunco_core_runtime::simulation_timestep_seconds(time) {
-            report_runtime_contract_fault(world, "fixed-clock-invalid", error.clone());
-            return Err(error);
-        }
-        Ok(lunco_core_runtime::SimTick(tick).seconds())
+        let timestep = time.timestep();
+        let rate = simulation_rate(world)
+            .and_then(|rate| rate.check_timestep(timestep).map(|_| rate))
+            .inspect_err(|error| {
+                report_runtime_contract_fault(world, "fixed-clock-invalid", error.clone());
+            })?;
+        Ok(rate.seconds(lunco_core_runtime::SimTick(tick)))
     })
     .ok_or_else(|| "elapsed_seconds() requires an active script WorldScope".to_owned())?
 }
@@ -246,6 +257,9 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
         let tick = world
             .get_resource::<lunco_core_runtime::SimTick>()
             .map(|value| value.0);
+        let rate = world
+            .get_resource::<lunco_core_runtime::SimulationRate>()
+            .copied();
         let fixed_snapshot = world.get_resource::<Time<bevy::time::Fixed>>().map(|time| {
             (
                 time.delta_secs_f64(),
@@ -268,6 +282,9 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
         if fixed_snapshot.is_none() {
             clock_contract_error.push_str("Time<Fixed> is absent; ");
         }
+        if rate.is_none() {
+            clock_contract_error.push_str("SimulationRate is absent; ");
+        }
         if virtual_snapshot.is_none() {
             clock_contract_error.push_str("Time<Virtual> is absent; ");
         }
@@ -280,7 +297,9 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
         }
         let tick = tick.unwrap_or(0);
         let fixed_dt = fixed_snapshot.map_or(f64::NAN, |(_, _, timestep)| timestep);
-        let admitted_sim_elapsed = lunco_core_runtime::SimTick(tick).seconds();
+        let admitted_sim_elapsed = rate.map_or(f64::NAN, |rate| {
+            rate.seconds(lunco_core_runtime::SimTick(tick))
+        });
         let real_snapshot = world
             .get_resource::<Time<Real>>()
             .map(|time| (time.delta_secs_f64(), time.elapsed_secs_f64()));
@@ -301,8 +320,9 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
         let physics_clock_error = world
             .get_resource::<Time<lunco_physics::Physics>>()
             .zip(world.get_resource::<Time<bevy::time::Fixed>>())
-            .and_then(|(physics, fixed)| {
-                lunco_physics::validate_physics_clock(physics, fixed, cycle_active).err()
+            .zip(rate)
+            .and_then(|((physics, fixed), rate)| {
+                lunco_physics::validate_physics_clock(physics, fixed, &rate, cycle_active).err()
             });
         if let Some(error) = physics_clock_error {
             clock_contract_error.push_str(&error);
@@ -420,7 +440,14 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
             // below retain their actual rounded values for solver diagnostics.
             (
                 "simulation_dt_s".to_owned(),
-                b.float(fixed_snapshot.map_or(f64::NAN, |_| lunco_core_runtime::SECS_PER_TICK)),
+                b.float(rate.map_or(f64::NAN, |rate| rate.tick_seconds())),
+            ),
+            (
+                "steps_per_second".to_owned(),
+                rate.map_or_else(
+                    || b.unit(),
+                    |rate| b.uint(u64::from(rate.steps_per_second())),
+                ),
             ),
             ("fixed_dt_s".to_owned(), b.float(fixed_dt)),
             (
@@ -622,6 +649,7 @@ mod tests {
     fn clock_snapshot_reports_unknown_compute_profile_and_faults_without_panicking() {
         let mut world = World::new();
         world.insert_resource(lunco_core_runtime::SimTick(0));
+        world.init_resource::<lunco_core_runtime::SimulationRate>();
         world.insert_resource(Time::<bevy::time::Fixed>::default());
         world.insert_resource(Time::<bevy::time::Virtual>::default());
         world.insert_resource(lunco_physics::PhysicsComputeProfile::from_compute_threads(
@@ -692,8 +720,10 @@ mod tests {
     fn fixed_clock_helpers_read_simulation_context() {
         let mut world = World::new();
         world.insert_resource(lunco_core_runtime::SimTick(12));
+        let rate = lunco_core_runtime::SimulationRate::fixed(1000).unwrap();
+        world.insert_resource(rate);
         let mut fixed = Time::<bevy::time::Fixed>::default();
-        fixed.set_timestep_seconds(lunco_core_runtime::SECS_PER_TICK);
+        fixed.set_timestep(rate.timestep());
         fixed.advance_by(fixed.timestep());
         world.insert_resource(fixed);
         world.init_resource::<lunco_core::RuntimeFaults>();
@@ -702,19 +732,16 @@ mod tests {
             route: Some(RuntimeRoute::twin(RuntimeCycle::Simulation, 3)),
             phase: RuntimePhase::Behavior,
             clock: RuntimeClock::Simulation,
-            time_seconds: Some(lunco_core_runtime::SimTick(12).seconds()),
-            delta_seconds: Some(lunco_core_runtime::SECS_PER_TICK),
+            time_seconds: Some(0.012),
+            delta_seconds: Some(0.001),
             sequence: Some(12),
             producer: None,
         };
         let _scope = WorldScope::enter(&mut world, context);
 
         assert_eq!(sim_tick().unwrap(), 12);
-        assert_eq!(dt().unwrap(), lunco_core_runtime::SECS_PER_TICK);
-        assert_eq!(
-            elapsed_seconds().unwrap(),
-            lunco_core_runtime::SimTick(12).seconds()
-        );
+        assert_eq!(dt().unwrap(), 0.001);
+        assert_eq!(elapsed_seconds().unwrap(), 0.012);
     }
 
     #[test]

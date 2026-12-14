@@ -14,13 +14,15 @@ pub mod completion_readiness;
 pub mod gate;
 pub mod health;
 pub mod pacing;
+pub mod rate;
 pub mod subsystems;
 pub mod sync;
 pub mod tick_clock;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use completion_readiness::SimulationCompletionSources;
-pub use tick_clock::{TickClock, simulation_timestep_seconds};
+pub use rate::{DEFAULT_STEPS_PER_SECOND, MAX_STEPS_PER_SECOND, SimulationRate};
+pub use tick_clock::TickClock;
 
 pub use async_work::{
     AsyncWorkAdmission, AsyncWorkAdmissionPlugin, AsyncWorkKey, AsyncWorkKind, AsyncWorkLimitError,
@@ -41,12 +43,6 @@ pub use sync::LockExt;
 
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
-
-/// Fixed simulation rate used by the shared Bevy and network clock.
-pub const FIXED_HZ: f64 = 60.0;
-
-/// Seconds represented by one fixed simulation tick.
-pub const SECS_PER_TICK: f64 = 1.0 / FIXED_HZ;
 
 /// Monotonic discrete simulation tick.
 #[derive(
@@ -110,16 +106,6 @@ impl Plugin for SimulationCompletionPlugin {
 }
 
 impl SimTick {
-    /// Seconds at this integer boundary on the canonical simulation lattice.
-    pub fn seconds(self) -> f64 {
-        self.0 as f64 * SECS_PER_TICK
-    }
-
-    /// Signed seconds from another boundary, preserving wrapping tick semantics.
-    pub fn seconds_since(self, origin: SimTick) -> f64 {
-        self.wrapping_diff(origin) as f64 * SECS_PER_TICK
-    }
-
     /// Signed tick distance `self - other`, wrapping-safe.
     pub fn wrapping_diff(self, other: SimTick) -> i64 {
         self.0.wrapping_sub(other.0) as i64
@@ -166,6 +152,7 @@ impl Plugin for LunCoCoreRuntimePlugin {
             .register_type::<lunco_core::GlobalEntityId>()
             .register_type::<lunco_core::Provenance>()
             .register_type::<SimTick>()
+            .register_type::<SimulationRate>()
             .register_type::<health::EngineHealthSnapshot>()
             .register_type::<health::PhysicsHealthSnapshot>();
 
@@ -232,6 +219,7 @@ impl Plugin for LunCoCoreRuntimePlugin {
 
 fn register_core_resources(app: &mut App) {
     app.init_resource::<SimTick>()
+        .init_resource::<SimulationRate>()
         .init_resource::<lunco_core::SceneMountState>()
         .init_resource::<lunco_core::CommandResults>()
         .init_resource::<lunco_core::ActiveCommandId>()

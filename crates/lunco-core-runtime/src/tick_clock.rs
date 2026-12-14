@@ -1,20 +1,7 @@
 //! Integer child clocks admitted by the authoritative simulation tick.
 
-use crate::SimTick;
-use bevy::prelude::{Fixed, Reflect, Time};
-
-/// Validate the native scheduling representation of the canonical physics tick.
-/// Its nanosecond rounding is bookkeeping, not a second seconds coordinate.
-pub fn simulation_timestep_seconds(fixed: &Time<Fixed>) -> Result<f64, String> {
-    let expected = std::time::Duration::from_secs_f64(crate::SECS_PER_TICK);
-    if fixed.timestep() != expected {
-        return Err(format!(
-            "fixed timestep {:?} does not represent the master physics interval {expected:?}",
-            fixed.timestep()
-        ));
-    }
-    Ok(crate::SECS_PER_TICK)
-}
+use crate::{SimTick, SimulationRate};
+use bevy::prelude::Reflect;
 
 /// A resettable participant timeline whose only advancing input is `SimTick`.
 ///
@@ -33,9 +20,9 @@ impl TickClock {
         self.elapsed_ticks
     }
 
-    /// Project the integer timeline onto the shared seconds coordinate.
-    pub fn elapsed_secs(&self) -> f64 {
-        SimTick(self.elapsed_ticks).seconds()
+    /// Seconds of the admitted intervals at the scene's step rate.
+    pub fn elapsed_secs(&self, rate: &SimulationRate) -> f64 {
+        rate.span_seconds(self.elapsed_ticks as i64)
     }
 
     /// Observe a master boundary, admitting its interval only when active.
@@ -69,19 +56,15 @@ mod tests {
 
     #[test]
     fn integer_child_inherits_master_admission_without_duration_accumulation() {
-        assert_eq!(
-            simulation_timestep_seconds(&Time::<Fixed>::from_hz(crate::FIXED_HZ)),
-            Ok(crate::SECS_PER_TICK)
-        );
-        assert!(
-            simulation_timestep_seconds(&Time::<Fixed>::from_hz(crate::FIXED_HZ * 2.0)).is_err()
-        );
         let mut clock = TickClock::default();
         for tick in 1..=60_000 {
             clock.observe(SimTick(tick), true).unwrap();
         }
-        assert_eq!(clock.elapsed_secs(), SimTick(60_000).seconds());
-        assert_eq!(clock.elapsed_secs(), 1000.0);
+        assert_eq!(clock.elapsed_secs(&SimulationRate::default()), 1000.0);
+        assert_eq!(
+            clock.elapsed_secs(&SimulationRate::fixed(1000).unwrap()),
+            60.0
+        );
         clock.observe(SimTick(60_100), false).unwrap();
         assert_eq!(clock.elapsed_ticks(), 60_000);
         clock.observe(SimTick(60_101), true).unwrap();

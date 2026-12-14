@@ -8,9 +8,9 @@ use lunco_core::{
 };
 use lunco_core_runtime::async_work::ExternalWorkPermit;
 use lunco_core_runtime::{
-    AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority, SECS_PER_TICK, SimTick,
+    AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority, SimTick,
     SimulationCompletions, SimulationProgress, SimulationProgressKey, SimulationProgressOwner,
-    TickClock,
+    SimulationRate, TickClock,
 };
 use lunco_cosim_core::{SimComponent, SimStatus};
 use std::{
@@ -133,6 +133,7 @@ enum Work {
         inputs: Values,
         parameters: Values,
         ticks: u32,
+        rate: SimulationRate,
         limits: FmuLimits,
         lease: Arc<AtomicBool>,
         permit: ExternalWorkPermit,
@@ -141,6 +142,7 @@ enum Work {
         entity: Entity,
         start_tick: u64,
         stop_tick: u64,
+        rate: SimulationRate,
         inputs: Values,
     },
 }
@@ -183,6 +185,7 @@ fn on_load_fmu(
     admission: Res<AsyncWorkAdmission>,
     mut owners: ResMut<Owners>,
     mut progress: ResMut<SimulationProgress>,
+    rate: Res<SimulationRate>,
 ) -> Result<Ack, String> {
     let request = trigger.event();
     if request.name.trim().is_empty()
@@ -249,6 +252,7 @@ fn on_load_fmu(
         inputs: request.initial_inputs.clone(),
         parameters: request.parameters.clone(),
         ticks: request.communication_ticks,
+        rate: *rate,
         limits: *limits,
         lease: lease.clone(),
         permit,
@@ -320,6 +324,7 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
                 inputs,
                 parameters,
                 ticks,
+                rate,
                 limits,
                 lease,
                 permit,
@@ -332,7 +337,7 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
                         &name,
                         &inputs,
                         &parameters,
-                        ticks as f64 * SECS_PER_TICK,
+                        rate.span_seconds(i64::from(ticks)),
                         limits.max_unpacked_bytes,
                         &mut fatal_registry,
                     )?;
@@ -351,6 +356,7 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
                 entity,
                 start_tick,
                 stop_tick,
+                rate,
                 inputs,
             } => {
                 let result = sessions
@@ -360,8 +366,8 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
                         owned
                             .session
                             .step(
-                                SimTick(start_tick).seconds(),
-                                SimTick(stop_tick).seconds(),
+                                rate.span_seconds(start_tick as i64),
+                                rate.span_seconds(stop_tick as i64),
                                 &inputs,
                             )
                             .and_then(|outputs| {
@@ -515,6 +521,7 @@ fn receive(
 
 fn dispatch(
     master: Res<SimTick>,
+    rate: Res<SimulationRate>,
     channels: Res<Channels>,
     mut models: Query<(Entity, &mut FmuParticipant, &mut SimComponent)>,
     suspended: Query<(), With<lunco_core::SimulationObjectPaused>>,
@@ -582,6 +589,7 @@ fn dispatch(
             entity,
             start_tick: model.accepted_tick,
             stop_tick,
+            rate: *rate,
             inputs: model
                 .interval_inputs
                 .take()

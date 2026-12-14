@@ -222,6 +222,7 @@ pub struct Clocks {
 pub struct CelestialClock<'w, 's> {
     clocks: Option<Res<'w, Clocks>>,
     mission: Res<'w, crate::MissionClock>,
+    rate: Res<'w, lunco_core_runtime::SimulationRate>,
     domains: Query<
         'w,
         's,
@@ -263,7 +264,11 @@ impl CelestialClock<'_, '_> {
         {
             return Err("celestial clock mapping is invalid");
         }
-        let parent_s = derived_local_t(root.offset, root.scale, self.mission.sim_secs(tick.0));
+        let parent_s = derived_local_t(
+            root.offset,
+            root.scale,
+            self.mission.sim_secs(tick.0, &self.rate),
+        );
         let local_s = derived_local_t(domain.offset, domain.scale, parent_s);
         let epoch = self.mission.mission_epoch0_jd + local_s / crate::SECS_PER_DAY;
         if !parent_s.is_finite() || !local_s.is_finite() || !epoch.is_finite() || epoch == 0.0 {
@@ -1139,6 +1144,8 @@ pub(crate) struct ApplySceneTimeSelectionParams<'w, 's> {
     resolved: ResMut<'w, ResolvedDomains>,
     last: ResMut<'w, LastClockT>,
     faults: ResMut<'w, lunco_core::RuntimeFaults>,
+    rate: ResMut<'w, lunco_core_runtime::SimulationRate>,
+    fixed: ResMut<'w, Time<Fixed>>,
     commands: Commands<'w, 's>,
 }
 
@@ -1159,6 +1166,8 @@ pub(crate) fn on_apply_scene_time_selection(
         mut resolved,
         mut last,
         mut faults,
+        mut rate,
+        mut fixed,
         mut commands,
     } = params;
     let selection = &trigger.event().selection;
@@ -1189,6 +1198,20 @@ pub(crate) fn on_apply_scene_time_selection(
         bevy::log::error!("[time] {detail}");
         return;
     }
+
+    // The scene's step rate starts at the tick that anchors its mission clock.
+    if let Err(detail) = rate.select(selection.steps_per_second, *tick) {
+        transport.mode = crate::TransportMode::Paused;
+        faults.raise(
+            "simulation-rate-invalid",
+            None,
+            "scene.time.select",
+            detail.clone(),
+        );
+        bevy::log::error!("[time] {detail}");
+        return;
+    }
+    fixed.set_timestep(rate.timestep());
 
     let epoch_jd = selection.epoch_jd;
     let source = selection.source;
@@ -1235,8 +1258,9 @@ pub(crate) fn on_apply_scene_time_selection(
         delta_secs: 0.0,
     });
     bevy::log::info!(
-        "[time] scene epoch {source} installed at SimTick={} JD {epoch_jd:.8}",
-        tick.0
+        "[time] scene epoch {source} installed at SimTick={} JD {epoch_jd:.8}, {} steps per second",
+        tick.0,
+        rate.steps_per_second()
     );
 }
 
@@ -1462,6 +1486,7 @@ mod tests {
         );
         app.insert_resource(crate::MissionClock::default())
             .insert_resource(lunco_core_runtime::SimTick(11))
+            .init_resource::<lunco_core_runtime::SimulationRate>()
             .insert_resource(crate::SceneTimeState {
                 transition_id: Some(transition_id),
                 phase: crate::SceneTimePhase::Loading,
@@ -1485,14 +1510,16 @@ mod tests {
                 source: "computer_time",
                 epoch_jd: selected_epoch,
                 warning: None,
+                steps_per_second: lunco_core_runtime::DEFAULT_STEPS_PER_SECOND,
             },
         });
 
         let mission = app.world().resource::<crate::MissionClock>();
         assert_eq!(app.world().resource::<lunco_core_runtime::SimTick>().0, 11);
         assert_eq!(mission.anchor.tick0, 11);
-        assert_eq!(mission.epoch_jd(11), selected_epoch);
-        assert_eq!(mission.sim_secs(11), 0.0);
+        let rate = app.world().resource::<lunco_core_runtime::SimulationRate>();
+        assert_eq!(mission.epoch_jd(11, rate), selected_epoch);
+        assert_eq!(mission.sim_secs(11, rate), 0.0);
         assert_eq!(
             app.world().resource::<Time<Fixed>>().elapsed(),
             std::time::Duration::from_secs(3)
@@ -1527,6 +1554,7 @@ mod tests {
             .insert_resource(coordinator)
             .insert_resource(crate::MissionClock::default())
             .insert_resource(lunco_core_runtime::SimTick(0))
+            .init_resource::<lunco_core_runtime::SimulationRate>()
             .insert_resource(crate::SceneTimeState {
                 transition_id: Some(transition_id),
                 phase: crate::SceneTimePhase::Loading,
@@ -1554,6 +1582,7 @@ mod tests {
                 source: "authored",
                 epoch_jd: 2_461_234.5,
                 warning: None,
+                steps_per_second: lunco_core_runtime::DEFAULT_STEPS_PER_SECOND,
             },
         });
         app.update();
@@ -1589,6 +1618,8 @@ mod tests {
             .insert_resource(crate::TimeTransport::default())
             .insert_resource(crate::MissionClock::default())
             .insert_resource(lunco_core_runtime::SimTick(0))
+            .init_resource::<lunco_core_runtime::SimulationRate>()
+            .init_resource::<Time<Fixed>>()
             .insert_resource(lunco_core::RuntimeFaults::default())
             .init_resource::<ResolvedDomains>()
             .init_resource::<LastClockT>()
@@ -1602,6 +1633,7 @@ mod tests {
                 source: "authored",
                 epoch_jd: 2_461_234.5,
                 warning: None,
+                steps_per_second: lunco_core_runtime::DEFAULT_STEPS_PER_SECOND,
             },
         });
         app.world_mut().trigger(lunco_core::SceneTransitionFailed {
@@ -1958,6 +1990,7 @@ mod tests {
         });
         let mission = crate::MissionClock::anchored(2_451_545.0, 100);
         world.insert_resource(mission);
+        world.init_resource::<lunco_core_runtime::SimulationRate>();
         // Presentation views deliberately do not advance during this burst.
         world.insert_resource(WorldTime::default());
         world.insert_resource(ResolvedDomains::default());
@@ -1969,7 +2002,7 @@ mod tests {
                 (celestial, snap(Some(sim), 12.0, 100_000.0, None)),
             ]);
             let roots = RootTimes {
-                sim_secs: mission.sim_secs(tick),
+                sim_secs: mission.sim_secs(tick, &lunco_core_runtime::SimulationRate::default()),
                 wall_secs: 999.0,
             };
             let resolved = resolve_clocks(&snapshots, &HashMap::new(), roots, roots, Some(sim));

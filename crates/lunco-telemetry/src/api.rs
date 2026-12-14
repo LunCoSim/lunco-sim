@@ -252,7 +252,9 @@ impl ApiQueryProvider for QueryTelemetryHistoryProvider {
         // events. Derive its epoch directly from the current fixed tick instead
         // of the `WorldTime` frame view, which is published after the fixed loop.
         let tick = world.resource::<lunco_core_runtime::SimTick>().0;
-        let epoch_jd = world.resource::<lunco_time::MissionClock>().epoch_jd(tick);
+        let epoch_jd = world
+            .resource::<lunco_time::MissionClock>()
+            .epoch_jd(tick, world.resource::<lunco_core_runtime::SimulationRate>());
         if !epoch_jd.is_finite() {
             return Err(ApiQueryError::new(
                 ApiErrorCode::InternalError,
@@ -709,7 +711,10 @@ mod tests {
         );
         assert_eq!(
             delivery.get("queue_capacity").and_then(ApiValue::as_u64),
-            Some(65_536)
+            Some(
+                crate::TelemetrySettings::default().max_sample_deliveries_per_update as u64
+                    * u64::from(lunco_time::MAX_FIXED_STEPS_PER_SERVICE)
+            )
         );
     }
 
@@ -790,6 +795,7 @@ mod tests {
         init_delivery_status(&mut world);
         world.insert_resource(lunco_core_runtime::SimTick(720));
         world.insert_resource(lunco_time::MissionClock::anchored(lunco_time::J2000_JD, 0));
+        world.init_resource::<lunco_core_runtime::SimulationRate>();
         let entity = world.spawn(GlobalEntityId::from_raw(42)).id();
         let signal = SignalRef::new(entity, "motor_current");
         let mut registry = SignalRegistry::default();

@@ -24,7 +24,7 @@
 //! The simulation still runs in `FixedUpdate`, rate-scaled via `Time<Virtual>`, and it
 //! must:
 //!
-//! * **Rate is sub-stepping.** `sim_secs = tick × SECS_PER_TICK` — a tick is a *fixed
+//! * **Rate is sub-stepping.** `sim_secs` counts ticks of the scene's step rate — a tick is a *fixed
 //!   size*. So 8× means "eight ticks per wall-frame", never "one tick of 8× the `dt`"
 //!   (avian's `Time<Physics>::relative_speed` would do the latter: it multiplies the
 //!   step size — a 133 ms solver step at 8× — and breaks the tick↔seconds invariant).

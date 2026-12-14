@@ -38,7 +38,7 @@
 //!
 //! Sampling runs in `FixedLast` after fixed-cycle verification. An interval
 //! rejected before integration leaves numerical history and sampling deadlines
-//! unchanged. The sampling ceiling is `FIXED_HZ`.
+//! unchanged. The sampling ceiling is the scene's step rate (`SimulationRate`).
 //!
 //! ## Where the samples go — the consumer half was already shipped
 //!
@@ -350,6 +350,10 @@ pub struct EngineHealthChannel;
 /// Frame channels require registered diagnostics; Modelica channels require the
 /// execution snapshot. Physics and Modelica values use their shared snapshots.
 /// Frame-time history retains raw samples so short hitches remain visible.
+/// Sampling rate of the process-wide engine health channels, clamped like any
+/// channel to the scene's step rate.
+const ENGINE_HEALTH_RATE_HZ: f64 = 60.0;
+
 fn spawn_engine_health_channels(
     diags: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
     modelica: Option<Res<lunco_core_runtime::ModelicaHealthSnapshot>>,
@@ -408,7 +412,7 @@ fn spawn_engine_health_channels(
                 // consumer can select the retained series without discovering
                 // a synthetic owner entity.
                 target: Some(Entity::PLACEHOLDER),
-                rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                rate_hz: Some(ENGINE_HEALTH_RATE_HZ),
                 enabled: true,
                 deadband: None,
                 retention: Some(lunco_core_runtime::ENGINE_HEALTH_HISTORY_LEN),
@@ -1110,7 +1114,9 @@ fn sample_parameters(world: &mut World) {
     // unified mission-time spine installed above.
     let sim_tick = world.resource::<lunco_core_runtime::SimTick>().0;
     let mission_clock = *world.resource::<lunco_time::MissionClock>();
-    let epoch_jd = mission_clock.epoch_jd(sim_tick);
+    let rate = *world.resource::<lunco_core_runtime::SimulationRate>();
+    let step_hz = rate.hz();
+    let epoch_jd = mission_clock.epoch_jd(sim_tick, &rate);
     if !epoch_jd.is_finite() {
         warn_once!(
             "telemetry: MissionClock produced a non-finite epoch at SimTick {}; sampling is skipped until the clock is repaired",
@@ -1165,7 +1171,7 @@ fn sample_parameters(world: &mut World) {
     for lane_index in 0..plan.clock_lanes.len() {
         let key = plan.clock_lanes[lane_index];
         let now = match key {
-            SamplingClockKey::Simulation => mission_clock.sim_secs(sim_tick),
+            SamplingClockKey::Simulation => mission_clock.sim_secs(sim_tick, &rate),
             SamplingClockKey::Domain(domain) => {
                 let Some(time) = resolved_domains.get(domain) else {
                     if plan.reported_unavailable_domains.insert(domain) {
@@ -1262,7 +1268,7 @@ fn sample_parameters(world: &mut World) {
             .map(clone_clock)
             .unwrap_or_default();
 
-        let Some(rate) = effective_rate(param, &settings) else {
+        let Some(rate) = effective_rate(param, &settings, step_hz) else {
             // An explicit invalid rate is an invalid channel declaration. Do not
             // replace it with the subsystem default: that would hide an authoring
             // error and silently substitute an implicit rate.
@@ -1348,11 +1354,11 @@ fn sample_parameters(world: &mut World) {
     }
 }
 
-/// Requested rate, clamped to the fixed step.
+/// Requested rate, clamped to the scene's step rate `step_hz`.
 ///
 /// You cannot sample faster than the schedule that does the sampling. Asking for more
 /// doesn't oversample — it aliases, silently, which is worse than being told.
-fn effective_rate(param: &Parameter, settings: &TelemetrySettings) -> Option<f64> {
+fn effective_rate(param: &Parameter, settings: &TelemetrySettings, step_hz: f64) -> Option<f64> {
     let requested = param.rate_hz.unwrap_or(settings.default_rate_hz);
     if !requested.is_finite() || requested <= 0.0 {
         if param.rate_hz.is_some() {
@@ -1372,15 +1378,15 @@ fn effective_rate(param: &Parameter, settings: &TelemetrySettings) -> Option<f64
         }
         return None;
     }
-    if requested > lunco_core_runtime::FIXED_HZ {
+    if requested > step_hz {
         warn_once!(
             "telemetry: channel '{}' requested {} Hz but the fixed step is {} Hz — \
              clamping. A faster rate would alias, not oversample.",
             param.name,
             requested,
-            lunco_core_runtime::FIXED_HZ
+            step_hz
         );
-        return Some(lunco_core_runtime::FIXED_HZ);
+        return Some(step_hz);
     }
     Some(requested)
 }
@@ -1388,20 +1394,11 @@ fn effective_rate(param: &Parameter, settings: &TelemetrySettings) -> Option<f64
 /// Validate a rate arriving through the runtime command surface.
 ///
 /// `None` means the command is rejected and the previous setting remains intact.
-/// A rate above the fixed schedule is representable input but cannot be executed,
-/// so it is stored as the authoritative fixed-step ceiling after warning.
+/// The sampler clamps a stored rate to the active scene's step rate.
 fn accepted_command_rate(rate: f64, subject: &str) -> Option<f64> {
     if !rate.is_finite() || rate <= 0.0 {
         warn!("telemetry: rejecting {subject} rate {rate} Hz; it must be finite and positive");
         return None;
-    }
-    if rate > lunco_core_runtime::FIXED_HZ {
-        warn!(
-            "telemetry: {subject} rate {rate} Hz exceeds the fixed-step ceiling of {} Hz; \
-             storing the ceiling",
-            lunco_core_runtime::FIXED_HZ
-        );
-        return Some(lunco_core_runtime::FIXED_HZ);
     }
     Some(rate)
 }
@@ -1789,14 +1786,14 @@ mod tests {
         app.world_mut().spawn((
             Port { value: 1.0 },
             Parameter {
-                rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                 ..reflect_channel("first")
             },
         ));
         app.world_mut().spawn((
             Port { value: 2.0 },
             Parameter {
-                rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                 ..reflect_channel("second")
             },
         ));
@@ -1863,7 +1860,7 @@ mod tests {
             .spawn((
                 Port { value: 42.0 },
                 Parameter {
-                    rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                    rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                     ..reflect_channel("motor_current")
                 },
             ))
@@ -2018,7 +2015,7 @@ mod tests {
                     name: "fuel".to_string(),
                     source: ChannelSource::Port("value".to_string()),
                     target: None,
-                    rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                    rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                     ..Default::default()
                 },
             ))
@@ -2195,7 +2192,7 @@ mod tests {
         let channel = app
             .world_mut()
             .spawn(Parameter {
-                rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                 target: Some(rover),
                 ..reflect_channel("direct")
             })
@@ -2252,7 +2249,7 @@ mod tests {
                 Port { value: 2.5 },
                 TimeBinding { domain },
                 Parameter {
-                    rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                    rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                     ..reflect_channel("bound")
                 },
             ))
@@ -2290,7 +2287,7 @@ mod tests {
             Port { value: 1.0 },
             AdvancesPerFixedStep,
             Parameter {
-                rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                 ..reflect_channel("fast")
             },
         ));
@@ -2312,7 +2309,7 @@ mod tests {
 
         assert!(
             fast > 50,
-            "a FIXED_HZ channel should sample near every step, got {fast}"
+            "a step-rate channel should sample near every step, got {fast}"
         );
         assert!(
             (4..=9).contains(&slow),
@@ -2324,15 +2321,16 @@ mod tests {
         );
     }
 
-    /// A rate above the fixed step cannot be honoured — it must clamp, not alias.
+    /// A rate above the scene's step rate cannot be honoured — it must clamp, not alias.
     #[test]
     fn a_rate_above_the_fixed_step_is_clamped() {
         let p = Parameter {
             rate_hz: Some(10_000.0),
             ..reflect_channel("greedy")
         };
-        let rate = effective_rate(&p, &TelemetrySettings::default());
-        assert_eq!(rate, Some(lunco_core_runtime::FIXED_HZ));
+        let settings = TelemetrySettings::default();
+        assert_eq!(effective_rate(&p, &settings, 60.0), Some(60.0));
+        assert_eq!(effective_rate(&p, &settings, 1000.0), Some(1000.0));
     }
 
     /// A non-positive or non-finite explicit rate is rejected rather than silently
@@ -2345,7 +2343,11 @@ mod tests {
                 rate_hz: Some(bad),
                 ..reflect_channel("bad")
             };
-            assert_eq!(effective_rate(&p, &s), None, "rate {bad} must be rejected");
+            assert_eq!(
+                effective_rate(&p, &s, 60.0),
+                None,
+                "rate {bad} must be rejected"
+            );
         }
     }
 
@@ -2459,7 +2461,7 @@ mod tests {
             .spawn((
                 Port { value: 1.0 },
                 Parameter {
-                    rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                    rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                     deadband: Some(0.5),
                     ..reflect_channel("steady")
                 },
@@ -2497,7 +2499,7 @@ mod tests {
             .spawn((
                 Port { value: 1.0 },
                 Parameter {
-                    rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                    rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                     deadband: Some(1.0),
                     ..reflect_channel("jitter")
                 },
@@ -2529,7 +2531,7 @@ mod tests {
             .spawn((
                 Port { value: 100.0 },
                 Parameter {
-                    rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                    rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                     ..reflect_channel("acceleration")
                 },
             ))
@@ -2574,7 +2576,7 @@ mod tests {
                 Port { value: 3.0 },
                 AdvancesPerFixedStep,
                 Parameter {
-                    rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                    rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                     ..reflect_channel("retained")
                 },
             ))
@@ -2610,7 +2612,7 @@ mod tests {
                 Port { value: 1.0 },
                 AdvancesPerFixedStep,
                 Parameter {
-                    rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                    rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                     retention: Some(3),
                     ..reflect_channel("capped")
                 },
@@ -2638,7 +2640,7 @@ mod tests {
             .spawn((
                 Port { value: 1.0 },
                 Parameter {
-                    rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                    rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                     ..reflect_channel("doomed")
                 },
             ))
@@ -2741,7 +2743,7 @@ mod tests {
         app.world_mut().spawn((
             Port { value: 1.0 },
             Parameter {
-                rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                 ..reflect_channel("live")
             },
         ));
@@ -2771,7 +2773,7 @@ mod tests {
             entity: Some(e),
             reflect: Some("Port.value".to_string()),
             unit: Some("A".to_string()),
-            rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+            rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
             ..Default::default()
         });
         step_fixed(&mut app, 2);
@@ -2808,7 +2810,7 @@ mod tests {
             channel: Some("c".to_string()),
             entity: Some(e),
             reflect: Some("Port.value".to_string()),
-            rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+            rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
             ..Default::default()
         });
         step_fixed(&mut app, 3);
@@ -2917,7 +2919,7 @@ mod tests {
                 channel: Some(name.to_string()),
                 entity: Some(rover),
                 reflect: Some("Port.value".to_string()),
-                rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                 ..Default::default()
             });
         }
@@ -2959,7 +2961,7 @@ mod tests {
                 channel: Some(name.to_string()),
                 entity: Some(rover),
                 reflect: Some("Port.value".to_string()),
-                rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                 ..Default::default()
             });
         }
@@ -3011,7 +3013,7 @@ mod tests {
             name: "engine.fps".to_string(),
             unit: "1/s".to_string(),
             source: ChannelSource::Diagnostic("fps".to_string()),
-            rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+            rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
             target: Some(Entity::PLACEHOLDER),
             ..Default::default()
         },));
@@ -3019,7 +3021,7 @@ mod tests {
             name: "engine.frame_time".to_string(),
             unit: "ms".to_string(),
             source: ChannelSource::Diagnostic("frame_time".to_string()),
-            rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+            rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
             target: Some(Entity::PLACEHOLDER),
             ..Default::default()
         },));
@@ -3045,7 +3047,7 @@ mod tests {
         app.world_mut().spawn(Parameter {
             name: "engine.fps".to_string(),
             source: ChannelSource::Diagnostic("fps".to_string()),
-            rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+            rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
             ..Default::default()
         });
         step_fixed(&mut app, 4);
@@ -3076,7 +3078,7 @@ mod tests {
             Port { value: 1.0 },
             AdvancesPerFixedStep,
             Parameter {
-                rate_hz: Some(lunco_core_runtime::FIXED_HZ),
+                rate_hz: Some(f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND)),
                 ..reflect_channel("t")
             },
         ));

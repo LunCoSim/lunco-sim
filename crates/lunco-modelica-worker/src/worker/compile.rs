@@ -528,10 +528,9 @@ fn dispatch_one(
     });
     let communication_period = existing
         .as_ref()
-        .map(|(_, _, period, _, _, _)| *period)
-        .unwrap_or(lunco_modelica_runtime::DEFAULT_COMMUNICATION_PERIOD_SECS);
-    if let Err(error) =
-        lunco_modelica_runtime::validate_communication_period_secs(communication_period)
+        .and_then(|(_, _, period, _, _, _)| *period);
+    if let Some(Err(error)) =
+        communication_period.map(lunco_modelica_runtime::validate_communication_period_secs)
     {
         fail_request(
             &request.completions,
@@ -903,7 +902,6 @@ fn dispatch_one(
         communication_period_secs: communication_period,
         master_clock: Default::default(),
         communication_tick: 0,
-        next_communication_time: communication_period,
         last_step_time: 0.0,
         session_id,
         paused: true,
@@ -1177,6 +1175,7 @@ mod tests {
             .init_resource::<CosimLag>()
             .init_resource::<super::super::ModelicaResponseBacklog>()
             .insert_resource(lunco_core_runtime::SimTick(3))
+            .init_resource::<lunco_core_runtime::SimulationRate>()
             .add_systems(First, super::super::handle_modelica_responses)
             .add_systems(Update, dispatch_modelica_compile_requests)
             .add_systems(FixedLast, super::super::spawn_modelica_requests);
@@ -1207,7 +1206,11 @@ mod tests {
         };
         for tick in 1..=3 {
             model
-                .observe_master_tick(lunco_core_runtime::SimTick(tick), true)
+                .observe_master_tick(
+                    lunco_core_runtime::SimTick(tick),
+                    true,
+                    &lunco_core_runtime::SimulationRate::default(),
+                )
                 .unwrap();
         }
         let mut variables = ModelicaVariables::default();

@@ -11,6 +11,59 @@ use openusd::sdf::Path as SdfPath;
 pub mod collider;
 pub mod joint;
 
+/// PhysxSceneAPI's step rate: fixed simulation steps per simulated second.
+pub const PHYSX_SCENE_TIME_STEPS_PER_SECOND: &str = "physxScene:timeStepsPerSecond";
+
+/// The scene's step rate from its `PhysicsScene` prims. A scene that authors
+/// none runs at the default rate; every authored value must agree, because
+/// one scene has one simulation clock.
+pub fn scene_steps_per_second(reader: &dyn UsdReadObject) -> Result<u32, String> {
+    let mut selected: Option<(u32, SdfPath)> = None;
+    for path in reader.prim_paths_matching(&["PhysicsScene"], &[]) {
+        let steps = match reader.attr_value(&path, PHYSX_SCENE_TIME_STEPS_PER_SECOND) {
+            None if reader.has_authored_attribute(&path, PHYSX_SCENE_TIME_STEPS_PER_SECOND) => {
+                return Err(format!(
+                    "{path}.{PHYSX_SCENE_TIME_STEPS_PER_SECOND} has no readable value"
+                ));
+            }
+            None => continue,
+            Some(openusd::sdf::Value::Uint(steps)) => i128::from(steps),
+            Some(openusd::sdf::Value::Uint64(steps)) => i128::from(steps),
+            Some(openusd::sdf::Value::Int(steps)) => i128::from(steps),
+            Some(openusd::sdf::Value::Int64(steps)) => i128::from(steps),
+            Some(other) => {
+                return Err(format!(
+                    "{path}.{PHYSX_SCENE_TIME_STEPS_PER_SECOND} must be an integer, found {other:?}"
+                ));
+            }
+        };
+        let steps = u32::try_from(steps)
+            .map_err(|_| {
+                format!(
+                    "{path}.{PHYSX_SCENE_TIME_STEPS_PER_SECOND} = {steps} is outside 1..={} steps per second",
+                    lunco_core_runtime::MAX_STEPS_PER_SECOND
+                )
+            })
+            .and_then(|steps| {
+                lunco_core_runtime::SimulationRate::validate(steps)
+                    .map_err(|error| format!("{path}.{PHYSX_SCENE_TIME_STEPS_PER_SECOND}: {error}"))
+            })?;
+        match &selected {
+            Some((first, first_path)) if *first != steps => {
+                return Err(format!(
+                    "PhysicsScene step rates disagree: {first_path} authors {first} and {path} authors {steps}"
+                ));
+            }
+            Some(_) => {}
+            None => selected = Some((steps, path)),
+        }
+    }
+    Ok(selected.map_or(
+        lunco_core_runtime::DEFAULT_STEPS_PER_SECOND,
+        |(steps, _)| steps,
+    ))
+}
+
 /// Read a scalar only when its authored value is readable. `None` is reserved
 /// for an omitted attribute, so a wrong USD type cannot become a schema default
 /// at a physics boundary.

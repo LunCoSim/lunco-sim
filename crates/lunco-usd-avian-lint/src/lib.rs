@@ -1419,6 +1419,15 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ]));
     }
 
+    // The stage's step rate as the time owner selects it. An invalid rate is
+    // reported by the `physics-scene-step-rate-invalid` rule; the remaining
+    // stage facts describe the default rate the runtime would not reach.
+    let step_rate = lunco_usd_avian_reader::scene_steps_per_second(reader);
+    let fixed_hz = f64::from(
+        *step_rate
+            .as_ref()
+            .unwrap_or(&lunco_core_runtime::DEFAULT_STEPS_PER_SECOND),
+    );
     Ok(H::map([
         (
             "stage",
@@ -1443,17 +1452,21 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                             }),
                     ),
                 ),
-                ("fixed_hz", H::Float(lunco_core_runtime::FIXED_HZ)),
+                ("fixed_hz", H::Float(fixed_hz)),
+                (
+                    "step_rate_error",
+                    step_rate
+                        .as_ref()
+                        .err()
+                        .map_or(H::Unit, |error| H::str(error)),
+                ),
                 (
                     "physics_substeps",
                     H::Int(lunco_physics::DEFAULT_SUBSTEP_COUNT as i64),
                 ),
                 (
                     "substep_dt",
-                    H::Float(
-                        1.0 / (lunco_core_runtime::FIXED_HZ
-                            * lunco_physics::DEFAULT_SUBSTEP_COUNT as f64),
-                    ),
+                    H::Float(1.0 / (fixed_hz * lunco_physics::DEFAULT_SUBSTEP_COUNT as f64)),
                 ),
             ]),
         ),

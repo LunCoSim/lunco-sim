@@ -334,7 +334,9 @@ impl Plugin for LunCoSimSimulationPlugin {
             // clear lines up with egui's panel fill (no "left hairline" at panel
             // boundaries under non-integer DPRs). Harmless headless.
             .insert_resource(ClearColor(Color::srgb_u8(0x1a, 0x1a, 0x1a)))
-            .insert_resource(Time::<Fixed>::from_hz(lunco_core_runtime::FIXED_HZ))
+            .insert_resource(Time::<Fixed>::from_duration(
+                lunco_core_runtime::SimulationRate::default().timestep(),
+            ))
             .insert_resource(avian3d::prelude::Gravity::ZERO)
             // The luncosim's gravity BEFORE any scene loads. Lunar, because every
             // vehicle in it is: the rovers' drivetrains, the lander's struts and
@@ -982,7 +984,12 @@ fn install_dynamic_headless_runner(app: &mut App) {
                 .get_resource::<lunco_core_runtime::SimulationExecutionMode>()
                 .copied()
                 .unwrap_or_default();
-            if previous_mode != Some(mode) {
+            // The scene selects its step rate; both pacing modes follow it.
+            let tick = app
+                .world()
+                .resource::<lunco_core_runtime::SimulationRate>()
+                .timestep();
+            if previous_mode != Some((mode, tick)) {
                 match mode {
                     lunco_core_runtime::SimulationExecutionMode::Realtime => {
                         lunco_time::set_time_update_strategy(
@@ -991,20 +998,15 @@ fn install_dynamic_headless_runner(app: &mut App) {
                         );
                     }
                     lunco_core_runtime::SimulationExecutionMode::MaxSpeed => {
-                        app.world_mut().insert_resource(
-                            bevy::time::TimeUpdateStrategy::ManualDuration(
-                                Duration::from_secs_f64(lunco_core_runtime::SECS_PER_TICK),
-                            ),
-                        );
+                        app.world_mut()
+                            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(tick));
                     }
                 }
-                previous_mode = Some(mode);
+                previous_mode = Some((mode, tick));
             }
 
             let cadence = match mode {
-                lunco_core_runtime::SimulationExecutionMode::Realtime => {
-                    Duration::from_secs_f64(1.0 / lunco_core_runtime::FIXED_HZ)
-                }
+                lunco_core_runtime::SimulationExecutionMode::Realtime => tick,
                 lunco_core_runtime::SimulationExecutionMode::MaxSpeed => Duration::ZERO,
             };
             if !cadence.is_zero() {
@@ -1085,7 +1087,7 @@ impl Plugin for LunCoSimHeadlessPlugin {
             lunco_core_runtime::SimulationExecutionMode::MaxSpeed
         ) {
             app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-                std::time::Duration::from_secs_f64(lunco_core_runtime::SECS_PER_TICK),
+                lunco_core_runtime::SimulationRate::default().timestep(),
             ));
         }
         install_dynamic_headless_runner(app);

@@ -1101,21 +1101,25 @@ fn scenario_execution_context(
     lease: ScenarioLease,
     simulation_cycle: bool,
 ) -> lunco_core::RuntimeExecutionContext {
+    let rate = world.get_resource::<lunco_core_runtime::SimulationRate>();
     let (sequence, fixed_sample) = if simulation_cycle {
         (
             world
                 .get_resource::<lunco_core_runtime::SimTick>()
                 .map(|tick| tick.0),
-            world.get_resource::<Time<Fixed>>().map(|time| {
-                (
-                    lunco_core_runtime::SECS_PER_TICK,
-                    if time.delta().is_zero() {
-                        0.0
-                    } else {
-                        lunco_core_runtime::SECS_PER_TICK
-                    },
-                )
-            }),
+            world
+                .get_resource::<Time<Fixed>>()
+                .zip(rate)
+                .map(|(time, rate)| {
+                    (
+                        rate.tick_seconds(),
+                        if time.delta().is_zero() {
+                            0.0
+                        } else {
+                            rate.tick_seconds()
+                        },
+                    )
+                }),
         )
     } else {
         (None, None)
@@ -1132,7 +1136,8 @@ fn scenario_execution_context(
             lunco_core::RuntimeClock::Simulation,
             sequence
                 .zip(timestep)
-                .map(|(tick, _)| lunco_core_runtime::SimTick(tick).seconds()),
+                .zip(rate)
+                .map(|((tick, _), rate)| rate.seconds(lunco_core_runtime::SimTick(tick))),
             delta,
         )
     } else {
