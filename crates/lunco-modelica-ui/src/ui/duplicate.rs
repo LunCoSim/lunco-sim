@@ -121,7 +121,7 @@ pub(crate) fn build_duplicate_source(
     // run-target resolver retain the copied class's qualified identity.
     let source = match origin_fqn {
         Some(fqn) => {
-            let origin_pkg = rumoca_core::parent_scope(fqn).unwrap_or("");
+            let origin_pkg = lunco_modelica_ast::modelica_parent_path(fqn).unwrap_or("");
             if origin_pkg.is_empty() {
                 renamed
             } else {

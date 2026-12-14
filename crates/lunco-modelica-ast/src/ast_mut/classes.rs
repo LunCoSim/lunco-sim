@@ -120,7 +120,7 @@ pub fn remove_class(
     }
     let local: String = sd.relative_class_path(qualified).to_string();
 
-    let (parent, leaf) = match rumoca_core::split_last_top_level(&local) {
+    let (parent, leaf) = match crate::modelica_split_last(&local) {
         Some((p, l)) => (Some(p.to_string()), l.to_string()),
         None => (None, local.clone()),
     };

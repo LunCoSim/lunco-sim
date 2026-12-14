@@ -162,7 +162,7 @@ fn build_registry() -> VisualRegistry {
             source_path: d.source_path.clone(),
             target_path: d.target_path.clone(),
             flow_vars: d.flow_vars.clone(),
-            connector_leaf: rumoca_core::top_level_last_segment(&d.connector_type).to_owned(),
+            connector_leaf: lunco_modelica_ast::modelica_last_segment(&d.connector_type).to_owned(),
             flow_lookup_keys,
             smooth_bezier: d.smooth_bezier,
             thickness_scale: d.thickness_scale,

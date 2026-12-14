@@ -120,7 +120,7 @@ fn class_definition_ref<'a>(session: &'a mut Session, class_name: &str) -> Optio
 /// session index.
 pub fn resolve_class_name(session: &mut Session, class_name: &str) -> Option<String> {
     session.class_lookup_query(class_name).or_else(|| {
-        (!rumoca_core::has_top_level_dot(class_name)
+        (crate::modelica_split_last(class_name).is_none()
             && declaring_uri(session, class_name).is_some())
         .then(|| class_name.to_owned())
     })
@@ -461,7 +461,7 @@ pub(crate) fn lexical_class(
     }
     let scopes: Vec<&str> =
         std::iter::successors((!scope.is_empty()).then_some(scope), |enclosing| {
-            rumoca_core::parent_scope(enclosing)
+            crate::modelica_parent_path(enclosing)
         })
         .collect();
     let declared: Vec<String> = scopes
@@ -472,7 +472,7 @@ pub(crate) fn lexical_class(
         if let Some(uri) = declaring_uri_among(session, &uris, candidate) {
             return Some((uri, candidate.clone()));
         }
-        let candidates = if rumoca_core::has_top_level_dot(enclosing)
+        let candidates = if crate::modelica_split_last(enclosing).is_some()
             || session.class_lookup_query(enclosing).is_some()
         {
             session.class_type_resolution_candidates_in_class_query(enclosing, raw_name)

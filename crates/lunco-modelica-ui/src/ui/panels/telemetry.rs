@@ -1073,7 +1073,7 @@ fn flatten_class_parameters(
             if cur.is_empty() {
                 break;
             }
-            cur = rumoca_core::parent_scope(cur).unwrap_or("");
+            cur = lunco_modelica_ast::modelica_parent_path(cur).unwrap_or("");
         }
         if let Some(w) = index.within_path.as_ref() {
             let q = format!("{w}.{type_name}");
