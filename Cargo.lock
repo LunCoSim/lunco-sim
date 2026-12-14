@@ -8983,6 +8983,7 @@ dependencies = [
 name = "lunco-hooks-rhai"
 version = "0.1.0"
 dependencies = [
+ "csv",
  "lunco-hooks",
  "rhai",
  "serde_json",
@@ -10879,6 +10880,7 @@ version = "0.1.0-dev"
 dependencies = [
  "anyhow",
  "bevy",
+ "futures-lite",
  "lunco-api",
  "lunco-api-core",
  "lunco-assets-core",
@@ -10886,6 +10888,7 @@ dependencies = [
  "lunco-assets-path",
  "lunco-assets-runtime",
  "lunco-assets-transport",
+ "lunco-celestial",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",

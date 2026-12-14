@@ -286,6 +286,91 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
         "Native. Poll a Twin HTTP request. Unit while pending; consumes the terminal response.",
     ),
     (
+        "parse_csv",
+        "array",
+        "`parse_csv(text)` / `parse_csv(text, #{ delimiter, header })`: with a header (default) an array of maps from column to text, without one an array of arrays. A malformed row, an unequal field count or a duplicate column throws an error naming the line.",
+    ),
+    (
+        "to_csv",
+        "string",
+        "`to_csv(rows, columns)`: CSV text with a header of `columns`, one line per map, quoted where needed. A missing or unlisted key, or a map/array value, throws.",
+    ),
+    (
+        "parse_jsonl",
+        "array",
+        "`parse_jsonl(text)`: one JSON value per line. An empty or invalid line throws an error naming it.",
+    ),
+    (
+        "to_jsonl",
+        "string",
+        "`to_jsonl(values)`: each value as one compact JSON line.",
+    ),
+    (
+        "twin_read",
+        "integer read id",
+        "Native. `twin_read(path)` / `twin_read(path, max_bytes)` read a UTF-8 file of the calling Twin on a worker (default limit 4 MiB, at most 16 MiB). The path is Twin-relative and cannot leave the Twin or read `.lunco/`.",
+    ),
+    (
+        "twin_read_result",
+        "map | ()",
+        "Native. Poll a Twin file read. Unit while pending; consumes `#{ ok, text, error }`.",
+    ),
+    (
+        "celestial_bodies",
+        "array",
+        "Native. Every body of the celestial registry: `#{ id, name, radius_m, gm, soi_radius_m, parent_id, spins }`.",
+    ),
+    (
+        "celestial_body",
+        "map | ()",
+        "Native. `celestial_body(id)` / `celestial_body(name)`: one registry body, or unit.",
+    ),
+    (
+        "site_frame",
+        "map | ()",
+        "Native. The scene's site frame: `#{ body_id, body, radius_m, lat, lon, height }`, or unit without exactly one SiteAnchor on a known body.",
+    ),
+    (
+        "site_position",
+        "[x, y, z] | ()",
+        "Native. Site-frame position of `#{ lat, lon, height }` or `[lat, lon, height]`; the exact inverse of `site_geolocation`.",
+    ),
+    (
+        "site_positions",
+        "array",
+        "Native. `site_positions(points)`: `site_position` for many points with one world read. An invalid point throws an error naming its index.",
+    ),
+    (
+        "site_geolocation",
+        "map | ()",
+        "Native. `#{ lat, lon, height }` of a site-frame `[x, y, z]`.",
+    ),
+    (
+        "site_geolocations",
+        "array",
+        "Native. `site_geolocations(positions)`: `site_geolocation` for many positions with one world read.",
+    ),
+    (
+        "geodetic_to_body_fixed",
+        "[x, y, z]",
+        "`geodetic_to_body_fixed(point, radius_m)`: body-fixed Cartesian metres of a point on a sphere.",
+    ),
+    (
+        "body_fixed_to_geodetic",
+        "map",
+        "`body_fixed_to_geodetic([x, y, z], radius_m)`: the inverse, `#{ lat, lon, height }`.",
+    ),
+    (
+        "great_circle_distance",
+        "float metres",
+        "`great_circle_distance(a, b, radius_m)`: surface distance between two points on a sphere (haversine).",
+    ),
+    (
+        "wrap_lon",
+        "float degrees",
+        "`wrap_lon(deg)`: a longitude in (-180, 180].",
+    ),
+    (
         "cmd",
         "#{ id: u64, ok, status, data, error }",
         "WRITE. Fire a command by name through ApiCommandEvent — every #[Command] is reachable with no per-command binding. `status` is applied, rejected, failed, or pending; `data` carries command-specific result data (a spawned gid, stdout, etc.). Use command_result(id) when a deferred owner has not finished yet.",

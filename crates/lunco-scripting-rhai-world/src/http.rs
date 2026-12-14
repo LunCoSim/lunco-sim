@@ -7,11 +7,7 @@
 //! JSON, and unit sends no body. A bearer token never comes from the Twin: the
 //! user's `http_credentials` settings section maps a host to the environment
 //! variable that holds its token.
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::{Arc, LazyLock, OnceLock},
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, sync::LazyLock, time::Duration};
 
 use bevy::prelude::{App, Resource};
 use lunco_scripting_bridge_core as bridge;
@@ -71,26 +67,15 @@ struct Response {
     text: String,
 }
 type Reply = Result<Response, String>;
-struct Request {
-    twin: u64,
-    started: Instant,
-    reply: Arc<OnceLock<Reply>>,
-}
-#[derive(Resource, Default)]
-struct Requests {
-    next: i64,
-    pending: HashMap<i64, Request>,
-}
+const LIMITS: crate::worker_jobs::JobLimits = crate::worker_jobs::JobLimits {
+    noun: "HTTP request",
+    thread: "lunco-http",
+    outstanding: 32,
+    workers: 4,
+};
 
 fn target() -> Result<u64, String> {
-    bridge::ensure_script_effect_allowed()?;
-    let ctx = bridge::execution_context();
-    if ctx.clock == lunco_core::RuntimeClock::Simulation {
-        return Err("HTTP requires a presentation or operator callback".into());
-    }
-    ctx.target_twin()
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "HTTP requires a Twin-scoped invocation".into())
+    crate::worker_jobs::calling_twin("HTTP")
 }
 
 fn transfer(call: Call) -> Reply {
@@ -190,41 +175,7 @@ fn start(
             body,
             token,
         };
-        let mut requests = w.get_resource_or_init::<Requests>();
-        requests.pending.retain(|_, r| {
-            r.started.elapsed() < Duration::from_secs(120) || r.reply.get().is_none()
-        });
-        if requests.pending.len() >= 32 {
-            return Err("Too many outstanding HTTP requests".into());
-        }
-        if requests
-            .pending
-            .values()
-            .filter(|r| r.reply.get().is_none())
-            .count()
-            >= 4
-        {
-            return Err("HTTP workers are busy".into());
-        }
-        let reply = Arc::new(OnceLock::new());
-        let worker = Arc::clone(&reply);
-        std::thread::Builder::new()
-            .name("lunco-http".into())
-            .spawn(move || {
-                let _ = worker.set(transfer(call));
-            })
-            .map_err(|_| "Could not start HTTP worker")?;
-        requests.next += 1;
-        let id = requests.next;
-        requests.pending.insert(
-            id,
-            Request {
-                twin,
-                started: Instant::now(),
-                reply,
-            },
-        );
-        Ok(id)
+        crate::worker_jobs::start(w, twin, &LIMITS, move || transfer(call))
     })
     .ok_or("No active scripting world")?
     .map_err(Into::into)
@@ -233,15 +184,7 @@ fn start(
 fn poll(id: i64) -> Result<Dynamic, Box<EvalAltResult>> {
     let twin = target()?;
     bridge::with_world(|w| -> Result<Dynamic, String> {
-        let mut requests = w
-            .get_resource_mut::<Requests>()
-            .ok_or("Unknown HTTP request")?;
-        let request = requests
-            .pending
-            .get(&id)
-            .filter(|r| r.twin == twin)
-            .ok_or("Unknown or expired HTTP request")?;
-        let Some(reply) = request.reply.get() else {
+        let Some(reply) = crate::worker_jobs::take::<Reply>(w, twin, id, &LIMITS)? else {
             return Ok(Dynamic::UNIT);
         };
         let mut result = Map::new();
@@ -249,17 +192,16 @@ fn poll(id: i64) -> Result<Dynamic, Box<EvalAltResult>> {
             Ok(r) => {
                 result.insert("ok".into(), (200..300).contains(&r.status).into());
                 result.insert("status".into(), i64::from(r.status).into());
-                result.insert("text".into(), r.text.clone().into());
+                result.insert("text".into(), r.text.into());
                 result.insert("error".into(), Dynamic::UNIT);
             }
             Err(e) => {
                 result.insert("ok".into(), false.into());
                 result.insert("status".into(), Dynamic::UNIT);
                 result.insert("text".into(), Dynamic::UNIT);
-                result.insert("error".into(), e.clone().into());
+                result.insert("error".into(), e.into());
             }
         }
-        requests.pending.remove(&id);
         Ok(result.into())
     })
     .ok_or("No active scripting world")?
