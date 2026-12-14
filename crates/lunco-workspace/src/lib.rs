@@ -42,6 +42,7 @@
 //! milestones once this surface is wired into the UI.
 
 pub mod collision_settings;
+pub mod export;
 pub mod journal_persistence;
 pub mod open;
 pub mod physics_escape_settings;

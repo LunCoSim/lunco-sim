@@ -1325,6 +1325,7 @@ pub(crate) fn build(app: &mut App) {
     app.add_systems(Startup, list_twin_starters);
     register_all_commands(app);
     crate::twin_data::build(app);
+    crate::export::build(app);
 }
 
 register_commands!(

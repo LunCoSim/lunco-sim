@@ -52,6 +52,10 @@ a dashboard with readouts, a chart and a valve control, and two verification
 cases (one negative) that `luncosim test-twin --twin <folder>` runs. Its
 `README.md` explains how to replace the model and the inflow source.
 
+To share a Twin, choose **File → Export Twin…**. The `.zip` holds the Twin
+folder without its local state, dot files, or anything its `.gitignore` lists;
+the receiver unpacks it and opens the folder.
+
 The resulting manifest has this shape:
 
 ```toml

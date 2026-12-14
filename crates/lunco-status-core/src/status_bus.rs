@@ -837,8 +837,10 @@ pub const TELEMETRY_SOURCE: &str = "Telemetry";
 ///
 /// `TelemetryEvent` is also the carrier for ordinary simulation events (zone
 /// entries, script `emit`, sensor faults) at `Debug`/`Info`; those remain in
-/// the telemetry stream. Explicit USD projection work and completion events
-/// are the only informational domain events mirrored into status history.
+/// the telemetry stream. Informational events enter status history only when
+/// their owner asks for it: explicit USD projection work and completion
+/// events, and any `Info` event whose map payload carries a `notice` text (a
+/// finished user action, such as an exported Twin).
 pub fn surface_error_telemetry(
     trigger: On<lunco_telemetry_core::StampedTelemetryEvent>,
     mut bus: ResMut<StatusBus>,
@@ -895,6 +897,13 @@ pub fn surface_error_telemetry(
                 );
             }
         }
+        return;
+    }
+    if ev.severity == Severity::Info
+        && let TelemetryValue::Map(data) = &ev.data
+        && let Some(TelemetryValue::String(notice)) = data.get("notice")
+    {
+        bus.push(TELEMETRY_SOURCE, StatusLevel::Info, notice.clone());
         return;
     }
     let level = match ev.severity {
@@ -1128,6 +1137,46 @@ mod tests {
             0,
             "routine telemetry must not spam the bus: {:?}",
             bus.history().map(|e| &e.message).collect::<Vec<_>>()
+        );
+    }
+
+    /// An owner opts an informational event into Recent Events with a
+    /// `notice` text in its map payload; the same event without one stays out.
+    #[test]
+    fn info_event_with_a_notice_reaches_the_status_bus() {
+        use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
+
+        let mut app = App::new();
+        app.add_plugins((
+            lunco_telemetry_core::LunCoTelemetryCorePlugin,
+            StatusBusPlugin,
+        ));
+        for notice in [Some("Exported Twin `Farm`"), None] {
+            let mut data = std::collections::BTreeMap::new();
+            data.insert("path".to_owned(), TelemetryValue::String("/x.zip".into()));
+            if let Some(notice) = notice {
+                data.insert("notice".to_owned(), TelemetryValue::String(notice.into()));
+            }
+            app.world_mut().trigger(TelemetryEvent {
+                name: "twin.exported".to_string(),
+                source: 0,
+                severity: Severity::Info,
+                data: TelemetryValue::Map(data),
+                timestamp: 0.0,
+                sim_secs: 0.0,
+                sim_tick: 0,
+            });
+        }
+        app.world_mut().flush();
+        let messages: Vec<_> = app
+            .world()
+            .resource::<StatusBus>()
+            .history()
+            .map(|entry| (entry.level, entry.message.clone()))
+            .collect();
+        assert_eq!(
+            messages,
+            [(StatusLevel::Info, "Exported Twin `Farm`".to_owned())]
         );
     }
 

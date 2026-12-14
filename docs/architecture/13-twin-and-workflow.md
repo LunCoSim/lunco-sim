@@ -420,6 +420,20 @@ dashboard) is the starter's own content; the engine lists starter folders for
 declare `[verification]` cases that pass under `luncosim test-twin`, including
 a negative case. `assets/starters/tank/` is the shipped starter.
 
+#### Sharing a Twin
+
+**File ▸ Export Twin…** (API: `ExportTwin { path, replace }`) packs the active
+Twin into one `.zip`. The archive holds the Twin folder under its own name, so
+unpacking it gives a folder that **File ▸ Open Twin** opens. Two things stay
+out: dot entries (`.lunco` local state, `.git`, `.env`, …) and every path the
+Twin's `.gitignore` lists. Keep credentials and private data in one of those.
+The archived `twin.toml` is the author's text with any missing `[requires]`
+versions of the running engine added. An existing file is overwritten only
+with `replace` (the save picker sets it after confirming). Packing runs on
+the I/O pool. A finished export raises `twin.exported` (`twin`, `path`,
+`included`, `excluded`, `notice`) and shows in Recent Events; a failure is a
+`TWIN_EXPORT_FAILED` warning.
+
 #### Required component versions
 
 `[requires]` names the lowest version of each component the Twin needs, as

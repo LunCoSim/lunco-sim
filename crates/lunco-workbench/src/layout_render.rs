@@ -434,6 +434,18 @@ pub(super) fn render_layout(
                     });
                     ui.close();
                 }
+                let twin_open = world.resource::<WorkspaceResource>().active_twin.is_some();
+                if ui
+                    .add_enabled(twin_open, egui::Button::new("Export Twin…"))
+                    .on_disabled_hover_text("No Twin open")
+                    .clicked()
+                {
+                    trigger_or_defer(world, lunco_workspace::export::ExportTwin {
+                        path: String::new(),
+                        replace: false,
+                    });
+                    ui.close();
+                }
                 ui.separator();
 
                 // Network actions belong to File because they operate on the

@@ -5126,6 +5126,18 @@ actually call, with the fields the deserializer actually accepts. See the
 | `default_scene` | `String` |  Optional Twin-relative USD stage opened when the Twin is admitted. |
 | `starter` | `String` |  Optional starter to copy into the new folder: the name of a folder  under the engine's `assets/starters/`. Its `twin.toml` is kept, with  this Twin's name, a new uuid and the current `[requires]` versions.  Empty writes only a minimal `twin.toml`. |
 
+#### `ExportTwin`
+
+ Pack the active Twin into the zip archive `path`.
+ Empty `path` asks the windowed workbench where to save it.
+
+- *defined in:* `crates/lunco-workspace/src/export.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `path` | `String` |  Destination `.zip` file. |
+| `replace` | `bool` |  Overwrite an existing file at `path`. |
+
 #### `OpenFolder`
 
  Open a folder as the workspace root — a Twin if it has a `twin.toml`,

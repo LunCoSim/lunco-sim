@@ -57,6 +57,7 @@ use lunco_workbench_file_dialog::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_workspace::FileRenamed;
+use lunco_workspace::export::ExportTwin;
 use lunco_workspace::open::{AddFolderToWorkspace, AddTwin, CreateTwin, OpenFolder, OpenTwin};
 use lunco_workspace::{WorkspaceResource, rename::RenameTwinEntry};
 
@@ -195,6 +196,41 @@ fn on_show_open_folder_picker(_trigger: On<ShowOpenFolderPicker>, mut commands: 
         &mut commands,
         PickMode::OpenFolder,
         PickFollowUp::OpenFolder,
+        (),
+    );
+}
+
+/// Empty path means "ask where to save the archive", offering the Twin's folder
+/// name. A non-empty path is handled by the workspace-owned export observer.
+#[on_command(ExportTwin)]
+fn on_export_twin_pick(
+    trigger: On<ExportTwin>,
+    workspace: Res<WorkspaceResource>,
+    mut commands: Commands,
+) {
+    if !trigger.event().path.is_empty() {
+        return;
+    }
+    // Without a Twin the workspace observer rejects the command.
+    let Some(twin) = workspace.active_twin.and_then(|id| workspace.twin(id)) else {
+        return;
+    };
+    let folder = twin
+        .root
+        .file_name()
+        .and_then(|part| part.to_str())
+        .unwrap_or("twin");
+    request_pick(
+        &mut commands,
+        PickMode::SaveFile(lunco_workbench_file_dialog::SaveHint {
+            suggested_name: Some(format!("{folder}.zip")),
+            start_dir: None,
+            filters: vec![lunco_workbench_file_dialog::OpenFilter {
+                name: "Zip archive".into(),
+                extensions: vec!["zip".into()],
+            }],
+        }),
+        PickFollowUp::ExportTwin,
         (),
     );
 }
@@ -1320,6 +1356,10 @@ fn on_pick_resolved(
         lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
     match &event.follow_up {
         PickFollowUp::ExportText => unreachable!("export has its own snapshot consumer"),
+        PickFollowUp::ExportTwin => commands.trigger(ExportTwin {
+            path,
+            replace: true,
+        }),
         PickFollowUp::OpenFile => match lunco_storage::file_path_to_uri(native_path) {
             Ok(path) => commands.trigger(OpenFile { path }),
             Err(reason) => reject_pick(
@@ -1412,6 +1452,7 @@ register_commands!(
     on_add_folder_to_workspace_pick,
     on_add_twin_pick,
     on_create_twin_pick,
+    on_export_twin_pick,
     on_new_document,
     on_open_twin_pick,
     on_rename_open_document,

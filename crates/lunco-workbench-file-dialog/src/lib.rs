@@ -115,6 +115,9 @@ pub enum PickFollowUp {
     /// Resolve → trigger `SaveAsTwin { folder }` to promote the
     /// current session into a Twin at the chosen folder.
     SaveAsTwin,
+    /// Resolve → trigger `ExportTwin { path, replace: true }`; the save
+    /// picker has already confirmed any overwrite.
+    ExportTwin,
     /// Resolve → trigger `CreateTwin { path, name, default_scene, starter }`
     /// for a new Twin folder.
     CreateTwin {
