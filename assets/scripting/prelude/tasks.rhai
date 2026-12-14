@@ -156,6 +156,6 @@ fn await_task(submit, poll, complete) {
     ])
 }
 
-fn http_task(connection, body, complete) {
-    await_task(|me| http_request(connection,body), |me,id| http_result(id), complete)
+fn http_task(url, body, complete) {
+    await_task(|me| http_request(url,body), |me,id| http_result(id), complete)
 }

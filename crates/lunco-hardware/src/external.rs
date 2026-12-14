@@ -24,6 +24,7 @@
 //! What a register or a JSON field means is decided by the scripts that receive
 //! them; nothing here knows a device or a service.
 
+use lunco_twin::NetworkHostList;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -182,41 +183,15 @@ const NETWORK_SOURCE: &str = "Twin network";
 const NETWORK_PRODUCER: &str = "twin-network";
 const NETWORK_HOST_INVALID: &str = "TWIN_NETWORK_HOST_INVALID";
 
-/// Which list of `[network]` a command uses.
-#[derive(Clone, Copy)]
-enum HostList {
-    Fetch,
-    Page,
-}
-
-impl HostList {
-    fn key(self) -> &'static str {
-        match self {
-            Self::Fetch => "fetch_hosts",
-            Self::Page => "page_hosts",
-        }
-    }
-
-    fn of(self, network: &lunco_twin::NetworkManifest) -> &[String] {
-        match self {
-            Self::Fetch => &network.fetch_hosts,
-            Self::Page => &network.page_hosts,
-        }
-    }
-}
-
 /// Allow `url` only if it is https and its host is declared by the Twin the
 /// caller acts for: the caller's own Twin for a Twin script, else the active
 /// Twin. The error names the host and the Twin.
 fn check_declared_host(
     workspace: Option<&lunco_workspace::WorkspaceResource>,
     caller: Option<u64>,
-    list: HostList,
+    list: NetworkHostList,
     url: &str,
 ) -> Result<(), String> {
-    let Some(host) = https_host(url) else {
-        return Err(format!("only https URLs are allowed, not `{url}`"));
-    };
     let twin = workspace.and_then(|workspace| match caller {
         Some(raw) => workspace.twins().find(|(id, _)| id.raw() == raw),
         None => workspace
@@ -224,32 +199,18 @@ fn check_declared_host(
             .and_then(|id| workspace.twin(id).map(|twin| (id, twin))),
     });
     let Some((_, twin)) = twin else {
+        let host = lunco_twin::https_host(url).unwrap_or(url);
         return Err(format!(
             "`{host}` is not reachable: no open Twin declares network hosts for this caller"
         ));
     };
-    let manifest = twin.manifest.as_ref();
-    let name = manifest.map_or("(no twin.toml)", |manifest| manifest.name.as_str());
-    let hosts = manifest
-        .and_then(|manifest| manifest.network.as_ref())
-        .map(|network| list.of(network))
-        .unwrap_or_default();
-    if hosts
-        .iter()
-        .any(|declared| lunco_twin::NetworkManifest::is_host_name(declared) && declared == host)
-    {
-        return Ok(());
-    }
-    Err(format!(
-        "host `{host}` is not declared in [network] {} of Twin `{name}`",
-        list.key()
-    ))
-}
-
-/// The host of an `https` URL, exactly as written.
-fn https_host(url: &str) -> Option<&str> {
-    let rest = url.strip_prefix("https://")?;
-    Some(rest.split(['/', '?', '#']).next().unwrap_or_default())
+    let Some(manifest) = twin.manifest.as_ref() else {
+        return Err(format!(
+            "`{url}` is not reachable: the Twin has no twin.toml declaring [network] {}",
+            list.key()
+        ));
+    };
+    manifest.allow_network_url(list, url).map(|_| ())
 }
 
 /// The `[network]` declarations already listed in Recent Events. Cleared with
@@ -289,8 +250,8 @@ fn announce_network_hosts(
     if let Some(mut findings) = findings {
         let mut invalid = Vec::new();
         for (id, _, network) in &declared {
-            for list in [HostList::Fetch, HostList::Page] {
-                for host in list.of(network) {
+            for list in [NetworkHostList::Fetch, NetworkHostList::Page] {
+                for host in network.hosts(list) {
                     if !lunco_twin::NetworkManifest::is_host_name(host) {
                         invalid.push(lunco_workspace::twin_findings::TwinFinding {
                             twin: *id,
@@ -832,7 +793,12 @@ fn on_watch_json(
 ) -> Result<Ack, String> {
     let command = trigger.event();
     let caller = active.as_deref().and_then(calling_twin);
-    check_declared_host(workspace.as_deref(), caller, HostList::Fetch, &command.url)?;
+    check_declared_host(
+        workspace.as_deref(),
+        caller,
+        NetworkHostList::Fetch,
+        &command.url,
+    )?;
     let (id, url) = (command.id.clone(), command.url.clone());
     let every = Duration::from_secs(command.every_s.max(60));
     let config = format!("{url} {}", command.every_s);
@@ -899,7 +865,7 @@ fn on_open_web_page(
 ) -> Result<Ack, String> {
     let url = &trigger.event().url;
     let caller = active.as_deref().and_then(calling_twin);
-    check_declared_host(workspace.as_deref(), caller, HostList::Page, url)?;
+    check_declared_host(workspace.as_deref(), caller, NetworkHostList::Page, url)?;
     webbrowser::open(url).map_err(|error| error.to_string())?;
     Ok(Ack::new(OpId::new()))
 }
@@ -1076,13 +1042,17 @@ mod tests {
         workspace.active_twin = Some(twin);
         let check = |caller, list, url| check_declared_host(Some(&workspace), caller, list, url);
         assert_eq!(
-            check(None, HostList::Fetch, "https://api.open-meteo.com/v1?x=1"),
+            check(
+                None,
+                NetworkHostList::Fetch,
+                "https://api.open-meteo.com/v1?x=1"
+            ),
             Ok(())
         );
         assert_eq!(
             check(
                 Some(twin.raw()),
-                HostList::Fetch,
+                NetworkHostList::Fetch,
                 "https://api.open-meteo.com/v1"
             ),
             Ok(())
@@ -1094,9 +1064,9 @@ mod tests {
             "https://api.open-meteo.com:8443/v1",
             "https://Not A Host/",
         ] {
-            assert!(check(None, HostList::Fetch, url).is_err(), "{url}");
+            assert!(check(None, NetworkHostList::Fetch, url).is_err(), "{url}");
         }
-        let error = check(None, HostList::Page, "https://api.open-meteo.com/").unwrap_err();
+        let error = check(None, NetworkHostList::Page, "https://api.open-meteo.com/").unwrap_err();
         assert!(
             error.contains("`api.open-meteo.com`") && error.contains("page_hosts"),
             "{error}"
@@ -1105,7 +1075,7 @@ mod tests {
         assert!(
             check(
                 Some(twin.raw() + 1),
-                HostList::Fetch,
+                NetworkHostList::Fetch,
                 "https://api.open-meteo.com/"
             )
             .is_err()

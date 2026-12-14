@@ -483,15 +483,20 @@ fetch_hosts = ["api.open-meteo.com"]     # WatchJson
 page_hosts = ["www.openstreetmap.org"]   # OpenWebPage
 ```
 
-`lunco-hardware` allows a `WatchJson` or `OpenWebPage` URL only when it is
-`https` and its host equals a declared host exactly; redirects are not
-followed. A Twin script is held to its own Twin's list; any other caller (the
+`lunco_twin::TwinManifest::allow_network_url` is the one rule: a URL is
+allowed only when it is `https` and its host equals a declared host exactly;
+redirects are not followed. `lunco-hardware` applies it to `WatchJson` and
+`OpenWebPage`. Rhai `http_request` is not limited to these hosts: a Twin
+script may call any http or https URL (see the scripting guide). A Twin script is held to its own Twin's list; any other caller (the
 API, an application script) to the active Twin's; with no open Twin nothing is
 reachable. A rejection names the host and the list it is missing from. When a
 Twin opens, Recent Events lists its declared hosts (source `Twin network`),
 again after a scene change clears that history. An entry that is not a host
 name is ignored and reported as `twin-network-host-invalid`. There is no
-engine default and no environment override. The gate is
+engine default and no environment override. A bearer token for
+`http_request` never comes from the Twin: the user's `http_credentials`
+settings section maps a host to the environment variable holding its token.
+The gate is
 `assets/scenarios/tests/twin_network_hosts.rhai`.
 
 #### Known keys and the settings check

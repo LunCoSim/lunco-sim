@@ -10909,6 +10909,7 @@ dependencies = [
  "lunco-telemetry-core",
  "lunco-tools",
  "lunco-tools-rhai",
+ "lunco-twin",
  "lunco-twin-journal",
  "lunco-usd-avian-contracts",
  "lunco-workspace",

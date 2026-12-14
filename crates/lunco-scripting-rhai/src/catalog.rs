@@ -273,7 +273,7 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "http_request",
         "integer request id",
-        "Native. Start a configured Twin HTTP connection with unit (GET) or a JSON value (POST).",
+        "Native. `http_request(url)` GETs, `http_request(url, body)` POSTs and `http_request(method, url, body)` sends any method to any http or https URL. A string body is sent as text, another value as JSON, unit as none; the response is at most 1 MiB.",
     ),
     (
         "http_result",

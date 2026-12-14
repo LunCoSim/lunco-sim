@@ -39,6 +39,7 @@ lunco-scripting-bridge-usd = { path = "../lunco-scripting-bridge-usd" }
 lunco-scripting-rhai-core = { path = "../lunco-scripting-rhai-core" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 lunco-tools-rhai = { path = "../lunco-tools-rhai" }
+lunco-twin = { path = "../lunco-twin" }
 lunco-twin-journal = { path = "../lunco-twin-journal", features = ["hooks"] }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-hooks-native = { path = "../lunco-hooks-native", optional = true }

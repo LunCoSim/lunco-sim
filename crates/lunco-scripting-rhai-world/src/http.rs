@@ -1,28 +1,69 @@
-//! Native, operator-configured HTTP connections for presentation programs.
+//! Native HTTP requests from Twin scripts.
+//!
+//! `http_request(url)` sends a GET, `http_request(url, body)` a POST and
+//! `http_request(method, url, body)` any method; each returns a handle that
+//! `http_result` polls. Any `http` or `https` URL is allowed, chosen by the
+//! script, query included. A string body is sent as text, any other value as
+//! JSON, and unit sends no body. A bearer token never comes from the Twin: the
+//! user's `http_credentials` settings section maps a host to the environment
+//! variable that holds its token.
 use std::{
-    collections::HashMap,
-    path::PathBuf,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, LazyLock, OnceLock},
     time::{Duration, Instant},
 };
 
-use bevy::prelude::Resource;
+use bevy::prelude::{App, Resource};
 use lunco_scripting_bridge_core as bridge;
+use lunco_settings::{AppSettingsExt, SettingsSection};
 use lunco_workspace::{TwinId, WorkspaceResource};
 use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString, Map};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-const BODY_LIMIT: u64 = 60 * 1024;
+/// Largest request body a script may send.
+const REQUEST_LIMIT: u64 = 60 * 1024;
+/// Largest response a script may receive.
+const RESPONSE_LIMIT: u64 = 1024 * 1024;
 static CLIENT: LazyLock<lunco_assets_transport::HttpClient> =
     LazyLock::new(|| lunco_assets_transport::HttpClient::new(Duration::from_secs(20), 0));
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Connection {
-    twin: PathBuf,
-    url: String,
+/// The user's HTTP credentials: for each host, the name of the environment
+/// variable holding its bearer token. Kept in user settings so a Twin can name
+/// a host but never carry or choose an account key.
+#[derive(Resource, Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct HttpCredentials {
+    /// Host name to environment variable name.
+    pub bearer_env: BTreeMap<String, String>,
+}
+
+impl SettingsSection for HttpCredentials {
+    const KEY: &'static str = "http_credentials";
+
+    fn validate_section(&self) -> Result<(), String> {
+        for (host, variable) in &self.bearer_env {
+            if !lunco_twin::NetworkManifest::is_host_name(host) {
+                return Err(format!("`{host}` is not a host name"));
+            }
+            if variable.is_empty() || variable.contains('=') {
+                return Err(format!("`{variable}` is not an environment variable name"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Install the credentials settings section once at runtime composition.
+pub fn install(app: &mut App) {
+    app.register_settings_section::<HttpCredentials>();
+}
+
+struct Call {
     method: String,
-    bearer_env: Option<String>,
+    url: String,
+    /// Content type and text of the request body.
+    body: Option<(&'static str, String)>,
+    token: Option<String>,
 }
 
 struct Response {
@@ -52,36 +93,29 @@ fn target() -> Result<u64, String> {
         .ok_or_else(|| "HTTP requires a Twin-scoped invocation".into())
 }
 
-fn transfer(c: Connection, body: Option<String>) -> Reply {
-    let token = c
-        .bearer_env
-        .as_ref()
-        .map(|key| std::env::var(key).map_err(|_| "HTTP credential unavailable"))
-        .transpose()?;
+fn transfer(call: Call) -> Reply {
     use lunco_assets_transport::HttpError;
     let mut headers = vec![("Accept".to_owned(), "application/json".to_owned())];
-    if let Some(token) = token {
+    if let Some(token) = call.token {
         headers.push(("Authorization".into(), format!("Bearer {token}")));
     }
-    match (c.method.as_str(), &body) {
-        ("GET", None) => {}
-        ("POST", Some(_)) => headers.push(("Content-Type".into(), "application/json".into())),
-        _ => return Err("GET takes unit; POST takes a JSON value".into()),
+    if let Some((content_type, _)) = &call.body {
+        headers.push(("Content-Type".into(), (*content_type).into()));
     }
     let response = CLIENT
         .request(
-            &c.method,
-            &c.url,
+            &call.method,
+            &call.url,
             &headers,
-            body.as_deref().map(str::as_bytes),
-            BODY_LIMIT,
+            call.body.as_ref().map(|(_, body)| body.as_bytes()),
+            RESPONSE_LIMIT,
         )
         .map_err(|error| match error {
             HttpError::Timeout => "HTTP request timed out",
             HttpError::HostNotFound => "HTTP host could not be resolved",
             HttpError::Connection => "HTTP connection failed",
             HttpError::Tls => "HTTPS certificate or TLS negotiation failed",
-            HttpError::Body => "Response exceeded 60 KiB or could not be read",
+            HttpError::Body => "Response exceeded 1 MiB or could not be read",
             _ => "HTTP transport failed",
         })?;
     Ok(Response {
@@ -90,43 +124,72 @@ fn transfer(c: Connection, body: Option<String>) -> Reply {
     })
 }
 
-fn start(name: ImmutableString, data: Dynamic) -> Result<i64, Box<EvalAltResult>> {
-    let twin = target()?;
-    let connections = std::env::var("LUNCOSIM_HTTP_CONNECTIONS")
-        .map_err(|_| "Configure LUNCOSIM_HTTP_CONNECTIONS for this Twin")?;
-    let mut connections: HashMap<String, Connection> =
-        serde_json::from_str(&connections).map_err(|_| "Invalid HTTP connection configuration")?;
-    let c = connections
-        .remove(name.as_str())
-        .ok_or("Unknown HTTP connection")?;
-    let url = url::Url::parse(&c.url).map_err(|_| "Invalid HTTP endpoint URL")?;
-    let encrypted = url.scheme() == "https";
-    let local = matches!(url.host(),Some(url::Host::Ipv4(ip)) if ip.is_loopback())
-        || matches!(url.host(),Some(url::Host::Ipv6(ip)) if ip.is_loopback());
-    if !(encrypted || (local && url.scheme() == "http" && c.bearer_env.is_none()))
-        || url.host().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err("Use HTTPS, or credential-free HTTP to a loopback address".into());
-    }
+fn get(url: ImmutableString) -> Result<i64, Box<EvalAltResult>> {
+    start("GET".into(), url, Dynamic::UNIT)
+}
+
+fn post(url: ImmutableString, data: Dynamic) -> Result<i64, Box<EvalAltResult>> {
+    let method = if data.is_unit() { "GET" } else { "POST" };
+    start(method.into(), url, data)
+}
+
+/// The request body: unit sends none, a string is sent as text and any other
+/// value as JSON.
+fn body(data: Dynamic) -> Result<Option<(&'static str, String)>, Box<EvalAltResult>> {
     let body = if data.is_unit() {
-        None
+        return Ok(None);
+    } else if data.is_string() {
+        ("text/plain; charset=utf-8", data.into_string()?)
     } else {
         let json = rhai::serde::from_dynamic::<serde_json::Value>(&data)?.to_string();
-        if json.len() as u64 > BODY_LIMIT {
-            return Err("HTTP request exceeds 60 KiB".into());
-        }
-        Some(json)
+        ("application/json", json)
     };
+    if body.1.len() as u64 > REQUEST_LIMIT {
+        return Err("HTTP request exceeds 60 KiB".into());
+    }
+    Ok(Some(body))
+}
+
+fn start(
+    method: ImmutableString,
+    url: ImmutableString,
+    data: Dynamic,
+) -> Result<i64, Box<EvalAltResult>> {
+    let twin = target()?;
+    if method.is_empty() || !method.bytes().all(|byte| byte.is_ascii_uppercase()) {
+        return Err(
+            format!("`{method}` is not an HTTP method (use upper case, such as GET)").into(),
+        );
+    }
+    let parsed = url::Url::parse(&url).map_err(|error| format!("`{url}` is not a URL: {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("only http and https URLs are allowed, not `{url}`").into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("`{url}` has no host"))?
+        .to_owned();
+    let body = body(data)?;
     bridge::with_world(|w| -> Result<i64, String> {
         let ws = w
             .get_resource::<WorkspaceResource>()
             .ok_or("No active workspace")?;
-        let record = ws.0.twin(TwinId::new(twin)).ok_or("HTTP Twin is closed")?;
-        if record.root != c.twin {
-            return Err("HTTP connection belongs to a different Twin".into());
-        }
+        ws.0.twin(TwinId::new(twin)).ok_or("HTTP Twin is closed")?;
+        let token = match w
+            .get_resource::<HttpCredentials>()
+            .and_then(|credentials| credentials.bearer_env.get(&host))
+        {
+            Some(variable) => Some(std::env::var(variable).map_err(|_| {
+                format!("HTTP credential for `{host}` is unavailable: set the environment variable `{variable}`")
+            })?),
+            None => None,
+        };
+        let call = Call {
+            method: method.to_string(),
+            url: url.to_string(),
+            body,
+            token,
+        };
         let mut requests = w.get_resource_or_init::<Requests>();
         requests.pending.retain(|_, r| {
             r.started.elapsed() < Duration::from_secs(120) || r.reply.get().is_none()
@@ -148,7 +211,7 @@ fn start(name: ImmutableString, data: Dynamic) -> Result<i64, Box<EvalAltResult>
         std::thread::Builder::new()
             .name("lunco-http".into())
             .spawn(move || {
-                let _ = worker.set(transfer(c, body));
+                let _ = worker.set(transfer(call));
             })
             .map_err(|_| "Could not start HTTP worker")?;
         requests.next += 1;
@@ -204,6 +267,8 @@ fn poll(id: i64) -> Result<Dynamic, Box<EvalAltResult>> {
 }
 
 pub(super) fn register(engine: &mut Engine) {
+    engine.register_fn("http_request", get);
+    engine.register_fn("http_request", post);
     engine.register_fn("http_request", start);
     engine.register_fn("http_result", poll);
 }
