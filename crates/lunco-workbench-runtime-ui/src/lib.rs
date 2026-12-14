@@ -39,7 +39,7 @@ use bevy::picking::events::{PointerClick, PointerDrag, PointerScroll};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
-use bevy::text::{EditableText, EditableTextFilter, EditableTextSystems};
+use bevy::text::{EditableText, EditableTextFilter, EditableTextSystems, RemSize};
 use bevy::ui::picking_backend::{UiPickingCamera, UiPickingSettings};
 use bevy::window::PrimaryWindow;
 use bevy_egui::{PrimaryEguiContext, egui};
@@ -2386,6 +2386,8 @@ impl Plugin for RuntimeUiPlugin {
         select::install(app);
         ui_probe::install(app);
         values::install(app);
+        app.init_resource::<RemSize>()
+            .add_systems(Update, sync_runtime_rem_size);
         app.add_systems(Startup, register_runtime_hud_menu)
             .add_observer(set_runtime_hud_visibility)
             .add_observer(set_all_runtime_hud_visibility)
@@ -5563,11 +5565,52 @@ fn apply_runtime_theme(theme: &lunco_theme::Theme, style: &mut InlineStyle, chan
         ("--warm-color", css_color(tokens.warning)),
         ("--danger-color", css_color(tokens.error)),
     ];
-    for (name, value) in values {
+    let spacing = &theme.spacing;
+    let rounding = &theme.rounding;
+    let typography = &theme.typography;
+    let sizes = [
+        ("--space-item", spacing.item_spacing),
+        ("--space-panel", spacing.window_padding),
+        ("--button-padding-x", spacing.button_padding.x),
+        ("--button-padding-y", spacing.button_padding.y),
+        ("--radius-window", rounding.window),
+        ("--radius-button", rounding.button),
+        ("--radius-panel", rounding.panel),
+        ("--font-display", typography.display),
+        ("--font-title", typography.title),
+        ("--font-section", typography.section),
+        ("--font-body", typography.body),
+        ("--font-button", typography.button),
+        ("--font-label", typography.label),
+        ("--font-caption", typography.caption),
+        ("--font-dense", typography.dense_data),
+        ("--font-code", typography.code),
+    ]
+    .map(|(name, size)| (name, format!("{size}px")));
+    for (name, value) in values.into_iter().chain(sizes) {
         if style.get(name) != Some(value.as_str()) {
             style.set(name, value);
             *changed = true;
         }
+    }
+}
+
+/// `rem` in every runtime stylesheet is the theme's body text size, so a
+/// surface sized in `rem` follows the theme's type scale.
+fn sync_runtime_rem_size(theme: Option<Res<lunco_theme::Theme>>, mut rem: ResMut<RemSize>) {
+    let Some(theme) = theme.filter(|theme| theme.is_changed()) else {
+        return;
+    };
+    let body = theme.typography.body;
+    if !(body.is_finite() && body > 0.0) {
+        warn!(
+            "[runtime-ui] the theme's body text size {body} is not a positive size; rem keeps {}px",
+            rem.0
+        );
+        return;
+    }
+    if rem.0 != body {
+        rem.0 = body;
     }
 }
 
@@ -6383,6 +6426,34 @@ fn register_runtime_ui_form_commands(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn theme_sizes_reach_the_surface_style_and_rem() {
+        use super::*;
+
+        let mut theme = lunco_theme::Theme::dark();
+        let mut style = InlineStyle::default();
+        let mut changed = false;
+        apply_runtime_theme(&theme, &mut style, &mut changed);
+        assert!(changed);
+        assert_eq!(style.get("--font-body"), Some("16px"));
+        assert_eq!(style.get("--space-panel"), Some("8px"));
+
+        theme.typography.body = 18.0;
+        theme.rounding.button = 5.5;
+        let mut changed = false;
+        apply_runtime_theme(&theme, &mut style, &mut changed);
+        assert!(changed, "a changed theme size rewrites the surface style");
+        assert_eq!(style.get("--font-body"), Some("18px"));
+        assert_eq!(style.get("--radius-button"), Some("5.5px"));
+
+        let mut app = App::new();
+        app.init_resource::<RemSize>()
+            .insert_resource(theme)
+            .add_systems(Update, sync_runtime_rem_size);
+        app.update();
+        assert_eq!(app.world().resource::<RemSize>().0, 18.0);
+    }
+
     #[test]
     fn runtime_ui_schedule_builds_with_bevy_ui_and_flair() {
         use super::*;

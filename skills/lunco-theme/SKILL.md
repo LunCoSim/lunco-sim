@@ -67,12 +67,23 @@ decision guide for *where* colors/spacing come from in this repo.
 ### Runtime-authored HTML/CSS surfaces
 
 Runtime surfaces under `assets/ui/` are the explicit exception to the egui
-consumer rules above: their authored presentation belongs in Flair CSS. Put
-surface colors, spacing, and rounding in CSS custom-property defaults and use
-`--ui-<property>` bindings for engine-driven state. Do not add a Rust system
-that copies `Theme` fields into the HTML tree every frame. `Theme` remains the
-semantic source for egui/workbench consumers; the runtime HTML contract keeps
-its own reloadable CSS presentation boundary.
+consumer rules above: their authored presentation belongs in Flair CSS. The
+runtime bridge writes the theme into every surface root as CSS custom
+properties when the theme changes (never per frame), and sets `rem` to the
+theme's body text size. Stylesheets use these tokens instead of pixel values;
+`assets/ui/runtime_theme.css` holds the same defaults for the moment before a
+root mounts. Use `--ui-<property>` bindings for engine-driven state.
+
+| Tokens | Theme source |
+|---|---|
+| `--panel-background`, `--panel-border`, `--panel-inner`, `--button-background`, `--button-border`, `--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`, `--ok-color`, `--caution-color`, `--warm-color`, `--danger-color` | `DesignTokens` colours |
+| `--space-item`, `--space-panel`, `--button-padding-x`, `--button-padding-y` | `SpacingScale` |
+| `--radius-window`, `--radius-button`, `--radius-panel` | `RoundingScale` |
+| `--font-display`, `--font-title`, `--font-section`, `--font-body`, `--font-button`, `--font-label`, `--font-caption`, `--font-dense`, `--font-code` | `TypographyScale` |
+| `1rem` | `TypographyScale::body` (Bevy `RemSize`) |
+
+To add a token, add it to `apply_runtime_theme` in
+`lunco-workbench-runtime-ui` and to `runtime_theme.css` together.
 
 ## Tier guide
 

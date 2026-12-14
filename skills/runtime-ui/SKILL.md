@@ -395,8 +395,9 @@ the manifest-owned outer rectangle separate from CSS-owned internal layout:
 #status-root {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px;
+  gap: var(--space-item);
+  padding: var(--space-panel);
+  border-radius: var(--radius-window);
   background-color: var(--panel-background);
 }
 
@@ -404,6 +405,25 @@ the manifest-owned outer rectangle separate from CSS-owned internal layout:
   color: var(--ui-state-color);
 }
 ```
+
+Size a surface from theme tokens and `rem`, never from a private pixel scale:
+
+| Tokens | Theme source |
+|---|---|
+| `--panel-background`, `--panel-border`, `--panel-inner`, `--button-background`, `--button-border`, `--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`, `--ok-color`, `--caution-color`, `--warm-color`, `--danger-color` | `DesignTokens` colours |
+| `--space-item`, `--space-panel`, `--button-padding-x`, `--button-padding-y` | `SpacingScale` |
+| `--radius-window`, `--radius-button`, `--radius-panel` | `RoundingScale` |
+| `--font-display`, `--font-title`, `--font-section`, `--font-body`, `--font-button`, `--font-label`, `--font-caption`, `--font-dense`, `--font-code` | `TypographyScale` |
+| `1rem` | `TypographyScale::body` (Bevy `RemSize`) |
+
+Let content reflow instead of restating sizes per screen: flex rows with
+`flex-wrap: wrap`, widths in `rem`, and `%`/`vw` for the outer layout. When a
+layout genuinely changes shape, use the standard breakpoints on the logical
+window width: compact `@media (max-width: 1365px)` (1280×720 class), standard
+1366–2559, and large `@media (min-width: 2560px)`. Never scale the surface;
+the interface scale is the user's accessibility preference.
+`assets/scenarios/tests/runtime_ui_theme_sizes.rhai` checks a token-only board
+at 1280×720, 1920×1080 and 2560×1440.
 
 Use the bundled font import for telemetry/status glyphs. Do not rely on Bevy's
 minimal `default_font` or a host-installed fallback.
