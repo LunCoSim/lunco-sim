@@ -14,9 +14,10 @@ use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
-use lunco_api::executor::{CommandReply, DeferredCommandAppExt};
+use lunco_api::executor::CommandReply;
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::CommandOutcome;
+use lunco_core::DeferredCommandAppExt;
 use lunco_core::{Command, SpawnEntity, on_command, register_commands};
 use lunco_doc_bevy::DocumentRegistry;
 use lunco_doc_bevy::{RedoDocument, UndoDocument};
@@ -1824,7 +1825,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
-            .init_resource::<lunco_api::executor::PendingApiRequest>();
+            .init_resource::<lunco_core::PendingApiRequest>();
         app.add_observer(on_detach_joint);
 
         // A pending/native joint without the link is malformed topology. The
@@ -1923,7 +1924,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
-            .init_resource::<lunco_api::executor::PendingApiRequest>();
+            .init_resource::<lunco_core::PendingApiRequest>();
         app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
         app.add_observer(on_move_entity_command);
 
@@ -1989,7 +1990,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
-            .init_resource::<lunco_api::executor::PendingApiRequest>();
+            .init_resource::<lunco_core::PendingApiRequest>();
         app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
         app.add_observer(on_move_entity_command);
 
@@ -2036,7 +2037,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
-            .init_resource::<lunco_api::executor::PendingApiRequest>();
+            .init_resource::<lunco_core::PendingApiRequest>();
         app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
         app.add_observer(on_move_entity_command);
 
@@ -2087,7 +2088,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
-            .init_resource::<lunco_api::executor::PendingApiRequest>();
+            .init_resource::<lunco_core::PendingApiRequest>();
         app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
         app.insert_resource(lunco_physics::WorldBounds::Some {
             min: DVec3::splat(-100.0),
@@ -2144,7 +2145,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
-            .init_resource::<lunco_api::executor::PendingApiRequest>();
+            .init_resource::<lunco_core::PendingApiRequest>();
         app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
         app.add_observer(on_rotate_entity_command);
 
@@ -2201,7 +2202,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
-            .init_resource::<lunco_api::executor::PendingApiRequest>();
+            .init_resource::<lunco_core::PendingApiRequest>();
         app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
         app.add_observer(on_rotate_entity_command);
 
@@ -2264,7 +2265,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
-            .init_resource::<lunco_api::executor::PendingApiRequest>();
+            .init_resource::<lunco_core::PendingApiRequest>();
         app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
         app.add_observer(on_rotate_entity_command);
         app.add_observer(on_rotate_entity_local_command);

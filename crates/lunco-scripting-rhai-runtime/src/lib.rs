@@ -9,7 +9,7 @@
 #[cfg(feature = "rhai")]
 use bevy::prelude::*;
 #[cfg(feature = "rhai")]
-use lunco_api::executor::DeferredCommandAppExt;
+use lunco_core::DeferredCommandAppExt;
 
 #[cfg(feature = "rhai")]
 pub mod commands;

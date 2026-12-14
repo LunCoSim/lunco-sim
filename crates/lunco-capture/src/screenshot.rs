@@ -52,10 +52,11 @@ use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{Extent3d, TextureDimension};
 use bevy::render::renderer::RenderDevice;
 use bevy::render::view::screenshot::{Capturing, Screenshot, ScreenshotCaptured};
-use lunco_api::executor::{ApiResponseEvent, DeferredCommandAppExt, PendingApiRequest};
+use lunco_api::executor::ApiResponseEvent;
 use lunco_api_core::ApiResponse;
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::{Command, MarkClientLocalExt, on_command, register_commands};
+use lunco_core::{DeferredCommandAppExt, PendingApiRequest};
 use lunco_render::SceneCamera;
 use lunco_tools_bevy::{ToolResult, register_closure_tool};
 use lunco_viewport_core::SceneViewport;
@@ -2683,7 +2684,9 @@ mod recording_readiness_tests {
             world.init_resource::<Time<bevy::time::Fixed>>();
             world.insert_resource(lunco_time::TimeTransport { mode, rate });
             let mut control = lunco_time::SimulationStepControl::default();
-            control.request(Some(held), None, false).unwrap();
+            control
+                .request(Some(held), None, false, lunco_time::StepReply::default())
+                .unwrap();
             world.insert_resource(control);
             let quantum = world.resource::<Time<bevy::time::Fixed>>().timestep();
             world

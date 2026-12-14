@@ -1,7 +1,8 @@
 //! Document-scoped presentation children of mounted USD prims.
 use super::*;
-use lunco_api::executor::{CommandReply, DeferredCommandAppExt};
+use lunco_api::executor::CommandReply;
 use lunco_api::queries::api_param_str;
+use lunco_core::DeferredCommandAppExt;
 use lunco_interaction_core::{PointerInteraction, ScenePointerPolicy};
 use lunco_render::{PbrLook, SurfaceAlpha};
 use lunco_usd_bevy_scene::UsdPrimPath;

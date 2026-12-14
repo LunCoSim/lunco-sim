@@ -13,10 +13,10 @@
 //! the generic scripting host owns backend-neutral lifecycle/document commands.
 
 use bevy::prelude::*;
-#[cfg(feature = "rhai")]
-use lunco_api::executor::PendingApiRequest;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::ActiveCommandId;
+#[cfg(feature = "rhai")]
+use lunco_core::PendingApiRequest;
 use lunco_core::register_commands;
 use lunco_core::{Command, on_command};
 #[cfg(feature = "rhai")]

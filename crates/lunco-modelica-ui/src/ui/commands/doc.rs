@@ -565,7 +565,7 @@ pub fn on_save_active_document(
     workspace: Res<lunco_workspace::WorkspaceResource>,
     active: Res<lunco_core::ActiveCommandId>,
     mut commands: Commands,
-    #[cfg(feature = "api")] pending: Option<Res<lunco_api::executor::PendingApiRequest>>,
+    #[cfg(feature = "api")] pending: Option<Res<lunco_core::PendingApiRequest>>,
 ) {
     #[cfg(feature = "api")]
     let correlation_id = pending
@@ -590,7 +590,7 @@ pub fn on_save_active_document_as(
     workspace: Res<lunco_workspace::WorkspaceResource>,
     active: Res<lunco_core::ActiveCommandId>,
     mut commands: Commands,
-    #[cfg(feature = "api")] pending: Option<Res<lunco_api::executor::PendingApiRequest>>,
+    #[cfg(feature = "api")] pending: Option<Res<lunco_core::PendingApiRequest>>,
 ) {
     #[cfg(feature = "api")]
     let correlation_id = pending
@@ -636,7 +636,7 @@ mod save_context_tests {
         app.insert_resource(documents)
             .insert_resource(lunco_workspace::WorkspaceResource(workspace))
             .init_resource::<lunco_core::ActiveCommandId>()
-            .init_resource::<lunco_api::executor::PendingApiRequest>()
+            .init_resource::<lunco_core::PendingApiRequest>()
             .init_resource::<lunco_core::CommandResults>();
         (app, target, other)
     }

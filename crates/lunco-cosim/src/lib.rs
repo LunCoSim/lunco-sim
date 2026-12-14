@@ -58,7 +58,8 @@ pub use joint::*;
 pub use object_pause::PauseSimulationObject;
 pub use ports::*;
 
-use lunco_api::executor::{DeferredCommandAppExt, PendingApiRequest, finish_command_result};
+use lunco_api::executor::finish_command_result;
+use lunco_core::{DeferredCommandAppExt, PendingApiRequest};
 use lunco_cosim_core::{
     BindingRevision, BrokenConnection, CosimDiagnostics, ForceActuator, PortHolds, RealtimeSafe,
     SimComponent, SimConnection, SimStatus, TorqueActuator,

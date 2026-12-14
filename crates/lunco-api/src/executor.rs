@@ -25,6 +25,7 @@ use lunco_api_core::{
     api_value_from_serializable, api_value_from_u64, validate_reflection_value,
 };
 use lunco_celestial::CelestialBody;
+use lunco_core::{CommandSettled, DeferredCommands, PendingApiRequest};
 
 /// Events that transport adapters send to request API operations.
 #[derive(Event, Debug)]
@@ -1270,88 +1271,16 @@ fn execute_request(
     }
 }
 
-/// **Commands that answer LATER, on the request's correlation id.**
-///
-/// Commands are validated here, then their typed handler produces the response
-/// through the same `ApiResponseEvent` path as deferred work. A few cannot
-/// finish in the handler — a GPU frame is captured, a bake finishes, or a file
-/// is written. Those keep ownership of completion and send their actual payload
-/// later rather than making the caller poll a second endpoint.
-///
-/// The mechanism already existed for query providers (`return None; // response deferred`,
-/// then answer with an [`ApiResponseEvent`] carrying the same `correlation_id`). This makes
-/// it available to COMMANDS too, and — crucially — **without `lunco-api` knowing what any of
-/// them are.**
-///
-/// The executor remains capability-agnostic: render-bound commands register their own deferred
-/// types, while binaries without the owning plugin follow the ordinary `CommandNotFound` path.
-///
-/// A crate that owns such a command registers it:
-///
-/// ```ignore
-/// app.register_deferred_command::<CaptureScreenshot>();
-/// ```
-///
-/// and its `#[on_command]` handler answers when ready. An Ack-based deferred
-/// command completes through [`finish_command_result`]:
-///
-/// ```ignore
-/// let cid = pending.correlation_id;              // Res<PendingApiRequest>
-/// finish_command_result(
-///     world,
-///     command_id,
-///     Some(cid),
-///     result,
-///     ApiErrorCode::InternalError,
-/// );
-/// ```
-/// Specialized payloads such as raw screenshot bytes may emit
-/// [`ApiResponseEvent`] directly because they are not represented by an `Ack`.
-///
-/// Admission failures are answered by the dispatcher. For admitted work, the
-/// owner must send exactly one `ApiResponseEvent` on the original correlation
-/// id. Commands without this registered capability use ordinary dispatch.
-#[derive(Resource, Default, Debug)]
-pub struct DeferredCommands(std::collections::HashSet<std::any::TypeId>);
-
-impl DeferredCommands {
-    pub fn contains(&self, command: std::any::TypeId) -> bool {
-        self.0.contains(&command)
-    }
-}
-
-/// The correlation id of the request a deferred command is currently answering.
-///
-/// Scoped by the reflected dispatcher around one deferred command; read by the handler
-/// (and by whatever async completion the handler arms) to address the response.
-#[derive(Resource, Default, Debug, Clone, Copy)]
-pub struct PendingApiRequest {
-    pub correlation_id: u64,
-}
-
-/// `app.register_deferred_command::<T>()` — declare that `T` answers on the correlation id.
-pub trait DeferredCommandAppExt {
-    fn register_deferred_command<T: bevy::prelude::Event + bevy::reflect::GetTypeRegistration>(
-        &mut self,
-    ) -> &mut Self;
-}
-
-impl DeferredCommandAppExt for App {
-    fn register_deferred_command<T: bevy::prelude::Event + bevy::reflect::GetTypeRegistration>(
-        &mut self,
-    ) -> &mut Self {
-        self.init_resource::<DeferredCommands>();
-        self.init_resource::<PendingApiRequest>();
-        // Registering the TYPE is what makes the command exist for this binary at all — it
-        // is the same signal `DiscoverSchema` and the not-found check already read. No
-        // separate "backend installed" marker.
-        self.register_type::<T>();
-        self.world_mut()
-            .resource_mut::<DeferredCommands>()
-            .0
-            .insert(std::any::TypeId::of::<T>());
-        self
-    }
+/// Answer a deferred command's waiting request once its owner has recorded
+/// the terminal outcome, through the same mapper as ordinary dispatch.
+fn answer_settled_command(settled: On<CommandSettled>, mut commands: Commands) {
+    let CommandSettled {
+        command_id,
+        correlation_id,
+    } = *settled.event();
+    commands.queue(move |world: &mut World| {
+        emit_command_response(world, correlation_id, command_id);
+    });
 }
 
 /// Plugin that registers the API executor observer.
@@ -1381,7 +1310,8 @@ impl Plugin for ApiExecutorPlugin {
         // Deferred-command plumbing. Which commands are deferred is not decided here — a crate
         // that owns one calls `register_deferred_command::<T>()`.
         app.init_resource::<DeferredCommands>()
-            .init_resource::<PendingApiRequest>();
+            .init_resource::<PendingApiRequest>()
+            .add_observer(answer_settled_command);
     }
 }
 
@@ -1390,7 +1320,8 @@ mod tests {
     use super::*;
     use lunco_command_contracts::{Ack, OpId};
     use lunco_core::{
-        ActiveCommandId, Command, CommandOrigin, CommandOutcome, CommandResults, on_command,
+        ActiveCommandId, Command, CommandOrigin, CommandOutcome, CommandResults,
+        DeferredCommandAppExt, on_command,
     };
 
     #[test]

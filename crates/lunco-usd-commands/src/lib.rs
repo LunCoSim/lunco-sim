@@ -35,12 +35,13 @@ use std::path::{Path, PathBuf};
 use bevy::math::{DVec2, DVec3};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
-use lunco_api::executor::{DeferredCommandAppExt, PendingApiRequest, finish_command_result};
+use lunco_api::executor::finish_command_result;
 use lunco_api_core::ApiErrorCode;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{
     ActiveCommandId, AppSceneExt, Command, CommandResults, on_command, register_commands,
 };
+use lunco_core::{DeferredCommandAppExt, PendingApiRequest};
 use lunco_doc::OpenOutcome;
 use lunco_doc::{Document, DocumentId, DocumentOrigin};
 use lunco_doc_bevy::DocumentRegistry;

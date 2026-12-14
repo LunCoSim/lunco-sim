@@ -46,7 +46,7 @@ fn on_save_scenario(
     backed: Res<lunco_usd_bevy_twin::DocBackedTwinScenes>,
     mut commands: Commands,
     active: Res<lunco_core::ActiveCommandId>,
-    pending: Option<Res<lunco_api::executor::PendingApiRequest>>,
+    pending: Option<Res<lunco_core::PendingApiRequest>>,
 ) -> Result<lunco_core::CommandOutcome, String> {
     let target = trigger.event().target;
 

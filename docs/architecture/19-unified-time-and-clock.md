@@ -160,12 +160,41 @@ recording drivers select input durations without installing a separate cap.
 hold stops automatic advancement without changing user pause/rate. Positive
 step requests while held or paused add exact fixed-cycle demand to the same
 runner and accumulator; they never bypass preparation, native admission,
-participant barriers or runtime faults. The runner consumes demand before the
-cycle begins, marks that complete cycle active, and restores transport projection
-afterward. `SimulationStepControl` registers its scene lifetime at initialization;
-its final reset follows shutdown and entity-removal callbacks. Release retires
-pending demand, terminal faults cancel it, and scene
-teardown resets the control. A cycle callback may release the hold safely.
+participant barriers or runtime faults. The runner takes one cycle of demand
+before the cycle begins, marks that complete cycle active, and restores
+transport projection afterward. A cycle the runner rejects is requested again,
+so a request runs exactly its count of completed cycles.
+`SimulationStepControl` registers its scene lifetime at initialization; its
+final reset follows shutdown and entity-removal callbacks.
+
+Every request keeps a receipt, and `StepSimulation` is a deferred command: it is
+admitted as pending and settles once all of its cycles have completed, with
+`cycles`, `sim_tick` and `fixed_elapsed_s` in its data. A hold-only request
+settles at once with `cycles = 0`. An HTTP caller receives that result on its
+request; a Rhai caller reads `command_result(id)`. While held, nothing else
+advances the simulation, so the state read after settlement is the state at
+the end of the last requested cycle. Releasing the hold settles open receipts
+as rejected, a terminal fault as failed, and scene teardown as rejected, each
+with the reason. A cycle callback may release the hold safely.
+
+**External lock-step control.** An external controller holds the simulation
+(`StepSimulation {hold: true}`), writes its inputs (`SetPorts`, for example a
+joint `angle` target), requests `steps: N` and waits for that request's
+response, then reads the state. Inputs written while held act from the first
+requested cycle. One request for N cycles and N requests for one cycle reach
+the same state; `lockstep_control` gates both, the receipts, and the rejected
+cases. A request is answered at the end of the host frame that completes its
+cycles, so its round trip is about one frame whatever the batch size. On the
+two-hinge gate scene, through HTTP on a local headless debug build: one cycle per
+request took a median of 19 ms (2–23 ms); ten cycles took 17 ms; sixty cycles
+took 21 ms (0.36 ms per cycle).
+
+Decision on control above 60 Hz: the fixed rate is the simulation step, so an
+external controller does not speed it up by stepping faster. Per-cycle external
+control runs at about one request per host frame. A controller that needs a
+higher decision rate than that in wall time runs in-process, as Rhai or
+Modelica on the fixed schedule. A slower external controller requests several
+cycles per decision, which costs about one frame per request.
 Native `PhysicsHolds` project their own `PhysicsIntegration` progress key;
 editor dragging owns a distinct `SceneInteraction` key. Both gate complete
 simulation admission. These are engine admission mechanisms; authored Rhai

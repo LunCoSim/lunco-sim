@@ -41,7 +41,7 @@ pub fn window_icon_bytes() -> &'static [u8] {
 }
 
 pub(crate) fn register_save_scenario_command(app: &mut bevy::prelude::App) {
-    use lunco_api::executor::DeferredCommandAppExt;
+    use lunco_core::DeferredCommandAppExt;
     save_scenario::register_all_commands(app);
     app.register_deferred_command::<SaveScenario>();
 }

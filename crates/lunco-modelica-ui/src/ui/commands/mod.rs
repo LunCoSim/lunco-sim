@@ -103,7 +103,7 @@ impl Plugin for ModelicaCommandsPlugin {
         register_all_commands(app);
         #[cfg(feature = "api")]
         {
-            use lunco_api::DeferredCommandAppExt;
+            use lunco_core::DeferredCommandAppExt;
             app.register_deferred_command::<SaveActiveDocument>()
                 .register_deferred_command::<SaveActiveDocumentAs>();
         }

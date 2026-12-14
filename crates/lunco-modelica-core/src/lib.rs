@@ -28,7 +28,7 @@
 //! `lunco-modelica-telemetry`.
 use bevy::prelude::*;
 #[cfg(feature = "api")]
-use lunco_api::executor::DeferredCommandAppExt;
+use lunco_core::DeferredCommandAppExt;
 use lunco_doc_bevy::DocumentRegistry;
 use lunco_modelica_document::ModelicaDocument;
 

@@ -6,7 +6,7 @@
 
 use crate::Command;
 use bevy::ecs::reflect::ReflectEvent;
-use bevy::prelude::{Reflect, Resource};
+use bevy::prelude::{App, Event, Reflect, Resource};
 use bevy::reflect::std_traits::ReflectDefault;
 use lunco_command_contracts::{Ack, Reject};
 use serde::{Deserialize, Serialize};
@@ -151,6 +151,105 @@ impl From<Result<Ack, Reject>> for CommandOutcome {
             Err(rejection) => Self::Rejected(rejection),
         }
     }
+}
+
+/// **Commands that answer LATER, on the request's correlation id.**
+///
+/// Commands are validated here, then their typed handler produces the response
+/// through the same `ApiResponseEvent` path as deferred work. A few cannot
+/// finish in the handler — a GPU frame is captured, a bake finishes, or a file
+/// is written. Those keep ownership of completion and send their actual payload
+/// later rather than making the caller poll a second endpoint.
+///
+/// The mechanism already existed for query providers (`return None; // response deferred`,
+/// then answer with an `ApiResponseEvent` carrying the same `correlation_id`). This makes
+/// it available to COMMANDS too, and — crucially — **without `lunco-api` knowing what any of
+/// them are.**
+///
+/// The executor remains capability-agnostic: render-bound commands register their own deferred
+/// types, while binaries without the owning plugin follow the ordinary `CommandNotFound` path.
+///
+/// An owner below the transport layer settles its command by recording the
+/// outcome in [`CommandResults`] and triggering [`CommandSettled`].
+///
+/// A crate that owns such a command registers it:
+///
+/// ```ignore
+/// app.register_deferred_command::<CaptureScreenshot>();
+/// ```
+///
+/// and its `#[on_command]` handler answers when ready. An Ack-based deferred
+/// command completes through `lunco_api::finish_command_result`:
+///
+/// ```ignore
+/// let cid = pending.correlation_id;              // Res<PendingApiRequest>
+/// finish_command_result(
+///     world,
+///     command_id,
+///     Some(cid),
+///     result,
+///     ApiErrorCode::InternalError,
+/// );
+/// ```
+/// Specialized payloads such as raw screenshot bytes may emit
+/// `ApiResponseEvent` directly because they are not represented by an `Ack`.
+///
+/// Admission failures are answered by the dispatcher. For admitted work, the
+/// owner must send exactly one `ApiResponseEvent` on the original correlation
+/// id. Commands without this registered capability use ordinary dispatch.
+#[derive(Resource, Default, Debug)]
+pub struct DeferredCommands(std::collections::HashSet<std::any::TypeId>);
+
+impl DeferredCommands {
+    pub fn contains(&self, command: std::any::TypeId) -> bool {
+        self.0.contains(&command)
+    }
+}
+
+/// The correlation id of the request a deferred command is currently answering.
+///
+/// Scoped by the reflected dispatcher around one deferred command; read by the handler
+/// (and by whatever async completion the handler arms) to address the response.
+#[derive(Resource, Default, Debug, Clone, Copy)]
+pub struct PendingApiRequest {
+    pub correlation_id: u64,
+}
+
+/// `app.register_deferred_command::<T>()` — declare that `T` answers on the correlation id.
+pub trait DeferredCommandAppExt {
+    fn register_deferred_command<T: Event + bevy::reflect::GetTypeRegistration>(
+        &mut self,
+    ) -> &mut Self;
+}
+
+impl DeferredCommandAppExt for App {
+    fn register_deferred_command<T: Event + bevy::reflect::GetTypeRegistration>(
+        &mut self,
+    ) -> &mut Self {
+        self.init_resource::<DeferredCommands>();
+        self.init_resource::<PendingApiRequest>();
+        // Registering the TYPE is what makes the command exist for this binary at all — it
+        // is the same signal `DiscoverSchema` and the not-found check already read. No
+        // separate "backend installed" marker.
+        self.register_type::<T>();
+        self.world_mut()
+            .resource_mut::<DeferredCommands>()
+            .0
+            .insert(std::any::TypeId::of::<T>());
+        self
+    }
+}
+
+/// A deferred command's owner recorded its terminal outcome in
+/// [`CommandResults`]. The transport that holds the request answers
+/// `correlation_id` from that recorded outcome; an in-process caller reads it
+/// through `command_result(id)`.
+#[derive(Event, Debug, Clone, Copy)]
+pub struct CommandSettled {
+    /// The settled command's result id.
+    pub command_id: u64,
+    /// The waiting transport request, from [`PendingApiRequest`] at admission.
+    pub correlation_id: Option<u64>,
 }
 
 #[cfg(test)]

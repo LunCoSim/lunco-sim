@@ -34,7 +34,7 @@ mod lifecycle;
 pub use lifecycle::{SimulationLifecycleChanged, SimulationLifecycleTransition};
 
 pub mod stepping;
-pub use stepping::{SimulationStepControl, StepSimulation, fixed_cycle_integrated};
+pub use stepping::{SimulationStepControl, StepReply, StepSimulation, fixed_cycle_integrated};
 
 mod realtime;
 pub use realtime::set_time_update_strategy;
@@ -780,7 +780,17 @@ fn run_pending_fixed_main_schedule(
         let outcome =
             world.try_schedule_scope(bevy::app::FixedMain, |world, schedule| schedule.run(world));
         let cycle = std::mem::take(&mut world.resource_mut::<SimulationStepControl>().cycle);
-        if outcome.is_err() || cycle == stepping::FixedCycle::Rejected {
+        let completed = outcome.is_ok() && cycle != stepping::FixedCycle::Rejected;
+        if manual_step {
+            let end = stepping::StepEnd {
+                sim_tick: world.resource::<SimTick>().0,
+                fixed_elapsed_s: world.resource::<Time<Fixed>>().elapsed_secs_f64(),
+            };
+            world
+                .resource_mut::<SimulationStepControl>()
+                .finish_cycle(completed, end);
+        }
+        if !completed {
             *world.resource_mut::<Time<Fixed>>() = completed_fixed;
             *world.resource_mut::<SimTick>() = completed_tick;
             if let Some(before_step) = manual_virtual {
@@ -808,6 +818,7 @@ fn run_pending_fixed_main_schedule(
     if world.resource::<lunco_core::RuntimeFaults>().active() {
         world.resource_mut::<SimulationStepControl>().cancel();
     }
+    stepping::publish_step_settlements(world);
     *world.resource_mut::<Time>() = world.resource::<Time<Virtual>>().as_generic();
     budget.spent = budget
         .spent
@@ -1633,7 +1644,7 @@ mod tests {
             if manual {
                 app.world_mut()
                     .resource_mut::<SimulationStepControl>()
-                    .request(Some(true), Some(3), true)
+                    .request(Some(true), Some(3), true, crate::StepReply::default())
                     .unwrap();
                 app.world_mut()
                     .resource_mut::<Time<Virtual>>()
@@ -1658,7 +1669,7 @@ mod tests {
             app.world_mut().resource_mut::<Receipt>().fail = true;
             app.world_mut()
                 .resource_mut::<SimulationStepControl>()
-                .request(Some(true), Some(2), true)
+                .request(Some(true), Some(2), true, crate::StepReply::default())
                 .unwrap();
             app.world_mut()
                 .resource_mut::<Time<Virtual>>()
@@ -1691,7 +1702,7 @@ mod tests {
         let step = |app: &mut App| {
             app.world_mut()
                 .resource_mut::<SimulationStepControl>()
-                .request(Some(true), Some(1), true)
+                .request(Some(true), Some(1), true, crate::StepReply::default())
                 .unwrap();
             app.update();
             app.world().resource::<FixedRunCount>().0
@@ -1738,7 +1749,9 @@ mod tests {
                 barrier.held = true;
             }
             if count.0 == 5 {
-                control.request(Some(false), None, true).unwrap();
+                control
+                    .request(Some(false), None, true, crate::StepReply::default())
+                    .unwrap();
             }
         }
         let mut app = App::new();
@@ -1753,7 +1766,7 @@ mod tests {
         let quantum = app.world().resource::<Time<Fixed>>().timestep();
         app.world_mut()
             .resource_mut::<SimulationStepControl>()
-            .request(Some(true), Some(3), true)
+            .request(Some(true), Some(3), true, crate::StepReply::default())
             .unwrap();
         app.update();
         assert_eq!(app.world().resource::<FixedRunCount>().0, 1);
@@ -1786,12 +1799,12 @@ mod tests {
         assert!(
             app.world_mut()
                 .resource_mut::<SimulationStepControl>()
-                .request(None, Some(0), true)
+                .request(None, Some(0), true, crate::StepReply::default())
                 .is_err()
         );
         app.world_mut()
             .resource_mut::<SimulationStepControl>()
-            .request(None, Some(2), true)
+            .request(None, Some(2), true, crate::StepReply::default())
             .unwrap();
         app.world_mut()
             .resource_mut::<lunco_core::RuntimeFaults>()
@@ -1807,7 +1820,7 @@ mod tests {
             .clear();
         app.world_mut()
             .resource_mut::<SimulationStepControl>()
-            .request(None, Some(2), true)
+            .request(None, Some(2), true, crate::StepReply::default())
             .unwrap();
         app.update();
         assert_eq!(app.world().resource::<FixedRunCount>().0, 5);
@@ -2210,7 +2223,7 @@ mod tests {
         assert!(!has_queued_fixed_tick(&world));
         world
             .resource_mut::<SimulationStepControl>()
-            .request(Some(true), Some(1), false)
+            .request(Some(true), Some(1), false, crate::StepReply::default())
             .unwrap();
         assert!(has_queued_fixed_tick(&world));
         assert_eq!(world.resource::<Time<Fixed>>().overstep(), quantum);

@@ -8,7 +8,7 @@ use bevy::{
 };
 use big_space::prelude::{CellCoord, Grid};
 use lunco_api::{
-    executor::{CommandReply, DeferredCommandAppExt},
+    executor::CommandReply,
     queries::{
         ApiQueryProvider, ApiQueryRegistry, SimulationQueryReadScope, api_param_str, api_param_u64,
     },
@@ -16,6 +16,7 @@ use lunco_api::{
 };
 use lunco_api_core::{ApiErrorCode, ApiQueryParameterSchema, ApiQuerySchema, ApiValue, api_value};
 use lunco_command_contracts::{Ack, OpId};
+use lunco_core::DeferredCommandAppExt;
 use lunco_core::{ActiveCommandId, GlobalEntityId, SceneMountState, on_command};
 use lunco_core_session::{NetworkRole, SkipContentStamp};
 use lunco_interaction_core::{PointerInteraction, ScenePointerPolicy};

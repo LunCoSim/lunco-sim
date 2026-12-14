@@ -38,8 +38,9 @@ not compared like for like.
   gates it. No arm Jacobian or mass-matrix query was found in the code.
 - The shared Rhai limits are 1,000,000 operations and 10,000 array elements.
 - `StepSimulation` holds the simulation and admits an exact number of fixed
-  cycles ([time and clock](../architecture/19-unified-time-and-clock.md)). Its
-  acknowledgement reports admission, not completion of the cycles.
+  cycles ([time and clock](../architecture/19-unified-time-and-clock.md)). The
+  request settles once its cycles complete, so an external controller can run
+  in lock-step.
 
 ## Hypothesis for the soft joints
 

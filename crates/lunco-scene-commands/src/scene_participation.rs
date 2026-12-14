@@ -113,7 +113,7 @@ fn on_set_scene_participation(
 register_commands!(on_set_scene_participation);
 
 pub(crate) fn install(app: &mut App) {
-    use lunco_api::executor::DeferredCommandAppExt;
+    use lunco_core::DeferredCommandAppExt;
     register_all_commands(app);
     app.register_deferred_command::<SetSceneParticipation>();
 }

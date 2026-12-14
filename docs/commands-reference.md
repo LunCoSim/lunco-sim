@@ -1835,6 +1835,9 @@ actually call, with the fields the deserializer actually accepts. See the
 
  Hold/release automatic simulation advancement or request exact fixed cycles.
  Each requested cycle uses the same physics, Modelica and scenario schedule.
+ The command settles once its cycles have completed, with `cycles`,
+ `sim_tick` and `fixed_elapsed_s`; the simulation state read afterwards is
+ the state at the end of the last cycle.
 
 - *defined in:* `crates/lunco-time/src/stepping.rs`
 

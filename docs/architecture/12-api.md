@@ -1012,11 +1012,16 @@ pattern in `skills/test-via-api/SKILL.md`.
 ### Deferred command responses
 
 Commands that require work after dispatch register with
-`register_deferred_command`. Registration uses the command's Rust type identity.
-The reflected dispatcher scopes `PendingApiRequest` around that command's
-handler, then clears it; concurrently queued requests cannot share a handoff.
-Admission failures return a terminal response immediately. For admitted work,
-the owner emits one `ApiResponseEvent` on the original correlation id.
+`lunco_core::DeferredCommandAppExt::register_deferred_command`, so an owner
+below the transport layer can declare one. Registration uses the command's
+Rust type identity. The reflected dispatcher scopes `lunco_core::PendingApiRequest`
+around that command's handler, then clears it; concurrently queued requests
+cannot share a handoff. Admission failures return a terminal response
+immediately. For admitted work, the owner answers the original correlation id
+exactly once: through `finish_command_result` or an `ApiResponseEvent` when it
+depends on `lunco-api`, or by recording the outcome in `CommandResults` and
+triggering `lunco_core::CommandSettled` when it does not. `StepSimulation`
+settles that way once its cycles have run.
 This is used by `CaptureScreenshot` and `RunRhai`; callers receive the
 actual payload or error without a second endpoint or an exposed command id.
 

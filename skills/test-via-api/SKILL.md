@@ -639,6 +639,26 @@ async preparation. Unreadable or invalid sources fail the scope even with
 `policy: "warn"`; retirement or supersession discards the exact operation.
 Loaded-stage lint remains available on both platforms.
 
+## Lock-step external control
+
+To drive the simulation from an external controller (a robot stack, an
+optimizer, a learning loop), hold it, write inputs, step and read:
+
+```bash
+api() { curl -s http://127.0.0.1:4101/api/commands -H 'content-type: application/json' \
+  -d "{\"type\":\"ExecuteCommand\",\"command\":\"$1\",\"params\":$2}"; }
+api StepSimulation '{"hold":true}'
+api SetPorts '{"target":<joint id>,"writes":[["angle",0.5]]}'
+api StepSimulation '{"steps":1}'   # answers after the cycle: {cycles, sim_tick, fixed_elapsed_s}
+api ReadPorts '{"api_id":<joint id>,"port_names":["angle"]}'
+```
+
+`StepSimulation` answers only after its cycles have completed, so no sleep or
+polling is needed, and the state read next belongs to `sim_tick`. `steps: 0`,
+and steps while the simulation runs unheld, are rejected; releasing the hold
+rejects an open request. The contract and the >60 Hz decision are in
+`docs/architecture/19-unified-time-and-clock.md`; `lockstep_control` is the gate.
+
 ## Command ownership
 
 This skill owns the generic API envelope, runtime lifecycle, screenshots, and
