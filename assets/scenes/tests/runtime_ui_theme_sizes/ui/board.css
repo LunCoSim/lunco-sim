@@ -5,3 +5,6 @@
 #sizes-cards { flex-direction: row; flex-wrap: wrap; column-gap: 1rem; row-gap: 1rem; }
 #card-1, #card-2, #card-3, #card-4, #card-5, #card-6, #card-7, #card-8, #card-9, #card-10, #card-11, #card-12 { width: 12rem; height: 4rem; padding: var(--space-panel); border-radius: var(--radius-panel); background-color: var(--panel-background); }
 #card-1-text, #card-2-text, #card-3-text, #card-4-text, #card-5-text, #card-6-text, #card-7-text, #card-8-text, #card-9-text, #card-10-text, #card-11-text, #card-12-text { font-size: var(--font-body); color: var(--text-color); align-self: flex-start; }
+/* Lengths that mix units, resolved against the board as it reflows. */
+#calc-bar { width: calc(100% - 4rem); height: 1rem; background-color: var(--panel-background); }
+#calc-min { width: min(40%, 40rem); height: clamp(1rem, 5vh, 3rem); background-color: var(--panel-background); }

@@ -1206,9 +1206,14 @@ include:
 - no global stylesheet, and `!important` is detected but ignored;
 - custom-property fallback values are not supported: `var(--name, 8px)` is a
   parse error;
-- `calc()`, `min()`, `max()` and `clamp()` need one unit across all terms;
-  mixed units such as `calc(100% - 20px)` are rejected and the property keeps
-  its earlier value;
+- `calc()`, `min()`, `max()` and `clamp()` may mix length units in box
+  lengths (`calc(100% - 20px)`, `min(40%, 40rem)`); layout resolves them
+  against the same basis as a percentage. `round()`, `sqrt()`, `pow()`,
+  `log()` and `exp()` need one unit, and a term in a unit that is not a length
+  (`ch`) fails the stylesheet, reported as a `stylesheet-invalid` surface
+  diagnostic. A calculated
+  length switches at the end of a transition instead of interpolating, and
+  `font-size` takes no mixed units;
 - `em` sizes boxes relative to the element's `font-size`, but `font-size`
   itself takes `px`, `rem` and viewport units, not `em` or `%`;
 - limited font support: one explicit `@font-face`, with no browser-like local
