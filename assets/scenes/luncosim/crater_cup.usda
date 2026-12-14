@@ -2058,78 +2058,6 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
         custom double3 xformOp:rotateXYZ = (0.0, 22.0, 0.0)
         custom double3 xformOp:scale = (0.72, 0.72, 0.72)
-        def Cube "Port0"
-        {
-            double size = 1.0
-            custom double3 xformOp:translate = (0.0, 5.9, 2.99)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            custom double3 xformOp:rotateXYZ = (0.0, 0.0, 0.0)
-            custom double3 xformOp:scale = (1.45, 0.9, 0.1)
-            color3f[] primvars:displayColor = [(0.019999999552965164, 0.1599999964237213, 0.2199999988079071)]
-        }
-        def Cube "Port1"
-        {
-            double size = 1.0
-            custom double3 xformOp:translate = (2.114249275747777, 5.9, 2.1142492757477775)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            custom double3 xformOp:rotateXYZ = (0.0, 45.0, 0.0)
-            custom double3 xformOp:scale = (1.45, 0.9, 0.1)
-            color3f[] primvars:displayColor = [(0.019999999552965164, 0.1599999964237213, 0.2199999988079071)]
-        }
-        def Cube "Port2"
-        {
-            double size = 1.0
-            custom double3 xformOp:translate = (2.99, 5.9, 0.0000000000000001830846964725293)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            custom double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
-            custom double3 xformOp:scale = (1.45, 0.9, 0.1)
-            color3f[] primvars:displayColor = [(0.019999999552965164, 0.1599999964237213, 0.2199999988079071)]
-        }
-        def Cube "Port3"
-        {
-            double size = 1.0
-            custom double3 xformOp:translate = (2.1142492757477775, 5.9, -2.114249275747777)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            custom double3 xformOp:rotateXYZ = (0.0, 135.0, 0.0)
-            custom double3 xformOp:scale = (1.45, 0.9, 0.1)
-            color3f[] primvars:displayColor = [(0.019999999552965164, 0.1599999964237213, 0.2199999988079071)]
-        }
-        def Cube "Port4"
-        {
-            double size = 1.0
-            custom double3 xformOp:translate = (0.0000000000000003661693929450586, 5.9, -2.99)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-            custom double3 xformOp:scale = (1.45, 0.9, 0.1)
-            color3f[] primvars:displayColor = [(0.019999999552965164, 0.1599999964237213, 0.2199999988079071)]
-        }
-        def Cube "Port5"
-        {
-            double size = 1.0
-            custom double3 xformOp:translate = (-2.114249275747777, 5.9, -2.1142492757477775)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            custom double3 xformOp:rotateXYZ = (0.0, 225.0, 0.0)
-            custom double3 xformOp:scale = (1.45, 0.9, 0.1)
-            color3f[] primvars:displayColor = [(0.019999999552965164, 0.1599999964237213, 0.2199999988079071)]
-        }
-        def Cube "Port6"
-        {
-            double size = 1.0
-            custom double3 xformOp:translate = (-2.99, 5.9, -0.0000000000000005492540894175879)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            custom double3 xformOp:rotateXYZ = (0.0, 270.0, 0.0)
-            custom double3 xformOp:scale = (1.45, 0.9, 0.1)
-            color3f[] primvars:displayColor = [(0.019999999552965164, 0.1599999964237213, 0.2199999988079071)]
-        }
-        def Cube "Port7"
-        {
-            double size = 1.0
-            custom double3 xformOp:translate = (-2.1142492757477775, 5.9, 2.1142492757477767)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            custom double3 xformOp:rotateXYZ = (0.0, 315.0, 0.0)
-            custom double3 xformOp:scale = (1.45, 0.9, 0.1)
-            color3f[] primvars:displayColor = [(0.019999999552965164, 0.1599999964237213, 0.2199999988079071)]
-        }
     }
     def Material "Regolith" (
         prepend references = @lunco://structures/landing_pad.usda@</LandingPad/Looks/BlastRegolith>
@@ -6544,7 +6472,7 @@ def Xform "World" (
     }
     def Xform "SolarField"
     {
-        custom double3 xformOp:translate = (24.0, 0.0, -48.0)
+        custom double3 xformOp:translate = (24.0, 0.0, -55.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
         custom double3 xformOp:rotateXYZ = (0.0, 0.0, 0.0)
         def Xform "Callsign" (
@@ -6563,7 +6491,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-44.275, 3.46, -27.3)
+            custom double3 xformOp:translate = (-44.275, 3.46, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6575,7 +6503,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-44.275, 1.73, -27.3)
+            custom double3 xformOp:translate = (-44.275, 1.73, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6588,7 +6516,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-31.625, 3.46, -27.3)
+            custom double3 xformOp:translate = (-31.625, 3.46, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6600,7 +6528,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-31.625, 1.73, -27.3)
+            custom double3 xformOp:translate = (-31.625, 1.73, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6613,7 +6541,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-18.975, 3.46, -27.3)
+            custom double3 xformOp:translate = (-18.975, 3.46, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6625,7 +6553,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-18.975, 1.73, -27.3)
+            custom double3 xformOp:translate = (-18.975, 1.73, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6638,7 +6566,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-6.325, 3.46, -27.3)
+            custom double3 xformOp:translate = (-6.325, 3.46, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6650,7 +6578,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-6.325, 1.73, -27.3)
+            custom double3 xformOp:translate = (-6.325, 1.73, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6663,7 +6591,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (6.325, 3.46, -27.3)
+            custom double3 xformOp:translate = (6.325, 3.46, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6675,7 +6603,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (6.325, 1.73, -27.3)
+            custom double3 xformOp:translate = (6.325, 1.73, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6688,7 +6616,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (18.975, 3.46, -27.3)
+            custom double3 xformOp:translate = (18.975, 3.46, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6700,7 +6628,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (18.975, 1.73, -27.3)
+            custom double3 xformOp:translate = (18.975, 1.73, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6713,7 +6641,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (31.625, 3.46, -27.3)
+            custom double3 xformOp:translate = (31.625, 3.46, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6725,7 +6653,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (31.625, 1.73, -27.3)
+            custom double3 xformOp:translate = (31.625, 1.73, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6738,7 +6666,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (44.275, 3.46, -27.3)
+            custom double3 xformOp:translate = (44.275, 3.46, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6750,7 +6678,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (44.275, 1.73, -27.3)
+            custom double3 xformOp:translate = (44.275, 1.73, -21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6763,7 +6691,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-44.275, 3.46, -19.5)
+            custom double3 xformOp:translate = (-44.275, 3.46, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6775,7 +6703,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-44.275, 1.73, -19.5)
+            custom double3 xformOp:translate = (-44.275, 1.73, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6788,7 +6716,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-31.625, 3.46, -19.5)
+            custom double3 xformOp:translate = (-31.625, 3.46, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6800,7 +6728,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-31.625, 1.73, -19.5)
+            custom double3 xformOp:translate = (-31.625, 1.73, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6813,7 +6741,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-18.975, 3.46, -19.5)
+            custom double3 xformOp:translate = (-18.975, 3.46, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6825,7 +6753,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-18.975, 1.73, -19.5)
+            custom double3 xformOp:translate = (-18.975, 1.73, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6838,7 +6766,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-6.325, 3.46, -19.5)
+            custom double3 xformOp:translate = (-6.325, 3.46, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6850,7 +6778,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-6.325, 1.73, -19.5)
+            custom double3 xformOp:translate = (-6.325, 1.73, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6863,7 +6791,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (6.325, 3.46, -19.5)
+            custom double3 xformOp:translate = (6.325, 3.46, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6875,7 +6803,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (6.325, 1.73, -19.5)
+            custom double3 xformOp:translate = (6.325, 1.73, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6888,7 +6816,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (18.975, 3.46, -19.5)
+            custom double3 xformOp:translate = (18.975, 3.46, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6900,7 +6828,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (18.975, 1.73, -19.5)
+            custom double3 xformOp:translate = (18.975, 1.73, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6913,7 +6841,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (31.625, 3.46, -19.5)
+            custom double3 xformOp:translate = (31.625, 3.46, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6925,7 +6853,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (31.625, 1.73, -19.5)
+            custom double3 xformOp:translate = (31.625, 1.73, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6938,7 +6866,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (44.275, 3.46, -19.5)
+            custom double3 xformOp:translate = (44.275, 3.46, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6950,7 +6878,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (44.275, 1.73, -19.5)
+            custom double3 xformOp:translate = (44.275, 1.73, -15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6963,7 +6891,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-44.275, 3.46, -11.7)
+            custom double3 xformOp:translate = (-44.275, 3.46, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -6975,7 +6903,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-44.275, 1.73, -11.7)
+            custom double3 xformOp:translate = (-44.275, 1.73, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -6988,7 +6916,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-31.625, 3.46, -11.7)
+            custom double3 xformOp:translate = (-31.625, 3.46, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7000,7 +6928,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-31.625, 1.73, -11.7)
+            custom double3 xformOp:translate = (-31.625, 1.73, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7013,7 +6941,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-18.975, 3.46, -11.7)
+            custom double3 xformOp:translate = (-18.975, 3.46, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7025,7 +6953,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-18.975, 1.73, -11.7)
+            custom double3 xformOp:translate = (-18.975, 1.73, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7038,7 +6966,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-6.325, 3.46, -11.7)
+            custom double3 xformOp:translate = (-6.325, 3.46, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7050,7 +6978,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-6.325, 1.73, -11.7)
+            custom double3 xformOp:translate = (-6.325, 1.73, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7063,7 +6991,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (6.325, 3.46, -11.7)
+            custom double3 xformOp:translate = (6.325, 3.46, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7075,7 +7003,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (6.325, 1.73, -11.7)
+            custom double3 xformOp:translate = (6.325, 1.73, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7088,7 +7016,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (18.975, 3.46, -11.7)
+            custom double3 xformOp:translate = (18.975, 3.46, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7100,7 +7028,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (18.975, 1.73, -11.7)
+            custom double3 xformOp:translate = (18.975, 1.73, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7113,7 +7041,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (31.625, 3.46, -11.7)
+            custom double3 xformOp:translate = (31.625, 3.46, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7125,7 +7053,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (31.625, 1.73, -11.7)
+            custom double3 xformOp:translate = (31.625, 1.73, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7138,7 +7066,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (44.275, 3.46, -11.7)
+            custom double3 xformOp:translate = (44.275, 3.46, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7150,7 +7078,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (44.275, 1.73, -11.7)
+            custom double3 xformOp:translate = (44.275, 1.73, -9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7163,7 +7091,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-44.275, 3.46, -3.9)
+            custom double3 xformOp:translate = (-44.275, 3.46, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7175,7 +7103,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-44.275, 1.73, -3.9)
+            custom double3 xformOp:translate = (-44.275, 1.73, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7188,7 +7116,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-31.625, 3.46, -3.9)
+            custom double3 xformOp:translate = (-31.625, 3.46, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7200,7 +7128,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-31.625, 1.73, -3.9)
+            custom double3 xformOp:translate = (-31.625, 1.73, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7213,7 +7141,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-18.975, 3.46, -3.9)
+            custom double3 xformOp:translate = (-18.975, 3.46, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7225,7 +7153,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-18.975, 1.73, -3.9)
+            custom double3 xformOp:translate = (-18.975, 1.73, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7238,7 +7166,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-6.325, 3.46, -3.9)
+            custom double3 xformOp:translate = (-6.325, 3.46, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7250,7 +7178,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-6.325, 1.73, -3.9)
+            custom double3 xformOp:translate = (-6.325, 1.73, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7263,7 +7191,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (6.325, 3.46, -3.9)
+            custom double3 xformOp:translate = (6.325, 3.46, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7275,7 +7203,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (6.325, 1.73, -3.9)
+            custom double3 xformOp:translate = (6.325, 1.73, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7288,7 +7216,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (18.975, 3.46, -3.9)
+            custom double3 xformOp:translate = (18.975, 3.46, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7300,7 +7228,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (18.975, 1.73, -3.9)
+            custom double3 xformOp:translate = (18.975, 1.73, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7313,7 +7241,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (31.625, 3.46, -3.9)
+            custom double3 xformOp:translate = (31.625, 3.46, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7325,7 +7253,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (31.625, 1.73, -3.9)
+            custom double3 xformOp:translate = (31.625, 1.73, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7338,7 +7266,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (44.275, 3.46, -3.9)
+            custom double3 xformOp:translate = (44.275, 3.46, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7350,7 +7278,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (44.275, 1.73, -3.9)
+            custom double3 xformOp:translate = (44.275, 1.73, -3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7363,7 +7291,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-44.275, 3.46, 3.9)
+            custom double3 xformOp:translate = (-44.275, 3.46, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7375,7 +7303,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-44.275, 1.73, 3.9)
+            custom double3 xformOp:translate = (-44.275, 1.73, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7388,7 +7316,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-31.625, 3.46, 3.9)
+            custom double3 xformOp:translate = (-31.625, 3.46, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7400,7 +7328,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-31.625, 1.73, 3.9)
+            custom double3 xformOp:translate = (-31.625, 1.73, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7413,7 +7341,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-18.975, 3.46, 3.9)
+            custom double3 xformOp:translate = (-18.975, 3.46, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7425,7 +7353,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-18.975, 1.73, 3.9)
+            custom double3 xformOp:translate = (-18.975, 1.73, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7438,7 +7366,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-6.325, 3.46, 3.9)
+            custom double3 xformOp:translate = (-6.325, 3.46, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7450,7 +7378,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-6.325, 1.73, 3.9)
+            custom double3 xformOp:translate = (-6.325, 1.73, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7463,7 +7391,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (6.325, 3.46, 3.9)
+            custom double3 xformOp:translate = (6.325, 3.46, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7475,7 +7403,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (6.325, 1.73, 3.9)
+            custom double3 xformOp:translate = (6.325, 1.73, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7488,7 +7416,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (18.975, 3.46, 3.9)
+            custom double3 xformOp:translate = (18.975, 3.46, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7500,7 +7428,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (18.975, 1.73, 3.9)
+            custom double3 xformOp:translate = (18.975, 1.73, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7513,7 +7441,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (31.625, 3.46, 3.9)
+            custom double3 xformOp:translate = (31.625, 3.46, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7525,7 +7453,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (31.625, 1.73, 3.9)
+            custom double3 xformOp:translate = (31.625, 1.73, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7538,7 +7466,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (44.275, 3.46, 3.9)
+            custom double3 xformOp:translate = (44.275, 3.46, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7550,7 +7478,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (44.275, 1.73, 3.9)
+            custom double3 xformOp:translate = (44.275, 1.73, 3.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7563,7 +7491,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-44.275, 3.46, 11.7)
+            custom double3 xformOp:translate = (-44.275, 3.46, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7575,7 +7503,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-44.275, 1.73, 11.7)
+            custom double3 xformOp:translate = (-44.275, 1.73, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7588,7 +7516,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-31.625, 3.46, 11.7)
+            custom double3 xformOp:translate = (-31.625, 3.46, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7600,7 +7528,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-31.625, 1.73, 11.7)
+            custom double3 xformOp:translate = (-31.625, 1.73, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7613,7 +7541,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-18.975, 3.46, 11.7)
+            custom double3 xformOp:translate = (-18.975, 3.46, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7625,7 +7553,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-18.975, 1.73, 11.7)
+            custom double3 xformOp:translate = (-18.975, 1.73, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7638,7 +7566,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-6.325, 3.46, 11.7)
+            custom double3 xformOp:translate = (-6.325, 3.46, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7650,7 +7578,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-6.325, 1.73, 11.7)
+            custom double3 xformOp:translate = (-6.325, 1.73, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7663,7 +7591,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (6.325, 3.46, 11.7)
+            custom double3 xformOp:translate = (6.325, 3.46, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7675,7 +7603,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (6.325, 1.73, 11.7)
+            custom double3 xformOp:translate = (6.325, 1.73, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7688,7 +7616,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (18.975, 3.46, 11.7)
+            custom double3 xformOp:translate = (18.975, 3.46, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7700,7 +7628,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (18.975, 1.73, 11.7)
+            custom double3 xformOp:translate = (18.975, 1.73, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7713,7 +7641,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (31.625, 3.46, 11.7)
+            custom double3 xformOp:translate = (31.625, 3.46, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7725,7 +7653,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (31.625, 1.73, 11.7)
+            custom double3 xformOp:translate = (31.625, 1.73, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7738,7 +7666,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (44.275, 3.46, 11.7)
+            custom double3 xformOp:translate = (44.275, 3.46, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7750,7 +7678,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (44.275, 1.73, 11.7)
+            custom double3 xformOp:translate = (44.275, 1.73, 9.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7763,7 +7691,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-44.275, 3.46, 19.5)
+            custom double3 xformOp:translate = (-44.275, 3.46, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7775,7 +7703,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-44.275, 1.73, 19.5)
+            custom double3 xformOp:translate = (-44.275, 1.73, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7788,7 +7716,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-31.625, 3.46, 19.5)
+            custom double3 xformOp:translate = (-31.625, 3.46, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7800,7 +7728,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-31.625, 1.73, 19.5)
+            custom double3 xformOp:translate = (-31.625, 1.73, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7813,7 +7741,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-18.975, 3.46, 19.5)
+            custom double3 xformOp:translate = (-18.975, 3.46, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7825,7 +7753,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-18.975, 1.73, 19.5)
+            custom double3 xformOp:translate = (-18.975, 1.73, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7838,7 +7766,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-6.325, 3.46, 19.5)
+            custom double3 xformOp:translate = (-6.325, 3.46, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7850,7 +7778,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-6.325, 1.73, 19.5)
+            custom double3 xformOp:translate = (-6.325, 1.73, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7863,7 +7791,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (6.325, 3.46, 19.5)
+            custom double3 xformOp:translate = (6.325, 3.46, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7875,7 +7803,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (6.325, 1.73, 19.5)
+            custom double3 xformOp:translate = (6.325, 1.73, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7888,7 +7816,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (18.975, 3.46, 19.5)
+            custom double3 xformOp:translate = (18.975, 3.46, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7900,7 +7828,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (18.975, 1.73, 19.5)
+            custom double3 xformOp:translate = (18.975, 1.73, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7913,7 +7841,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (31.625, 3.46, 19.5)
+            custom double3 xformOp:translate = (31.625, 3.46, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7925,7 +7853,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (31.625, 1.73, 19.5)
+            custom double3 xformOp:translate = (31.625, 1.73, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7938,7 +7866,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (44.275, 3.46, 19.5)
+            custom double3 xformOp:translate = (44.275, 3.46, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7950,7 +7878,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (44.275, 1.73, 19.5)
+            custom double3 xformOp:translate = (44.275, 1.73, 15.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7963,7 +7891,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-44.275, 3.46, 27.3)
+            custom double3 xformOp:translate = (-44.275, 3.46, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -7975,7 +7903,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-44.275, 1.73, 27.3)
+            custom double3 xformOp:translate = (-44.275, 1.73, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -7988,7 +7916,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-31.625, 3.46, 27.3)
+            custom double3 xformOp:translate = (-31.625, 3.46, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -8000,7 +7928,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-31.625, 1.73, 27.3)
+            custom double3 xformOp:translate = (-31.625, 1.73, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -8013,7 +7941,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-18.975, 3.46, 27.3)
+            custom double3 xformOp:translate = (-18.975, 3.46, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -8025,7 +7953,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-18.975, 1.73, 27.3)
+            custom double3 xformOp:translate = (-18.975, 1.73, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -8038,7 +7966,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (-6.325, 3.46, 27.3)
+            custom double3 xformOp:translate = (-6.325, 3.46, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -8050,7 +7978,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (-6.325, 1.73, 27.3)
+            custom double3 xformOp:translate = (-6.325, 1.73, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -8063,7 +7991,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (6.325, 3.46, 27.3)
+            custom double3 xformOp:translate = (6.325, 3.46, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -8075,7 +8003,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (6.325, 1.73, 27.3)
+            custom double3 xformOp:translate = (6.325, 1.73, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -8088,7 +8016,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (18.975, 3.46, 27.3)
+            custom double3 xformOp:translate = (18.975, 3.46, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -8100,7 +8028,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (18.975, 1.73, 27.3)
+            custom double3 xformOp:translate = (18.975, 1.73, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -8113,7 +8041,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (31.625, 3.46, 27.3)
+            custom double3 xformOp:translate = (31.625, 3.46, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -8125,7 +8053,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (31.625, 1.73, 27.3)
+            custom double3 xformOp:translate = (31.625, 1.73, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
@@ -8138,7 +8066,7 @@ def Xform "World" (
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (44.275, 3.46, 27.3)
+            custom double3 xformOp:translate = (44.275, 3.46, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
             custom double3 xformOp:rotateXYZ = (52.0, 0.0, 0.0)
             custom double3 xformOp:scale = (12.0, 0.16, 8.0)
@@ -8150,7 +8078,7 @@ def Xform "World" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
-            custom double3 xformOp:translate = (44.275, 1.73, 27.3)
+            custom double3 xformOp:translate = (44.275, 1.73, 21.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             double radius = 0.2
             double height = 3.46
