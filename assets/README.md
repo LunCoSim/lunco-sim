@@ -23,6 +23,7 @@ between independently valid parts belong in the USD assembly that uses them.
 | Folder | Contract |
 |---|---|
 | `components/<domain>/` | independently reusable parts and infrastructure |
+| [`materials/`](materials/README.md) | named vehicle finishes and their surface shaders |
 | `vessels/<class>/` | composed mobile assemblies |
 | `structures/<class>/` | composed fixed installations |
 | `props/` | simple scene objects |

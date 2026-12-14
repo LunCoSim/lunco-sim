@@ -482,6 +482,11 @@ def Xform "SkidRover" (
                 color3f inputs:accent_color = (0.7200000286102295, 0.1599999964237213, 0.11999999731779099)
             }
         }
+        def Xform "Trim" (
+            prepend references = @lunco://components/mobility/chassis/box_trim.usda@</ChassisTrim>
+        )
+        {
+        }
     }
     def Xform "Headlight_L" (
         prepend references = @lunco://components/lights/headlight.usda@</Headlight>
@@ -516,6 +521,21 @@ def Xform "SkidRover" (
             float physxVehicleWheel:moi = 6.800000190734863
             double inputs:drive
             double inputs:drive.connect = </SkidRover/Shaft_FL.outputs:torque>
+            def Xform "Hub" (
+                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
+            )
+            {
+                custom double3 xformOp:translate = (-0.15, 0.0, 0.0)
+                custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+            }
+            def Xform "Tread" (
+                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
+            )
+            {
+                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
         }
     }
     def Xform "Suspension_FR" (
@@ -535,6 +555,20 @@ def Xform "SkidRover" (
             float physxVehicleWheel:moi = 6.800000190734863
             double inputs:drive
             double inputs:drive.connect = </SkidRover/Shaft_FR.outputs:torque>
+            def Xform "Hub" (
+                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
+            )
+            {
+                custom double3 xformOp:translate = (0.15, 0.0, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+            def Xform "Tread" (
+                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
+            )
+            {
+                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
         }
     }
     def Xform "Suspension_RL" (
@@ -554,6 +588,21 @@ def Xform "SkidRover" (
             float physxVehicleWheel:moi = 6.800000190734863
             double inputs:drive
             double inputs:drive.connect = </SkidRover/Shaft_RL.outputs:torque>
+            def Xform "Hub" (
+                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
+            )
+            {
+                custom double3 xformOp:translate = (-0.15, 0.0, 0.0)
+                custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+            }
+            def Xform "Tread" (
+                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
+            )
+            {
+                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
         }
     }
     def Xform "Suspension_RR" (
@@ -573,6 +622,20 @@ def Xform "SkidRover" (
             float physxVehicleWheel:moi = 6.800000190734863
             double inputs:drive
             double inputs:drive.connect = </SkidRover/Shaft_RR.outputs:torque>
+            def Xform "Hub" (
+                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
+            )
+            {
+                custom double3 xformOp:translate = (0.15, 0.0, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+            def Xform "Tread" (
+                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
+            )
+            {
+                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
         }
     }
     def Xform "Motor_FL" (
