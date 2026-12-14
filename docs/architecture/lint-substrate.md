@@ -51,6 +51,7 @@ domain "modelica" → hook `lint.modelica` → assets/scripting/policy/lint_mode
 domain "sysml"    → hook `lint.sysml`    → assets/scripting/policy/lint_sysml.rhai
 domain "twin"     → hook `lint.twin`     → assets/scripting/policy/lint_twin.rhai
 domain "physics"  → hook `lint.physics`  → assets/scripting/policy/lint_physics.rhai
+domain "runtime_ui" → hook `lint.runtime_ui` → assets/scripting/policy/lint_runtime_ui.rhai
 ```
 
 The authored `lint.rhai` policy rejects behavior that branches on the Rust
@@ -518,6 +519,44 @@ by the generated Modelica synthesizer. The linter must not interpret an absent
 selector as the default Modelica owner for a physical actuator collection. A
 mixed or otherwise invalid role set is reported as `invalid-network-synthesizer`
 instead of being assigned a fallback owner.
+
+## Runtime UI stylesheet rules
+
+`ValidateAsset` reads a `.css` file as kind `runtime_ui`
+(`crates/lunco-scene-validation/src/runtime_ui_lint.rs`). A stylesheet alone
+cannot say what it styles, so the facts pair it with the `runtime_surfaces.json`
+beside it (the documented layout keeps the manifest, templates and stylesheets
+together in `ui/`) and with every template that manifest renders under the
+stylesheet: a surface's own template and its collection row templates, or a
+workspace page's. The companions are read through the same reader as the
+stylesheet: the registered asset reader for `lunco://` and `twin://` sources,
+the admitted bounded file reader for files. Templates are read for element,
+`id`, `tag:class` and shown text only; the runtime still mounts them with HUI.
+
+```
+facts.stylesheet   path of the stylesheet
+facts.manifest     #{ path, readable, error } of runtime_surfaces.json, or ()
+facts.templates[]  #{ path, readable, error }
+facts.rules[]      #{ selector, line, declarations[] #{ property, value },
+                      matches[] #{ template, element, id, classes[], holds_text },
+                      resolved }
+```
+
+`matches` lists the template nodes a rule's selectors match: element, `#id`,
+`.class`, descendant and child combinators; pseudo-classes select the same
+node. A selector with attribute or sibling combinators has `resolved: false`.
+`holds_text` is true for a node that shows text at or below it, including
+`input`, `select`, `table` and `chart`.
+
+| Rule | Severity | Says |
+|---|---|---|
+| `scale-over-text` | warn | `scale` or `transform: scale(...)` applies to a node that shows text, or to a container of text. Glyphs are rasterized at the authored size, so scaling stretches them; size text with `--font-*` tokens and `rem`, boxes with lengths. Scaling a text-free node is allowed |
+| `scale-unchecked` | warn | a scaling rule whose targets could not be checked: no readable manifest beside the stylesheet, no surface that uses it, an unreadable template, or an unmodelled selector |
+
+The headless scene test `scenes/tests/runtime_ui_scale_lint.usda`
+(`assets/scenarios/tests/runtime_ui_scale_lint.rhai`) validates a scaling, a
+clean and an unpaired stylesheet of the fixture Twin
+`scenes/tests/runtime_ui_scale_lint/`.
 
 ### Two rules that were measured firing on the whole fleet
 

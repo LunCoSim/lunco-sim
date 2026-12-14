@@ -440,7 +440,12 @@ Let content reflow instead of restating sizes per screen: flex rows with
 layout genuinely changes shape, use the standard breakpoints on the logical
 window width: compact `@media (max-width: 1365px)` (1280×720 class), standard
 1366–2559, and large `@media (min-width: 2560px)`. Never scale the surface;
-the interface scale is the user's accessibility preference.
+the interface scale is the user's accessibility preference. `ValidateAsset` on
+a stylesheet runs the `lint.runtime_ui` rule `scale-over-text`: `scale` or
+`transform: scale(...)` on a node that shows text, or on its container, is a
+warning naming the stylesheet, line and selector (see "Runtime UI stylesheet
+rules" in `docs/architecture/lint-substrate.md`). Keep `runtime_surfaces.json`
+beside its stylesheets so the rule can see what each selector styles.
 `assets/scenarios/tests/runtime_ui_theme_sizes.rhai` checks a token-only board
 at 1280×720, 1920×1080 and 2560×1440.
 

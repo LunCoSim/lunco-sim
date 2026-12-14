@@ -25,7 +25,8 @@ use std::path::{Path, PathBuf};
 pub struct ValidationReport {
     /// The path as the caller gave it.
     pub path: String,
-    /// Asset kind, from the extension: `modelica` | `usd` | `sysml` | `wesl` | `rhai`.
+    /// Asset kind, from the extension: `modelica` | `usd` | `sysml` | `wesl` |
+    /// `rhai` | `runtime_ui` (`.css`).
     pub kind: String,
     /// True iff `errors` is empty — the file would survive the load path.
     pub ok: bool,
@@ -159,7 +160,15 @@ fn validate_asset_with_policy(
     } else {
         None
     };
-    let (report, text) = validate_prepared_bytes(reference, &path, bytes, recipe);
+    let companions = if crate::runtime_ui_lint::is_stylesheet(&path) {
+        bevy::tasks::futures_lite::future::block_on(crate::runtime_ui_lint::read_companions(
+            &path.to_string_lossy().replace('\\', "/"),
+            |companion| Box::pin(async move { read_native_bytes_bounded(Path::new(&companion)) }),
+        ))
+    } else {
+        crate::runtime_ui_lint::UiCompanions::default()
+    };
+    let (report, text) = validate_prepared_bytes(reference, &path, bytes, recipe, companions);
     if apply_authored_policy {
         apply_lint_policy(report, &text)
     } else {
@@ -185,6 +194,7 @@ pub(crate) fn validate_prepared_bytes(
     path: &Path,
     bytes: Vec<u8>,
     recipe: Option<lunco_usd_compose::recipe::StageRecipe>,
+    companions: crate::runtime_ui_lint::UiCompanions,
 ) -> (ValidationReport, String) {
     if is_usd_path(path) {
         let report = ValidationReport::new(reference, "usd");
@@ -223,8 +233,9 @@ pub(crate) fn validate_prepared_bytes(
         "sysml" | "kerml" => validate_sysml(reference, path, &text),
         "wesl" => validate_wesl(reference, &text),
         "rhai" => validate_rhai(reference, &text),
+        "css" => validate_stylesheet(reference, path, &text, &companions),
         other => ValidationReport::new(reference, "unknown").error(format!(
-            "unsupported extension `.{other}` — supported: .mo, .usd, .usda, .usdc, .sysml, .kerml, .wesl, .rhai"
+            "unsupported extension `.{other}` — supported: .mo, .usd, .usda, .usdc, .sysml, .kerml, .wesl, .rhai, .css"
         )),
     };
     (report, text)
@@ -812,6 +823,31 @@ fn validate_wesl(reference: &str, text: &str) -> ValidationReport {
         }
     }
     report.finish()
+}
+
+// ─── .css ───────────────────────────────────────────────────────────────────
+
+/// A runtime UI stylesheet: its rules, paired with the manifest beside it and
+/// the templates that manifest renders under it, for `lint.runtime_ui`.
+fn validate_stylesheet(
+    reference: &str,
+    path: &Path,
+    text: &str,
+    companions: &crate::runtime_ui_lint::UiCompanions,
+) -> ValidationReport {
+    let mut report = ValidationReport::new(reference, "runtime_ui");
+    match crate::runtime_ui_lint::parse_stylesheet(text) {
+        Ok(rules) => {
+            report.info = json!({ "rules": rules.len() });
+            report.lint_facts = Some(crate::runtime_ui_lint::facts(
+                &path.to_string_lossy().replace('\\', "/"),
+                &rules,
+                companions,
+            ));
+            report.finish()
+        }
+        Err(error) => report.error(error),
+    }
 }
 
 // ─── .rhai ──────────────────────────────────────────────────────────────────

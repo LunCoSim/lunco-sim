@@ -120,6 +120,17 @@ lunco_hooks::declare_hook! {
 }
 
 lunco_hooks::declare_hook! {
+    id: "lint.runtime_ui",
+    owner: "lunco-lint",
+    description: "Evaluate runtime UI stylesheet facts with the active runtime UI lint rules.",
+    signature: [facts: Map],
+    output: ArrayOfMap,
+    deterministic: true,
+    required: false,
+    installable: true,
+}
+
+lunco_hooks::declare_hook! {
     id: "lint.twin",
     owner: "lunco-lint",
     description: "Evaluate authored Twin facts with the active Twin lint rules.",

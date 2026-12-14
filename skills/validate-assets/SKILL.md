@@ -1,7 +1,7 @@
 ---
 name: validate-assets
 description: >
-  Pre-flight a LunCoSim `.mo`, `.usda`, `.sysml`, `.kerml`, `.wesl`, or `.rhai` asset with
+  Pre-flight a LunCoSim `.mo`, `.usda`, `.sysml`, `.kerml`, `.wesl`, `.rhai` or runtime UI `.css` asset with
   `ValidateAsset` or the production CLI, or inspect one Twin's resolver
   namespaces with `ValidateTwin`. Use for parse, reference, schema,
   shader-parameter, Modelica, SysML, namespace, or authored-lint checks. These are
@@ -215,6 +215,7 @@ the stage, or silently save. See the [model-authoring guide](../../docs/scriptin
 | `.usd`/`.usda`/`.usdc` | byte-layer preparation → **compose the reference closure** → strict `WheelParams::read` on every `PhysxVehicleWheelAPI` prim | yes |
 | `.wesl` | `ParamSchema::parse` — reflect the `struct Material` uniform + `//!@` annotations | **no** — warnings only |
 | `.rhai` | `rhai::Engine::new().compile()`, nothing executed | yes |
+| `.css` | runtime UI stylesheet split into rules, paired with the `runtime_surfaces.json` beside it and its templates, + authored `lint.runtime_ui` policy (`scale-over-text`, `scale-unchecked`) | yes, for an unbalanced stylesheet; lint findings are warnings |
 | anything else | `unsupported extension` error | yes |
 
 USD extensions enter the same byte-layer owner. Text layers compose normally.

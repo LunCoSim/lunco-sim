@@ -240,6 +240,12 @@ entry = "lint_sysml"
 deterministic = true
 
 [[policies]]
+hook = "lint.runtime_ui"
+source = "lint_runtime_ui.rhai"
+entry = "lint_runtime_ui"
+deterministic = true
+
+[[policies]]
 hook = "lint.twin"
 source = "lint_twin.rhai"
 entry = "lint_twin"

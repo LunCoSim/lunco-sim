@@ -1,0 +1,4 @@
+/* Text sized from tokens; only the text-free artwork is scaled. */
+#card-root { flex-direction: column; padding: var(--space-panel); transform: translate(4px, 0px); }
+#card-title { font-size: var(--font-title); }
+#art { width: 4rem; height: 4rem; scale: 2; }

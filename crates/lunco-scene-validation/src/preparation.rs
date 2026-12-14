@@ -313,7 +313,7 @@ fn capture_fence(
     } else if kind == QueryKind::TwinLint {
         &["twin"]
     } else {
-        &["modelica", "usd", "sysml", "wesl", "rhai"]
+        &["modelica", "usd", "sysml", "wesl", "rhai", "runtime_ui"]
     };
     Ok(OwnerFence {
         runtime,
@@ -949,8 +949,34 @@ async fn prepare(
                     roots: roots.as_ref(),
                 },
             )?;
-            let (report, text) =
-                crate::validate::validate_prepared_bytes(&reference, path.path(), bytes, recipe);
+            let companions = if crate::runtime_ui_lint::is_stylesheet(path.path()) {
+                let source = path.source().clone_owned();
+                crate::runtime_ui_lint::read_companions(
+                    &path.path().to_string_lossy().replace('\\', "/"),
+                    |companion| {
+                        let server = server.clone();
+                        let companion = bevy::asset::AssetPath::from_path_buf(companion.into())
+                            .with_source(source.clone());
+                        Box::pin(async move {
+                            lunco_assets_core::registered_read::read_registered_asset_bytes(
+                                &server, &companion, limit,
+                            )
+                            .await
+                            .map_err(|error| error.to_string())
+                        })
+                    },
+                )
+                .await
+            } else {
+                crate::runtime_ui_lint::UiCompanions::default()
+            };
+            let (report, text) = crate::validate::validate_prepared_bytes(
+                &reference,
+                path.path(),
+                bytes,
+                recipe,
+                companions,
+            );
             Ok(Prepared {
                 facts: PreparedFacts::Asset {
                     report: prepared_policy.finish_asset(report, &text),
@@ -975,7 +1001,7 @@ async fn prepare(
                 )
                 .map_err(|error| error.to_string())?
             };
-            let (resolved, mut bytes) = admission.read_bounded(&path, limit).await?;
+            let (resolved, mut bytes) = admission.clone().read_bounded(&path, limit).await?;
             let scope = scope
                 .as_ref()
                 .filter(|scope| resolved.path.starts_with(&scope.root));
@@ -1067,8 +1093,30 @@ async fn prepare(
             };
             let (revisions, mounts) =
                 read_identities(&id, &bytes, recipe.as_ref(), identity_scope)?;
-            let (report, text) =
-                crate::validate::validate_prepared_bytes(&reference, &resolved.path, bytes, recipe);
+            let companions = if crate::runtime_ui_lint::is_stylesheet(&resolved.path) {
+                crate::runtime_ui_lint::read_companions(
+                    &resolved.path.to_string_lossy().replace('\\', "/"),
+                    |companion| {
+                        let admission = admission.clone();
+                        Box::pin(async move {
+                            admission
+                                .read_bounded(std::path::Path::new(&companion), limit)
+                                .await
+                                .map(|(_, bytes)| bytes)
+                        })
+                    },
+                )
+                .await
+            } else {
+                crate::runtime_ui_lint::UiCompanions::default()
+            };
+            let (report, text) = crate::validate::validate_prepared_bytes(
+                &reference,
+                &resolved.path,
+                bytes,
+                recipe,
+                companions,
+            );
             Ok(Prepared {
                 facts: PreparedFacts::Asset {
                     report: prepared_policy.finish_asset(report, &text),

@@ -10645,6 +10645,7 @@ dependencies = [
  "lunco-usd-sim-authoring",
  "lunco-workspace",
  "openusd",
+ "quick-xml 0.39.4",
  "rhai",
  "rumoca-phase-parse",
  "serde",

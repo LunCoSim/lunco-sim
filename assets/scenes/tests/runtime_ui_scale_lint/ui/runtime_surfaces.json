@@ -1,0 +1,21 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "scaled-card",
+      "title": "scaled-card",
+      "namespace": "scaled-card",
+      "template": "ui/card.html",
+      "stylesheet": "ui/scaled.css",
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "clean-card",
+      "title": "clean-card",
+      "namespace": "clean-card",
+      "template": "ui/card.html",
+      "stylesheet": "ui/clean.css",
+      "placement": { "mode": "viewport" }
+    }
+  ]
+}
