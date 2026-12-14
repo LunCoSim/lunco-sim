@@ -396,7 +396,11 @@ scene-authored file-backed program, use
 the asset pipeline owns loading and hot replacement. Saving a watched file
 reloads it: the windowed app watches the engine `assets/` tree and every
 mounted Twin root (`twin://`), wherever the Twin folder lives, including its
-`.rhai`, HTML, CSS and JSON manifests. Closing the Twin stops its watcher.
+`.rhai`, HTML, CSS and JSON manifests. A Twin tool under `<twin>/tools/` is
+validated again and replaces the installed version. A script that fails to load,
+such as one with a syntax error, raises one Recent Events warning naming its
+Twin, file and Rhai position; an installed tool keeps its last good version.
+Closing the Twin stops its watcher.
 Offscreen and headless runs do not watch files; re-issue `RunScenario` or
 reload the scene there.
 

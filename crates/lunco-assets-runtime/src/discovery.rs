@@ -88,6 +88,21 @@ impl AssetManifest {
         &self.rels
     }
 
+    /// The engine library's own paths: [`Self::rels`] without the files of a
+    /// folder that holds a `twin.toml`. Those are that Twin's documents, read
+    /// when the Twin is opened, not engine configuration or engine scripts.
+    pub fn engine_rels(&self) -> impl Iterator<Item = &String> {
+        let twin_roots: Vec<&str> = self
+            .rels
+            .iter()
+            .filter_map(|path| path.strip_suffix(lunco_twin::MANIFEST_FILENAME))
+            .filter(|root| root.is_empty() || root.ends_with('/'))
+            .collect();
+        self.rels
+            .iter()
+            .filter(move |path| !twin_roots.iter().any(|root| path.starts_with(root)))
+    }
+
     /// Monotonic revision of the authored library inventory.
     pub fn revision(&self) -> u64 {
         self.revision

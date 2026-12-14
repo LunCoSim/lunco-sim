@@ -246,6 +246,11 @@ reader serves. Retiring the mount (`TwinClosed` → `unregister_root`, or
 `unregister_authority`) drops that watcher. A watcher that cannot start logs a
 warning naming the root; the Twin stays readable without hot reload.
 
+Engine sources are `AssetManifest::engine_rels`: the library inventory without
+the files of any folder that holds a `twin.toml`. Those belong to that Twin and
+are read through `twin://` when it is opened, so a test Twin stored under
+`assets/` never registers its scripts or JSON documents as engine sources.
+
 There is no global Rhai preload. An unused scenario or library does no I/O, and a
 Twin mount does not trigger a project-wide script scan. Scenario preparation
 captures the loaded transitive source closure and compiles its ASTs off-thread;

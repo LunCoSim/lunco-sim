@@ -38,21 +38,8 @@ pub struct RhaiSource {
 }
 
 #[cfg(feature = "rhai")]
-#[derive(TypePath)]
-pub struct RhaiSourceLoader {
-    /// Probes whether a bare import has a file beside its importer without
-    /// recording that probe as a dependency of the importer.
-    asset_server: AssetServer,
-}
-
-#[cfg(feature = "rhai")]
-impl FromWorld for RhaiSourceLoader {
-    fn from_world(world: &mut World) -> Self {
-        Self {
-            asset_server: world.resource::<AssetServer>().clone(),
-        }
-    }
-}
+#[derive(Default, TypePath)]
+pub struct RhaiSourceLoader;
 
 /// Convert the resolved Bevy path into the stable identity used by Rhai imports.
 /// The default Bevy source is the engine `lunco://` library, so it must retain
@@ -121,8 +108,7 @@ impl AssetLoader for RhaiSourceLoader {
         reader.read_to_end(&mut bytes).await?;
         let text = String::from_utf8(bytes)?;
         let importer = canonical_asset_id(load_context.path());
-        let dependencies =
-            load_import_dependencies(&text, load_context, &self.asset_server).await?;
+        let dependencies = load_import_dependencies(&text, load_context).await?;
         #[cfg(not(target_arch = "wasm32"))]
         let (text, ast) = AsyncComputeTaskPool::get()
             .spawn(async move { compile_rhai_source(text, importer) })
@@ -160,19 +146,21 @@ fn compile_rhai_source(
 /// sibling file therefore is not a load failure: the import belongs to the
 /// registry, which resolves it or fails the import visibly when it executes.
 /// A path or URI import always names a file, so a missing one fails the load.
+/// Probing a sibling that exists also records it as a loader dependency, so
+/// an edit to it reloads the importer.
 #[cfg(feature = "rhai")]
 async fn load_import_dependencies(
     source: &str,
     load_context: &mut LoadContext<'_>,
-    asset_server: &AssetServer,
 ) -> Result<Vec<Handle<RhaiSource>>, anyhow::Error> {
     let mut dependencies = Vec::new();
     for (import, path) in import_dependency_paths(source, load_context.path())? {
         if registry_import_name(&import) {
-            let reader = asset_server.get_source(path.source())?.reader();
-            match reader.read(path.path()).await {
+            match load_context.read_asset_bytes(path.clone()).await {
                 Ok(_) => {}
-                Err(bevy::asset::io::AssetReaderError::NotFound(_)) => continue,
+                Err(bevy::asset::ReadAssetBytesError::AssetReaderError(
+                    bevy::asset::io::AssetReaderError::NotFound(_),
+                )) => continue,
                 Err(error) => return Err(error.into()),
             }
         }
@@ -347,7 +335,7 @@ fn request_builtin_rhai_assets(
     // allow-list as new source classes are authored.
     builtins.classified_roles.clear();
     let mut admitted_ids = BTreeSet::new();
-    for rel in manifest.rels() {
+    for rel in manifest.engine_rels() {
         let rel = rel.clone();
         let admitted = match crate::tool_libs::classify_source(&rel) {
             Ok(Some(role)) => {
@@ -566,7 +554,49 @@ impl Plugin for RhaiSourceAssetPlugin {
                 (publish_rhai_sources,)
                     .in_set(RhaiSourceAssetSet)
                     .run_if(resource_exists::<lunco_assets_runtime::script_source::ScriptSources>),
+            )
+            .add_systems(
+                Update,
+                report_rhai_source_load_failures
+                    .run_if(on_message::<bevy::asset::AssetLoadFailedEvent<RhaiSource>>),
             );
+    }
+}
+
+/// Raise each failed script load, such as a syntax error after an edit, as a
+/// warning in Recent Events. The file is named by its Twin and path, never by
+/// the Twin's mount identity.
+#[cfg(feature = "rhai")]
+fn report_rhai_source_load_failures(
+    mut failures: MessageReader<bevy::asset::AssetLoadFailedEvent<RhaiSource>>,
+    roots: Option<Res<lunco_assets_core::TwinRoots>>,
+    mut commands: Commands,
+) {
+    let roots = roots.as_deref();
+    // Bevy can report one failed reload more than once in a frame.
+    let mut reported = BTreeSet::new();
+    for failure in failures.read() {
+        let source = canonical_asset_id(&failure.path);
+        if !reported.insert(source.clone()) {
+            continue;
+        }
+        let file = lunco_assets_core::asset_path::display_source_path(&source, roots);
+        let reason = match &failure.error {
+            bevy::asset::AssetLoadError::AssetLoaderError(error) => error.error().to_string(),
+            error => error.to_string(),
+        };
+        let reason = lunco_assets_core::asset_path::display_source_text(&reason, roots);
+        commands.trigger(lunco_telemetry_core::TelemetryEvent {
+            name: "script.load-failed".to_owned(),
+            source: 0,
+            severity: lunco_telemetry_core::Severity::Warning,
+            data: lunco_telemetry_core::TelemetryValue::String(format!(
+                "Script {file} failed to load: {reason}"
+            )),
+            timestamp: 0.0,
+            sim_secs: 0.0,
+            sim_tick: 0,
+        });
     }
 }
 

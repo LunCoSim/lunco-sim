@@ -194,12 +194,9 @@ fn discover_text_assets(
         .collect::<Vec<_>>();
     let asset_root_uri = lunco_assets_core::engine_asset_uri("");
     let results_root_uri = format!("{asset_root_uri}{}/", lunco_twin::RESULTS_DIR_NAME);
-    let twin_roots = nested_twin_roots(manifest.rels());
     entries.extend(
         manifest
-            .rels()
-            .iter()
-            .filter(|path| !inside_twin_root(path, &twin_roots))
+            .engine_rels()
             .filter(|path| {
                 matches!(
                     std::path::Path::new(path)
@@ -402,21 +399,6 @@ fn seed_ready_assets(
                 .insert(id, Err("the asset had already failed to load".to_owned()));
         }
     }
-}
-
-/// Folders of the engine library that hold a `twin.toml`. Their files are that
-/// Twin's documents, read when the Twin is opened, not engine configuration.
-fn nested_twin_roots(paths: &[String]) -> Vec<String> {
-    paths
-        .iter()
-        .filter_map(|path| path.strip_suffix(lunco_twin::MANIFEST_FILENAME))
-        .filter(|root| root.is_empty() || root.ends_with('/'))
-        .map(str::to_owned)
-        .collect()
-}
-
-fn inside_twin_root(path: &str, roots: &[String]) -> bool {
-    roots.iter().any(|root| path.starts_with(root.as_str()))
 }
 
 fn json_entries(
