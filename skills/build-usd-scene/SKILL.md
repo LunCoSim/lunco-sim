@@ -126,7 +126,7 @@ placement math. A `position` you pass to `SpawnEntity` is Y-up metres.
 | `ClearScene` | `{}` | Tear down the current scene. |
 | `ResetSceneRuntime` | `{}` | Clear scene-owned runtime state and project the currently mounted stage again, keeping its Twin and source address. |
 | `RestartScene` | `{reset_document?}` | Reload the active source while keeping its Twin/mount. File-backed document and dependency preparation completes before teardown. `reset_document: true` requires an open Twin-backed file document and the authoritative session. |
-| `SpawnEntity` | `{entry_id, position:[x,y,z], rotation?, producer_id?, intent?}` | Instance a catalogued prefab from the **spawn catalog** (`list_bundled` / `ListBundled`). Live (default) spawns are admitted for the next fixed tick and return their stamp plus reserved root id. API, direct typed, and actorless Rhai callers supply a stable nonzero `producer_id`; Twin Rhai keeps its stable actor identity and omits it. Explicit Persistent spawns author USD journal operations. |
+| `SpawnEntity` | `{entry_id, position:[x,y,z], rotation?, producer_id?, intent?}` | Instance a catalogued prefab from the **spawn catalog** (`list_bundled` / `ListBundled`). Live (default) spawns are admitted for the next fixed tick and return their stamp plus reserved root id. API, direct typed, and actorless Rhai callers supply a stable nonzero `producer_id`; Twin Rhai keeps its stable actor identity and omits it. Explicit Persistent spawns author USD journal operations; the terminal result's first `paths` entry is the new prim, so a script can `find_path` it, select it and wire it. |
 | `MoveEntity` | `{entity_id, translation, intent?}` | Reposition a live entity; explicit Persistent authors the translation. |
 | `TransformEntity` | `{entity_id, translation, rotation, intent?}` | Set an existing entity's complete active-frame pose. Interactive (default) changes only live state; explicit Persistent journals one USD edit. |
 | `SetObjectProperty` | `{entity_id:u64, property, value, intent?}` | Set a named property. The default `Interactive` intent updates live state. Use `Persistent` for a document commit and check the terminal result. Vehicle properties require the corresponding wheel or suspension component. |
@@ -138,7 +138,14 @@ placement math. A `position` you pass to `SpawnEntity` is Y-up metres.
 Discover the live set with `DiscoverSchema`; discover spawnables with `list_bundled`.
 For scene selection readback, use `query("InspectSelection")`; it returns
 stable API ids in selection order, the current primary id, stable selected USD
-paths, the gizmo flag, and the current stale-entry count. The query is
+paths, the gizmo flag, and the current stale-entry count. A finished gizmo
+drag of a live entity commits through `TransformEntity` with the intent the
+`scene.gizmo.commit` hook returns for `{ entity_id, path, translation,
+rotation }`: `Interactive` (the default with no policy) or `Persistent`,
+which journals the move so saving the document keeps it. A Twin chooses by
+binding that hook in its own `scope = "twin"` policy manifest; an invalid
+result keeps the move live and raises `gizmo.commit-policy-failed` in Recent
+Events. The query is
 available in GUI and headless hosts. Every change publishes the
 `selection.changed` telemetry event with `selected` (API ids in order),
 `primary` (absent when empty) and `gizmo`; prefer it to polling.

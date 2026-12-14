@@ -1437,7 +1437,10 @@ owner; context replacement and teardown revoke queued samples by lease identity.
 **`lunco-luncosim-edit-gizmo-ui`**
 Focused transform-gizmo capability. It owns the published Git-pinned
 `transform-gizmo-bevy` frontend, render-space proxy lifecycle, camera binding, and live/preview pose
-transaction conversion into the existing scene/USD command owners. It has no
+transaction conversion into the existing scene/USD command owners. The
+`scene.gizmo.commit` hook chooses the intent of a finished live drag, so a
+Twin decides whether moves are kept in its document. `GizmoPointerCapture`
+reports when a handle owns the primary button. It has no
 panel registration or scene-selection policy, so changes to editor panels do
 not recompile the gizmo adapter.
 

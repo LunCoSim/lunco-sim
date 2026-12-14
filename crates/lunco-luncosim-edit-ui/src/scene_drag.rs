@@ -142,6 +142,7 @@ fn on_set_viewport_rect(
 pub(crate) struct DragOwners<'w, 's> {
     cursor_mode: lunco_interaction_core::CursorModeActive<'w>,
     gizmo: Res<'w, lunco_interaction_core::DragModeActive>,
+    gizmo_capture: Option<Res<'w, lunco_luncosim_edit_gizmo_ui::GizmoPointerCapture>>,
     dispatch: Res<'w, crate::script_tools::ScenePointerDispatch>,
     egui_focus: Res<'w, lunco_control_core::EguiFocus>,
     gate: Option<Res<'w, lunco_workbench_core::scene_pick::ScenePickGate>>,
@@ -155,6 +156,10 @@ impl DragOwners<'_, '_> {
     fn taken(&self) -> bool {
         self.cursor_mode.any()
             || self.gizmo.active
+            || self
+                .gizmo_capture
+                .as_deref()
+                .is_some_and(lunco_luncosim_edit_gizmo_ui::GizmoPointerCapture::captured)
             || self.dispatch.has_move_hooks()
             || self.viewport.exposed_camera().is_none()
             || self.windows.single().map_or(true, |window| !window.focused)
