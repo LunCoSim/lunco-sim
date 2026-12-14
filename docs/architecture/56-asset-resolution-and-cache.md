@@ -718,7 +718,7 @@ stay in the authored Twin folder.
 
 `lunco-assets-runtime::library` is the common installed-source store for native
 filesystem and in-memory backends. `LibrarySource::filesystem` prepares a complete,
-language-neutral resident inventory through `discovery::inventory_files`;
+language-neutral resident inventory through `lunco_assets_core::inventory_files`;
 source-language consumers filter that inventory themselves. Installation
 records the configured source-library filesystem root independently of source
 ordering, so additional engine-owned Modelica roots remain readable without

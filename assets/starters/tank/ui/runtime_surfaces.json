@@ -1,0 +1,38 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "tank-dashboard",
+      "title": "Tank",
+      "namespace": "tank-dashboard",
+      "template": "ui/dashboard.html",
+      "stylesheet": "ui/dashboard.css",
+      "interactive": true,
+      "bindings": {
+        "level": { "port": { "prim": "/Starter/Tank", "name": "level", "decimals": 2 } },
+        "inflow": { "port": { "prim": "/Starter/Tank", "name": "inflow", "decimals": 3 } },
+        "outflow": { "port": { "prim": "/Starter/Tank", "name": "outflow", "decimals": 3 } },
+        "valve": { "port": { "prim": "/Starter/Tank", "name": "valve", "decimals": 1, "unit": false } },
+        "overflow": { "port": { "prim": "/Starter/Tank", "name": "overflowing", "decimals": 0, "unit": false },
+                      "map": { "0": "No", "1": "Yes, water is spilling" } }
+      },
+      "charts": [
+        {
+          "id": "level",
+          "window_s": 60,
+          "series": [ { "prim": "/Starter/Tank", "signal": "level", "label": "Level" } ],
+          "reference": { "value": 1.5, "label": "Brim" },
+          "y_min": 0,
+          "y_max": 2
+        }
+      ],
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [20, 80],
+        "width": 340,
+        "height": 330
+      }
+    }
+  ]
+}

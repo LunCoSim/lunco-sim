@@ -282,12 +282,7 @@ fn storage_io(error: StorageError) -> std::io::Error {
 /// can persist the tiny manifest synchronously and hand the potentially large
 /// folder scan to [`spawn_twin_from_path`], keeping the UI responsive. The
 /// manifest is the commit point; an existing manifest is never overwritten.
-fn write_new_twin_manifest(
-    path: &std::path::Path,
-    name: &str,
-    default_scene: &str,
-    requires: std::collections::BTreeMap<String, String>,
-) -> Result<(), TwinError> {
+fn require_twin_path(path: &std::path::Path) -> Result<(), TwinError> {
     if path.as_os_str().is_empty() {
         return Err(TwinError::Io {
             path: path.to_path_buf(),
@@ -297,6 +292,28 @@ fn write_new_twin_manifest(
             ),
         });
     }
+    Ok(())
+}
+
+/// The new Twin's name: `name`, or the folder name when it is empty.
+fn new_twin_name(path: &std::path::Path, name: &str) -> String {
+    if !name.trim().is_empty() {
+        return name.trim().to_owned();
+    }
+    path.file_name()
+        .and_then(|part| part.to_str())
+        .filter(|part| !part.trim().is_empty())
+        .unwrap_or("Untitled Twin")
+        .to_owned()
+}
+
+fn write_new_twin_manifest(
+    path: &std::path::Path,
+    name: &str,
+    default_scene: &str,
+    requires: std::collections::BTreeMap<String, String>,
+) -> Result<(), TwinError> {
+    require_twin_path(path)?;
     let manifest_path = path.join(lunco_twin::MANIFEST_FILENAME);
     match lunco_storage::entry_kind_no_follow_file_sync(&manifest_path) {
         Ok(_) => {
@@ -322,17 +339,7 @@ fn write_new_twin_manifest(
             });
         }
     }
-    let fallback = path
-        .file_name()
-        .and_then(|part| part.to_str())
-        .filter(|part| !part.trim().is_empty())
-        .unwrap_or("Untitled Twin");
-    let display_name = if name.trim().is_empty() {
-        fallback
-    } else {
-        name.trim()
-    };
-    let mut manifest = TwinManifest::new(display_name);
+    let mut manifest = TwinManifest::new(new_twin_name(path, name));
     manifest.requires = requires;
     if !default_scene.trim().is_empty() {
         manifest.usd = Some(UsdManifest {
@@ -341,6 +348,209 @@ fn write_new_twin_manifest(
         });
     }
     manifest.write(&manifest_path)
+}
+
+/// The engine's starter folders: `assets/starters/`.
+#[cfg(not(target_arch = "wasm32"))]
+fn starters_root() -> std::io::Result<std::path::PathBuf> {
+    Ok(lunco_assets_core::assets_dir_abs()?.join("starters"))
+}
+
+/// Names of the starters `CreateTwin` can copy: each folder under
+/// `assets/starters/` that holds a `twin.toml`, sorted. Read once at startup.
+#[derive(Resource, Default, Debug, Clone)]
+pub struct TwinStarters(pub Vec<String>);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn list_twin_starters(mut commands: Commands) {
+    let found = starters_root().and_then(|root| {
+        let entries = match lunco_storage::read_directory_sync(&root) {
+            Ok(entries) => entries,
+            Err(StorageError::NotFound) => return Ok(Vec::new()),
+            Err(error) => return Err(storage_io(error)),
+        };
+        let mut names: Vec<String> = entries
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    inspect_path(&entry.join(lunco_twin::MANIFEST_FILENAME)),
+                    Ok(StorageEntryKind::File)
+                )
+            })
+            .filter_map(|entry| entry.file_name()?.to_str().map(str::to_owned))
+            .collect();
+        names.sort();
+        Ok(names)
+    });
+    match found {
+        Ok(names) => commands.insert_resource(TwinStarters(names)),
+        Err(error) => {
+            commands.insert_resource(TwinStarters::default());
+            commands.trigger(TelemetryEvent {
+                name: "TWIN_STARTERS_UNAVAILABLE".into(),
+                source: 0,
+                severity: Severity::Warning,
+                data: TelemetryValue::String(format!("cannot list the Twin starters: {error}")),
+                timestamp: 0.0,
+                sim_secs: 0.0,
+                sim_tick: 0,
+            });
+        }
+    }
+}
+
+/// Copy the starter `starter` (a folder under the engine's `assets/starters/`)
+/// into `path`, then rewrite its `twin.toml` for this Twin. Nothing in the
+/// target is overwritten: an existing file there fails the copy before any
+/// file is written.
+#[cfg(not(target_arch = "wasm32"))]
+fn copy_twin_starter(
+    path: &std::path::Path,
+    starter: &str,
+    name: &str,
+    default_scene: &str,
+    requires: std::collections::BTreeMap<String, String>,
+) -> Result<(), TwinError> {
+    let invalid = |message: String| TwinError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidInput, message),
+    };
+    require_twin_path(path)?;
+    if !starter
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        return Err(invalid(format!(
+            "starter `{starter}` must be a folder name of a-z, 0-9, '-' or '_'"
+        )));
+    }
+    let root = starters_root()
+        .map_err(|source| TwinError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?
+        .join(starter);
+    if !matches!(inspect_path(&root), Ok(StorageEntryKind::Directory)) {
+        return Err(invalid(format!(
+            "there is no starter `{starter}` in {}",
+            root.display()
+        )));
+    }
+    copy_starter_tree(path, &root, name, default_scene, requires)
+}
+
+/// Copy every file below the starter folder `root`, except dot entries, into
+/// `path`, then give the copied `twin.toml` this Twin's name, a new uuid and
+/// `requires`.
+#[cfg(not(target_arch = "wasm32"))]
+fn copy_starter_tree(
+    path: &std::path::Path,
+    root: &std::path::Path,
+    name: &str,
+    default_scene: &str,
+    requires: std::collections::BTreeMap<String, String>,
+) -> Result<(), TwinError> {
+    let invalid = |message: String| TwinError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidInput, message),
+    };
+    // Dot entries are local state or version control (`.lunco`, `.git`), never
+    // starter content.
+    let (files, diagnostics) = lunco_assets_core::inventory_files_with(root, |relative, _| {
+        relative
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_none_or(|name| !name.starts_with('.'))
+    });
+    if !diagnostics.is_empty() {
+        return Err(invalid(diagnostics.join("; ")));
+    }
+    let relatives = files
+        .iter()
+        .map(|file| {
+            file.strip_prefix(root)
+                .map(|relative| relative.to_path_buf())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| invalid(error.to_string()))?;
+    if !relatives
+        .iter()
+        .any(|relative| relative == std::path::Path::new(lunco_twin::MANIFEST_FILENAME))
+    {
+        return Err(invalid(format!(
+            "starter {} has no twin.toml",
+            root.display()
+        )));
+    }
+    for relative in &relatives {
+        match lunco_storage::entry_kind_no_follow_file_sync(&path.join(relative)) {
+            Err(StorageError::NotFound) => {}
+            Ok(_) => {
+                return Err(TwinError::Io {
+                    path: path.join(relative),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "the folder already has this file; a starter is copied only into a \
+                         folder that has none of its files",
+                    ),
+                });
+            }
+            Err(error) => {
+                return Err(TwinError::Io {
+                    path: path.join(relative),
+                    source: storage_io(error),
+                });
+            }
+        }
+    }
+    use lunco_storage::{FileStorage, Storage, StorageHandle};
+    let storage = FileStorage::new();
+    for (file, relative) in files.iter().zip(&relatives) {
+        let io = |at: &std::path::Path, error| TwinError::Io {
+            path: at.to_path_buf(),
+            source: storage_io(error),
+        };
+        let bytes = storage
+            .read_sync(&StorageHandle::File(file.clone()))
+            .map_err(|error| io(file, error))?;
+        let target = path.join(relative);
+        storage
+            .write_new_sync(&StorageHandle::File(target.clone()), &bytes)
+            .map_err(|error| io(&target, error))?;
+    }
+    let manifest_path = path.join(lunco_twin::MANIFEST_FILENAME);
+    let mut manifest = TwinManifest::read(&manifest_path)?;
+    manifest.name = new_twin_name(path, name);
+    manifest.uuid = None;
+    manifest.ensure_uuid();
+    manifest.requires = requires;
+    if !default_scene.trim().is_empty() {
+        manifest
+            .usd
+            .get_or_insert_with(|| UsdManifest {
+                default_scene: None,
+                scenes: None,
+            })
+            .default_scene = Some(default_scene.trim().to_string());
+    }
+    manifest.write(&manifest_path)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn copy_twin_starter(
+    path: &std::path::Path,
+    starter: &str,
+    _name: &str,
+    _default_scene: &str,
+    _requires: std::collections::BTreeMap<String, String>,
+) -> Result<(), TwinError> {
+    Err(TwinError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!("starter `{starter}` cannot be copied in the browser"),
+        ),
+    })
 }
 
 /// Create a new on-disk Twin and return its freshly indexed representation.
@@ -366,6 +576,11 @@ pub struct CreateTwin {
     pub name: String,
     /// Optional Twin-relative USD stage opened when the Twin is admitted.
     pub default_scene: String,
+    /// Optional starter to copy into the new folder: the name of a folder
+    /// under the engine's `assets/starters/`. Its `twin.toml` is kept, with
+    /// this Twin's name, a new uuid and the current `[requires]` versions.
+    /// Empty writes only a minimal `twin.toml`.
+    pub starter: String,
 }
 
 #[on_command(CreateTwin)]
@@ -386,7 +601,18 @@ fn on_create_twin(
         .iter()
         .map(|(component, version)| (component.clone(), version.to_string()))
         .collect();
-    match write_new_twin_manifest(&path, &event.name, &event.default_scene, requires) {
+    let written = if event.starter.is_empty() {
+        write_new_twin_manifest(&path, &event.name, &event.default_scene, requires)
+    } else {
+        copy_twin_starter(
+            &path,
+            &event.starter,
+            &event.name,
+            &event.default_scene,
+            requires,
+        )
+    };
+    match written {
         Ok(()) => {
             spawn_twin_from_path(&path, &mut pending, "CreateTwin", TwinOpenMode::Replace);
             Ok(lunco_command_contracts::Ack::default())
@@ -1095,6 +1321,8 @@ pub fn drain_pending_twin_opens(
 pub(crate) fn build(app: &mut App) {
     app.init_resource::<PendingTwinOpens>()
         .add_systems(Update, drain_pending_twin_opens);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_systems(Startup, list_twin_starters);
     register_all_commands(app);
     crate::twin_data::build(app);
 }
@@ -1112,6 +1340,98 @@ register_commands!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write(path: &std::path::Path, text: &str) {
+        lunco_storage::write_file_sync(path, text.as_bytes()).unwrap();
+    }
+
+    fn starter() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        write(
+            &root.path().join(lunco_twin::MANIFEST_FILENAME),
+            "name = \"Starter\"\nversion = \"0.1.0\"\nuuid = \"6f9619ff-8b86-d011-b42d-00c04fc964ff\"\n\n\
+             [requires]\nengine = \"0.1.0\"\n\n[usd]\ndefault_scene = \"scenes/main.usda\"\n\n\
+             [verification]\n[[verification.cases]]\nname = \"Starter::Case\"\n\
+             scene = \"scenes/main.usda\"\nscript = \"scenarios/case.rhai\"\n",
+        );
+        write(&root.path().join("scenes/main.usda"), "#usda 1.0\n");
+        write(
+            &root.path().join("scenarios/case.rhai"),
+            "fn on_start(me, ctx) {}\n",
+        );
+        write(&root.path().join(".lunco/workspace.json"), "{}\n");
+        root
+    }
+
+    #[test]
+    fn starter_copy_keeps_the_tree_and_makes_the_manifest_this_twins() {
+        let starter = starter();
+        let target = tempfile::tempdir().unwrap();
+        let twin = target.path().join("mine");
+        let requires =
+            std::collections::BTreeMap::from([("engine".to_owned(), "9.1.0".to_owned())]);
+        copy_starter_tree(&twin, starter.path(), "My tank", "", requires.clone()).unwrap();
+
+        assert_eq!(
+            lunco_storage::read_file_sync(&twin.join("scenarios/case.rhai")).unwrap(),
+            b"fn on_start(me, ctx) {}\n"
+        );
+        assert!(matches!(
+            lunco_storage::entry_kind_file_sync(&twin.join(".lunco")),
+            Err(StorageError::NotFound)
+        ));
+        let manifest = TwinManifest::read(&twin.join(lunco_twin::MANIFEST_FILENAME)).unwrap();
+        assert_eq!(manifest.name, "My tank");
+        assert_eq!(manifest.requires, requires);
+        let uuid = manifest.uuid.expect("the copy has a uuid");
+        assert_ne!(uuid.to_string(), "6f9619ff-8b86-d011-b42d-00c04fc964ff");
+        assert_eq!(
+            manifest.usd.and_then(|usd| usd.default_scene).as_deref(),
+            Some("scenes/main.usda")
+        );
+        let cases = manifest.verification.expect("verification is kept").cases;
+        assert_eq!(cases.len(), 1);
+        assert_eq!(cases[0].name, "Starter::Case");
+    }
+
+    #[test]
+    fn starter_copy_writes_nothing_when_a_target_file_exists() {
+        let starter = starter();
+        let target = tempfile::tempdir().unwrap();
+        write(&target.path().join("scenes/main.usda"), "mine\n");
+        let error = copy_starter_tree(target.path(), starter.path(), "", "", Default::default())
+            .unwrap_err();
+        assert!(
+            matches!(&error, TwinError::Io { path, source }
+                if path.ends_with("scenes/main.usda")
+                    && source.kind() == std::io::ErrorKind::AlreadyExists),
+            "{error}"
+        );
+        assert!(matches!(
+            lunco_storage::entry_kind_file_sync(&target.path().join(lunco_twin::MANIFEST_FILENAME)),
+            Err(StorageError::NotFound)
+        ));
+        assert_eq!(
+            lunco_storage::read_file_sync(&target.path().join("scenes/main.usda")).unwrap(),
+            b"mine\n"
+        );
+    }
+
+    #[test]
+    fn starter_without_a_manifest_is_rejected() {
+        let starter = tempfile::tempdir().unwrap();
+        write(&starter.path().join("scenes/main.usda"), "#usda 1.0\n");
+        let target = tempfile::tempdir().unwrap();
+        let error = copy_starter_tree(
+            &target.path().join("t"),
+            starter.path(),
+            "",
+            "",
+            Default::default(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("has no twin.toml"), "{error}");
+    }
 
     #[test]
     fn replacement_remains_pending_through_deferred_commit_until_scene_admission() {
@@ -1401,6 +1721,7 @@ mod tests {
             path: root.display().to_string(),
             name: "Command Twin".into(),
             default_scene: String::new(),
+            starter: String::new(),
         });
         for _ in 0..60 {
             app.update();

@@ -253,8 +253,24 @@ pub(super) fn render_layout(
                             path: String::new(),
                             name: String::new(),
                             default_scene: String::new(),
+                            starter: String::new(),
                         });
                         ui.close();
+                    }
+                    let starters = world
+                        .get_resource::<lunco_workspace::open::TwinStarters>()
+                        .map(|starters| starters.0.clone())
+                        .unwrap_or_default();
+                    for starter in starters {
+                        if ui.button(format!("Twin from starter `{starter}`…")).clicked() {
+                            trigger_or_defer(world, lunco_workspace::open::CreateTwin {
+                                path: String::new(),
+                                name: String::new(),
+                                default_scene: String::new(),
+                                starter,
+                            });
+                            ui.close();
+                        }
                     }
                     let registry = world
                         .resource::<lunco_twin::DocumentKindRegistry>();

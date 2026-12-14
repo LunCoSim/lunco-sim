@@ -115,13 +115,15 @@ pub enum PickFollowUp {
     /// Resolve → trigger `SaveAsTwin { folder }` to promote the
     /// current session into a Twin at the chosen folder.
     SaveAsTwin,
-    /// Resolve → trigger `CreateTwin { path, name, default_scene }` for a new
-    /// Twin folder.
+    /// Resolve → trigger `CreateTwin { path, name, default_scene, starter }`
+    /// for a new Twin folder.
     CreateTwin {
         /// Optional display name for the new Twin.
         name: String,
         /// Optional Twin-relative default USD scene.
         default_scene: String,
+        /// Optional starter copied into the folder.
+        starter: String,
     },
 }
 

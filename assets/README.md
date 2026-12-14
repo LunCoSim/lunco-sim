@@ -32,6 +32,7 @@ between independently valid parts belong in the USD assembly that uses them.
 | `models/LunCo/<domain>/` | packaged reusable Modelica library |
 | `models/` | standalone examples and compatibility-independent demo models |
 | `scenarios/` | reusable Rhai scenario programs |
+| `starters/<name>/` | complete starter Twins that `CreateTwin { starter }` copies; each passes its own `test-twin` suite |
 | `scenarios/` | reusable Rhai task programs |
 | `scripting/lib/` | importable Rhai helpers |
 | `scripting/policy/` | policy hooks and the application policy manifest |

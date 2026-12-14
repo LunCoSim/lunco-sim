@@ -45,6 +45,13 @@ In the desktop workbench choose **File → New Twin…**, then select or create
 the target folder. The command creates `twin.toml` and opens the new Twin.
 Headless/API callers can dispatch `CreateTwin { path, name, default_scene }`.
 
+To start from a working application instead of an empty folder, choose
+**File → New → Twin from starter `tank`…** (API: `CreateTwin { path, starter:
+"tank" }`). It copies the starter: a Modelica tank fed by a recorded inflow,
+a dashboard with readouts, a chart and a valve control, and two verification
+cases (one negative) that `luncosim test-twin --twin <folder>` runs. Its
+`README.md` explains how to replace the model and the inflow source.
+
 The resulting manifest has this shape:
 
 ```toml

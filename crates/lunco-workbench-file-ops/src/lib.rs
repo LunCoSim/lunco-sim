@@ -205,14 +205,13 @@ fn on_show_open_folder_picker(_trigger: On<ShowOpenFolderPicker>, mut commands: 
 fn on_create_twin_pick(trigger: On<CreateTwin>, mut commands: Commands) {
     let event = trigger.event();
     if event.path.is_empty() {
-        let name = event.name.clone();
-        let default_scene = event.default_scene.clone();
         request_pick(
             &mut commands,
             PickMode::OpenFolder,
             PickFollowUp::CreateTwin {
-                name,
-                default_scene,
+                name: event.name.clone(),
+                default_scene: event.default_scene.clone(),
+                starter: event.starter.clone(),
             },
             (),
         );
@@ -756,6 +755,7 @@ fn promote_documents(
         path: folder,
         name: String::new(),
         default_scene,
+        starter: String::new(),
     });
     Ok(Ack::new(OpId::new()))
 }
@@ -1386,11 +1386,13 @@ fn on_pick_resolved(
         PickFollowUp::CreateTwin {
             name,
             default_scene,
+            starter,
         } => {
             commands.trigger(CreateTwin {
                 path,
                 name: name.clone(),
                 default_scene: default_scene.clone(),
+                starter: starter.clone(),
             });
         }
     }

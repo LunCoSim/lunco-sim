@@ -408,6 +408,18 @@ with `setting_default`; the shipped camera-status surface declares `true`.
 Twin settings are authored in `twin.toml`; user-global preferences are stored
 in `<OS config dir>/lunco/settings.json` (or `LUNCOSIM_CONFIG/settings.json`).
 
+#### Starters
+
+`CreateTwin { starter }` copies a folder under `assets/starters/` into the new
+Twin instead of writing a bare manifest. The copy refuses, before writing
+anything, when the target already has any of the starter's files. It then
+rewrites the copied `twin.toml`: this Twin's name, a new uuid, and the
+`[requires]` versions below. Everything else (scenes, verification cases,
+dashboard) is the starter's own content; the engine lists starter folders for
+**File → New** and never names their files. A starter's `twin.toml` must
+declare `[verification]` cases that pass under `luncosim test-twin`, including
+a negative case. `assets/starters/tank/` is the shipped starter.
+
 #### Required component versions
 
 `[requires]` names the lowest version of each component the Twin needs, as

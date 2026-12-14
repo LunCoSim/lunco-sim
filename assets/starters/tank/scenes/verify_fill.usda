@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "Starter"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "Starter" (
+    references = @./tank.usda@
+)
+{
+    def Scope "Verification"
+    {
+        def Scope "Observer" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @../scenarios/verify_fill.rhai@
+        }
+    }
+}

@@ -1,0 +1,78 @@
+#usda 1.0
+(
+    defaultPrim = "Starter"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "Starter"
+{
+    def Cylinder "Body"
+    {
+        double radius = 0.564
+        double height = 1.5
+        custom double3 xformOp:translate = (0.0, 0.75, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform token axis = "Y"
+    }
+    def Scope "Inflow" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @../models/InflowRecording.mo@
+        custom double outputs:inflow = 0.0
+    }
+    def Scope "Tank" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @../models/Tank.mo@
+        custom double inputs:inflow
+        double inputs:inflow.connect = </Starter/Inflow.outputs:inflow>
+    }
+    def Scope "Controls"
+    {
+        def Scope "Dashboard" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @../scenarios/dashboard.rhai@
+        }
+    }
+    def Camera "Avatar" (
+        prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"]
+    )
+    {
+        uniform bool lunco:avatar = true
+        double3 lunco:cameraLookAt = (0.0, 0.75, 0.0)
+        custom double3 xformOp:translate = (3.2, 2.2, 4.2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 24.0
+        def "Controls" (
+            prepend references = @lunco://vessels/control_profiles.usda@</AvatarControls>
+        )
+        {
+        }
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Avatar",
+        }
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+}

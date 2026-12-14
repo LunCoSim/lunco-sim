@@ -297,121 +297,6 @@ pub fn scan_library(dir: &Path) -> std::io::Result<Vec<String>> {
     catalog_files(dir, MANIFEST_EXTS)
 }
 
-/// Inventory every file below a caller-selected native source root.
-///
-/// Asset consumers use this instead of implementing another recursive
-/// filesystem walk. The returned paths are stable and absolute on native so
-/// diagnostics retain the same URI that the source-root owner supplied.
-/// Traversal and identity failures are reported separately; callers admit the
-/// inventory atomically while surfacing every failed path.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn inventory_files(root: &Path) -> (Vec<std::path::PathBuf>, Vec<String>) {
-    inventory_files_with(root, |_, _| true)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn inventory_files_with(
-    root: &Path,
-    include: impl Fn(&Path, Option<lunco_storage::StorageEntryKind>) -> bool,
-) -> (Vec<std::path::PathBuf>, Vec<String>) {
-    let mut files = Vec::new();
-    let mut diagnostics = Vec::new();
-    if !root.is_absolute() {
-        return (
-            files,
-            vec![format!(
-                "source root must be an admitted absolute directory: {}",
-                root.display()
-            )],
-        );
-    }
-    let mut visited = std::collections::HashSet::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let identity = match lunco_storage::canonicalize_file_path(&dir) {
-            Ok(identity) => identity,
-            Err(error) => {
-                diagnostics.push(format!("cannot identify {}: {error}", dir.display()));
-                continue;
-            }
-        };
-        if !visited.insert(identity) {
-            diagnostics.push(format!(
-                "source directory is reachable more than once: {}",
-                dir.display()
-            ));
-            continue;
-        }
-        let entries = match lunco_storage::read_directory_sync(&dir) {
-            Ok(entries) => entries,
-            Err(error) => {
-                diagnostics.push(format!("cannot read {}: {error}", dir.display()));
-                continue;
-            }
-        };
-        for path in entries {
-            let relative = match path.strip_prefix(root) {
-                Ok(relative) => relative,
-                Err(error) => {
-                    diagnostics.push(format!(
-                        "source entry {} has no owning root: {error}",
-                        path.display()
-                    ));
-                    continue;
-                }
-            };
-            let kind = match lunco_storage::entry_kind_file_sync(&path) {
-                Ok(kind) => kind,
-                Err(lunco_storage::StorageError::Unsupported(_)) if !include(relative, None) => {
-                    continue;
-                }
-                Err(error) => {
-                    diagnostics.push(format!("cannot inspect {}: {error}", path.display()));
-                    continue;
-                }
-            };
-            if !include(relative, Some(kind)) {
-                continue;
-            }
-            let resolved = match lunco_assets_core::existing_path_within_root(root, relative) {
-                Ok(Some(resolved)) => resolved,
-                Ok(None) => {
-                    diagnostics.push(format!("source entry disappeared: {}", path.display()));
-                    continue;
-                }
-                Err(error) => {
-                    diagnostics.push(format!("cannot resolve {}: {error}", path.display()));
-                    continue;
-                }
-            };
-            match kind {
-                lunco_storage::StorageEntryKind::Directory => stack.push(path),
-                lunco_storage::StorageEntryKind::File => {
-                    if !visited.insert(resolved) {
-                        diagnostics.push(format!(
-                            "source file is reachable more than once: {}",
-                            path.display()
-                        ));
-                        continue;
-                    }
-                    if path.to_str().is_none() {
-                        diagnostics.push(format!(
-                            "source path cannot be represented as a UTF-8 identity: {}",
-                            path.display()
-                        ));
-                        continue;
-                    }
-                    files.push(path);
-                }
-                _ => {}
-            }
-        }
-    }
-    files.sort();
-    diagnostics.sort();
-    (files, diagnostics)
-}
-
 /// Read selected UTF-8 sources from the common containment-checked inventory.
 /// Returned source addresses retain native absolute path syntax, including
 /// Windows verbatim prefixes. Consumers derive portable identities only after
@@ -422,7 +307,7 @@ pub fn read_files_with_extension(
     root: &Path,
     extension: &str,
 ) -> (Vec<(String, String)>, Vec<String>) {
-    let (paths, mut diagnostics) = inventory_files(root);
+    let (paths, mut diagnostics) = lunco_assets_core::inventory_files(root);
     let mut files = Vec::new();
     for path in paths.into_iter().filter(|path| {
         path.extension()
@@ -775,7 +660,7 @@ fn catalog_files(dir: &Path, extensions: &[&str]) -> std::io::Result<Vec<String>
         lunco_storage::StorageError::Io(error) => error,
         error => std::io::Error::other(error.to_string()),
     })?;
-    let (files, diagnostics) = inventory_files_with(&root, |relative, kind| {
+    let (files, diagnostics) = lunco_assets_core::inventory_files_with(&root, |relative, kind| {
         if kind == Some(lunco_storage::StorageEntryKind::Directory) {
             return relative
                 .file_name()

@@ -102,7 +102,10 @@ catalog. Native catalog filters and complete source inventories share the same
 contained traversal; never add another directory walker for a picker or browser.
 Domain discovery, such as Modelica's model catalog or a Twin's SysML source
 index, is distinct from that engine catalog. Installed source stores use the
-complete `inventory_files` traversal and let their language owner select sources.
+complete `lunco_assets_core::inventory_files` traversal and let their language
+owner select sources. `assets/starters/<name>/` holds Twin starters: complete
+Twin folders that `CreateTwin { starter }` copies; each must pass its own
+`luncosim test-twin` suite, including a negative case.
 Structured Modelica packages use `models::package_files`, which reads through
 `discovery::read_files_with_extension`; do not add a separate package walker.
 Package-root admission is owned by `models_package_root_path`; propagate its

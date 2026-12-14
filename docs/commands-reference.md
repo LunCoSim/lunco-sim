@@ -5124,6 +5124,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `path` | `String` |  Target Twin folder. The manifest is created here; missing ancestors are  created by the storage-backed manifest writer. |
 | `name` | `String` |  Human-readable name. Empty uses the target folder name. |
 | `default_scene` | `String` |  Optional Twin-relative USD stage opened when the Twin is admitted. |
+| `starter` | `String` |  Optional starter to copy into the new folder: the name of a folder  under the engine's `assets/starters/`. Its `twin.toml` is kept, with  this Twin's name, a new uuid and the current `[requires]` versions.  Empty writes only a minimal `twin.toml`. |
 
 #### `OpenFolder`
 
