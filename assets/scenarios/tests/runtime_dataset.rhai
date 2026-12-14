@@ -7,8 +7,17 @@
 // download path, which fails readably because `.invalid` names never resolve.
 // Declaring it again replaces it. Redeclaring an authored key, the shared
 // cache, output into the Twin folder, a malformed key and a field of the wrong
-// type are each refused with a message that names the problem.
+// type are each refused with a message that names the problem. A STAC item
+// declared through `stac::declare_item` becomes a windowed dataset whose
+// listing carries the `imagery` table that `imagery.rhai` selects by.
+import "lunco://scripting/lib/stac.rhai" as stac;
+
 const TEST_KIND = "editor";
+const STAC_REPLY = `{"type": "FeatureCollection", "features": [{"type": "Feature",
+  "id": "S2A_34TDR_20250512_0_L2A",
+  "properties": {"datetime": "2025-05-12T09:40:39Z", "eo:cloud_cover": 8.0},
+  "assets": {"red": {"href": "https://fixture.invalid/S2A_34TDR_20250512/B04.tif",
+                     "raster:bands": [{"scale": 0.0001, "offset": -0.1}]}}}]}`;
 const TIMEOUT_TICKS = 7200;
 // Presentation frames this program waits before failing; the download fails
 // only when name resolution gives up, which can take tens of seconds.
@@ -84,6 +93,18 @@ fn on_tick(me, ctx) {
             t_true(bad_field.contains("dataset 'typed' is not an Assets.toml entry"),
                 "a field of the wrong type is refused: " + bad_field),
         ];
+        let area = #{ min_lat: 45.33, min_lon: 19.85, max_lat: 45.36, max_lon: 19.90 };
+        let item = stac::items(STAC_REPLY)[0];
+        let stac_ids = stac::declare_item(item, #{ B04: "red" }, area);
+        let band = ();
+        for row in query("ListDatasets", #{}).datasets {
+            if row.id == stac_ids.B04 { band = row; }
+        }
+        this.checks.push(t_true(band != () && band.group == "runtime"
+                && band.metadata.imagery.band == "B04"
+                && band.metadata.imagery.reflectance_scale == 0.0001
+                && band.metadata.imagery.cloud_cover == 8.0,
+            "a STAC band is declared with its imagery table: " + band));
         if !accepted.starts_with("accepted ") { this.finish(""); return; }
         let entry = dataset("tile");
         if entry == () { this.finish("the declared dataset is not listed"); return; }
