@@ -549,6 +549,7 @@ struct TriangleMotion {
     eye_end: DVec3,
     morph_start: f64,
     morph_end: f64,
+    morph_floor: f64,
     radius: f64,
     clearance: f64,
     render_error: f64,
@@ -620,7 +621,7 @@ impl TriangleMotion {
                     distance_error,
                     self.morph_start,
                     self.morph_end,
-                    edges[slot],
+                    edges[slot].max(self.morph_floor),
                 );
                 hull[slot * 2] = fine[slot].lerp(parent[slot], minimum);
                 hull[slot * 2 + 1] = fine[slot].lerp(parent[slot], maximum);
@@ -731,6 +732,7 @@ pub(crate) fn admits_stationary_mesh(
     envelope: &lunco_camera_core::CameraCollisionEnvelope,
     morph_start: f32,
     morph_end: f32,
+    morph_floor: f32,
     stitch: [f32; 4],
     certificate: RenderCoordinateCertificate,
     bounds: &TerrainDrawBounds,
@@ -749,6 +751,7 @@ pub(crate) fn admits_stationary_mesh(
         || envelope.sweep_tolerance_m >= envelope.radius_m
         || !morph_start.is_finite()
         || !morph_end.is_finite()
+        || !(0.0..=1.0).contains(&morph_floor)
         || stitch
             .iter()
             .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
@@ -841,6 +844,7 @@ pub(crate) fn admits_stationary_mesh(
         eye_end: eye,
         morph_start: f64::from(morph_start),
         morph_end: f64::from(morph_end),
+        morph_floor: f64::from(morph_floor),
         radius: envelope.radius_m,
         clearance: envelope.radius_m + render_error,
         render_error,
@@ -1203,6 +1207,12 @@ impl DrawTerrainQuery<'_, '_> {
                             "ready presented terrain material has no typed morph end",
                         );
                     };
+                    let Some(morph_floor) = scalar(look, "morph_floor") else {
+                        return invalid(
+                            Some(terrain),
+                            "ready presented terrain material has no typed handoff weight",
+                        );
+                    };
                     let Some(ParamValue::Vec4(stitch)) = look.values().get("stitch_edges") else {
                         return invalid(
                             Some(terrain),
@@ -1214,6 +1224,7 @@ impl DrawTerrainQuery<'_, '_> {
                         .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
                         || !morph_start.is_finite()
                         || !morph_end.is_finite()
+                        || !(0.0..=1.0).contains(&morph_floor)
                     {
                         return invalid(
                             Some(terrain),
@@ -1264,6 +1275,7 @@ impl DrawTerrainQuery<'_, '_> {
                             eye_end,
                             morph_start: f64::from(morph_start),
                             morph_end: f64::from(morph_end),
+                            morph_floor: f64::from(morph_floor),
                             radius,
                             clearance,
                             render_error,
@@ -1549,6 +1561,7 @@ mod tests {
                 &envelope,
                 1.0,
                 2.0,
+                0.0,
                 [0.0; 4],
                 certificate,
                 &bounds,
@@ -1567,6 +1580,7 @@ mod tests {
                 &envelope,
                 1.0,
                 2.0,
+                0.0,
                 [0.0; 4],
                 certificate,
                 &bounds,
@@ -1586,6 +1600,7 @@ mod tests {
                 &envelope,
                 1.0,
                 2.0,
+                0.0,
                 [0.0; 4],
                 certificate,
                 &bounds,
@@ -1605,6 +1620,7 @@ mod tests {
                 &envelope,
                 1.0,
                 2.0,
+                0.0,
                 [0.0; 4],
                 certificate,
                 &bounds,
@@ -1625,6 +1641,7 @@ mod tests {
                 &envelope,
                 1.0,
                 2.0,
+                0.0,
                 [1.0; 4],
                 certificate,
                 &bounds,
@@ -1685,6 +1702,7 @@ mod tests {
                 &envelope,
                 1e20,
                 1e21,
+                0.0,
                 [0.0; 4],
                 certificate,
                 &bounds,
@@ -1707,6 +1725,7 @@ mod tests {
             eye_end: end,
             morph_start: 1.0,
             morph_end: 2.0,
+            morph_floor: 0.0,
             radius: 0.025,
             clearance: 0.027,
             render_error: 0.0000001,

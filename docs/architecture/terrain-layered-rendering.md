@@ -128,6 +128,13 @@ camera LOD origin and requires its native shadow at the displaced position,
 with the vacated position lit. `scripts/api/test_shadow_lod_origin.py` exercises
 this contract with an inactive camera present and twelve changing Sun directions.
 
+During a streamed split the children start at the parent shape. A merge holds
+the outgoing children until they reach that shape. The cover advances the
+shared `morph_floor` in eight steps. A same-depth edge uses the larger floor
+of the two tiles and a coarser neighbour requires full stitching. The terrain
+vertex stage, overlay, diagnostic shader and presented-surface query consume
+the same weight. `TerrainLodStatus` exposes it on the draw cover for each view.
+
 The CPU tile bake evaluates morph targets on the parent's indexed triangles,
 including the diagonal shared by each pair. The same barycentric weights select
 the target height and normal. A fully morphed child therefore covers the parent
