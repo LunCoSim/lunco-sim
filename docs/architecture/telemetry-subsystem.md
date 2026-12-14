@@ -754,6 +754,16 @@ struct TelemetrySettings {          // impl SettingsSection, KEY = "telemetry"
 At the default retention, filling all 24,576 histories costs approximately
 563 MiB for scalar samples. Histories grow as samples arrive.
 
+The native physics recorder (`lunco-usd-sim-telemetry`) publishes about 30
+kinematic, mass and contact channels per **moving** body: dynamic and
+kinematic. A static body publishes none. Its pose is the authored one, it has
+no velocity or acceleration, and its contacts appear on the moving body that
+touches it. A Twin with hundreds of static colliders (a field, fences, terrain
+tiles) therefore adds no channels. A value of a static prim that matters is
+declared with `LunCoTelemetryAPI`. The headless scene test
+`scenes/tests/static_body_telemetry.usda` checks a dynamic, a kinematic, a
+disabled and four standalone static bodies.
+
 `max_channels` is a scoped setting. The user settings value is the system
 scope; a project may override it under `telemetry.max_channels` in
 `.lunco/settings.json`, and a Twin under `"telemetry.max_channels"` in its
