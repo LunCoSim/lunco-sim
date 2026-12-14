@@ -160,6 +160,22 @@ impl Plugin for TerrainSurfacePlugin {
             crate::collider_ring::hold_physics_until_dem_ready
                 .after(crate::collider_ring::update_collider_ring),
         );
+        // One host update can run many fixed ticks; at a high transport rate a
+        // rover crosses several ring tiles between two `Update`s. Re-derive the
+        // support footprint from the stepped bodies and re-evaluate residency
+        // after every physics step, so the next tick is admitted only while the
+        // tiles under and around every dynamic assembly are live. A hold raised
+        // here ends the current fixed service; `Update` streams the new tiles
+        // and releases it.
+        app.add_systems(
+            FixedPostUpdate,
+            (
+                crate::collider_ring::update_physics_support_cache,
+                crate::collider_ring::hold_physics_until_dem_ready,
+            )
+                .chain()
+                .after(avian3d::prelude::PhysicsSystems::Last),
+        );
         // NOTE: the "tunnel rescue" safety net was DELETED. It masked the real
         // defect — physics resumed one frame before the ring collider was live in
         // avian's broad-phase (`hold_physics_until_dem_ready` gated on queued map

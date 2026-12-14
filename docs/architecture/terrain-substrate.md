@@ -784,7 +784,9 @@ are unchanged. It stores no population or random state between queries.
 **the collider ring** (`collider_ring`) — 3×3 independently selected
 physics tiles around each focus, with authored `colliderDepth` and
 `colliderResolution`, `FIX_INTERNAL_EDGES`, baked off-thread with stale-swap on
-regen (old collider lives until the replacement lands on the same entity);
+regen (old collider lives until the replacement lands on the same entity),
+and residency admission re-evaluated after every physics step so a burst of
+fixed cycles cannot carry a body past its live tiles;
 rock colliders are spheres at 0.6× the bucket-visual radius so physical contact
 matches the drawn rock;
 big_space per-tile anchoring; `TerrainLayerStack` composed from USD
