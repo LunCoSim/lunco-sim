@@ -237,7 +237,7 @@ impl CropLattice {
     }
 }
 
-fn reconstruct(
+pub(crate) fn reconstruct(
     samples: &[f64],
     width: usize,
     height: usize,

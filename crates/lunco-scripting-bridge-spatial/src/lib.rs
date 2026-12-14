@@ -90,6 +90,39 @@ pub fn geolocation(gid: u64) -> Option<lunco_celestial::Geodetic> {
     .flatten()
 }
 
+/// `site_geolocation(position)` — where on the body a point of the site frame
+/// lies, as `(lat_deg, lon_deg, height_m)`: the position `world_pos` and
+/// pointer picks report in a surface scene. `None` unless the scene has exactly
+/// one `SiteAnchor` on a body in the registry. It goes through the same
+/// tangent frame as `geolocation`, so a point and an entity standing on it
+/// agree.
+pub fn site_geolocation(position: DVec3) -> Option<lunco_celestial::Geodetic> {
+    if !position.is_finite() {
+        return None;
+    }
+    with_world(|world| {
+        world
+            .run_system_cached_with(read_site_geolocation, position)
+            .ok()
+            .flatten()
+    })
+    .flatten()
+}
+
+fn read_site_geolocation(
+    In(position): In<DVec3>,
+    q_site: Query<&lunco_celestial::GeodeticAnchor, With<lunco_celestial::SiteAnchor>>,
+    bodies: Res<lunco_celestial::CelestialBodyRegistry>,
+) -> Option<lunco_celestial::Geodetic> {
+    let anchor = q_site.single().ok()?;
+    let radius_m = bodies.get(anchor.body)?.radius_m;
+    let frame = lunco_celestial::LocalTangentFrame::body_fixed(&anchor.geodetic, radius_m);
+    Some(lunco_celestial::body_fixed_to_geodetic(
+        frame.to_frame(position),
+        radius_m,
+    ))
+}
+
 fn read_geolocation(
     In(entity): In<Entity>,
     q_parents: Query<&ChildOf>,

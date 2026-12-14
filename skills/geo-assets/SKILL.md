@@ -438,6 +438,18 @@ Band sources are a Twin file's stable address (`twin_address("twin:/...")`) or a
 The terrain's DEM must declare `WGS84`. See
 [runtime imagery drapes](../../docs/architecture/57-dem-georeferencing.md#runtime-imagery-drapes).
 
+Values without a terrain: `cmd("LoadRasterLayer", #{ layer, source, unit })`
+holds one band of a georeferenced GeoTIFF (a soil property, NDVI, a class map)
+under a name in any site-anchored scene, DEM or not. `site_geolocation([x, y, z])`
+turns a site position (a pick, a grid cell) into `#{ lat, lon, height }`, and
+`query("RasterLayer", #{ layer, points: [[lat, lon], ...], filter })` returns
+the value under each point (`()` off the raster or over no-data; `filter` is
+`bilinear` by default, `nearest` for classes). The reply also carries `state`
+(`loading`, `ready`, `failed` with `error`), `unit`, `width` and `height`. A
+newer load of a name replaces the older one; `UnloadRasterLayer` releases it,
+and the scene releases every layer when it closes. Points are in the raster's
+own datum. `assets/scenarios/tests/raster_layers.rhai` is the gate.
+
 The terrain prim anchors with `lunco:anchor:body = 399` and the crop centre's
 latitude/longitude. Earth crops are written on the 6371 km Earth sphere; see
 [DEM georeferencing](../../docs/architecture/57-dem-georeferencing.md#earth-wgs84-sources-on-the-simulation-sphere).

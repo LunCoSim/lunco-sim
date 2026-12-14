@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**370 commands** across **64** crates. All documented.
+**372 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -76,7 +76,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Terrain**
 
-- [`lunco-terrain-surface`](#lunco-terrain-surface) (11 commands)
+- [`lunco-terrain-surface`](#lunco-terrain-surface) (13 commands)
 
 **Obstacle fields**
 
@@ -1929,6 +1929,21 @@ actually call, with the fields the deserializer actually accepts. See the
 | `target_y` | `f32` |   |
 | `id` | `String` |  Optional stable id for the edit (so it can be removed later). Empty = auto. |
 
+#### `LoadRasterLayer`
+
+ Load one band of a georeferenced raster as the layer `layer`, replacing a
+ layer of that name. `source` is an asset URI (`lunco://…`, or a Twin file's
+ stable address from `twin_address(...)`); `unit` is the caller's label for
+ the values, reported back unchanged.
+
+- *defined in:* `crates/lunco-terrain-surface/src/raster_layers.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `layer` | `String` |  Layer name, unique within the scene. |
+| `source` | `String` |  Asset URI of the GeoTIFF. |
+| `unit` | `String` |  Unit of the band's values, as the dataset declares it. |
+
 #### `PlaceCrater`
 
  Place ONE hand-authored impact crater: rim radius `radius` m centred at
@@ -2102,6 +2117,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `collider_ring` | `bool` |  Stream a canonical-res collider ring around runtime physical support  footprints instead of one static full-DEM collider (replaces it — physics  rides the streamed tiles). |
 | `collider` | `crate :: collider_ring :: TerrainColliderSettings` |  Physics-only collider-ring lattice. Omitted command fields use the  documented terrain-physics defaults and never read graphics quality. |
 | `crater_density` | `f32` |  Convenience: add a crater layer at this density (craters per hectare). `0`  (default) = no craters. The USD path instead composes layers as child prims  (see [`crate::terrain_layers`]); this is for the quick command path. |
+
+#### `UnloadRasterLayer`
+
+ Release the layer `layer`.
+
+- *defined in:* `crates/lunco-terrain-surface/src/raster_layers.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `layer` | `String` |  Layer name. |
 
 ## Obstacle fields
 
@@ -5366,7 +5391,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 370 commands from the runtime schema; scanned 1184 .rs files for docs (0 parse failure(s) skipped).
+<!-- 372 commands from the runtime schema; scanned 1188 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, HiddenCommand, InternalEvent, PluginCommand, ReflectedEvent, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand
 -->

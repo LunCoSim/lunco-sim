@@ -1575,6 +1575,25 @@ fn build_world_engine_base(
         }
     });
 
+    // site_geolocation([x, y, z]) -> #{ lat, lon, height } — where on the body
+    // a point of the site frame lies (a pick, a grid cell, a route point).
+    // `()` without exactly one `SiteAnchor` on a known body.
+    engine.register_fn("site_geolocation", |position: Dynamic| -> Dynamic {
+        let Some(position) = lunco_scripting_rhai_core::rhai_math::to_vec3(&position) else {
+            return Dynamic::UNIT;
+        };
+        match spatial_bridge::site_geolocation(position) {
+            Some(g) => {
+                let mut m = rhai::Map::new();
+                m.insert("lat".into(), Dynamic::from_float(g.lat_deg));
+                m.insert("lon".into(), Dynamic::from_float(g.lon_deg));
+                m.insert("height".into(), Dynamic::from_float(g.height_m));
+                Dynamic::from_map(m)
+            }
+            None => Dynamic::UNIT,
+        }
+    });
+
     // world_forward(id) -> [x, y, z] unit heading in the active frame, or ().
     // The ONE read rhai can't derive itself (orientation needs the ECS
     // BigSpace hierarchy). Navigation policy is exposed separately by the
