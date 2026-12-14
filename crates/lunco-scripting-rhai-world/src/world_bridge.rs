@@ -1390,6 +1390,8 @@ fn build_world_engine_base(
     engine.on_print(route_world_rhai_print);
     #[cfg(not(target_arch = "wasm32"))]
     crate::http::register(&mut engine);
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::datasets::register(&mut engine);
 
     lunco_hooks_rhai::register_json(&mut engine);
     lunco_hooks_rhai::register_value_functions(&mut engine);

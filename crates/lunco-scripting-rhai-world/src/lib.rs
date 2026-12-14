@@ -7,6 +7,8 @@
 //! in [`lunco-scripting-rhai-runtime`](../lunco-scripting-rhai-runtime).
 
 #[cfg(not(target_arch = "wasm32"))]
+mod datasets;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod http;
 pub mod mission_progress;
 #[cfg(feature = "native-plugins")]

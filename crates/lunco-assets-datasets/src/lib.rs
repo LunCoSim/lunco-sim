@@ -23,11 +23,13 @@ pub use manifest::{
     installed_destination_present, pds_detached_label, prepared_cache_key, prepared_source_matches,
     processed_output_present, source_cache_path, version_marker_path, write_leaf_receipt,
 };
-pub use plugin::{DatasetCatalogProvider, DatasetProvisioningActive, DatasetRegistryPlugin};
+pub use plugin::{
+    DatasetCatalogProvider, DatasetProvisioningActive, DatasetRegistryPlugin, declare_twin_dataset,
+};
 pub use registry::{
     AssetRequired, CancelDataset, DATASET_FAILED, DatasetEntry, DatasetInput, DatasetInputState,
     DatasetInstalled, DatasetRegistry, DatasetScope, DatasetScopeReady, DatasetScopeRemoved,
-    DatasetState, ProcessDataset, RequestDataset, RequireAsset, RetireDatasetScope,
+    DatasetState, ProcessDataset, RUNTIME_GROUP, RequestDataset, RequireAsset, RetireDatasetScope,
     RuntimeAssetRequirements, dataset_failed, dataset_id, dataset_state_changed, same_raw_source,
 };
 

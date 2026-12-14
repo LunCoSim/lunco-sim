@@ -270,6 +270,14 @@ An unknown or undiscovered scope rejects explicitly; a discovered empty scope
 may return no entries. `RequestDataset` and `CancelDataset` return terminal
 command results for invalid identities or states.
 
+A Twin script declares a dataset while it runs with Rhai `declare_dataset(key,
+entry)`. `lunco_assets_datasets::declare_twin_dataset` resolves the caller's
+mounted Twin scope, and `DatasetRegistry::declare_runtime` registers the entry
+in the `runtime` group and refreshes the mount's asset routes. Such an entry
+writes only to the Twin-local cache, may not reuse a manifest key, replaces an
+earlier runtime entry with the same key when no operation is running, and is
+forgotten with its scope.
+
 The GUI and a headless process install the same provisioning through
 `lunco_luncosim_runtime::install_dataset_provisioning` (the provisioning
 plugin plus the application's dataset-plan and download-prepare policy

@@ -276,6 +276,11 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
         "Native. `http_request(url)` GETs, `http_request(url, body)` POSTs and `http_request(method, url, body)` sends any method to any http or https URL. A string body is sent as text, another value as JSON, unit as none; the response is at most 1 MiB.",
     ),
     (
+        "declare_dataset",
+        "string dataset id",
+        "Native. `declare_dataset(key, entry)` declares or replaces a dataset of the calling Twin with Assets.toml fields (name, url, dest, sha256, version, extract, process); fetch it with RequestDataset. Twin cache only; lasts until the Twin closes.",
+    ),
+    (
         "http_result",
         "map | ()",
         "Native. Poll a Twin HTTP request. Unit while pending; consumes the terminal response.",

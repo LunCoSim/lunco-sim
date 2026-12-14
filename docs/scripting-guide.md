@@ -1655,4 +1655,22 @@ For another asynchronous operation use `await_task(submit, poll, complete)`. The
 
 The script chooses any `http` or `https` URL, query included. `http_request(url)` sends a GET, `http_request(url, body)` a POST (a unit body sends a GET), and `http_request(method, url, body)` any upper-case method, such as `PUT`, `PATCH` or `DELETE`. A string body is sent as `text/plain`, any other Rhai value as JSON, and unit sends no body. A malformed URL, another scheme or a method that is not an upper-case token throws an error naming it. Redirects are disabled. A Twin never carries an account key: the user's `http_credentials` settings section maps a host to the environment variable that holds its bearer token (`{"http_credentials": {"bearer_env": {"api.example.com": "EXAMPLE_TOKEN"}}}` in `settings.json`); a mapped variable that is not set rejects the request with its name.
 
-For interactive controllers, `http_request(name, body)` returns an integer handle immediately; `http_result(id)` returns unit while pending, then consumes one result with `ok`, `status`, `text` and `error`. HTTP errors retain the status and response body. Transport failures carry a diagnostic. A bounded number of workers share the Rustls HTTP connection pool. Requests have a 20-second network timeout, a 60 KiB request body limit and a 1 MiB response limit. Read a JSON response with `parse_json(reply.text)`. Completed, unconsumed handles can expire after two minutes. Fixed simulation callbacks cannot initiate or consume HTTP.
+For interactive controllers, `http_request` returns an integer handle immediately; `http_result(id)` returns unit while pending, then consumes one result with `ok`, `status`, `text` and `error`. HTTP errors retain the status and response body. Transport failures carry a diagnostic. A bounded number of workers share the Rustls HTTP connection pool. Requests have a 20-second network timeout, a 60 KiB request body limit and a 1 MiB response limit. Read a JSON response with `parse_json(reply.text)`. Completed, unconsumed handles can expire after two minutes. Fixed simulation callbacks cannot initiate or consume HTTP.
+
+### Runtime datasets
+
+A presentation or operator callback can declare a dataset of its own Twin while it runs, with the fields of an `Assets.toml` entry, then fetch it through the usual dataset commands:
+
+```rhai
+// @timing presentation
+let id = declare_dataset("scene_2026_04_02", #{
+    name: "Sentinel-2 scene 2026-04-02",
+    url: "https://example.org/scenes/2026-04-02/B04.tif",
+    dest: "sentinel/2026-04-02/B04.tif",
+    sha256: "",
+});
+cmd("RequestDataset", #{ id: id });
+// Later: query("ListDatasets", #{}) gives its state, and CancelDataset stops it.
+```
+
+`declare_dataset(key, entry)` returns the dataset id. The entry is in the `runtime` group of `ListDatasets` and its artifact has the Twin's usual `twin://` address. Declaring the key again replaces the entry, unless its operation is still running: cancel it first. It writes only to the Twin's cache: `shared = true` and a processed output with `output_root = "twin"` are refused, as are a key the Twin's `Assets.toml` already declares, a key that is not letters, digits, `_`, `-` and `.`, and a field of the wrong type. A runtime dataset lasts until the Twin closes; its cached files stay, so declaring it again later finds them installed. Fixed simulation callbacks cannot declare datasets.
