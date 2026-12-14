@@ -30,15 +30,44 @@ scene/scenario tests.
 | Layer | Put here | Keep out |
 | --- | --- | --- |
 | USD | Identity, topology, hierarchy, relationships, authored transforms, variants, and standard facts such as `UsdGeom`, `UsdPhysics`, `UsdShade`, and `UsdLux`. | Runtime policy, continuous equations, and guessed topology. |
-| Modelica | Continuous equations, differential/algebraic state, energy and domain math, and reusable physical networks. Reuse the Modelica/Rumoca surface before porting equations. | USD traversal, UI behavior, mission sequencing, and app policy. |
+| Modelica | Every model of the simulated system: continuous equations, sampled step-by-step models (`when sample(...)`), discrete equipment logic, demo approximations, energy and domain math, and reusable physical networks. Reuse the Modelica/Rumoca surface before porting equations. | USD traversal, UI behavior, mission sequencing, and app policy. |
 | Rust | Generic engine mechanisms, lifecycle and ownership seams, parsers/schema/composition/serialization, strict validation, and genuinely hot-path calculations such as pose or collision math. Expose typed facts, commands, and queries. | Model, Twin, tutorial, library-name, or product-specific policy that authored layers can express. |
-| Rhai | High-level orchestration, use-case glue, tunable policy, sequencing, tutorial behavior, lints, verdicts, and selection among generic Rust capabilities. | Continuous dynamics, safety-critical admission, and hidden engine state. |
+| Rhai | Choosing parameters and inputs, sequencing steps, high-level orchestration, use-case glue, tunable policy, tutorial behavior, lints, verdicts, display formatting and unit presentation, and selection among generic Rust capabilities. | Any model of the simulated system (state carried between steps or quantities with physical units), safety-critical admission, and hidden engine state. |
 
-Discrete equipment logic is Modelica when its result belongs to the model:
-what a machine, vehicle or crew member does next in a plant that is swept and
-compared in batch runs. Write it with `LunCo.Process.StateMachine` and keep
-live goals from users, AI planners and missions in Rhai, as scalar inputs to
-that model. See [`author-modelica-system`](../author-modelica-system/SKILL.md).
+### Models of the simulated system are Modelica
+
+This is the canonical statement of the rule; other skills and `AGENTS.md`
+link here.
+
+A calculation that represents the simulated system belongs in Modelica from
+the first prototype when it carries state from one step to the next or works
+with quantities that have physical units. That includes continuous equations,
+sampled models that update once a step, day or hour (`when sample(...)`),
+discrete equipment logic, and quick demo approximations. A daily water,
+energy or stock balance is a model even though it has no derivative.
+
+Rhai chooses parameters and scalar inputs, sequences steps and scenarios,
+formats values and units for display, and gives verdicts. It does not
+recompute the model. Data selection and parsing (choosing which record or
+reading to feed in) stay in Rhai.
+
+Discrete equipment logic follows the same rule when its result belongs to the
+model: what a machine, vehicle or crew member does next in a plant that is
+swept and compared in batch runs. Write it with `LunCo.Process.StateMachine`
+and keep live goals from users, AI planners and missions in Rhai, as scalar
+inputs to that model. See
+[`author-modelica-system`](../author-modelica-system/SKILL.md).
+
+Worked example: `LunCo.Process.Examples.DailyBucket`
+(`assets/models/LunCo/Process/Examples/DailyBucket.mo`) is a store filled and
+emptied once a day. `storage`, `taken` and `drained` are discrete values in
+`mm`, updated in one `when sample(step_time, step_time)` from `pre(storage)`.
+Rhai writes `rain`, `irrigation` and `demand` (`mm/d`), advances the days and
+formats `storage`; it does not repeat the balance.
+
+**Review question for every task acceptance: which layer owns this model?**
+If the answer is Rhai or Rust and the code keeps state between steps or
+handles physical units, move it to Modelica before accepting the task.
 
 Math means domain equations in Modelica; Rust still owns numerical operations
 that are part of a real-time engine invariant or a generic projection.

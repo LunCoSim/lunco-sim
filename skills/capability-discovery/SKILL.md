@@ -88,8 +88,8 @@ Choose the format whose owner already matches the requested fact:
 |---|---|---|
 | `twin.toml` | Twin identity and active default stage | equations or mission policy |
 | USD (`.usda`, composed stage) | parts, identity, transforms, variants, materials, topology, typed ports, connections, and authored physics | continuous integration or scenario sequencing |
-| Modelica (`.mo`) | continuous equations, state, energy balance, and solved outputs | USD traversal or mission policy |
-| Rhai (`.rhai`) | events, commands, sequencing, policy, authored tests, and reusable tools | continuous dynamics or a second engine core |
+| Modelica (`.mo`) | every model of the simulated system: continuous equations, sampled step-by-step models, state, energy balance, and solved outputs | USD traversal or mission policy |
+| Rhai (`.rhai`) | events, commands, parameters, sequencing, policy, display formatting, authored tests, and reusable tools | models with state between steps or physical units, or a second engine core |
 | Rust crates | generic engine mechanisms, projection, scheduling, and hot paths | model-specific names, hidden policy, or a duplicate authoring API |
 | WESL | shader stages and visual computation | simulation state ownership |
 | runtime HTML/CSS-like UI | Twin-authored presentation and semantic UI actions | direct mutation of domain state |

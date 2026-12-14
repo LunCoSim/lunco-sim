@@ -27,8 +27,8 @@ The formats keep their normal responsibilities:
 |---|---|---|
 | `twin.toml` | project identity and the active stage path | physical equations |
 | USD | parts, transforms, variants, materials, topology, typed ports, and connections | Modelica state integration |
-| Modelica | continuous equations, energy/state balance, and solved outputs | scene traversal or mission sequencing |
-| Rhai | events, commands, sequencing, and authored test verdicts | continuous dynamics |
+| Modelica | every model of the simulated system: continuous equations, step-by-step balances, state, and solved outputs | scene traversal or mission sequencing |
+| Rhai | events, commands, parameters, sequencing, display formatting, and authored test verdicts | models with state between steps or physical units |
 | SysML/KerML | Twin-owned requirements, verification cases, and system structure | full KerML expression execution or automatic USD projection |
 | Rust / Avian | generic projection and engine mechanics | domain-specific names or hidden policy |
 
@@ -204,7 +204,8 @@ lifecycle.
 
 1. A Twin names the project and its active stage.
 2. USD authors the composed system facts and topology once.
-3. Modelica owns continuous physical equations and state.
+3. Modelica owns every model of the system that carries state between steps
+   or has physical units, including daily step-by-step models.
 4. Rhai owns scenario policy and verdicts.
 5. Rust projects generic authored contracts; it does not grow a battery,
    hydraulic, or thermal special case.

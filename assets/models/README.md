@@ -1,7 +1,8 @@
 # Models
 
 `LunCo/` is the reusable packaged Modelica library, grouped by physical or
-engineering domain. Keep equations and continuous state here; expose scalar
+engineering domain. Keep every model of the simulated system here, including
+step-by-step balances and demo approximations; expose scalar
 inputs/outputs and acausal connectors for USD assemblies to compose.
 
 Top-level `.mo` files are standalone demonstrations or focused runtime models.
@@ -18,7 +19,8 @@ vehicle's USD `CollectionAPI:components`.
 
 `LunCo/Process/` holds units that work in steps: the shared state machine
 engine, a batch machine, a bounded buffer, an electric load ledger and a
-sampled sensor, with `Examples/RegolithOxygenPlant.mo`. Plant, factory and
+sampled sensor, with `Examples/RegolithOxygenPlant.mo` and the daily balance
+`Examples/DailyBucket.mo`. Plant, factory and
 logistics models build on it; see
 [`author-modelica-system`](../../skills/author-modelica-system/SKILL.md).
 
@@ -57,6 +59,12 @@ interface of every class: connectors, inputs, outputs and parameters.
 Every interface change bumps the version in the same commit and adds a note
 below, newest first: the class, what was added, removed or changed, and the
 commit.
+
+### 1.1.0 (2026-12-14)
+
+- Added `LunCo.Process.Examples.DailyBucket`, a daily store in `mm` with
+  inputs `rain`, `irrigation` and `demand` (`mm/d`) and outputs `storage`,
+  `taken`, `drained` and `fill`.
 
 ### 1.0.0 (2026-12-13)
 
