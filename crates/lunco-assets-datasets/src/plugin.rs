@@ -803,8 +803,8 @@ mod library_path_tests {
 
     #[test]
     fn only_shared_cache_artifacts_have_a_library_address() {
-        let cache = Path::new("/home/u/.lunco/cache");
-        let shared = library_path(Path::new("/home/u/.lunco/cache/fonts/A.ttf"), cache).unwrap();
+        let cache = Path::new("/home/u/.cache/lunco");
+        let shared = library_path(Path::new("/home/u/.cache/lunco/fonts/A.ttf"), cache).unwrap();
         assert_eq!(shared.to_string(), "lunco://fonts/A.ttf");
         assert!(library_path(Path::new("/twin/.cache/fonts/A.ttf"), cache).is_none());
     }

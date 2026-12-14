@@ -8,7 +8,8 @@
 # manifest-declared bundle files, and a launcher script.
 #
 # Bundled files live in the normal `assets/` tree; downloaded runtime datasets
-# use the shared `~/.lunco/cache` and Twin datasets use the Twin's `.cache`.
+# use the shared user cache (`~/.cache/lunco` on Linux) and Twin datasets use
+# the Twin's `.cache`.
 
 #
 # Usage:
@@ -230,7 +231,7 @@ download_cache_for() {
     cache_dir="$(resolve_cache_dir)"
     mkdir -p "$cache_dir"
     if [ -z "$cache_dir" ]; then
-        warn "Unable to resolve the shared .lunco cache — cannot download assets. Set LUNCOSIM_CACHE."
+        warn "Unable to resolve the shared user cache — cannot download assets. Set LUNCOSIM_CACHE."
         return 0
     fi
     info "Downloading cache assets for $binary → $cache_dir"
@@ -451,8 +452,9 @@ EOF
 
 ## Cache directory
 
-Downloaded engine assets and processed datasets use the shared cache at
-\`~/.lunco/cache/\`. Twin-owned downloads and derived files stay in that
+Downloaded engine assets and processed datasets use the shared cache:
+\`~/.cache/lunco/\` on Linux, \`~/Library/Caches/lunco/\` on macOS and
+\`%LOCALAPPDATA%\\lunco\\\` on Windows. Twin-owned downloads and derived files stay in that
 Twin's \`.cache/\`. Set \`LUNCOSIM_CACHE\` to choose another shared cache
 location.
 

@@ -455,8 +455,10 @@ package checks after changing skill metadata or packaging.
   system install: keep it writable and relaunch it from its placed path. On
   launch it registers a per-user application-menu entry and icon for desktop
   integration.
-- The shared user asset cache is `~/.lunco/cache/` by default, separate from
-  the app. A real updater test launches the installed app/shortcut or the same
+- The shared user asset cache is `lunco` in the platform user cache directory
+  (`~/.cache/lunco/` on Linux, `~/Library/Caches/lunco/` on macOS,
+  `%LOCALAPPDATA%\lunco\` on Windows), separate from the app; `~/.lunco`
+  holds configuration only. A real updater test launches the installed app/shortcut or the same
   writable AppImage;
   source builds and ordinary archives correctly report `NotInstalled`.
 

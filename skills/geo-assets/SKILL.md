@@ -280,7 +280,7 @@ contract; no tutorial script installs the handoff.
 
 ## Where files live (cache resolution)
 
-- **Shared cache** — `~/.lunco/cache` by default on native platforms.
+- **Shared cache** — `~/.cache/lunco` on Linux (or `$XDG_CACHE_HOME/lunco`), `~/Library/Caches/lunco` on macOS and `%LOCALAPPDATA%\lunco` on Windows by default.
   `LUNCOSIM_CACHE` remains an explicit CI/custom-install override. Every
   worktree and Twin therefore shares one pool of regenerable data (source libraries,
   textures, ephemeris, downloaded sources).
