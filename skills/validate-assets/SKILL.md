@@ -359,7 +359,8 @@ use their dedicated contract rules),
 `vehicle-part-collision-contract` (error),
 `dynamic-body-no-collider` (warn), `mass-outside-any-body` (warn),
 `joint-drive-invalid-parameters` (error), `joint-drive-negative-stiffness`
-(error), `joint-drive-negative-damping` (error), `invalid-gear-drive` (error),
+(error), `joint-drive-negative-damping` (error), `joint-armature-invalid`
+(error), `invalid-gear-drive` (error),
 and `invalid-network-synthesizer` (error). Collection ownership is derived
 from the composed member role schemas by the same runtime classifier; an
 absent selector does not make a physical actuator collection a Modelica

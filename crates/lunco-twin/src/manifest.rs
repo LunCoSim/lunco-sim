@@ -179,7 +179,7 @@ pub struct TwinManifest {
 /// `https` URLs whose host is listed exactly are allowed.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct NetworkManifest {
-    /// Hosts `WatchJson` may fetch JSON from.
+    /// Hosts `WatchJson` and Rhai `http_request` may fetch from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fetch_hosts: Vec<String>,
     /// Hosts whose pages `OpenWebPage` may open in the user's browser.
@@ -187,7 +187,72 @@ pub struct NetworkManifest {
     pub page_hosts: Vec<String>,
 }
 
+/// Which list of `[network]` a request is checked against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkHostList {
+    /// `fetch_hosts`: data the Twin's scripts and watches fetch.
+    Fetch,
+    /// `page_hosts`: pages opened in the user's browser.
+    Page,
+}
+
+impl NetworkHostList {
+    /// The `[network]` key of this list.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Fetch => "fetch_hosts",
+            Self::Page => "page_hosts",
+        }
+    }
+}
+
+/// The host of an `https` URL, exactly as written (a port or user name stays
+/// in it, so it never matches a declared host).
+pub fn https_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    Some(rest.split(['/', '?', '#']).next().unwrap_or_default())
+}
+
+impl TwinManifest {
+    /// Allow `url` only if it is `https` and its host is declared exactly in
+    /// this Twin's `[network]` `list`. Returns the host; the error names the
+    /// host, the list and the Twin.
+    pub fn allow_network_url<'a>(
+        &self,
+        list: NetworkHostList,
+        url: &'a str,
+    ) -> Result<&'a str, String> {
+        let Some(host) = https_host(url) else {
+            return Err(format!("only https URLs are allowed, not `{url}`"));
+        };
+        let hosts = self
+            .network
+            .as_ref()
+            .map(|network| network.hosts(list))
+            .unwrap_or_default();
+        if hosts
+            .iter()
+            .any(|declared| NetworkManifest::is_host_name(declared) && declared == host)
+        {
+            return Ok(host);
+        }
+        Err(format!(
+            "host `{host}` is not declared in [network] {} of Twin `{}`",
+            list.key(),
+            self.name
+        ))
+    }
+}
+
 impl NetworkManifest {
+    /// The hosts declared in one list.
+    pub fn hosts(&self, list: NetworkHostList) -> &[String] {
+        match list {
+            NetworkHostList::Fetch => &self.fetch_hosts,
+            NetworkHostList::Page => &self.page_hosts,
+        }
+    }
+
     /// Whether `host` is a bare lower-case host name: labels of `a-z`, `0-9`
     /// and inner `-`, joined by single dots. A scheme, port, path or user
     /// name is not a host and is refused.

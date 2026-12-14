@@ -67,7 +67,7 @@ if ! id lunco &>/dev/null; then
     info "creating service user 'lunco'"
     useradd --system --home "$PREFIX" --shell /usr/sbin/nologin lunco
 fi
-install -d -o lunco -g lunco -m 0755 "$PREFIX" "$PREFIX/.lunco/cache" "$PREFIX/deploy"
+install -d -o lunco -g lunco -m 0755 "$PREFIX" "$PREFIX/.cache/lunco" "$PREFIX/deploy"
 install -d -o lunco -g lunco -m 0750 "$PREFIX/certs"
 
 # ── 3. Binary + assets + deploy kit ──────────────────────────────────────

@@ -15,14 +15,17 @@
 //! redundant downloads and duplicate processed output. Resolution order:
 //!
 //! 1. `LUNCOSIM_CACHE` environment variable (explicit override for CI/custom installs)
-//! 2. `<home>/.lunco/cache`
+//! 2. `lunco` in the platform's user cache directory: `$XDG_CACHE_HOME/lunco`
+//!    or `~/.cache/lunco` on Linux, `~/Library/Caches/lunco` on macOS and
+//!    `%LOCALAPPDATA%\lunco` on Windows.
 //!
-//! If neither an explicit override nor a home directory is available,
-//! cache resolution fails visibly; it never silently creates a worktree-local
-//! cache.
+//! Everything here can be downloaded or regenerated again. `~/.lunco` holds
+//! configuration only. If neither an explicit override nor a platform cache
+//! directory is available, cache resolution fails visibly; it never silently
+//! creates a worktree-local cache.
 //!
 //! ```text
-//! ~/.lunco/cache/             # Shared across ALL worktrees and Twins
+//! ~/.cache/lunco/             # Shared across ALL worktrees and Twins
 //! ├── textures/               # Large binaries (earth.jpg, moon.png)
 //! ├── remote/                 # HTTP-downloaded assets
 //! └── processed/              # AssetProcessor output
@@ -33,7 +36,7 @@
 //! ```rust
 //! use lunco_assets_core::cache_dir;
 //!
-//! let dir = cache_dir();  // → ~/.lunco/cache/
+//! let dir = cache_dir();  // → ~/.cache/lunco/ on Linux
 //! ```
 
 // This crate owns the on-disk asset cache layout, so it legitimately
@@ -128,10 +131,12 @@ pub fn asset_manifest_url() -> String {
 /// Resolution:
 ///
 /// 1. `LUNCOSIM_CACHE` env override (CI, moving GBs to another disk).
-/// 2. `<home>/.lunco/cache/` on every native platform.
+/// 2. `lunco` in the platform's user cache directory (`~/.cache/lunco` on
+///    Linux, `~/Library/Caches/lunco` on macOS, `%LOCALAPPDATA%\lunco` on
+///    Windows).
 ///
-/// If no home directory is resolvable, this function panics with an actionable
-/// message. A custom `LUNCOSIM_CACHE` remains the explicit override.
+/// If no platform cache directory is resolvable, this function panics with an
+/// actionable message. A custom `LUNCOSIM_CACHE` remains the explicit override.
 /// Engine assets have no workspace-local cache. Twin-owned data uses
 /// [`twin_cache_dir`].
 ///
@@ -159,15 +164,16 @@ pub fn cache_dir() -> PathBuf {
         if let Some(path) = std::env::var_os("LUNCOSIM_CACHE") {
             return PathBuf::from(path);
         }
-        let home = dirs::home_dir().unwrap_or_else(|| {
-            panic!("unable to resolve the home directory; set LUNCOSIM_CACHE explicitly")
+        let platform_cache = dirs::cache_dir().unwrap_or_else(|| {
+            panic!("unable to resolve the user cache directory; set LUNCOSIM_CACHE explicitly")
         });
-        global_cache_dir(&home)
+        global_cache_dir(&platform_cache)
     }
 }
 
-fn global_cache_dir(home: &Path) -> PathBuf {
-    home.join(".lunco").join("cache")
+/// The shared pool inside a platform user cache directory.
+fn global_cache_dir(platform_cache: &Path) -> PathBuf {
+    platform_cache.join("lunco")
 }
 
 /// Cache roots for engine-library references. Bundled files are staged into
@@ -214,6 +220,12 @@ fn engine_asset_read_roots_with_shared(root: &Path, shared: &Path) -> Vec<PathBu
 /// locations implicitly.
 pub fn twin_cache_dir(twin_root: &std::path::Path) -> PathBuf {
     twin_root.join(TWIN_CACHE_DIR_NAME)
+}
+
+/// The Twin root whose default cache is `cache`, the inverse of
+/// [`twin_cache_dir`]; `None` for any other directory.
+pub fn twin_root_of_cache(cache: &std::path::Path) -> Option<&std::path::Path> {
+    (cache.file_name()? == TWIN_CACHE_DIR_NAME).then(|| cache.parent())?
 }
 
 /// Cross-platform temp directory for short-lived scratch files (panic
@@ -982,11 +994,10 @@ mod tests {
     }
 
     #[test]
-    fn global_cache_uses_the_home_lunco_directory() {
-        let home = Path::new("/home/example");
+    fn global_cache_is_lunco_in_the_platform_cache_directory() {
         assert_eq!(
-            global_cache_dir(home),
-            PathBuf::from("/home/example/.lunco/cache")
+            global_cache_dir(Path::new("/home/example/.cache")),
+            PathBuf::from("/home/example/.cache/lunco")
         );
     }
 
@@ -1029,11 +1040,11 @@ mod tests {
         assert_eq!(
             engine_asset_read_roots_with_shared(
                 package_assets,
-                Path::new("/home/example/.lunco/cache")
+                Path::new("/home/example/.cache/lunco")
             ),
             vec![
                 PathBuf::from("/package/assets"),
-                PathBuf::from("/home/example/.lunco/cache"),
+                PathBuf::from("/home/example/.cache/lunco"),
             ]
         );
     }

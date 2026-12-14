@@ -31,6 +31,9 @@ pub enum RuntimeUiDiagnosticKind {
     /// A data source publication broke the data source limits and was
     /// rejected; the rows already shown stay.
     DataRejected,
+    /// A select or choice stored a value into a form the Twin has not
+    /// published, so the value was dropped.
+    FormMissing,
 }
 
 impl RuntimeUiDiagnosticKind {
@@ -44,6 +47,7 @@ impl RuntimeUiDiagnosticKind {
             Self::ValueDropped => "value-dropped",
             Self::BindingSourceMissing => "binding-source-missing",
             Self::DataRejected => "data-rejected",
+            Self::FormMissing => "form-missing",
         }
     }
 }
@@ -140,6 +144,13 @@ impl RuntimeUiDiagnostics {
     pub(crate) fn resolve(&mut self, surface: &str, kind: RuntimeUiDiagnosticKind, subject: &str) {
         self.entries
             .remove(&(surface.to_owned(), kind, subject.to_owned()));
+    }
+
+    /// Withdraw every diagnostic of `kind` about `subject`, on any surface.
+    pub(crate) fn resolve_subject(&mut self, kind: RuntimeUiDiagnosticKind, subject: &str) {
+        self.entries.retain(|(_, entry_kind, entry_subject), _| {
+            *entry_kind != kind || entry_subject != subject
+        });
     }
 
     /// Withdraw every diagnostic of `kind` reported against `file`.

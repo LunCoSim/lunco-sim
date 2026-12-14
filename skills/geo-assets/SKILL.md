@@ -72,6 +72,58 @@ A source that changes behind a stable URL sets `refresh_hours`: an installed
 copy older than that is downloaded again when the Twin opens, and stays in place
 until the new one is complete. Leave its `sha256` empty.
 
+A cloud-optimized GeoTIFF (a Sentinel-2 band, a Copernicus DEM tile) does not
+have to be downloaded whole. A `window` reads only the samples inside a
+latitude/longitude box, through HTTP byte ranges, and installs them at `dest`
+as a GeoTIFF with the source's CRS, nodata and sample type:
+
+```toml
+[s2_20250512_b04]
+name = "Sentinel-2 B04, 2025-05-12, field"
+url = "https://data.example.org/sentinel-2/20250512/B04.tif"  # the band asset href a STAC search returns
+dest = "imagery/S2_20250512_B04.tif"
+window = { min_lat = 45.33, min_lon = 19.85, max_lat = 45.36, max_lon = 19.90 }
+```
+
+The server must answer byte ranges; one that does not is reported by name. A
+read is limited to 256 MiB fetched and 8192² samples; a box off the raster is
+an error. A window cannot be combined with an archive or `extract`. A pinned
+`sha256` is the digest of the installed window. A Twin script can declare the
+same entry at runtime with `declare_dataset`.
+
+One acquisition rarely covers a whole area: tiles end and clouds hide ground.
+A `composite` entry merges other rasters onto one WGS84 geographic grid
+instead of downloading. Each cell takes the first source in the list that has
+a valid value there. A value is invalid outside the source, over its no-data,
+or where its `classes` band holds one of its `mask_classes`. Tiles of one day
+listed together join, and the cells they leave unseen fall through to the next
+date. Sources are paths in the owning cache, as `dest` is, or `twin:/<path>` in
+the Twin; they must already be on disk, and no network is used:
+
+```toml
+[red_composite]
+name = "Red, May tiles then August"
+url = ""
+dest = "composites/red.tif"
+composite = { min_lat = 45.243, min_lon = 20.390, max_lat = 45.257, max_lon = 20.413, width = 180, height = 160, filter = "nearest", sources = [
+  { band = "imagery/S2_20250512_W_B04.tif", classes = "imagery/S2_20250512_W_SCL.tif", mask_classes = [3, 8, 9, 10], label = "2025-05-12", attribution = "Copernicus Sentinel-2 data 2025" },
+  { band = "imagery/S2_20250512_E_B04.tif", classes = "imagery/S2_20250512_E_SCL.tif", mask_classes = [3, 8, 9, 10], label = "2025-05-12", attribution = "Copernicus Sentinel-2 data 2025" },
+  { band = "imagery/S2_20250803_B04.tif", label = "2025-08-03", attribution = "Copernicus Sentinel-2 data 2025" },
+] }
+```
+
+Cells are sampled at their own centres from the grid's edges, so the grid
+need not line up with any source's pixels. `filter` is `bilinear` by default
+and `nearest` for classes. The composite is a Float32 EPSG:4326 GeoTIFF whose
+`GDAL_METADATA` holds the report: `composite_cells`,
+`composite_missing_cells`, `source_<i>_label`, `source_<i>_band`,
+`source_<i>_cells`, `source_<i>_attribution` and the combined `attribution`.
+`LoadRasterLayer` on its `artifact_uri` exposes them as the layer's `metadata`.
+A marker beside the file holds a digest of the declaration, so a request
+reuses the cached composite offline and a changed source list or grid rebuilds
+it. Every source must be on the WGS84 ellipsoid. The grid is at most 8192²
+cells. `assets/scenarios/tests/raster_composite.rhai` is the gate.
+
 ## Quick commands (run from this repo's root)
 
 ```bash
@@ -228,7 +280,7 @@ contract; no tutorial script installs the handoff.
 
 ## Where files live (cache resolution)
 
-- **Shared cache** — `~/.lunco/cache` by default on native platforms.
+- **Shared cache** — `~/.cache/lunco` on Linux (or `$XDG_CACHE_HOME/lunco`), `~/Library/Caches/lunco` on macOS and `%LOCALAPPDATA%\lunco` on Windows by default.
   `LUNCOSIM_CACHE` remains an explicit CI/custom-install override. Every
   worktree and Twin therefore shares one pool of regenerable data (source libraries,
   textures, ephemeris, downloaded sources).
@@ -416,8 +468,24 @@ class, masked classes transparent) and reports progress through
 `points: [[x, z], ...]` for analysis; `ClearTerrainImagery` removes the drape.
 Band sources are a Twin file's stable address (`twin_address("twin:/...")`) or a
 `lunco://` library address; never stage Twin bands in the engine asset folder.
-The terrain's DEM must declare `WGS84`. See
+The terrain's DEM must declare `WGS84`. A scene without a DEM drapes a prim
+instead: add `target: find_path("/Site/Field")` to the request. The target is a
+field plane or authored ground with a shader material that declares the overlay
+(such as `terrain_layered.wesl`) and UVs that map its footprint. Its query entry
+has `prim: true` and `overlay`, and takes site-frame `points`. See
 [runtime imagery drapes](../../docs/architecture/57-dem-georeferencing.md#runtime-imagery-drapes).
+
+Values without a terrain: `cmd("LoadRasterLayer", #{ layer, source, unit })`
+holds one band of a georeferenced GeoTIFF (a soil property, NDVI, a class map)
+under a name in any site-anchored scene, DEM or not. `site_geolocation([x, y, z])`
+turns a site position (a pick, a grid cell) into `#{ lat, lon, height }`, and
+`query("RasterLayer", #{ layer, points: [[lat, lon], ...], filter })` returns
+the value under each point (`()` off the raster or over no-data; `filter` is
+`bilinear` by default, `nearest` for classes). The reply also carries `state`
+(`loading`, `ready`, `failed` with `error`), `unit`, `width` and `height`. A
+newer load of a name replaces the older one; `UnloadRasterLayer` releases it,
+and the scene releases every layer when it closes. Points are in the raster's
+own datum. `assets/scenarios/tests/raster_layers.rhai` is the gate.
 
 The terrain prim anchors with `lunco:anchor:body = 399` and the crop centre's
 latitude/longitude. Earth crops are written on the 6371 km Earth sphere; see

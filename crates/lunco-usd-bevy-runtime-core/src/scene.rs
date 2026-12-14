@@ -226,7 +226,7 @@ struct SceneProjectionOutcomes<'w, 's> {
         ),
     >,
     roots: Query<'w, 's, (), With<UsdSceneRoot>>,
-    entities: Query<'w, 's, Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers<'w, 's>,
     previews: Query<'w, 's, (), With<lunco_usd_bevy_scene::UsdPreviewOnly>>,
 }
 

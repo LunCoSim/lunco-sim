@@ -75,9 +75,9 @@ pub use error::TwinError;
 pub use file_kind::{FileEntry, FileKind};
 pub use manifest::{
     ComponentManifest, DEFAULT_SCENE_GLOBS, JournalManifest, MANIFEST_FILENAME, ModelicaExternal,
-    ModelicaManifest, NativePluginManifest, NetworkManifest, RESULTS_DIR_NAME, SysmlManifest,
-    TwinChildRef, TwinManifest, TwinSettingValue, UsdManifest, VerificationCase,
-    VerificationManifest, glob_matches,
+    ModelicaManifest, NativePluginManifest, NetworkHostList, NetworkManifest, RESULTS_DIR_NAME,
+    SysmlManifest, TwinChildRef, TwinManifest, TwinSettingValue, UsdManifest, VerificationCase,
+    VerificationManifest, glob_matches, https_host,
 };
 pub use requirements::{TwinRequirementProblem, check_twin_requirements};
 pub use settings_schema::{

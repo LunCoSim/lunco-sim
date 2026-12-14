@@ -11,6 +11,7 @@ pub mod joint_viz;
 pub mod perf_bridge;
 pub mod physics_gizmo;
 pub mod physics_viz;
+pub mod scene_drag;
 pub mod script_tools;
 pub mod selection;
 pub mod ui;

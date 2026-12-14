@@ -1,0 +1,193 @@
+#usda 1.0
+(
+    defaultPrim = "VehicleFinishes"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "VehicleFinishes" (
+    doc = "Reusable vehicle surface finishes. Reference one Material at its named path. These finishes provide appearance only."
+)
+{
+    def Material "MachinedAlloy"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/MachinedAlloy/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.47999998927116394, 0.5199999809265137, 0.5699999928474426)
+            custom float inputs:metallic = 0.6800000071525574
+            custom float inputs:roughness = 0.3100000023841858
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "CarbonComposite"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/CarbonComposite/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.04399999976158142, 0.05700000002980232, 0.0689999982714653)
+            custom float inputs:metallic = 0.09000000357627869
+            custom float inputs:roughness = 0.49000000953674316
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "CeramicWhite"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/CeramicWhite/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.7200000286102295, 0.7459999918937683, 0.7699999809265137)
+            custom float inputs:metallic = 0.05999999865889549
+            custom float inputs:roughness = 0.4300000071525574
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "FeedPlating"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/FeedPlating/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.8399999737739563, 0.42500001192092896, 0.09399999678134918)
+            custom float inputs:metallic = 0.6200000047683716
+            custom float inputs:roughness = 0.28999999165534973
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "BatteryCase"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/BatteryCase/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.1599999964237213, 0.1899999976158142, 0.2199999988079071)
+            custom float inputs:metallic = 0.41999998688697815
+            custom float inputs:roughness = 0.4399999976158142
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "Stainless"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/Stainless/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.5299999713897705, 0.5699999928474426, 0.6100000143051147)
+            custom float inputs:metallic = 0.6800000071525574
+            custom float inputs:roughness = 0.3100000023841858
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "Insulation"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/Insulation/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.01899999938905239, 0.024000000208616257, 0.03200000151991844)
+            custom float inputs:metallic = 0.019999999552965164
+            custom float inputs:roughness = 0.6299999952316284
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "ConnectorCollar"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/ConnectorCollar/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.8799999952316284, 0.20600000023841858, 0.03200000151991844)
+            custom float inputs:metallic = 0.07999999821186066
+            custom float inputs:roughness = 0.38999998569488525
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "GraphiteLaminate"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/GraphiteLaminate/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.054999999701976776, 0.06700000166893005, 0.07900000363588333)
+            custom float inputs:metallic = 0.07999999821186066
+            custom float inputs:roughness = 0.5600000023841858
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "SatinAluminium"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/SatinAluminium/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.5299999713897705, 0.5600000023841858, 0.5899999737739563)
+            custom float inputs:metallic = 0.7900000214576721
+            custom float inputs:roughness = 0.3400000035762787
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "SolarPanel"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/SolarPanel/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            custom asset info:wesl:sourceAsset = @lunco://shaders/solar_panel.wesl@
+            custom float inputs:border = 0.006000000052154064
+            custom color3f inputs:bus_color = (0.5099999904632568, 0.49000000953674316, 0.4300000071525574)
+            custom float inputs:bus_width = 0.0005499999970197678
+            custom color3f inputs:cell_color = (0.013000000268220901, 0.03099999949336052, 0.0949999988079071)
+            custom float inputs:cell_cols = 12.0
+            custom float inputs:cell_gap = 0.0019000000320374966
+            custom float inputs:cell_rows = 24.0
+            custom float inputs:fingers_per_cell = 18.0
+            custom color3f inputs:frame_color = (0.03799999877810478, 0.04600000008940697, 0.05900000035762787)
+            custom float inputs:v_scale = 2.0
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "MliFoil"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/MliFoil/Surface.outputs:surface>
+        def Shader "Surface"
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            custom asset info:wesl:sourceAsset = @lunco://shaders/mli_foil.wesl@
+            custom float inputs:crinkle = 26.0
+            custom float inputs:facet_depth = 0.550000011920929
+            custom color3f inputs:foil_color = (0.8299999833106995, 0.6200000047683716, 0.18000000715255737)
+            custom color3f inputs:shade_color = (0.44999998807907104, 0.30000001192092896, 0.07999999821186066)
+            custom float inputs:sheen = 0.8500000238418579
+            custom float inputs:v_scale = 0.1899999976158142
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "OpticalGlass"
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/OpticalGlass/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.006000000052154064, 0.03200000151991844, 0.05700000002980232)
+            custom float inputs:metallic = 0.05999999865889549
+            custom float inputs:roughness = 0.10499999672174454
+            custom token outputs:surface = ""
+        }
+    }
+}

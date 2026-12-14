@@ -51,6 +51,20 @@ pub struct SurfacePose {
     pub geodetic: Geodetic,
 }
 
+/// An entity's pose in the authored site frame, with the anchor that places
+/// that frame on its body.
+#[derive(Debug, Clone, Copy)]
+pub struct SitePose {
+    /// The unique site anchor.
+    pub site: Entity,
+    /// The anchor's body and geodetic position.
+    pub anchor: GeodeticAnchor,
+    /// Position relative to the authored site origin and axes.
+    pub site_position: SitePosition,
+    /// Orientation relative to the authored site axes.
+    pub site_rotation: DQuat,
+}
+
 /// Resolve one entity's canonical surface pose from explicit frame ownership.
 ///
 /// This free function is shared with exclusive `&mut World` bridges such as
@@ -115,6 +129,29 @@ impl SurfacePoseQuery<'_, '_> {
     /// back to root-world coordinates.
     pub fn site_count(&self) -> usize {
         self.sites.iter().count()
+    }
+
+    /// Resolve `entity` in the site frame alone, or `None` without one site
+    /// anchor sharing a grid with it. Unlike [`Self::get`] this needs no
+    /// body-fixed frame, so a scene without a body globe can still place
+    /// surface content through the anchor's tangent frame.
+    pub fn site_pose(&self, entity: Entity) -> Option<SitePose> {
+        let (site, anchor) = self.sites.single().ok()?;
+        let (_, entity_position, entity_rotation, site_position, site_rotation) =
+            lunco_spatial::coords::common_grid_poses(
+                entity,
+                site,
+                &self.parents,
+                &self.grids,
+                &self.spatial,
+            )?;
+        let common_to_site = site_rotation.inverse();
+        Some(SitePose {
+            site,
+            anchor: *anchor,
+            site_position: SitePosition(common_to_site * (entity_position - site_position)),
+            site_rotation: (common_to_site * entity_rotation).normalize(),
+        })
     }
 
     /// Resolve `entity`, or `None` when the scene does not define one complete,

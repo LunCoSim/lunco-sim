@@ -82,6 +82,7 @@ impl Plugin for TerrainSurfacePlugin {
         // are terrain data with statistics; the visualization plugin only
         // binds their drape to streamed tiles.
         crate::imagery::register(app);
+        crate::raster_layers::register(app);
         // Publish the terrain oracle's complete rigid pose in the active
         // physics frame before any Update-stage input/tool consumer runs.
         app.add_systems(

@@ -19,12 +19,14 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+lunco-geotiff = { path = "../lunco-geotiff" }
 bzip2 = "0.4"
 flate2 = "1.0"
 tar = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tiff = { workspace = true }
 
 [lints]
 workspace = true

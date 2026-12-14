@@ -1,8 +1,8 @@
 //! Readings from outside the simulation, handed to scripts as events.
 //!
 //! Two read-only sources, both polled on their own threads:
-//! - Modbus RTU holding registers on serial ports (function 0x03 only), sent as
-//!   `modbus.snapshot` events. Ports are opened through the `serialport` crate
+//! - Modbus RTU holding registers (function 0x03) or input registers (0x04) on
+//!   serial ports, read only and sent as `modbus.snapshot` events. Ports are opened through the `serialport` crate
 //!   on Linux, macOS and Windows; a port is named by its device path, its
 //!   stable `/dev/serial/by-id` link, or its `COM` name;
 //! - JSON documents over HTTPS, sent as `fetch.json`.
@@ -24,6 +24,7 @@
 //! What a register or a JSON field means is decided by the scripts that receive
 //! them; nothing here knows a device or a service.
 
+use lunco_twin::NetworkHostList;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,14 +44,21 @@ use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
 #[Command(default)]
 pub struct WatchModbus {
     /// Start of the port names to read. On Linux and macOS a `/dev/` path:
-    /// `/dev/ttyUSB`, `/dev/ttyACM`, or a stable `/dev/serial/by-id/usb-…`
-    /// name that survives a replug. On Windows a `COM` name: `COM` for every
+    /// `/dev/ttyUSB`, `/dev/ttyACM`, a stable `/dev/serial/by-id/usb-…`
+    /// name that survives a replug, or a `/dev/serial/by-path/…` name for an
+    /// adapter with no serial number, fixed to the USB socket it is in. On Windows a `COM` name: `COM` for every
     /// port, `COM3` for one.
     pub prefix: String,
     pub baud: u32,
+    /// `none`, `even` or `odd`; omitted means `none` (8N1).
+    pub parity: String,
     pub address: u8,
+    /// `holding` (function 0x03) or `input` (function 0x04); omitted means
+    /// `holding`.
+    pub registers: String,
     pub start: u16,
     pub count: u16,
+    /// Time between reads, 20 to 60000 ms.
     pub period_ms: u64,
 }
 
@@ -182,41 +190,15 @@ const NETWORK_SOURCE: &str = "Twin network";
 const NETWORK_PRODUCER: &str = "twin-network";
 const NETWORK_HOST_INVALID: &str = "TWIN_NETWORK_HOST_INVALID";
 
-/// Which list of `[network]` a command uses.
-#[derive(Clone, Copy)]
-enum HostList {
-    Fetch,
-    Page,
-}
-
-impl HostList {
-    fn key(self) -> &'static str {
-        match self {
-            Self::Fetch => "fetch_hosts",
-            Self::Page => "page_hosts",
-        }
-    }
-
-    fn of(self, network: &lunco_twin::NetworkManifest) -> &[String] {
-        match self {
-            Self::Fetch => &network.fetch_hosts,
-            Self::Page => &network.page_hosts,
-        }
-    }
-}
-
 /// Allow `url` only if it is https and its host is declared by the Twin the
 /// caller acts for: the caller's own Twin for a Twin script, else the active
 /// Twin. The error names the host and the Twin.
 fn check_declared_host(
     workspace: Option<&lunco_workspace::WorkspaceResource>,
     caller: Option<u64>,
-    list: HostList,
+    list: NetworkHostList,
     url: &str,
 ) -> Result<(), String> {
-    let Some(host) = https_host(url) else {
-        return Err(format!("only https URLs are allowed, not `{url}`"));
-    };
     let twin = workspace.and_then(|workspace| match caller {
         Some(raw) => workspace.twins().find(|(id, _)| id.raw() == raw),
         None => workspace
@@ -224,32 +206,18 @@ fn check_declared_host(
             .and_then(|id| workspace.twin(id).map(|twin| (id, twin))),
     });
     let Some((_, twin)) = twin else {
+        let host = lunco_twin::https_host(url).unwrap_or(url);
         return Err(format!(
             "`{host}` is not reachable: no open Twin declares network hosts for this caller"
         ));
     };
-    let manifest = twin.manifest.as_ref();
-    let name = manifest.map_or("(no twin.toml)", |manifest| manifest.name.as_str());
-    let hosts = manifest
-        .and_then(|manifest| manifest.network.as_ref())
-        .map(|network| list.of(network))
-        .unwrap_or_default();
-    if hosts
-        .iter()
-        .any(|declared| lunco_twin::NetworkManifest::is_host_name(declared) && declared == host)
-    {
-        return Ok(());
-    }
-    Err(format!(
-        "host `{host}` is not declared in [network] {} of Twin `{name}`",
-        list.key()
-    ))
-}
-
-/// The host of an `https` URL, exactly as written.
-fn https_host(url: &str) -> Option<&str> {
-    let rest = url.strip_prefix("https://")?;
-    Some(rest.split(['/', '?', '#']).next().unwrap_or_default())
+    let Some(manifest) = twin.manifest.as_ref() else {
+        return Err(format!(
+            "`{url}` is not reachable: the Twin has no twin.toml declaring [network] {}",
+            list.key()
+        ));
+    };
+    manifest.allow_network_url(list, url).map(|_| ())
 }
 
 /// The `[network]` declarations already listed in Recent Events. Cleared with
@@ -289,8 +257,8 @@ fn announce_network_hosts(
     if let Some(mut findings) = findings {
         let mut invalid = Vec::new();
         for (id, _, network) in &declared {
-            for list in [HostList::Fetch, HostList::Page] {
-                for host in list.of(network) {
+            for list in [NetworkHostList::Fetch, NetworkHostList::Page] {
+                for host in network.hosts(list) {
                     if !lunco_twin::NetworkManifest::is_host_name(host) {
                         invalid.push(lunco_workspace::twin_findings::TwinFinding {
                             twin: *id,
@@ -410,7 +378,10 @@ struct PortState {
 #[derive(Clone, Copy)]
 struct Request {
     baud: u32,
+    parity: serialport::Parity,
     address: u8,
+    /// Read function: 0x03 holding or 0x04 input registers.
+    function: u8,
     start: u16,
     count: u16,
     period: Duration,
@@ -439,17 +410,44 @@ fn on_watch_modbus(
     if command.count == 0 || command.count > 125 {
         return Err("count must be 1 to 125 registers".to_owned());
     }
+    if !(20..=60_000).contains(&command.period_ms) {
+        return Err(format!(
+            "period_ms must be 20 to 60000, not {}",
+            command.period_ms
+        ));
+    }
+    let parity = match command.parity.as_str() {
+        "" | "none" => serialport::Parity::None,
+        "even" => serialport::Parity::Even,
+        "odd" => serialport::Parity::Odd,
+        other => return Err(format!("parity must be none, even or odd, not `{other}`")),
+    };
+    let function = match command.registers.as_str() {
+        "" | "holding" => 0x03,
+        "input" => 0x04,
+        other => {
+            return Err(format!("registers must be holding or input, not `{other}`"));
+        }
+    };
     let request = Request {
         baud,
+        parity,
         address: command.address,
+        function,
         start: command.start,
         count: command.count,
-        period: Duration::from_millis(command.period_ms.clamp(20, 60_000)),
+        period: Duration::from_millis(command.period_ms),
     };
     let prefix = command.prefix.clone();
     let config = format!(
-        "{} {} {} {} {}",
-        command.baud, command.address, command.start, command.count, command.period_ms
+        "{} {:?} {} {} {} {} {}",
+        command.baud,
+        parity,
+        command.address,
+        function,
+        command.start,
+        command.count,
+        command.period_ms
     );
     if let Some(stop) = sources.start(
         format!("modbus:{prefix}"),
@@ -660,10 +658,10 @@ fn group_name(gid: u32) -> Option<String> {
     }
 }
 
-fn open_port(path: &str, baud: u32) -> Result<Port, String> {
+fn open_port(path: &str, baud: u32, parity: serialport::Parity) -> Result<Port, String> {
     serialport::new(path, baud)
         .data_bits(serialport::DataBits::Eight)
-        .parity(serialport::Parity::None)
+        .parity(parity)
         .stop_bits(serialport::StopBits::One)
         .flow_control(serialport::FlowControl::None)
         .timeout(REPLY_TIMEOUT)
@@ -684,7 +682,7 @@ fn crc16(bytes: &[u8]) -> u16 {
 }
 
 fn request_frame(request: Request) -> Vec<u8> {
-    let mut frame = vec![request.address, 0x03];
+    let mut frame = vec![request.address, request.function];
     frame.extend(request.start.to_be_bytes());
     frame.extend(request.count.to_be_bytes());
     let crc = crc16(&frame);
@@ -704,10 +702,10 @@ fn decode_reply(request: Request, reply: &[u8]) -> Result<Vec<u16>, String> {
     if body[0] != request.address {
         return Err("reply from another address".to_owned());
     }
-    if body[1] == 0x83 {
+    if body[1] == request.function | 0x80 {
         return Err(format!("device exception {}", body[2]));
     }
-    if body[1] != 0x03 || usize::from(body[2]) != 2 * usize::from(request.count) {
+    if body[1] != request.function || usize::from(body[2]) != 2 * usize::from(request.count) {
         return Err("unexpected reply".to_owned());
     }
     Ok(body[3..]
@@ -725,7 +723,7 @@ fn exchange(port: &mut Port, request: Request) -> Result<Vec<u16>, String> {
     let mut reply = Vec::with_capacity(expected);
     let deadline = Instant::now() + REPLY_TIMEOUT;
     let mut buffer = [0u8; 256];
-    while reply.len() < expected && !(reply.len() >= 5 && reply[1] == 0x83) {
+    while reply.len() < expected && !(reply.len() >= 5 && reply[1] == request.function | 0x80) {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             break;
@@ -760,7 +758,7 @@ fn read_port(
             );
         }
     };
-    let mut port = match open_port(&path, request.baud) {
+    let mut port = match open_port(&path, request.baud, request.parity) {
         Ok(port) => port,
         Err(error) => return publish(Vec::new(), error),
     };
@@ -832,7 +830,12 @@ fn on_watch_json(
 ) -> Result<Ack, String> {
     let command = trigger.event();
     let caller = active.as_deref().and_then(calling_twin);
-    check_declared_host(workspace.as_deref(), caller, HostList::Fetch, &command.url)?;
+    check_declared_host(
+        workspace.as_deref(),
+        caller,
+        NetworkHostList::Fetch,
+        &command.url,
+    )?;
     let (id, url) = (command.id.clone(), command.url.clone());
     let every = Duration::from_secs(command.every_s.max(60));
     let config = format!("{url} {}", command.every_s);
@@ -899,7 +902,7 @@ fn on_open_web_page(
 ) -> Result<Ack, String> {
     let url = &trigger.event().url;
     let caller = active.as_deref().and_then(calling_twin);
-    check_declared_host(workspace.as_deref(), caller, HostList::Page, url)?;
+    check_declared_host(workspace.as_deref(), caller, NetworkHostList::Page, url)?;
     webbrowser::open(url).map_err(|error| error.to_string())?;
     Ok(Ack::new(OpId::new()))
 }
@@ -919,7 +922,9 @@ mod tests {
     fn request(count: u16) -> Request {
         Request {
             baud: 4800,
+            parity: serialport::Parity::None,
             address: 1,
+            function: 0x03,
             start: 0,
             count,
             period: Duration::from_millis(500),
@@ -938,6 +943,29 @@ mod tests {
             Err("bad checksum".to_owned())
         );
         assert_eq!(decode_reply(request(1), &[]), Err("no reply".to_owned()));
+    }
+
+    #[test]
+    fn reads_input_registers_with_function_four() {
+        let input = Request {
+            function: 0x04,
+            ..request(1)
+        };
+        assert_eq!(request_frame(input), [1, 4, 0, 0, 0, 1, 0x31, 0xCA]);
+        let mut reply = vec![1, 4, 2, 0x01, 0x02];
+        reply.extend(crc16(&reply).to_le_bytes());
+        assert_eq!(decode_reply(input, &reply), Ok(vec![0x0102]));
+        assert_eq!(
+            decode_reply(request(1), &reply),
+            Err("unexpected reply".to_owned()),
+            "an input-register reply does not answer a holding-register read"
+        );
+        let mut exception = vec![1, 0x84, 2];
+        exception.extend(crc16(&exception).to_le_bytes());
+        assert_eq!(
+            decode_reply(input, &exception),
+            Err("device exception 2".to_owned())
+        );
     }
 
     #[test]
@@ -1000,8 +1028,9 @@ mod tests {
         let (master, slave) = serialport::TTYPort::pair().expect("a pseudo-terminal opens");
         let path = serialport::SerialPort::name(&slave).expect("the pseudo-terminal has a name");
         drop(slave);
-        let first = open_port(&path, 9600).expect("the first reader opens the port");
-        let second = open_port(&path, 9600)
+        let first = open_port(&path, 9600, serialport::Parity::None)
+            .expect("the first reader opens the port");
+        let second = open_port(&path, 9600, serialport::Parity::None)
             .err()
             .expect("a second reader is refused");
         assert!(
@@ -1009,7 +1038,10 @@ mod tests {
             "{second}"
         );
         drop(first);
-        drop(open_port(&path, 9600).expect("the port opens again once released"));
+        drop(
+            open_port(&path, 9600, serialport::Parity::None)
+                .expect("the port opens again once released"),
+        );
         drop(master);
     }
 
@@ -1026,7 +1058,9 @@ mod tests {
         std::fs::write(&path, b"").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
         let path = path.to_str().unwrap();
-        let error = open_port(path, 9600).err().expect("the port is refused");
+        let error = open_port(path, 9600, serialport::Parity::None)
+            .err()
+            .expect("the port is refused");
         assert!(
             error.contains("no permission to open") && error.contains("sudo usermod -aG"),
             "{error}"
@@ -1076,13 +1110,17 @@ mod tests {
         workspace.active_twin = Some(twin);
         let check = |caller, list, url| check_declared_host(Some(&workspace), caller, list, url);
         assert_eq!(
-            check(None, HostList::Fetch, "https://api.open-meteo.com/v1?x=1"),
+            check(
+                None,
+                NetworkHostList::Fetch,
+                "https://api.open-meteo.com/v1?x=1"
+            ),
             Ok(())
         );
         assert_eq!(
             check(
                 Some(twin.raw()),
-                HostList::Fetch,
+                NetworkHostList::Fetch,
                 "https://api.open-meteo.com/v1"
             ),
             Ok(())
@@ -1094,9 +1132,9 @@ mod tests {
             "https://api.open-meteo.com:8443/v1",
             "https://Not A Host/",
         ] {
-            assert!(check(None, HostList::Fetch, url).is_err(), "{url}");
+            assert!(check(None, NetworkHostList::Fetch, url).is_err(), "{url}");
         }
-        let error = check(None, HostList::Page, "https://api.open-meteo.com/").unwrap_err();
+        let error = check(None, NetworkHostList::Page, "https://api.open-meteo.com/").unwrap_err();
         assert!(
             error.contains("`api.open-meteo.com`") && error.contains("page_hosts"),
             "{error}"
@@ -1105,7 +1143,7 @@ mod tests {
         assert!(
             check(
                 Some(twin.raw() + 1),
-                HostList::Fetch,
+                NetworkHostList::Fetch,
                 "https://api.open-meteo.com/"
             )
             .is_err()

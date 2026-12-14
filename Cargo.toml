@@ -708,9 +708,13 @@ debug = "line-tables-only"
 strip = "none"
 
 [patch.crates-io]
-# Crisp UI text: subpixel glyph positions, whole-pixel quads, coverage correction
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "584e0b51c9a0961b88cd76b2c5be2505d096f9df" }
-bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "584e0b51c9a0961b88cd76b2c5be2505d096f9df" }
+# Crisp UI text: subpixel glyph positions, whole-pixel quads, coverage correction.
+# Mixed-unit UI lengths (`Val::Calc`) resolved during layout.
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "d4f5a14a2f98097f93b68a6db0ab96bfdb022163" }
+bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "d4f5a14a2f98097f93b68a6db0ab96bfdb022163" }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "d4f5a14a2f98097f93b68a6db0ab96bfdb022163" }
+# `TaffyTree` resolves `calc()` lengths through a caller-supplied function.
+taffy = { git = "https://github.com/LunCoSim/taffy", rev = "367f9e9efe2db88c966d79d548a9569358a7df8f" }
 openusd = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }
 openusd-schemas = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }
 openusd-build = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }
@@ -728,12 +732,14 @@ bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "994611cd8cf2d28695
 bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "4cea221a4792adb3922abffd522b5c779b5b5c0f" }
 # Native forward composition and demand-driven raytracing acceleration structures.
 bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "a919cc58cd0241baf8bf187ef7a73d92da519f56" }
-# Orders the Flair style recalculation set after Bevy UI propagation.
-bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "554b2344ec5f5ade2dcc75199b56932a7718dd94" }
+# Orders the Flair style recalculation set after Bevy UI propagation; mixed-unit
+# `calc()`, `min()`, `max()` and `clamp()` lengths parse to `Val::Calc`.
+bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }
+bevy_flair_css_parser = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }
 # Contacts on jointed mechanisms are solved through their joints and engaged
 # prismatic stops, contact impulses honour a per-point cap, joint velocity solves
 # unroll by mobile rank, and coupled contacts keep exact graph rows. A diverged
 # drive budget reaches body state, where escape containment reports it, instead
-# of panicking.
-avian3d = { git = "https://github.com/LunCoSim/avian", rev = "e0d3683a48daaa5f7b8f817feaceae5c12c68c16" }
+# of panicking. A revolute joint's armature is a rotor on its free-axis row.
+avian3d = { git = "https://github.com/LunCoSim/avian", rev = "2fd4c509c5bd914bcdfee23fbfc190e21765be88" }
 transform-gizmo-bevy = { git = "https://github.com/LunCoSim/mitchty-transform-gizmo", rev = "6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41" }

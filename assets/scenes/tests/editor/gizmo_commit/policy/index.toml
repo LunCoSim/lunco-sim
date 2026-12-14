@@ -1,0 +1,11 @@
+kind = "lunco.policy.v1"
+scope = "twin"
+
+[startup]
+source = "startup.rhai"
+entry = "install_policies"
+
+[[policies]]
+hook = "scene.gizmo.commit"
+source = "gizmo_commit.rhai"
+entry = "commit_intent"

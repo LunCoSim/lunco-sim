@@ -1,0 +1,33 @@
+#usda 1.0
+(
+    defaultPrim = "ClockAlignment"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "ClockAlignment" (
+    doc = "A ball falling from rest under 9.81 m/s2 with nothing to hit. Checks which simulation time the physics state a scenario reads belongs to."
+)
+{
+    def PhysicsScene "Physics"
+    {
+        float physics:gravityMagnitude = 9.8100004196167
+        vector3f physics:gravityDirection = (0.0, -1.0, 0.0)
+    }
+    def Sphere "Ball" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double radius = 0.5
+        float physics:mass = 1.0
+        custom double3 xformOp:translate = (0.0, 100.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/physics_clock_alignment.rhai@
+    }
+}

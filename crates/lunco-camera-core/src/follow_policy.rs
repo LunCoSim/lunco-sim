@@ -92,7 +92,9 @@ impl FollowPlan {
                         "rotation_alpha" if (0.0..=1.0).contains(&n) => &mut self.rotation_alpha,
                         "position_alpha" if (0.0..=1.0).contains(&n) => &mut self.position_alpha,
                         _ => {
-                            return Err(format!("camera.follow unsupported field or range: {name}"));
+                            return Err(format!(
+                                "camera.follow unsupported field or range: {name}"
+                            ));
                         }
                     };
                     *slot = n;

@@ -410,6 +410,8 @@ impl Plugin for SceneEditUiPlugin {
             .init_scene_resource::<scene_context_menu::SceneContextMenuState>()
             .init_scene_resource::<lunco_interaction_core::ArmedScriptTool>()
             .init_scene_resource::<crate::script_tools::ScenePointerDispatch>()
+            .init_scene_resource::<crate::scene_drag::ScenePointerDrag>()
+            .init_scene_resource::<crate::scene_drag::ViewportRects>()
             .add_plugins(crate::script_tools::UsdCurveViewPlugin)
             .add_plugins(crate::perf_bridge::PerfBridgePlugin);
         app.add_systems(
@@ -479,6 +481,8 @@ impl Plugin for SceneEditUiPlugin {
         crate::diagnostic_visuals::register_all_commands(app);
         crate::script_tools::register_all_commands(app);
         crate::selection::register_all_commands(app);
+        crate::scene_drag::register_all_commands(app);
+        app.add_systems(Update, crate::scene_drag::track_scene_pointer_drag);
         app.add_systems(Update, crate::selection::draw_selection_bounds);
 
         // Camera-path overlay: state + the gizmo pass that draws it, and the
@@ -846,6 +850,7 @@ impl Plugin for SceneEditUiPlugin {
                 (
                     billboard_overlay::compute_billboard_occlusion,
                     billboard_overlay::draw_billboard_overlay,
+                    crate::scene_drag::draw_viewport_rects,
                 )
                     .chain(),
             );

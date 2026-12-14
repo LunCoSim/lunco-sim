@@ -13,6 +13,15 @@ from run_editor_scene_test import wait_for_scene
 from runtime import BINARY, ROOT, ProductionSession, wait_for_ready
 
 
+def platform_cache_dir():
+    """The shared asset cache, as lunco_assets::cache_dir() resolves it."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Caches/lunco"
+    if sys.platform == "win32":
+        return Path(os.environ["LOCALAPPDATA"]) / "lunco"
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "lunco"
+
+
 def publish_records(cache, output):
     # Stage on the destination filesystem so a reader can only see a complete bundle.
     with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
@@ -48,7 +57,7 @@ def main():
         cache = staging / "cache"
         cache.mkdir()
         # Use the operator's provisioned datasets while isolating all compiled records.
-        assets = Path(os.environ.get("LUNCOSIM_CACHE", Path.home() / ".lunco/cache")).resolve()
+        assets = Path(os.environ.get("LUNCOSIM_CACHE") or platform_cache_dir()).resolve()
         for name in ("fonts", "library", "scenarios", "terrain", "textures"):
             if (assets / name).is_dir():
                 (cache / name).symlink_to(assets / name, target_is_directory=True)

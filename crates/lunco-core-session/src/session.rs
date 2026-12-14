@@ -1578,6 +1578,11 @@ pub struct SessionInputCommitSet;
 /// each accepted record, and synchronously publish its typed owner event before
 /// the next input or fixed-step producer can run.
 pub fn commit_due_session_inputs(world: &mut World) {
+    // The fixed cycle also runs with no scene loaded; only an input that is
+    // actually waiting needs a tick and a scene generation to commit into.
+    if world.resource::<PendingSessionInputs>().is_empty() {
+        return;
+    }
     let Some(tick) = world
         .get_resource::<lunco_core_runtime::SimTick>()
         .map(|tick| tick.0)

@@ -1,4 +1,5 @@
-//! Georeferenced imagery draped over a DEM terrain at runtime.
+//! Georeferenced imagery draped over a DEM terrain, or over a chosen prim, at
+//! runtime.
 //!
 //! A dated multispectral scene (Sentinel-2 L2A bands, for example) is selected
 //! from data while the scene runs: application or Twin policy reads the
@@ -7,8 +8,10 @@
 //! [`SetTerrainImagery`]. This owner reads the selected local rasters through
 //! the registered asset sources, reprojects them onto the terrain's own DEM
 //! crop through the shared [`lunco_geotiff::CropLattice`], computes the
-//! product, and publishes a drape texture. Nothing is baked ahead and nothing
-//! is authored into USD.
+//! product, and publishes a drape texture. With a `target` the same product
+//! covers that prim's mesh instead, placed by the site anchor
+//! ([`crate::imagery_prim`]), so flat or authored ground needs no DEM. Nothing
+//! is baked ahead and nothing is authored into USD.
 //!
 //! The result is a pure function of the source bytes and the request, so a
 //! replay over the same cached datasets is deterministic without a network.
@@ -64,7 +67,7 @@ impl ImageryProduct {
 }
 
 /// Drape georeferenced imagery over every DEM terrain whose crop is
-/// georeferenced. The selection — which acquisition, which bands, which
+/// georeferenced, or over the prim `target`. The selection — which acquisition, which bands, which
 /// classes to mask, the display range — is the caller's policy; this command
 /// only executes it.
 ///
@@ -72,9 +75,15 @@ impl ImageryProduct {
 /// reads: `lunco://…` for library assets, or a Twin file's stable address
 /// (`twin_address("twin:/…")` in Rhai), which must belong to an open Twin. Each must lie on the terrain's body: a WGS84
 /// source needs a terrain whose DEM declares `WGS84`, and a spherical source
-/// must share the terrain's sphere.
+/// must share the terrain's sphere. A prim target is on the site anchor's body.
 #[Command(default)]
 pub struct SetTerrainImagery {
+    /// Prim to drape instead of the DEM terrains: a mesh (or a prim with one
+    /// generated mesh child) carrying a shader material that declares the
+    /// overlay layer, whose texture coordinates are a planar map of its
+    /// footprint, in a scene with one site anchor. `None` drapes every DEM
+    /// terrain.
+    pub target: Option<Entity>,
     /// `"ndvi"` or `"reflectance"`.
     pub product: String,
     /// Red band source (Sentinel-2 B04).
@@ -104,7 +113,8 @@ pub struct SetTerrainImagery {
     pub label: String,
 }
 
-/// Remove the runtime imagery drape, restoring the authored material.
+/// Remove every runtime imagery drape, on terrains and prims, restoring the
+/// authored material.
 #[Command(default)]
 pub struct ClearTerrainImagery {}
 
@@ -206,24 +216,26 @@ pub struct ImageryStats {
     pub max: f64,
 }
 
-/// Product values of a published drape on its crop lattice, for analysis
-/// readback. Masked or uncovered cells are NaN.
+/// Product values of a published drape, for analysis readback. Masked or
+/// uncovered cells are NaN.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageryGrid {
     values: Vec<f64>,
     columns: usize,
     rows: usize,
-    /// Projected (east, north) metres of cell (0, 0)'s centre.
-    origin_m: [f64; 2],
-    spacing_m: f64,
+    /// Affine map from `(x, z)` metres to fractional `(column, row)`, cell
+    /// `(c, r)` spanning `c..c+1` and `r..r+1`.
+    to_texel: [[f64; 3]; 2],
 }
 
 impl ImageryGrid {
-    /// The product value of the cell containing terrain-local `(x, z)` metres
-    /// (east = `x`, north = `-z`); `None` outside the crop or where masked.
+    /// The product value of the cell containing `(x, z)` metres (east = `x`,
+    /// north = `-z`): terrain-local on a terrain, site-frame on a prim. `None`
+    /// outside the drape or where masked.
     pub fn value_at(&self, x: f64, z: f64) -> Option<f64> {
-        let col = ((x - self.origin_m[0]) / self.spacing_m + 0.5).floor();
-        let row = ((self.origin_m[1] + z) / self.spacing_m + 0.5).floor();
+        let [c, r] = self.to_texel;
+        let col = (c[0] * x + c[1] * z + c[2]).floor();
+        let row = (r[0] * x + r[1] * z + r[2]).floor();
         if !(col >= 0.0
             && row >= 0.0
             && (col as usize) < self.columns
@@ -281,6 +293,8 @@ fn on_set_terrain_imagery(
         &DemBaseGrid,
         Option<&TerrainImagery>,
     )>,
+    prims: crate::imagery_prim::PrimTargets,
+    current_imagery: Query<&TerrainImagery>,
     asset_server: Option<Res<AssetServer>>,
     twin_roots: Option<Res<lunco_assets_core::TwinRoots>>,
 ) {
@@ -296,6 +310,68 @@ fn on_set_terrain_imagery(
         return;
     };
     let sources = ImagerySources::admit(&request, twin_roots.as_deref());
+    if let Some(target) = trigger.event().target {
+        let placed = prims.resolve(target);
+        let entity = placed.as_ref().map_or(target, |(entity, _)| *entity);
+        let generation = current_imagery
+            .get(entity)
+            .map_or(1, |imagery| imagery.generation + 1);
+        let mut imagery = TerrainImagery {
+            generation,
+            label: request.label.clone(),
+            product: request.product.as_str(),
+            state: ImageryState::Loading,
+            stats: None,
+            drape: None,
+            grid: None,
+        };
+        let admitted = placed.and_then(|(entity, placement)| {
+            sources.clone().map(|paths| (entity, placement, paths))
+        });
+        let (entity, placement, paths) = match admitted {
+            Ok(admitted) => admitted,
+            Err(error) => {
+                warn!("[terrain-imagery] target {target}: {error}");
+                imagery.state = ImageryState::Failed(error);
+                // A target that is not a drapeable prim records the failure on
+                // the target itself, so `TerrainImagery` reports it.
+                commands
+                    .entity(entity)
+                    .try_remove::<ImageryTask>()
+                    .try_insert(imagery)
+                    .try_insert_if_new(crate::imagery_prim::ImageryPrim::default());
+                return;
+            }
+        };
+        let server = asset_server.clone();
+        let job = request.clone();
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            let bands = read_bands(&server, &paths).await?;
+            let n = job.resolution as usize;
+            let band = |bytes: &[u8], filter| {
+                crate::imagery_prim::sample_band(bytes, &placement, n, filter)
+            };
+            let red = band(&bands.0, SampleFilter::Bilinear)?;
+            let nir = bands
+                .1
+                .as_deref()
+                .map(|b| band(b, SampleFilter::Bilinear))
+                .transpose()?;
+            let classes = bands
+                .2
+                .as_deref()
+                .map(|b| band(b, SampleFilter::Nearest))
+                .transpose()?;
+            let values = product_values(&job, &red, nir.as_deref(), classes.as_deref());
+            publishable(&job, values, placement.site_to_texel(n)?)
+        });
+        // The marker keeps the overlay saved by an earlier drape.
+        commands
+            .entity(entity)
+            .try_insert((imagery, ImageryTask { generation, task }))
+            .try_insert_if_new(crate::imagery_prim::ImageryPrim::default());
+        return;
+    }
     let mut admitted = false;
     for (terrain, crop, base, current) in &terrains {
         admitted = true;
@@ -337,15 +413,7 @@ fn on_set_terrain_imagery(
         let server = asset_server.clone();
         let job = request.clone();
         let task = AsyncComputeTaskPool::get().spawn(async move {
-            let red = read_source(&server, &paths.red).await?;
-            let nir = match &paths.nir {
-                Some(path) => Some(read_source(&server, path).await?),
-                None => None,
-            };
-            let classes = match &paths.classes {
-                Some(path) => Some(read_source(&server, path).await?),
-                None => None,
-            };
+            let (red, nir, classes) = read_bands(&server, &paths).await?;
             prepare(&job, &crop, nodes, &red, nir.as_deref(), classes.as_deref())
         });
         commands
@@ -407,6 +475,23 @@ impl ImagerySources {
             classes: request.classes.as_deref().map(admit).transpose()?,
         })
     }
+}
+
+/// The red, near-infrared and class band bytes of one request.
+async fn read_bands(
+    server: &AssetServer,
+    paths: &ImagerySources,
+) -> Result<(Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>), String> {
+    let red = read_source(server, &paths.red).await?;
+    let nir = match &paths.nir {
+        Some(path) => Some(read_source(server, path).await?),
+        None => None,
+    };
+    let classes = match &paths.classes {
+        Some(path) => Some(read_source(server, path).await?),
+        None => None,
+    };
+    Ok((red, nir, classes))
 }
 
 async fn read_source(server: &AssetServer, path: &AssetPath<'static>) -> Result<Vec<u8>, String> {
@@ -535,7 +620,6 @@ fn prepare(
 ) -> Result<PreparedImagery, String> {
     let n = request.resolution as usize;
     let lattice = CropLattice::cells_over(crop, nodes, n, n).map_err(|error| error.to_string())?;
-    let reflectance = |dn: f64| dn * request.reflectance_scale + request.reflectance_offset;
     let red = sample_band(red, crop, &lattice, SampleFilter::Bilinear)?;
     let nir = nir
         .map(|bytes| sample_band(bytes, crop, &lattice, SampleFilter::Bilinear))
@@ -543,9 +627,27 @@ fn prepare(
     let classes = classes
         .map(|bytes| sample_band(bytes, crop, &lattice, SampleFilter::Nearest))
         .transpose()?;
-    let values: Vec<f64> = (0..n * n)
+    let values = product_values(request, &red, nir.as_deref(), classes.as_deref());
+    let spacing = lattice.spacing_m;
+    let to_texel = [
+        [1.0 / spacing, 0.0, 0.5 - lattice.origin_m[0] / spacing],
+        [0.0, 1.0 / spacing, 0.5 + lattice.origin_m[1] / spacing],
+    ];
+    publishable(request, values, to_texel)
+}
+
+/// The product value of each texel from its sampled bands; masked texels and
+/// texels without data are NaN.
+fn product_values(
+    request: &ImageryRequest,
+    red: &[f64],
+    nir: Option<&[f64]>,
+    classes: Option<&[f64]>,
+) -> Vec<f64> {
+    let reflectance = |dn: f64| dn * request.reflectance_scale + request.reflectance_offset;
+    (0..red.len())
         .map(|index| {
-            let masked = classes.as_ref().is_some_and(|classes| {
+            let masked = classes.is_some_and(|classes| {
                 let class = classes[index];
                 !class.is_finite()
                     || request
@@ -560,7 +662,7 @@ fn prepare(
             match request.product {
                 ImageryProduct::Reflectance => r,
                 ImageryProduct::Ndvi => {
-                    let n = nir.as_ref().map_or(f64::NAN, |nir| reflectance(nir[index]));
+                    let n = nir.map_or(f64::NAN, |nir| reflectance(nir[index]));
                     let sum = n + r;
                     if sum.abs() > 1e-9 {
                         (n - r) / sum
@@ -570,9 +672,19 @@ fn prepare(
                 }
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Colour a square drape's product values, with statistics and the readback
+/// grid placed by `to_texel`.
+fn publishable(
+    request: &ImageryRequest,
+    values: Vec<f64>,
+    to_texel: [[f64; 3]; 2],
+) -> Result<PreparedImagery, String> {
+    let n = request.resolution as usize;
     let stats = statistics(&values)
-        .ok_or("no imagery texel is valid over the terrain (outside coverage or fully masked)")?;
+        .ok_or("no imagery texel is valid over the drape (outside coverage or fully masked)")?;
     let mut rgba = Vec::with_capacity(n * n * 4);
     for value in &values {
         rgba.extend_from_slice(&colour(request.product, *value, request.range));
@@ -582,8 +694,7 @@ fn prepare(
             values,
             columns: n,
             rows: n,
-            origin_m: lattice.origin_m,
-            spacing_m: lattice.spacing_m,
+            to_texel,
         },
         rgba,
         resolution: request.resolution,
@@ -637,12 +748,16 @@ fn colour(product: ImageryProduct, value: f64, range: [f64; 2]) -> [u8; 4] {
     }
 }
 
-/// `TerrainImagery` — the runtime imagery state of each DEM terrain.
+/// `TerrainImagery` — the runtime imagery state of each DEM terrain and prim
+/// target.
 ///
-/// params: `{ points?: [[x, z], ...] }` (terrain-local metres, at most 4096) ·
-/// returns `{ terrains: [{ generation, label, product, state, error, draped,
-/// valid_fraction, mean, min, max, samples }] }`, where `samples` holds the
-/// product value under each point (`()` where masked or outside the crop). `state` is `loading`,
+/// params: `{ points?: [[x, z], ...] }` (at most 4096; terrain-local metres on
+/// a terrain, site-frame metres on a prim) · returns `{ terrains: [{ entity,
+/// prim, overlay, generation, label, product, state, error, draped,
+/// valid_fraction, mean, min, max, samples }] }`, where `prim` marks a prim
+/// target, `overlay` says whether that prim's look shows the drape, and
+/// `samples` holds the product value under each point (`()` where masked or
+/// outside the drape). `state` is `loading`,
 /// `ready` or `failed`; statistics are over unmasked texels of the published
 /// product and are absent until it is ready.
 pub struct TerrainImageryProvider;
@@ -679,7 +794,12 @@ impl ApiQueryProvider for TerrainImageryProvider {
                 }
             }
         }
-        let Some(mut query) = QueryState::<&TerrainImagery>::try_new(world) else {
+        let Some(mut query) = QueryState::<(
+            Entity,
+            &TerrainImagery,
+            Has<crate::imagery_prim::ImageryPrim>,
+            Option<&lunco_materials::ShaderLook>,
+        )>::try_new(world) else {
             return Err(ApiQueryError::new(
                 ApiErrorCode::InternalError,
                 "TerrainImagery: terrain imagery is not registered",
@@ -687,7 +807,19 @@ impl ApiQueryProvider for TerrainImageryProvider {
         };
         let terrains: Vec<ApiValue> = query
             .iter(world)
-            .map(|imagery| {
+            .map(|(entity, imagery, prim, look)| {
+                // On a prim, whether its look shows the published drape.
+                let overlay = prim.then(|| {
+                    imagery.drape.as_ref().is_some_and(|drape| {
+                        look.and_then(|look| {
+                            look.textures.get(&lunco_materials::TextureLayer::Mineral)
+                        }) == Some(&drape.texture)
+                    })
+                });
+                let entity = world
+                    .get_resource::<lunco_api::registry::ApiEntityRegistry>()
+                    .and_then(|registry| registry.api_id_for(entity))
+                    .map(|id| id.get());
                 let (state, error) = match &imagery.state {
                     ImageryState::Loading => ("loading", None),
                     ImageryState::Ready => ("ready", None),
@@ -699,6 +831,9 @@ impl ApiQueryProvider for TerrainImageryProvider {
                     .map(|&(x, z)| imagery.grid.as_ref().and_then(|grid| grid.value_at(x, z)))
                     .collect();
                 api_value!({
+                    "entity": entity,
+                    "prim": prim,
+                    "overlay": overlay,
                     "generation": imagery.generation,
                     "label": imagery.label.clone(),
                     "product": imagery.product,
@@ -721,6 +856,12 @@ impl ApiQueryProvider for TerrainImageryProvider {
 pub fn register(app: &mut App) {
     app.world_mut().register_component::<TerrainImagery>();
     app.add_systems(Update, finish_terrain_imagery);
+    app.add_systems(
+        Update,
+        crate::imagery_prim::bind_prim_imagery
+            .after(finish_terrain_imagery)
+            .before(lunco_materials::ShaderLookApplySet),
+    );
     register_all_commands(app);
     app.init_resource::<ApiQueryRegistry>();
     app.world_mut()

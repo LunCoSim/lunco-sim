@@ -8,6 +8,9 @@
 pub mod screenshot;
 
 #[cfg(feature = "api")]
+pub mod image_measure;
+
+#[cfg(feature = "api")]
 pub mod presentation;
 
 #[cfg(feature = "api")]

@@ -445,7 +445,7 @@ fn synchronize_joint_preparation_batch(
     >,
     scene_roots: Query<(), With<UsdSceneRoot>>,
     parents: Query<&ChildOf>,
-    entities: Query<Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers,
     mut batch: ResMut<JointPreparationBatch>,
 ) {
     let primary_projection_pending = mount
@@ -630,6 +630,7 @@ pub fn attach_revolute_joint(
     lower: f64,
     upper: f64,
     motor: Option<AngularMotor>,
+    armature: f32,
 ) {
     let mut joint = RevoluteJoint::new(body0, body1)
         .with_local_anchor1(local_pos0.as_vec3())
@@ -637,7 +638,8 @@ pub fn attach_revolute_joint(
         .with_local_basis1(local_rot0.as_quat())
         .with_local_basis2(local_rot1.as_quat())
         .with_hinge_axis(axis.as_vec3())
-        .with_angle_limits(lower as f32, upper as f32);
+        .with_angle_limits(lower as f32, upper as f32)
+        .with_armature(armature);
     if let Some(motor) = motor {
         joint.motor = motor;
     }

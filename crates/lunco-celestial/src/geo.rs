@@ -279,6 +279,18 @@ pub fn geodetic_to_local(anchor: &Geodetic, radius_m: f64, geo: &Geodetic) -> DV
     )
 }
 
+/// Surface distance between two points along the great circle of a sphere of
+/// `radius_m`, metres; heights are ignored. The angle is
+/// `atan2(|a × b|, a · b)` of the unit vectors, which stays accurate for
+/// points metres apart as well as for antipodes (haversine loses about a
+/// metre there).
+pub fn great_circle_distance_m(a: &Geodetic, b: &Geodetic, radius_m: f64) -> f64 {
+    let unit =
+        |g: &Geodetic| geodetic_to_body_fixed(&Geodetic::new(g.lat_deg, g.lon_deg, 0.0), 1.0);
+    let (a, b) = (unit(a), unit(b));
+    radius_m * a.cross(b).length().atan2(a.dot(b))
+}
+
 /// Normalize a longitude to (−180, 180].
 ///
 /// Sites are authored in whatever convention their source used — LROC PDS
@@ -406,6 +418,39 @@ pub fn segment_hits_obb(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn great_circle_distance_matches_reference_values() {
+        // One degree of latitude on a sphere is R·π/180.
+        let r = 6_371_008.8;
+        let d = great_circle_distance_m(
+            &Geodetic::new(45.0, 20.0, 0.0),
+            &Geodetic::new(46.0, 20.0, 0.0),
+            r,
+        );
+        assert!((d - r * std::f64::consts::PI / 180.0).abs() < 1e-6, "{d}");
+        // Across the antimeridian, the short way.
+        let d = great_circle_distance_m(
+            &Geodetic::new(0.0, 179.5, 0.0),
+            &Geodetic::new(0.0, -179.5, 0.0),
+            r,
+        );
+        assert!((d - r * std::f64::consts::PI / 180.0).abs() < 1e-6, "{d}");
+        // Antipodes: half the circumference.
+        let d = great_circle_distance_m(
+            &Geodetic::new(10.0, 0.0, 0.0),
+            &Geodetic::new(-10.0, 180.0, 0.0),
+            r,
+        );
+        assert!((d - r * std::f64::consts::PI).abs() < 1e-3, "{d}");
+        // 1 m apart.
+        let d = great_circle_distance_m(
+            &Geodetic::new(45.0, 20.0, 0.0),
+            &Geodetic::new(45.0 + (1.0 / r).to_degrees(), 20.0, 0.0),
+            r,
+        );
+        assert!((d - 1.0).abs() < 1e-6, "{d}");
+    }
 
     fn moon() -> BodyDescriptor {
         crate::registry::CelestialBodyRegistry::default_system()
@@ -753,7 +798,8 @@ mod tests {
             let jd = el.epoch_jd + period_days * (k as f64) / 400.0;
             // The chain `placement` uses: elements → body equatorial frame →
             // inertial → body-fixed.
-            let p_inertial = equatorial_frame(&earth, jd) * el.position_bevy_m(earth.gm, jd);
+            let p_inertial =
+                equatorial_frame(&earth, jd) * el.position_bevy_m(&earth.central_gravity(), jd);
             let p_fixed = body_rotation(&earth, jd).inverse() * p_inertial;
             let lat = body_fixed_to_geodetic(p_fixed, earth.radius_m).lat_deg;
             max_lat = max_lat.max(lat.abs());

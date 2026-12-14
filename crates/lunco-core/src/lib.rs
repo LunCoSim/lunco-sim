@@ -83,8 +83,8 @@ pub use scene::{
     SceneTransitionRequest, SceneTransitionStarted,
 };
 pub use scene_lifecycle::{
-    AppSceneExt, SceneMountState, SceneOwned, SceneResource, SceneTeardown, run_scene_teardown,
-    run_scene_teardown_with_entities,
+    AppSceneExt, SceneMountState, SceneOwned, SceneParent, SceneResource, SceneTeardown,
+    run_scene_teardown, run_scene_teardown_with_entities,
 };
 
 // ── Typed Command Macros ──────────────────────────────────────────────────────

@@ -6,7 +6,9 @@
 // and 2560x1440 the cards must keep the theme size (rem is the theme's body
 // text size), wrap into as many columns as the board width holds, stay inside
 // the window, and the title token must be larger than the body token. The
-// board's title is a script-owned screen value, its only producer. A
+// board's title is a script-owned screen value, its only producer. Two bars
+// size themselves with lengths that mix units (`calc()`, `min()`, `clamp()`)
+// and must follow the board and window at every size. A
 // screenshot of each size is saved under target/scene-tests/.
 const TEST_KIND = "editor";
 
@@ -101,6 +103,19 @@ fn on_tick(me, ctx) {
         label + ": the cards wrap into the " + expected + " columns the board holds, got " + in_first_row));
     let outside = view.issues.filter(|issue| issue.id.starts_with("card-"));
     this.checks.push(t_true(outside.is_empty(), label + ": no card is clipped or outside the window: " + outside.map(|i| i.detail)));
+    // calc(100% - 4rem) follows the board's inner width; min(40%, 40rem) takes
+    // whichever is smaller; clamp(1rem, 5vh, 3rem) follows the window height
+    // until it reaches 3rem.
+    let inner = root.rect[2] - 2.0 * SPACE_PANEL;
+    let bar = node(view, "calc-bar");
+    this.checks.push(t_true(bar != () && near(bar.rect[2], inner - 4.0 * BODY),
+        label + ": calc(100% - 4rem) is the board's inner width " + inner + " less 4rem: " + bar));
+    let narrow = node(view, "calc-min");
+    let narrow_width = if 0.4 * inner < 40.0 * BODY { 0.4 * inner } else { 40.0 * BODY };
+    let vh = 0.05 * wanted[1];
+    let narrow_height = if vh < BODY { BODY } else if vh > 3.0 * BODY { 3.0 * BODY } else { vh };
+    this.checks.push(t_true(narrow != () && near(narrow.rect[2], narrow_width) && near(narrow.rect[3], narrow_height),
+        label + ": min(40%, 40rem) x clamp(1rem, 5vh, 3rem) is " + narrow_width + " x " + narrow_height + ": " + narrow));
     let title = node(view, "sizes-title");
     let body = node(view, "card-1-text");
     this.checks.push(t_true(title != () && body != () && title.rect[3] > body.rect[3],

@@ -88,10 +88,92 @@ struct GizmoDragSession {
 /// taking over when the pointer leaves the image. A cancelled preview gesture
 /// continues blocking pan until release so ownership never transfers midway.
 #[derive(Resource, Default)]
-struct GizmoPointerCapture {
+pub struct GizmoPointerCapture {
     proxy: Option<Entity>,
     preview: bool,
     cancelled: bool,
+}
+
+impl GizmoPointerCapture {
+    /// Whether a gizmo handle owns the primary button: from the press that
+    /// grabbed it until release or cancellation.
+    pub fn captured(&self) -> bool {
+        self.proxy.is_some()
+    }
+}
+
+lunco_hooks::declare_hook! {
+    id: "scene.gizmo.commit", owner: "lunco-luncosim-edit-gizmo-ui",
+    description: "Choose whether a finished gizmo drag of a live scene entity stays live (`Interactive`) or is authored into its document (`Persistent`).",
+    signature: [facts: Map], output: String, deterministic: false, required: false, installable: true,
+}
+
+/// Ask the `scene.gizmo.commit` policy how a finished live drag commits.
+///
+/// Facts: `entity_id`, `path` (the USD prim path, empty when the entity has
+/// none), `translation` and `rotation` (`[x, y, z, w]`). With no policy
+/// installed a drag stays live, the documented default intent of an edit. A
+/// failing or invalid policy keeps the drag live too and reports
+/// `gizmo.commit-policy-failed`, so the user's move is never undone by it.
+fn gizmo_commit_intent(
+    entity_id: u64,
+    path: &str,
+    translation: DVec3,
+    rotation: bevy::math::DQuat,
+    commands: &mut Commands,
+) -> lunco_core::EditIntent {
+    use lunco_hooks::{
+        HookValue, RuntimeClock, RuntimeCycle, RuntimeExecutionContext, RuntimePhase, RuntimeRoute,
+    };
+    let facts = HookValue::map([
+        ("entity_id", HookValue::UInt(entity_id)),
+        ("path", HookValue::str(path)),
+        (
+            "translation",
+            HookValue::Array(translation.to_array().map(HookValue::Float).to_vec()),
+        ),
+        (
+            "rotation",
+            HookValue::Array(rotation.to_array().map(HookValue::Float).to_vec()),
+        ),
+    ]);
+    let context = RuntimeExecutionContext {
+        target_twin_id: None,
+        route: Some(RuntimeRoute::application(RuntimeCycle::Interaction)),
+        phase: RuntimePhase::Event,
+        clock: RuntimeClock::None,
+        time_seconds: None,
+        delta_seconds: None,
+        sequence: None,
+        producer: None,
+    };
+    let failure = match lunco_hooks::invoke_with_context("scene.gizmo.commit", &[facts], context) {
+        None => return lunco_core::EditIntent::Interactive,
+        Some(Ok(HookValue::Str(intent))) if intent == "Interactive" => {
+            return lunco_core::EditIntent::Interactive;
+        }
+        Some(Ok(HookValue::Str(intent))) if intent == "Persistent" => {
+            return lunco_core::EditIntent::Persistent;
+        }
+        Some(Ok(other)) => {
+            format!("returned {other:?}; expected \"Interactive\" or \"Persistent\"")
+        }
+        Some(Err(error)) => error.to_string(),
+    };
+    commands.trigger(lunco_telemetry_core::OrderedTelemetryEvent(
+        lunco_telemetry_core::TelemetryEvent {
+            name: "gizmo.commit-policy-failed".to_owned(),
+            source: entity_id,
+            severity: lunco_telemetry_core::Severity::Warning,
+            data: lunco_telemetry_core::TelemetryValue::String(format!(
+                "Gizmo commit policy for {path} {failure}; the move stays live and unsaved"
+            )),
+            timestamp: 0.0,
+            sim_secs: 0.0,
+            sim_tick: 0,
+        },
+    ));
+    lunco_core::EditIntent::Interactive
 }
 
 /// The authoritative owner of a gizmo transaction.
@@ -1005,11 +1087,21 @@ fn restore_gizmo_dynamic(
         // restoration contract as TransformEntity.
         if !cancel_transaction {
             if let Ok(gid) = q_gid.get(entity) {
+                let path = targets
+                    .get(entity)
+                    .map_or("", |(prim, _)| prim.path.as_str());
+                let intent = gizmo_commit_intent(
+                    gid.get(),
+                    path,
+                    drag.current_position,
+                    drag.current_rotation,
+                    &mut commands,
+                );
                 commands.trigger(TransformEntity {
                     entity_id: gid.get(),
                     translation: drag.current_position.to_array(),
                     rotation: drag.current_rotation.to_array(),
-                    intent: lunco_core::EditIntent::Interactive,
+                    intent,
                 });
             }
         }

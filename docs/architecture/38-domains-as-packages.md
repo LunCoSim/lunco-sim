@@ -197,15 +197,15 @@ projections run both ways. Four representations, each edge a descriptor-supplied
     (`lunco-cosim/src/joint.rs`) → the USD prim's `Transform` follows (physics-solved). So *authored*
     USD geometry animated by *any* model observable is a solved problem — bind `SimulationSession` observables
     (`variable_names()`, `DescribeModelProvider`) to USD prim ports.
-  - *Blocked:* auto-*deriving* the geometry from the model. `Modelica.Mechanics.MultiBody` (which carries
-    `shapeType`, `r_0`, `lengthDirection`, `color`, `frame_a.R`) is on disk but **does not flatten in
-    rumoca** — `ToDae` fails on unimplemented inner/outer `world` lookup (Pendulum is xfail). So
-    `body.frame_a.r_0` is *not* a runtime variable, and there is no `shapeType → mesh` mapper. Deriving
-    a rover's 3D geometry from a MultiBody model needs (a) rumoca inner/outer support, then (b) a new
-    `shapeType/frame → UsdOp::AddPrim` mapper. **Real, but a separate track — flag, don't promise.**
+  - *Not yet built:* auto-*deriving* the geometry from the model. `Modelica.Mechanics.MultiBody`
+    compiles and runs in rumoca: `Modelica.Mechanics.MultiBody.Examples.Elementary.Pendulum` (MSL 4.1.0)
+    compiles with no diagnostics and simulates both as a live session and as a batch experiment, and its
+    frame variables (`shapeType`, `r_0`, `lengthDirection`, `color`, `frame_a.R`) are run-time outputs.
+    What is missing is a `shapeType/frame → UsdOp::AddPrim` mapper that turns those outputs into USD
+    geometry.
 
 So visualization is *derived from our features/architecture* exactly as asked — for 2D and for
-sim-driven authored 3D today; for auto-derived 3D geometry once rumoca MultiBody lands. Both are just
+sim-driven authored 3D today; for auto-derived 3D geometry once the MultiBody shape mapper exists. Both are just
 **viz projections in the descriptor**, the mirror of the synthesizer slot.
 
 ---
@@ -248,7 +248,7 @@ Add thermal, data-bus, hydraulics the same way: author a descriptor + rules. No 
    descriptor.
 5. **USD-graph canvas adapter** — `USD stage → Scene` projection + `SceneEvent → Vec<UsdOp>` bridge.
 6. **Viz projection slot** — 2D icon→USD now; sim-observable→USD-transform binding (reuse SunTracker
-   fabric) now; MultiBody→geometry deferred behind rumoca inner/outer.
+   fabric) now; MultiBody→geometry needs the shape mapper.
 
 **Sequence:** (2)→(3) prove the descriptor by re-expressing the *existing* Modelica editor as the first
 `DomainDescriptor` (pure refactor, no behavior change). Then (5) USD-graph adapter + (4) connector rules

@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**369 commands** across **64** crates. All documented.
+**374 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -24,7 +24,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Scene editing & authoring**
 
 - [`lunco-luncosim-edit-core`](#lunco-luncosim-edit-core) (1 command)
-- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (31 commands)
+- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (32 commands)
 - [`lunco-scene-commands`](#lunco-scene-commands) (4 commands)
 
 **USD / scenes**
@@ -76,7 +76,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Terrain**
 
-- [`lunco-terrain-surface`](#lunco-terrain-surface) (11 commands)
+- [`lunco-terrain-surface`](#lunco-terrain-surface) (13 commands)
 
 **Obstacle fields**
 
@@ -94,8 +94,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - [`lunco-assets-datasets`](#lunco-assets-datasets) (4 commands)
 - [`lunco-camera-core`](#lunco-camera-core) (8 commands)
-- [`lunco-capture`](#lunco-capture) (13 commands)
-- [`lunco-celestial-spatial`](#lunco-celestial-spatial) (3 commands)
+- [`lunco-capture`](#lunco-capture) (14 commands)
+- [`lunco-celestial-spatial`](#lunco-celestial-spatial) (4 commands)
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
 - [`lunco-core-runtime`](#lunco-core-runtime) (1 command)
 - [`lunco-core-session`](#lunco-core-session) (6 commands)
@@ -510,6 +510,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `show` | `bool` |  Whether asset consumers include test content in their listings. |
+
+#### `SetViewportRect`
+
+ Draw or clear a screen-space rectangle over the main 3D view.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/scene_drag.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `key` | `String` |  Caller-chosen key; one rectangle per key. |
+| `rect` | `Vec < f64 >` |  `[min_x, min_y, max_x, max_y]` in the same logical viewport  coordinates as Rhai `viewport_position(id)` and the drag hook. Empty  clears the rectangle. |
 
 #### `UndoConnectionView`
 
@@ -1341,12 +1352,14 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `prefix` | `String` |  Start of the port names to read. On Linux and macOS a `/dev/` path:  `/dev/ttyUSB`, `/dev/ttyACM`, or a stable `/dev/serial/by-id/usb-…`  name that survives a replug. On Windows a `COM` name: `COM` for every  port, `COM3` for one. |
+| `prefix` | `String` |  Start of the port names to read. On Linux and macOS a `/dev/` path:  `/dev/ttyUSB`, `/dev/ttyACM`, a stable `/dev/serial/by-id/usb-…`  name that survives a replug, or a `/dev/serial/by-path/…` name for an  adapter with no serial number, fixed to the USB socket it is in. On Windows a `COM` name: `COM` for every  port, `COM3` for one. |
 | `baud` | `u32` |   |
+| `parity` | `String` |  `none`, `even` or `odd`; omitted means `none` (8N1). |
 | `address` | `u8` |   |
+| `registers` | `String` |  `holding` (function 0x03) or `input` (function 0x04); omitted means  `holding`. |
 | `start` | `u16` |   |
 | `count` | `u16` |   |
-| `period_ms` | `u64` |   |
+| `period_ms` | `u64` |  Time between reads, 20 to 60000 ms. |
 
 ## Embodiment & possession
 
@@ -1895,7 +1908,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `ClearTerrainImagery`
 
- Remove the runtime imagery drape, restoring the authored material.
+ Remove every runtime imagery drape, on terrains and prims, restoring the
+ authored material.
 
 - *defined in:* `crates/lunco-terrain-surface/src/imagery.rs`
 - *fields:* none — call with `ClearTerrainImagery` (no params)
@@ -1915,6 +1929,21 @@ actually call, with the fields the deserializer actually accepts. See the
 | `radius` | `f32` |   |
 | `target_y` | `f32` |   |
 | `id` | `String` |  Optional stable id for the edit (so it can be removed later). Empty = auto. |
+
+#### `LoadRasterLayer`
+
+ Load one band of a georeferenced raster as the layer `layer`, replacing a
+ layer of that name. `source` is an asset URI (`lunco://…`, or a Twin file's
+ stable address from `twin_address(...)`); `unit` is the caller's label for
+ the values, reported back unchanged.
+
+- *defined in:* `crates/lunco-terrain-surface/src/raster_layers.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `layer` | `String` |  Layer name, unique within the scene. |
+| `source` | `String` |  Asset URI of the GeoTIFF. |
+| `unit` | `String` |  Unit of the band's values, as the dataset declares it. |
 
 #### `PlaceCrater`
 
@@ -1989,7 +2018,7 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `SetTerrainImagery`
 
  Drape georeferenced imagery over every DEM terrain whose crop is
- georeferenced. The selection — which acquisition, which bands, which
+ georeferenced, or over the prim `target`. The selection — which acquisition, which bands, which
  classes to mask, the display range — is the caller's policy; this command
  only executes it.
 
@@ -1997,12 +2026,13 @@ actually call, with the fields the deserializer actually accepts. See the
  reads: `lunco://…` for library assets, or a Twin file's stable address
  (`twin_address("twin:/…")` in Rhai), which must belong to an open Twin. Each must lie on the terrain's body: a WGS84
  source needs a terrain whose DEM declares `WGS84`, and a spherical source
- must share the terrain's sphere.
+ must share the terrain's sphere. A prim target is on the site anchor's body.
 
 - *defined in:* `crates/lunco-terrain-surface/src/imagery.rs`
 
 | Field | Type | Description |
 |---|---|---|
+| `target` | `Option < Entity >` |  Prim to drape instead of the DEM terrains: a mesh (or a prim with one  generated mesh child) carrying a shader material that declares the  overlay layer, whose texture coordinates are a planar map of its  footprint, in a scene with one site anchor. `None` drapes every DEM  terrain. |
 | `product` | `String` |  `"ndvi"` or `"reflectance"`. |
 | `red` | `String` |  Red band source (Sentinel-2 B04). |
 | `nir` | `String` |  Near-infrared band source (Sentinel-2 B08); required for `"ndvi"`. |
@@ -2089,6 +2119,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `collider_ring` | `bool` |  Stream a canonical-res collider ring around runtime physical support  footprints instead of one static full-DEM collider (replaces it — physics  rides the streamed tiles). |
 | `collider` | `crate :: collider_ring :: TerrainColliderSettings` |  Physics-only collider-ring lattice. Omitted command fields use the  documented terrain-physics defaults and never read graphics quality. |
 | `crater_density` | `f32` |  Convenience: add a crater layer at this density (craters per hectare). `0`  (default) = no craters. The USD path instead composes layers as child prims  (see [`crate::terrain_layers`]); this is for the quick command path. |
+
+#### `UnloadRasterLayer`
+
+ Release the layer `layer`.
+
+- *defined in:* `crates/lunco-terrain-surface/src/raster_layers.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `layer` | `String` |  Layer name. |
 
 ## Obstacle fields
 
@@ -2414,6 +2454,28 @@ actually call, with the fields the deserializer actually accepts. See the
 | `feed` | `Option < u64 >` |   |
 | `source` | `Option < GlobalEntityId >` |   |
 
+#### `MeasureScreenshot`
+
+ Measure the brightness of the rendered window, or of a region of it, so a
+ test can judge what a camera actually shows.
+
+ The frame is read back from the GPU after this command returns. The result
+ arrives as the event `viewport.image.measured` with `request`, `width`,
+ `height`, `mean_luma`, `max_luma`, `lit_count`, `lit_fraction` and, when
+ any pixel is lit, `lit_bbox` (`[x, y, w, h]` within the region). A failed
+ measurement publishes `viewport.image.failed` with `request` and `error`.
+ Luma is display-referred Rec. 709 of the sRGB-encoded pixels, in `0..=1`.
+ One capture of the window runs at a time; a request made while another is
+ pending is refused.
+
+- *defined in:* `crates/lunco-capture/src/screenshot.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `region` | `Vec < u32 >` |  Optional region `[x, y, w, h]` in physical pixels. Empty measures the  whole frame; a region outside the frame fails the measurement. |
+| `threshold` | `f64` |  A pixel is lit when its luma exceeds this; strictly between 0 and 1. |
+| `request` | `String` |  Caller token echoed in the result event. |
+
 #### `ProjectCameraFeedSubject`
 
  Project an exact scene subject into a live feed's image coordinates.
@@ -2512,6 +2574,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `target` | `Entity` |  The avatar entity leaving the surface. |
+
+#### `SetCelestialCadence`
+
+ Set the celestial angular error budget for this session, in degrees (any
+ client or language). It is not persisted; the Settings menu owns the
+ saved preference. A scene test uses it to run under the production budget,
+ since the scene runner otherwise solves every frame.
+
+- *defined in:* `crates/lunco-celestial-spatial/src/cadence.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tolerance_deg` | `f64` |  Allowed angular error in degrees; finite and greater than zero. |
 
 #### `SetLinkCadence`
 
@@ -5353,7 +5428,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 369 commands from the runtime schema; scanned 1181 .rs files for docs (0 parse failure(s) skipped).
+<!-- 374 commands from the runtime schema; scanned 1195 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, HiddenCommand, InternalEvent, PluginCommand, ReflectedEvent, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand
 -->

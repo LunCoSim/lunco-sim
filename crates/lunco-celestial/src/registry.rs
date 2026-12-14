@@ -19,6 +19,7 @@ use bevy::prelude::*;
 
 use crate::components::CelestialBody;
 use crate::iau::IauRotation;
+use crate::kepler::{CentralGravity, ZonalJ2};
 
 pub use lunco_celestial_data::MOON_MEAN_RADIUS_M;
 
@@ -165,6 +166,9 @@ pub struct BodyDescriptor {
     pub radius_m: f64,
     /// Gravitational Parameter (G * Mass) in m³/s².
     pub gm: f64,
+    /// Oblateness of the gravity field, applied to Keplerian orbits about this
+    /// body as a secular drift. `None` keeps those orbits two-body.
+    pub j2: Option<ZonalJ2>,
     /// Sphere of Influence radius in meters. Handover logic happens at this boundary.
     pub soi_radius_m: Option<f64>,
     /// NAIF ID of the body this body orbits (e.g., Moon parent is Earth-Moon Barycenter).
@@ -203,6 +207,14 @@ impl BodyDescriptor {
         match &self.iau {
             Some(iau) => iau.pole_bevy(epoch_jd),
             None => DVec3::Y,
+        }
+    }
+
+    /// The gravity Keplerian orbits about this body are propagated in.
+    pub fn central_gravity(&self) -> CentralGravity {
+        CentralGravity {
+            gm: self.gm,
+            j2: self.j2,
         }
     }
 
@@ -253,6 +265,7 @@ impl CelestialBodyRegistry {
                     ephemeris_id: ephemeris_id::SUN,
                     radius_m: 695_700_000.0,
                     gm: 1.327_124_400_18e20,
+                    j2: None,
                     soi_radius_m: None,
                     parent_id: None,
                     iau: None,
@@ -262,6 +275,7 @@ impl CelestialBodyRegistry {
                     ephemeris_id: ephemeris_id::EARTH_MOON_BARYCENTER,
                     radius_m: 0.0,
                     gm: 0.0,
+                    j2: None,
                     soi_radius_m: None,
                     parent_id: Some(ephemeris_id::SUN),
                     iau: None,
@@ -271,6 +285,12 @@ impl CelestialBodyRegistry {
                     ephemeris_id: ephemeris_id::EARTH,
                     radius_m: lunco_celestial_data::EARTH_MEAN_RADIUS_M,
                     gm: 3.986004418e14,
+                    // EGM2008 C̄₂₀ = −4.841 652 17e-4, unnormalized J2 =
+                    // −√5·C̄₂₀, referenced to the WGS 84 equatorial radius.
+                    j2: Some(ZonalJ2 {
+                        j2: 1.082_626_68e-3,
+                        reference_radius_m: 6_378_137.0,
+                    }),
                     soi_radius_m: Some(924.0e6),
                     parent_id: Some(ephemeris_id::EARTH_MOON_BARYCENTER),
                     // = 360.9856235 °/day. The rate was always right; the PHASE
@@ -285,6 +305,11 @@ impl CelestialBodyRegistry {
                     ephemeris_id: ephemeris_id::MOON,
                     radius_m: MOON_MEAN_RADIUS_M,
                     gm: 4.9048695e12,
+                    // Low lunar orbits are shaped by mascons and Earth's pull
+                    // far more than by lunar J2, so a J2-only drift would
+                    // look precise without being right. Lunar orbits stay
+                    // two-body.
+                    j2: None,
                     soi_radius_m: Some(66.0e6),
                     parent_id: Some(ephemeris_id::EARTH_MOON_BARYCENTER),
                     // = 13.17635815 °/day, with W₀ = 38.3213°. The 1.543°

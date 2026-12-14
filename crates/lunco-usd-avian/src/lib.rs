@@ -1005,7 +1005,7 @@ fn process_usd_avian_prims(
     trigger: On<Add<UsdSceneProjected>>,
     query: Query<(&UsdPrimPath, Option<&UsdInstanceMember>), Without<UsdPhysicsProjected>>,
     q_child_of: Query<&ChildOf>,
-    q_entities: Query<Entity>,
+    q_entities: lunco_usd_bevy_scene::SceneMembers,
     q_preview_only: Query<(), With<UsdPreviewOnly>>,
     q_scene_root: Query<(), With<UsdSceneRoot>>,
     mount_state: Option<Res<lunco_core::SceneMountState>>,
@@ -2432,6 +2432,33 @@ fn build_usd_physics_joints(
             },
         };
 
+        let armature = match pending.armature() {
+            Ok(armature) => armature,
+            Err(detail) => {
+                error!(
+                    "USD physics joint {} rejected its armature: {detail}",
+                    joint_prim_path.path
+                );
+                if let Some(faults) = faults.as_deref_mut() {
+                    faults.raise(
+                        "usd-physics-joint-armature-invalid",
+                        Some(joint_entity),
+                        joint_prim_path.path.clone(),
+                        detail,
+                    );
+                }
+                if let Some(holds) = holds.as_deref_mut() {
+                    holds.set(lunco_physics::PhysicsHolds::SAFETY_FAILURE, true);
+                }
+                commands
+                    .entity(joint_entity)
+                    .remove::<PendingUsdJoint>()
+                    .remove::<lunco_physics::PhysicsJointPending>()
+                    .remove::<lunco_physics::PhysicsJointTopologyPending>();
+                continue;
+            }
+        };
+
         // A world-anchored side becomes a static body at the canonical origin,
         // so the authored `localPos`/`localRot` — expressed in the world frame
         // when the rel is empty — apply as that anchor's local frame unchanged.
@@ -2538,6 +2565,7 @@ fn build_usd_physics_joints(
                     pending.limit_lower,
                     pending.limit_upper,
                     motor,
+                    armature,
                 );
                 true
             }

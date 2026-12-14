@@ -616,6 +616,26 @@ fn drive_facts(reader: &StageView<'_>, joint_paths: &[SdfPath]) -> Vec<H> {
     drives
 }
 
+/// Authored joint armatures, judged by the same reader and validation the
+/// runtime projection uses before installing the rotor inertia.
+fn armature_facts(reader: &StageView<'_>, joint_paths: &[SdfPath]) -> Vec<H> {
+    joint_paths
+        .iter()
+        .filter_map(|path| {
+            let spec = lunco_usd_avian_reader::joint::read_joint_spec_for_lint(reader, path)?;
+            let armature = spec.armature?;
+            let error = spec.armature().err();
+            Some(H::map([
+                ("path", H::str(path.to_string())),
+                ("joint_type", H::str(spec.joint_type)),
+                ("armature", H::Float(armature)),
+                ("valid", H::Bool(error.is_none())),
+                ("error", error.map(H::str).unwrap_or(H::Unit)),
+            ]))
+        })
+        .collect()
+}
+
 /// The site anchor selects body-surface gravity, so lint needs to compare its
 /// body identity with the composed celestial declarations. Keep value
 /// extraction beside the other composed-stage facts; the Rhai policy owns the
@@ -1441,6 +1461,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ("mass_parts", H::Array(mass_parts)),
         ("joints", H::Array(joints)),
         ("drives", H::Array(drive_facts(reader, &joint_paths))),
+        ("armatures", H::Array(armature_facts(reader, &joint_paths))),
         ("filtered_pairs", H::Array(filtered_pairs)),
         ("collision_groups", H::Array(collision_groups)),
         ("collections", H::Array(collections)),

@@ -69,7 +69,7 @@ pub(super) fn install(app: &mut App) {
 }
 
 /// `(key, label)` of every usable row, in published order.
-fn options(rows: Option<&[ExposureValue]>) -> Vec<(String, String)> {
+pub(super) fn options(rows: Option<&[ExposureValue]>) -> Vec<(String, String)> {
     rows.unwrap_or_default()
         .iter()
         .filter_map(|row| {
@@ -344,6 +344,9 @@ fn toggle_select(
                       popups: Query<(Entity, &SelectPopup)>,
                       tags: Query<&Tags>,
                       mut forms: ResMut<RuntimeUiForms>,
+                      roots: Query<(Entity, &RuntimeUiSurface)>,
+                      parents: Query<&ChildOf>,
+                      mut diagnostics: Option<ResMut<RuntimeUiDiagnostics>>,
                       workspace: Option<Res<WorkspaceResource>>,
                       scene: Option<Res<lunco_core::SceneTransitionCoordinator>>| {
                     if press.button != PointerButton::Primary {
@@ -358,6 +361,8 @@ fn toggle_select(
                         &mut commands,
                         &tags,
                         &mut forms,
+                        ChoiceOwner::find(select, &roots, &parents),
+                        diagnostics.as_deref_mut(),
                         select,
                         &key,
                         RuntimeUiActionScope::capture(workspace.as_deref(), scene.as_deref()),
@@ -368,11 +373,38 @@ fn toggle_select(
     }
 }
 
+/// The surface id and manifest file a select or choice belongs to, named by
+/// its diagnostics.
+pub(super) struct ChoiceOwner {
+    surface: String,
+    file: String,
+}
+
+impl ChoiceOwner {
+    pub(super) fn find(
+        control: Entity,
+        roots: &Query<(Entity, &RuntimeUiSurface)>,
+        parents: &Query<&ChildOf>,
+    ) -> Option<Self> {
+        let root = runtime_ui_surface_ancestor(control, roots, parents)?;
+        let (_, surface) = roots.get(root).ok()?;
+        Some(Self {
+            surface: surface.layout_id.clone(),
+            file: surface.source.clone(),
+        })
+    }
+}
+
 /// Store the chosen key in the form and report it through the authored action.
-fn choose(
+/// A form the Twin has not published drops the value and raises a
+/// `form-missing` diagnostic, withdrawn when the form is published.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn choose(
     commands: &mut Commands,
     tags: &Query<&Tags>,
     forms: &mut RuntimeUiForms,
+    owner: Option<ChoiceOwner>,
+    diagnostics: Option<&mut RuntimeUiDiagnostics>,
     select: Entity,
     key: &str,
     scope: RuntimeUiActionScope,
@@ -381,19 +413,32 @@ fn choose(
         return;
     };
     let values = tags.tags();
-    let form_values = values.get("ui_form").zip(values.get("ui_field")).and_then(
-        |(form_id, field)| {
-            let Some(form) = forms.forms.get_mut(form_id) else {
-                warn!(
-                    "[runtime-ui] the choice `{key}` for `{field}` was not stored: the Twin has \
-                         not published form `{form_id}` with SetRuntimeUiFormValues"
-                );
-                return None;
-            };
-            form.values.insert(field.clone(), key.to_owned());
-            Some(form.values.clone())
-        },
-    );
+    let mut missing = None;
+    let form_values =
+        values
+            .get("ui_form")
+            .zip(values.get("ui_field"))
+            .and_then(|(form_id, field)| {
+                let Some(form) = forms.forms.get_mut(form_id) else {
+                    missing = Some((form_id.clone(), field.clone()));
+                    return None;
+                };
+                form.values.insert(field.clone(), key.to_owned());
+                Some(form.values.clone())
+            });
+    if let (Some((form_id, field)), Some(owner), Some(diagnostics)) = (missing, owner, diagnostics)
+    {
+        diagnostics.report(RuntimeUiDiagnostic {
+            surface: owner.surface,
+            kind: RuntimeUiDiagnosticKind::FormMissing,
+            file: owner.file,
+            subject: format!("form:{form_id}"),
+            reason: format!(
+                "the choice `{key}` for `{field}` was not stored: the Twin has not published \
+                 form `{form_id}` with SetRuntimeUiFormValues"
+            ),
+        });
+    }
     let Some(action) = values.get("ui_action") else {
         return;
     };

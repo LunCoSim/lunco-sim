@@ -242,9 +242,12 @@ failure faults scene-time admission and holds the coupled simulation. The sky
 clock displays unavailable UTC explicitly, and rejected seeks/Now actions emit
 a warning instead of committing a value from another time scale.
 
-Until the selection is installed, `SceneTimeState` holds the physical fixed
-loop and gates USD time-sample animation, celestial placement/presentation, and
-USD DEM terrain construction. Applying the selection reanchors the mission
+While a scene is loading and until its selection is installed, `SceneTimeState`
+holds the physical fixed loop; USD time-sample animation, celestial
+placement/presentation, and USD DEM terrain construction run only once the
+selection is ready. With no scene mounted, the fixed loop is not held by scene
+time, so an Application participant such as a workbench Modelica model advances
+whenever the transport runs. Applying the selection reanchors the mission
 calendar at the current global `SimTick` and installs the selected scene epoch;
 it does not reset `SimTick` or `Time<Fixed>`. A replacement scene therefore
 starts its local mission time at zero while every fixed-cycle consumer retains
@@ -340,6 +343,12 @@ at the preceding boundary for inputs and the completed boundary for outputs.
 Initialization samples the current boundary. Physics and Modelica keep their
 ordinary fixed cadence. Physical directions and solar visibility use the shared
 `SimulationPoseQuery`, including seeded native poses for moving mounts.
+A prim on an authored Kepler orbit is placed every frame from the current
+celestial time, in its body's rotating grid, so a fast orbiter moves smoothly
+while the tree solve stays gated: in LEO the 0.01° budget opens about every
+0.16 s, during which the orbiter covers more than a kilometre. Typed
+`SetCelestialCadence` sets the budget for the session without persisting it;
+the scene runner solves every frame unless a test sets the production budget.
 The celestial presentation gate applies its certified angular error budget and
 stays closed while a mounted scene is waiting for the required
 `scene.time.select` policy to commit its epoch. The first celestial solve then
@@ -498,7 +507,12 @@ or AsyncCompute. The snapshot also reports fixed and physics clock deltas, the n
 test can check whether physics advanced at the expected fixed boundary. A
 scenario's `FixedUpdate` callback runs before that tick's Avian
 `FixedPostUpdate` step, so `physics_elapsed_s` must equal
-`(sim_tick - 1) * fixed_dt_s` there. A hold or coupling barrier can clear
+`(sim_tick - 1) * fixed_dt_s` there: the physics state a scenario reads on
+tick k is from (k−1)·dt, one step behind its clock. A port write on tick k is
+admitted at the next fixed tick and acts over step k+1. This read-then-command
+ordering is intended. Label physics samples with `physics_elapsed_s`, and count
+the one-step command delay when comparing a controller with another simulator.
+`physics_clock_alignment.usda` checks both. A hold or coupling barrier can clear
 `physics_dt_s` when it pauses the clock; that sampled delta is not a
 physics-cycle counter. Use elapsed-time conservation to validate completed
 physics cycles. The native physics owner records completion at the end of

@@ -1887,7 +1887,7 @@ pub(crate) struct InitialPhysicsLifecycle<'w, 's> {
         ),
     >,
     scene_roots: Query<'w, 's, (), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-    scene_entities: Query<'w, 's, Entity>,
+    scene_entities: lunco_usd_bevy_scene::SceneMembers<'w, 's>,
     parents: Query<'w, 's, &'static ChildOf>,
     topology_wait_logged: Local<'s, bool>,
     scene_projection_wait_logged: Local<'s, bool>,

@@ -438,6 +438,43 @@ fn live_dataset_scopes(
         .collect())
 }
 
+/// Declare or replace a dataset of an open Twin while it runs (see
+/// [`DatasetRegistry::declare_runtime`]) and route its artifact paths through
+/// the Twin's mount. Returns the dataset id for `RequestDataset`.
+pub fn declare_twin_dataset(
+    world: &mut World,
+    twin: lunco_workspace::TwinId,
+    key: &str,
+    spec: crate::AssetEntry,
+) -> Result<String, String> {
+    let roots = world
+        .get_resource::<lunco_assets_core::TwinRoots>()
+        .ok_or("the Twin asset registry is unavailable")?;
+    let workspace = world
+        .get_resource::<lunco_workspace::WorkspaceResource>()
+        .ok_or("the workspace is unavailable")?;
+    let record = workspace.twin(twin).ok_or("the Twin is closed")?;
+    let authority = roots
+        .mounted_authority_for_logical(&lunco_assets_core::logical_twin_source_identity(record))
+        .map_err(|error| error.to_string())?
+        .ok_or("the Twin is not mounted")?;
+    let scope = live_dataset_scopes(roots, Some(workspace))?
+        .into_iter()
+        .find(|scope| {
+            matches!(scope, DatasetScope::Twin { authority: Some(live), .. } if *live == authority)
+        })
+        .ok_or("the Twin has no dataset scope")?;
+    let mut registry = world
+        .get_resource_mut::<DatasetRegistry>()
+        .ok_or("the dataset registry is unavailable")?;
+    let (id, routes) = registry.declare_runtime(&scope, key, spec)?;
+    world
+        .resource::<lunco_assets_core::TwinRoots>()
+        .replace_asset_routes(&authority, routes)
+        .map_err(|error| error.to_string())?;
+    Ok(id)
+}
+
 fn retire_registry_scope(
     event: On<crate::RetireDatasetScope>,
     provisioning: Option<Res<DatasetProvisioningActive>>,
@@ -704,7 +741,8 @@ fn request_auto_datasets(
 ) {
     for entry in registry.entries() {
         if entry.scope.same_storage(&ready.event().scope)
-            && ((matches!(entry.state, crate::DatasetState::Missing) && entry.spec.fetches_itself())
+            && ((matches!(entry.state, crate::DatasetState::Missing)
+                && entry.spec.fetches_itself())
                 || (matches!(entry.state, crate::DatasetState::Installed) && entry.is_stale()))
         {
             info!("[datasets] fetching '{}' on demand", entry.id);
@@ -765,8 +803,8 @@ mod library_path_tests {
 
     #[test]
     fn only_shared_cache_artifacts_have_a_library_address() {
-        let cache = Path::new("/home/u/.lunco/cache");
-        let shared = library_path(Path::new("/home/u/.lunco/cache/fonts/A.ttf"), cache).unwrap();
+        let cache = Path::new("/home/u/.cache/lunco");
+        let shared = library_path(Path::new("/home/u/.cache/lunco/fonts/A.ttf"), cache).unwrap();
         assert_eq!(shared.to_string(), "lunco://fonts/A.ttf");
         assert!(library_path(Path::new("/twin/.cache/fonts/A.ttf"), cache).is_none());
     }

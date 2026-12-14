@@ -63,8 +63,8 @@ cross-host entry point instead of copying that table into a second source.
 |---|---|---|
 | `twin.toml` | Twin identity and entry-point selection | Physical equations or scene policy |
 | USD (`.usda`) | Parts, transforms, materials, standard physics, topology, ports, and connections | Continuous integration or mission sequencing |
-| Modelica (`.mo`) | Continuous equations, state, energy, and acausal domain networks | USD traversal or tutorial policy |
-| Rhai (`.rhai`) | Scenario policy, commands, sequencing, reusable tools, and authored verdicts | Continuous dynamics or hidden engine state |
+| Modelica (`.mo`) | Every model of the simulated system: continuous equations, sampled step-by-step models, state, energy, and acausal domain networks | USD traversal or tutorial policy |
+| Rhai (`.rhai`) | Scenario policy, parameters, commands, sequencing, display formatting, reusable tools, and authored verdicts | Models with state between steps or physical units, or hidden engine state ([rule](rust-rhai-modelica-boundary/SKILL.md#models-of-the-simulated-system-are-modelica)) |
 | SysML/KerML (`.sysml`, `.kerml`) | Twin-owned requirements, verification cases, and system structure | Full runtime expression execution or automatic USD projection |
 | Rust / Avian / Bevy | Generic engine mechanisms and projections | Product-specific policy that existing Rhai/USD/Modelica contracts can express |
 

@@ -98,6 +98,7 @@ facts.stage     #{ meters_per_unit_authored, fixed_hz, physics_substeps,
                    substep_dt }
 facts.drives[]  #{ path, joint_type, body0, body1, valid, realization,
                    stiffness, damping, max_force }
+facts.armatures[] #{ path, joint_type, armature, valid, error }
 facts.gear_drives[] #{ path, valid, realization, ratio, rest_offset,
                        target_velocity, stiffness, damping, max_force }
 facts.prims[]   #{ path, type, parent, schemas[], attributes[],
@@ -133,6 +134,8 @@ omission is not a stability lint error. The reader's `valid` fact uses the same
 parameter validation as runtime admission. Rhai reports negative gains,
 non-finite targets or gains, and negative or NaN force limits. Omitted limits
 and explicit positive infinity retain the USD unlimited-force default.
+`armatures` lists each authored `physxJoint:armature` in kg m^2 with the
+runtime's own validation: a finite, non-negative value on a revolute joint.
 `gear_drives` similarly comes from the canonical
 `lunco-usd-sim-authoring` reader; its owner integrates valid coefficients
 implicitly, without guessed asset-specific gain caps.
@@ -501,6 +504,7 @@ merely **wrong** — `error` severities join `errors`, everything else joins
 | `joint-drive-invalid-parameters` | error | drive targets or gains are non-finite, or the force limit is negative or NaN |
 | `joint-drive-negative-stiffness` | error | a drive has negative stiffness and injects energy |
 | `joint-drive-negative-damping` | error | a drive has negative damping and injects energy |
+| `joint-armature-invalid` | error | `physxJoint:armature` is negative, non-finite, or authored on a joint other than a revolute; the runtime rejects that joint |
 | `invalid-gear-drive` | error | a `PhysxPhysicsGearJoint` angular drive has values the canonical USD-sim reader refuses to install |
 | `invalid-network-synthesizer` | error | the composed `CollectionAPI:components` members have incompatible domain roles and runtime cannot select an owner |
 | `port-owner-collision` | error, live `RunLint` | one composed entity exposes the same public port name through multiple runtime owners; routing follows registry precedence, so the owners need distinct names |

@@ -389,6 +389,13 @@ fn read_joint_spec_with_policy(
     } else {
         None
     };
+    // `PhysxJointAPI` armature is an inertia: mass times length squared.
+    let armature_name = lunco_usd_avian_contracts::PHYSX_JOINT_ARMATURE;
+    let armature = if view.has_authored_attribute(path, armature_name) {
+        Some(conv.length(conv.length(view.real(path, armature_name)?)))
+    } else {
+        None
+    };
     // A UsdPhysics joint is defined by a FRAME on each body: `physics:localPos0`
     // + `physics:localRot0` on body0, `localPos1` + `localRot1` on body1. The
     // joint constrains those two frames to each other, and `physics:axis` names a
@@ -486,6 +493,7 @@ fn read_joint_spec_with_policy(
         swing_limit,
         drive,
         damping,
+        armature,
         break_limits,
     };
 

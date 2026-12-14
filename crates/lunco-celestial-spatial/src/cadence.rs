@@ -90,6 +90,37 @@ impl SettingsSection for CelestialCadenceSettings {
     }
 }
 
+/// Set the celestial angular error budget for this session, in degrees (any
+/// client or language). It is not persisted; the Settings menu owns the
+/// saved preference. A scene test uses it to run under the production budget,
+/// since the scene runner otherwise solves every frame.
+#[lunco_core::Command(default)]
+pub struct SetCelestialCadence {
+    /// Allowed angular error in degrees; finite and greater than zero.
+    pub tolerance_deg: f64,
+}
+
+#[lunco_core::on_command(SetCelestialCadence)]
+fn on_set_celestial_cadence(
+    trigger: On<SetCelestialCadence>,
+    mut settings: ResMut<CelestialCadenceSettings>,
+) -> Result<lunco_command_contracts::Ack, String> {
+    let next = CelestialCadenceSettings {
+        tolerance_deg: trigger.event().tolerance_deg,
+    };
+    next.validate_section()?;
+    *settings = next;
+    info!(
+        "[celestial] cadence tolerance set to {}°",
+        next.tolerance_deg
+    );
+    Ok(lunco_command_contracts::Ack::new(
+        lunco_command_contracts::OpId::new(),
+    ))
+}
+
+lunco_core::register_commands!(on_set_celestial_cadence);
+
 /// Motion bound used by the shared celestial solve gate.
 ///
 /// The value is assembled from three authoritative owners: the active
@@ -111,18 +142,26 @@ impl Default for CelestialMotionBound {
     }
 }
 
-fn kepler_max_rate_rad_per_day(orbit: &KeplerOrbit, gm: f64) -> f64 {
+fn kepler_max_rate_rad_per_day(
+    orbit: &KeplerOrbit,
+    central: &lunco_celestial::kepler::CentralGravity,
+) -> f64 {
     let a = orbit.elements.semi_major_axis_m;
     let e = orbit.elements.eccentricity;
     if !a.is_finite() || a <= 0.0 || !e.is_finite() || !(0.0..1.0).contains(&e) {
         return f64::INFINITY;
     }
-    if !gm.is_finite() || gm <= 0.0 {
+    if !central.gm.is_finite() || central.gm <= 0.0 {
         return f64::INFINITY;
     }
-    let mean_motion = (gm / a.powi(3)).sqrt();
+    // The fastest angular motion is at periapsis; J2 adds the turning of the
+    // periapsis and of the orbit plane on top of it.
+    let rates = orbit.elements.secular_rates(central);
     let periapsis_factor = (1.0 + e).sqrt() / (1.0 - e).powf(1.5);
-    mean_motion * periapsis_factor * 86_400.0
+    (rates.mean_anomaly_rad_s.abs() * periapsis_factor
+        + rates.arg_periapsis_rad_s.abs()
+        + rates.raan_rad_s.abs())
+        * 86_400.0
 }
 
 /// Rebuild the bound after the motion model or celestial inputs change.
@@ -145,7 +184,8 @@ pub fn refresh_motion_bound(
             maximum_rate = f64::INFINITY;
             break;
         };
-        maximum_rate = maximum_rate.max(kepler_max_rate_rad_per_day(orbit, body.gm));
+        maximum_rate =
+            maximum_rate.max(kepler_max_rate_rad_per_day(orbit, &body.central_gravity()));
     }
 
     if !maximum_rate.is_finite() {
@@ -517,8 +557,36 @@ mod tests {
                 ..default()
             },
         };
-        let rate = kepler_max_rate_rad_per_day(&orbit, 3.986004418e14);
+        let two_body = lunco_celestial::kepler::CentralGravity {
+            gm: 3.986004418e14,
+            j2: None,
+        };
+        let rate = kepler_max_rate_rad_per_day(&orbit, &two_body);
         let mean = (3.986004418e14 / orbit.elements.semi_major_axis_m.powi(3)).sqrt() * 86_400.0;
         assert!(rate > mean, "periapsis rate must bound mean motion");
+    }
+
+    #[test]
+    fn kepler_rate_bound_includes_the_j2_drift() {
+        let orbit = lunco_celestial::KeplerOrbit {
+            body: lunco_celestial::ephemeris_id::EARTH,
+            elements: lunco_celestial::KeplerianElements {
+                semi_major_axis_m: 6_921_000.0,
+                inclination_deg: 97.6,
+                ..default()
+            },
+        };
+        let earth = lunco_celestial::registry::CelestialBodyRegistry::default_system()
+            .get(lunco_celestial::ephemeris_id::EARTH)
+            .unwrap()
+            .central_gravity();
+        let rates = orbit.elements.secular_rates(&earth);
+        let rate = kepler_max_rate_rad_per_day(&orbit, &earth);
+        let expected = (rates.mean_anomaly_rad_s.abs()
+            + rates.arg_periapsis_rad_s.abs()
+            + rates.raan_rad_s.abs())
+            * 86_400.0;
+        assert!((rate - expected).abs() < 1e-12, "{rate} vs {expected}");
+        assert!(rates.raan_rad_s != 0.0);
     }
 }

@@ -323,7 +323,7 @@ pub fn update_solar_poses(
                     };
                     let body_inertial = Pos::<BodyInertial>::at_body(
                         orbit.body,
-                        orbit.elements.position_bevy_m(desc.gm, jd),
+                        orbit.elements.position_bevy_m(&desc.central_gravity(), jd),
                     );
                     let Some(solar) = tree.body_inertial_to_solar(body_inertial) else {
                         continue;

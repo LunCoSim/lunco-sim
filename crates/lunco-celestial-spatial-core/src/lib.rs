@@ -29,6 +29,6 @@ pub use surface_frame::{
     surface_axes_in_grid,
 };
 pub use surface_pose::{
-    BodyFixedPosition, SitePosition, SurfacePose, SurfacePoseQuery, resolve_surface_pose,
+    BodyFixedPosition, SitePose, SitePosition, SurfacePose, SurfacePoseQuery, resolve_surface_pose,
 };
 pub use tracking::SolarTracked;

@@ -133,7 +133,7 @@ simulation. Choose the owner by what the value is:
 | State | Owner | API |
 |---|---|---|
 | Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
-| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm` |
+| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source |
 | Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
 | A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
@@ -548,11 +548,16 @@ own surface test before a Twin relies on it.
   `font-size`. `font-size` takes `px`, `rem`, `vw`, `vh`, `vmin` and `vmax`,
   not `em` or `%` (the parser reports "Dimension 'em' is not supported by
   FontSize").
-- **Math:** `calc()`, `min()`, `max()` and `clamp()` work when every term has
-  the same unit, for example `clamp(160px, 300px, 240px)` or
-  `calc(25% + 25%)`. Mixed units such as `calc(100% - 20px)` or
-  `clamp(100px, 50%, 240px)` are rejected with "Cannot convert calc expression
-  to final type", and the property keeps its earlier value.
+- **Math:** `calc()`, `min()`, `max()` and `clamp()` work in box lengths
+  (`width`, `height`, `min-`/`max-` sizes, `margin`, `padding`, `border`,
+  insets, `gap`, `flex-basis`), also with mixed units such as
+  `calc(100% - 4rem)`, `min(40%, 40rem)` or `clamp(1rem, 5vh, 3rem)`: layout
+  resolves them against the same basis as a percentage, so they follow the
+  window. `round()`, `sqrt()`, `pow()`, `log()` and `exp()` need one unit; a
+  term in a unit that is not a length (`ch`) fails the stylesheet, reported as
+  a `stylesheet-invalid` surface diagnostic. A calculated
+  length switches at the end of a transition instead of interpolating.
+  `font-size` takes no mixed units. `runtime_ui_theme_sizes` is the gate.
 - **Media queries:** `@media` on `min-width`/`max-width` and
   `min-height`/`max-height` in logical px, `min-aspect-ratio`,
   `min-resolution` and `prefers-color-scheme`. The viewport is the window in
@@ -881,10 +886,10 @@ dataset lifecycle transitions and verify Twin replacement retires the scope.
 ## Current non-goals
 
 Do not assume support for browser DOM APIs, JavaScript, form submission or
-validation beyond the [form contract](#forms), rich text editing, sliders or
-select inputs, virtualised lists, screen-reader conformance, arbitrary web
+validation beyond the [form contract](#forms), rich text editing, sliders, calendar
+date pickers (offer dates as `<select>`/`<choice>` rows), virtualised lists, screen-reader conformance, arbitrary web
 CSS, `!important`, global stylesheets, font fallback chains, `var()`
-fallbacks, or mixed-unit `calc()`. Add a deliberate engine/runtime contract and
+fallbacks, or mixed-unit `font-size`. Add a deliberate engine/runtime contract and
 tests before expanding the surface language.
 
 For docked engineering task layouts, use the workbench perspective hooks rather

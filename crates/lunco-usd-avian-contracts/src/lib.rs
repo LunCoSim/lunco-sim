@@ -239,9 +239,38 @@ pub struct PendingUsdJoint {
     pub drive: Option<JointDrive>,
     /// Authored passive relative-velocity damping, when present.
     pub damping: Option<JointDamping>,
+    /// Authored `physxJoint:armature`, the reflected rotor inertia about the
+    /// joint axis, in kg m^2 after stage length units are normalized.
+    pub armature: Option<f64>,
     /// `physics:breakForce` (N) and `physics:breakTorque` (N m); infinite means
     /// the joint never breaks in that sense.
     pub break_limits: (f64, f64),
+}
+
+/// The attribute that carries a joint's armature (`PhysxJointAPI`).
+pub const PHYSX_JOINT_ARMATURE: &str = "physxJoint:armature";
+
+impl PendingUsdJoint {
+    /// The armature the revolute solve receives. An unauthored armature is
+    /// zero, the schema default. Only a revolute joint carries a rotor, and its
+    /// armature must be finite, non-negative and representable by the solver.
+    pub fn armature(&self) -> Result<f32, String> {
+        let Some(armature) = self.armature else {
+            return Ok(0.0);
+        };
+        if self.joint_type != "PhysicsRevoluteJoint" {
+            return Err(format!(
+                "{PHYSX_JOINT_ARMATURE} is supported on PhysicsRevoluteJoint only, not {}",
+                self.joint_type
+            ));
+        }
+        if !(armature.is_finite() && armature >= 0.0 && armature <= f64::from(f32::MAX)) {
+            return Err(format!(
+                "{PHYSX_JOINT_ARMATURE}={armature:?} must be finite and non-negative (kg m^2)"
+            ));
+        }
+        Ok(armature as f32)
+    }
 }
 
 /// A `UsdPhysicsDriveAPI` drive after USD units have been normalized.

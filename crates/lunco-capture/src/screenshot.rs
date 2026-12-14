@@ -80,6 +80,141 @@ pub struct CaptureScreenshot {
     pub region: Vec<u32>,
 }
 
+/// Measure the brightness of the rendered window, or of a region of it, so a
+/// test can judge what a camera actually shows.
+///
+/// The frame is read back from the GPU after this command returns. The result
+/// arrives as the event `viewport.image.measured` with `request`, `width`,
+/// `height`, `mean_luma`, `max_luma`, `lit_count`, `lit_fraction` and, when
+/// any pixel is lit, `lit_bbox` (`[x, y, w, h]` within the region). A failed
+/// measurement publishes `viewport.image.failed` with `request` and `error`.
+/// Luma is display-referred Rec. 709 of the sRGB-encoded pixels, in `0..=1`.
+/// One capture of the window runs at a time; a request made while another is
+/// pending is refused.
+#[Command(default)]
+pub struct MeasureScreenshot {
+    /// Optional region `[x, y, w, h]` in physical pixels. Empty measures the
+    /// whole frame; a region outside the frame fails the measurement.
+    pub region: Vec<u32>,
+    /// A pixel is lit when its luma exceeds this; strictly between 0 and 1.
+    pub threshold: f64,
+    /// Caller token echoed in the result event.
+    pub request: String,
+}
+
+#[on_command(MeasureScreenshot)]
+fn on_measure_screenshot(
+    trigger: On<MeasureScreenshot>,
+    capture_target: Option<Res<OfflineCaptureTarget>>,
+    recording: Res<OfflineRecordingState>,
+    pending_recording: Option<Res<PendingShotStart>>,
+    pending_captures: Query<(), Or<(With<PendingCapture>, With<PendingTextureReadback>)>>,
+    mut commands: Commands,
+) -> Result<Ack, Reject> {
+    let cmd = trigger.event();
+    if recording.active || pending_recording.is_some() {
+        return Err(Reject::InvalidOp(
+            "MeasureScreenshot is unavailable while offline recording owns the capture target"
+                .into(),
+        ));
+    }
+    // The renderer takes one capture of a target per frame and drops the rest.
+    if !pending_captures.is_empty() {
+        return Err(Reject::InvalidOp(
+            "another capture of the window is pending; measure after its result".into(),
+        ));
+    }
+    if !(cmd.threshold > 0.0 && cmd.threshold < 1.0) {
+        return Err(Reject::InvalidOp(format!(
+            "threshold must lie strictly between 0 and 1, got {}",
+            cmd.threshold
+        )));
+    }
+    let region = match cmd.region.as_slice() {
+        [] => None,
+        [_, _, 0, _] | [_, _, _, 0] => {
+            return Err(Reject::InvalidOp(
+                "region width and height must be positive".into(),
+            ));
+        }
+        [x, y, w, h] => Some((*x, *y, *w, *h)),
+        other => {
+            return Err(Reject::InvalidOp(format!(
+                "region takes [x, y, w, h], got {} values",
+                other.len()
+            )));
+        }
+    };
+    let request = PendingCapture {
+        correlation_id: None,
+        completion_correlation_id: None,
+        save_path: None,
+        region,
+        evidence: None,
+        measure: Some(MeasureRequest {
+            request: cmd.request.clone(),
+            threshold: cmd.threshold,
+        }),
+    };
+    if let Some(target) = capture_target {
+        queue_texture_readback(&mut commands, target.0.clone(), request);
+    } else {
+        commands.spawn((
+            lunco_core::SceneOwned,
+            Screenshot::primary_window(),
+            request,
+        ));
+    }
+    Ok(Ack::new(OpId::new()))
+}
+
+/// Publish a measurement result, or its failure, as a typed event.
+fn publish_measure(
+    commands: &mut Commands,
+    measure: &MeasureRequest,
+    result: Result<crate::image_measure::ImageMeasure, String>,
+) {
+    use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue as V};
+    let mut data = std::collections::BTreeMap::from([(
+        "request".to_owned(),
+        V::String(measure.request.clone()),
+    )]);
+    let (name, severity) = match result {
+        Ok(m) => {
+            // Counts are published as signed integers, the scripting
+            // integer type; frame sizes stay far below `i64::MAX`.
+            let int = |v: u64| V::I64(i64::try_from(v).unwrap_or(i64::MAX));
+            data.insert("width".into(), int(m.width.into()));
+            data.insert("height".into(), int(m.height.into()));
+            data.insert("mean_luma".into(), V::F64(m.mean_luma));
+            data.insert("max_luma".into(), V::F64(m.max_luma));
+            data.insert("lit_count".into(), int(m.lit_count));
+            data.insert("lit_fraction".into(), V::F64(m.lit_fraction));
+            if let Some(bbox) = m.lit_bbox {
+                data.insert(
+                    "lit_bbox".into(),
+                    V::Array(bbox.iter().map(|v| int((*v).into())).collect()),
+                );
+            }
+            ("viewport.image.measured", Severity::Info)
+        }
+        Err(error) => {
+            warn!("[measure] {error}");
+            data.insert("error".into(), V::String(error));
+            ("viewport.image.failed", Severity::Error)
+        }
+    };
+    commands.trigger(TelemetryEvent {
+        name: name.into(),
+        source: 0,
+        severity,
+        data: V::Map(data),
+        timestamp: 0.0,
+        sim_secs: 0.0,
+        sim_tick: 0,
+    });
+}
+
 /// Install the screenshot backend. Hosts add this plugin when they expose the
 /// screenshot command surface, whether their rendered target is 3D or egui-only.
 pub struct ScreenshotPlugin;
@@ -182,6 +317,15 @@ struct PendingCapture {
     save_path: Option<String>,
     region: Option<(u32, u32, u32, u32)>,
     evidence: Option<FeedEvidence>,
+    /// Measure the frame and publish its brightness instead of saving it.
+    measure: Option<MeasureRequest>,
+}
+
+/// A `MeasureScreenshot` request travelling with its readback.
+#[derive(Debug, Clone)]
+struct MeasureRequest {
+    request: String,
+    threshold: f64,
 }
 
 /// Exact feed and caller token travel with the readback, including scene retirement.
@@ -270,6 +414,7 @@ fn on_capture_camera_feed(
                             source,
                             request: cmd.request.clone(),
                         }),
+                        measure: None,
                     },
                 },
             ));
@@ -423,6 +568,7 @@ fn on_capture_screenshot(
             save_path: Some(path),
             region,
             evidence: None,
+            measure: None,
         }
     } else {
         PendingCapture {
@@ -431,6 +577,7 @@ fn on_capture_screenshot(
             save_path: None,
             region,
             evidence: None,
+            measure: None,
         }
     };
 
@@ -555,6 +702,7 @@ fn forward_texture_readback(
 
 register_commands!(
     on_capture_screenshot,
+    on_measure_screenshot,
     on_capture_from_camera,
     on_capture_camera_feed,
     on_start_offline_recording,
@@ -577,6 +725,35 @@ fn deliver_screenshot(
     let completion_correlation_id = pending.completion_correlation_id.take();
     let save_path = pending.save_path.clone();
     let region = pending.region;
+
+    if let Some(measure) = pending.measure.take() {
+        let result = event
+            .image
+            .clone()
+            .try_into_dynamic()
+            .map_err(|_| "captured image could not be converted".to_owned())
+            .and_then(|image| match region {
+                None => Ok(image),
+                Some((x, y, w, h)) => {
+                    let fits = x.checked_add(w).is_some_and(|r| r <= image.width())
+                        && y.checked_add(h).is_some_and(|b| b <= image.height());
+                    if fits {
+                        Ok(image.crop_imm(x, y, w, h))
+                    } else {
+                        Err(format!(
+                            "region [{x}, {y}, {w}, {h}] lies outside the {}x{} frame",
+                            image.width(),
+                            image.height()
+                        ))
+                    }
+                }
+            })
+            .and_then(|image| {
+                crate::image_measure::measure_luma(&image.to_rgba8(), measure.threshold)
+            });
+        publish_measure(&mut commands, &measure, result);
+        return;
+    }
 
     let Ok(mut dyn_img) = event.image.clone().try_into_dynamic() else {
         error!("[screenshot] failed to convert the captured image");
@@ -755,6 +932,7 @@ fn on_capture_from_camera(
         save_path: Some(path),
         region: None,
         evidence: None,
+        measure: None,
     };
     let viewport_camera = viewport.as_deref().and_then(|v| v.active_camera);
     let camera_entity = match target {
