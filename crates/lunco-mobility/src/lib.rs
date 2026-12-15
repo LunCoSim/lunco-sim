@@ -44,6 +44,8 @@ mod raycast_travel;
 mod sensing;
 mod soil_modelica;
 mod soil_tire;
+pub mod support_contacts;
+pub mod wheel_axle;
 mod wheel_spin;
 pub use jointed_tire::{JointedWheelTire, apply_jointed_tire_forces};
 pub use soil_tire::{SoilSideForceCurve, SoilSurfaces, WheelForceSample};
@@ -285,6 +287,19 @@ impl Plugin for LunCoMobilityPlugin {
             cast_wheel_ray_hits_parallel
                 .after(SpatialQuerySystems)
                 .in_set(WheelRaycastResultsSet)
+                .run_if(any_with_component::<WheelRaycast>),
+        )
+        // Publish each raycast wheel's axle state from this tick's spin and
+        // the rays cast against the stepped bodies, before the snapshot, and
+        // pose this World's wheel visuals from it.
+        .add_systems(
+            FixedPostUpdate,
+            (
+                wheel_axle::publish_wheel_axle,
+                wheel_axle::pose_wheel_visuals,
+            )
+                .chain()
+                .after(WheelRaycastResultsSet)
                 .run_if(any_with_component::<WheelRaycast>),
         );
 
@@ -2799,20 +2814,6 @@ impl Default for WheelRaycast {
 }
 
 impl WheelRaycast {
-    /// The tire's local roll about its axle as a quaternion.
-    ///
-    /// This is the single source of truth for the wheel's rotation — the visual
-    /// mesh is rebuilt from it each tick, and any other system (telemetry,
-    /// odometry, networking, a drivetrain model) can read the same orientation
-    /// without inspecting the render transform. Built fresh from the wrapped
-    /// `spin_angle`, so it never accumulates floating-point drift and is
-    /// continuous across the 2π wrap (a 2π quaternion is identity).
-    #[inline]
-    pub fn spin_quat(&self) -> Quat {
-        let axle = self.axle_axis.as_vec3();
-        Quat::from_axis_angle(axle, -(self.spin_angle as f32))
-    }
-
     /// The tire's angular velocity about its axle in rad/s (signed: positive is
     /// forward roll). Real physical state — e.g. wheel-encoder odometry can
     /// integrate ground distance as `spin_velocity * wheel_radius`.

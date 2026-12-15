@@ -32,6 +32,7 @@
 //! share a file stem, the catalog keeps both and suffixes the later ID with its
 //! source path.
 
+mod body_drag;
 pub mod commands;
 mod environment_light;
 pub mod scene_view;

@@ -36,7 +36,7 @@ lunco_hooks::declare_hook! {
 }
 
 /// Reset scene-owned runtime state while keeping the mounted source and Twin open.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ResetSceneRuntime {}
 
 #[on_command(ResetSceneRuntime)]
@@ -123,6 +123,7 @@ fn incomplete_composition_runtime_context(
 }
 
 pub(crate) fn evaluate_incomplete_composition_policy(
+    hooks: &lunco_hooks::HookRegistry,
     path: &str,
     diagnostics: &[lunco_usd_compose::recipe::StageDependencyDiagnostic],
     coordinator: &SceneTransitionCoordinator,
@@ -160,10 +161,10 @@ pub(crate) fn evaluate_incomplete_composition_policy(
         ),
         ("missing_dependencies", missing_dependencies),
     ]);
-    let result =
-        lunco_hooks::invoke_with_context(INCOMPLETE_COMPOSITION_POLICY_HOOK, &[facts], context)
-            .ok_or_else(|| "required Rhai policy is unavailable".to_owned())?
-            .map_err(|error| stable_source_detail(&error.to_string(), roots))?;
+    let result = hooks
+        .invoke_with_context(INCOMPLETE_COMPOSITION_POLICY_HOOK, &[facts], context)
+        .ok_or_else(|| "required Rhai policy is unavailable".to_owned())?
+        .map_err(|error| stable_source_detail(&error.to_string(), roots))?;
     incomplete_composition_decision(&result)
         .map_err(|error| format!("malformed policy result: {error}"))
 }
@@ -313,6 +314,7 @@ fn publish_failed_scene_stage_outcomes(
 /// Close the scene transaction from one explicit stage outcome.
 fn record_scene_load_terminal_outcome(
     mut outcomes: MessageReader<SceneStageAssetOutcome>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     in_flight: Option<Res<SceneLoadInFlight>>,
     coordinator: Res<SceneTransitionCoordinator>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
@@ -487,6 +489,7 @@ fn record_scene_load_terminal_outcome(
         .unwrap_or_default();
     if !missing_dependencies.is_empty() {
         let admission_error = match evaluate_incomplete_composition_policy(
+            &hooks,
             &g.path,
             missing_dependencies,
             &coordinator,
@@ -598,7 +601,7 @@ pub(crate) fn install_scene_lifecycle(app: &mut App) {
 /// independent API/editor documents remain open until their explicit close.
 /// Without these ownership boundaries, repeated reloads accumulate stale
 /// workers or make an unrelated interactive document disappear.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct LoadScene {
     /// Root-qualified USD address (`lunco://…` or stable
     /// `twin://<source-identity>/…`). Internal mount authorities are rejected;
@@ -626,7 +629,7 @@ pub struct LoadScene {
 /// the current scene mounted. On success, the stage asset is force-reloaded and
 /// the same root prim is projected again. Use [`ResetSceneRuntime`] to restart
 /// scene-owned runtime state from the already mounted stage without reading disk.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RestartScene {
     /// Discard the active file document's authored and runtime layers before
     /// remounting. Callers must obtain explicit user consent first.
@@ -741,7 +744,7 @@ pub(crate) fn execute_admitted_runtime_reset(
 /// previously loaded scene. (`LoadScene` does this same clear *before*
 /// loading its new scene.) Also useful standalone over the API / MCP as
 /// a "clear the world" verb.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ClearScene {}
 
 #[on_command(ClearScene)]
@@ -1405,6 +1408,7 @@ mod tests {
             let stage_id = stage_handle.id();
             let mut app = App::new();
             app.init_resource::<SceneTransitionCoordinator>()
+                .init_resource::<lunco_hooks::HookRegistry>()
                 .init_resource::<lunco_core::RuntimeFaults>()
                 .init_resource::<lunco_core::SceneMountState>()
                 .init_resource::<CompletedTransitions>()
@@ -1525,7 +1529,8 @@ mod tests {
         let transition = SceneTransition::load("scene.usda", "/World");
         let stage_id = Handle::<UsdStageAsset>::default().id();
         let mut app = App::new();
-        app.init_resource::<SceneTransitionCoordinator>();
+        app.init_resource::<SceneTransitionCoordinator>()
+            .init_resource::<lunco_hooks::HookRegistry>();
         install_scene_lifecycle(&mut app);
         app.init_resource::<CompletedTransitions>()
             .add_observer(on_scene_transition_completed)
@@ -1578,7 +1583,8 @@ mod tests {
         let transition = SceneTransition::load("scene.usda", "/World");
         let stage_id = Handle::<UsdStageAsset>::default().id();
         let mut app = App::new();
-        app.init_resource::<SceneTransitionCoordinator>();
+        app.init_resource::<SceneTransitionCoordinator>()
+            .init_resource::<lunco_hooks::HookRegistry>();
         install_scene_lifecycle(&mut app);
         app.init_resource::<CompletedTransitions>()
             .add_observer(on_scene_transition_completed)
@@ -1752,7 +1758,8 @@ mod tests {
         let first_id = SceneTransitionCoordinator::default().start(first.clone());
         let second = SceneTransitionRequest::load("second.usda", "/World");
         let mut app = App::new();
-        app.init_resource::<SceneTransitionCoordinator>();
+        app.init_resource::<SceneTransitionCoordinator>()
+            .init_resource::<lunco_hooks::HookRegistry>();
         install_scene_lifecycle(&mut app);
         app.init_resource::<ProjectionFrameQueued>()
             .init_resource::<AdmittedRequests>()

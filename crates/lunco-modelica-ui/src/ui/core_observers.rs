@@ -14,6 +14,20 @@ use lunco_viz::{SignalRef, SignalRegistry, VisualizationRegistry};
 
 use lunco_assets_runtime::library::{LibraryLoadPhase, LibraryLoadState};
 
+/// Per-document playback entity: holds the latest completed run's
+/// time-series in `SignalRegistry` so canvas plot tiles can resolve
+/// `(entity, path)` lookups without a live cosim entity.
+///
+/// One playback entity per doc, refilled in place each time a run finishes.
+/// When live cosim is active for the same doc, the live entity wins in
+/// `doc_to_entity`. This is view state of the World that draws the plots: the
+/// map resets with the scene, publishers tag its entities `SceneOwned`, and
+/// document closure releases its playback while run history survives.
+#[derive(Resource, Default)]
+pub struct PlaybackEntities(pub std::collections::HashMap<lunco_doc::DocumentId, Entity>);
+
+impl lunco_core::SceneResource for PlaybackEntities {}
+
 const SOURCE_LIBRARY_STATUS: &str = "source-library";
 
 /// Watch [`LibraryLoadState`] and translate transitions / progress ticks into
@@ -233,18 +247,6 @@ pub fn mirror_source_roots_to_status_bus(
     }
 }
 
-/// Feed workspace focus into the core [`crate::engine_resource::ParsePacing`]
-/// hints that `drive_engine_sync` reads. The core parse scheduler consumes the
-/// active-tab priority hint without ever naming the UI
-/// resources. Ordered `.before(drive_engine_sync)` so the hints are fresh for
-/// this frame's parse decisions.
-pub fn feed_parse_pacing(
-    mut pacing: ResMut<crate::engine_resource::ParsePacing>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-) {
-    pacing.active_document = workspace.as_deref().and_then(|ws| ws.active_document);
-}
-
 /// Reactive UI: project terminal experiment-run events into the UI surfaces.
 /// The core `drain_pending_handles` writes results/status into the registry and
 /// emits the lifecycle messages; this observer renders them — console lines for
@@ -261,7 +263,7 @@ pub fn project_run_results_to_ui(
     mut ev_cancelled: MessageReader<lunco_experiments::RunCancelled>,
     registry: Res<lunco_experiments::ExperimentRegistry>,
     sources: Res<lunco_experiments::ExperimentOrigins>,
-    mut playback: ResMut<lunco_modelica_runner::PlaybackEntities>,
+    mut playback: ResMut<crate::ui::core_observers::PlaybackEntities>,
     mut console: Option<ResMut<LogBuffer>>,
     mut plot_states: Option<ResMut<lunco_experiments_ui::PlotPanelStates>>,
     active_plot: Option<Res<lunco_experiments_ui::ActivePlot>>,
@@ -322,7 +324,10 @@ pub fn project_run_results_to_ui(
                 .copied()
                 .unwrap_or_default()
                 .or_default(crate::ui::viz::DEFAULT_MODELICA_GRAPH);
-            states.sync_twin(viz, &crate::ui::doc_pin::twin_id_for_doc(source.document));
+            states.sync_twin(
+                viz,
+                &lunco_modelica_core::sim_target::twin_id_for_doc(source.document),
+            );
             let entry = states.entry(viz);
             entry.visible_experiments.insert(run_id);
             if entry.picked_vars.is_empty() {
@@ -446,7 +451,7 @@ pub fn retire_closed_document_playback(
 
 fn retire_document_playback(world: &mut World, document: lunco_doc::DocumentId) {
     let Some(entity) = world
-        .resource_mut::<lunco_modelica_runner::PlaybackEntities>()
+        .resource_mut::<crate::ui::core_observers::PlaybackEntities>()
         .0
         .remove(&document)
     else {
@@ -467,7 +472,7 @@ fn queue_retire_runtime_projection(
     // Apply after earlier playback spawn/attribution commands have committed.
     commands.queue(move |world: &mut World| {
         let retired: Vec<_> = world
-            .resource::<lunco_modelica_runner::PlaybackEntities>()
+            .resource::<crate::ui::core_observers::PlaybackEntities>()
             .0
             .iter()
             .filter_map(|(document, entity)| {
@@ -497,23 +502,12 @@ fn queue_retire_runtime_projection(
                     .map(|source| source.document),
             );
         }
-        let mut cancelled_duplicates = Vec::new();
         if let Some(mut openings) =
             world.get_resource_mut::<crate::ui::document_openings::DocumentOpenings>()
         {
             for document in &closed_documents {
-                if matches!(
-                    openings.cancel(*document),
-                    Some(crate::ui::document_openings::OpeningState::Duplicate(_))
-                ) {
-                    cancelled_duplicates.push(*document);
-                }
+                openings.cancel(*document);
             }
-        }
-        for document in cancelled_duplicates {
-            crate::ui::panels::canvas_diagram::loads::retire_duplicate_placeholder_in(
-                world, document,
-            );
         }
         if let Some(mut pins) = world.get_resource_mut::<crate::ui::doc_pin::DocPinState>() {
             for document in &closed_documents {
@@ -536,7 +530,7 @@ fn queue_retire_runtime_projection(
                 states.forget_experiment(run);
             }
             for document in &closed_documents {
-                states.forget_scope(&crate::ui::doc_pin::twin_id_for_doc(*document));
+                states.forget_scope(&lunco_modelica_core::sim_target::twin_id_for_doc(*document));
             }
         }
         for (document, _) in retired {
@@ -562,7 +556,7 @@ mod tests {
 
     #[test]
     fn closed_twin_retires_only_its_playback_projection() {
-        use lunco_modelica_runner::PlaybackEntities;
+        use super::PlaybackEntities;
         use lunco_workspace::PinnedDocumentRuntimeOwner;
         let mut app = App::new();
         app.init_resource::<PlaybackEntities>()
@@ -614,10 +608,13 @@ mod tests {
                 .resource_mut::<lunco_experiments_ui::PlotPanelStates>();
             states.sync_twin(
                 viz,
-                &crate::ui::doc_pin::twin_id_for_doc(lunco_doc::DocumentId::new(2)),
+                &lunco_modelica_core::sim_target::twin_id_for_doc(lunco_doc::DocumentId::new(2)),
             );
             states.set_var(viz, "other_owner".into(), true);
-            states.sync_twin(viz, &crate::ui::doc_pin::twin_id_for_doc(closed_document));
+            states.sync_twin(
+                viz,
+                &lunco_modelica_core::sim_target::twin_id_for_doc(closed_document),
+            );
             states.set_var(viz, "closed_owner".into(), true);
         }
         app.world_mut().trigger(lunco_workspace::TwinClosed {
@@ -649,10 +646,13 @@ mod tests {
         assert!(states.get(viz).is_none());
         states.sync_twin(
             viz,
-            &crate::ui::doc_pin::twin_id_for_doc(lunco_doc::DocumentId::new(2)),
+            &lunco_modelica_core::sim_target::twin_id_for_doc(lunco_doc::DocumentId::new(2)),
         );
         assert!(states.picked(viz).contains("other_owner"));
-        states.sync_twin(viz, &crate::ui::doc_pin::twin_id_for_doc(closed_document));
+        states.sync_twin(
+            viz,
+            &lunco_modelica_core::sim_target::twin_id_for_doc(closed_document),
+        );
         assert!(states.picked(viz).is_empty());
     }
 

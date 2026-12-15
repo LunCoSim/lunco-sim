@@ -165,8 +165,21 @@ pub(crate) fn run() -> u8 {
         lunco_luncosim_core::PRODUCT_VERSION,
     );
 
-    let preflight =
-        lunco_scene_validation::validate::validate_twin(&twin.root.to_string_lossy(), "warn");
+    // Preflight runs without an application, with the same authored policies
+    // as `luncosim --validate <dir>`.
+    let hooks = match lunco_scripting_rhai_world::policy::load_preflight_hooks() {
+        Ok(hooks) => hooks,
+        Err(error) => {
+            eprintln!("cannot load application policies: {error}");
+            return 1;
+        }
+    };
+    let preflight = lunco_scene_validation::validate::validate_twin(
+        &hooks,
+        &lunco_tools::ToolRegistry::default(),
+        &twin.root.to_string_lossy(),
+        "warn",
+    );
     println!(
         "  {}  preflight  ValidateTwin ({} scenes)",
         if preflight.ok { "PASS" } else { "FAIL" },

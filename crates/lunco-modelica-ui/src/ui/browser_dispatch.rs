@@ -77,8 +77,7 @@ pub fn drain_browser_actions(world: &mut World) {
                 // by their owning browser section, so they never become an
                 // empty Modelica tab.
                 let class = crate::class_ref::ClassRef::user_file(abs, Vec::<String>::new());
-                let admission = crate::ui::panels::package_browser::capture_file_admission(world);
-                crate::ui::panels::package_browser::open_class(world, class, false, admission);
+                crate::ui::panels::package_browser::open_class(world, class, false);
             }
             BrowserAction::OpenModelicaClass {
                 relative_path,
@@ -94,8 +93,7 @@ pub fn drain_browser_actions(world: &mut World) {
                 let abs = root.join(&relative_path);
                 let qualified_parts = lunco_modelica_ast::modelica_path_parts(&qualified_path);
                 let class = crate::class_ref::ClassRef::user_file(abs, qualified_parts);
-                let admission = crate::ui::panels::package_browser::capture_file_admission(world);
-                crate::ui::panels::package_browser::open_class(world, class, false, admission);
+                crate::ui::panels::package_browser::open_class(world, class, false);
             }
             BrowserAction::OpenLoadedClass {
                 doc_id,

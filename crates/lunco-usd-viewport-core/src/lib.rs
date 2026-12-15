@@ -1213,7 +1213,7 @@ pub fn selected_entity_in_preview(
 }
 
 /// Opens one document-backed USD preview session.
-#[Command]
+#[Command(window)]
 pub struct OpenUsdPreview {
     /// Stable preview identity.
     pub preview: UsdPreviewId,
@@ -1224,14 +1224,14 @@ pub struct OpenUsdPreview {
 }
 
 /// Focuses an existing preview session.
-#[Command]
+#[Command(window)]
 pub struct FocusUsdPreview {
     /// Preview session to focus.
     pub preview: UsdPreviewId,
 }
 
 /// Opens another presentation view over an existing session.
-#[Command]
+#[Command(window)]
 pub struct OpenUsdPreviewView {
     /// Parent preview session.
     pub preview: UsdPreviewId,
@@ -1240,28 +1240,28 @@ pub struct OpenUsdPreviewView {
 }
 
 /// Focuses one presentation view.
-#[Command]
+#[Command(window)]
 pub struct FocusUsdPreviewView {
     /// View to focus.
     pub view: UsdPreviewViewId,
 }
 
 /// Closes one presentation view.
-#[Command]
+#[Command(window)]
 pub struct CloseUsdPreviewView {
     /// View to close.
     pub view: UsdPreviewViewId,
 }
 
 /// Closes one preview session and all its views.
-#[Command]
+#[Command(window)]
 pub struct CloseUsdPreview {
     /// Preview session to close.
     pub preview: UsdPreviewId,
 }
 
 /// Changes a view's presentation mode.
-#[Command]
+#[Command(window)]
 pub struct SetUsdPreviewViewMode {
     /// View to update.
     pub view: UsdPreviewViewId,
@@ -1270,7 +1270,7 @@ pub struct SetUsdPreviewViewMode {
 }
 
 /// Changes the text layer displayed by a view.
-#[Command]
+#[Command(window)]
 pub struct SetUsdPreviewTextLayer {
     /// View to update.
     pub view: UsdPreviewViewId,
@@ -1279,7 +1279,7 @@ pub struct SetUsdPreviewTextLayer {
 }
 
 /// Changes a view-only presentation projection.
-#[Command]
+#[Command(window)]
 pub struct SetUsdPreviewProjection {
     /// View to update.
     pub view: UsdPreviewViewId,
@@ -1288,14 +1288,14 @@ pub struct SetUsdPreviewProjection {
 }
 
 /// Frames one view around its projected stage.
-#[Command]
+#[Command(window)]
 pub struct FrameUsdPreviewView {
     /// View to frame.
     pub view: UsdPreviewViewId,
 }
 
 /// Frames one view around an exact composed prim path.
-#[Command]
+#[Command(window)]
 pub struct FrameUsdPreviewSelection {
     /// Parent preview session.
     pub preview: UsdPreviewId,
@@ -1306,14 +1306,14 @@ pub struct FrameUsdPreviewSelection {
 }
 
 /// Restores a view's default presentation pose and frames it.
-#[Command]
+#[Command(window)]
 pub struct ResetUsdPreviewView {
     /// View to reset.
     pub view: UsdPreviewViewId,
 }
 
 /// Pans one view in logical screen points.
-#[Command]
+#[Command(window)]
 pub struct PanUsdPreviewView {
     /// View to pan.
     pub view: UsdPreviewViewId,
@@ -1322,7 +1322,7 @@ pub struct PanUsdPreviewView {
 }
 
 /// Zooms one view by a positive multiplicative factor.
-#[Command]
+#[Command(window)]
 pub struct ZoomUsdPreviewView {
     /// View to zoom.
     pub view: UsdPreviewViewId,
@@ -1391,7 +1391,7 @@ impl SettingsSection for UsdInspectionSettings {
 }
 
 /// Saves a view's current presentation pose under a settings name.
-#[Command]
+#[Command(window)]
 pub struct SaveUsdInspectionPreset {
     /// View to snapshot.
     pub view: UsdPreviewViewId,
@@ -1400,7 +1400,7 @@ pub struct SaveUsdInspectionPreset {
 }
 
 /// Applies a persisted presentation preset.
-#[Command]
+#[Command(window)]
 pub struct ApplyUsdInspectionPreset {
     /// View to update.
     pub view: UsdPreviewViewId,
@@ -1409,14 +1409,14 @@ pub struct ApplyUsdInspectionPreset {
 }
 
 /// Deletes a persisted presentation preset.
-#[Command]
+#[Command(window)]
 pub struct DeleteUsdInspectionPreset {
     /// Preset name.
     pub name: String,
 }
 
 /// Applies a transient explode pose to a USD preview.
-#[Command]
+#[Command(window)]
 pub struct ExplodeUsdPreview {
     /// Preview session to affect.
     pub preview: UsdPreviewId,

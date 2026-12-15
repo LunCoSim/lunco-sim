@@ -85,8 +85,7 @@ impl UsdModelicaPortContract {
 /// The authored co-simulation schedule for a USD Modelica participant.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UsdModelicaSchedule {
-    /// Authored communication period in seconds; `None` exchanges on every
-    /// master tick.
+    /// Authored period; `None` exchanges on every simulation tick.
     pub communication_period_secs: Option<f64>,
 }
 
@@ -521,8 +520,7 @@ pub struct DomainNetwork {
     pub outputs: BTreeMap<String, String>,
     /// One master-clock communication period for the generated Modelica
     /// wrapper. Every composed member must resolve to the same lattice point;
-    /// a single solver cannot honor conflicting member schedules. `None`
-    /// exchanges on every master tick.
+    /// a single solver cannot honor conflicting member schedules.
     pub communication_period_secs: Option<f64>,
     /// At least one member's `.mo` has not loaded and therefore its declared
     /// class is not available. The projector waits instead of compiling a
@@ -1180,6 +1178,7 @@ fn queue_domain_projection(
     telemetry_index: Option<Arc<OnceLock<Arc<AuthoredTelemetryIndex>>>>,
     member_paths: Option<Vec<String>>,
     runtime_context: lunco_core::RuntimeExecutionContext,
+    hooks: lunco_hooks::HookRegistry,
 ) -> Result<(), lunco_core_runtime::AsyncWorkRejection> {
     let classes = class_assets
         .map(|assets| classes.synthesis_snapshot(Some(assets)))
@@ -1193,6 +1192,7 @@ fn queue_domain_projection(
             classes: &classes,
             member_paths: member_paths.as_deref(),
             runtime_context,
+            hooks: &hooks,
         };
         let result = synthesizer.synthesize(view, &task_root, &task_model_name, &context);
         // Only publication consumes telemetry. Let all admitted Rhai synthesis
@@ -1536,10 +1536,14 @@ pub fn project_domain_islands(
     mut candidates: ResMut<PendingDomainProjectionCandidates>,
     mut admission: ResMut<lunco_core_runtime::AsyncWorkAdmission>,
     mut telemetry_indexes: ResMut<AuthoredTelemetryIndexes>,
-    class_catalog: (Res<DomainClassUsers>, Res<MemberClasses>),
+    class_catalog: (
+        Res<DomainClassUsers>,
+        Res<MemberClasses>,
+        Res<lunco_hooks::HookRegistry>,
+    ),
     domain_owner: DomainProjectionOwner,
 ) {
-    let (class_users, classes) = class_catalog;
+    let (class_users, classes, hooks) = class_catalog;
     if domain_owner.modelica_channels.is_none() {
         return;
     }
@@ -1705,6 +1709,7 @@ pub fn project_domain_islands(
                     .get(&entity)
                     .map(|paths| paths.member_paths.clone()),
                 runtime_context,
+                hooks.clone(),
             ) {
                 bevy::log::warn!(
                     "[domain-projection] background admission deferred `{}`: {error:?}",
@@ -1765,6 +1770,7 @@ pub fn project_domain_islands(
                     .get(&entity)
                     .map(|paths| paths.member_paths.clone()),
                 runtime_context,
+                hooks.clone(),
             ) {
                 bevy::log::warn!(
                     "[domain-projection] background admission deferred `{}`: {error:?}",
@@ -1825,6 +1831,7 @@ pub fn project_domain_islands(
                         .get(&entity)
                         .map(|paths| paths.member_paths.as_slice()),
                     runtime_context,
+                    hooks: &hooks,
                 },
             )
         };
@@ -3867,7 +3874,9 @@ mod tests {
             "lunco://models/LunCo/Electrical/SolarPanel.mo",
             "LunCo.Electrical.SolarPanel",
         );
+        let hooks = lunco_hooks::HookRegistry::default();
         lunco_hooks_rhai::register_rhai_hook(
+            &hooks,
             "synth.acausal-network",
             "synthesize",
             lunco_assets_runtime::scripting::active_policy_set()
@@ -3893,6 +3902,7 @@ mod tests {
                     classes: &classes,
                     member_paths: None,
                     runtime_context: synthesis_test_context(),
+                    hooks: &hooks,
                 },
             )
             .expect("fixture synthesis")
@@ -4222,23 +4232,24 @@ def Scope "Rig"
             network::aggregate_communication_periods(std::iter::empty()).unwrap(),
             None
         );
+        let tick = 1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ;
+        let six_ticks = 6.0 * tick;
         assert_eq!(
             network::aggregate_communication_periods([
-                Ok(("/Rig/A".into(), Some(0.1))),
-                Ok(("/Rig/B".into(), Some(0.1 + 1e-12))),
+                Ok(("/Rig/A".into(), Some(six_ticks))),
+                Ok(("/Rig/B".into(), Some(0.1))),
             ])
             .unwrap(),
-            Some(0.1)
+            Some(six_ticks)
         );
-        for conflicting in [Some(0.2), None] {
-            let errors = network::aggregate_communication_periods([
-                Ok(("/Rig/A".into(), Some(0.1))),
-                Ok(("/Rig/B".into(), conflicting)),
-            ])
-            .unwrap_err();
-            assert_eq!(errors.len(), 1);
-            assert!(errors[0].message.contains("mixed member schedules"));
-        }
+        let errors = network::aggregate_communication_periods([
+            Ok(("/Rig/A".into(), Some(six_ticks))),
+            Ok(("/Rig/B".into(), Some(12.0 * tick))),
+            Ok(("/Rig/C".into(), None)),
+        ])
+        .unwrap_err();
+        assert_eq!(errors.len(), 2);
+        assert!(errors[0].message.contains("mixed member schedules"));
     }
 
     #[test]

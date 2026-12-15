@@ -301,6 +301,51 @@ pub struct TerrainScatterContent(pub u64);
 #[derive(Component)]
 pub(crate) struct TerrainScatterRefresh;
 
+/// What a presentation World needs to scatter a terrain the simulation
+/// scattered: its layer stack, physics identity and scatter fingerprint. The
+/// placements are deterministic in these and the mirrored oracle, so the
+/// presentation World draws the rocks the simulation collides with.
+#[derive(Clone)]
+pub struct TerrainScatterSource {
+    fingerprint: u64,
+    stack: TerrainLayerStack,
+    order_key: lunco_physics::PhysicsOrderKey,
+}
+
+impl PartialEq for TerrainScatterSource {
+    /// Equal fingerprints scatter the same content.
+    fn eq(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint && self.order_key.0 == other.order_key.0
+    }
+}
+
+impl TerrainScatterSource {
+    /// The scatter source of a terrain the simulation scattered.
+    pub fn of(content: &TerrainScatterContent, terrain: EntityRef) -> Self {
+        Self {
+            fingerprint: content.0,
+            stack: terrain
+                .get::<TerrainLayerStack>()
+                .cloned()
+                .unwrap_or_default(),
+            order_key: terrain
+                .get::<lunco_physics::PhysicsOrderKey>()
+                .cloned()
+                .unwrap_or_else(|| lunco_physics::PhysicsOrderKey(String::new())),
+        }
+    }
+
+    /// Install `source` on a presentation terrain and request its scatter. The
+    /// simulation retracts its scatter content while it rescatters; the
+    /// presentation keeps its rocks until the new source arrives.
+    pub fn apply(terrain: &mut EntityWorldMut, source: Option<Self>) {
+        let Some(source) = source else {
+            return;
+        };
+        terrain.insert((source.stack, source.order_key, TerrainScatterRefresh));
+    }
+}
+
 /// Marker on every entity a scatter layer spawns, so a regenerate can despawn the
 /// whole set generically (independent of which layer produced it).
 #[derive(Component)]
@@ -365,6 +410,8 @@ pub trait LayerAttrSource {
 /// are `None` headless (server builds colliders only; visuals are client-side).
 pub struct LayerScatterCx<'a, 'w, 's> {
     pub terrain: Entity,
+    /// Spawn the static bodies of scattered content ([`TerrainScatterProducts`]).
+    pub bodies: bool,
     /// Terrain and current layer identity used for stable generated-body admission.
     pub physics_identity: String,
     /// Authoritative Graphics quality for generated visual geometry.
@@ -618,9 +665,20 @@ impl TerrainLayerAppExt for App {
     }
 }
 
+/// What this World's terrain scatter spawns. The World that simulates the
+/// terrain spawns the scattered bodies; a presentation World that mirrors the
+/// simulation spawns only their visuals, from the same deterministic placements.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerrainScatterProducts {
+    /// Static bodies, and visuals when render assets exist.
+    BodiesAndVisuals,
+    /// Visuals only.
+    Visuals,
+}
+
 /// Apply the stack's scatter + material layers onto each DEM terrain whose height
-/// field is built but not yet applied. Colliders spawn always (headless physics
-/// parity); visual meshes only when render assets exist.
+/// field is built but not yet applied. Bodies spawn as [`TerrainScatterProducts`]
+/// selects; visual meshes only when render assets exist.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scatter_terrain_layers(
     mut commands: Commands,
@@ -629,6 +687,7 @@ pub(crate) fn scatter_terrain_layers(
     mut rock_assets: ResMut<SharedRockAssets>,
     mut pending_rock_admission: ResMut<PendingTerrainRockAdmission>,
     quality: Res<lunco_render::RenderingQualitySettings>,
+    products: Res<TerrainScatterProducts>,
     q: Query<
         (
             Entity,
@@ -688,6 +747,7 @@ pub(crate) fn scatter_terrain_layers(
         // Scatter layers spawn their entities after the terrain oracle is ready.
         let mut cx = LayerScatterCx {
             terrain: entity,
+            bodies: *products == TerrainScatterProducts::BodiesAndVisuals,
             physics_identity: order_key.0.clone(),
             quality,
             oracle: &dem.0,

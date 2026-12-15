@@ -14,7 +14,7 @@ fn simulation_dependencies(me, ctx) {
         throw "First Drive regression requires its authored rover, flag sensor, and sun";
     }
     #{ modelica_entities: [rover], entity_reads: [flag, sensor, sun],
-       entity_writes: [], query_reads: ["QueryPhysicsState"], required_inputs: [] }
+       entity_writes: [], query_reads: ["QueryPhysicsState", "QueryUsdPrim"], required_inputs: [] }
 }
 
 fn event_is_within(entity, ancestor) {
@@ -86,6 +86,21 @@ fn on_start(me, ctx) {
     this.mission_complete = false;
     this.position_at_release = ();
     this.physics_checks = 0;
+
+    // Keep a visible destination without putting a solid obstacle in the lane.
+    let arrows = query("QueryUsdPrim", #{ path: "/FirstDrive/Flag/Flags/Chevrons",
+        attrs: ["physics:collisionEnabled"], geometry_bounds: true });
+    let sensor = query("QueryUsdPrim", #{ path: "/FirstDrive/Flag/Trigger",
+        attrs: ["radius", "physics:collisionEnabled"], geometry_bounds: true });
+    if arrows == () || arrows.geometry_bounds == () || sensor == ()
+        || sensor.geometry_bounds == () || arrows.attrs["physics:collisionEnabled"] != false
+        || sensor.attrs["physics:collisionEnabled"] != true
+        || arrows.geometry_bounds.min[0] >= sensor.geometry_bounds.min[0]
+        || arrows.geometry_bounds.max[0] <= sensor.geometry_bounds.max[0] {
+        this.done = true;
+        verdict(false, "the lighted flags must span the active stopping zone");
+        return;
+    }
 
     let claim = cmd("ClaimControl", #{ target: this.rover });
     if claim == () || claim.ok != true {

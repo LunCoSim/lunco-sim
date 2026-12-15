@@ -19,18 +19,18 @@ use lunco_core::{Command, on_command, register_commands};
 pub struct WindowMaximized(pub bool);
 
 /// Minimize the primary OS window.
-#[Command(default)]
+#[Command(default, window)]
 pub struct MinimizeWindow {}
 
 /// Maximize / restore the primary OS window. `maximized = None`
 /// toggles based on [`WindowMaximized`].
-#[Command(default)]
+#[Command(default, window)]
 pub struct MaximizeWindow {
     pub maximized: Option<bool>,
 }
 
 /// Close the primary window (sends `AppExit::Success`).
-#[Command(default)]
+#[Command(default, window)]
 pub struct CloseWindow {}
 
 /// Whether the native maximize request needs a monitor-size fallback.
@@ -86,7 +86,7 @@ fn on_maximize(
 /// Set the primary window's logical size, so a UI test can check a layout at
 /// several screen sizes. The window manager may still refuse a size that does
 /// not fit the screen; read the result back with `InspectRuntimeUiNodes`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetWindowSize {
     /// Logical width in points, 320..=7680.
     pub width: f32,

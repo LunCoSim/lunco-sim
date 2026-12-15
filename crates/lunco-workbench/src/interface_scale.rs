@@ -22,7 +22,7 @@ const SCALE_EPSILON: f32 = 1.0e-4;
 /// Set the interface scale, a multiplier on the operating-system scale
 /// factor (`1.0` follows the system). Persists like the Settings ▸
 /// Appearance control.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetInterfaceScale {
     pub scale: f32,
 }
@@ -162,7 +162,9 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<InterfaceScale>().0, 2.0);
         assert_eq!(
-            app.world().resource::<WorkbenchAppearanceSettings>().interface_scale,
+            app.world()
+                .resource::<WorkbenchAppearanceSettings>()
+                .interface_scale,
             2.0
         );
         // The zoom request reaches egui at its next pass; it is not mistaken

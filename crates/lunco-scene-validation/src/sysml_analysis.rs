@@ -23,6 +23,10 @@ pub fn register(app: &mut App) {
 struct AnalyzeSysmlProvider;
 
 impl ApiQueryProvider for AnalyzeSysmlProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "AnalyzeSysml"
     }

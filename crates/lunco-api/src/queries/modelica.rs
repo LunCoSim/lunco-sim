@@ -7,6 +7,10 @@ use super::*;
 pub struct ReadModelicaStepSamplesProvider;
 
 impl ApiQueryProvider for ReadModelicaStepSamplesProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadModelicaStepSamples"
     }

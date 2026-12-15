@@ -15,7 +15,7 @@ use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
 /// Membership follows active dynamic joints, physical ownership and all live
 /// simulation connections. Shared port connections therefore share suspension.
 /// Supervisors outside that graph remain live to explain or restart the scene.
-#[Command]
+#[Command(simulation)]
 pub struct PauseSimulationObject {
     /// Dynamic body from which the coupled-system closure is resolved.
     #[authz_target]

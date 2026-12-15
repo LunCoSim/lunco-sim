@@ -8,9 +8,14 @@
 //!   source inventory used by authored validation. Modelica-specific; lives here
 //!   because that's where the data lives.
 
+pub mod document;
 /// Transport-free Modelica document edit commands and their observers.
 pub mod edit;
+pub mod experiments;
+pub mod load;
 pub mod run;
+pub mod run_control;
+pub mod untitled;
 
 use bevy::prelude::*;
 use lunco_api::queries::{ApiQueryError, ApiQueryResult, api_param_array, api_param_u64};
@@ -62,6 +67,19 @@ impl Plugin for ModelicaApiQueriesPlugin {
         if !app.is_plugin_added::<run::ModelicaRunApiPlugin>() {
             app.add_plugins(run::ModelicaRunApiPlugin);
         }
+        if !app.is_plugin_added::<run_control::ModelicaRunControlPlugin>() {
+            app.add_plugins(run_control::ModelicaRunControlPlugin);
+        }
+        if !app.is_plugin_added::<experiments::ModelicaExperimentCommandsPlugin>() {
+            app.add_plugins(experiments::ModelicaExperimentCommandsPlugin);
+        }
+        if !app.is_plugin_added::<document::ModelicaDocumentCommandsPlugin>() {
+            app.add_plugins(document::ModelicaDocumentCommandsPlugin);
+        }
+        if !app.is_plugin_added::<untitled::UntitledModelCommandsPlugin>() {
+            app.add_plugins(untitled::UntitledModelCommandsPlugin);
+            app.add_plugins(load::ModelicaLoadPlugin);
+        }
         // Idempotent init: `LunCoApiPlugin::ApiQueryRegistryPlugin`
         // installs this resource too, but plugin ordering is not
         // guaranteed — if the modelica plugin builds before lunco-api,
@@ -95,6 +113,10 @@ impl Plugin for ModelicaApiQueriesPlugin {
 struct ListBundledProvider;
 
 impl ApiQueryProvider for ListBundledProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListBundled"
     }
@@ -173,6 +195,10 @@ impl ApiQueryProvider for ListBundledProvider {
 struct ListSolversProvider;
 
 impl ApiQueryProvider for ListSolversProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListSolvers"
     }
@@ -216,6 +242,10 @@ const LIBRARY_MAX_LIMIT: usize = 1000;
 struct ListLibraryProvider;
 
 impl ApiQueryProvider for ListLibraryProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListLibrary"
     }
@@ -355,6 +385,10 @@ impl ApiQueryProvider for ListLibraryProvider {
 struct ListCompileCandidatesProvider;
 
 impl ApiQueryProvider for ListCompileCandidatesProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListCompileCandidates"
     }
@@ -408,9 +442,16 @@ impl ApiQueryProvider for ListCompileCandidatesProvider {
 ///
 /// Params: `{doc_id}` (required), `{class}` (optional — short or qualified
 /// name; default = every non-package class).
+///
+/// The setup drafts it reports are view state, so the World that shows the
+/// run-setup views serves it.
 struct QueryExperimentBoundsProvider;
 
 impl ApiQueryProvider for QueryExperimentBoundsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "QueryExperimentBounds"
     }
@@ -527,6 +568,10 @@ fn bounds_api_value(b: &lunco_experiments::RunBounds) -> ApiValue {
 struct CompileStatusProvider;
 
 impl ApiQueryProvider for CompileStatusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "CompileStatus"
     }
@@ -659,6 +704,10 @@ impl ApiQueryProvider for CompileStatusProvider {
 struct RunStatusProvider;
 
 impl ApiQueryProvider for RunStatusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "RunStatus"
     }
@@ -689,6 +738,10 @@ impl ApiQueryProvider for RunStatusProvider {
 struct ListRunsProvider;
 
 impl ApiQueryProvider for ListRunsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListRuns"
     }
@@ -921,6 +974,10 @@ fn latest_experiment_id_for_doc(world: &World, doc_id: DocumentId) -> Option<Exp
 struct GetExperimentResultProvider;
 
 impl ApiQueryProvider for GetExperimentResultProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetExperimentResult"
     }
@@ -1089,6 +1146,10 @@ impl ApiQueryProvider for GetExperimentResultProvider {
 struct GetDocumentSourceProvider;
 
 impl ApiQueryProvider for GetDocumentSourceProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetDocumentSource"
     }
@@ -1172,6 +1233,10 @@ impl ApiQueryProvider for GetDocumentSourceProvider {
 struct GetShareLinkProvider;
 
 impl ApiQueryProvider for GetShareLinkProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "GetShareLink"
     }
@@ -1221,6 +1286,10 @@ impl ApiQueryProvider for GetShareLinkProvider {
 struct DescribeModelProvider;
 
 impl ApiQueryProvider for DescribeModelProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "DescribeModel"
     }
@@ -1426,6 +1495,10 @@ fn component_info_api_value(c: &lunco_modelica_ast::ast_extract::ComponentInfo) 
 struct SnapshotVariablesProvider;
 
 impl ApiQueryProvider for SnapshotVariablesProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "SnapshotVariables"
     }
@@ -1574,6 +1647,10 @@ impl ApiQueryProvider for SnapshotVariablesProvider {
 struct FindModelProvider;
 
 impl ApiQueryProvider for FindModelProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "FindModel"
     }

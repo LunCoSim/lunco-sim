@@ -11,6 +11,9 @@
 
 use bevy::prelude::{App, IntoScheduleConfigs, Plugin};
 
+pub use lunco_usd_bevy::{UsdProjectionPlugin, UsdVisualPlugin};
+pub use lunco_usd_bevy_animation::UsdAnimationPlugin;
+
 /// Install the standard USD runtime projection stack.
 ///
 /// Enable the package's `simulation` feature when standard vehicle/simulation
@@ -26,7 +29,7 @@ impl Plugin for UsdPlugins {
             lunco_usd_queries::UsdQueriesPlugin,
             lunco_usd_bevy_runtime_core::UsdSceneRuntimePlugin,
             lunco_usd_bevy_scene_ports::UsdScenePortsPlugin,
-            lunco_usd_bevy::UsdVisualPlugin,
+            lunco_usd_bevy::UsdProjectionPlugin,
             lunco_usd_bevy_animation::UsdAnimationPlugin,
             lunco_usd_bevy_diagnostics::UsdDiagnosticsPlugin,
             lunco_usd_avian::UsdAvianPlugin,
@@ -34,7 +37,9 @@ impl Plugin for UsdPlugins {
         #[cfg(feature = "simulation")]
         app.add_plugins((
             lunco_usd_sim_shader::UsdShaderPlugin,
+            lunco_usd_sim_shader::ShaderPortsPlugin,
             lunco_usd_sim_celestial::CelestialProjectionPlugin,
+            lunco_usd_sim_celestial::SceneTimeSelectionPlugin,
             lunco_usd_sim::UsdSimPlugin,
             lunco_usd_sim_telemetry::PhysicsTelemetryPlugin,
         ));

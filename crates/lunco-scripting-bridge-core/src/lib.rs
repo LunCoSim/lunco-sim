@@ -40,7 +40,7 @@ use std::{
     collections::HashSet,
 };
 
-use lunco_api::discovery::find_api_command;
+use lunco_api::discovery::{ApiCommandLookupError, find_api_command};
 use lunco_api::executor::{
     ApiCommandEvent, authz_target_gids_value, command_result_value, validate_command_params_value,
 };
@@ -748,7 +748,8 @@ pub fn enforce_script_authority(
     let Some(session) = script_authority() else {
         return Ok(());
     };
-    let (Some(reg), Some(rbac), Some(pol)) = (
+    let (Some(hooks), Some(reg), Some(rbac), Some(pol)) = (
+        world.get_resource::<lunco_hooks::HookRegistry>(),
         world.get_resource::<SessionRegistry>(),
         world.get_resource::<SessionRbac>(),
         world.get_resource::<CommandPolicyRegistry>(),
@@ -763,7 +764,7 @@ pub fn enforce_script_authority(
         .get_resource::<lunco_core_session::ControlPathRegistry>()
         .cloned()
         .unwrap_or_default();
-    authorize(reg, rbac, pol, &paths, session, op, target_gid).map_err(|r| r.to_string())
+    authorize(hooks, reg, rbac, pol, &paths, session, op, target_gid).map_err(|r| r.to_string())
 }
 
 /// Distinct reflected authorization identities for this script command.
@@ -1161,33 +1162,53 @@ pub fn cmd_value(name: &str, params: ApiValue) -> ApiValue {
         let type_registry = world.resource::<AppTypeRegistry>().clone();
         let type_reg = type_registry.read();
         let visibility = world.get_resource::<ApiVisibility>();
-        let registration = match find_api_command(&type_reg, name, visibility) {
-            Ok(registration) => registration,
+        // A window-owned command this World has no type for is dispatched to
+        // the window World that serves it, which validates its parameters.
+        let routed = world
+            .get_resource::<lunco_api::route::CommandRoute>()
+            .is_some_and(|route| route.routes_window_command(name));
+        let (params, target_gids) = match find_api_command(&type_reg, name, visibility) {
+            Ok(registration) => {
+                let params = match bind_execution_twin_identity(params, registration) {
+                    Ok(params) => params,
+                    Err(error) => return command_result_error(id, "rejected", error),
+                };
+                let Some(entity_registry) = world.get_resource::<ApiEntityRegistry>() else {
+                    return command_result_error(
+                        id,
+                        "failed",
+                        "API entity registry is unavailable",
+                    );
+                };
+                if let Err(error) = validate_command_params_value(
+                    name,
+                    &params,
+                    registration,
+                    &type_reg,
+                    entity_registry,
+                ) {
+                    return command_result_error(id, "rejected", error);
+                }
+                drop(type_reg);
+                let target_gids = match command_target_gids(world, name, &params) {
+                    Ok(target_gids) => target_gids,
+                    Err(error) => return command_result_error(id, "rejected", error),
+                };
+                if let Err(error) = validate_simulation_target_dependency(world, &target_gids, name)
+                {
+                    return command_result_error(id, "rejected", error);
+                }
+                (params, target_gids)
+            }
+            Err(ApiCommandLookupError::NotFound | ApiCommandLookupError::NotApiCommand)
+                if routed =>
+            {
+                (params, Vec::new())
+            }
             Err(error) => {
                 return command_result_error(id, "rejected", error.message(name));
             }
         };
-        let params = match bind_execution_twin_identity(params, registration) {
-            Ok(params) => params,
-            Err(error) => return command_result_error(id, "rejected", error),
-        };
-        let Some(entity_registry) = world.get_resource::<ApiEntityRegistry>() else {
-            return command_result_error(id, "failed", "API entity registry is unavailable");
-        };
-        if let Err(error) =
-            validate_command_params_value(name, &params, registration, &type_reg, entity_registry)
-        {
-            return command_result_error(id, "rejected", error);
-        }
-        drop(type_reg);
-
-        let target_gids = match command_target_gids(world, name, &params) {
-            Ok(target_gids) => target_gids,
-            Err(error) => return command_result_error(id, "rejected", error),
-        };
-        if let Err(error) = validate_simulation_target_dependency(world, &target_gids, name) {
-            return command_result_error(id, "rejected", error);
-        }
 
         // Client-targeted scenario on a predicting client: allow ONLY the
         // client-local surface (HUD / notifications / camera). Anything else is
@@ -1334,7 +1355,27 @@ pub struct ScriptQueryError {
     pub message: String,
 }
 
+/// A query the other World serves is rejected here: its answer arrives on a
+/// later update, so it is requested with [`request_query_id`] instead.
 pub fn query_value(name: &str, params: ApiValue) -> Result<Option<ApiValue>, ScriptQueryError> {
+    match with_world(|world| lunco_api::query_routed(world, name)) {
+        Some(Ok(true)) => {
+            return Err(ScriptQueryError {
+                code: ApiErrorCode::CommandRejected,
+                message: format!(
+                    "query '{name}' is served by the other World; request it with \
+                     request_query(name, params) and read query_answer(id)"
+                ),
+            });
+        }
+        Some(Err(message)) => {
+            return Err(ScriptQueryError {
+                code: ApiErrorCode::CommandRejected,
+                message,
+            });
+        }
+        Some(Ok(false)) | None => {}
+    }
     let access = with_world(|world| -> Result<(), ScriptQueryError> {
         if execution_context().clock != lunco_core::RuntimeClock::Simulation {
             return Ok(());
@@ -1428,6 +1469,77 @@ pub fn query<B: ValueBuilder>(b: &B, name: &str, params: ApiValue) -> B::Value {
         Ok(None) => b.unit(),
         Err(error) => build_from_value(b, &project_script_value(script_query_error_value(&error))),
     }
+}
+
+/// Request query `name` and return the id its answer is read under with
+/// [`query_answer_value`]. A query this World serves is answered at once,
+/// with the access checks of [`query_value`]; one the other World serves is
+/// pending until that World answers.
+pub fn request_query_id(name: &str, params: ApiValue) -> u64 {
+    let id = OpId::new().0;
+    let answer = |result: lunco_api::ApiQueryResult| {
+        with_world(|world| {
+            world
+                .get_resource_or_init::<lunco_api::QueryAnswers>()
+                .insert(id, lunco_api::QueryAnswer::Answered(result));
+        });
+    };
+    match with_world(|world| lunco_api::query_routed(world, name)) {
+        Some(Ok(true)) => {
+            with_world(|world| {
+                lunco_api::route_query(world, name, params, lunco_api::QueryCaller::InProcess(id))
+            });
+        }
+        Some(Ok(false)) => answer(
+            query_value(name, params)
+                .map_err(|error| lunco_api::ApiQueryError::new(error.code, error.message)),
+        ),
+        Some(Err(message)) => answer(Err(lunco_api::ApiQueryError::new(
+            ApiErrorCode::CommandRejected,
+            message,
+        ))),
+        None => {}
+    }
+    id
+}
+
+/// The answer of a [`request_query_id`] request: `#{ ok: false, status:
+/// "pending" }` until it arrives, `#{ ok: true, status: "ok", data }` for a
+/// provider result, and the `query` error value for a failure or an unknown id.
+pub fn query_answer_value(id: u64) -> ApiValue {
+    let answer = with_world(|world| {
+        world
+            .get_resource::<lunco_api::QueryAnswers>()
+            .and_then(|answers| answers.get(id).cloned())
+    })
+    .flatten();
+    let value = match answer {
+        Some(lunco_api::QueryAnswer::Pending) => ApiValue::map([
+            ("ok", ApiValue::Bool(false)),
+            ("status", ApiValue::str("pending")),
+        ]),
+        Some(lunco_api::QueryAnswer::Answered(Ok(data))) => ApiValue::map([
+            ("ok", ApiValue::Bool(true)),
+            ("status", ApiValue::str("ok")),
+            ("data", data.unwrap_or(ApiValue::Unit)),
+        ]),
+        Some(lunco_api::QueryAnswer::Answered(Err(error))) => {
+            script_query_error_value(&ScriptQueryError {
+                code: error.code,
+                message: error.message,
+            })
+        }
+        None => script_query_error_value(&ScriptQueryError {
+            code: ApiErrorCode::CommandNotFound,
+            message: format!("no query was requested under id {id}"),
+        }),
+    };
+    project_script_value(value)
+}
+
+/// Native-value wrapper for [`query_answer_value`].
+pub fn query_answer<B: ValueBuilder>(b: &B, id: u64) -> B::Value {
+    build_from_value(b, &query_answer_value(id))
 }
 
 // ── Verbs: ports ──────────────────────────────────────────────────────────────
@@ -2590,10 +2702,10 @@ mod tests {
     fn scripted_cmd_gated_by_authority() {
         use std::sync::{Arc, Mutex};
 
-        #[lunco_core::Command(default)]
+        #[lunco_core::Command(default, simulation)]
         struct ScriptOpenCommand {}
 
-        #[lunco_core::Command(default)]
+        #[lunco_core::Command(default, simulation)]
         struct ScriptOwnedCommand {
             #[authz_target]
             target: u64,
@@ -2680,7 +2792,7 @@ mod tests {
 
     #[test]
     fn scripted_cmd_rejects_unknown_internal_and_hidden_events() {
-        #[lunco_core::Command(default)]
+        #[lunco_core::Command(default, simulation)]
         struct HiddenCommand {}
 
         #[derive(Event, Reflect, Clone, Debug)]

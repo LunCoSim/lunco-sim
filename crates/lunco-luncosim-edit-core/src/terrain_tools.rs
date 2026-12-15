@@ -215,7 +215,7 @@ pub fn update_terrain_brush_ghost(
         ),
         (With<TerrainBrushGhost>, Without<big_space::prelude::Grid>),
     >,
-    raycaster: lunco_physics::GridSpatialQuery,
+    raycaster: Option<lunco_physics::GridSpatialQuery>,
     surface: lunco_terrain_surface::GridSurfaceQuery,
 ) {
     if !state.armed() {
@@ -267,7 +267,7 @@ pub fn update_terrain_brush_ghost(
     };
     let point = match cursor_surface_hit(
         &surface,
-        &raycaster,
+        raycaster.as_ref(),
         origin_grid,
         dir_grid,
         10_000.0,

@@ -259,8 +259,8 @@ mod tests {
     fn physical_samples_use_interval_boundaries_and_cancel_shared_frames() {
         let mut world = World::new();
         world.insert_resource(SimTick(2));
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.insert_resource(MissionClock::anchored(2_451_545.0, 0));
-        world.init_resource::<lunco_core_runtime::SimulationRate>();
         world.insert_resource(CelestialBodyRegistry::default_system());
         world.init_resource::<ReferenceFrameIndex>();
         world.init_resource::<lunco_environment::LunarSun>();
@@ -341,7 +341,7 @@ mod tests {
             .unwrap();
         world.run_system_once(publish_inputs).unwrap();
         let expected_start = 2_451_545.0
-            + lunco_core_runtime::SimulationRate::default().seconds(SimTick(1)) * 100_000.0
+            + lunco_core_runtime::SimulationTimeline::default().seconds_at(SimTick(1)) * 100_000.0
                 / lunco_time::SECS_PER_DAY;
         assert!(!calls.lock().unwrap().is_empty());
         assert!(
@@ -366,7 +366,7 @@ mod tests {
         calls.lock().unwrap().clear();
         world.run_system_once(publish_endpoint).unwrap();
         let expected_end = 2_451_545.0
-            + lunco_core_runtime::SimulationRate::default().seconds(SimTick(2)) * 100_000.0
+            + lunco_core_runtime::SimulationTimeline::default().seconds_at(SimTick(2)) * 100_000.0
                 / lunco_time::SECS_PER_DAY;
         assert!(!calls.lock().unwrap().is_empty());
         assert!(

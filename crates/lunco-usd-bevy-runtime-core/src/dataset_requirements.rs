@@ -44,6 +44,7 @@ fn update(
     mut progress: ResMut<SimulationProgress>,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
     mut presentation: Option<ResMut<PresentationReadiness>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) {
     let root = mount.active_root();
@@ -162,6 +163,7 @@ fn update(
     if let Some(presentation) = presentation.as_deref_mut() {
         for entry in &missing {
             presentation.report(
+                &hooks,
                 kinds::DATASET,
                 &entry.id,
                 &format!("{} is {}", entry.name, entry.state.kind()),

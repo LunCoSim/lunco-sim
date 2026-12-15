@@ -111,6 +111,10 @@ impl Plugin for WorkspaceApiQueriesPlugin {
 struct PhysicsEscapeGuardSettingsProvider;
 
 impl ApiQueryProvider for PhysicsEscapeGuardSettingsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetPhysicsEscapeGuardSettings"
     }
@@ -156,6 +160,10 @@ impl ApiQueryProvider for PhysicsEscapeGuardSettingsProvider {
 struct TelemetryChannelLimitSettingsProvider;
 
 impl ApiQueryProvider for TelemetryChannelLimitSettingsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetTelemetryChannelLimitSettings"
     }
@@ -206,6 +214,10 @@ impl ApiQueryProvider for TelemetryChannelLimitSettingsProvider {
 struct SceneLoadingSettingsProvider;
 
 impl ApiQueryProvider for SceneLoadingSettingsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetSceneLoadingSettings"
     }
@@ -268,6 +280,10 @@ impl ApiQueryProvider for SceneLoadingSettingsProvider {
 struct ListOpenDocumentsProvider;
 
 impl ApiQueryProvider for ListOpenDocumentsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListOpenDocuments"
     }
@@ -308,6 +324,10 @@ impl ApiQueryProvider for ListOpenDocumentsProvider {
 struct ListRecentFilesProvider;
 
 impl ApiQueryProvider for ListRecentFilesProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "ListRecentFiles"
     }
@@ -351,6 +371,10 @@ impl ApiQueryProvider for ListRecentFilesProvider {
 struct ListTwinProvider;
 
 impl ApiQueryProvider for ListTwinProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListTwin"
     }
@@ -443,6 +467,10 @@ struct ReadActiveTwinContractProvider;
 struct ReadActiveWorkspaceProvider;
 
 impl ApiQueryProvider for ReadActiveWorkspaceProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadActiveWorkspace"
     }
@@ -472,6 +500,10 @@ impl ApiQueryProvider for ReadActiveWorkspaceProvider {
 }
 
 impl ApiQueryProvider for ReadActiveTwinContractProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadActiveTwinContract"
     }

@@ -615,7 +615,14 @@ fn evaluate_reference_composition_policy(
     let roots = world.get_resource::<lunco_assets_core::TwinRoots>();
     let stable_scene_path = crate::scene::stable_source_address(&scene_path, roots)
         .unwrap_or_else(|_| "scene source unavailable".to_owned());
-    evaluate_incomplete_composition_policy(&stable_scene_path, diagnostics, coordinator, roots)
+    let hooks = world.resource::<lunco_hooks::HookRegistry>();
+    evaluate_incomplete_composition_policy(
+        hooks,
+        &stable_scene_path,
+        diagnostics,
+        coordinator,
+        roots,
+    )
 }
 
 /// Validate a captured reference closure through its installed Rhai policy.
@@ -1677,6 +1684,9 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
                 let physics_before = physics_binding_consumers(world, scene_id, &ops);
                 for op in &ops {
                     apply_incremental_op_to_stage(world, scene_id, op);
+                    if let Some(mut log) = world.get_resource_mut::<crate::StageEditLog>() {
+                        log.record(scene_id, op.clone());
+                    }
                 }
                 for (path, prior) in physics_before {
                     match (prior, physical_material_binding(world, scene_id, &path)) {
@@ -1822,7 +1832,8 @@ fn refresh_dependent_stage_assets(
     if candidates.is_empty() {
         return;
     }
-    let policy_context = if lunco_hooks::get(COMPONENT_REFRESH_POLICY_HOOK).is_some() {
+    let hooks = world.resource::<lunco_hooks::HookRegistry>().clone();
+    let policy_context = if hooks.get(COMPONENT_REFRESH_POLICY_HOOK).is_some() {
         let generation = world
             .get_resource::<lunco_core::SceneTransitionCoordinator>()
             .and_then(lunco_core::SceneTransitionCoordinator::lifecycle_generation);
@@ -1871,7 +1882,7 @@ fn refresh_dependent_stage_assets(
     };
 
     for (stage_id, _) in candidates {
-        match component_refresh_decision(changed_doc, layer_id, stage_id, policy_context) {
+        match component_refresh_decision(&hooks, changed_doc, layer_id, stage_id, policy_context) {
             ComponentRefreshDecision::Propagate => {}
             ComponentRefreshDecision::Defer => {
                 info!(
@@ -2993,6 +3004,7 @@ enum ComponentRefreshDecision {
 }
 
 fn component_refresh_decision(
+    hooks: &lunco_hooks::HookRegistry,
     changed_doc: DocumentId,
     layer_id: &str,
     dependent_stage: AssetId<UsdStageAsset>,
@@ -3013,7 +3025,7 @@ fn component_refresh_decision(
         return ComponentRefreshDecision::Propagate;
     };
     let Some(result) =
-        lunco_hooks::invoke_with_context(COMPONENT_REFRESH_POLICY_HOOK, &args, runtime_context)
+        hooks.invoke_with_context(COMPONENT_REFRESH_POLICY_HOOK, &args, runtime_context)
     else {
         return ComponentRefreshDecision::Propagate;
     };
@@ -3476,7 +3488,11 @@ fn composed_local_matrix(
     lunco_usd_bevy_stage::local_pose_matrix(&stage.view(), path, time).ok()
 }
 
-fn apply_incremental_op_to_stage(world: &mut World, scene_id: AssetId<UsdStageAsset>, op: &UsdOp) {
+pub(crate) fn apply_incremental_op_to_stage(
+    world: &mut World,
+    scene_id: AssetId<UsdStageAsset>,
+    op: &UsdOp,
+) {
     let _span = bevy::log::info_span!("usd_twin_projection_apply_incremental_op").entered();
     use lunco_usd_bevy_stage::canonical::CanonicalStages;
 
@@ -4357,40 +4373,17 @@ fn rebuild_scene_from_document(
             return false;
         }
     };
-    if let Err(error) = lunco_usd_bevy_stage::stage_convention(&replacement.view()) {
-        report_stage_projection_reset_failure(
-            world,
-            scene_id,
-            format!("native document stage convention cannot be admitted: {error}"),
-        );
-        return false;
-    }
-    let rebuilt = {
-        let _span = bevy::log::info_span!("usd_twin_rebuild_commit_live_stage").entered();
-        if let Some(mut stages) = world.get_non_send_mut::<CanonicalStages>() {
-            stages.replace_rebuilt(scene_id, replacement, None);
-            true
-        } else {
+    let _span = bevy::log::info_span!("usd_twin_rebuild_commit_live_stage").entered();
+    match crate::stage_replay::replace_stage(world, scene_id, replacement) {
+        Ok(()) => true,
+        Err(error) => {
+            report_stage_projection_reset_failure(
+                world,
+                scene_id,
+                format!("native document stack could not replace the live stage: {error}"),
+            );
             false
         }
-    };
-    if rebuilt {
-        crate::live_consume::note_projection_work(
-            world,
-            scene_id,
-            crate::live_consume::ProjectionWork::FullStage,
-            "/",
-        );
-        // The replacement's root notice enters native address admission before
-        // the live consumer resets and reprojects stage-owned ECS state.
-        true
-    } else {
-        report_stage_projection_reset_failure(
-            world,
-            scene_id,
-            "prepared native document stack could not replace the canonical stage".to_owned(),
-        );
-        false
     }
 }
 

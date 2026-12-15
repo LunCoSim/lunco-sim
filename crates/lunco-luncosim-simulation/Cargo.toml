@@ -11,7 +11,7 @@ path = "src/lib.rs"
 
 [dependencies]
 lunco-workspace = { path = "../lunco-workspace" }
-bevy_transform_interpolation = "0.6.0"
+bevy_transform_interpolation = { workspace = true }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-render = { path = "../lunco-render" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
@@ -38,6 +38,7 @@ lunco-terrain-surface = { path = "../lunco-terrain-surface" }
 lunco-modelica-core = { path = "../lunco-modelica-core", default-features = false }
 lunco-modelica-execution = { path = "../lunco-modelica-execution" }
 lunco-fmi = { path = "../lunco-fmi" }
+lunco-modelica-assets = { path = "../lunco-modelica-assets" }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-luncosim-exposures = { path = "../lunco-luncosim-exposures", default-features = false }
 serde_json = { workspace = true }

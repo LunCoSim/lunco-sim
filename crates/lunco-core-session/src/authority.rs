@@ -26,7 +26,12 @@ lunco_hooks::declare_hook! {
     installable: true,
 }
 
-fn claim_policy_allows(registry: &SessionRegistry, session: SessionId, target: u64) -> bool {
+fn claim_policy_allows(
+    hooks: &lunco_hooks::HookRegistry,
+    registry: &SessionRegistry,
+    session: SessionId,
+    target: u64,
+) -> bool {
     use lunco_hooks::HookValue;
     let facts = HookValue::map([
         ("claimant", HookValue::UInt(session.0)),
@@ -38,7 +43,7 @@ fn claim_policy_allows(registry: &SessionRegistry, session: SessionId, target: u
                 .map_or(HookValue::Unit, |owner| HookValue::UInt(owner.0)),
         ),
     ]);
-    match lunco_hooks::invoke_unclassified(CONTROL_CLAIM_HOOK, &[facts]) {
+    match hooks.invoke_unclassified(CONTROL_CLAIM_HOOK, &[facts]) {
         None => true,
         Some(Ok(HookValue::Bool(allowed))) => allowed,
         Some(Ok(value)) => {
@@ -108,18 +113,19 @@ impl fmt::Display for ControlAuthorityError {
 /// owner, preserving the one-active-control relationship represented by the
 /// existing [`SessionRegistry`].
 pub fn claim_control(
+    hooks: &lunco_hooks::HookRegistry,
     registry: &mut SessionRegistry,
     rbac: &SessionRbac,
     session: SessionId,
     target: u64,
 ) -> Result<ControlAuthorityChanged, ControlAuthorityError> {
-    if !crate::session::may_control(registry, rbac, session, target) {
+    if !crate::session::may_control(hooks, registry, rbac, session, target) {
         return Err(ControlAuthorityError::NotAllowed {
             target,
             owner: registry.owner_of(target),
         });
     }
-    if !claim_policy_allows(registry, session, target) {
+    if !claim_policy_allows(hooks, registry, session, target) {
         return Err(ControlAuthorityError::ClaimDenied { target });
     }
 
@@ -186,14 +192,15 @@ mod tests {
 
     #[test]
     fn claim_transition_keeps_one_target_and_reports_released_ids() {
+        let hooks = lunco_hooks::HookRegistry::default();
         let mut registry = SessionRegistry::default();
         let rbac = SessionRbac::default();
 
-        let first = claim_control(&mut registry, &rbac, A, R1).unwrap();
+        let first = claim_control(&hooks, &mut registry, &rbac, A, R1).unwrap();
         assert_eq!(first.target, Some(R1));
         assert!(first.released.is_empty());
 
-        let second = claim_control(&mut registry, &rbac, A, R2).unwrap();
+        let second = claim_control(&hooks, &mut registry, &rbac, A, R2).unwrap();
         assert_eq!(second.released, vec![R1]);
         assert_eq!(registry.owner_of(R1), None);
         assert_eq!(registry.owner_of(R2), Some(A));
@@ -201,12 +208,13 @@ mod tests {
 
     #[test]
     fn exclusive_claim_refuses_another_session() {
+        let hooks = lunco_hooks::HookRegistry::default();
         let mut registry = SessionRegistry::default();
         let rbac = SessionRbac::default();
-        claim_control(&mut registry, &rbac, A, R1).unwrap();
+        claim_control(&hooks, &mut registry, &rbac, A, R1).unwrap();
 
         assert_eq!(
-            claim_control(&mut registry, &rbac, B, R1),
+            claim_control(&hooks, &mut registry, &rbac, B, R1),
             Err(ControlAuthorityError::NotAllowed {
                 target: R1,
                 owner: Some(A),

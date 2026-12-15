@@ -22,6 +22,10 @@ use lunco_usd_viewport_core::{UsdInspectionSettings, UsdViewportState};
 pub(crate) struct InspectUsdViewportProvider;
 
 impl ApiQueryProvider for InspectUsdViewportProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectUsdViewport"
     }
@@ -122,6 +126,10 @@ impl ApiQueryProvider for InspectUsdViewportProvider {
 pub(crate) struct InspectUsdInspectionPresetsProvider;
 
 impl ApiQueryProvider for InspectUsdInspectionPresetsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectUsdInspectionPresets"
     }

@@ -416,7 +416,7 @@ impl<'a> Iterator for TwinWalkIter<'a> {
 /// those child folders are eagerly opened as sub-Twins and stored in
 /// [`children`](Self::children). External URL children are listed in
 /// the manifest but not followed today.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Twin {
     /// Absolute path to the folder on disk.
     pub root: PathBuf,

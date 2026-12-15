@@ -2,7 +2,7 @@
 //!
 //! Detects USD simulation schemas (NVIDIA PhysX Vehicles) and maps them to LunCoSim
 //! simulation components. This is the **third** plugin in the USD processing pipeline,
-//! running after `UsdVisualPlugin` and alongside `UsdAvianPlugin`.
+//! running after `UsdProjectionPlugin` and alongside `UsdAvianPlugin`.
 //!
 //! ## Detected Schemas
 //!
@@ -1171,20 +1171,47 @@ impl Plugin for UsdSimPlugin {
                 .in_set(lunco_core_runtime::SimulationProgressAdmissionSet)
                 .before(lunco_physics::apply_physics_holds),
         );
-        // Screen-constant markers. `PostUpdate` before transform propagation:
-        // the scale is a function of the camera's position THIS frame, and the
-        // markers sit on other bodies' grids, which `place_celestial_bound_entities`
-        // may have just re-parented.
-        app.add_systems(
-            PostUpdate,
-            marker::scale_screen_constant_markers.before(TransformSystems::Propagate),
-        );
+        if !app.is_plugin_added::<ScreenConstantMarkerPlugin>() {
+            app.add_plugins(ScreenConstantMarkerPlugin);
+        }
         // The authored light's `Transform` is installed during Update, while
         // its composed world rotation is produced by Bevy/big_space transform
         // propagation. Read that world fact only after propagation; sampling it
         // in Update sees the default identity GlobalTransform for a newly
         // admitted light and would publish a horizontal semantic sun on the
         // following frame.
+        if !app.is_plugin_added::<AuthoredSunPlugin>() {
+            app.add_plugins(AuthoredSunPlugin);
+        }
+    }
+}
+
+/// Scales every [`ScreenConstantMarker`](lunco_render::ScreenConstantMarker)
+/// to its authored apparent size from the scene camera. A presentation World
+/// installs it to draw the markers the simulation projected.
+pub struct ScreenConstantMarkerPlugin;
+
+impl Plugin for ScreenConstantMarkerPlugin {
+    fn build(&self, app: &mut App) {
+        // `PostUpdate` before transform propagation: the scale is a function
+        // of the camera's position THIS frame, and the markers sit on other
+        // bodies' grids, which `place_celestial_bound_entities` may have just
+        // re-parented.
+        app.add_systems(
+            PostUpdate,
+            marker::scale_screen_constant_markers.before(TransformSystems::Propagate),
+        );
+    }
+}
+
+/// Publishes the semantic sun of a scene without a celestial source from its
+/// authored `DistantLight`: the light's illuminance and its composed direction
+/// in the active physics frame. A presentation World installs it beside
+/// `lunco_environment::EnvironmentLightingPlugin`, which projects that sun.
+pub struct AuthoredSunPlugin;
+
+impl Plugin for AuthoredSunPlugin {
+    fn build(&self, app: &mut App) {
         install_authored_sun_projection(app);
     }
 }
@@ -2864,6 +2891,7 @@ fn process_usd_sim_prim_read(
                 return;
             }
         };
+        let render_root_path = render_path.as_ref().map(|path| path.as_str().to_owned());
         let render_root = if let Some(path) = render_path {
             let Some(visual) = usd_entity_for_path(
                 all_prims,
@@ -3359,6 +3387,11 @@ fn process_usd_sim_prim_read(
                 commands.entity(entity).try_insert(UsdSimProcessed);
                 return;
             };
+            if let Some(path) = &render_root_path {
+                commands
+                    .entity(entity)
+                    .try_insert(WheelRenderRoot(path.clone()));
+            }
             setup_raycast_wheel(
                 commands,
                 entity,
@@ -3632,6 +3665,206 @@ fn spawn_wheel_visual(
     Some(visual_entity)
 }
 
+/// Presentation projection of a physical wheel's generated visual.
+///
+/// The simulation keeps the primitive geometry basis off the wheel body's pose
+/// and mounts the generated mesh on a child with that basis. A presentation
+/// World that poses the body from the simulation applies the same split to its
+/// own projected mesh, so the body pose and the mesh basis compose once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MirroredWheelVisual(Option<Quat>);
+
+impl MirroredWheelVisual {
+    /// The geometry basis of a wheel whose visual is its own generated mesh.
+    /// An authored render root is projected with its own authored transform.
+    pub fn of(wheel: &PhysicalWheel, _: EntityRef) -> Self {
+        Self(wheel.generated_visual.then_some(wheel.geometry_basis))
+    }
+
+    /// Mount the presentation mesh on its basis child, update that basis, or
+    /// return the mesh to the wheel entity when the split no longer applies.
+    pub fn apply(entity: &mut EntityWorldMut, visual: Option<Self>) {
+        let basis = visual.and_then(|visual| visual.0);
+        let target = entity
+            .get::<lunco_usd_bevy_scene::UsdVisualMeshTarget>()
+            .map(|target| target.0);
+        match (basis, target) {
+            (Some(basis), Some(child)) => entity.world_scope(|world| {
+                if let Some(mut transform) = world.get_mut::<Transform>(child) {
+                    transform.rotation = basis;
+                }
+            }),
+            (Some(basis), None) => {
+                let Some(prim_path) = entity.get::<UsdPrimPath>().cloned() else {
+                    error!(
+                        "[usd-sim] physical wheel {} has no USD identity; its visual stays unsplit",
+                        entity.id()
+                    );
+                    return;
+                };
+                let id = entity.id();
+                let mesh = entity.get::<Mesh3d>().cloned();
+                let look = entity.get::<PbrLook>().cloned();
+                let shader = entity.get::<ShaderLook>().cloned();
+                let pending = entity.contains::<UsdSceneGeometryPending>();
+                let shader_bound = entity.contains::<lunco_usd_bevy_scene::UsdVisualShaderBound>();
+                entity.world_scope(|world| {
+                    let mut commands = world.commands();
+                    spawn_wheel_visual(
+                        &mut commands,
+                        id,
+                        &prim_path,
+                        Transform::from_rotation(basis),
+                        mesh.as_ref(),
+                        look.as_ref(),
+                        shader.as_ref(),
+                        pending,
+                        shader_bound,
+                    );
+                    world.flush();
+                });
+            }
+            (None, Some(child)) => {
+                let id = entity.id();
+                entity.world_scope(|world| {
+                    let Ok(mut visual) = world.get_entity_mut(child) else {
+                        return;
+                    };
+                    let mesh = visual.take::<Mesh3d>();
+                    let look = visual.take::<PbrLook>();
+                    let shader = visual.take::<ShaderLook>();
+                    let shader_bound = visual.take::<lunco_usd_bevy_scene::UsdVisualShaderBound>();
+                    visual.despawn();
+                    let Ok(mut owner) = world.get_entity_mut(id) else {
+                        return;
+                    };
+                    owner.remove::<lunco_usd_bevy_scene::UsdVisualMeshTarget>();
+                    if let Some(mesh) = mesh {
+                        owner.insert(mesh);
+                    }
+                    if let Some(look) = look {
+                        owner.insert(look);
+                    }
+                    if let Some(shader) = shader {
+                        owner.insert(shader);
+                    }
+                    if let Some(bound) = shader_bound {
+                        owner.insert(bound);
+                    }
+                });
+            }
+            (None, None) => {}
+        }
+    }
+}
+
+/// Authored render root of a raycast wheel, by prim path.
+///
+/// A presentation World resolves the same child prim of its own projection.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct WheelRenderRoot(pub String);
+
+/// Presentation projection of a raycast wheel's visual mount.
+///
+/// A raycast wheel has no body, so its roll, steering and suspension travel
+/// reach a presentation World as [`lunco_physics::PhysicsWheelAxle`] rows of
+/// the simulation snapshot. This mount names how that World poses its own
+/// projected visual from them.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct MirroredRaycastWheelVisual {
+    /// Authored wheel-local axle the visual rolls about.
+    pub axle_axis: DVec3,
+    /// Rest rotation of the visual under the wheel probe.
+    pub base_rotation: Quat,
+    /// Prim path of the authored render root; `None` for a generated mesh.
+    pub render_root: Option<String>,
+}
+
+impl MirroredRaycastWheelVisual {
+    /// The simulation's mount of one raycast wheel's visual.
+    pub fn of(wheel: &WheelRaycast, entity: EntityRef) -> Self {
+        Self {
+            axle_axis: wheel.axle_axis,
+            base_rotation: wheel.visual_base_rotation,
+            render_root: entity.get::<WheelRenderRoot>().map(|root| root.0.clone()),
+        }
+    }
+
+    /// Mount the presentation visual as the simulation does: a generated mesh
+    /// moves to a child with the rest basis, an authored render root stays
+    /// the prim it is.
+    pub fn apply(entity: &mut EntityWorldMut, visual: Option<Self>) {
+        let basis = visual
+            .as_ref()
+            .filter(|visual| visual.render_root.is_none())
+            .map(|visual| visual.base_rotation);
+        MirroredWheelVisual::apply(entity, Some(MirroredWheelVisual(basis)));
+        match visual {
+            Some(visual) => {
+                entity.insert(visual);
+            }
+            None => {
+                entity.remove::<Self>();
+            }
+        }
+    }
+}
+
+/// Pose presented raycast wheels from the axle state of the latest snapshot:
+/// the probe carries the steering rotation and the visual the travel and roll.
+pub fn pose_presented_raycast_wheels(
+    mut wheels: Query<
+        (
+            &lunco_physics::PhysicsWheelAxle,
+            &MirroredRaycastWheelVisual,
+            &mut Transform,
+            Option<&lunco_usd_bevy_scene::UsdVisualMeshTarget>,
+            Option<&Children>,
+        ),
+        Or<(
+            Changed<lunco_physics::PhysicsWheelAxle>,
+            Changed<MirroredRaycastWheelVisual>,
+        )>,
+    >,
+    mut visuals: Query<(&mut Transform, Option<&UsdPrimPath>), Without<MirroredRaycastWheelVisual>>,
+) {
+    for (axle, mount, mut probe, generated, children) in &mut wheels {
+        let heading = axle.heading.as_quat();
+        if probe.rotation != heading {
+            probe.rotation = heading;
+        }
+        let target = match &mount.render_root {
+            None => generated.map(|target| target.0),
+            Some(path) => children.and_then(|children| {
+                children.iter().find(|child| {
+                    visuals
+                        .get(*child)
+                        .is_ok_and(|(_, prim)| prim.is_some_and(|prim| prim.path == *path))
+                })
+            }),
+        };
+        let Some(target) = target else {
+            continue;
+        };
+        let Some((translation, rotation)) = lunco_mobility::wheel_axle::wheel_visual_pose(
+            axle,
+            mount.axle_axis,
+            mount.base_rotation,
+        ) else {
+            continue;
+        };
+        let Ok((mut transform, _)) = visuals.get_mut(target) else {
+            continue;
+        };
+        if transform.translation.y != translation.y {
+            transform.translation.y = translation.y;
+        }
+        if transform.rotation != rotation {
+            transform.rotation = rotation;
+        }
+    }
+}
+
 /// Sets up a raycast wheel with entity splitting for correct raycasting.
 ///
 /// The probe retains its mechanical frame; an authored render root or a
@@ -3894,6 +4127,7 @@ fn setup_physical_wheel(
                 wheel_width: params.width as f32,
                 axis_rot: wheel_axis_rot,
                 geometry_basis: visual_basis,
+                generated_visual: render_root.is_none(),
                 spin_angle: 0.0,
                 // Authored wheel offset in the vehicle frame. The physical wheel is
                 // nested under its suspension carrier, so this is separate from
@@ -6231,6 +6465,7 @@ mod proxy_wheel_tests {
                 wheel_width: 0.3,
                 axis_rot: Quat::IDENTITY,
                 geometry_basis: Quat::IDENTITY,
+                generated_visual: true,
                 spin_angle: 0.0,
                 mount_local: DVec3::ZERO,
             },
@@ -6321,6 +6556,7 @@ mod proxy_wheel_tests {
                 wheel_width: 0.3,
                 axis_rot: Quat::IDENTITY,
                 geometry_basis: Quat::IDENTITY,
+                generated_visual: true,
                 spin_angle: 0.0,
                 mount_local: DVec3::ZERO,
             },
@@ -6402,6 +6638,7 @@ mod proxy_wheel_tests {
                 wheel_width: 0.3,
                 axis_rot: Quat::IDENTITY,
                 geometry_basis: Quat::IDENTITY,
+                generated_visual: true,
                 spin_angle: 0.0,
                 mount_local: mount_local.as_dvec3(),
             },

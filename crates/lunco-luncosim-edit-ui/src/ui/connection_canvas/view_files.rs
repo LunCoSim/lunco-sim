@@ -8,14 +8,14 @@ use lunco_doc::diagram_view::{DiagramPosition, DiagramView, DiagramViewOp, Diagr
 use lunco_doc::{Ack, Document, DocumentId, Mutation, OpId};
 
 /// Create an independent named scope and layout in the bound diagram view document.
-#[Command(default)]
+#[Command(default, window)]
 pub struct CreateConnectionView {
     pub view_id: u64,
     pub name: String,
     pub scope: String,
 }
 /// Place a diagram card by its stable view key without modifying USD.
-#[Command(default)]
+#[Command(default, window)]
 pub struct MoveConnectionViewNode {
     pub view_id: u64,
     pub view: String,
@@ -25,13 +25,13 @@ pub struct MoveConnectionViewNode {
     pub y: f64,
 }
 /// Undo or redo a view-document edit independently of source-document history.
-#[Command(default)]
+#[Command(default, window)]
 pub struct UndoConnectionView {
     pub view_id: u64,
     pub redo: bool,
 }
 /// Save or load named views asynchronously; damaged optional layouts recover with warnings.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ConnectionViewFile {
     pub view_id: u64,
     pub path: String,
@@ -740,6 +740,10 @@ pub fn init_view_commands(app: &mut App) {
 
 struct InspectConnectionDiagram;
 impl lunco_api::queries::ApiQueryProvider for InspectConnectionDiagram {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectConnectionDiagram"
     }

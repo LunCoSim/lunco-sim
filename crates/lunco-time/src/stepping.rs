@@ -211,7 +211,7 @@ pub fn fixed_cycle_integrated(control: Res<SimulationStepControl>) -> bool {
 /// The command settles once its cycles have completed, with `cycles`,
 /// `sim_tick` and `fixed_elapsed_s`; the simulation state read afterwards is
 /// the state at the end of the last cycle.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct StepSimulation {
     /// Explicit manual hold. Releasing it also retires unspent step requests.
     pub hold: Option<bool>,

@@ -98,7 +98,9 @@ impl OwnerFence {
                 roots.root_for(authority).ok().flatten().as_ref() == Some(root)
             })
         }) && self.policies.iter().all(|(domain, admitted)| {
-            let current = lunco_hooks::get(&lunco_lint::hook_id(domain));
+            let current = world
+                .resource::<lunco_hooks::HookRegistry>()
+                .get(&lunco_lint::hook_id(domain));
             match (admitted, current) {
                 (None, None) => true,
                 (Some(admitted), Some(current)) => Arc::ptr_eq(admitted, &current),
@@ -113,7 +115,10 @@ impl OwnerFence {
                 world
                     .get_resource::<WorkspaceResource>()
                     .and_then(|workspace| workspace.twin(*id))
-                    .is_some_and(|twin| TwinInspectionInput::capture(twin) == *input)
+                    .zip(world.get_resource::<lunco_tools::ToolRegistry>())
+                    .is_some_and(|(twin, tools)| {
+                        TwinInspectionInput::capture(tools, twin) == *input
+                    })
             })
     }
     fn sysml_current(&self, world: &World) -> bool {
@@ -315,6 +320,7 @@ fn capture_fence(
             mount = Some((authority, twin.root.clone()));
         }
     }
+    let hooks = world.resource::<lunco_hooks::HookRegistry>();
     // `ValidateTwin` also validates each loadable scene with the USD policy.
     let domains: &[&'static str] = if kind == QueryKind::Twin {
         &["twin", "runtime_ui", "usd"]
@@ -331,7 +337,7 @@ fn capture_fence(
         sysml_analysis: None,
         policies: domains
             .iter()
-            .map(|domain| (*domain, lunco_hooks::get(&lunco_lint::hook_id(domain))))
+            .map(|domain| (*domain, hooks.get(&lunco_lint::hook_id(domain))))
             .collect(),
     })
 }
@@ -523,6 +529,10 @@ fn admit_request(
         .ok_or_else(|| rejected("Shared async admission is unavailable"))?;
     let roots = world.get_resource::<TwinRoots>().cloned();
     let server = world.get_resource::<AssetServer>().cloned();
+    let tools = world
+        .get_resource::<lunco_tools::ToolRegistry>()
+        .cloned()
+        .ok_or_else(|| rejected("Validation requires the tool registry"))?;
     let policy = crate::twin_lint::policy_name(&policy)
         .map_err(rejected)?
         .to_owned();
@@ -536,6 +546,7 @@ fn admit_request(
         source,
         roots,
         server,
+        tools,
         policy,
         limits,
         prepared_policy,
@@ -701,7 +712,10 @@ fn admit_source(
                 .twins()
                 .find(|(_, twin)| twin.root == root)
                 .ok_or_else(|| rejected("Twin mount has no indexed Workspace owner"))?;
-            let input = TwinInspectionInput::capture(twin);
+            let tools = world
+                .get_resource::<lunco_tools::ToolRegistry>()
+                .ok_or_else(|| rejected("Twin validation requires the tool registry"))?;
+            let input = TwinInspectionInput::capture(tools, twin);
             fence.twin_input = Some((id, input.clone()));
             return Ok(Source::MountedTwin { authority, input });
         }
@@ -820,6 +834,7 @@ async fn prepare(
     source: Source,
     roots: Option<TwinRoots>,
     server: Option<AssetServer>,
+    tools: lunco_tools::ToolRegistry,
     policy: String,
     limits: lunco_usd_compose::recipe::StageClosureLimits,
     prepared_policy: PolicyPreparation,
@@ -888,7 +903,7 @@ async fn prepare(
                     lunco_twin::TwinMode::Twin(twin) | lunco_twin::TwinMode::Folder(twin) => twin,
                     _ => return Err("Twin validation requires a directory".to_owned()),
                 };
-                let mut input = TwinInspectionInput::capture(&twin);
+                let mut input = TwinInspectionInput::capture(&tools, &twin);
                 if let Err(errors) = twin.discover_sysml_sources_checked() {
                     input.registry_errors.extend(
                         errors
@@ -1650,6 +1665,7 @@ mod tests {
             .unwrap();
         let mut world = World::new();
         world.insert_resource(roots.clone());
+        world.init_resource::<lunco_hooks::HookRegistry>();
         let reference = "twin://preparation/source.usda";
         let mut fence = capture_fence(&world, reference, QueryKind::Asset).unwrap();
         let source = admit_source(&world, reference, QueryKind::Asset, &mut fence).unwrap();

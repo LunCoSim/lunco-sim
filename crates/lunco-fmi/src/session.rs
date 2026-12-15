@@ -35,7 +35,8 @@ pub(crate) struct Session {
     outputs: BTreeMap<String, u32>,
     input_values: BTreeMap<String, f64>,
     time: f64,
-    communication_step: f64,
+    /// Declared `fixedInternalStepSize`, in the FMU time unit.
+    fixed_internal_step: Option<f64>,
     time_unit: lunco_engineering_values::Unit,
     fatal: Rc<Cell<bool>>,
     contracts: lunco_port_core::ScalarPortContracts,
@@ -147,23 +148,16 @@ impl Session {
         if cs.canBeInstantiatedOnlyOncePerProcess {
             return Err("single-instance-per-process FMUs require a process-isolated host".into());
         }
-        if let Some(internal) = &cs.fixedInternalStepSize {
-            let internal = internal
-                .parse::<f64>()
-                .map_err(|e| format!("invalid fixedInternalStepSize: {e}"))?;
-            let ratio = communication_step / internal;
-            if !internal.is_finite()
-                || internal <= 0.0
-                || !ratio.is_finite()
-                || ratio.round() < 1.0
-                || (ratio - ratio.round()).abs() > 32.0 * f64::EPSILON * ratio.abs().max(1.0)
-            {
-                return Err(
-                    "communication period must be an integer multiple of fixedInternalStepSize"
-                        .into(),
-                );
-            }
-        }
+        let fixed_internal_step = cs
+            .fixedInternalStepSize
+            .as_ref()
+            .map(|internal| {
+                internal
+                    .parse::<f64>()
+                    .map_err(|e| format!("invalid fixedInternalStepSize: {e}"))
+            })
+            .transpose()?;
+        check_internal_step(communication_step, fixed_internal_step)?;
         let mut inputs = BTreeMap::new();
         let mut outputs = BTreeMap::new();
         let mut params = BTreeMap::new();
@@ -317,7 +311,7 @@ impl Session {
             outputs,
             input_values: BTreeMap::new(),
             time: native_start,
-            communication_step,
+            fixed_internal_step,
             time_unit,
             fatal,
             contracts: contracts.clone(),
@@ -452,14 +446,11 @@ impl Session {
         if self.fatal.get() {
             return Err("FMU model is unavailable after a fatal native failure".into());
         }
-        if !start.is_finite()
-            || !stop.is_finite()
-            || stop <= start
-            || !close(start, self.time)
-            || !close(stop - start, self.communication_step)
-        {
-            return Err("FMU step does not match its admitted communication interval".into());
+        if !start.is_finite() || !stop.is_finite() || stop <= start || !close(start, self.time) {
+            return Err("FMU step does not continue from its current time".into());
         }
+        let interval = stop - start;
+        check_internal_step(interval, self.fixed_internal_step)?;
         let mut seen = std::collections::BTreeSet::new();
         let mut changed = Vec::new();
         for (name, value) in inputs {
@@ -484,7 +475,7 @@ impl Session {
             self.binding.fmi3DoStep(
                 self.instance,
                 start,
-                self.communication_step,
+                interval,
                 true,
                 &mut event,
                 &mut terminate,
@@ -510,6 +501,27 @@ impl Session {
         self.time = last;
         self.read_outputs()
     }
+}
+
+/// A communication interval must be a whole number of the FMU's declared fixed
+/// internal steps. The interval follows the live simulation rate, so each step
+/// is checked.
+fn check_internal_step(interval: f64, fixed_internal_step: Option<f64>) -> Result<(), String> {
+    let Some(internal) = fixed_internal_step else {
+        return Ok(());
+    };
+    let ratio = interval / internal;
+    if !internal.is_finite()
+        || internal <= 0.0
+        || !ratio.is_finite()
+        || ratio.round() < 1.0
+        || (ratio - ratio.round()).abs() > 32.0 * f64::EPSILON * ratio.abs().max(1.0)
+    {
+        return Err(
+            "communication interval must be an integer multiple of fixedInternalStepSize".into(),
+        );
+    }
+    Ok(())
 }
 
 fn close(first: f64, second: f64) -> bool {

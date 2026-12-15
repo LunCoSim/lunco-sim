@@ -1,0 +1,73 @@
+#usda 1.0
+(
+    defaultPrim = "RoverInspection"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "RoverInspection" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+    doc = "Bright inspection of Standard and the four-wheel training rover. Both assemblies retain their production joints, wheels and power components."
+)
+{
+    over "Sun"
+    {
+        double3 xformOp:rotateXYZ = (-38.0, 143.0, 0.0)
+    }
+    def DomeLight "Fill"
+    {
+        float inputs:intensity = 15000.0
+    }
+    def Plane "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
+    )
+    {
+        double width = 24.0
+        double length = 24.0
+        uniform token axis = "Y"
+        bool physics:collisionEnabled = true
+        uniform token lunco:terrain:surfaceRole = "flat-site"
+        custom rel material:binding:physics = </RoverInspection/PhysicsMaterials/Friction_1_0>
+    }
+    def Xform "Standard" (
+        prepend references = @lunco://vessels/rovers/variants/rover_medium.usda@</RoverMedium>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.875, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "Skid" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+    )
+    {
+        custom double3 xformOp:translate = (-6.0, 1.06, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Avatar" (
+        prepend references = @lunco://components/cameras/visual_review_camera.usda@</VisualReviewCamera>
+    )
+    {
+        custom bool lunco:avatar = true
+        double3 lunco:cameraLookAt = (0.0, 0.82, 0.0)
+        double3 xformOp:translate = (3.3, 1.9, -4.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 22.0
+        over "Controls" (
+            prepend references = @lunco://vessels/control_profiles.usda@</AvatarControls>
+        )
+        {
+        }
+    }
+    def Scope "Scenario"
+    {
+        custom string lunco:scenario = "rover-inspection"
+        def Scope "Inspect" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/rover_inspection.rhai@
+        }
+    }
+}

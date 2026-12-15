@@ -107,8 +107,8 @@ fn resolve(reference: &str) -> Result<PathBuf, String> {
 /// startup subsystem that only needs loader acceptance should use
 /// [`validate_asset_loadability`].
 #[cfg(not(target_arch = "wasm32"))]
-pub fn validate_asset(reference: &str) -> ValidationReport {
-    validate_asset_with_policy(reference, true, None)
+pub fn validate_asset(hooks: &lunco_hooks::HookRegistry, reference: &str) -> ValidationReport {
+    validate_asset_with_policy(reference, Some(hooks), None)
 }
 
 /// Check whether the runtime loader accepts one asset, without running authored
@@ -121,13 +121,13 @@ pub fn validate_asset_loadability(
     reference: &str,
     twin_root: Option<&lunco_assets_core::TwinReadScope>,
 ) -> ValidationReport {
-    validate_asset_with_policy(reference, false, twin_root)
+    validate_asset_with_policy(reference, None, twin_root)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn validate_asset_with_policy(
     reference: &str,
-    apply_authored_policy: bool,
+    authored_policy: Option<&lunco_hooks::HookRegistry>,
     twin_root: Option<&lunco_assets_core::TwinReadScope>,
 ) -> ValidationReport {
     let path = match resolve(reference) {
@@ -169,8 +169,8 @@ fn validate_asset_with_policy(
         crate::runtime_ui_lint::UiCompanions::default()
     };
     let (report, text) = validate_prepared_bytes(reference, &path, bytes, recipe, companions);
-    if apply_authored_policy {
-        apply_lint_policy(report, &text)
+    if let Some(hooks) = authored_policy {
+        apply_lint_policy(hooks, report, &text)
     } else {
         report
     }
@@ -377,7 +377,12 @@ fn resolve_twin_root(reference: &str) -> Result<PathBuf, String> {
 /// explicit folder argument keeps this API independent of an active ECS
 /// workspace and makes it suitable for CI.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn validate_twin(reference: &str, requested_policy: &str) -> TwinValidationReport {
+pub fn validate_twin(
+    hooks: &lunco_hooks::HookRegistry,
+    tools: &lunco_tools::ToolRegistry,
+    reference: &str,
+    requested_policy: &str,
+) -> TwinValidationReport {
     let policy = match crate::twin_lint::policy_name(requested_policy) {
         Ok(policy) => policy,
         Err(message) => return twin_validation_error(reference, requested_policy, message),
@@ -403,10 +408,11 @@ pub fn validate_twin(reference: &str, requested_policy: &str) -> TwinValidationR
             );
         }
     };
-    let snapshot = crate::twin_lint::inspect_twin(&twin);
-    let mut findings = lunco_lint::run_lint("twin", crate::twin_lint::facts(&snapshot, policy));
+    let snapshot = crate::twin_lint::inspect_twin(tools, &twin);
+    let mut findings =
+        lunco_lint::run_lint(hooks, "twin", crate::twin_lint::facts(&snapshot, policy));
     for manifest in &snapshot.runtime_ui {
-        findings.extend(lunco_lint::run_lint("runtime_ui", manifest.clone()));
+        findings.extend(lunco_lint::run_lint(hooks, "runtime_ui", manifest.clone()));
     }
     let source_name = lunco_assets_core::twin_source::logical_twin_source_identity(&twin);
     let scope = match twin_read_scope(&source_name, &twin.root) {
@@ -419,7 +425,7 @@ pub fn validate_twin(reference: &str, requested_policy: &str) -> TwinValidationR
         .map(|scene| {
             let mut report = validate_asset_with_policy(
                 &twin.root.join(&scene.relative_path).to_string_lossy(),
-                true,
+                Some(hooks),
                 Some(&scope),
             );
             report.path = scene.relative_path.to_string_lossy().replace('\\', "/");
@@ -430,7 +436,7 @@ pub fn validate_twin(reference: &str, requested_policy: &str) -> TwinValidationR
         reference,
         policy,
         snapshot,
-        crate::twin_lint::TwinInspectionInput::capture(&twin).registry_errors,
+        crate::twin_lint::TwinInspectionInput::capture(tools, &twin).registry_errors,
         findings,
         scenes,
     )
@@ -529,8 +535,12 @@ pub(crate) fn finish_twin_report(
 ///
 /// Findings never fail a file that the loader would accept: `error` severities
 /// join `errors` (and flip `ok`), everything else joins `warnings`.
-pub(crate) fn apply_lint_policy(report: ValidationReport, text: &str) -> ValidationReport {
-    let registration = lunco_hooks::get(&lunco_lint::hook_id(&report.kind));
+pub(crate) fn apply_lint_policy(
+    hooks: &lunco_hooks::HookRegistry,
+    report: ValidationReport,
+    text: &str,
+) -> ValidationReport {
+    let registration = hooks.get(&lunco_lint::hook_id(&report.kind));
     apply_lint_policy_with_registration(
         report,
         text,
@@ -905,11 +915,11 @@ fn validate_rhai(reference: &str, text: &str) -> ValidationReport {
 /// human-readably, return the process exit code (0 = all ok, 1 = any failed).
 /// No Bevy `App` is ever constructed on this path.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run_cli(paths: &[String]) -> i32 {
+pub fn run_cli(hooks: &lunco_hooks::HookRegistry, paths: &[String]) -> i32 {
     let mut failed = false;
     for p in paths {
         if Path::new(p).is_dir() {
-            let report = validate_twin(p, "warn");
+            let report = validate_twin(hooks, &lunco_tools::ToolRegistry::default(), p, "warn");
             let verdict = if report.ok { "OK" } else { "FAIL" };
             println!(
                 "{verdict}  {} (twin, {} scenes)",
@@ -925,7 +935,7 @@ pub fn run_cli(paths: &[String]) -> i32 {
             failed |= !report.ok;
             continue;
         }
-        let report = validate_asset(p);
+        let report = validate_asset(hooks, p);
         let verdict = if report.ok { "OK" } else { "FAIL" };
         println!("{verdict}  {} ({})", report.path, report.kind);
         for e in &report.errors {
@@ -945,6 +955,10 @@ pub fn run_cli(paths: &[String]) -> i32 {
 struct ValidateAssetProvider;
 
 impl ApiQueryProvider for ValidateAssetProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ValidateAsset"
     }
@@ -983,6 +997,10 @@ impl ApiQueryProvider for ValidateAssetProvider {
 struct ValidateSysmlProvider;
 
 impl ApiQueryProvider for ValidateSysmlProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ValidateSysml"
     }
@@ -1054,7 +1072,11 @@ pub(crate) fn validate_sysml_reference(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let Some((name, relative)) = lunco_assets_core::parse_twin_uri(reference) else {
-            return validate_asset_with_policy(reference, apply_structural_policy, None);
+            return validate_asset_with_policy(
+                reference,
+                apply_structural_policy.then(|| world.resource::<lunco_hooks::HookRegistry>()),
+                None,
+            );
         };
         let (_, _, roots, authority) = match mounted_sysml_twin(world, name, reference) {
             Ok(twin) => twin,
@@ -1088,7 +1110,7 @@ pub(crate) fn validate_sysml_reference(
         }
         let report = validate_sysml(reference, &path, &text);
         if apply_structural_policy {
-            apply_lint_policy(report, &text)
+            apply_lint_policy(world.resource::<lunco_hooks::HookRegistry>(), report, &text)
         } else {
             report
         }
@@ -1227,7 +1249,11 @@ fn validate_sysml_twin(
                     .map(|file| file.text.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                apply_lint_policy(finish_sysml_report(reference, analysis), &policy_source)
+                apply_lint_policy(
+                    world.resource::<lunco_hooks::HookRegistry>(),
+                    finish_sysml_report(reference, analysis),
+                    &policy_source,
+                )
             }
             Ok(analysis) => finish_sysml_report(reference, analysis),
             Err(report) => report,
@@ -1309,7 +1335,11 @@ fn validate_sysml_twin(
         );
         let report = finish_sysml_report(reference, analysis);
         if apply_structural_policy {
-            apply_lint_policy(report, &policy_source)
+            apply_lint_policy(
+                world.resource::<lunco_hooks::HookRegistry>(),
+                report,
+                &policy_source,
+            )
         } else {
             report
         }
@@ -1324,6 +1354,10 @@ fn validate_sysml_twin(
 struct ValidateTwinProvider;
 
 impl ApiQueryProvider for ValidateTwinProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ValidateTwin"
     }
@@ -1403,7 +1437,10 @@ def Xform \"Battery\" (\n\
     prepend references = @lunco://components/power/battery.usda@</Battery>\n\
 )\n{\n}\n",
         );
-        let report = validate_asset(path.to_str().unwrap());
+        let report = validate_asset(
+            &lunco_hooks::HookRegistry::default(),
+            path.to_str().unwrap(),
+        );
         assert!(
             report.ok,
             "an external Twin gets the same lunco:// mount as runtime: {:?}",
@@ -1433,7 +1470,12 @@ def Xform \"Battery\" (\n\
             lunco_storage::write_file_sync(&path, body.as_bytes()).expect("write fixture");
         }
 
-        let report = validate_twin(dir.path().to_str().unwrap(), "warn");
+        let report = validate_twin(
+            &lunco_hooks::HookRegistry::default(),
+            &lunco_tools::ToolRegistry::default(),
+            dir.path().to_str().unwrap(),
+            "warn",
+        );
 
         assert_eq!(report.scenes.len(), 1, "{:?}", report.errors);
         assert!(
@@ -1463,7 +1505,10 @@ def Scope \"Hall\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
                 "    int parameters:binMovers = 1\n    double parameters:cardErrorRate = 0.02\n",
             ),
         );
-        let report = validate_asset(path.to_str().unwrap());
+        let report = validate_asset(
+            &lunco_hooks::HookRegistry::default(),
+            path.to_str().unwrap(),
+        );
         assert!(report.ok, "{:?}", report.errors);
     }
 
@@ -1485,7 +1530,10 @@ def Scope \"Hall\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
             ),
         ] {
             let (_dir, path) = temp_usda("bad_program_parameters.usda", &program_scene(body));
-            let report = validate_asset(path.to_str().unwrap());
+            let report = validate_asset(
+                &lunco_hooks::HookRegistry::default(),
+                path.to_str().unwrap(),
+            );
             assert!(!report.ok, "{body} should fail validation");
             assert!(
                 report.errors.iter().any(|error| error.contains(expected)),
@@ -1497,7 +1545,7 @@ def Scope \"Hall\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
 
     #[test]
     fn unknown_extension_lists_supported() {
-        let report = validate_asset("no/such/file.xyz");
+        let report = validate_asset(&lunco_hooks::HookRegistry::default(), "no/such/file.xyz");
         assert!(!report.ok);
     }
 }

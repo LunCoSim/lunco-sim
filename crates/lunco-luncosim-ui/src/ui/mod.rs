@@ -12,7 +12,6 @@ use bevy_egui::{EguiContexts, egui};
 use lunco_core::{AppSceneExt, SceneResource};
 use lunco_workbench_runtime_ui as runtime_ui;
 
-use lunco_modelica_ui::ModelicaWorkbenchPlugin;
 use lunco_usd_bevy_camera::camera_switch::{CameraSelectionStatus, ObserveAvatar};
 use lunco_workbench_core::presentation::{ViewportPlaceholder, ViewportPlaceholderAction};
 use lunco_workbench_core::scene::{CurrentSceneName, CurrentScenePath};
@@ -361,20 +360,23 @@ fn sync_viewport_placeholder(
     workspace: Res<lunco_workspace::WorkspaceResource>,
     scripted_menus: Res<scripted_menus::ScriptedMenuBindings>,
     mut placeholder: ResMut<ViewportPlaceholder>,
+    tools: Res<lunco_tools::ToolRegistry>,
 ) {
     if !workspace.is_changed() && !scripted_menus.is_changed() {
         return;
     }
-    refresh_viewport_placeholder(&workspace, &scripted_menus, &mut placeholder);
+    refresh_viewport_placeholder(&workspace, &tools, &scripted_menus, &mut placeholder);
 }
 
 pub(super) fn refresh_viewport_placeholder(
     workspace: &lunco_workspace::WorkspaceResource,
+    tools: &lunco_tools::ToolRegistry,
     scripted_menus: &scripted_menus::ScriptedMenuBindings,
     placeholder: &mut ViewportPlaceholder,
 ) {
     let active_twin_id = workspace.active_twin.map(lunco_workspace::TwinId::raw);
-    let policy_actions = scripted_menus::viewport_actions_for(scripted_menus, active_twin_id);
+    let policy_actions =
+        scripted_menus::viewport_actions_for(tools, scripted_menus, active_twin_id);
     let guidance = scripted_menus::viewport_guidance_for(scripted_menus, active_twin_id);
     if active_twin_id.is_none() {
         set_welcome_actions(placeholder, policy_actions, guidance);
@@ -460,8 +462,6 @@ impl Plugin for LunCoSimUiPlugin {
         // each frame, so inserting it from this plugin (after DefaultPlugins) is
         // fine.
         let args: Vec<String> = std::env::args().collect();
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::native_simulation_host::install(app);
         let networked = args.iter().any(|a| a == "--host" || a == "--connect");
         let no_throttle = args.iter().any(|a| a == "--no-throttle");
         if networked || no_throttle {
@@ -488,7 +488,6 @@ impl Plugin for LunCoSimUiPlugin {
 
         add_runtime_ui_layer(app);
         scene_presentation::install(app);
-        crate::register_save_scenario_command(app);
         // A windowed host requires a presentation contract. Authored tracks and
         // LocalEmbodiment cameras remain authoritative; the USD projection may add
         // one Twin-scoped presentation camera/light for a standalone assembly
@@ -518,6 +517,10 @@ impl Plugin for LunCoSimUiPlugin {
             .add_plugins(lunco_workbench_browser::TwinBrowserPlugin);
         #[cfg(feature = "avatar-ui")]
         app.add_plugins(lunco_avatar_ui::AvatarUiPlugin);
+        // Graph HUDs over the scene view.
+        if !app.is_plugin_added::<lunco_viz::LuncoVizPlugin>() {
+            app.add_plugins(lunco_viz::LuncoVizPlugin);
+        }
         // An explicit scene launch is a presentation request for the simulator:
         // restore the scene/3D View even if this Twin was last closed in the
         // embedded Modelica workspace. The workspace owner consumes this once;
@@ -710,10 +713,6 @@ impl Plugin for LunCoSimUiPlugin {
                 ),
             );
 
-        // Share Lunica's panels, clipboard bridge, autosave and worker.
-        // Rhai composes task layouts from these registered capabilities.
-        app.add_plugins(ModelicaWorkbenchPlugin);
-
         #[cfg(feature = "sysml")]
         app.add_plugins(lunco_sysml_ui::SysmlUiPlugin);
 
@@ -812,6 +811,7 @@ fn on_runtime_ui_action(
     mut commands: Commands,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
+    tools: Res<lunco_tools::ToolRegistry>,
 ) {
     if let Err(error) = trigger
         .event()
@@ -892,6 +892,7 @@ fn on_runtime_ui_action(
             let binding = match trigger.event().scope.lifetime {
                 lunco_core::InteractionLifetime::Owner => {
                     lunco_scripting_bridge_core::ToolHookBinding::for_owner(
+                        &tools,
                         "runtime_ui".to_owned(),
                         "on_action".to_owned(),
                         trigger.event().scope.owner_twin_id,
@@ -900,6 +901,7 @@ fn on_runtime_ui_action(
                 }
                 lunco_core::InteractionLifetime::Scene(_) => {
                     lunco_scripting_bridge_core::ToolHookBinding::for_scene(
+                        &tools,
                         "runtime_ui".to_owned(),
                         "on_action".to_owned(),
                         trigger.event().scope.owner_twin_id,
@@ -915,15 +917,8 @@ fn on_runtime_ui_action(
                     return;
                 }
             };
-            let entity = commands.spawn(binding).id();
-            if trigger.event().source != Entity::PLACEHOLDER {
-                commands
-                    .entity(entity)
-                    .insert(ChildOf(trigger.event().source));
-            }
-            let binding = Some(entity);
             commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
-                binding,
+                binding: Some(binding),
                 tool: "runtime_ui".to_owned(),
                 hook: "on_action".to_owned(),
                 args: action_args,
@@ -947,7 +942,7 @@ fn on_guided_hud_action(
         return;
     };
     commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
-        binding: Some(action.binding),
+        binding: Some(binding.clone()),
         tool: binding.tool.clone(),
         hook: binding.hook.clone(),
         args: lunco_telemetry_core::TelemetryValue::String(action.action.clone()),

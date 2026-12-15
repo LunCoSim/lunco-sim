@@ -241,6 +241,64 @@ pub fn build(app: &mut App) {
         .register(SHADER_PARAM_BACKEND);
 }
 
+/// The live values a [`ShaderLook`] received through its ports, as a
+/// presentation World holds them. The presentation World resolves the
+/// look from USD itself; [`ShaderLivePresentationPlugin`] writes these values
+/// onto it whenever either side changes.
+#[derive(Component, Clone, Default, PartialEq)]
+pub struct MirroredShaderLive(Vec<(String, ParamValue)>);
+
+impl MirroredShaderLive {
+    /// The live values of a simulation look.
+    pub fn of(look: &ShaderLook, _: EntityRef) -> Self {
+        Self(
+            look.live_values()
+                .map(|(name, value)| (name.to_owned(), value))
+                .collect(),
+        )
+    }
+
+    /// Install `live` on a presentation entity, or drop it when `None`.
+    pub fn apply(entity: &mut EntityWorldMut, live: Option<Self>) {
+        match live {
+            Some(live) => {
+                entity.insert(live);
+            }
+            None => {
+                entity.remove::<Self>();
+            }
+        }
+    }
+}
+
+/// Writes [`MirroredShaderLive`] values onto the presentation World's
+/// resolved [`ShaderLook`]s.
+pub struct ShaderLivePresentationPlugin;
+
+impl Plugin for ShaderLivePresentationPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            apply_mirrored_shader_live.after(lunco_usd_sim_core::UsdSimSet::ProjectionPrepare),
+        );
+    }
+}
+
+fn apply_mirrored_shader_live(
+    mut looks: Query<
+        (&MirroredShaderLive, &mut ShaderLook),
+        Or<(Changed<MirroredShaderLive>, Added<ShaderLook>)>,
+    >,
+) {
+    for (live, mut look) in &mut looks {
+        for (name, value) in &live.0 {
+            if look.live_value(name) != Some(*value) {
+                look.set_live(name, *value);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

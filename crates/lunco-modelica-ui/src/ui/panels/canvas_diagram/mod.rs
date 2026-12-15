@@ -41,6 +41,7 @@ pub const CANVAS_DIAGRAM_PANEL_ID: PanelId = PanelId("modelica_canvas_diagram");
 // ─── Visuals ────────────────────────────────────────────────────────
 
 mod decorations;
+pub mod duplicates;
 mod edge;
 mod legend;
 pub mod loads;
@@ -72,10 +73,9 @@ pub use ops::{
 // Op-application core moved to the egui-free `crate::doc_ops` module.
 pub use crate::doc_ops::{PendingStructuralOps, apply_one_op_as, drain_pending_structural_ops};
 // API-feedback queue data moved to the egui-free `crate::canvas_feedback`.
+pub use duplicates::{DuplicateBinding, PendingDuplicates, drive_duplicate_loads};
 pub use edge::ConnectionEdgeData;
-pub use loads::{
-    DrillInBinding, DuplicateBinding, drill_into_class, drive_drill_in_loads, drive_duplicate_loads,
-};
+pub use loads::drill_into_class;
 pub use node::IconNodeData;
 pub use palette::{DiagramProjectionLimits, PaletteSettings};
 pub use projection::{ProjectionDependencyWait, ProjectionOutcome, ProjectionTask};

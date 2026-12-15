@@ -369,8 +369,9 @@ Back and searchable Find system share cached USD ancestry. Double-click uses
 `OpenConnectionNode` and `diagram.open.plan`: systems open USD child topology,
 leaf Modelica programs use the existing schema editor, and Rhai/Python use
 source. Navigation must preserve exact source identity and reject missing cards.
-Modelica `OpenFile` resolves registered asset URIs on its worker through
-`SchemeRegistry`, preserving the document owner and read-only library state.
+Modelica `OpenFile` is the engine's `LoadModelicaDocument`: it resolves
+registered asset URIs on its worker through `SchemeRegistry`, preserving the
+document owner and read-only library state.
 Exercise the installed policy with `assets/scripting/tests/test_diagram_layout.rhai`.
 For system-diagram acceptance and model/view ownership, read
 [Usable USD system models](../compose-multidomain-twin/references/inspectable-usd-systems.md).
@@ -701,8 +702,8 @@ closure and preview removal retire them without painting; an unrelated scene
 reload preserves drafts for surviving document previews. Live readouts use
 the shared scene-resource lifetime, and shared shader-schema entries expire
 with their assets. Queued gestures and menus pin the committed scene generation.
-Callback commands also carry their exact `ToolHookBinding`; retired or replaced
-bindings reject before execution. Registration scope remains application/Twin
+Callback commands carry their `ToolHookBinding` value; the surface dispatches
+only a live lease and the queue rejects a stale scope, Twin, or scene. Registration scope remains application/Twin
 owned, independently of an invocation's scene and callback leases. See the
 [invocation ownership contract](../../docs/architecture/rhai-integration.md#how-to-load--run-a-scenario).
 

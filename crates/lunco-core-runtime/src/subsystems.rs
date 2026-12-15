@@ -31,7 +31,7 @@ pub struct SubsystemToggles {
 /// The command is intentionally generic: authored scenarios may use it for a
 /// progressive-fidelity flow, while the core only validates the registered
 /// subsystem name and publishes the resulting state.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct SetSubsystemEnabled {
     /// Registered subsystem key.
     pub name: String,

@@ -77,13 +77,18 @@ impl Need {
 /// never reports a scene as ready while part of it is missing. A faulted hook
 /// or an answer outside `required`/`optional` is reported and also counts as
 /// required.
-pub fn presentation_need(kind: &str, label: &str, detail: &str) -> Need {
+pub fn presentation_need(
+    hooks: &lunco_hooks::HookRegistry,
+    kind: &str,
+    label: &str,
+    detail: &str,
+) -> Need {
     let ctx = H::map([
         ("kind", H::str(kind)),
         ("label", H::str(label)),
         ("detail", H::str(detail)),
     ]);
-    match lunco_hooks::invoke_unclassified(PRESENTATION_HOOK, &[ctx]) {
+    match hooks.invoke_unclassified(PRESENTATION_HOOK, &[ctx]) {
         None => Need::Required,
         Some(Ok(value)) => match value.as_str().and_then(Need::parse) {
             Some(need) => need,
@@ -133,7 +138,13 @@ impl lunco_core::SceneResource for PresentationReadiness {}
 impl PresentationReadiness {
     /// Report `label` of `kind` as pending. Policy decides its need when the
     /// item first appears and again whenever its detail changes.
-    pub fn report(&mut self, kind: &'static str, label: &str, detail: &str) {
+    pub fn report(
+        &mut self,
+        hooks: &lunco_hooks::HookRegistry,
+        kind: &'static str,
+        label: &str,
+        detail: &str,
+    ) {
         let key = (kind, label.to_owned());
         if self
             .items
@@ -142,7 +153,7 @@ impl PresentationReadiness {
         {
             return;
         }
-        let need = presentation_need(kind, label, detail);
+        let need = presentation_need(hooks, kind, label, detail);
         if self.items.get(&key).is_none_or(|item| item.need != need) {
             self.decisions = self.decisions.wrapping_add(1);
         }
@@ -193,8 +204,11 @@ impl PresentationReadiness {
 }
 
 /// Decide every pending item again after a policy is installed or replaced.
-pub fn redecide_presentation_needs(mut readiness: ResMut<PresentationReadiness>) {
-    let generation = lunco_hooks::generation();
+pub fn redecide_presentation_needs(
+    hooks: Res<lunco_hooks::HookRegistry>,
+    mut readiness: ResMut<PresentationReadiness>,
+) {
+    let generation = hooks.generation();
     if readiness.hook_generation == generation {
         return;
     }
@@ -202,7 +216,7 @@ pub fn redecide_presentation_needs(mut readiness: ResMut<PresentationReadiness>)
     readiness.hook_generation = generation;
     let mut changed = false;
     for item in readiness.items.values_mut() {
-        let need = presentation_need(item.kind, &item.label, &item.detail);
+        let need = presentation_need(&hooks, item.kind, &item.label, &item.detail);
         if item.need != need {
             item.need = need;
             changed = true;
@@ -219,9 +233,10 @@ mod tests {
 
     #[test]
     fn an_item_is_required_without_a_policy_and_resolves_by_kind_and_label() {
+        let hooks = lunco_hooks::HookRegistry::default();
         let mut readiness = PresentationReadiness::default();
-        readiness.report(kinds::DATASET, "dem", "missing");
-        readiness.report(kinds::FIRST_FRAME, "viewport", "pipelines compiling");
+        readiness.report(&hooks, kinds::DATASET, "dem", "missing");
+        readiness.report(&hooks, kinds::FIRST_FRAME, "viewport", "pipelines compiling");
         assert_eq!(readiness.need(kinds::DATASET, "dem"), Some(Need::Required));
         readiness.retain_kind(kinds::DATASET, |_| false);
         assert!(!readiness.is_pending(kinds::DATASET, "dem"));

@@ -148,7 +148,7 @@ impl SettingsSection for TelemetryDisplaySettings {
 }
 
 /// Select the telemetry browser's signal filter and focused signal.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetTelemetryBrowserView {
     pub filter: String,
     pub signal: String,
@@ -1106,7 +1106,7 @@ pub(crate) fn prepare_telemetry_catalog(
         };
         build.queued.remove(&signal);
         let version = build.versions[&signal];
-        let row = registry.scalar_history(&signal).map(|_| {
+        let row = registry.has_scalar_history(&signal).then(|| {
             capture_entity_catalog_facts(
                 signal.entity,
                 &entity_info,
@@ -1235,6 +1235,10 @@ pub(crate) fn poll_telemetry_catalog(mut build: ResMut<TelemetryCatalogBuildStat
 pub(crate) struct InspectTelemetryCatalogProvider;
 
 impl lunco_api::queries::ApiQueryProvider for InspectTelemetryCatalogProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectTelemetryCatalog"
     }

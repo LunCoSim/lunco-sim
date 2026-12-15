@@ -12,8 +12,8 @@ fn observe_hold(me) {
     if this.observations == 2 { this.held_tick = clock_snapshot().sim_tick; }
     if this.observations == 10 {
         this.failures += [
-            t_true(!query("GetOfflineRecordingStatus").active,
-                "a mesh-free scene remains armed before visual readiness"),
+            t_true(query("RecordingClockStatus").held && query("RecordingClockStatus").grants == 0,
+                "a mesh-free scene remains armed, holding the simulation clock, before visual readiness"),
             t_true(clock_snapshot().sim_tick == this.held_tick,
                 "an armed visual wait admits no simulation time")
         ];
@@ -26,8 +26,8 @@ fn cancel(me) {
 }
 fn finished(me) {
     this.failures += [
-        t_true(!query("GetOfflineRecordingStatus").active,
-            "cancelling an armed request leaves no active recorder"),
+        t_true(!query("RecordingClockStatus").held,
+            "cancelling an armed request releases the simulation clock"),
         t_true(clock_snapshot().sim_tick > this.cancel_tick,
             "cancelling before readiness restores realtime simulation and timer progress")
     ];

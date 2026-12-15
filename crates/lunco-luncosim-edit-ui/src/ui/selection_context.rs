@@ -198,6 +198,10 @@ fn selection_item(
 }
 
 impl ApiQueryProvider for InspectUsdSelectionProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectUsdSelection"
     }

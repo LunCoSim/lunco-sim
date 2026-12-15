@@ -336,6 +336,16 @@ impl Plugin for CameraRuntimePlugin {
             .register_type::<SurfaceCameraFrame>()
             .register_type::<CameraInputSettings>();
         app.register_settings_section::<CameraInputSettings>();
+        app.configure_sets(
+            lunco_time::InteractionSchedule,
+            // Between restore and record: start from the authoritative stepped pose
+            // (never from the previous frame's render interpolation). This keeps the
+            // locomotion writer's `pos += vel·dt` on the authoritative pose and lets the
+            // step's final pose be snapshotted for the render-rate ease.
+            CameraUpdateSet
+                .after(lunco_time::InteractionRestoreSet)
+                .before(lunco_time::InteractionRecordSet),
+        );
         app.add_systems(
             lunco_time::InteractionSchedule,
             (

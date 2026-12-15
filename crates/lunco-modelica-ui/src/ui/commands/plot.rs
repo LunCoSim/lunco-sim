@@ -8,7 +8,7 @@ use lunco_core::{Command, on_command};
 /// Open a new plot panel. With `source` set it duplicates that plot's signal
 /// bindings and picked series — "open another view of this, then diverge" —
 /// otherwise it starts from `signals`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct NewPlotPanel {
     /// Panel title. Empty = derived from `source` (`"<title> (copy)"`), or a
     /// default when there is no source.
@@ -24,7 +24,7 @@ pub struct NewPlotPanel {
 }
 
 /// Add one signal to an existing plot panel.
-#[Command(default)]
+#[Command(default, window)]
 pub struct AddSignalToPlot {
     /// `VizId` of the target plot panel.
     pub plot: u64,
@@ -36,7 +36,7 @@ pub struct AddSignalToPlot {
 /// Replace one plot's exact signal selection. Unlike the additive telemetry
 /// action, this also retires earlier live bindings and historical picks, so a
 /// presentation cannot silently mix quantities from a previous analysis.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetPlotSignals {
     pub plot: u64,
     pub signals: Vec<String>,
@@ -46,7 +46,7 @@ pub struct SetPlotSignals {
 
 /// Set the existing historical plot cursor, also consumed by DynamicSelect
 /// diagrams. This selects recorded samples; it never advances a simulation.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetPlotScrubTime {
     /// Zero selects the canonical Modelica graph.
     pub plot: u64,
@@ -143,7 +143,7 @@ pub fn on_set_plot_signals(trigger: On<SetPlotSignals>, mut commands: Commands) 
             })
             .unwrap_or_default();
         let twin = crate::ui::doc_pin::resolved_experiments_doc(world)
-            .map(crate::ui::doc_pin::twin_id_for_doc);
+            .map(lunco_modelica_core::sim_target::twin_id_for_doc);
         if let Some(mut states) = world.get_resource_mut::<lunco_experiments_ui::PlotPanelStates>()
         {
             if let Some(twin) = twin {
@@ -257,7 +257,7 @@ pub fn on_new_plot_panel(trigger: On<NewPlotPanel>, mut commands: Commands) {
         picked.extend(ev.signals.iter().cloned());
         if !picked.is_empty() {
             let twin = crate::ui::doc_pin::resolved_experiments_doc(world)
-                .map(crate::ui::doc_pin::twin_id_for_doc);
+                .map(lunco_modelica_core::sim_target::twin_id_for_doc);
             if let Some(mut states) =
                 world.get_resource_mut::<lunco_experiments_ui::PlotPanelStates>()
             {
@@ -314,7 +314,7 @@ pub fn on_add_signal_to_plot(trigger: On<AddSignalToPlot>, mut commands: Command
             }
         }
         let twin = crate::ui::doc_pin::resolved_experiments_doc(world)
-            .map(crate::ui::doc_pin::twin_id_for_doc);
+            .map(lunco_modelica_core::sim_target::twin_id_for_doc);
         if let Some(mut states) = world.get_resource_mut::<lunco_experiments_ui::PlotPanelStates>()
         {
             if let Some(twin) = twin {

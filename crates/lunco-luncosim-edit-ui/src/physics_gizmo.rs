@@ -21,10 +21,11 @@
 //!     drawn along the *vessel root's* up axis because the raycast
 //!     stores only the scalar, not the contact normal;
 //!   - gravity `m·g` at each body's CoM;
-//!   - net integrator force (`VelocityIntegrationData × ComputedMass`,
-//!     same source as `physics_viz.rs` — captures cosim / constant
-//!     forces; excludes gravity, contacts and joint impulses, which
-//!     never flow through that accumulator).
+//!   - net integrator force (the completed-tick snapshot's integration
+//!     increment × mass, same source as `physics_viz.rs` — captures cosim /
+//!     constant forces; excludes gravity, contacts and joint impulses, which
+//!     never flow through that accumulator). Bodies without a
+//!     `GlobalEntityId` are absent from the snapshot and draw no arrow.
 //! - **Frames** (separate toggle) — an XYZ triad (RGB = XYZ) at every
 //!   rigid body's origin, oriented by its `GlobalTransform` rotation,
 //!   plus anchor dots for `RevoluteJoint`s connecting bodies of the
@@ -68,7 +69,6 @@
 //! commands.
 
 use crate::diagnostic_visuals::{DiagnosticVisualKind, DiagnosticVisualStore};
-use avian3d::dynamics::integrator::VelocityIntegrationData;
 use avian3d::prelude::{
     ComputedAngularInertia, ComputedCenterOfMass, ComputedMass, Gravity, JointAnchor, JointFrame,
     RevoluteJoint, RigidBody,
@@ -76,6 +76,7 @@ use avian3d::prelude::{
 use bevy::color::palettes::tailwind;
 use bevy::prelude::*;
 use lunco_mobility::WheelRaycast;
+use lunco_physics::snapshot::SimSnapshots;
 use lunco_spatial::GridAnchor;
 use lunco_spatial::coords::ancestor_grid_anchor;
 
@@ -170,13 +171,14 @@ pub fn draw_physics_gizmo(
             Option<&ComputedMass>,
             Option<&ComputedCenterOfMass>,
             Option<&ComputedAngularInertia>,
-            Option<&VelocityIntegrationData>,
+            Option<&lunco_core::GlobalEntityId>,
         ),
         With<RigidBody>,
     >,
     q_wheels: Query<(&WheelRaycast, &GlobalTransform)>,
     q_gtf: Query<&GlobalTransform>,
     gravity: Option<Res<Gravity>>,
+    snapshots: Res<SimSnapshots>,
 ) {
     let show_mass = settings.builtin_enabled(DiagnosticVisualKind::PhysicsMass);
     let show_forces = settings.builtin_enabled(DiagnosticVisualKind::PhysicsForces);
@@ -196,7 +198,7 @@ pub fn draw_physics_gizmo(
 
     for &entity in &subtree {
         // Rigid-body layer: CoM, inertia, gravity, net force.
-        if let Ok((gtf, mass, com, inertia, integ)) = q_bodies.get(entity) {
+        if let Ok((gtf, mass, com, inertia, id)) = q_bodies.get(entity) {
             let rot = gtf.rotation();
             // CoM is a body-local physical point: rotation + translation
             // only — GlobalTransform scale is a render affordance and
@@ -278,12 +280,11 @@ pub fn draw_physics_gizmo(
                     }
                 }
                 // Net integrator force — accumulated external forces
-                // (cosim thrust, ConstantForce). Same read as
-                // `physics_viz.rs`; avian's `Forces` accumulator itself
-                // is not readably exposed outside the physics schedule.
-                if let Some(integ) = integ {
-                    let a = integ.linear_increment;
-                    let f = Vec3::new(a.x as f32, a.y as f32, a.z as f32) * m;
+                // (cosim thrust, ConstantForce) from the completed tick, the
+                // same read as `physics_viz.rs`. Narrowed to f32 here, at the
+                // gizmo rendering boundary.
+                if let Some(body) = id.and_then(|id| snapshots.body(*id)) {
+                    let f = (body.linear_increment * body.mass).as_vec3();
                     if let Some(v) = force_arrow(f, npm) {
                         gizmos.arrow(com_world, com_world + v, NET_FORCE_COLOR);
                     }

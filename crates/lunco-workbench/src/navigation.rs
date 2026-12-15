@@ -532,6 +532,10 @@ struct InspectNavigation;
 
 #[cfg(feature = "api")]
 impl lunco_api::ApiQueryProvider for InspectNavigation {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectWorkbenchNavigation"
     }

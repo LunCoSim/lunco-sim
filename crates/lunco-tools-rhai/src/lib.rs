@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::RwLock;
 
-use lunco_tools::Tool;
+use lunco_tools::{Tool, ToolRegistry};
 use rhai::{Engine, EvalAltResult, Module, ModuleResolver, Position, Scope, Shared};
 
 /// A tool authored in **rhai source**. Its functions become a compiled rhai
@@ -144,7 +144,7 @@ impl Tool for NativeRhaiTool {
 /// - `Err(e)` — a tool that SHOULD have bound failed to; a real defect.
 ///
 /// `Ok(None)` exists because the registry holds more than rhai tools. A closure
-/// tool (`lunco_tools::register_closure_tool`, e.g. `science::take_photo`) is
+/// tool (`lunco_tools_bevy::register_closure_tool`, e.g. `science::take_photo`) is
 /// invoked by an engine action through `world.trigger`, and never had a rhai
 /// module to build. Reporting that as an error logged
 /// `[rhai] tool 'science::take_photo' failed to bind` at ERROR on every twin open
@@ -213,15 +213,20 @@ pub fn inspect_tool_with_engine(tool: &Arc<dyn Tool>, engine: &Engine) -> ToolBi
 /// `import "assembly_edit" as assembly_edit;`; the dependency is compiled only
 /// when Rhai resolves that import. The resolver deliberately accepts registry
 /// names only, so it cannot turn tool imports into filesystem reads.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ToolModuleResolver {
+    tools: ToolRegistry,
     cache: Arc<RwLock<HashMap<String, (String, Shared<Module>)>>>,
     resolving: Arc<RwLock<HashSet<String>>>,
 }
 
 impl ToolModuleResolver {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(tools: ToolRegistry) -> Self {
+        Self {
+            tools,
+            cache: Arc::default(),
+            resolving: Arc::default(),
+        }
     }
 
     fn tool_name(path: &str) -> &str {
@@ -238,7 +243,7 @@ impl ModuleResolver for ToolModuleResolver {
         pos: Position,
     ) -> Result<Shared<Module>, Box<EvalAltResult>> {
         let name = Self::tool_name(path);
-        let Some(tool) = lunco_tools::get(name) else {
+        let Some(tool) = self.tools.get(name) else {
             return Err(Box::new(EvalAltResult::ErrorModuleNotFound(
                 path.into(),
                 pos,
@@ -303,10 +308,14 @@ impl ModuleResolver for ToolModuleResolver {
 /// Validation uses the same bounded Rhai parser and registry-backed import
 /// mechanism as runtime tool binding. It is intentionally a preflight seam;
 /// the production world engine still owns the actual world/prelude bindings.
-pub fn validate_rhai_tool(name: &str, source: &str) -> Result<Vec<String>, String> {
+pub fn validate_rhai_tool(
+    tools: &ToolRegistry,
+    name: &str,
+    source: &str,
+) -> Result<Vec<String>, String> {
     let mut engine = Engine::new();
     lunco_hooks_rhai::rhai_limits::apply(&mut engine);
-    engine.set_module_resolver(ToolModuleResolver::new());
+    engine.set_module_resolver(ToolModuleResolver::new(tools.clone()));
     validate_rhai_tool_with_engine(name, source, &engine)
 }
 
@@ -344,14 +353,14 @@ pub fn validate_prepared_rhai_tool_with_engine(
     Ok(functions)
 }
 
-/// Bind every tool in the global registry into `engine` as a static module
+/// Bind every visible tool in `tools` into `engine` as a static module
 /// (`name::fn(...)`). Returns `(tool_name, error)` for any tool that failed to
 /// bind — one bad tool never blocks the others. Call AFTER the prelude global
 /// module is registered, so tools can resolve prelude helpers + host verbs.
 #[must_use]
-pub fn bind_registered_tools(engine: &mut Engine) -> Vec<(String, String)> {
+pub fn bind_registered_tools(tools: &ToolRegistry, engine: &mut Engine) -> Vec<(String, String)> {
     let mut errors = Vec::new();
-    for tool in lunco_tools::all() {
+    for tool in tools.all() {
         match build_module(&tool, engine) {
             Ok(Some(module)) => {
                 engine.register_static_module(tool.name(), module.into());
@@ -365,24 +374,30 @@ pub fn bind_registered_tools(engine: &mut Engine) -> Vec<(String, String)> {
 }
 
 /// Convenience: register a Rhai-source tool into the application layer.
-pub fn register_rhai_tool(name: &str, source: &str) {
-    register_rhai_tool_in_scope(lunco_tools::ToolScope::Application, name, source);
+pub fn register_rhai_tool(tools: &ToolRegistry, name: &str, source: &str) {
+    register_rhai_tool_in_scope(tools, lunco_tools::ToolScope::Application, name, source);
 }
 
 /// Register a Rhai-source tool in an explicit lifecycle layer.
-pub fn register_rhai_tool_in_scope(scope: lunco_tools::ToolScope, name: &str, source: &str) {
-    lunco_tools::register_scoped(scope, Arc::new(RhaiTool::new(name, source)));
+pub fn register_rhai_tool_in_scope(
+    tools: &ToolRegistry,
+    scope: lunco_tools::ToolScope,
+    name: &str,
+    source: &str,
+) {
+    tools.register_scoped(scope, Arc::new(RhaiTool::new(name, source)));
 }
 
 /// Register a source tool whose immutable AST was prepared by the source
 /// asset owner before the tool became visible to runtime engines.
 pub fn register_prepared_rhai_tool_in_scope(
+    tools: &ToolRegistry,
     scope: lunco_tools::ToolScope,
     name: &str,
     source: &str,
     prepared_ast: rhai::AST,
 ) {
-    lunco_tools::register_scoped(
+    tools.register_scoped(
         scope,
         Arc::new(RhaiTool::from_prepared(name, source, prepared_ast)),
     );
@@ -391,21 +406,29 @@ pub fn register_prepared_rhai_tool_in_scope(
 /// Convenience: register a native (Rust) tool whose `build` closure populates a
 /// rhai module with native functions.
 pub fn register_native_tool(
+    tools: &ToolRegistry,
     name: &str,
     functions: Vec<String>,
     build: impl Fn(&Engine) -> Result<Module, String> + Send + Sync + 'static,
 ) {
-    register_native_tool_in_scope(lunco_tools::ToolScope::Application, name, functions, build);
+    register_native_tool_in_scope(
+        tools,
+        lunco_tools::ToolScope::Application,
+        name,
+        functions,
+        build,
+    );
 }
 
 /// Register a native Rhai module in an explicit lifecycle layer.
 pub fn register_native_tool_in_scope(
+    tools: &ToolRegistry,
     scope: lunco_tools::ToolScope,
     name: &str,
     functions: Vec<String>,
     build: impl Fn(&Engine) -> Result<Module, String> + Send + Sync + 'static,
 ) {
-    lunco_tools::register_scoped(
+    tools.register_scoped(
         scope,
         Arc::new(NativeRhaiTool::new(name, "rust", functions, build)),
     );
@@ -417,17 +440,18 @@ mod tests {
 
     #[test]
     fn rhai_and_native_tools_bind_and_run() {
+        let tools = ToolRegistry::default();
         // A rhai-source tool that calls a native tool — proves both backends
         // bind into one engine and interoperate across static-module namespaces.
-        register_native_tool("nat", vec!["square/1".into()], |_engine| {
+        register_native_tool(&tools, "nat", vec!["square/1".into()], |_engine| {
             let mut m = Module::new();
             m.set_native_fn("square", |x: i64| Ok(x * x));
             Ok(m)
         });
-        register_rhai_tool("lib", "fn quad(x) { nat::square(x) * 2 }");
+        register_rhai_tool(&tools, "lib", "fn quad(x) { nat::square(x) * 2 }");
 
         let mut engine = Engine::new();
-        let errs = bind_registered_tools(&mut engine);
+        let errs = bind_registered_tools(&tools, &mut engine);
         assert!(errs.is_empty(), "binding errors: {errs:?}");
 
         // native directly
@@ -438,7 +462,8 @@ mod tests {
         assert_eq!(q, 18);
 
         // discovery sees both, with backends
-        let backends: std::collections::HashMap<_, _> = lunco_tools::index()
+        let backends: std::collections::HashMap<_, _> = tools
+            .index()
             .into_iter()
             .map(|i| (i.name, i.backend))
             .collect();
@@ -453,6 +478,7 @@ mod tests {
     /// error in every session's log.
     #[test]
     fn a_tool_with_no_rhai_surface_is_skipped_not_an_error() {
+        let tools = ToolRegistry::default();
         struct BtOnlyTool;
         impl Tool for BtOnlyTool {
             fn name(&self) -> &str {
@@ -468,29 +494,31 @@ mod tests {
                 self
             }
         }
-        lunco_tools::register(Arc::new(BtOnlyTool));
+        tools.register(Arc::new(BtOnlyTool));
 
         let mut engine = Engine::new();
-        let errs = bind_registered_tools(&mut engine);
+        let errs = bind_registered_tools(&tools, &mut engine);
         assert!(
             !errs.iter().any(|(n, _)| n == "bt_only"),
             "an engine-only tool must not be reported as a bind failure: {errs:?}"
         );
         // It is still discoverable — skipping the rhai binding is not deregistering.
-        assert!(lunco_tools::index().iter().any(|i| i.name == "bt_only"));
+        assert!(tools.index().iter().any(|i| i.name == "bt_only"));
     }
 
     #[test]
     fn tool_imports_are_loaded_on_demand_through_rhai() {
-        register_rhai_tool("lazy_child", "fn value() { 21 }");
+        let tools = ToolRegistry::default();
+        register_rhai_tool(&tools, "lazy_child", "fn value() { 21 }");
         register_rhai_tool(
+            &tools,
             "lazy_parent",
             r#"import "lazy_child" as child; fn answer() { child::value() * 2 }"#,
         );
 
         let mut engine = Engine::new();
         lunco_hooks_rhai::rhai_limits::apply(&mut engine);
-        engine.set_module_resolver(ToolModuleResolver::new());
+        engine.set_module_resolver(ToolModuleResolver::new(tools.clone()));
         let answer: i64 = engine
             .eval(r#"import "lazy_parent" as parent; parent::answer()"#)
             .unwrap();
@@ -499,7 +527,9 @@ mod tests {
 
     #[test]
     fn tool_validation_rejects_missing_dynamic_dependencies() {
+        let tools = ToolRegistry::default();
         let error = validate_rhai_tool(
+            &tools,
             "invalid_tool",
             r#"import "missing_tool" as missing; fn run() { missing::run() }"#,
         )

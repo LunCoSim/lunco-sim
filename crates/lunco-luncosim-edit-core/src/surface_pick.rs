@@ -41,7 +41,9 @@ pub(crate) struct CursorSurfaceHit {
 /// Resolve one grid-frame cursor ray using the chosen surface policy.
 pub(crate) fn cursor_surface_hit<F>(
     surface: &lunco_terrain_surface::GridSurfaceQuery,
-    raycaster: &lunco_physics::GridSpatialQuery<'_, '_>,
+    // Absent in a World without colliders (the window World of a two-World
+    // host): the analytic terrain is then the only surface.
+    raycaster: Option<&lunco_physics::GridSpatialQuery<'_, '_>>,
     origin: GridPos,
     direction: Dir3,
     max_distance: f64,
@@ -60,13 +62,15 @@ where
                 .unwrap_or(max_distance)
                 .min(max_distance);
             raycaster
-                .cast_ray_grid(
-                    origin,
-                    direction,
-                    physics_limit,
-                    false,
-                    &avian3d::prelude::SpatialQueryFilter::default(),
-                )
+                .and_then(|raycaster| {
+                    raycaster.cast_ray_grid(
+                        origin,
+                        direction,
+                        physics_limit,
+                        false,
+                        &avian3d::prelude::SpatialQueryFilter::default(),
+                    )
+                })
                 .filter(|hit| valid_physics(hit.entity))
         }
     };

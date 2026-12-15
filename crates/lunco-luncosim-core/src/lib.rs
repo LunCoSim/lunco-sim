@@ -119,7 +119,9 @@ pub fn default_plugins() -> std::io::Result<bevy::app::PluginGroupBuilder> {
         .add(bevy::input::InputPlugin)
         .add(bevy::state::app::StatesPlugin)
         .add(AssetPlugin {
-            file_path: lunco_assets_core::assets_dir_abs()?.to_string_lossy().to_string(),
+            file_path: lunco_assets_core::assets_dir_abs()?
+                .to_string_lossy()
+                .to_string(),
             watch_for_changes_override: Some(false),
             meta_check: AssetMetaCheck::Never,
             ..default()
@@ -138,7 +140,10 @@ pub fn default_plugins() -> std::io::Result<bevy::app::PluginGroupBuilder> {
 /// on those domains.
 pub fn build_core_app(compute_threads: Option<usize>) -> std::io::Result<App> {
     let mut app = App::new();
-    lunco_assets_runtime::register_lunco_asset_sources(&mut app)?;
+    lunco_assets_runtime::register_lunco_asset_sources(
+        &mut app,
+        lunco_assets_core::TwinRoots::default(),
+    )?;
 
     let task_pool_options = if let Some(threads) = compute_threads {
         assert!(threads > 0, "compute_threads must be positive");
@@ -159,6 +164,24 @@ pub fn build_core_app(compute_threads: Option<usize>) -> std::io::Result<App> {
     app.add_plugins(plugins);
     lunco_assets_runtime::register_lunco_asset_types(&mut app);
     app.add_plugins(log_dedup::LogDedupPlugin);
+    Ok(app)
+}
+
+/// Build the substrate of a second World in a process whose host already
+/// built one with [`build_core_app`].
+///
+/// The process host owns the global logger, the panic hook and the task pools,
+/// so this substrate leaves them out and shares the existing pools. The
+/// process also has one Twin mount registry: pass the host's `twin_roots`.
+pub fn build_secondary_core_app(twin_roots: lunco_assets_core::TwinRoots) -> std::io::Result<App> {
+    let mut app = App::new();
+    lunco_assets_runtime::register_lunco_asset_sources(&mut app, twin_roots)?;
+    app.add_plugins(
+        default_plugins()?
+            .disable::<bevy::app::PanicHandlerPlugin>()
+            .disable::<bevy::log::LogPlugin>(),
+    );
+    lunco_assets_runtime::register_lunco_asset_types(&mut app);
     Ok(app)
 }
 

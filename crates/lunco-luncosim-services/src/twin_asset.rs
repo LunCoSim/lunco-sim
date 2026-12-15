@@ -9,7 +9,7 @@ use lunco_twin::{TwinError, TwinMode};
 use lunco_workspace::open::{PendingTwinOpens, TwinOpenMode, enqueue_twin_scan};
 
 /// Open the Twin identified by an exact registered manifest asset URI.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct OpenTwinAsset {
     /// Registered asset URI of `twin.toml`; no native root is guessed.
     pub manifest_asset: String,

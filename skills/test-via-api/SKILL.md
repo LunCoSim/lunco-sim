@@ -813,7 +813,7 @@ rather than asking the user:
    ```rust
    use lunco_core::{Command, on_command};
 
-   #[Command(default)]              // or `#[Command]` if you impl Default
+   #[Command(default, simulation)]  // owner: `simulation` or `window`
    pub struct MyCommand { pub foo: String }
 
    #[on_command(MyCommand)]
@@ -822,6 +822,8 @@ rather than asking the user:
        commands.queue(move |world: &mut World| { /* ... */ });
    }
    ```
+   The owner keyword is required: `simulation` for causal state, `window`
+   for input, panels, cameras and viewports.
    `#[Command]` emits the `Event`/`Reflect`/`reflect(Event)` derives and
    `#[on_command]` generates the `register_type` + `add_observer` wiring —
    you don't write them by hand.
@@ -909,9 +911,12 @@ scene stop. Readiness/solver/manual holds are separate facts, and rejected or
 idempotent transport requests must not create additional lifecycle events.
 
 For terminal runtime failures, inspect `GetReadiness.fault` even when
-`RuntimeDiagnostics.errors` is zero: they are distinct owners. A windowed
-negative fixture must also show the first fault's subject, kind, and original
-cause in the visible `Simulation stopped` Error in Recent Events. The presentation
+`RuntimeDiagnostics.errors` is zero: they are distinct owners. Presentation
+owners (render, camera paths, terrain visuals, runtime UI) report through
+`GetReadiness.presentation_fault` instead; it never holds readiness or
+simulation ticks, but it fails recordings. A windowed negative fixture must
+also show the first fault's subject, kind, and original cause in the visible
+`Simulation stopped` (or `Presentation stopped`) Error in Recent Events. The presentation
 bridge publishes once per scene and resets with scene history.
 
 `python3 scripts/api/test_fixed_step_assertions.py --port <free-port> --output <directory>`

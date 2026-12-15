@@ -11,7 +11,13 @@ description = "Backend-agnostic internal HOOK registry — the extension-point s
 # runtime; this registry remains independent of scripting engines and worlds.
 inventory = "0.3"
 lunco-runtime-context = { path = "../lunco-runtime-context" }
+# Optional so pure owners keep the registry free of the ECS; App owners enable
+# `bevy` to hold one registry per App as a resource.
+bevy_ecs = { workspace = true, optional = true }
 serde = { workspace = true }
+
+[features]
+bevy = ["dep:bevy_ecs"]
 
 [lints]
 workspace = true

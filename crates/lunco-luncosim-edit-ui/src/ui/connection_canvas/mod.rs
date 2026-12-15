@@ -51,6 +51,10 @@ pub use layout::{LayoutJobs, update_layouts};
 pub(super) fn init_workspace(app: &mut App) {
     workspace::init(app);
     authoring::init(app);
+    // Component icons are read from Modelica sources.
+    if !app.is_plugin_added::<lunco_modelica_runtime::ModelicaSourceAssetPlugin>() {
+        app.add_plugins(lunco_modelica_runtime::ModelicaSourceAssetPlugin);
+    }
     app.add_systems(Update, icons::refresh);
 }
 pub use view_files::{init_view_commands, poll_view_files, view_files_pending};

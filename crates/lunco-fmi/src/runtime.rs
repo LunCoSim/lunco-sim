@@ -10,7 +10,7 @@ use lunco_core_runtime::async_work::ExternalWorkPermit;
 use lunco_core_runtime::{
     AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority, SimTick,
     SimulationCompletions, SimulationProgress, SimulationProgressKey, SimulationProgressOwner,
-    SimulationRate, TickClock,
+    SimulationTimeline, TickClock,
 };
 use lunco_cosim_core::{SimComponent, SimStatus};
 use std::{
@@ -41,7 +41,7 @@ impl Default for FmuLimits {
 /// External FMU admission. Initial values use FMU starts unless explicitly
 /// overridden. Communication is one physics tick by default, with intentional
 /// subrates expressed as positive integer tick counts rather than another Hz clock.
-#[Command]
+#[Command(simulation)]
 pub struct LoadFmu {
     pub source: String,
     pub name: String,
@@ -60,7 +60,7 @@ fn one_tick() -> u32 {
 }
 
 /// Pause one native participant's child clock without changing master transport.
-#[Command]
+#[Command(simulation)]
 pub struct SetFmuPaused {
     #[authz_target]
     pub target: Entity,
@@ -132,17 +132,17 @@ enum Work {
         server: AssetServer,
         inputs: Values,
         parameters: Values,
-        ticks: u32,
-        rate: SimulationRate,
+        /// First communication interval at the admitting simulation rate.
+        communication_step: f64,
         limits: FmuLimits,
         lease: Arc<AtomicBool>,
         permit: ExternalWorkPermit,
     },
     Step {
         entity: Entity,
-        start_tick: u64,
         stop_tick: u64,
-        rate: SimulationRate,
+        start_secs: f64,
+        stop_secs: f64,
         inputs: Values,
     },
 }
@@ -177,6 +177,7 @@ fn key(entity: Entity) -> SimulationProgressKey {
 #[on_command(LoadFmu)]
 fn on_load_fmu(
     trigger: On<LoadFmu>,
+    timeline: Res<SimulationTimeline>,
     mut commands: Commands,
     channels: Res<Channels>,
     server: Res<AssetServer>,
@@ -185,7 +186,6 @@ fn on_load_fmu(
     admission: Res<AsyncWorkAdmission>,
     mut owners: ResMut<Owners>,
     mut progress: ResMut<SimulationProgress>,
-    rate: Res<SimulationRate>,
 ) -> Result<Ack, String> {
     let request = trigger.event();
     if request.name.trim().is_empty()
@@ -251,8 +251,7 @@ fn on_load_fmu(
         server: server.clone(),
         inputs: request.initial_inputs.clone(),
         parameters: request.parameters.clone(),
-        ticks: request.communication_ticks,
-        rate: *rate,
+        communication_step: f64::from(request.communication_ticks) * timeline.secs_per_tick(),
         limits: *limits,
         lease: lease.clone(),
         permit,
@@ -323,8 +322,7 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
                 server,
                 inputs,
                 parameters,
-                ticks,
-                rate,
+                communication_step,
                 limits,
                 lease,
                 permit,
@@ -337,7 +335,7 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
                         &name,
                         &inputs,
                         &parameters,
-                        rate.span_seconds(i64::from(ticks)),
+                        communication_step,
                         limits.max_unpacked_bytes,
                         &mut fatal_registry,
                     )?;
@@ -354,9 +352,9 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
             }
             Work::Step {
                 entity,
-                start_tick,
                 stop_tick,
-                rate,
+                start_secs,
+                stop_secs,
                 inputs,
             } => {
                 let result = sessions
@@ -365,11 +363,7 @@ fn worker(rx: Receiver<Work>, tx: Sender<Reply>) {
                     .and_then(|owned| {
                         owned
                             .session
-                            .step(
-                                rate.span_seconds(start_tick as i64),
-                                rate.span_seconds(stop_tick as i64),
-                                &inputs,
-                            )
+                            .step(start_secs, stop_secs, &inputs)
                             .and_then(|outputs| {
                                 owned.session.time().map(|time| ResultData::Stepped {
                                     tick: stop_tick,
@@ -521,7 +515,7 @@ fn receive(
 
 fn dispatch(
     master: Res<SimTick>,
-    rate: Res<SimulationRate>,
+    timeline: Res<SimulationTimeline>,
     channels: Res<Channels>,
     mut models: Query<(Entity, &mut FmuParticipant, &mut SimComponent)>,
     suspended: Query<(), With<lunco_core::SimulationObjectPaused>>,
@@ -537,7 +531,7 @@ fn dispatch(
         let active = !suspended.contains(entity)
             && !model.paused
             && matches!(component.status, SimStatus::Running);
-        if let Err(detail) = model.clock.observe(*master, active) {
+        if let Err(detail) = model.clock.observe(*master, active, &timeline) {
             fault(
                 entity,
                 &mut model,
@@ -587,9 +581,9 @@ fn dispatch(
         }
         let work = Work::Step {
             entity,
-            start_tick: model.accepted_tick,
             stop_tick,
-            rate: *rate,
+            start_secs: model.clock.seconds_at(model.accepted_tick),
+            stop_secs: model.clock.seconds_at(stop_tick),
             inputs: model
                 .interval_inputs
                 .take()

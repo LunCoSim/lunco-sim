@@ -160,8 +160,13 @@ step admission even if Resume arrives while replacement is pending, then enters
 the ordered compile queue. An unchanged exact class/generation can acknowledge its existing checked
 session. The command adapter drains these replies through `finish_command_result`;
 queued work or a different compiled session cannot acknowledge the request.
-API calls requiring a class choice reject with the available candidates;
-interactive calls retain the class picker. Sibling source units use the parsed
+The run-control commands live in `lunco_modelica_api::run_control` and are
+simulation-owned. A request without a class takes the document's single
+preferred or only candidate and otherwise rejects with the available
+candidates. The window-owned `CompileFromView` gesture supplies the class its view is
+drilled into, else the class every tab of the document is drilled into, or
+opens the class picker and sends the picked class.
+Sibling source units use the parsed
 class inventory for qualified identities, including `within` and nested
 classes. Duplicate qualified declarations reject with the class and both
 document identities; distinct qualified classes may share a leaf name. Every
@@ -529,8 +534,8 @@ diagnostics; when no successful sample exists, the message says so explicitly.
 
 ## 4. Execution pipeline
 
-Co-simulation exchange and stepping use a shared fixed timestep (60 Hz by
-default). Worker completion admission precedes clock
+Co-simulation exchange and stepping use the shared simulation tick (60 Hz by
+default; `SetSimulationRate` changes it live). Worker completion admission precedes clock
 projection and can release pending work between complete fixed cycles.
 Ordering uses these system sets:
 
@@ -739,7 +744,7 @@ Verb semantics:
 | Verb | Effect |
 |---|---|
 | `CompileModel` | Deferred terminal result after the exact checked session is accepted, or an explicit rejection/cancellation. An already compiled, unchanged exact class reuses its session; `force: true` dispatches again. Success leaves the model paused/ready unless explicit Run intent was requested. |
-| `RunActiveModel` | Compile-if-stale, then play. A clean installed target resumes immediately. Otherwise the compile owner retains the original command identity, origin and API correlation until exact session installation or rejection. External ambiguous targets require an explicit class. |
+| `RunActiveModel` | Compile-if-stale, then play. A clean installed target resumes immediately. Otherwise the compile owner retains the original command identity, origin and API correlation until exact session installation or rejection. An ambiguous document requires an explicit class. |
 | `ResumeActiveModel` | Apply running intent to an installed or admitted participant, including a pending compile; terminal applied/rejected result, without compiling. |
 | `PauseActiveModel` | Apply paused intent to an installed or admitted participant, including a pending compile; terminal applied/rejected result. |
 | `ResetActiveModel` | Validate the installed editor target, prepare its retained checked DAE with current inputs, and complete after exact session installation or rejection. Zero time and retain the latest run intent; no source compilation. Rejects a scene participant. |
@@ -757,8 +762,8 @@ Error status, history popup, and document diagnostics. The author must correct
 the independent equations or constraints before a solver can be prepared.
 
 The toolbar (`ui/panels/model_view/render.rs`) maps these to one
-Compile button (🚀 → `CompileModel`, compile only), a Run/Pause
-toggle (▶ → `RunActiveModel`, ⏸ → `PauseActiveModel`), Reset (⟲), and
+Compile button (🚀 → `CompileFromView` → `CompileModel`, compile only), a Run/Pause
+toggle (▶ → `CompileFromView` → `RunActiveModel`, ⏸ → `PauseActiveModel`), Reset (⟲), and
 Restart (⟳ → `RestartActiveModel`). The `CompileStatus` API query
 reports the run-state (`is_compiled`, `is_compiling`, `paused`,
 `running`, `stale`, `current_time`) alongside the compile state.
@@ -989,7 +994,12 @@ numbered because the code and tests cite them by number
   every tab drilled into the removed class or a descendant closes
   (`close_drilled_tabs_on_class_removed`, watermarked via `changes_since` so
   it is O(new changes)). Without it the dangling tab falls through to
-  first-tab behaviour and renders an unrelated class.
+  first-tab behaviour and renders an unrelated class. A rename rebinds the
+  editor's tabs and drafts there too; the simulation's live participants
+  and experiments follow it in their own owner
+  (`lunco_modelica_runner` `follow_class_renames`, a cursor over the same
+  change ring), so a window that presents a separate simulation never
+  writes its state.
 
 (No R2 is cited anywhere in the tree — the numbering simply skips it.)
 

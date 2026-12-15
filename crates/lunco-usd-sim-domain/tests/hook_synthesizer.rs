@@ -130,7 +130,8 @@ fn fixture_classes() -> MemberClasses {
 
 #[test]
 fn a_rhai_policy_can_be_the_synthesizer() {
-    lunco_hooks_rhai::register_rhai_hook("synth.test-emit", "emit", POLICY, true)
+    let hooks = lunco_hooks::HookRegistry::default();
+    lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.test-emit", "emit", POLICY, true)
         .expect("policy compiles");
 
     let mut registry = SynthesizerRegistry::default();
@@ -145,6 +146,7 @@ fn a_rhai_policy_can_be_the_synthesizer() {
     let root = SdfPath::new("/Rig").unwrap();
     let classes = fixture_classes();
     let ctx = SynthContext {
+        hooks: &hooks,
         classes: &classes,
         member_paths: None,
         runtime_context: synthesis_test_context(),
@@ -171,7 +173,8 @@ fn a_rhai_policy_can_be_the_synthesizer() {
 
 #[test]
 fn a_rhai_policy_can_replace_the_merge_partition_and_layout() {
-    lunco_hooks_rhai::register_rhai_hook("synth.test-plan", "emit", POLICY_WITH_PLAN, true)
+    let hooks = lunco_hooks::HookRegistry::default();
+    lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.test-plan", "emit", POLICY_WITH_PLAN, true)
         .expect("policy compiles");
 
     let mut registry = SynthesizerRegistry::default();
@@ -183,6 +186,7 @@ fn a_rhai_policy_can_replace_the_merge_partition_and_layout() {
     let root = SdfPath::new("/Rig").unwrap();
     let classes = fixture_classes();
     let ctx = SynthContext {
+        hooks: &hooks,
         classes: &classes,
         member_paths: None,
         runtime_context: synthesis_test_context(),
@@ -210,8 +214,15 @@ fn a_rhai_policy_can_replace_the_merge_partition_and_layout() {
 
 #[test]
 fn a_policy_that_returns_the_wrong_shape_is_an_authoring_error() {
-    lunco_hooks_rhai::register_rhai_hook("synth.bad-emit", "emit", "fn emit(net) { 42 }", true)
-        .expect("policy compiles");
+    let hooks = lunco_hooks::HookRegistry::default();
+    lunco_hooks_rhai::register_rhai_hook(
+        &hooks,
+        "synth.bad-emit",
+        "emit",
+        "fn emit(net) { 42 }",
+        true,
+    )
+    .expect("policy compiles");
 
     let mut registry = SynthesizerRegistry::default();
     register_hook_synthesizer(&mut registry, "bad-emit");
@@ -222,6 +233,7 @@ fn a_policy_that_returns_the_wrong_shape_is_an_authoring_error() {
     let root = SdfPath::new("/Rig").unwrap();
     let classes = fixture_classes();
     let ctx = SynthContext {
+        hooks: &hooks,
         classes: &classes,
         member_paths: None,
         runtime_context: synthesis_test_context(),
@@ -240,11 +252,12 @@ fn a_policy_that_returns_the_wrong_shape_is_an_authoring_error() {
 
 #[test]
 fn a_policy_must_return_the_complete_synthesis_schema() {
+    let hooks = lunco_hooks::HookRegistry::default();
     let policy = POLICY.replace(
         "units: net.units,\n        layout: net.layout,\n        source_roots: net.source_roots,\n        member_output_aliases: [],",
         "member_output_aliases: [],",
     );
-    lunco_hooks_rhai::register_rhai_hook("synth.incomplete-plan", "emit", &policy, true)
+    lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.incomplete-plan", "emit", &policy, true)
         .expect("policy compiles");
 
     let mut registry = SynthesizerRegistry::default();
@@ -257,6 +270,7 @@ fn a_policy_must_return_the_complete_synthesis_schema() {
             &SdfPath::new("/Rig").unwrap(),
             "Rig_System",
             &SynthContext {
+                hooks: &hooks,
                 classes: &fixture_classes(),
                 member_paths: None,
                 runtime_context: synthesis_test_context(),
@@ -268,7 +282,8 @@ fn a_policy_must_return_the_complete_synthesis_schema() {
 
 #[test]
 fn a_policy_with_syntactically_valid_but_incomplete_source_is_rejected() {
-    lunco_hooks_rhai::register_rhai_hook(
+    let hooks = lunco_hooks::HookRegistry::default();
+    lunco_hooks_rhai::register_rhai_hook(&hooks,
         "synth.invalid-source",
         "emit",
         r#"fn emit(net) { #{ source: "model " + net.model_name + "\nequation\nend " + net.model_name + ";\n" } }"#,
@@ -287,6 +302,7 @@ fn a_policy_with_syntactically_valid_but_incomplete_source_is_rejected() {
             &root,
             "Rig_System",
             &SynthContext {
+                hooks: &hooks,
                 classes: &fixture_classes(),
                 member_paths: None,
                 runtime_context: synthesis_test_context(),
@@ -302,11 +318,12 @@ fn a_policy_with_syntactically_valid_but_incomplete_source_is_rejected() {
 
 #[test]
 fn a_policy_cannot_extend_the_authored_boundary_surface() {
+    let hooks = lunco_hooks::HookRegistry::default();
     let policy = POLICY.replace(
         "let unit = net.units[0];",
         "src += \"  output Real invented;\\n\";\n    let unit = net.units[0];",
     );
-    lunco_hooks_rhai::register_rhai_hook("synth.extra-port", "emit", &policy, true)
+    lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.extra-port", "emit", &policy, true)
         .expect("policy compiles");
 
     let mut registry = SynthesizerRegistry::default();
@@ -320,6 +337,7 @@ fn a_policy_cannot_extend_the_authored_boundary_surface() {
             &root,
             "Rig_System",
             &SynthContext {
+                hooks: &hooks,
                 classes: &fixture_classes(),
                 member_paths: None,
                 runtime_context: synthesis_test_context(),
@@ -335,11 +353,12 @@ fn a_policy_cannot_extend_the_authored_boundary_surface() {
 
 #[test]
 fn a_policy_cannot_promote_an_output_missing_from_the_loaded_class() {
+    let hooks = lunco_hooks::HookRegistry::default();
     let policy = POLICY.replace(
         "member_output_aliases: [],",
         r#"member_output_aliases: [#{ member_path: "/Rig/Battery", output: "not_real", alias: "bad" }],"#,
     );
-    lunco_hooks_rhai::register_rhai_hook("synth.bad-member-output", "emit", &policy, true)
+    lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.bad-member-output", "emit", &policy, true)
         .expect("policy compiles");
 
     let mut registry = SynthesizerRegistry::default();
@@ -356,6 +375,7 @@ fn a_policy_cannot_promote_an_output_missing_from_the_loaded_class() {
             &root,
             "Rig_System",
             &SynthContext {
+                hooks: &hooks,
                 classes: &fixture_classes(),
                 member_paths: None,
                 runtime_context: synthesis_test_context(),
@@ -367,8 +387,9 @@ fn a_policy_cannot_promote_an_output_missing_from_the_loaded_class() {
 
 #[test]
 fn a_policy_cannot_overlap_generated_member_layout_positions() {
+    let hooks = lunco_hooks::HookRegistry::default();
     let policy = POLICY_WITH_PLAN.replace("x: member.x + 40, y: member.y", "x: 0, y: 0");
-    lunco_hooks_rhai::register_rhai_hook("synth.overlap-layout", "emit", &policy, true)
+    lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.overlap-layout", "emit", &policy, true)
         .expect("policy compiles");
 
     let mut registry = SynthesizerRegistry::default();
@@ -382,6 +403,7 @@ fn a_policy_cannot_overlap_generated_member_layout_positions() {
             &root,
             "Rig_System",
             &SynthContext {
+                hooks: &hooks,
                 classes: &fixture_classes(),
                 member_paths: None,
                 runtime_context: synthesis_test_context(),

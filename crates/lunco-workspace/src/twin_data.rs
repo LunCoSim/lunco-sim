@@ -19,7 +19,7 @@ use crate::WorkspaceResource;
 const MAX_BYTES: usize = 1 << 20;
 
 /// Replace the Twin's local data document `name` with `json`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SaveTwinData {
     /// Letters, digits, `-` and `_`.
     pub name: String,
@@ -27,7 +27,7 @@ pub struct SaveTwinData {
 }
 
 /// Ask for the data document `name`; the answer is a `twin.data` event.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct LoadTwinData {
     pub name: String,
 }

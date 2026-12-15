@@ -41,11 +41,12 @@ pub fn scene_steps_per_second(reader: &dyn UsdReadObject) -> Result<u32, String>
             .map_err(|_| {
                 format!(
                     "{path}.{PHYSX_SCENE_TIME_STEPS_PER_SECOND} = {steps} is outside 1..={} steps per second",
-                    lunco_core_runtime::MAX_STEPS_PER_SECOND
+                    lunco_core_runtime::MAX_SIMULATION_HZ as u32
                 )
             })
             .and_then(|steps| {
-                lunco_core_runtime::SimulationRate::validate(steps)
+                lunco_core_runtime::validate_simulation_hz(f64::from(steps))
+                    .map(|_| steps)
                     .map_err(|error| format!("{path}.{PHYSX_SCENE_TIME_STEPS_PER_SECOND}: {error}"))
             })?;
         match &selected {
@@ -59,7 +60,7 @@ pub fn scene_steps_per_second(reader: &dyn UsdReadObject) -> Result<u32, String>
         }
     }
     Ok(selected.map_or(
-        lunco_core_runtime::DEFAULT_STEPS_PER_SECOND,
+        lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32,
         |(steps, _)| steps,
     ))
 }

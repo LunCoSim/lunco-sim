@@ -41,7 +41,12 @@ addition to deterministic math, it selects Parry's ordered contact-subdetector
 caches, including heightfield manifolds. Terrain collider bakes commit complete
 required cohorts in canonical coordinate order. Missing resident collision
 support holds shared simulation admission as well as physics; guidance and
-engine state cannot run ahead while bodies wait for terrain. Fixed admission
+engine state cannot run ahead while bodies wait for terrain. The terrain owner
+re-derives support footprints and evaluates that residency after every physics
+step as well as in `Update`, so a single host service of many fixed cycles,
+such as a high transport rate, stops at the first tick whose footprint reaches a
+tile that is not yet live. `collider_ring_burst_support.usda` is the production
+gate. Fixed admission
 refreshes the physics hold after asynchronous coupling completion so force
 delivery and integration consume the same clock state.
 
@@ -1899,7 +1904,8 @@ These findings and their owner-specific file evidence are maintained in
    `on_start` at `SimTick=0` and the first `on_tick` at `SimTick=1`. Measure the
    serial and any deterministic parallel solver profile before selecting the
    production default.
-8. **Real-time owner isolation.** Route main-world command reads/writes through
+8. **Real-time owner isolation.** [63](63-simulation-thread-ownership.md) owns
+   the thread topology and staged order. Route main-world command reads/writes through
    typed tick-stamped requests and immutable snapshots, then move the whole
    authoritative tick to one paced simulation owner. Keep fixed `dt`, report
    deadline misses/backlog, and let realtime, unpaced capture, and test drivers

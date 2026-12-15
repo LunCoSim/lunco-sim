@@ -85,7 +85,7 @@ pub fn force_kinematic_proxies(
 }
 
 /// One buffered transform sample for client-side interpolation, stamped with the
-/// host's **generation time** (its `SimTick` on the scene's [`SimulationRate`]), NOT the local
+/// host's **generation time** (its `SimTick` on the [`SimulationTimeline`](lunco_core_runtime::SimulationTimeline)), NOT the local
 /// receipt time. Tick-stamping is what makes interpolation robust to bursty /
 /// render-throttled delivery: when the sending peer's window is unfocused, several
 /// 20 Hz snapshots arrive in one frame, but they carry distinct host ticks, so the
@@ -93,7 +93,7 @@ pub fn force_kinematic_proxies(
 /// one effective sample (which produced the visible proxy "jumps").
 #[derive(Clone, Copy)]
 struct InterpSample {
-    /// Host generation time in seconds (`SimulationRate::seconds(tick)`). The
+    /// Host generation time in seconds (`SimulationTimeline::seconds_at(tick)`). The
     /// interpolation/extrapolation clock (`render_t`) lives in this same timebase.
     gen_t: f64,
     /// f32 RENDER-LOCAL pose — deliberately NOT a frame newtype: this is the wire
@@ -130,9 +130,6 @@ pub struct InterpBuffers(HashMap<u64, VecDeque<InterpSample>>);
 /// fast-moving proxy reliably bracketed by two real samples so it lerps instead
 /// of extrapolate-then-snapping (~1 m jumps under the old 0.12).
 const INTERP_DELAY: f64 = 0.18;
-// Host `SimTick`s are placed on the interpolation timebase through the scene's
-// `SimulationRate`, which host and client select from the same scene.
-use lunco_core_runtime::SimulationRate;
 /// Per-frame easing of the playback clock toward its target (`newest_gen −
 /// INTERP_DELAY`). The clock advances at real time between snapshots and is gently
 /// nudged so it tracks the host's tick stream without stepping. ~0.1 ⇒ smooth
@@ -320,7 +317,7 @@ const INTERP_MAX_EXTRAPOLATION: f64 = 0.25;
 const INTERP_MAX_EXTRAP_DIST: f64 = 8.0;
 
 /// Client: file each incoming snapshot into its per-entity interpolation buffer,
-/// stamped with the host's **generation time** (`SimulationRate::seconds(tick)`), NOT local
+/// stamped with the host's **generation time** (`SimulationTimeline::seconds_at(tick)`), NOT local
 /// receipt time. Keying on the host tick means a burst of snapshots that arrive in
 /// the same frame (sender render-throttled while unfocused) still land at distinct,
 /// correctly-spaced times in the buffer — so [`interpolate_proxies`] brackets them
@@ -330,7 +327,7 @@ pub fn ingest_snapshots(
     mut buffers: ResMut<InterpBuffers>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
-    rate: Res<SimulationRate>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
 ) {
     if snaps.0.is_empty() {
         return;
@@ -367,7 +364,7 @@ pub fn ingest_snapshots(
             return;
         }
         let buf = buffers.0.entry(s.gid).or_default();
-        let gen_t = rate.seconds(lunco_core_runtime::SimTick(s.tick));
+        let gen_t = timeline.seconds_at(lunco_core_runtime::SimTick(s.tick));
         // Drop out-of-order / duplicate snapshots. `SnapChannel` is
         // `UnorderedUnreliable`, so a stale connect-baseline (or a reordered
         // datagram) can arrive *after* a newer periodic snapshot. Appending it
@@ -565,7 +562,7 @@ pub fn drive_kinematic_proxies(
     registry: Res<lunco_api::registry::ApiEntityRegistry>,
     buffers: Res<InterpBuffers>,
     mut clock: ResMut<ProxyPlaybackClock>,
-    rate: Res<SimulationRate>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
     // Excluded: locally-simulated bodies (owned rover, predicted props) run their
     // own Dynamic step + reconcile, not curve-following.
     q_local_sim: Query<
@@ -601,7 +598,7 @@ pub fn drive_kinematic_proxies(
         .map(|s| s.gen_t)
         .fold(f64::NEG_INFINITY, f64::max);
     let Some((render_t, snapped)) =
-        advance_playback_clock(&mut clock, newest_gen, rate.tick_seconds())
+        advance_playback_clock(&mut clock, newest_gen, timeline.secs_per_tick())
     else {
         return; // no samples yet
     };
@@ -737,7 +734,7 @@ struct VisualLeadState(std::collections::HashMap<u64, (f32, f32)>);
 /// Live-tune [`VisualLeadSettings`] (all fields optional → set only what you pass):
 /// `SetVisualLead {enabled?, yaw_rate?, speed?, lead_secs?}`. Lets you A/B the
 /// render-lead strength while driving, no rebuild.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetVisualLead {
     #[serde(default)]
     #[reflect(default)]
@@ -2306,9 +2303,9 @@ const CORRECTION_MAX_ROT_PER_TICK: f64 = 0.016;
 pub fn drain_pending_corrections(
     mut commands: Commands,
     mut q: Query<(Entity, &mut Position, &mut Rotation, &mut PendingCorrection)>,
-    rate: Res<SimulationRate>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
 ) {
-    let frac = 1.0 - (-rate.tick_seconds() / CORRECTION_TAU).exp(); // per-tick drain fraction
+    let frac = 1.0 - (-timeline.secs_per_tick() / CORRECTION_TAU).exp(); // per-tick drain fraction
     for (e, mut pos, mut rot, mut pc) in q.iter_mut() {
         if pc.is_negligible() {
             commands.entity(e).remove::<PendingCorrection>();
@@ -2838,6 +2835,7 @@ mod pose_write_tests {
     #[test]
     fn reconcile_correction_writes_avian_rotation() {
         let mut world = World::new();
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<InterpBuffers>();
         world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
@@ -3013,6 +3011,7 @@ mod pose_write_tests {
         use crate::session::{IncomingSnapshots, SnapshotSample};
 
         let mut world = World::new();
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<InterpBuffers>();
         world.init_resource::<IncomingSnapshots>();
         // newest_gen 0.50 − INTERP_DELAY 0.18 = 0.32 render instant (the clock is
@@ -3042,7 +3041,7 @@ mod pose_write_tests {
         let identity_r = [0.0, 0.0, 0.0, 1.0];
         for k in 0..7u64 {
             let tick = 12 + k * 3; // 12,15,…,30  ⇒ gen_t 0.20,0.25,…,0.50
-            let gen_t = SimulationRate::default().seconds(lunco_core_runtime::SimTick(tick));
+            let gen_t = lunco_core_runtime::SimulationTimeline::default().seconds_at(lunco_core_runtime::SimTick(tick));
             let x = (gen_t * 100.0) as f32;
             world
                 .resource_mut::<IncomingSnapshots>()

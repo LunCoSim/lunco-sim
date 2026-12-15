@@ -10,7 +10,7 @@ use lunco_usd_bevy_scene::UsdPrimPath;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Show admitted scenario accesses separately from authored USD connections.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetConnectionRuntimeInteractions {
     /// Exact live Connections view identity.
     pub view_id: u64,

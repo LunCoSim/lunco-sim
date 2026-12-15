@@ -404,7 +404,9 @@ possession. Plain-click resolution continues past an avatar endpoint and gives
 an enclosing authored control root (`ControlBinding` or `MobilityRoot`)
 priority over nested component input surfaces, so clicking any part of a vehicle
 rebinds the camera and controller to the vehicle. Standalone non-avatar input
-surfaces remain direct click targets. Render markers such as `SceneCamera` do
+surfaces remain direct click targets. The resolver reads the `PossessionRole`
+the avatar owner derives from those facts, which a split window mirrors from
+the simulation. Render markers such as `SceneCamera` do
 not participate in this control decision.
 
 For a discrete control investigation, `SimulateIntentEdge` returns the command

@@ -17,35 +17,41 @@ fn task(me, ctx) {
     let observed=0;
     let expected=ctx.samples;
     let frames=ctx.frames;
+    // The recorder renders where the window does: its status is requested and
+    // answered on a later update.
+    let receipt=#{id:(), status:()};
+    let answered=|m| {
+        if receipt.id==() {receipt.id=request_query("GetOfflineRecordingStatus", #{}); return false;}
+        let answer=query_answer(receipt.id);
+        if answer.status=="pending" {return false;}
+        receipt.id=();
+        if answer.ok!=true {throw "GetOfflineRecordingStatus failed: "+answer;}
+        receipt.status=answer.data;
+        true
+    };
     seq([
-        wait_until(|m| {
-            let status=query("GetOfflineRecordingStatus");
-            status.renderer_error==() && status.ui_presentation_ready
-        }),
+        wait_until(|m| answered.call(m) && receipt.status.renderer_error==()
+            && receipt.status.ui_presentation_ready),
         shots::shot(#{out:ctx.output_dir,idx:0,fps:60,frames:frames,frozen:true,
             begin:|m| {
                 initial=clock_snapshot().sim_tick;
                 print("PATH_TRACING_BASELINE "+initial);
             },
             frame:|m,f| {
-                let status=query("GetOfflineRecordingStatus");
                 let clock=clock_snapshot();
                 if clock.sim_tick != initial+f {throw "Accumulation advanced physics more than once per image";}
-                if status.render_backend!="path_tracer" || status.samples_per_pixel!=expected {throw "Wrong renderer or sample target";}
-                if f>0 {
-                    if status.last_capture_samples<expected {throw "An image was saved before its sample target";}
-                    if status.last_capture_sim_tick!=initial+f {throw "The saved image used the wrong simulation state";}
-                }
-                print("PATH_TRACING_FRAME "+#{image:f,tick:clock.sim_tick,last_samples:status.last_capture_samples}.to_string());
+                print("PATH_TRACING_FRAME "+#{image:f,tick:clock.sim_tick}.to_string());
                 observed+=1;
                 shot_step();
             }}),
+        wait_until(|m| answered.call(m)),
         check(|m| {
-            let status=query("GetOfflineRecordingStatus");
+            let status=receipt.status;
             let pass=observed==frames && status.frame_index==frames
+                && status.render_backend=="path_tracer" && status.samples_per_pixel==expected
                 && status.last_capture_samples>=expected
                 && status.last_capture_sim_tick==initial+frames;
-            print(if pass {"PATH_TRACING_CAPTURE_PASS"} else {"PATH_TRACING_CAPTURE_FAIL"});
+            print(if pass {"PATH_TRACING_CAPTURE_PASS"} else {"PATH_TRACING_CAPTURE_FAIL "+status.to_string()});
             pass
         })
     ])

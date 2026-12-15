@@ -95,7 +95,10 @@ pub use lunco_terrain_core::{
 pub use oracle::{
     DemHeightField, HeightContribution, SurfaceOracle, TerrainBodyCurvature, raycast_surface,
 };
-pub use plugin::{TerrainSurfacePlugin, TerrainSurfaceSet, TerrainSurfaceVisualizationPlugin};
+pub use plugin::{
+    TerrainScatterPlugin, TerrainScatterSet, TerrainSurfacePlugin, TerrainSurfaceSet,
+    TerrainSurfaceVisualizationPlugin,
+};
 pub use query::{TerrainHeightProvider, register_terrain_queries};
 pub use stream_viz::{
     LodFrozen, LodTileOf, LodTiles, SetTerrainRenderingQuality, TerrainLodViz, TerrainNodeGeometry,
@@ -112,14 +115,14 @@ pub use terrain::{
     BrushTerrain, DemBaseGrid, DemTerrainRequest, DemTerrainSource, DemTerrainSurface,
     DocBackedTerrain, FlattenTerrain, PlaceCrater, PlaceRock, RegenerateTerrainLayers,
     RegionalDemRequest, RemoveTerrainLayer, SpawnDemTerrain, TERRAIN_BUILD_FAULT_KIND,
-    TerrainGenPhase, TerrainGenStatus, resolve_dem_request_parameters,
+    TerrainGenPhase, TerrainGenStatus, TerrainVisualSource, resolve_dem_request_parameters,
 };
 pub use terrain_layers::{
     EDITS_LAYER_ID, EditKind, EditsLayer, LayerAttrSource, LayerEntry, LayerId, LayerScatterCx,
     TerrainLayer, TerrainLayerAppExt, TerrainLayerParams, TerrainLayerParser,
     TerrainLayerParserRegistry, TerrainLayerStack, TerrainLayersApplied, TerrainRock,
-    TerrainScatterEntity, TerrainScatterOwner, edit_attr_writes, make_crater_layer, parse_edit,
-    rock_instance_layer, terrain_layer_params,
+    TerrainScatterEntity, TerrainScatterOwner, TerrainScatterProducts, TerrainScatterSource,
+    edit_attr_writes, make_crater_layer, parse_edit, rock_instance_layer, terrain_layer_params,
 };
 pub use tile_mesh::{TileMesh, bake_tile_mesh};
 

@@ -19,7 +19,7 @@ pub(crate) fn install(app: &mut App) {
 
 /// Add an entry to Recent Events under the `script` source, without an
 /// on-screen notice. `level` is `info` (the default), `warn` or `error`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct PostRecentEvent {
     /// The message text.
     pub text: String,
@@ -86,6 +86,10 @@ fn parameter(name: &str, type_name: &str, description: &str) -> ApiQueryParamete
 impl lunco_api::ApiQueryProvider for ReadRecentEvents {
     fn name(&self) -> &'static str {
         "ReadRecentEvents"
+    }
+
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
     }
 
     fn schema(&self) -> ApiQuerySchema {

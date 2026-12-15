@@ -175,6 +175,7 @@ fn hook_vector(value: DVec3) -> HookValue {
 }
 
 fn escape_policy_action(
+    hooks: &lunco_hooks::HookRegistry,
     kind: EscapeKind,
     path: Option<&Name>,
     global_id: Option<u64>,
@@ -208,7 +209,7 @@ fn escape_policy_action(
         ("world_max_m", world_max),
     ]);
     let Some(result) =
-        lunco_hooks::invoke_with_context(BODY_ESCAPE_POLICY_HOOK, &[context], runtime_context)
+        hooks.invoke_with_context(BODY_ESCAPE_POLICY_HOOK, &[context], runtime_context)
     else {
         return Err(format!(
             "required `{BODY_ESCAPE_POLICY_HOOK}` policy is not installed"
@@ -433,6 +434,7 @@ fn update_world_bounds(
 /// in practice, the prim path itself.
 fn report_escaped_bodies(
     bounds: Res<WorldBounds>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     guard: Res<FiniteWorldEscapeGuard>,
     mut reported: ResMut<ReportedEscapes>,
     mut holds: ResMut<crate::PhysicsHolds>,
@@ -511,6 +513,7 @@ fn report_escaped_bodies(
         let action = escape_runtime_context(sim_tick.as_deref(), fixed_time.as_deref()).and_then(
             |context| {
                 escape_policy_action(
+                    &hooks,
                     escape_kind,
                     name,
                     global_id_value,
@@ -833,6 +836,7 @@ mod tests {
         app.finish();
         app.cleanup();
         app.insert_resource(FiniteWorldEscapeGuard { enabled: true });
+        app.init_resource::<lunco_hooks::HookRegistry>();
 
         // A 1 km square of static ground at the origin.
         app.world_mut().spawn((
@@ -900,6 +904,7 @@ mod tests {
         app.finish();
         app.cleanup();
         app.insert_resource(FiniteWorldEscapeGuard { enabled: true });
+        app.init_resource::<lunco_hooks::HookRegistry>();
 
         app.world_mut().spawn((
             RigidBody::Static,
@@ -958,12 +963,13 @@ mod tests {
             max: DVec3::splat(100.0),
         });
         world.insert_resource(FiniteWorldEscapeGuard { enabled: true });
+        world.init_resource::<lunco_hooks::HookRegistry>();
         world.insert_resource(ReportedEscapes::default());
         world.insert_resource(PhysicsHolds::default());
         world.insert_resource(lunco_core::RuntimeFaults::default());
         world.insert_resource(lunco_core_runtime::SimTick(1));
-        world.insert_resource(Time::<Fixed>::from_duration(
-            lunco_core_runtime::SimulationRate::default().timestep(),
+        world.insert_resource(Time::<Fixed>::from_hz(
+            lunco_core_runtime::DEFAULT_SIMULATION_HZ,
         ));
 
         let position = DVec3::new(0.0, -1510.0, 0.0);
@@ -1025,6 +1031,7 @@ mod tests {
             max: DVec3::splat(100.0),
         });
         app.insert_resource(FiniteWorldEscapeGuard { enabled: true });
+        app.init_resource::<lunco_hooks::HookRegistry>();
         app.init_scene_resource::<ReportedEscapes>();
         app.insert_resource(PhysicsHolds::default());
         app.insert_resource(lunco_core::RuntimeFaults::default());

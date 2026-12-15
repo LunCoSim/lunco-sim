@@ -25,13 +25,12 @@ ui = [
     "scripting",
     "lunco-assets-runtime/ui",
     "dep:lunco-modelica-assets",
-    "dep:lunco-assets-datasets",
     # Workbench API queries are UI-only, and NOT on `lunco-api` (a server build enables that).
     "lunco-workbench/api",
     "dep:bevy_egui", "dep:lunco-theme", "dep:lunco-workbench", "dep:lunco-workbench-state", "dep:lunco-workbench-window", "dep:lunco-workbench-browser", "dep:lunco-workbench-datasets-ui", "dep:lunco-workbench-core", "dep:lunco-workbench-guided-ui", "dep:lunco-workbench-file-dialog", "dep:lunco-workbench-file-ops", "dep:lunco-workbench-widgets", "dep:lunco-workbench-help-ui", "dep:lunco-status-core", "dep:lunco-ui",
     "dep:lunco-viz", "dep:lunco-canvas",
     "lunco-doc-bevy/ui",
-    "dep:rumoca-tool-fmt", "dep:arboard",
+    "dep:arboard",
     "dep:lunco-modelica-icon-ui",
     "dep:lunco-modelica-docs-ui",
     "dep:lunco-modelica-library",
@@ -164,10 +163,6 @@ lunco-experiments-ui = { path = "../lunco-experiments-ui", optional = true }
 lunco-modelica-ast = { path = "../lunco-modelica-ast" }
 rumoca-compile = { workspace = true }
 rumoca-core = { workspace = true }
-# Modelica formatter — surfaced as a "Format" toolbar button +
-# Ctrl+Shift+F binding. Rewrites the active editor buffer with
-# the canonical layout rumoca-tool-fmt produces.
-rumoca-tool-fmt = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 lunco-api = { path = "../lunco-api", optional = true }
@@ -219,7 +214,6 @@ log = { version = "0.4", features = ["max_level_debug", "release_max_level_info"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mimalloc = { version = "0.1", optional = true }
 lunco-modelica-assets = { path = "../lunco-modelica-assets", optional = true }
-lunco-assets-datasets = { path = "../lunco-assets-datasets", optional = true }
 # OS clipboard for the code editor's menu / toolbar / right-click Paste
 # buttons on native. Ctrl/Cmd+V already works through bevy_egui's own
 # arboard plumbing, but the buttons go through

@@ -36,7 +36,7 @@ use lunco_usd_document::document::{LayerId, UsdOp};
 /// Change the live scene selection. The one selection command for the API,
 /// Rhai and tools, in Editor and runtime modes alike; the editor projects its
 /// highlight and transform gizmo from the resulting [`SelectedEntities`].
-#[Command(default)]
+#[Command(default, window)]
 pub struct SelectEntities {
     /// API-stable global entity IDs from `ListEntities`. Every id must name a
     /// live entity, or the command is rejected and nothing changes.
@@ -117,7 +117,7 @@ fn reconcile_stable_scene_selection(
 }
 
 /// Release an admitted physics joint through its solver-safe retirement owner.
-#[Command(reflect_default)]
+#[Command(reflect_default, simulation)]
 pub struct DetachJoint {
     /// The joint's stable entity identity.
     pub target: Entity,
@@ -890,7 +890,7 @@ pub(crate) fn on_move_entity_command(
 /// authoritative rather than fighting it. When `AngularVelocity` is present,
 /// the live handler also publishes a bounded one-tick angular pulse so jointed
 /// bodies receive the rotation; cleanup clears it after the physics step.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RotateEntity {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
     /// Bevy entity by `ApiEntityRegistry`.
@@ -945,7 +945,7 @@ pub(crate) fn on_rotate_entity_command(
 /// is exact on a moving parent and safe to call every drawn frame. Physics
 /// bodies are refused: their orientation belongs to [`RotateEntity`].
 /// Runtime presentation only; authored rotations are USD edits.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RotateEntityLocal {
     /// API-stable global entity ID from `ListEntities`.
     pub entity_id: u64,
@@ -1770,6 +1770,7 @@ impl Plugin for SpawnCommandPlugin {
             .register_deferred_command::<SetColliderEnabled>()
             .register_deferred_command::<lunco_scene_command_contracts::SetSceneView>();
         crate::scene_view::install(app);
+        crate::body_drag::install(app);
         app.add_observer(commit_runtime_spawn);
         app.add_systems(Update, reconcile_stable_scene_selection);
         // The read-only scene surface is a separate production package, so query

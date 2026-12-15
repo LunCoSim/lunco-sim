@@ -16,7 +16,7 @@ use crate::{
 /// The command only changes session authority. Embodiment camera binding and
 /// controller-specific composition remain with the higher-level command that
 /// needs them.
-#[Command]
+#[Command(simulation)]
 pub struct ClaimControl {
     /// Endpoint whose global identity becomes controlled.
     #[authz_target]
@@ -24,7 +24,7 @@ pub struct ClaimControl {
 }
 
 /// Release one stable control endpoint owned by the originating session.
-#[Command]
+#[Command(simulation)]
 pub struct ReleaseControlClaim {
     /// Endpoint whose global identity is released.
     #[authz_target]
@@ -32,22 +32,22 @@ pub struct ReleaseControlClaim {
 }
 
 /// Update the display name associated with the active user session.
-#[Command(default)]
+#[Command(default, window)]
 pub struct UpdateProfile {
     /// New session display name.
     pub name: String,
 }
 
 /// Begin a bounded in-memory capture of admitted simulation inputs.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct StartSessionInputCapture {}
 
 /// Stop the active session-input capture after admitted inputs have committed.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct StopSessionInputCapture {}
 
 /// Discard a stopped or failed in-memory session-input capture.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ClearSessionInputCapture {}
 
 fn session_input_capture_ack(stream: &SessionInputStream) -> Result<Ack, String> {
@@ -136,6 +136,7 @@ fn on_claim_control(
     rbac: Res<SessionRbac>,
     mut registry: ResMut<SessionRegistry>,
     q_identity: Query<&lunco_core::GlobalEntityId, With<lunco_port_core::InputPorts>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) -> Result<Ack, Reject> {
     // A client sends the command to the host and learns the authoritative
@@ -152,7 +153,7 @@ fn on_claim_control(
             "target has no writable input endpoint".into(),
         ));
     };
-    match claim_control(&mut registry, &rbac, origin, gid.get()) {
+    match claim_control(&hooks, &mut registry, &rbac, origin, gid.get()) {
         Ok(change) => {
             commands.trigger(change);
             Ok(Ack::new(OpId::new()))

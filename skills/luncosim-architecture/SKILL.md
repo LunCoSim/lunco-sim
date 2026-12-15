@@ -87,7 +87,9 @@ the fixed-step clock; declarations grant access independently of membership. Unr
 diagnostic.
 `SimTick` is the integer authority. Modelica's `TickClock` derives demand and
 communication endpoints from admitted intervals; simulation Rhai and timers use
-the same seconds projection. Compare logical intervals with
+the same seconds projection, `SimulationTimeline`. `SetSimulationRate { hz }`
+changes the tick step live at the current boundary (1–10000 Hz, 60 by default,
+reset per scene; networking builds hold it); time stays continuous across it. Compare logical intervals with
 `clock_snapshot().simulation_dt_s`; native `fixed_*` and `physics_*` samples
 retain their rounded duration values for diagnostics. See architecture 19 for
 pause, reset and speed semantics.
@@ -125,7 +127,7 @@ world, or emit events. Invalid or unresolved ids fail that source revision
 with a diagnostic. Shared Rhai value operations preserve unsigned API values
 and compare signed integer literals exactly; never coerce document ids or
 revisions through floats or use negative identity sentinels. At tick-zero
-initialization, `dt()` is the configured fixed timestep.
+initialization, `dt()` is the current simulation step.
 Unbarriered port access and Modelica event delivery
 fail visibly. Connected Modelica event edges are sampled only while the
 simulation clock advances, after `SimTickSet` and before Rhai; this gives an
@@ -485,7 +487,7 @@ untrusted bundles require deployment-level signature and isolation controls.
 
 A provider may implement only an existing reflected, installable hook and must
 return typed data or a validated action plan. It must not mutate ECS/USD or add
-a second domain registry. The owner invokes it through `lunco_hooks::invoke`
+a second domain registry. The owner invokes it through its App's `HookRegistry::invoke`
 with a typed `HookInvocation`: cycle-owned callers supply their runtime
 context, while discrete boundaries explicitly use an unclassified context.
 The owner validates the result and reports a fault or unconfigured state
@@ -550,6 +552,67 @@ must be withdrawn before probe resolution.
 The celestial hierarchy must not wait on interactive input bindings: invalid
 bindings may withhold the optional observer camera, but must not suppress the
 finite targets consumed by physics and Modelica.
+
+### World owners and the tick snapshot
+
+Every `#[Command]` names its owner World, `simulation` or `window`, and every
+`ApiQueryProvider` implements `owner()`. Simulation owns bodies, the editable
+USD stage, scripts, Modelica, co-simulation, time and sessions; window owns
+input capture, panels, cameras and viewports. Presentation reads body motion
+and raycast-wheel axle state (`PhysicsWheelAxle`)
+from `lunco_physics::snapshot::SimSnapshots` (keyed by `GlobalEntityId`, f64,
+published after `FixedCycleVerificationSet`), not from Avian components. Each
+snapshot names its `scene_generation`. The scene-test host runs a second
+World, `lunco_luncosim_runtime::PresentationWorld`, on its own thread, fed
+only through `presentation_channel` (ordered scene and identity messages plus
+lock-free latest-wins `ArrayQueue` rings for snapshots and status); it never
+reads the simulation World. It follows the committed scene, binds simulation `GlobalEntityId`s by
+prim path (it never mints ids), mirrors snapshot rows as `MirroredBody`, and
+poses them with `lunco_spatial::coords::solved_body_local_pose`, the
+conversion the Avian writeback also uses, then eases them with
+`bevy_transform_interpolation` at the simulation tick interval.
+USD documents stay in the simulation World. The Twin projection appends each
+incrementally applied op to `StageEditLog`; the feed forwards ops that satisfy
+`replays_without_document` and the presentation World applies them with
+`replay_stage_op`. A stage replacement or a document-dependent op crosses as a
+`recipe_snapshot` committed with `replace_stage`. Both Worlds share
+`UsdStageReplayPlugin`. A new op projection that reads the document layer
+must be listed in `replays_without_document`.
+Simulation facts a window projection reads cross the feed in order:
+`mirror_resource_to_presentation` for a `Clone` resource,
+`forward_event_to_presentation` for an event, and
+`mirror_component_to_presentation` (or `mirror_component_copy_to_presentation`)
+for a component, sent to the window entity with the same `GlobalEntityId`
+and held until that prim is projected. `mirror_signals_to_presentation` carries
+recorded signals into the window's `SignalRegistry` as per-slot batches: every
+recorder is described, and samples cross only for the histories the window
+reads (`scalar_history` demands a replica; `has_scalar_history` does not).
+`mirror_modelica_rows_to_presentation` gives the window an inert `ModelicaModel`
+and `ModelicaVariables` replica per participant (names once per layout, then
+values in order).
+`mirror_query_colliders_to_presentation` keeps Avian `ColliderTrees` in the window from
+the simulation's collider shapes and poses, so window casts use `SpatialQuery` unchanged. A plugin whose systems read no
+simulation input (`CelestialScenePlugin`, `EnvironmentLightingPlugin`,
+`UsdShaderPlugin`) runs in the window from those replicas; its simulation
+half (`CelestialPlugin`, `EnvironmentPlugin`, `ShaderPortsPlugin`) stays in
+the simulation World.
+Commands cross between Worlds through a `lunco_api::CommandRoute`: the host
+lists the window-owned commands its window World serves, the simulation end
+routes those and the window end routes simulation-owned ones; the owner
+admits them in `First` and the outcome returns under the caller's id
+(`pending` until then). A new window World handler must be added to that
+list, or it keeps running in the simulation App. The same list names the
+queries the window World serves; the window end routes any query it has no
+provider for. Routed queries are answered asynchronously: transports on their
+correlation, in-process callers through `request_query`/`QueryAnswers` (Rhai
+`request_query`/`query_answer`, announced by the `query_answered` event). The
+blocking `query()` rejects them.
+The window World owns input devices: it serves `InjectWindowInput`
+(`WindowInputPlugin`) and sends the local user's held intents from its
+`LocalIntentSurface` with `PresentLocalIntents`; the simulation controller
+samples them for the local embodiment. Do not read device input in the
+simulation World.
+See [`63`](../../docs/architecture/63-simulation-thread-ownership.md) §6.
 
 ### Runtime scopes, cycles, and publication boundaries
 
@@ -661,7 +724,10 @@ logging observers inline with fixed physics; report queue loss through the
 telemetry status query and keep simulation progress independent.
 The GUI installs `TerrainSurfaceVisualizationPlugin`; server and scene-test
 compositions keep terrain physics/query support but omit camera-driven LOD,
-visual-map baking, and overlays entirely. A system hidden behind a server-mode
+visual-map baking, and overlays entirely. Terrain scatter is `TerrainScatterPlugin`:
+the simulating World spawns rock bodies and visuals; a split presentation
+World installs it with `TerrainScatterProducts::Visuals` and draws the same
+deterministic placements. A system hidden behind a server-mode
 `run_if` still exists in that schedule and is not equivalent to omitting it.
 Application builders install the selected capabilities automatically; authors
 should not assemble Bevy schedules by hand. Rhai currently declares peer-role

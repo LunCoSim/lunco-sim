@@ -19,7 +19,7 @@ use lunco_hooks::HookValue;
 
 /// Evaluate code with the installed Python scripting backend and return its output.
 #[cfg(feature = "python")]
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RunPython {
     /// Python source to evaluate.
     pub code: String,
@@ -100,7 +100,7 @@ fn on_redo_script_document(
 }
 
 /// Pause or resume the scenario attached to `target`.
-#[Command]
+#[Command(simulation)]
 pub struct SetScenarioPaused {
     #[authz_target]
     pub target: Entity,
@@ -123,7 +123,7 @@ fn on_set_scenario_paused(
 }
 
 /// Stop and detach the scenario from `target`.
-#[Command]
+#[Command(simulation)]
 pub struct StopScenario {
     #[authz_target]
     pub target: Entity,

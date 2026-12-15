@@ -22,7 +22,7 @@ use lunco_usd_bevy_scene::UsdPrimPath;
 /// automated screenshots) frame a subject — e.g. a wheel — without hand-driving
 /// the camera. `entity_id` is the API id from `ListEntities` (a `u64`), same as
 /// the scene's entity-mutation commands.
-#[Command(default)]
+#[Command(default, window)]
 pub struct FocusEntityById {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
     /// Bevy entity by `ApiEntityRegistry`.
@@ -37,7 +37,7 @@ pub struct FocusEntityById {
 /// recorder has no Inspector, gizmo, or picking state to maintain, but
 /// runtime-authored surfaces still need a stable subject for scoped telemetry.
 /// The authored USD path remains stable across entity ids and scene reloads.
-#[Command(default)]
+#[Command(default, window)]
 pub struct FocusEntityByPath {
     /// Absolute composed USD prim path (for example `/World/Lander`).
     pub path: String,

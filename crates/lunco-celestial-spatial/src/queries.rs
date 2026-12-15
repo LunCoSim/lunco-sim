@@ -52,6 +52,10 @@ fn parse_point(v: Option<&ApiValue>) -> Option<DVec3> {
 pub struct OccultationProvider;
 
 impl ApiQueryProvider for OccultationProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "Occultation"
     }
@@ -111,6 +115,10 @@ impl ApiQueryProvider for OccultationProvider {
 pub struct BodyPositionProvider;
 
 impl ApiQueryProvider for BodyPositionProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "BodyPosition"
     }
@@ -186,6 +194,10 @@ impl ApiQueryProvider for BodyPositionProvider {
 pub struct SolarPoseProvider;
 
 impl ApiQueryProvider for SolarPoseProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "SolarPose"
     }
@@ -283,6 +295,10 @@ impl ApiQueryProvider for SolarPoseProvider {
 pub struct LinksProvider;
 
 impl ApiQueryProvider for LinksProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "Links"
     }
@@ -376,6 +392,10 @@ impl ApiQueryProvider for LinksProvider {
 pub struct WifiLinksProvider;
 
 impl ApiQueryProvider for WifiLinksProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "WifiLinks"
     }

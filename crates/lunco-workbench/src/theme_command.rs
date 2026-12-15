@@ -83,7 +83,7 @@ struct Revision {
 }
 
 /// Select a theme by one of the names the theme policy offers.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetTheme {
     pub name: String,
     /// `false` = apply for this session only, leave `settings.json` alone.
@@ -93,7 +93,7 @@ pub struct SetTheme {
 
 /// Configure native diagram presentation through the UI settings owner.
 /// Omitted fields retain their current preference.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ConfigureDiagramPresentation {
     pub show_controls: Option<bool>,
     pub semantic_zoom: Option<bool>,
@@ -278,6 +278,7 @@ fn select_theme(
     preference: Res<ThemePreference>,
     workspace: Option<Res<WorkspaceResource>>,
     assets: Option<Res<AssetServer>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) {
     let twin = workspace
@@ -292,7 +293,7 @@ fn select_theme(
             .session
             .clone()
             .or_else(|| preference.name.clone()),
-        policy: lunco_hooks::generation(),
+        policy: hooks.generation(),
         twin,
     };
     if selection.observed.as_ref() == Some(&revision) {
@@ -304,7 +305,7 @@ fn select_theme(
         workspace.as_deref(),
     );
     selection.observed = Some(revision);
-    let decision = match lunco_hooks::invoke_unclassified(SELECT, &[facts]) {
+    let decision = match hooks.invoke_unclassified(SELECT, &[facts]) {
         // No theme policy in this application: the system theme, no choices.
         None => {
             selection.selected = None;
@@ -409,6 +410,9 @@ struct InspectTheme;
 impl lunco_api::ApiQueryProvider for InspectTheme {
     fn name(&self) -> &'static str {
         "InspectTheme"
+    }
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
     }
     fn execute(&self, world: &World, _params: &HookValue) -> lunco_api::ApiQueryResult {
         let (Some(selection), Some(theme)) = (

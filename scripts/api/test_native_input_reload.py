@@ -67,7 +67,7 @@ def main() -> int:
             while time.monotonic() < deadline:
                 try:
                     binding = execute(session, "QueryUsdPrim", path="/World", topology=True)["topology"]["binding"]
-                    if binding.get("state") == "visual_synced" and binding.get("entity") != previous:
+                    if binding.get("state") == "projected" and binding.get("entity") != previous:
                         break
                 except (KeyError, RuntimeError):
                     # The old scene retires before the replacement is queryable.

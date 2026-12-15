@@ -75,7 +75,8 @@ fn retain_physics_telemetry(
     mut signals: Option<ResMut<SignalRegistry>>,
     mut state: ResMut<PhysicsTelemetryState>,
     tick: Res<SimTick>,
-    (mission_clock, rate): (Res<MissionClock>, Res<lunco_core_runtime::SimulationRate>),
+    mission_clock: Res<MissionClock>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
     contact_graph: Option<Res<ContactGraph>>,
     mut removed_bodies: RemovedComponents<RigidBody>,
     mut removed_wheels: RemovedComponents<WheelRaycast>,
@@ -141,7 +142,7 @@ fn retain_physics_telemetry(
     // per integrated fixed step and `MissionClock` owns its seconds mapping;
     // together they give every post-step sample the exact mission time of the
     // state that was just integrated.
-    let time = mission_clock.sim_secs(tick.0, &rate);
+    let time = mission_clock.sim_secs(tick.0, &timeline);
     if !time.is_finite() {
         return;
     }
@@ -328,8 +329,8 @@ fn retain_physics_telemetry(
         {
             let (contact, contact_force) = lunco_physics::contact_of(
                 graph,
-                &rate,
                 colliders.into_iter().flat_map(|colliders| colliders.iter()),
+                timeline.rates().interval_secs_per_tick(tick.0),
             );
             samples.extend([
                 PhysicsSample::new(PhysicsChannel::Contact, contact as u8 as f64),
@@ -713,7 +714,7 @@ fn retain_samples(
             if written {
                 *channel_count = signals.scalar_count();
             }
-            if signals.scalar_history(&signal).is_some() && signals.is_active(&signal) {
+            if signals.has_scalar_history(&signal) && signals.is_active(&signal) {
                 slot.binding = signals.admit_scalar(
                     &signal,
                     settings.default_retention,
@@ -734,7 +735,7 @@ fn physics_channel_allowed(
 ) -> bool {
     // Below the limit append can admit any history; only a full catalog needs
     // the extra lookup. Cached producer identity does not prove live history.
-    if channel_count >= max_channels && signals.scalar_history(signal).is_none() {
+    if channel_count >= max_channels && !signals.has_scalar_history(signal) {
         warn_once!(
             "physics telemetry: max_channels ({max_channels}) reached; additional state is not retained"
         );
@@ -922,6 +923,7 @@ mod tests {
         .insert_resource(SignalRegistry::default())
         .insert_resource(SimTick(0))
         .insert_resource(MissionClock::default())
+        .init_resource::<lunco_core_runtime::SimulationTimeline>()
         .init_resource::<PhysicsTelemetryState>()
         .add_systems(Update, retain_physics_telemetry);
         let body = app
@@ -1007,6 +1009,7 @@ mod tests {
             .insert_resource(SignalRegistry::default())
             .insert_resource(SimTick(0))
             .insert_resource(MissionClock::default())
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .init_resource::<PhysicsTelemetryState>()
             .add_systems(Update, retain_physics_telemetry);
         let body = app

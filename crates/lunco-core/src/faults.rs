@@ -5,6 +5,11 @@
 //! sensors, camera drivers, and recording can then stop at their own boundary
 //! without depending on one another. The record belongs to the active scene
 //! and is reset by the scene-teardown owner before the replacement scene runs.
+//!
+//! Presentation owners (rendering, cameras, terrain visuals, runtime UI)
+//! record their broken contracts in [`PresentationFaults`] instead. That fails
+//! the affected presentation output and any recording, but never stops
+//! simulation ticks.
 
 use bevy::prelude::*;
 
@@ -111,23 +116,16 @@ impl RuntimeFaults {
         subject: impl Into<String>,
         detail: impl Into<String>,
     ) -> bool {
-        if self.first.is_some() {
-            return false;
-        }
-        let fault = RuntimeFault {
-            kind,
-            entity,
-            subject: subject.into(),
-            detail: detail.into(),
-        };
         // The first fault stops the scene; record why in the log as well, so a
         // held scene never reads as a slow load in headless or captured runs.
-        error!(
-            "[runtime-fault] simulation stopped: {} [{}]: {}",
-            fault.subject, fault.kind, fault.detail
-        );
-        self.first = Some(fault);
-        true
+        record_first(
+            &mut self.first,
+            "simulation stopped",
+            kind,
+            entity,
+            subject,
+            detail,
+        )
     }
 
     #[inline]
@@ -141,6 +139,72 @@ impl RuntimeFaults {
     }
 }
 
+/// Scene-scoped terminal presentation faults.
+///
+/// First-fault-wins like [`RuntimeFaults`], and cleared at the same scene
+/// teardown boundary. A presentation owner records the contract it cannot
+/// honour, withholds its own output, and leaves simulation running; recordings
+/// and readiness report the fault.
+#[derive(Resource, Debug, Default, Clone)]
+pub struct PresentationFaults {
+    pub first: Option<RuntimeFault>,
+}
+
+impl PresentationFaults {
+    /// Record the first presentation fault and return whether this call won.
+    pub fn raise(
+        &mut self,
+        kind: &'static str,
+        entity: Option<Entity>,
+        subject: impl Into<String>,
+        detail: impl Into<String>,
+    ) -> bool {
+        record_first(
+            &mut self.first,
+            "presentation stopped",
+            kind,
+            entity,
+            subject,
+            detail,
+        )
+    }
+
+    #[inline]
+    pub fn active(&self) -> bool {
+        self.first.is_some()
+    }
+
+    /// End the current scene's faulted presentation state at its teardown boundary.
+    pub fn clear(&mut self) {
+        self.first = None;
+    }
+}
+
+fn record_first(
+    slot: &mut Option<RuntimeFault>,
+    consequence: &str,
+    kind: &'static str,
+    entity: Option<Entity>,
+    subject: impl Into<String>,
+    detail: impl Into<String>,
+) -> bool {
+    if slot.is_some() {
+        return false;
+    }
+    let fault = RuntimeFault {
+        kind,
+        entity,
+        subject: subject.into(),
+        detail: detail.into(),
+    };
+    error!(
+        "[runtime-fault] {consequence}: {} [{}]: {}",
+        fault.subject, fault.kind, fault.detail
+    );
+    *slot = Some(fault);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +215,19 @@ mod tests {
         assert!(faults.raise("physics-invalid", None, "rover", "non-finite pose"));
         assert!(faults.active());
 
+        faults.clear();
+        assert!(!faults.active());
+    }
+
+    #[test]
+    fn the_first_presentation_fault_wins_until_cleared() {
+        let mut faults = PresentationFaults::default();
+        assert!(faults.raise("camera-path-invalid-curve", None, "path", "no curve"));
+        assert!(!faults.raise("downstream", None, "path", "later"));
+        assert_eq!(
+            faults.first.as_ref().unwrap().kind,
+            "camera-path-invalid-curve"
+        );
         faults.clear();
         assert!(!faults.active());
     }

@@ -2,4 +2,4 @@
 
 mod notifications;
 
-pub use notifications::{ScreenNotifications, ShowNotification, Toast};
+pub use notifications::{NotificationsPlugin, ScreenNotifications, ShowNotification, Toast};

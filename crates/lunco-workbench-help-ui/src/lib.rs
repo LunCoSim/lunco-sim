@@ -96,7 +96,7 @@ pub struct HelpPopup(pub Option<PerspectiveId>);
 
 /// Open the help popup for the active perspective. Bound to the
 /// `workbench.help` shortcut and the View → Perspectives help action.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct OpenPerspectiveHelp {}
 
 #[lunco_core::on_command(OpenPerspectiveHelp)]

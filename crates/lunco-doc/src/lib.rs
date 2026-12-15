@@ -760,6 +760,10 @@ pub struct DocumentHost<D: Document> {
     /// default) = no recording, so headless tests and journal-free apps pay
     /// nothing.
     recorder: Option<Arc<dyn OpRecorder<D::Op>>>,
+    /// Undo and redo depths of the owning host, for a read-only replica of a
+    /// document another World edits. A replica holds no history groups: it
+    /// reports the owner's depths and refuses undo and redo.
+    mirrored_history: Option<(usize, usize)>,
 }
 
 /// How many recent op-ids the dedupe ring keeps. 256 covers one to
@@ -777,6 +781,16 @@ impl<D: Document> DocumentHost<D> {
             redo_stack: Vec::new(),
             seen_ops: VecDeque::with_capacity(SEEN_OPS_CAP),
             recorder: None,
+            mirrored_history: None,
+        }
+    }
+
+    /// A read-only replica of a document whose owning host, in another
+    /// World, has `undo_depth` undo and `redo_depth` redo history groups.
+    pub fn mirror(document: D, undo_depth: usize, redo_depth: usize) -> Self {
+        Self {
+            mirrored_history: Some((undo_depth, redo_depth)),
+            ..Self::new(document)
         }
     }
 
@@ -798,6 +812,7 @@ impl<D: Document> DocumentHost<D> {
             redo_stack: self.redo_stack.clone(),
             seen_ops: self.seen_ops.clone(),
             recorder: None,
+            mirrored_history: None,
         })
     }
 
@@ -1055,6 +1070,7 @@ impl<D: Document> DocumentHost<D> {
     /// Undo the most recent history group. Returns `Ok(false)` if the undo
     /// stack is empty (nothing to undo), `Ok(true)` if a group was undone.
     pub fn undo(&mut self) -> Result<bool, DocumentError> {
+        self.refuse_mirrored_history()?;
         // Peek first, pop only on success — a failed apply must leave the group
         // on the stack so the user can retry.
         let Some(group) = self.undo_stack.last().cloned() else {
@@ -1080,6 +1096,7 @@ impl<D: Document> DocumentHost<D> {
     /// Redo the most recently undone history group. Returns `Ok(false)` if the
     /// redo stack is empty, `Ok(true)` if a group was redone.
     pub fn redo(&mut self) -> Result<bool, DocumentError> {
+        self.refuse_mirrored_history()?;
         // Peek first, pop only on success — mirrors `undo`.
         let Some(group) = self.redo_stack.last().cloned() else {
             return Ok(false);
@@ -1103,22 +1120,37 @@ impl<D: Document> DocumentHost<D> {
 
     /// Whether there is at least one history group available to undo.
     pub fn can_undo(&self) -> bool {
-        !self.undo_stack.is_empty()
+        self.undo_depth() > 0
     }
 
     /// Whether there is at least one history group available to redo.
     pub fn can_redo(&self) -> bool {
-        !self.redo_stack.is_empty()
+        self.redo_depth() > 0
     }
 
-    /// Number of history groups on the undo stack.
+    /// Number of history groups on the undo stack, or the owner's for a
+    /// replica.
     pub fn undo_depth(&self) -> usize {
-        self.undo_stack.len()
+        self.mirrored_history
+            .map_or(self.undo_stack.len(), |(undo, _)| undo)
     }
 
-    /// Number of history groups on the redo stack.
+    /// Number of history groups on the redo stack, or the owner's for a
+    /// replica.
     pub fn redo_depth(&self) -> usize {
-        self.redo_stack.len()
+        self.mirrored_history
+            .map_or(self.redo_stack.len(), |(_, redo)| redo)
+    }
+
+    /// A replica's history belongs to the owning World, which undoes and
+    /// redoes there.
+    fn refuse_mirrored_history(&self) -> Result<(), DocumentError> {
+        match self.mirrored_history {
+            Some(_) => Err(DocumentError::ValidationFailed(
+                "a mirrored document is undone and redone in its owning World".into(),
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Forget undo/redo and replay ids after an explicitly destructive reset.

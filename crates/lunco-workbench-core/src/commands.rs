@@ -16,7 +16,7 @@ use crate::{PanelId, TabId};
 ///
 /// The concrete shell validates the registered kind and applies this command to its dock.
 /// Domain UI crates can therefore open a tab without depending on egui-dock.
-#[Command]
+#[Command(window)]
 pub struct OpenTab {
     /// The [`crate::InstancePanel::kind`] to open.
     pub kind: String,
@@ -37,7 +37,7 @@ pub struct OpenTabPreserveFocus {
 }
 
 /// Request the workbench close a multi-instance tab, if open.
-#[Command]
+#[Command(window)]
 pub struct CloseTab {
     /// The [`crate::InstancePanel::kind`] to close.
     pub kind: String,
@@ -46,77 +46,77 @@ pub struct CloseTab {
 }
 
 /// Open and focus a registered singleton panel, activating its preferred perspective when set.
-#[Command(default)]
+#[Command(default, window)]
 pub struct FocusPanel {
     /// The singleton panel's stable id.
     pub id: String,
 }
 
 /// Activate a registered perspective by its stable identifier.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ActivatePerspective {
     /// The identifier of the perspective to activate.
     pub id: String,
 }
 
 /// Reset the concrete workbench layout to the active perspective preset.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ResetWorkspaceLayout {}
 
 /// Reset the active Twin's View dock, camera/graph windows, and surface positions.
-#[Command]
+#[Command(window)]
 pub struct ResetTwinViewLayout {
     /// Exact active Twin whose saved View layout is being cleared.
     pub twin: u64,
 }
 
 /// Constrain the shell to an authored perspective, or release the constraint.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetRequiredPerspective {
     /// Raw perspective identifier, or `None` to release the constraint.
     pub id: Option<String>,
 }
 
 /// Reset the shell to its required or first registered perspective.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ResetToDefaultPerspective {}
 
 /// Open or refresh an asset through its registered UI byte loader. Missing, invalid
 /// and unsupported resources remain visible in the shared resource window.
-#[Command(default)]
+#[Command(default, window)]
 pub struct OpenAssetResource {
     /// Standard resource URI or a registered logical asset address.
     pub uri: String,
 }
 
 /// Open an absolute HTTP(S) link through the shell's existing browser adapter.
-#[Command]
+#[Command(window)]
 pub struct OpenWebUrl {
     /// Absolute web address. Other URI schemes are rejected.
     pub url: String,
 }
 
 /// Open quick navigation. An empty category searches every contributed destination.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SearchNavigation {
     pub query: String,
     pub category: String,
 }
 
 /// Activate a current navigation entry after resolving its exact identity again.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ActivateNavigationEntry {
     pub id: String,
 }
 
 /// Move through visited document/perspective locations; never reload a scene.
-#[Command(default)]
+#[Command(default, window)]
 pub struct NavigateHistory {
     pub forward: bool,
 }
 
 /// Reveal an exact source in a host's browser without opening or loading it.
-#[Command(default)]
+#[Command(default, window)]
 pub struct RevealNavigationSource {
     pub uri: String,
 }

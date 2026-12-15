@@ -5,7 +5,7 @@ const TEST_KIND = "editor";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetOfflineRecordingStatus", "SimulationTimingProfile"],
+       query_reads: ["GetOfflineRecordingStatus", "RecordingClockStatus", "SimulationTimingProfile"],
        required_inputs: [] }
 }
 
@@ -19,6 +19,10 @@ fn on_start(me, ctx) {
     this.saw_budget = false;
     this.partial_capture = false;
     this.budget_exceeded = false;
+    // The recorder renders where the window does: its status is requested
+    // here and answered on a later update.
+    this.recording_id = ();
+    this.recording = #{ active: false, frame_index: 0 };
     cmd("SetTimeTransport", #{ playing: true, rate: 64.0 });
     cmd("StartOfflineRecording", #{ output_dir: ctx.output_dir, fps: 25 });
 }
@@ -27,14 +31,31 @@ fn on_tick(me, ctx) {
     if this.done { return; }
     this.ticks += 1;
     if this.ticks % 8 != 0 { return; }
-    let recording = query("GetOfflineRecordingStatus");
+    let clock = query("RecordingClockStatus");
     let timing = query("SimulationTimingProfile").fixed_loop;
     let pending = timing.latest_pending_simulation_secs;
     this.saw_pending = this.saw_pending || pending >= dt();
     this.saw_budget = this.saw_budget || (timing.latest_steps.to_float() > 0.0 && pending >= dt());
     this.budget_exceeded = this.budget_exceeded || timing.latest_steps.to_float() > 64.0;
-    this.partial_capture = this.partial_capture
-        || (recording.is_waiting_for_frame && pending >= dt());
+    if this.recording_id != () {
+        let answer = query_answer(this.recording_id);
+        if answer.status != "pending" {
+            this.recording_id = ();
+            if answer.ok != true { throw "GetOfflineRecordingStatus failed: " + answer; }
+            let recording = answer.data;
+            this.recording = recording;
+            // A waiting readback whose frame count equals the grants applied
+            // has received no grant since: the interval it captures is the
+            // one pending now.
+            this.partial_capture = this.partial_capture
+                || (recording.is_waiting_for_frame
+                    && recording.frame_index == clock.grants && pending >= dt());
+        }
+    }
+    if this.recording_id == () {
+        this.recording_id = request_query("GetOfflineRecordingStatus", #{});
+    }
+    let recording = this.recording;
     if recording.frame_index.to_float() < 3.0 && this.ticks < 1800
         && !this.partial_capture && !this.budget_exceeded { return; }
     this.done = true;

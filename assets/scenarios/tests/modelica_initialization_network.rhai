@@ -88,8 +88,8 @@ fn step_case(state) {
         t_true(abs(a.outputs.sample - 2.0) < 1.0e-9, "first participant admits the coupled initial state"),
         t_true(abs(b.outputs.sample - 2.0) < 1.0e-9, "second participant admits the same initial coordinate"),
         t_true(a.pending_initial_connections == () && b.pending_initial_connections == (), "all causal edges are real"),
-        t_true(abs(a.modelica_communication_period_secs - dt()) < 1.0e-9,
-            "the default participant exchanges on each physics tick"),
+        t_true(a.modelica_communication_period_secs == (),
+            "the default participant has no authored period and exchanges on each physics tick"),
         t_true(abs(b.modelica_communication_period_secs - slow_period()) < 1.0e-9,
             "the authored participant retains its explicit 30 Hz exchange"),
         t_true(abs(a.modelica_current_time - b.modelica_current_time) <= slow_period() + 1.0e-9,
@@ -112,7 +112,7 @@ fn check_clock(state, a, b, label) {
     let clock = clock_snapshot();
     let elapsed = clock.fixed_elapsed_s - state.clock_start.fixed_elapsed_s;
     let master_elapsed = (clock.sim_tick - state.clock_start.sim_tick).to_float()
-        * a.modelica_communication_period_secs;
+        * clock.simulation_dt_s;
     let samples = query("ReadModelicaStepSamples", #{targets: [
         #{api_id: state.a_id, input_names: ["feedback"], output_names: ["solverTime"]},
         #{api_id: state.b_id, input_names: ["feedback", "clockFeedback"], output_names: ["solverTime", "clockSeen"]}

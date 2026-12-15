@@ -16,6 +16,24 @@ use lunco_usd_bevy_core::program::{
 use lunco_usd_bevy_stage::UsdStageAsset;
 use lunco_usd_bevy_stage::read::UsdReadObject;
 
+mod presentation_world;
+mod simulation_thread;
+pub use simulation_thread::SimulationThread;
+mod save_scenario;
+pub use presentation_world::{
+    MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin, PresentationStep,
+    PresentationThread, PresentationWorld, PresentationWorldStatus, SignalDemandSettings,
+    SimulationEnd, SimulationReady, StallPresentationWorld, add_presentation,
+    forward_event_projection_to_presentation, forward_event_to_presentation,
+    forward_message_to_presentation, install_presentation_feed,
+    mirror_component_copy_to_presentation, mirror_component_to_presentation,
+    mirror_documents_to_presentation, mirror_exposures_to_presentation,
+    mirror_modelica_rows_to_presentation, mirror_query_colliders_to_presentation,
+    mirror_resource_to_presentation, mirror_scripts_to_presentation,
+    mirror_signals_to_presentation, mirror_workspace_to_presentation, presentation_channel,
+};
+pub use save_scenario::SaveScenario;
+
 const TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET: &str = "celestial.globe_lod.max_resident_mesh_bytes";
 lunco_workspace::declare_twin_setting! {
     key: TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET,
@@ -24,27 +42,34 @@ lunco_workspace::declare_twin_setting! {
     description: "Resident globe LOD mesh budget in bytes.",
 }
 
-/// Install the application-level scripting and policy integration.
-pub struct LunCoSimRuntimePlugin {
-    /// Whether the host has no presentation surface and should acknowledge
-    /// presentation-only scenario commands without executing them.
-    pub headless: bool,
-    /// Explicit startup scene supplied by the application boundary.
-    pub startup_scene: Option<String>,
+/// How a simulation is presented, as its host composes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SimulationPresentation {
+    /// No presentation surface: presentation-only scenario commands are
+    /// acknowledged without effect, and the run is unattended.
+    None,
+    /// Rendered with no person watching (offscreen recording): presentation
+    /// commands execute, and the run is unattended.
+    Recorded,
+    /// A window presents it, from this App or from a presentation World:
+    /// presentation commands execute, and a person may control the run.
+    Window,
 }
 
-impl Default for LunCoSimRuntimePlugin {
-    fn default() -> Self {
-        Self {
-            headless: false,
-            startup_scene: None,
-        }
-    }
+/// Install the application-level scripting and policy integration.
+pub struct LunCoSimRuntimePlugin {
+    /// Whether this host owns the headless workspace lifecycle.
+    pub headless: bool,
+    /// How the host presents this simulation.
+    pub presentation: SimulationPresentation,
+    /// Explicit startup scene supplied by the application boundary.
+    pub startup_scene: Option<String>,
 }
 
 impl Plugin for LunCoSimRuntimePlugin {
     fn build(&self, app: &mut App) {
         install_build_identity(app);
+        save_scenario::register(app);
         app.add_plugins(lunco_luncosim_services::LunCoSimServicesPlugin {
             headless: self.headless,
             startup_scene: self.startup_scene.clone(),
@@ -131,7 +156,13 @@ impl Plugin for LunCoSimRuntimePlugin {
 
         register_all_commands(app);
 
-        if self.headless {
+        let audience = lunco_scripting::scenario::scenario_audience(
+            self.presentation == SimulationPresentation::Window,
+            std::env::var("LUNCO_SCENARIO_UNATTENDED").ok().as_deref(),
+        );
+        info!("[scenario] audience: {audience:?}");
+        app.insert_resource(audience);
+        if self.presentation == SimulationPresentation::None {
             app.insert_resource(lunco_scripting_bridge_core::IgnoredScenarioCommands::new([
                 "SetHint",
                 "SetObjectives",
@@ -395,12 +426,33 @@ pub fn build_headless_app_with_scene(
     startup_scene: Option<String>,
 ) -> std::io::Result<App> {
     let mut app = lunco_luncosim_core::build_core_app(compute_threads)?;
+    add_headless_simulation(&mut app, startup_scene, SimulationPresentation::None);
+    Ok(app)
+}
+
+/// Build the headless simulation app in a process whose window `App` already
+/// owns the logger, the panic hook, the task pools and the Twin mount
+/// registry `twin_roots`, and presents it.
+pub fn build_secondary_headless_app(
+    startup_scene: Option<String>,
+    twin_roots: lunco_assets_core::TwinRoots,
+) -> std::io::Result<App> {
+    let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots)?;
+    add_headless_simulation(&mut app, startup_scene, SimulationPresentation::Window);
+    Ok(app)
+}
+
+fn add_headless_simulation(
+    app: &mut App,
+    startup_scene: Option<String>,
+    presentation: SimulationPresentation,
+) {
     app.add_plugins(lunco_luncosim_simulation::LunCoSimSimulationPlugin);
     app.add_plugins(LunCoSimRuntimePlugin {
         headless: true,
+        presentation,
         startup_scene,
     });
-    Ok(app)
 }
 
 /// Build the production headless app with an optional fixed compute-pool size.
@@ -1160,7 +1212,7 @@ fn sync_policy_synthesizers(
 }
 
 /// Author or hot-replace a Rhai policy as a `LunCoPolicy` USD prim.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct SetRhaiPolicy {
     /// Prim name under the mounted scene's `Policies` scope.
     pub name: String,

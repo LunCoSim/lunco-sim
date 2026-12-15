@@ -29,12 +29,12 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **USD / scenes**
 
-- [`lunco-usd-commands`](#lunco-usd-commands) (1 command)
+- [`lunco-usd-commands`](#lunco-usd-commands) (2 commands)
 
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (35 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (20 commands)
 
 **Co-simulation**
 
@@ -42,7 +42,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Vessels, mobility & control**
 
-- [`lunco-controller`](#lunco-controller) (4 commands)
+- [`lunco-controller`](#lunco-controller) (5 commands)
 - [`lunco-hardware`](#lunco-hardware) (5 commands)
 
 **Embodiment & possession**
@@ -56,7 +56,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Scripting & scenarios**
 
-- [`lunco-scripting`](#lunco-scripting) (3 commands)
+- [`lunco-scripting`](#lunco-scripting) (2 commands)
 
 **Documents & twins**
 
@@ -68,7 +68,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Time & clock**
 
-- [`lunco-time`](#lunco-time) (6 commands)
+- [`lunco-time`](#lunco-time) (9 commands)
 
 **Celestial, environment & comms**
 
@@ -102,7 +102,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-cosim-core`](#lunco-cosim-core) (4 commands)
 - [`lunco-fmi`](#lunco-fmi) (2 commands)
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
-- [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (1 command)
+- [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
 - [`lunco-luncosim-ui`](#lunco-luncosim-ui) (8 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (11 commands)
@@ -115,7 +115,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-scene-authoring`](#lunco-scene-authoring) (6 commands)
 - [`lunco-scene-camera`](#lunco-scene-camera) (2 commands)
 - [`lunco-scene-catalog`](#lunco-scene-catalog) (2 commands)
-- [`lunco-scene-command-contracts`](#lunco-scene-command-contracts) (8 commands)
+- [`lunco-scene-command-contracts`](#lunco-scene-command-contracts) (11 commands)
 - [`lunco-scene-validation`](#lunco-scene-validation) (1 command)
 - [`lunco-scripting-rhai-runtime`](#lunco-scripting-rhai-runtime) (12 commands)
 - [`lunco-scripting-rhai-world`](#lunco-scripting-rhai-world) (2 commands)
@@ -128,7 +128,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-viz`](#lunco-viz) (7 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
 - [`lunco-workbench-core`](#lunco-workbench-core) (18 commands)
-- [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (6 commands)
+- [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (7 commands)
 - [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (14 commands)
 - [`lunco-workbench-help-ui`](#lunco-workbench-help-ui) (1 command)
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
@@ -170,9 +170,11 @@ actually call, with the fields the deserializer actually accepts. See the
 
  Capture the active viewport camera's pose as a new `def Camera` prim.
 
- Authored into [`LayerId::root`] — the authored scene, serialized on Save. A
- captured shot is a durable edit to the twin, unlike the gizmo/waypoint
- interactions that write the ephemeral `runtime` overlay and vanish.
+ The window resolves the exposed camera's grid-absolute pose and sends it
+ with the active USD document to the simulation-owned `AddCameraPrim`, which
+ names and authors the prim into the root layer — the authored scene,
+ serialized on Save. A captured shot is a durable edit to the twin, unlike the
+ gizmo/waypoint interactions that write the ephemeral `runtime` overlay.
 
 - *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/cinematic.rs`
 
@@ -650,6 +652,24 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-usd-commands` <a id="lunco-usd-commands"></a>
 
+#### `AddCameraPrim`
+
+ Author a `def Camera` prim with the given grid-absolute pose under the
+ document's default prim, in [`LayerId::root`], as one undo unit.
+
+ The caller supplies the pose; the window's `AddCameraHere` captures it from
+ the exposed viewport camera. An omitted name takes the first free `View_N`;
+ a name that is already a prim is rejected rather than overwritten.
+
+- *defined in:* `crates/lunco-usd-commands/src/camera_prim.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |  Target USD document. |
+| `name` | `Option < String >` |  Prim name for the new camera. `None` picks the first free `View_N`. |
+| `translate` | `[f64 ; 3]` |  Grid-absolute translation in metres. |
+| `rotate_xyz_degrees` | `[f64 ; 3]` |  Rotation as USD `xformOp:rotateXYZ` degrees. |
+
 #### `SetDomeLight`
 
  Author the scene's HDRI environment: a `UsdLuxDomeLight` carrying
@@ -740,6 +760,8 @@ actually call, with the fields the deserializer actually accepts. See the
  positions as one undo-able batch of `SetPlacement` ops — Dymola's
  **Edit → Auto Arrange**. The passive open-time fallback stacks components at
  the origin, so this is how an imported model gets a readable diagram.
+ The window plans the grid from its canvas and sends the placements to the
+ engine.
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/commands/nav.rs`
 
@@ -747,34 +769,22 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `DocumentId` |  Document to arrange; unassigned (`0` over the API) = active. |
 
-#### `CancelExperiment`
+#### `CompileFromView`
 
- Cancel in-flight batch run(s). Signals the runner's cancel flag, which is
- honored at compile boundaries and on every solver step; the run then ends
- `Cancelled`. Target a specific run by `experiment_id`, or set `all`.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `experiment_id` | `Option < String >` |  Cancel one run by id (uuid string). Ignored when `all` is set. |
-| `all` | `bool` |  Cancel every in-flight run. |
-
-#### `CompileModel`
-
- Compile a document: rumoca front-end → DAE → simulator setup. Idempotent —
- an already-compiled model with the same current source closure and target skips the worker dispatch unless
- `force`. A dispatched compile leaves the model paused/ready unless the
- request carries explicit Run intent; failures use `DocumentDiagnostics`.
+ A view's Compile or Run gesture. The window resolves which class the view
+ targets — the view's drill pin, the class every tab of the document is
+ drilled into, the document's single preferred or only candidate, or the
+ user's pick from the class picker — and sends the simulation-owned
+ `CompileModel` or `RunActiveModel` with it. Automation should send those
+ commands directly with an explicit class.
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `doc_id` | `DocumentId` |  The document to compile. Unassigned (`0` over the API) means the  **active** document, which is what a toolbar click and a headless  `cmd("CompileModel", #{})` both want. |
-| `class` | `Option < String >` |  Optional explicit target class. When `Some`, bypass both the  drilled-in pin and the picker — compile this exact class.  Used by API callers that need deterministic behaviour without  a GUI (cf. spec 033 User Story 1.5). |
-| `force` | `bool` |  Force a recompile even if the model is already compiled and  current (same source closure and selected target). Defaults to `false` so a  Compile on an up-to-date model is an idempotent no-op. |
-| `resume_after_compile` | `bool` |  When `true`, the post-compile success handler unpauses the model  so it starts live-stepping the instant the stepper is installed.  Set by `RunActiveModel` ("Run live") so a single click compiles  *and* plays — crucially including the first-ever compile, where  no model entity yet exists to carry the resume intent. Defaults  to `false`: a plain Compile leaves the model paused/ready. |
+| `doc_id` | `DocumentId` |  Document the view shows. Unassigned means the active document. |
+| `class` | `Option < String >` |  The class the requesting view is drilled into, so a view of one class  never compiles the class another tab of the document shows. |
+| `run` | `bool` |  Play after compiling, or resume a model that is already current. |
 
 #### `ConfirmClassPicker`
 
@@ -796,39 +806,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | `qualified` | `Option < String >` |  Class to pick. `None` = the dialog's pre-selected candidate. |
 | `cancel` | `bool` |  Dismiss the picker without running (same as the Cancel button). |
 
-#### `CreateNewScratchModel`
-
- Request to create a new untitled Modelica model and open its tab.
-
- Both fields default to `None` for the plain "New model" entry points
- (File ▸ New, the package browser, the welcome screen). The URL-share
- loader (`crate::model_share`) fires this with `source`/`name`
- populated so a shared model reuses this exact creation + tab-open
- path instead of duplicating it.
- Programmatic calls receive the allocated `doc_id` in the command result;
- opening the corresponding workbench tab remains queued on the UI thread.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/lifecycle.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `source` | `Option < String >` |  Initial source. `None` → a minimal `model <name> end <name>;` stub. |
-| `name` | `Option < String >` |  Display name, deduplicated against existing in-memory models.  `None` → the model name parsed from `source`, else an  auto-incremented "Untitled". |
-
-#### `DeleteExperiment`
-
- Remove experiment record(s) from the registry. Terminal runs only —
- in-flight runs (via id / `all`) are skipped; cancel them first. Scope by
- `experiment_id`, `doc` (every run for that doc's twin), or `all`.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `experiment_id` | `Option < String >` |   |
-| `doc_id` | `Option < DocumentId >` |   |
-| `all` | `bool` |   |
-
 #### `DuplicateModelFromReadOnly`
 
  Duplicate a read-only (library) model into a new editable Untitled
@@ -843,9 +820,11 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `FastRunActiveModel`
 
- Fast Run — compile + simulate end-to-end off-thread (Web Worker on
- wasm, std::thread on native). The result is stored as an Experiment
- in [`lunco_experiments::ExperimentRegistry`]. See
+ Fast Run — a view's Run gesture for the run setup it shows. It resolves
+ the document, the class (explicit, drilled-in, or the class picker) and
+ the setup draft's overrides, inputs and bounds, and sends them as one
+ complete `RunExperiment`, which compiles and simulates off-thread and
+ stores the result as an Experiment. See
  `docs/architecture/25-experiments.md`.
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
@@ -885,16 +864,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | `padding` | `f32` |  Margin in canvas units to leave around the component. |
 | `select` | `bool` |  Also select this instance in the component inspector. |
 
-#### `FormatDocument`
-
- Run rumoca-tool-fmt on the active document.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/doc.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |   |
-
 #### `GetFile`
 
  Read a file's text and echo it to the log between `-- BEGIN --` /
@@ -920,7 +889,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `MoveComponent`
 
- Move a component instance in the diagram.
+ Move a component instance in the diagram. The window resolves the class
+ and the node size from its canvas and sends the placement to the engine.
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/commands/diagram.rs`
 
@@ -980,154 +950,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | `x` | `f32` |  Horizontal offset in canvas units. |
 | `y` | `f32` |  Vertical offset in canvas units. |
 
-#### `PauseActiveModel`
-
- Run-control events — fire against `doc_id=0` to target the active
- document, or a specific `DocumentId.raw()` for automation.
-
- A compiled, unpaused model advances automatically at its communication
- points on the shared fixed clock. These commands control that loop:
-
-  * [`PauseActiveModel`]  — freeze stepping without tearing down
-    worker state. `paused = true`.
-  * [`ResumeActiveModel`] — thaw from paused. `paused = false`.
-  * [`ResetActiveModel`]  — send `ModelicaCommand::Reset` to the
-    worker so it rebuilds the stepper from the cached DAE and
-    zeroes `current_time`. Cheap — no recompile.
-
- A separate Step-one-frame command is intentionally deferred until
- #59 (named experiments / Runs panel) lands — the infrastructure
- for a "force one step" flag is better designed alongside that.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |   |
-
-#### `Redo`
-
- Redo the most recently undone edit.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/doc.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |   |
-
-#### `RenameExperiment`
-
- Rename an experiment run in the [`ExperimentRegistry`]. Mirrors
- `DeleteExperiment`'s id-as-string addressing so the same value the UI
- holds (and API callers pass) resolves the run.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `experiment_id` | `String` |  Target run id (the `ExperimentId`'s inner value as a string). |
-| `name` | `String` |  New display name. |
-
-#### `ResetActiveModel`
-
- See [`PauseActiveModel`].
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |   |
-
-#### `RestartActiveModel`
-
- Reset the installed instance to `t=0` and resume after its exact checked
- initialization completes. A later Pause or Resume supersedes this run intent.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |   |
-
-#### `ResumeActiveModel`
-
- See [`PauseActiveModel`].
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |   |
-
-#### `RunActiveModel`
-
- Start a live realtime simulation: compile-if-stale, then play.
-
- This is the user-facing "Run" verb. If the model is already
- compiled for the requested class and its admitted source context is current,
- it unpauses without recompiling. Otherwise it admits [`CompileModel`] with
- running intent; installation consumes the latest ordered intent, including
- a later Pause or Resume. [`CompileModel`] defaults to paused installation;
- [`ResumeActiveModel`] unpauses without compiling.
- Invalid document, parse or class selection rejects before changing run intent.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |   |
-| `class` | `Option < String >` |  Optional explicit target class, forwarded to the compile. |
-
-#### `RunExperiment`
-
- Define + dispatch a batch experiment with explicit parameter overrides,
- inputs, and bounds — the programmatic counterpart to the Experiments
- panel. Unlike `FastRunActiveModel`, overrides come from the command (not
- the UI draft), so an agent can sweep parameters without touching source.
- API callers receive a deferred acknowledgement containing the exact
- `experiment_id` once the run has been registered. The numerical solve stays
- asynchronous; observe it through `RunStatus` and read it with
- `GetExperimentResult`.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |  Target document. Unassigned → the active document. |
-| `class` | `Option < String >` |  Target class. `None` → drilled-in class or sole non-package class. |
-| `overrides` | `Vec < lunco_modelica_api :: edit :: ApiModification >` |  Parameter overrides `[{name, value}]` (e.g. `{name:"Isp", value:"300"}`). |
-| `inputs` | `Vec < lunco_modelica_api :: edit :: ApiModification >` |  Runtime input overrides `[{name, value}]`. |
-| `t_start` | `Option < f64 >` |   |
-| `t_end` | `Option < f64 >` |   |
-| `dt` | `Option < f64 >` |  Output step in seconds (Modelica `Interval`). Mutually exclusive with  `n_intervals`. |
-| `n_intervals` | `Option < u32 >` |  Output point count as a number of intervals (Modelica  `NumberOfIntervals`); takes precedence over `dt` when set. |
-| `tolerance` | `Option < f64 >` |   |
-| `solver` | `Option < String >` |  Pin the solver to a registered id — `ListSolvers` enumerates them and is  the only vocabulary accepted. An unregistered id fails the run rather  than falling back, so a typo cannot silently produce numbers from a  different backend. `None`/`"auto"` lets the resolver pick from where the  run executes. |
-| `h0` | `Option < f64 >` |  Override the solver's initial step (seconds). `None` = the backend's  span-based default. A diagnostic for long-horizon runs that fail at a  stiff transient near `t₀`. |
-| `label` | `Option < String >` |  Optional run name (shown in ListRuns). Defaults to auto "Run N". |
-
-#### `SaveActiveDocument`
-
- Save the document — the one save verb, in-process and over the API alike.
- Unassigned `doc_id` (`0` over the API) means the active document.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/doc.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |   |
-
-#### `SaveActiveDocumentAs`
-
- Save the document to `path`. Unassigned `doc_id` means the active document.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/doc.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |   |
-| `path` | `String` |   |
-
 #### `SetPlotScrubTime`
 
  Set the existing historical plot cursor, also consumed by DynamicSelect
@@ -1178,16 +1000,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | `doc_id` | `DocumentId` |  Document whose canvas to zoom; unassigned (`0` over the API) = active. |
 | `zoom` | `f32` |  Zoom factor, `1.0` = 100%. |
 
-#### `Undo`
-
- Undo the most recent edit on the active document.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/doc.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `doc_id` | `DocumentId` |   |
-
 ## Co-simulation
 
 ### `lunco-cosim` <a id="lunco-cosim"></a>
@@ -1226,11 +1038,23 @@ actually call, with the fields the deserializer actually accepts. See the
  Hold the configured look button to rotate; cursor positioning alone does
  not rotate the camera. Input coordinates and deltas must be finite.
 
-- *defined in:* `crates/lunco-controller/src/lib.rs`
+- *defined in:* `crates/lunco-controller/src/window_input.rs`
 
 | Field | Type | Description |
 |---|---|---|
 | `event` | `WindowInputEvent` |   |
+
+#### `PresentLocalIntents`
+
+ Replace the set of intents the presenting World holds for the local
+ embodiment. Names use the canonical intent vocabulary (`forward`, `brake`,
+ …); an empty set releases every presented intent.
+
+- *defined in:* `crates/lunco-controller/src/lib.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `held` | `Vec < String >` |  Canonical names of the held intents. |
 
 #### `SetControlPath`
 
@@ -1473,16 +1297,6 @@ actually call, with the fields the deserializer actually accepts. See the
 ## Scripting & scenarios
 
 ### `lunco-scripting` <a id="lunco-scripting"></a>
-
-#### `RunPython`
-
- Evaluate code with the installed Python scripting backend and return its output.
-
-- *defined in:* `crates/lunco-scripting/src/commands.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `code` | `String` |  Python source to evaluate. |
 
 #### `SetScenarioPaused`
 
@@ -1746,6 +1560,16 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-time` <a id="lunco-time"></a>
 
+#### `AdvanceRecordingClock`
+
+ Advance the held clock by one recorded frame.
+
+- *defined in:* `crates/lunco-time/src/recording_clock.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `seconds` | `f64` |  Frame duration in seconds; positive and finite. |
+
 #### `ControlAnimation`
 
  Drive the [`AnimationPreview`] transport. Each field is optional so one verb
@@ -1769,6 +1593,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | `seek_secs` | `Option < f64 >` |  Seek the playhead to this time in **seconds**; `None` leaves it. |
 | `rate` | `Option < f64 >` |  Playback rate (1.0 = realtime); `None` leaves it. |
 | `looping` | `Option < bool >` |  Wrap at the range end instead of clamping (`None` leaves it). Honoured by  [`step_playhead`], and only meaningful once the range is bounded — an  unbounded `Playback` ignores it, so a looping camera path needs an authored  clip span from its camera-track binding. |
+
+#### `HoldRecordingClock`
+
+ Hold the simulation clock for a recording, or release it. Holding freezes
+ virtual time and runs the host at maximum speed; releasing restores both.
+
+- *defined in:* `crates/lunco-time/src/recording_clock.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `held` | `bool` |   |
 
 #### `SetCelestialClock`
 
@@ -1800,7 +1635,7 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `SetSimulationExecutionMode`
 
  Select how the host advances the application loop, independently of the
- live simulation rate controlled by [`SetTimeTransport`]. `Realtime` keeps
+ transport rate controlled by [`SetTimeTransport`]. `Realtime` keeps
  the normal wall-clock cadence; `MaxSpeed` lets headless, recording, and test
  hosts run the fixed lattice without an intentional wall-clock wait.
 
@@ -1809,6 +1644,22 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `mode` | `lunco_core_runtime :: SimulationExecutionMode` |  Host execution policy. |
+
+#### `SetSimulationRate`
+
+ Change the simulation rate: the number of fixed ticks per simulated
+ second. The change applies from the next tick boundary; simulated time stays
+ continuous and only later ticks use the new step. A rate outside
+ `MIN_SIMULATION_HZ..=MAX_SIMULATION_HZ`, or any change while an owner such as
+ networking holds the rate, is rejected. Each scene starts at
+ `DEFAULT_SIMULATION_HZ`. Distinct from [`SetTimeTransport`], which scales
+ simulated time against the wall clock.
+
+- *defined in:* `crates/lunco-time/src/domain.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `hz` | `f64` |  Fixed ticks per simulated second. |
 
 #### `SetTimeTransport`
 
@@ -2818,6 +2669,31 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-luncosim-runtime` <a id="lunco-luncosim-runtime"></a>
 
+#### `SaveScenario`
+
+ Save a live-edited Rhai scenario's current source back onto the
+ `LunCoProgramAPI` prim it came from — the other half of scenario authoring.
+
+ The shared USD lowering selects `info:sourceCode` and clears the old
+ `info:id` and `info:sourceAsset` arms. The `string` value is authored RAW,
+ so the whole Rhai source round-trips verbatim, journals like any edit, and
+ reaches the `.usda` on `SaveDocument`.
+
+ It authors onto the PROGRAM, not onto the vessel running it
+ ([`lunco_core::ScenarioProgramPrim`] carries the path): a vessel can run
+ several programs, and a source written onto the vessel would sit on a prim
+ that runs nothing.
+
+ Only doc-backed Twin scenes have an editable document. A raw-file scene is
+ rejected terminally. Completion returns the USD owner's applied document and
+ generation, or its authoring error; `SaveDocument` owns disk persistence.
+
+- *defined in:* `crates/lunco-luncosim-runtime/src/save_scenario.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `Entity` |  The scripted entity whose live scenario source to persist onto its prim.  Ownership-gated (same as `RunScenario`): saving a scenario is editing it. |
+
 #### `SetRhaiPolicy`
 
  Author or hot-replace a Rhai policy as a `LunCoPolicy` USD prim.
@@ -2831,6 +2707,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `entry` | `String` |  The Rhai entry function name. |
 | `source` | `String` |  The Rhai source defining `entry` and its helpers. |
 | `deterministic` | `bool` |  Whether the policy is deterministic. |
+
+#### `StallPresentationWorld`
+
+ Hold the presentation World's updates for a while. The command is owned
+ by the window World: the simulation routes it to the presentation World,
+ which validates and serves it. Scene tests use it to show that simulation
+ ticks do not wait for presentation.
+
+- *defined in:* `crates/lunco-luncosim-runtime/src/presentation_world.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `seconds` | `f64` |  Stall length in seconds, greater than zero and at most ten. |
 
 ### `lunco-luncosim-services` <a id="lunco-luncosim-services"></a>
 
@@ -2887,42 +2776,6 @@ actually call, with the fields the deserializer actually accepts. See the
 - *fields:* none — call with `InspectScriptedMenus` (no params)
 
 #### `SaveScenario`
-
- Save a live-edited Rhai scenario's current source back onto the
- `LunCoProgramAPI` prim it came from — the other half of scenario authoring.
-
- The shared USD lowering selects `info:sourceCode` and clears the old
- `info:id` and `info:sourceAsset` arms. The `string` value is authored RAW,
- so the whole Rhai source round-trips verbatim, journals like any edit, and
- reaches the `.usda` on `SaveDocument`.
-
- It authors onto the PROGRAM, not onto the vessel running it
- ([`lunco_core::ScenarioProgramPrim`] carries the path): a vessel can run
- several programs, and a source written onto the vessel would sit on a prim
- that runs nothing.
-
- Only doc-backed Twin scenes have an editable document. A raw-file scene is
- rejected terminally. Completion returns the USD owner's applied document and
- generation, or its authoring error; `SaveDocument` owns disk persistence.
-
-- *defined in:* `crates/lunco-luncosim-ui/src/save_scenario.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `target` | `Entity` |  The scripted entity whose live scenario source to persist onto its prim.  Ownership-gated (same as `RunScenario`): saving a scenario is editing it. |
-
-#### `SetCameraHudPerspective`
-
- Choose the one perspective that shows a camera view's window. A view with no
- choice belongs to the View perspective.
-
-- *defined in:* `crates/lunco-luncosim-ui/src/ui/camera_feed.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `feed` | `u64` |   |
-| `perspective` | `String` |   |
-
 #### `SetDebugConsoleStartup`
 
  Persist whether Windows desktop launches open a debug console.
@@ -2991,6 +2844,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `ops` | `Vec < ApiOp >` |  Ops to apply, in order. |
 | `parent_generation` | `Option < u64 >` |  Optional optimistic-concurrency cursor from `InspectModelicaDocument`  or `GetDocumentSource`. When present, the whole batch is rejected  before any operation is queued if the document generation changed. |
 
+#### `CancelExperiment`
+
+ Cancel in-flight batch run(s). Signals the runner's cancel flag, which is
+ honored at compile boundaries and on every solver step; the run then ends
+ `Cancelled`. Target a specific run by `experiment_id`, or set `all`.
+
+- *defined in:* `crates/lunco-modelica-api/src/experiments.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `experiment_id` | `Option < String >` |  Cancel one run by id (uuid string). Ignored when `all` is set. |
+| `all` | `bool` |  Cancel every in-flight run. |
+
 #### `CloseScratchModelicaDocument`
 
  Cancel owned experiments and close an untitled API scratch document through
@@ -3003,6 +2869,23 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `doc_id` | `DocumentId` |   |
+
+#### `CompileModel`
+
+ Compile a document: rumoca front-end → DAE → simulator setup. Idempotent —
+ an already-compiled model with the same current source closure and target
+ skips the worker dispatch unless `force`. A dispatched compile leaves the
+ model paused/ready unless the request carries explicit Run intent;
+ failures use `DocumentDiagnostics`.
+
+- *defined in:* `crates/lunco-modelica-api/src/run_control.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |  The document to compile. Unassigned (`0` over the API) means the  active document. |
+| `class` | `Option < String >` |  Target class. `None` takes the document's single preferred or only  simulation candidate and rejects a document with several. |
+| `force` | `bool` |  Force a recompile even if the model is already compiled and current. |
+| `resume_after_compile` | `bool` |  Unpause the model as soon as its stepper is installed. Set by  `RunActiveModel` so a first compile also starts playing. |
 
 #### `ConnectComponents`
 
@@ -3018,6 +2901,22 @@ actually call, with the fields the deserializer actually accepts. See the
 | `to` | `String` |   |
 | `animation_ms` | `u32` |  Edge-flash duration in ms. `0` = no animation. |
 
+#### `CreateNewScratchModel`
+
+ Create a new untitled Modelica model.
+
+ Both fields default to `None` for the plain "New model" entry points
+ (File ▸ New, the package browser, the welcome screen). The URL-share
+ loader supplies `source` and `name`. The result carries the allocated
+ `doc_id`.
+
+- *defined in:* `crates/lunco-modelica-api/src/untitled.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | `Option < String >` |  Initial source. `None` → a minimal `model <name> end <name>;` stub. |
+| `name` | `Option < String >` |  Display name, made unique among the untitled documents.  `None` → the model name parsed from `source`, else "Untitled". |
+
 #### `CreateScratchModelicaDocument`
 
  Create an untitled Modelica document without requiring the workbench UI.
@@ -3030,6 +2929,20 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `source` | `String` |   |
 | `name` | `String` |   |
+
+#### `DeleteExperiment`
+
+ Remove experiment record(s) from the registry. Terminal runs only —
+ in-flight runs (via id / `all`) are skipped; cancel them first. Scope by
+ `experiment_id`, `doc` (every run for that doc's twin), or `all`.
+
+- *defined in:* `crates/lunco-modelica-api/src/experiments.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `experiment_id` | `Option < String >` |   |
+| `doc_id` | `Option < DocumentId >` |   |
+| `all` | `bool` |   |
 
 #### `DisconnectComponents`
 
@@ -3045,6 +2958,52 @@ actually call, with the fields the deserializer actually accepts. See the
 | `class` | `String` |  Class within the document that owns the connection. |
 | `from` | `String` |  Source port, `"<component>.<port>"`. |
 | `to` | `String` |  Target port, `"<component>.<port>"`. |
+
+#### `FormatDocument`
+
+ Run rumoca-tool-fmt on a document. Unassigned `doc_id` means the active
+ document.
+
+- *defined in:* `crates/lunco-modelica-api/src/document.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |   |
+
+#### `LoadModelicaDocument`
+
+ Load a Modelica document under the reserved identity `doc`.
+
+ A file whose canonical path is already resident reuses that document:
+ a clean one reloads from disk, a dirty one keeps its edits.
+
+- *defined in:* `crates/lunco-modelica-api/src/load.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc` | `DocumentId` |   |
+| `source` | `ModelicaLoadSource` |   |
+
+#### `PauseActiveModel`
+
+ Freeze live stepping without tearing down worker state.
+
+- *defined in:* `crates/lunco-modelica-api/src/run_control.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |   |
+
+#### `Redo`
+
+ Redo the most recently undone edit. Unassigned `doc_id` means the active
+ document.
+
+- *defined in:* `crates/lunco-modelica-api/src/document.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |   |
 
 #### `RemoveModelicaComponent`
 
@@ -3065,6 +3024,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `class` | `String` |  Class within the document that declares the component. |
 | `name` | `String` |  Component instance name to remove. |
 
+#### `RenameExperiment`
+
+ Rename an experiment run in the [`ExperimentRegistry`](lunco_experiments::ExperimentRegistry). Mirrors
+ `DeleteExperiment`'s id-as-string addressing so the same value the UI
+ holds (and API callers pass) resolves the run.
+
+- *defined in:* `crates/lunco-modelica-api/src/experiments.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `experiment_id` | `String` |  Target run id (the `ExperimentId`'s inner value as a string). |
+| `name` | `String` |  New display name. |
+
 #### `RenameModelicaClass`
 
  Rename a top-level class within an open Modelica document.
@@ -3076,6 +3048,96 @@ actually call, with the fields the deserializer actually accepts. See the
 | `doc_id` | `DocumentId` |   |
 | `old_name` | `String` |   |
 | `new_name` | `String` |   |
+
+#### `ResetActiveModel`
+
+ Rebuild the stepper from the cached DAE at `t=0` without recompiling.
+
+- *defined in:* `crates/lunco-modelica-api/src/run_control.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |   |
+
+#### `RestartActiveModel`
+
+ Reset the installed instance to `t=0` and resume after its exact checked
+ initialization completes. A later Pause or Resume supersedes this run intent.
+
+- *defined in:* `crates/lunco-modelica-api/src/run_control.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |   |
+
+#### `RestoreModelicaDocument`
+
+ Recreate a document from a saved buffer under the reserved identity
+ `doc`, admitted under `owner`. `dirty` records unsaved edits.
+
+- *defined in:* `crates/lunco-modelica-api/src/load.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc` | `DocumentId` |   |
+| `source` | `String` |   |
+| `origin` | `RestoredOrigin` |   |
+| `owner` | `RestoredOwner` |   |
+| `dirty` | `bool` |   |
+
+#### `ResumeActiveModel`
+
+ Thaw a paused live model.
+
+- *defined in:* `crates/lunco-modelica-api/src/run_control.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |   |
+
+#### `RunActiveModel`
+
+ Start a live realtime simulation: compile-if-stale, then play.
+
+ If the model is already compiled for the requested class and its admitted
+ source context is current, it unpauses without recompiling. Otherwise it
+ admits [`CompileModel`] with running intent; installation consumes the
+ latest ordered intent, including a later Pause or Resume. Invalid document,
+ parse or class selection rejects before changing run intent.
+
+- *defined in:* `crates/lunco-modelica-api/src/run_control.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |   |
+| `class` | `Option < String >` |  Target class, forwarded to the compile; resolved as in [`CompileModel`]. |
+
+#### `RunExperiment`
+
+ Define + dispatch a batch experiment with explicit parameter overrides,
+ inputs, and bounds. Fast Run sends it with the class and run setup its
+ view resolved, and an agent can sweep parameters without touching source.
+ API callers receive a deferred acknowledgement containing the exact
+ `experiment_id` once the run has been registered. The numerical solve stays
+ asynchronous; observe it through `RunStatus` and read it with
+ `GetExperimentResult`.
+
+- *defined in:* `crates/lunco-modelica-api/src/experiments.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |  Target document. Unassigned → the active document. |
+| `class` | `Option < String >` |  Target class. `None` → the document's only simulation candidate. |
+| `overrides` | `Vec < crate :: edit :: ApiModification >` |  Parameter overrides `[{name, value}]` (e.g. `{name:"Isp", value:"300"}`). |
+| `inputs` | `Vec < crate :: edit :: ApiModification >` |  Runtime input overrides `[{name, value}]`. |
+| `t_start` | `Option < f64 >` |   |
+| `t_end` | `Option < f64 >` |   |
+| `dt` | `Option < f64 >` |  Output step in seconds (Modelica `Interval`). Mutually exclusive with  `n_intervals`. |
+| `n_intervals` | `Option < u32 >` |  Output point count as a number of intervals (Modelica  `NumberOfIntervals`); takes precedence over `dt` when set. |
+| `tolerance` | `Option < f64 >` |   |
+| `solver` | `Option < String >` |  Pin the solver to a registered id — `ListSolvers` enumerates them and is  the only vocabulary accepted. An unregistered id fails the run rather  than falling back, so a typo cannot silently produce numbers from a  different backend. `None`/`"auto"` lets the resolver pick from where the  run executes. |
+| `h0` | `Option < f64 >` |  Override the solver's initial step (seconds). `None` = the backend's  span-based default. A diagnostic for long-horizon runs that fail at a  stiff transient near `t₀`. |
+| `label` | `Option < String >` |  Optional run name (shown in ListRuns). Defaults to auto "Run N". |
 
 #### `RunModelicaSolve`
 
@@ -3097,6 +3159,28 @@ actually call, with the fields the deserializer actually accepts. See the
 | `dt` | `f64` |   |
 | `tolerance` | `Option < f64 >` |   |
 | `label` | `String` |   |
+
+#### `SaveActiveDocument`
+
+ Save the document. Unassigned `doc_id` (`0` over the API) means the active
+ document.
+
+- *defined in:* `crates/lunco-modelica-api/src/document.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |   |
+
+#### `SaveActiveDocumentAs`
+
+ Save the document to `path`. Unassigned `doc_id` means the active document.
+
+- *defined in:* `crates/lunco-modelica-api/src/document.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |   |
+| `path` | `String` |   |
 
 #### `SaveScratchModelicaDocument`
 
@@ -3121,6 +3205,25 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `DocumentId` |   |
 | `source` | `String` |   |
+
+#### `Undo`
+
+ Undo the most recent edit. Unassigned `doc_id` means the active document.
+
+- *defined in:* `crates/lunco-modelica-api/src/document.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |   |
+
+### `lunco-modelica-assets` <a id="lunco-modelica-assets"></a>
+
+#### `RebuildModelicaLibraryIndex`
+
+ Re-scan the configured source root after a failed library load.
+
+- *defined in:* `crates/lunco-modelica-assets/src/native_library.rs`
+- *fields:* none — call with `RebuildModelicaLibraryIndex` (no params)
 
 ### `lunco-modelica-runtime` <a id="lunco-modelica-runtime"></a>
 
@@ -3523,6 +3626,21 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-scene-command-contracts` <a id="lunco-scene-command-contracts"></a>
 
+#### `BeginBodyDrag`
+
+ Begin an interactive pose drag of a live scene entity.
+
+ The simulation captures the entity's authoritative pose and body state,
+ holds it kinematic and holds simulation progress until the drag ends.
+ Producers send poses with [`UpdateBodyDrag`] and finish with
+ [`EndBodyDrag`]; they never write the body directly.
+
+- *defined in:* `crates/lunco-scene-command-contracts/src/lib.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`. |
+
 #### `DeleteEntity`
 
  Remove a scene entity, optionally persisting the edit to its USD document.
@@ -3538,6 +3656,20 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `target` | `Entity` |  Entity to remove. |
 | `intent` | `EditIntent` |  `Interactive` (default) is live-only; `Persistent` authors the edit. |
+
+#### `EndBodyDrag`
+
+ Finish an interactive pose drag.
+
+ `commit` keeps the last dragged pose through [`TransformEntity`]; otherwise
+ the pre-drag pose is restored. Either way the pre-drag body state returns.
+
+- *defined in:* `crates/lunco-scene-command-contracts/src/lib.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entity_id` | `u64` |  API-stable global entity ID of an entity in an active drag. |
+| `commit` | `bool` |  Keep the dragged pose (`true`) or roll back (`false`). |
 
 #### `MoveEntity`
 
@@ -3636,6 +3768,18 @@ actually call, with the fields the deserializer actually accepts. See the
 | `translation` | `[f64 ; 3]` |  Target translation in the active physics frame. |
 | `rotation` | `[f64 ; 4]` |  Target orientation in the active physics frame, `[x, y, z, w]`. |
 | `intent` | `EditIntent` |  Interactive (default) changes only the live pose; Persistent authors the accepted pose. |
+
+#### `UpdateBodyDrag`
+
+ Move a dragged entity to a pose in the active physics frame.
+
+- *defined in:* `crates/lunco-scene-command-contracts/src/lib.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entity_id` | `u64` |  API-stable global entity ID of an entity in an active drag. |
+| `translation` | `[f64 ; 3]` |  Target translation in the active physics frame. |
+| `rotation` | `[f64 ; 4]` |  Target orientation in the active physics frame, `[x, y, z, w]`. |
 
 ### `lunco-scene-validation` <a id="lunco-scene-validation"></a>
 
@@ -3774,7 +3918,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `binding` | `Option < Entity >` |  Explicit UI callback lease. Retired/replaced bindings reject at admission  and again before queued execution. Omitted for ordinary tool calls. |
+| `binding` | `Option < bridge_core :: ToolHookBinding >` |  Explicit UI callback lease, checked live by its publishing surface  before dispatch. Its endpoint, registration scope and lifetime are  validated at admission and again before queued execution. Omitted for  ordinary tool calls. |
 | `tool` | `String` |  Registered tool namespace, for example `waypoint_editor`. |
 | `hook` | `String` |  One-argument function in that namespace, without `/1`. |
 | `args` | `TelemetryValue` |  Structured argument passed to the hook. |
@@ -4833,14 +4977,14 @@ actually call, with the fields the deserializer actually accepts. See the
  Promote the current session into a Twin at `folder`.
 
  Writes `twin.toml`, saves documents in the admitted active source scope, and
- declares the first open USD document as the default scene. Empty
- `folder` triggers a folder picker.
+ declares the first open USD document as the default scene. A window asks
+ the user for the folder with [`ShowSaveAsTwinPicker`].
 
 - *defined in:* `crates/lunco-workbench-file-ops/src/lib.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `folder` | `String` |  Target folder for the new Twin's `twin.toml`. Empty triggers  the picker. |
+| `folder` | `String` |  Target folder for the new Twin's `twin.toml`. |
 
 #### `ShowOpenFilePicker`
 
@@ -4863,6 +5007,14 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-workbench-file-ops/src/lib.rs`
 - *fields:* none — call with `ShowOpenFolderPicker` (no params)
+
+#### `ShowSaveAsTwinPicker`
+
+ Ask the user for a folder and promote the current session into a Twin
+ there: the chosen folder returns as [`SaveAsTwin`].
+
+- *defined in:* `crates/lunco-workbench-file-ops/src/lib.rs`
+- *fields:* none — call with `ShowSaveAsTwinPicker` (no params)
 
 ### `lunco-workbench-guided-ui` <a id="lunco-workbench-guided-ui"></a>
 
@@ -5433,5 +5585,5 @@ actually call, with the fields the deserializer actually accepts. See the
 
 <!-- 374 commands from the runtime schema; scanned 1195 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
-     (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, HiddenCommand, InternalEvent, PluginCommand, ReflectedEvent, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand
+     (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
 -->

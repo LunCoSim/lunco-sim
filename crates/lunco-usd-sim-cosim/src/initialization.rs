@@ -1334,23 +1334,24 @@ pub(super) fn dispatch(world: &mut World) {
         sequence: None,
         producer: None,
     };
-    let source =
-        lunco_hooks::invoke_with_context("synth.coupled-initialization", &[plan.facts()], context)
-            .ok_or("coupled initialization synthesis policy is missing".to_owned())
-            .and_then(|result| result.map_err(|error| error.0))
-            .and_then(|value| match value {
-                HookValue::Map(values) => values
-                    .into_iter()
-                    .find_map(|(name, value)| {
-                        if name == "source" {
-                            value.as_str().map(str::to_owned)
-                        } else {
-                            None
-                        }
-                    })
-                    .ok_or("coupled initialization policy has no source".to_owned()),
-                _ => Err("coupled initialization policy must return a map".into()),
-            });
+    let hooks = world.resource::<lunco_hooks::HookRegistry>().clone();
+    let source = hooks
+        .invoke_with_context("synth.coupled-initialization", &[plan.facts()], context)
+        .ok_or("coupled initialization synthesis policy is missing".to_owned())
+        .and_then(|result| result.map_err(|error| error.0))
+        .and_then(|value| match value {
+            HookValue::Map(values) => values
+                .into_iter()
+                .find_map(|(name, value)| {
+                    if name == "source" {
+                        value.as_str().map(str::to_owned)
+                    } else {
+                        None
+                    }
+                })
+                .ok_or("coupled initialization policy has no source".to_owned()),
+            _ => Err("coupled initialization policy must return a map".into()),
+        });
     let source = match source {
         Ok(source) => source,
         Err(error) => {

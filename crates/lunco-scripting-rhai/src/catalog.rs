@@ -428,7 +428,17 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "query",
         "value | ()",
-        "READ. Invoke a registered ApiQueryProvider by name (Raycast, Nearest, …). Successful data is returned directly; no-data is (); failures return #{ok:false,status,code,error}, where status distinguishes not_found, invalid, unauthorized, rejected, and failed.",
+        "READ. Invoke a registered ApiQueryProvider by name (Raycast, Nearest, …). Successful data is returned directly; no-data is (); failures return #{ok:false,status,code,error}, where status distinguishes not_found, invalid, unauthorized, rejected, and failed. A query the other World serves is rejected; use request_query.",
+    ),
+    (
+        "request_query",
+        "u64",
+        "READ. Request a query by name and return the id its answer is read under with query_answer(id). Reaches queries this World serves (answered at once) and queries the other World serves (answered on a later update).",
+    ),
+    (
+        "query_answer",
+        "#{ ok, status, data, code, error }",
+        "READ. The answer of a request_query(): status pending until it arrives, ok with data for a provider result, or the query() failure value.",
     ),
     (
         "vadd",
@@ -880,36 +890,38 @@ fn prelude_surface(world: &World) -> Vec<ApiValue> {
     else {
         return Vec::new();
     };
-    lunco_scripting_rhai_world::world_bridge::prelude_files_from_sources(sources)
-        .ok()
-        .and_then(|files| {
-            lunco_scripting_rhai_world::world_bridge::compile_prelude_set_for_runtime(
-                &engine, files,
-            )
+    lunco_scripting_rhai_world::world_bridge::prelude_files_from_sources(
+        world.resource::<lunco_hooks::HookRegistry>(),
+        sources,
+    )
+    .ok()
+    .and_then(|files| {
+        lunco_scripting_rhai_world::world_bridge::compile_prelude_set_for_runtime(&engine, files)
             .ok()
-        })
-        .map(|ast| {
-            let mut functions: Vec<ApiValue> = ast
-                .iter_functions()
-                .map(|function| {
-                    api_value!({
-                        "name": function.name,
-                        "params": function.params,
-                    })
+    })
+    .map(|ast| {
+        let mut functions: Vec<ApiValue> = ast
+            .iter_functions()
+            .map(|function| {
+                api_value!({
+                    "name": function.name,
+                    "params": function.params,
                 })
-                .collect();
-            functions.sort_by(|a, b| {
-                a.get("name")
-                    .and_then(ApiValue::as_str)
-                    .cmp(&b.get("name").and_then(ApiValue::as_str))
-            });
-            functions
-        })
-        .unwrap_or_default()
+            })
+            .collect();
+        functions.sort_by(|a, b| {
+            a.get("name")
+                .and_then(ApiValue::as_str)
+                .cmp(&b.get("name").and_then(ApiValue::as_str))
+        });
+        functions
+    })
+    .unwrap_or_default()
 }
 
-fn tool_surface() -> Vec<ApiValue> {
-    lunco_tools::index()
+fn tool_surface(tools: &lunco_tools::ToolRegistry) -> Vec<ApiValue> {
+    tools
+        .index()
         .into_iter()
         .map(|info| {
             api_value!({
@@ -922,8 +934,9 @@ fn tool_surface() -> Vec<ApiValue> {
         .collect()
 }
 
-fn hook_surface() -> Vec<ApiValue> {
-    lunco_hooks::catalog()
+fn hook_surface(hooks: &lunco_hooks::HookRegistry) -> Vec<ApiValue> {
+    hooks
+        .catalog()
         .into_iter()
         .map(|hook| {
             api_value!({
@@ -954,6 +967,10 @@ fn hook_surface() -> Vec<ApiValue> {
 struct ScriptCompleteProvider;
 
 impl ApiQueryProvider for ScriptCompleteProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ScriptComplete"
     }
@@ -1020,7 +1037,7 @@ impl ApiQueryProvider for ScriptCompleteProvider {
                 api_value!({ "label": name, "kind": "prelude", "detail": params }),
             );
         }
-        for hook in hook_surface() {
+        for hook in hook_surface(world.resource::<lunco_hooks::HookRegistry>()) {
             let name = required_str(&hook, "id")?.to_owned();
             let parameters = match required_field(&hook, "parameters")? {
                 ApiValue::Array(parameters) => parameters,
@@ -1056,7 +1073,7 @@ impl ApiQueryProvider for ScriptCompleteProvider {
                 }),
             );
         }
-        for tool in tool_surface() {
+        for tool in tool_surface(world.resource::<lunco_tools::ToolRegistry>()) {
             let namespace = required_str(&tool, "name")?.to_owned();
             let backend = required_str(&tool, "backend")?.to_owned();
             let functions = match required_field(&tool, "functions")? {
@@ -1189,6 +1206,10 @@ const HOOKS: &[(&str, &str)] = &[
 struct ScriptingCatalogProvider;
 
 impl ApiQueryProvider for ScriptingCatalogProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ScriptingCatalog"
     }
@@ -1221,7 +1242,10 @@ impl ApiQueryProvider for ScriptingCatalogProvider {
             fields.push(("hooks".to_owned(), ApiValue::Array(hooks)));
         }
         if includes("policy_hooks") {
-            fields.push(("policy_hooks".to_owned(), ApiValue::Array(hook_surface())));
+            fields.push((
+                "policy_hooks".to_owned(),
+                ApiValue::Array(hook_surface(world.resource::<lunco_hooks::HookRegistry>())),
+            ));
         }
         if includes("prelude") {
             fields.push((
@@ -1230,7 +1254,10 @@ impl ApiQueryProvider for ScriptingCatalogProvider {
             ));
         }
         if includes("tools") {
-            fields.push(("tools".to_owned(), ApiValue::Array(tool_surface())));
+            fields.push((
+                "tools".to_owned(),
+                ApiValue::Array(tool_surface(world.resource::<lunco_tools::ToolRegistry>())),
+            ));
         }
         if includes("commands") {
             let type_registry = world.resource::<AppTypeRegistry>().clone();

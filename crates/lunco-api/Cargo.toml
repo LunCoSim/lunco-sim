@@ -17,7 +17,7 @@ lunco-port-core = { path = "../lunco-port-core" }
 lunco-engineering-values = { path = "../lunco-engineering-values" }
 lunco-control-core = { path = "../lunco-control-core" }
 lunco-readiness = { path = "../lunco-readiness" }
-lunco-hooks = { path = "../lunco-hooks" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-api-core = { path = "../lunco-api-core" }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-doc = { path = "../lunco-doc" }
@@ -25,6 +25,7 @@ lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-lint = { path = "../lunco-lint" }
 bevy = { workspace = true }
+crossbeam-channel = { workspace = true }
 serde = { workspace = true }
 
 [lints]

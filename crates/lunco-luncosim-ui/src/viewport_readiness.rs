@@ -173,6 +173,7 @@ fn report_first_frame(
     receipt: Res<WindowRenderReceipt>,
     mut presented: ResMut<FirstFramePresented>,
     readiness: Option<ResMut<PresentationReadiness>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let Some(mut readiness) = readiness else {
         return;
@@ -203,7 +204,7 @@ fn report_first_frame(
         }
     });
     match blocker {
-        Some(detail) => readiness.report(FIRST_FRAME, VIEWPORT_LABEL, &detail),
+        Some(detail) => readiness.report(&hooks, FIRST_FRAME, VIEWPORT_LABEL, &detail),
         None => {
             presented.0 = true;
             readiness.resolve(FIRST_FRAME, VIEWPORT_LABEL);

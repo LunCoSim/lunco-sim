@@ -1,0 +1,25 @@
+#usda 1.0
+(
+    defaultPrim = "ColliderRingBurstSupport"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Collider-ring burst support regression: at a 64x transport the flat-DEM support body slides across many collider tiles within one host update and must keep resident terrain support at every fixed tick."
+)
+
+def Xform "ColliderRingBurstSupport" (
+    prepend references = @lunco://scenes/tests/camera_flat_terrain.usda@</CameraFlatTerrain>
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/collider_ring_burst_support.rhai@
+    }
+    over "SupportBody"
+    {
+        custom double3 xformOp:translate = (-450.0, -1917.5, 0.0)
+        vector3f physics:velocity = (100.0, 0.0, 0.0)
+    }
+}

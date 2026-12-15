@@ -19,7 +19,7 @@ There are two implementation forms for the same contract:
 
 Rhai policies do not create a second command or hook registry. Native providers
 also do not create a parallel registry: they register only an existing
-`installable` hook id. Owners invoke it through `lunco_hooks::invoke` with a
+`installable` hook id. Owners invoke it through their App's `HookRegistry::invoke` with a
 `HookInvocation` containing validated positional values and an explicit typed
 runtime context. Discrete boundaries use the explicit unclassified context;
 cycle-owned calls supply their route, clock sample, and phase.

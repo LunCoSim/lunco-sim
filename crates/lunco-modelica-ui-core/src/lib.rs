@@ -21,7 +21,7 @@ pub const DEFAULT_MODELICA_GRAPH_ID: u64 = 1;
 /// The Modelica UI owns the observer and tab-resolution policy. Keeping only
 /// the payload here lets other UI packages request focus without depending on
 /// the complete Modelica workbench.
-#[Command(default)]
+#[Command(default, window)]
 pub struct FocusDocumentByName {
     /// Case-insensitive substring of the document title. Empty is a no-op.
     pub pattern: String,
@@ -46,7 +46,7 @@ pub enum ClassAction {
 /// The Modelica UI owns class lookup, duplication, and tab creation. This
 /// payload is shared so URI handlers, application boot routing, and panels all
 /// use one command contract.
-#[Command(default)]
+#[Command(default, window)]
 pub struct OpenClass {
     /// Fully-qualified class path, for example
     /// `Library.Examples.Sample`.
@@ -57,7 +57,7 @@ pub struct OpenClass {
 }
 
 /// Open a Modelica source asset in the editor at its exact authored class.
-#[Command]
+#[Command(window)]
 pub struct OpenModelicaSource {
     /// Stable Modelica source asset URI or native file path.
     pub source: String,

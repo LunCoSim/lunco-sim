@@ -38,6 +38,10 @@ impl SceneContextMenuState {
 /// Inspect the currently open menu and its painted button centers in window coordinates.
 pub(crate) struct InspectSceneContextMenu;
 impl lunco_api::queries::ApiQueryProvider for InspectSceneContextMenu {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectSceneContextMenu"
     }
@@ -81,6 +85,7 @@ pub fn on_script_ui_request(
     mut state: ResMut<SceneContextMenuState>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
+    tools: Res<lunco_tools::ToolRegistry>,
     mut commands: Commands,
 ) {
     match trigger.event() {
@@ -97,6 +102,7 @@ pub fn on_script_ui_request(
                 .iter()
                 .map(|item| {
                     ToolHookBinding::for_scene(
+                        &tools,
                         item.tool.clone(),
                         item.hook.clone(),
                         scope.owner_twin_id,
@@ -233,9 +239,13 @@ pub fn draw_scene_context_menu(
     scene_pick.record_chrome_panel(menu_rect, menu_rect);
 
     if let Some((binding, item)) = selected {
-        // Transfer only the selected lease to the queue before retiring the popup.
-        commands.entity(binding).remove::<ChildOf>();
+        // The selected lease travels with the call; the popup then retires.
+        let binding = bindings.get(binding).ok().cloned();
         state.clear(&mut commands);
+        let Some(binding) = binding else {
+            warn!("[scene-menu] selected item binding has been retired");
+            return;
+        };
         commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
             binding: Some(binding),
             tool: item.tool,

@@ -140,6 +140,10 @@ fn field_by_id(id: &str) -> Option<Box<dyn SurfaceField>> {
 pub struct TerrainHeightProvider;
 
 impl ApiQueryProvider for TerrainHeightProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "TerrainHeight"
     }
@@ -187,6 +191,10 @@ impl ApiQueryProvider for TerrainHeightProvider {
 pub struct TerrainHeightsProvider;
 
 impl ApiQueryProvider for TerrainHeightsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "TerrainHeights"
     }
@@ -282,6 +290,10 @@ impl ApiQueryProvider for TerrainHeightsProvider {
 pub struct TerrainFieldProvider;
 
 impl ApiQueryProvider for TerrainFieldProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "TerrainField"
     }
@@ -422,6 +434,10 @@ fn parse_point(v: Option<&ApiValue>) -> Option<GridPos> {
 pub struct TerrainRaycastProvider;
 
 impl ApiQueryProvider for TerrainRaycastProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "TerrainRaycast"
     }
@@ -564,6 +580,10 @@ impl ApiQueryProvider for TerrainRaycastProvider {
 pub struct TerrainLodStatusProvider;
 
 impl ApiQueryProvider for TerrainLodStatusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "TerrainLodStatus"
     }

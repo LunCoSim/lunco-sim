@@ -178,7 +178,7 @@ pub(crate) fn announce_repaired_twin_scene(
 }
 
 /// Open one Twin-relative scene selected by the active Rhai loading policy.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct OpenTwinScene {
     /// Workspace identity of the Twin whose source owns the scene.
     pub twin_id: u64,
@@ -187,7 +187,7 @@ pub struct OpenTwinScene {
 }
 
 /// Set the explanation displayed while the viewport has no scene.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetEmptyViewportReason {
     /// Authored reason to show, or an empty string to clear it.
     pub reason: String,

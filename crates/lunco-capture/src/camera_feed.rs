@@ -12,14 +12,14 @@ use std::collections::BTreeMap;
 
 /// Replace image-effect settings for exactly one feed or native source camera.
 /// Physical camera power and acquisition remain independent Modelica controls.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetCameraImageEffects {
     pub feed: Option<u64>,
     pub source: Option<GlobalEntityId>,
     pub settings: CameraImageEffects,
 }
 /// Inspect the image effects of exactly one feed or native source camera.
-#[Command(default)]
+#[Command(default, window)]
 pub struct InspectCameraImageEffects {
     pub feed: Option<u64>,
     pub source: Option<GlobalEntityId>,
@@ -31,17 +31,17 @@ const MAX_FEED_PIXELS: u64 = 3840 * 2160;
 const MAX_TOTAL_PIXELS: u64 = MAX_FEED_PIXELS * 2;
 
 /// Allocate an independent camera window. Select its camera with SetCameraFeed.
-#[Command(default)]
+#[Command(default, window)]
 pub struct CreateCameraFeed {}
 /// Release one window, its render camera and image.
-#[Command(default)]
+#[Command(default, window)]
 pub struct RemoveCameraFeed {
     pub feed: u64,
 }
 /// Select an exact camera identity; omit source to stop rendering this view.
 /// Omitted feed selects the primary view, creating it on first use. Resolution
 /// is retained unless width or height is supplied, which selects fixed pixels.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetCameraFeed {
     pub feed: Option<u64>,
     pub source: Option<GlobalEntityId>,
@@ -54,7 +54,7 @@ pub struct SetCameraFeed {
 }
 /// Set fixed pixels or follow the view's displayed image area. In match mode
 /// the UI supplies physical pixel measurements after resizing finishes.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetCameraFeedResolution {
     pub feed: u64,
     pub match_window: bool,
@@ -62,12 +62,12 @@ pub struct SetCameraFeedResolution {
     pub height: Option<u32>,
 }
 /// Inspect exact identities, resolution modes and target allocations of all views.
-#[Command(default)]
+#[Command(default, window)]
 pub struct InspectCameraFeeds {}
 
 /// Project an exact scene subject into a live feed's image coordinates.
 /// Frustum inclusion is reported; this does not claim geometric occlusion.
-#[Command]
+#[Command(window)]
 pub struct ProjectCameraFeedSubject {
     pub feed: u64,
     pub subject: GlobalEntityId,

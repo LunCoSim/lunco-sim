@@ -6,6 +6,7 @@
 //! the application/UI packages.
 
 mod physics_presentation;
+mod wheel_support;
 
 use avian3d::prelude::PhysicsPlugins;
 use bevy::ecs::schedule::{ScheduleLabel, SingleThreadedExecutor};
@@ -281,6 +282,13 @@ mod big_space_propagation_gate_tests {
 
 impl Plugin for LunCoSimSimulationPlugin {
     fn build(&self, app: &mut App) {
+        // Scene commands (runtime spawn/move/property commands and the
+        // `apply_net_replication` system that tags dynamic scene bodies with
+        // `NetReplicate`), scene cameras and selection run where the scene is
+        // simulated.
+        app.add_plugins(lunco_scene_commands::commands::SpawnCommandPlugin);
+        app.add_plugins(lunco_scene_camera::SceneCameraCommandPlugin);
+        app.add_plugins(lunco_scene_selection::SceneSelectionPlugin);
         // Admission and physical commit are short, ordered World transactions.
         // FixedUpdate retains its native parallel input/dispatch scheduling.
         for label in [
@@ -294,6 +302,7 @@ impl Plugin for LunCoSimSimulationPlugin {
                 schedule.set_executor(SingleThreadedExecutor::new());
             });
         }
+        wheel_support::install(app);
         // Publish the observed Compute width for clock_snapshot diagnostics.
         // This describes the pool profile; it is not a determinism verdict.
         if !app
@@ -329,46 +338,39 @@ impl Plugin for LunCoSimSimulationPlugin {
 
         app.add_plugins(lunco_core_runtime::gate::GatePlugin);
 
-        app
-            // Match the workbench theme's backdrop so the window's first-frame
-            // clear lines up with egui's panel fill (no "left hairline" at panel
-            // boundaries under non-integer DPRs). Harmless headless.
-            .insert_resource(ClearColor(Color::srgb_u8(0x1a, 0x1a, 0x1a)))
-            .insert_resource(Time::<Fixed>::from_duration(
-                lunco_core_runtime::SimulationRate::default().timestep(),
-            ))
-            .insert_resource(avian3d::prelude::Gravity::ZERO)
-            // The luncosim's gravity BEFORE any scene loads. Lunar, because every
-            // vehicle in it is: the rovers' drivetrains, the lander's struts and
-            // its propellant budget are all sized for 1.62. A scene overrides this
-            // through its own `UsdPhysicsScene`; this is only what an empty
-            // viewport uses, and the value teardown restores when a scene unloads.
-            .insert_resource(SANDBOX_GRAVITY)
-            // A scene SHOULD override gravity — that is what its `UsdPhysicsScene`
-            // is for. What it must not do is leave that override behind: unloading
-            // a lunar scene restores the luncosim's own value, so whatever loads
-            // next starts from the app's baseline rather than the last scene's.
-            .add_systems(lunco_core::SceneTeardown, |mut commands: Commands| {
-                commands.insert_resource(SANDBOX_GRAVITY)
-            })
-            // Studio lighting for the luncosim — a generic editor scene, NOT a
-            // calibrated lunar surface (the canonical `LunarSun` defaults
-            // crush the dark blueprint ground to black). Inserted BEFORE
-            // `EnvironmentPlugin` so its `init_resource` keeps this one
-            // authoritative resource. The sun spawn AND every camera's
-            // exposure read it, so lux and EV stay matched. Tunable live via
-            // `SetEnvironmentLight`.
-            .insert_resource(lunco_environment::LunarSun::default())
-            // Persistent world shell: one BigSpace root + `WorldGrid` + the
-            // persistent `OriginAnchor`/`FloatingOrigin`. The validation plugin (debug builds only, logs
-            // errors, never panics) is ENABLED: WorldRoot is Transform-free —
-            // big_space-canonical — now that the Phase 5 bridge owns BOTH
-            // things the root `Transform` was load-bearing for (avian's GT
-            // sync and its root-anchored ColliderTransform propagation). The
-            // validator is the guard that keeps new spawn paths canonical.
-            .add_plugins(BigSpaceDefaultPlugins);
-        #[cfg(debug_assertions)]
-        gate_big_space_hierarchy_validation(app);
+        app.insert_resource(Time::<Fixed>::from_hz(
+            lunco_core_runtime::DEFAULT_SIMULATION_HZ,
+        ))
+        .insert_resource(avian3d::prelude::Gravity::ZERO)
+        // The luncosim's gravity BEFORE any scene loads. Lunar, because every
+        // vehicle in it is: the rovers' drivetrains, the lander's struts and
+        // its propellant budget are all sized for 1.62. A scene overrides this
+        // through its own `UsdPhysicsScene`; this is only what an empty
+        // viewport uses, and the value teardown restores when a scene unloads.
+        .insert_resource(SANDBOX_GRAVITY)
+        // A scene SHOULD override gravity — that is what its `UsdPhysicsScene`
+        // is for. What it must not do is leave that override behind: unloading
+        // a lunar scene restores the luncosim's own value, so whatever loads
+        // next starts from the app's baseline rather than the last scene's.
+        .add_systems(lunco_core::SceneTeardown, |mut commands: Commands| {
+            commands.insert_resource(SANDBOX_GRAVITY)
+        })
+        // Studio lighting for the luncosim — a generic editor scene, NOT a
+        // calibrated lunar surface (the canonical `LunarSun` defaults
+        // crush the dark blueprint ground to black). Inserted BEFORE
+        // `EnvironmentPlugin` so its `init_resource` keeps this one
+        // authoritative resource. The sun spawn AND every camera's
+        // exposure read it, so lux and EV stay matched. Tunable live via
+        // `SetEnvironmentLight`.
+        .insert_resource(lunco_environment::LunarSun::default());
+        // Persistent world shell: one BigSpace root + `WorldGrid` + the
+        // persistent `OriginAnchor`/`FloatingOrigin`. The validation plugin (debug builds only, logs
+        // errors, never panics) is ENABLED: WorldRoot is Transform-free —
+        // big_space-canonical — now that the Phase 5 bridge owns BOTH
+        // things the root `Transform` was load-bearing for (avian's GT
+        // sync and its root-anchored ColliderTransform propagation). The
+        // validator is the guard that keeps new spawn paths canonical.
+        add_big_space_plugins(app);
         app
             // EntityCount is cheap and useful any time we look at perf.
             .add_plugins(bevy::diagnostic::EntityCountDiagnosticsPlugin::default())
@@ -491,6 +493,10 @@ impl Plugin for LunCoSimSimulationPlugin {
             lunco_modelica_execution::ModelicaExecutionPlugin,
             lunco_fmi::FmiPlugin,
         ));
+        // The native source library is provisioned beside the engine that
+        // compiles from it.
+        #[cfg(not(target_arch = "wasm32"))]
+        app.add_plugins(lunco_modelica_assets::native_library::NativeLibraryIndexerPlugin);
         // Both native hosts service receipt owners in this explicit order.
         // Readiness wakes the host; each owner still validates its transaction.
         #[cfg(not(target_arch = "wasm32"))]
@@ -970,7 +976,7 @@ fn install_dynamic_headless_runner(app: &mut App) {
             app.cleanup();
         }
 
-        let mut previous_mode = None;
+        let mut previous_pacing = None;
         loop {
             let started = Instant::now();
             app.update();
@@ -984,12 +990,14 @@ fn install_dynamic_headless_runner(app: &mut App) {
                 .get_resource::<lunco_core_runtime::SimulationExecutionMode>()
                 .copied()
                 .unwrap_or_default();
-            // The scene selects its step rate; both pacing modes follow it.
-            let tick = app
-                .world()
-                .resource::<lunco_core_runtime::SimulationRate>()
-                .timestep();
-            if previous_mode != Some((mode, tick)) {
+            // The tick duration follows `SetSimulationRate`; max-speed steps and
+            // the realtime cadence are re-derived whenever it changes.
+            let step = Duration::from_secs_f64(
+                app.world()
+                    .resource::<lunco_core_runtime::SimulationTimeline>()
+                    .secs_per_tick(),
+            );
+            if previous_pacing != Some((mode, step)) {
                 match mode {
                     lunco_core_runtime::SimulationExecutionMode::Realtime => {
                         lunco_time::set_time_update_strategy(
@@ -999,14 +1007,14 @@ fn install_dynamic_headless_runner(app: &mut App) {
                     }
                     lunco_core_runtime::SimulationExecutionMode::MaxSpeed => {
                         app.world_mut()
-                            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(tick));
+                            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step));
                     }
                 }
-                previous_mode = Some((mode, tick));
+                previous_pacing = Some((mode, step));
             }
 
             let cadence = match mode {
-                lunco_core_runtime::SimulationExecutionMode::Realtime => tick,
+                lunco_core_runtime::SimulationExecutionMode::Realtime => step,
                 lunco_core_runtime::SimulationExecutionMode::MaxSpeed => Duration::ZERO,
             };
             if !cadence.is_zero() {
@@ -1068,15 +1076,6 @@ impl Default for LunCoSimHeadlessPlugin {
 impl Plugin for LunCoSimHeadlessPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(self.execution_mode);
-        // Spawn-command CORE (runtime spawn/move/property commands + the
-        // `apply_net_replication` system that tags dynamic scene bodies with
-        // `NetReplicate`). Windowed builds get this transitively via
-        // `SceneEditPlugin`; without it the headless host replicates NOTHING
-        // (the connect baseline is empty) because nothing marks the rovers. The
-        // gizmo/selection/physics-viz halves of `SceneEditPlugin` stay UI-only.
-        app.add_plugins(lunco_scene_commands::commands::SpawnCommandPlugin);
-        app.add_plugins(lunco_scene_camera::SceneCameraCommandPlugin);
-        app.add_plugins(lunco_scene_selection::SceneSelectionPlugin);
 
         // No winit event loop drives updates headless. Realtime mode uses the
         // fixed cadence as the server's wall-clock pacing; max-speed mode feeds
@@ -1087,7 +1086,7 @@ impl Plugin for LunCoSimHeadlessPlugin {
             lunco_core_runtime::SimulationExecutionMode::MaxSpeed
         ) {
             app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-                lunco_core_runtime::SimulationRate::default().timestep(),
+                std::time::Duration::from_secs_f64(1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ),
             ));
         }
         install_dynamic_headless_runner(app);
@@ -1221,6 +1220,14 @@ fn low_precision_propagation_due(
         || removed_transforms.read().next().is_some()
         || removed_hierarchy.read().next().is_some()
         || removed_global_transforms.read().next().is_some()
+}
+
+/// Install BigSpace's plugins, with the debug hierarchy validator gated on
+/// topology changes. Every World that carries the spatial hierarchy uses this.
+pub fn add_big_space_plugins(app: &mut App) {
+    app.add_plugins(BigSpaceDefaultPlugins);
+    #[cfg(debug_assertions)]
+    gate_big_space_hierarchy_validation(app);
 }
 
 /// Keep BigSpace's debug hierarchy validator authoritative while avoiding a

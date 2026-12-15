@@ -1426,7 +1426,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
     let fixed_hz = f64::from(
         *step_rate
             .as_ref()
-            .unwrap_or(&lunco_core_runtime::DEFAULT_STEPS_PER_SECOND),
+            .unwrap_or(&(lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32)),
     );
     Ok(H::map([
         (

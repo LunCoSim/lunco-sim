@@ -146,7 +146,7 @@ impl SyntaxCache {
 // ---------------------------------------------------------------------------
 
 /// The canonical Document representation of one Modelica source file.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ModelicaDocument {
     id: DocumentId,
     source: String,

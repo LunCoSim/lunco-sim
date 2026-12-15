@@ -9,7 +9,7 @@ use bevy::prelude::*;
 
 /// Target lifetime of non-authoritative interaction work. Readiness is checked
 /// by the operation owner, independently of whether this target is still live.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum InteractionLifetime {
     /// The publishing application, Twin or provider owns retirement.
     Owner,
@@ -197,7 +197,7 @@ pub enum SceneTransitionAdmission {
 /// transaction's completed/failed edge. Explicit owner retirement discards
 /// unstarted requests and closes its active transaction through a failure edge.
 /// There is no frame polling or retry path.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Clone)]
 pub struct SceneTransitionCoordinator {
     active: Option<(SceneTransitionId, SceneTransition)>,
     admitted: Option<SceneTransitionRequest>,

@@ -192,7 +192,7 @@ impl InterfacePort {
 }
 
 /// Select the live scene or the focused USD document as the Connections source.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetConnectionSource {
     /// True selects the live scene; false selects the focused USD document.
     pub active_scene: bool,
@@ -207,7 +207,7 @@ fn select_source(
 }
 
 /// Configure one exact source-leased view.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetConnectionWorkspace {
     /// Exact Connections view-document identity returned by InspectConnectionDiagram.
     pub view_id: u64,

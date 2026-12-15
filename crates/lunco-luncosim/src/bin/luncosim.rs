@@ -63,24 +63,14 @@ fn main() -> lunco_luncosim_core::AppExit {
             // The app is intentionally not constructed for pre-flight. Resolve
             // the same authored application policy manifest used at startup,
             // but keep its derived registry local to this one-shot command.
-            let mut policy_registry =
-                lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry::default();
-            let report = lunco_scripting_rhai_world::policy::load_application_policies(
-                &mut policy_registry,
-                None,
-            );
-            if let Some(error) = report.error {
-                eprintln!("--validate cannot load application policies: {error}");
-                std::process::exit(1);
-            }
-            if !report.failed.is_empty() {
-                eprintln!(
-                    "--validate cannot load application policies: {}",
-                    report.failed.join("; ")
-                );
-                std::process::exit(1);
-            }
-            std::process::exit(lunco_scene_validation::validate::run_cli(&paths));
+            let hooks = match lunco_scripting_rhai_world::policy::load_preflight_hooks() {
+                Ok(hooks) => hooks,
+                Err(error) => {
+                    eprintln!("--validate cannot load application policies: {error}");
+                    std::process::exit(1);
+                }
+            };
+            std::process::exit(lunco_scene_validation::validate::run_cli(&hooks, &paths));
         }
     }
     lunco_luncosim::run()

@@ -8,7 +8,7 @@
 //!
 //! 1. **key → intent**: the possessed avatar's [`leafwing_input_manager`]
 //!    [`InputMap<UserIntent>`](leafwing_input_manager::prelude::InputMap)
-//!    ([`InputBindingsSettings::input_map`]) turns keys/gamepad into semantic intents
+//!    ([`lunco_input_core::InputBindingsSettings::input_map`]) turns keys/gamepad into semantic intents
 //!    (`MoveForward`, `Action`, …). This is the ONLY place raw devices appear,
 //!    it's shared with avatar locomotion, and — being a leafwing InputMap — it's
 //!    serializable, so a saved keymap ("mapping file") rebinds every vessel.
@@ -35,15 +35,7 @@
 //! land through the same [`lunco_port_core::ports::PortRegistry`].
 
 use bevy::ecs::system::SystemParam;
-use bevy::input::{
-    ButtonState,
-    gestures::PinchGesture,
-    keyboard::{Key, KeyCode, KeyboardInput, NativeKey},
-    mouse::{MouseButton, MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel},
-    touch::TouchPhase,
-};
 use bevy::prelude::*;
-use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent, WindowFocused};
 use leafwing_input_manager::prelude::{ActionState, InputMap};
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_control_core::ControlLink;
@@ -53,9 +45,13 @@ use lunco_control_core::{
 use lunco_core::{Command, CommandOrigin, on_command, register_commands};
 use lunco_core_session::PendingSessionInputs;
 use lunco_hooks::HookValue;
-use lunco_input_core::InputBindingsSettings;
-use serde::{Deserialize, Serialize};
 
+mod window_input;
+pub use window_input::{
+    InjectWindowInput, WindowInputEvent, WindowInputPlugin, WindowInputState, WindowPointerButton,
+};
+#[cfg(test)]
+pub(crate) use window_input::{PendingWindowInput, emit_pending_window_input};
 /// Physical [`ActionState<UserIntent>`] is sampled through
 /// [`PhysicalIntentFrame`] at its consuming cadence. Other held sources share
 /// the session-input producer identity contract.
@@ -138,23 +134,27 @@ struct PhysicalIntentFrame {
 }
 
 impl PhysicalIntentFrame {
+    /// Sample the bound and context intents this producer holds: on this
+    /// World's devices unless the keyboard is captured, and in `presented`,
+    /// the intents a presenting World reported for the local embodiment.
     fn capture(
         binding: &ControlBinding,
         action_state: &ActionState<UserIntent>,
         keyboard_captured: bool,
+        presented: u128,
     ) -> Self {
-        if keyboard_captured {
-            return Self::default();
-        }
-
+        let held = |intent: &UserIntent| {
+            (!keyboard_captured && action_state.pressed(intent))
+                || presented & physical_intent_mask(*intent) != 0
+        };
         let mut frame = Self::default();
         for (intent, _, _) in &binding.binds {
-            if action_state.pressed(intent) {
+            if held(intent) {
                 frame.held |= physical_intent_mask(*intent);
             }
         }
         for intent in UserIntent::CONTEXT_ACTIONS {
-            if action_state.pressed(&intent) {
+            if held(&intent) {
                 frame.held |= physical_intent_mask(intent);
             }
         }
@@ -270,7 +270,7 @@ mod physical_intent_frame_tests {
         let binding =
             ControlBinding::from_intent_entries(&[("forward".into(), "throttle".into(), 1.0)])
                 .expect("valid physical-frame binding");
-        let physical = PhysicalIntentFrame::capture(&binding, &action_state, false);
+        let physical = PhysicalIntentFrame::capture(&binding, &action_state, false, 0);
         assert!(intent_held(
             target,
             UserIntent::MoveForward,
@@ -287,7 +287,7 @@ mod physical_intent_frame_tests {
         action_state.release(&UserIntent::MoveForward);
         assert!(physical.is_held(UserIntent::MoveForward));
 
-        let keyboard_captured = PhysicalIntentFrame::capture(&binding, &action_state, true);
+        let keyboard_captured = PhysicalIntentFrame::capture(&binding, &action_state, true, 0);
         assert!(!intent_held(
             target,
             UserIntent::MoveForward,
@@ -385,305 +385,6 @@ mod physical_intent_frame_tests {
     }
 }
 
-/// A physical keyboard or pointer event delivered through Bevy's native input
-/// message fan-out. The command is intentionally device-level: Rhai composes
-/// these events into clicks, drags, chords, and workflows while picking, egui,
-/// input bindings, and application tools continue to consume their normal
-/// event streams.
-#[derive(Reflect, Serialize, Deserialize, Clone, PartialEq, Debug)]
-#[reflect(Clone, PartialEq)]
-pub enum WindowInputEvent {
-    /// Deliver logical native-window focus to the input consumers. This mirrors
-    /// Winit's focus event and window state; it does not activate the OS window.
-    Focus { focused: bool },
-    /// A physical key transition. `key` accepts a Bevy `KeyCode` name such as
-    /// `KeyW` or `AltLeft`, plus the active keymap's compact label such as `W`.
-    Key {
-        key: String,
-        state: WindowInputState,
-        #[serde(default)]
-        text: Option<String>,
-        #[serde(default)]
-        repeat: bool,
-    },
-    /// Move the primary pointer to logical window coordinates.
-    PointerMove { x: f32, y: f32 },
-    /// Emit raw relative mouse motion, as used by native camera look input.
-    MouseMotion { delta_x: f32, delta_y: f32 },
-    /// Move the primary pointer and transition a mouse button at that position.
-    PointerButton {
-        button: WindowPointerButton,
-        state: WindowInputState,
-        x: f32,
-        y: f32,
-    },
-    /// Emit a native mouse-wheel event in line units.
-    Scroll { x: f32, y: f32 },
-    /// Native trackpad pinch delta: positive magnifies, negative shrinks.
-    /// The UI converts this logarithmic delta to a scale factor with exp().
-    Pinch { delta: f32 },
-}
-
-/// Press/release state used by [`WindowInputEvent`].
-#[derive(Reflect, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-#[reflect(Clone, PartialEq)]
-pub enum WindowInputState {
-    Pressed,
-    Released,
-}
-
-impl WindowInputState {
-    fn button_state(self) -> ButtonState {
-        match self {
-            Self::Pressed => ButtonState::Pressed,
-            Self::Released => ButtonState::Released,
-        }
-    }
-}
-
-/// Pointer buttons supported by Bevy's picking and egui mouse paths.
-#[derive(Reflect, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-#[reflect(Clone, PartialEq)]
-pub enum WindowPointerButton {
-    #[serde(alias = "left")]
-    Primary,
-    #[serde(alias = "right")]
-    Secondary,
-    Middle,
-}
-
-impl WindowPointerButton {
-    fn mouse_button(self) -> MouseButton {
-        match self {
-            Self::Primary => MouseButton::Left,
-            Self::Secondary => MouseButton::Right,
-            Self::Middle => MouseButton::Middle,
-        }
-    }
-}
-
-/// Inject one native-style input event into the local application window.
-///
-/// This is the generic automation boundary for Rhai, API clients, playback,
-/// and accessibility tooling. It does not invoke a scene tool or semantic
-/// command directly. Instead, the next input phase receives the same Bevy
-/// `WindowEvent` plus typed keyboard/mouse messages that the winit backend
-/// normally emits, so every existing consumer follows its ordinary path.
-///
-/// Absolute `PointerMove { x, y }` drives cursor picking and UI. Relative
-/// `MouseMotion { delta_x, delta_y }` supplies raw mouse input for camera look.
-/// Hold the configured look button to rotate; cursor positioning alone does
-/// not rotate the camera. Input coordinates and deltas must be finite.
-#[Command]
-pub struct InjectWindowInput {
-    pub event: WindowInputEvent,
-}
-
-#[derive(Message)]
-struct PendingWindowInput(WindowInputEvent);
-
-fn finite_position(x: f32, y: f32) -> Result<Vec2, String> {
-    if !x.is_finite() || !y.is_finite() {
-        return Err("window input position must be finite".to_string());
-    }
-    Ok(Vec2::new(x, y))
-}
-
-fn finite_scroll(x: f32, y: f32) -> Result<(), String> {
-    if x.is_finite() && y.is_finite() {
-        Ok(())
-    } else {
-        Err("window input scroll values must be finite".to_string())
-    }
-}
-
-fn resolve_window_key(settings: &InputBindingsSettings, label: &str) -> Result<KeyCode, String> {
-    let label = label.trim();
-    if label.is_empty() {
-        return Err("window input key must not be empty".to_string());
-    }
-    if let Some(key) = settings.key_code(label)? {
-        return Ok(key);
-    }
-    serde_json::from_value(serde_json::Value::String(label.to_string()))
-        .map_err(|_| format!("unknown Bevy key code '{label}'"))
-}
-
-fn validate_window_input(
-    settings: &InputBindingsSettings,
-    event: &WindowInputEvent,
-) -> Result<(), String> {
-    match event {
-        WindowInputEvent::Focus { .. } => {}
-        WindowInputEvent::Key { key, .. } => {
-            resolve_window_key(settings, key)?;
-        }
-        WindowInputEvent::PointerMove { x, y } | WindowInputEvent::PointerButton { x, y, .. } => {
-            finite_position(*x, *y)?;
-        }
-        WindowInputEvent::MouseMotion { delta_x, delta_y } => {
-            finite_position(*delta_x, *delta_y)?;
-        }
-        WindowInputEvent::Scroll { x, y } => finite_scroll(*x, *y)?,
-        WindowInputEvent::Pinch { delta } => {
-            if !delta.is_finite() || !delta.exp().is_finite() || delta.exp() <= 0.0 {
-                return Err("pinch delta must produce a finite positive zoom factor".into());
-            }
-        }
-    }
-    Ok(())
-}
-
-fn logical_key(key_code: KeyCode, text: Option<&str>) -> Key {
-    if let Some(text) = text.filter(|text| !text.is_empty()) {
-        return Key::Character(text.into());
-    }
-    match key_code {
-        KeyCode::AltLeft | KeyCode::AltRight => Key::Alt,
-        KeyCode::ControlLeft | KeyCode::ControlRight => Key::Control,
-        KeyCode::ShiftLeft | KeyCode::ShiftRight => Key::Shift,
-        KeyCode::SuperLeft | KeyCode::SuperRight => Key::Super,
-        _ => Key::Unidentified(NativeKey::Unidentified),
-    }
-}
-
-#[on_command(InjectWindowInput)]
-fn on_inject_window_input(
-    trigger: On<InjectWindowInput>,
-    settings: Res<lunco_input_core::ActiveInputBindings>,
-    primary_window: Query<Entity, With<PrimaryWindow>>,
-    mut pending: MessageWriter<PendingWindowInput>,
-) -> Result<Ack, String> {
-    let cmd = trigger.event();
-    validate_window_input(&settings, &cmd.event)?;
-    primary_window
-        .single()
-        .map_err(|_| "window input requires exactly one primary window".to_string())?;
-    pending.write(PendingWindowInput(cmd.event.clone()));
-    Ok(Ack::with_data(
-        OpId::new(),
-        HookValue::map([("queued", HookValue::Bool(true))]),
-    ))
-}
-
-/// Fan out pending input through the same typed messages that `bevy_winit`
-/// emits after receiving an operating-system event. Keeping the aggregate
-/// `WindowEvent` and typed messages together is important: picking/egui read
-/// the aggregate stream, while input state and keyboard focus read the typed
-/// streams.
-fn emit_pending_window_input(
-    mut pending: MessageReader<PendingWindowInput>,
-    mut windows: Query<(Entity, &mut Window), With<PrimaryWindow>>,
-    settings: Res<lunco_input_core::ActiveInputBindings>,
-    mut window_events: MessageWriter<WindowEvent>,
-    mut cursor_moved: MessageWriter<CursorMoved>,
-    mut focus_changed: MessageWriter<WindowFocused>,
-    mut keyboard_input: MessageWriter<KeyboardInput>,
-    mut mouse_button_input: MessageWriter<MouseButtonInput>,
-    mut mouse_wheel: MessageWriter<MouseWheel>,
-    mut mouse_motion: MessageWriter<MouseMotion>,
-    mut pinch_gesture: MessageWriter<PinchGesture>,
-) {
-    let Ok((window, mut primary)) = windows.single_mut() else {
-        return;
-    };
-    for PendingWindowInput(event) in pending.read() {
-        match event {
-            WindowInputEvent::Focus { focused } => {
-                primary.focused = *focused;
-                let event = WindowFocused {
-                    window,
-                    focused: *focused,
-                };
-                window_events.write(WindowEvent::WindowFocused(event.clone()));
-                focus_changed.write(event);
-            }
-            WindowInputEvent::Key {
-                key,
-                state,
-                text,
-                repeat,
-            } => {
-                let Ok(key_code) = resolve_window_key(&settings, key) else {
-                    continue;
-                };
-                let input = KeyboardInput {
-                    key_code,
-                    logical_key: logical_key(key_code, text.as_deref()),
-                    state: state.button_state(),
-                    text: text
-                        .as_deref()
-                        .filter(|value| !value.is_empty())
-                        .map(Into::into),
-                    repeat: *repeat,
-                    window,
-                };
-                window_events.write(WindowEvent::KeyboardInput(input.clone()));
-                keyboard_input.write(input);
-            }
-            WindowInputEvent::PointerMove { x, y } => {
-                let position = Vec2::new(*x, *y);
-                // Winit updates Window's cursor owner before publishing its
-                // messages. Native UI picking reads that owner directly.
-                primary.set_cursor_position(Some(position));
-                let moved = CursorMoved {
-                    window,
-                    position,
-                    delta: None,
-                };
-                window_events.write(WindowEvent::CursorMoved(moved.clone()));
-                cursor_moved.write(moved);
-            }
-            WindowInputEvent::PointerButton {
-                button,
-                state,
-                x,
-                y,
-            } => {
-                let position = Vec2::new(*x, *y);
-                primary.set_cursor_position(Some(position));
-                let moved = CursorMoved {
-                    window,
-                    position,
-                    delta: None,
-                };
-                window_events.write(WindowEvent::CursorMoved(moved.clone()));
-                cursor_moved.write(moved);
-                let input = MouseButtonInput {
-                    button: button.mouse_button(),
-                    state: state.button_state(),
-                    window,
-                };
-                window_events.write(WindowEvent::MouseButtonInput(input));
-                mouse_button_input.write(input);
-            }
-            WindowInputEvent::MouseMotion { delta_x, delta_y } => {
-                let motion = MouseMotion {
-                    delta: Vec2::new(*delta_x, *delta_y),
-                };
-                window_events.write(WindowEvent::MouseMotion(motion));
-                mouse_motion.write(motion);
-            }
-            WindowInputEvent::Pinch { delta } => {
-                let pinch = PinchGesture(*delta);
-                window_events.write(WindowEvent::PinchGesture(pinch));
-                pinch_gesture.write(pinch);
-            }
-            WindowInputEvent::Scroll { x, y } => {
-                let input = MouseWheel {
-                    unit: MouseScrollUnit::Line,
-                    x: *x,
-                    y: *y,
-                    window,
-                    phase: TouchPhase::Moved,
-                };
-                window_events.write(WindowEvent::MouseWheel(input));
-                mouse_wheel.write(input);
-            }
-        }
-    }
-}
-
 /// Force an intent held or released, as if a key were pressed — the headless way to
 /// drive a possessed vessel over the API or from rhai.
 ///
@@ -694,7 +395,7 @@ fn emit_pending_window_input(
 /// vocabulary (`forward`, `action`, `yaw_left`, …), parsed by
 /// [`lunco_control_core::parse_user_intent`], so it matches whatever a vessel's
 /// `Controls` profile binds.
-#[Command(reflect_default)]
+#[Command(reflect_default, window)]
 pub struct SimulateIntent {
     /// Intent name (`forward`, `backward`, `left`, `right`, `yaw_left`, `yaw_right`,
     /// `action`, `release`, …).
@@ -730,7 +431,7 @@ impl Default for SimulateIntent {
 /// This is the API/Rhai/network entry point. The handler validates the shared
 /// intent vocabulary and emits [`lunco_control_core::SemanticIntentEdge`]; it does not
 /// decide which port or mechanism the consuming Twin should actuate.
-#[Command(reflect_default)]
+#[Command(reflect_default, window)]
 pub struct SimulateIntentEdge {
     /// The entity whose semantic control surface receives the edge.
     #[authz_target]
@@ -1085,6 +786,138 @@ fn project_intent_edge(
     });
 }
 
+/// Semantic intents the presenting World holds for the local embodiment.
+///
+/// A World without input devices (the simulation World of a two-World host)
+/// receives the local user's held intents from the World that owns the window.
+/// The controller samples them for the local embodiment exactly where it
+/// samples that World's own device [`ActionState`].
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PresentedLocalIntents(u128);
+
+/// Replace the set of intents the presenting World holds for the local
+/// embodiment. Names use the canonical intent vocabulary (`forward`, `brake`,
+/// …); an empty set releases every presented intent.
+#[Command(default, simulation)]
+pub struct PresentLocalIntents {
+    /// Canonical names of the held intents.
+    pub held: Vec<String>,
+}
+
+#[on_command(PresentLocalIntents)]
+fn on_present_local_intents(
+    trigger: On<PresentLocalIntents>,
+    mut presented: ResMut<PresentedLocalIntents>,
+) -> Result<Ack, Reject> {
+    let mut held = 0;
+    for name in &trigger.event().held {
+        let intent = lunco_control_core::parse_user_intent(name)
+            .ok_or_else(|| Reject::InvalidOp(format!("unknown intent '{name}'")))?;
+        held |= physical_intent_mask(intent);
+    }
+    presented.set_if_neq(PresentedLocalIntents(held));
+    Ok(Ack::new(OpId::new()))
+}
+
+/// The local embodiment's command ports, as the World that presents it reads
+/// them. The simulation resolves the free avatar's ports from the presented
+/// intents; a window World that presents the avatar mirrors them so its
+/// camera locomotion integrates the same commands. Other entities project to
+/// `None` and their ports stay in the simulation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MirroredLocalEmbodimentPorts(Option<Vec<(String, f64)>>);
+
+impl MirroredLocalEmbodimentPorts {
+    /// Project an entity's [`lunco_port_core::InputPorts`] for mirroring.
+    pub fn of(ports: &lunco_port_core::InputPorts, entity: EntityRef) -> Self {
+        Self(
+            entity
+                .contains::<lunco_embodiment_core::roles::LocalEmbodiment>()
+                .then(|| {
+                    ports
+                        .values
+                        .iter()
+                        .map(|(name, value)| (name.to_owned(), *value))
+                        .collect()
+                }),
+        )
+    }
+
+    /// Apply a mirrored projection to the presenting World's entity.
+    pub fn apply(entity: &mut EntityWorldMut, ports: Option<Self>) {
+        match ports {
+            Some(Self(Some(values))) => {
+                if let Some(mut live) = entity.get_mut::<lunco_port_core::InputPorts>() {
+                    for (name, value) in &values {
+                        live.values.set(name, *value);
+                    }
+                } else {
+                    let mut live = lunco_port_core::InputPorts::default();
+                    for (name, value) in &values {
+                        live.values.set(name, *value);
+                    }
+                    entity.insert(live);
+                }
+            }
+            Some(Self(None)) => {}
+            None => {
+                entity.remove::<lunco_port_core::InputPorts>();
+            }
+        }
+    }
+}
+
+/// Send the local user's held intents, read from this World's
+/// [`lunco_control_core::LocalIntentSurface`], to the simulation World
+/// whenever they change. Installed in the World that owns the window and its devices.
+pub struct LocalIntentPresenterPlugin;
+
+impl Plugin for LocalIntentPresenterPlugin {
+    fn build(&self, app: &mut App) {
+        // The window World owns the devices, so its local embodiment carries
+        // the device intent state its camera input projection reads.
+        if !app.is_plugin_added::<LocalControllerStatePlugin>() {
+            app.add_plugins(LocalControllerStatePlugin);
+        }
+        app.add_systems(Update, present_local_intents);
+    }
+}
+
+fn present_local_intents(
+    // The window World resolves its keyboard into semantic intents on the
+    // app-level surface; its local avatar has no controller of its own.
+    surfaces: Query<&ActionState<UserIntent>, With<lunco_control_core::LocalIntentSurface>>,
+    egui_focus: Option<Res<lunco_control_core::EguiFocus>>,
+    input_focus: Option<Res<bevy::input_focus::InputFocus>>,
+    mut sent: Local<u128>,
+    mut commands: Commands,
+) {
+    let captured =
+        lunco_control_core::keyboard_input_captured(egui_focus.as_deref(), input_focus.as_deref());
+    let mut held = 0;
+    let mut names = Vec::new();
+    if !captured {
+        for state in &surfaces {
+            for intent in UserIntent::ALL {
+                if leafwing_input_manager::Actionlike::input_control_kind(&intent)
+                    != leafwing_input_manager::InputControlKind::Button
+                {
+                    continue;
+                }
+                let mask = physical_intent_mask(intent);
+                if state.pressed(&intent) && held & mask == 0 {
+                    held |= mask;
+                    names.push(intent.canonical_name().to_owned());
+                }
+            }
+        }
+    }
+    if held != *sent {
+        *sent = held;
+        commands.trigger(PresentLocalIntents { held: names });
+    }
+}
+
 #[on_command(SimulateIntent)]
 fn on_simulate_intent(
     trigger: On<SimulateIntent>,
@@ -1356,7 +1189,7 @@ mod simulated_intent_source_tests {
 /// expands to `lunco_core::…` paths, so a command cannot be declared inside that
 /// crate. Beside `drive_from_bindings` is the right second choice — this is the path
 /// it gates.
-#[Command]
+#[Command(simulation)]
 pub struct SetControlPath {
     /// The vessel commands cannot reach.
     #[authz_target]
@@ -1407,11 +1240,28 @@ register_commands!(
     on_simulate_intent,
     on_simulate_intent_edge,
     on_set_control_path,
-    on_inject_window_input,
+    on_present_local_intents,
 );
 
 /// Plugin for managing vessel input and command translation.
 pub struct LunCoControllerPlugin;
+
+/// Give the local embodiment its device intent state ([`ActionState`], the
+/// active [`InputMap`] and [`lunco_control_core::IntentAnalogState`]) in the
+/// World that installs it. Both the simulation controller and a window World
+/// that owns the devices install it, so each World's local embodiment samples
+/// the same bindings.
+pub struct LocalControllerStatePlugin;
+
+impl Plugin for LocalControllerStatePlugin {
+    fn build(&self, app: &mut App) {
+        ensure_control_plugin(app);
+        if !app.is_plugin_added::<lunco_input_core::InputBindingsPlugin>() {
+            app.add_plugins(lunco_input_core::InputBindingsPlugin);
+        }
+        app.add_observer(initialize_local_controller);
+    }
+}
 
 // Semantic control state belongs to the controller even when the host has no
 // render projection. Camera realization must not decide whether a pilot exists.
@@ -1479,10 +1329,11 @@ impl Plugin for LunCoControllerPlugin {
         if !app.is_plugin_added::<lunco_input_core::InputBindingsPlugin>() {
             app.add_plugins(lunco_input_core::InputBindingsPlugin);
         }
-        app.init_resource::<SimulatedIntents>();
-        app.add_observer(initialize_local_controller);
-        app.add_message::<PendingWindowInput>();
-        lunco_core::MarkClientLocalExt::mark_client_local::<InjectWindowInput>(app);
+        app.init_resource::<SimulatedIntents>()
+            .init_resource::<PresentedLocalIntents>();
+        if !app.is_plugin_added::<LocalControllerStatePlugin>() {
+            app.add_plugins(LocalControllerStatePlugin);
+        }
         app.init_resource::<lunco_core_session::CommandPolicyRegistry>();
         app.world_mut()
             .resource_mut::<lunco_core_session::CommandPolicyRegistry>()
@@ -1526,18 +1377,6 @@ impl Plugin for LunCoControllerPlugin {
         app.add_systems(
             lunco_time::InteractionSchedule,
             drive_self_drivers.in_set(InteractionControlSet),
-        );
-        // WindowEvent is consumed by Bevy Picking in First, while the typed
-        // keyboard/mouse messages are consumed by InputSystems in PreUpdate.
-        // This bridge is only valid for a windowed host: headless/offscreen
-        // hosts have no native window-message resources to initialize.
-        // Emit before Picking so one pending gesture reaches both consumers in
-        // the same frame; the typed messages remain available for PreUpdate.
-        app.add_systems(
-            First,
-            emit_pending_window_input
-                .run_if(any_with_component::<PrimaryWindow>)
-                .before(bevy::picking::PickingSystems::Input),
         );
         // Drive anticipation follows committed control, including release.
         // The co-simulation owner records prediction and network sequence state.
@@ -1650,7 +1489,13 @@ fn drive_from_bindings(
     // substrate can still run an admitted controller input.
     rbac: Option<Res<lunco_core_session::SessionRbac>>,
     control_paths: Option<Res<lunco_core_session::ControlPathRegistry>>,
-    q_ctrl: Query<(Entity, &ControlLink, &ActionState<UserIntent>)>,
+    hooks: Option<Res<lunco_hooks::HookRegistry>>,
+    q_ctrl: Query<(
+        Entity,
+        &ControlLink,
+        &ActionState<UserIntent>,
+        Has<lunco_embodiment_core::roles::LocalEmbodiment>,
+    )>,
     q_binding: Query<&ControlBinding>,
     q_vessel: Query<(
         &lunco_core::GlobalEntityId,
@@ -1665,7 +1510,10 @@ fn drive_from_bindings(
     // keystrokes out of vessel ports just as we do for egui editors.
     input_focus: Option<Res<bevy::input_focus::InputFocus>>,
     // Intents forced by `SimulateIntent` — the headless/API/rhai stand-in for keys.
-    sim_intents: Option<Res<SimulatedIntents>>,
+    (sim_intents, presented): (
+        Option<Res<SimulatedIntents>>,
+        Option<Res<PresentedLocalIntents>>,
+    ),
     // Port idle-yield and held-input authority-request state.
     mut input_state: Local<VesselInputState>,
     // Despawned vessels leave `ports_active` — pruned below so a recycled
@@ -1700,7 +1548,7 @@ fn drive_from_bindings(
     // buffer and order control effects by stable target identity and input
     // session before any intent edge or SetPorts command is emitted.
     input_state.order.clear();
-    for (source, link, _) in q_ctrl.iter() {
+    for (source, link, _, _) in q_ctrl.iter() {
         if !q_binding.contains(link.target) {
             continue;
         }
@@ -1762,7 +1610,7 @@ fn drive_from_bindings(
         if input_state.ambiguous_order_sources.contains(&source) {
             continue;
         }
-        let Ok((_, link, intents)) = q_ctrl.get(source) else {
+        let Ok((_, link, intents, local)) = q_ctrl.get(source) else {
             continue;
         };
         // Stage 1 (key→intent) is the shared leafwing `InputMap<UserIntent>`;
@@ -1795,7 +1643,8 @@ fn drive_from_bindings(
             });
             continue;
         };
-        let mut physical = PhysicalIntentFrame::capture(binding, intents, egui_keyboard);
+        let presented = presented.as_deref().filter(|_| local).map_or(0, |p| p.0);
+        let mut physical = PhysicalIntentFrame::capture(binding, intents, egui_keyboard, presented);
         match input_admission
             .order
             .assign_order(scene_generation, input_admission.tick.0)
@@ -1855,13 +1704,15 @@ fn drive_from_bindings(
         // already claimed by this session; applying the ownership-gated floor here
         // would break ordinary local play. The policy is what must bind everywhere;
         // the floor stays where it belongs.
-        if let (Some(rbac), Some(paths), Some(local), Some((gid, _))) = (
+        if let (Some(hooks), Some(rbac), Some(paths), Some(local), Some((gid, _))) = (
+            hooks.as_ref(),
             rbac.as_ref(),
             control_paths.as_ref(),
             local_session.as_ref(),
             vessel_id,
         ) {
             if lunco_core_session::authorize_policy(
+                hooks,
                 rbac,
                 paths,
                 local.0,
@@ -2072,7 +1923,10 @@ fn drive_self_drivers(
     diagnostics: Option<Res<lunco_cosim_core::CosimDiagnostics>>,
     egui_focus: Option<Res<lunco_control_core::EguiFocus>>,
     input_focus: Option<Res<bevy::input_focus::InputFocus>>,
-    sim_intents: Option<Res<SimulatedIntents>>,
+    (sim_intents, presented): (
+        Option<Res<SimulatedIntents>>,
+        Option<Res<PresentedLocalIntents>>,
+    ),
     mut edge_state: Local<std::collections::HashMap<(Entity, UserIntent), bool>>,
     mut commands: Commands,
 ) {
@@ -2080,7 +1934,8 @@ fn drive_self_drivers(
         lunco_control_core::keyboard_input_captured(egui_focus.as_deref(), input_focus.as_deref());
     let sim_intents = sim_intents.as_deref();
     for (entity, intents, binding, ports, local, simulated) in q_self.iter() {
-        let physical = PhysicalIntentFrame::capture(binding, intents, egui_keyboard);
+        let presented = presented.as_deref().filter(|_| local).map_or(0, |p| p.0);
+        let physical = PhysicalIntentFrame::capture(binding, intents, egui_keyboard, presented);
         // A self-driver IS its own vessel, so it is its own intent subject.
         emit_intent_edges(
             entity,
@@ -2149,9 +2004,15 @@ fn record_control_input(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::input::{
+        gestures::PinchGesture,
+        keyboard::{KeyCode, KeyboardInput},
+        mouse::{MouseButton, MouseButtonInput, MouseMotion, MouseWheel},
+    };
+    use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent, WindowFocused};
     use lunco_control_core::UserIntent;
     use lunco_core::GlobalEntityId;
-    use lunco_input_core::resolved_input_label;
+    use lunco_input_core::{InputBindingsSettings, resolved_input_label};
 
     fn test_bindings() -> InputBindingsSettings {
         InputBindingsSettings::from_json(
@@ -2382,13 +2243,13 @@ mod tests {
             } else {
                 state.release(&intent);
             }
-            let frame = PhysicalIntentFrame::capture(&binding, &state, false);
+            let frame = PhysicalIntentFrame::capture(&binding, &state, false, 0);
             assert_eq!(frame.is_held(intent), active);
             assert_eq!(
                 has_active_control_intent(target, &binding, &frame, None),
                 active
             );
-            assert!(!PhysicalIntentFrame::capture(&binding, &state, true).is_held(intent));
+            assert!(!PhysicalIntentFrame::capture(&binding, &state, true, 0).is_held(intent));
             emit_intent_edges(
                 target,
                 &binding,

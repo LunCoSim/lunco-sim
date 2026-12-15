@@ -343,9 +343,10 @@ Hidden cards create neither paint nor input areas. Visible cards stack by stable
 owner identity using their measured height. Coach, spotlight, and recovery
 surfaces retain their own layout-anchor contracts.
 
-Action sets carry explicit `ToolHookBinding` entity leases, validated by the
-shared scripting queue at admission and execution. Replacement and teardown
-despawn leases, so queued callbacks cannot bind to a new same-name card or Twin.
+Action sets carry explicit `ToolHookBinding` leases. The card dispatches a
+click only while its lease is live, and the shared scripting queue validates
+the dispatched lease at admission and execution. Replacement and teardown
+despawn leases, so a click cannot bind to a new same-name card or Twin.
 See [runtime-authored UI](runtime-authored-ui.md#script-driven-hud-cards).
 
 Application surfaces stack, top to bottom: menus, popups (egui `Foreground`),
@@ -561,8 +562,11 @@ Workspace reports failures through `TWIN_OPEN_FAILED`. `ReadActiveTwinContract` 
 document's exact owner without reading manifest bytes or guessing from the
 file index.
 
-`SaveAsTwin` dispatches domain Save-As writes before creating the manifest and
-starting the workspace scan, so the admitted index includes the saved scene.
+`SaveAsTwin { folder }` dispatches domain Save-As writes before creating the
+manifest and starting the workspace scan, so the admitted index includes the
+saved scene. It requires a folder; the window's `ShowSaveAsTwinPicker` asks the
+user for one, pins the session it was asked for, and sends `SaveAsTwin` with
+the chosen folder while that session is still current.
 An empty `ReplicatedScene` resource represents a local session; only a populated
 replica requires a live replication owner. Authored completion checks match the
 saved document's exact path against the active Twin index as well as its owner.
@@ -657,7 +661,9 @@ internal typed presentation intent.
 `workbench.perspectives.twin(facts)` returns additional Twin tasks. Install the
 latter through the existing indexed `scope = "twin"` policy manifest. Its
 local ids are registered as `twin/<id>` and may be selected by the manifest's
-`default_perspective`. Personal saved selection takes precedence over that
+`default_perspective`. The workbench invokes the Twin hook through
+`TwinHookRegistry`, the registry of the App that loads Twin policies; a
+presentation World holds the simulation's handle. Personal saved selection takes precedence over that
 authored default; an explicit host launch selection takes precedence over both.
 An explicit task navigation issued during startup takes precedence over late
 restoration and preserves its current dock.

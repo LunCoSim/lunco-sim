@@ -214,7 +214,6 @@ fn sync_limits(
         (With<RigidBody>, Without<RigidBodyDisabled>),
     >,
     owners: Query<&ColliderOf>,
-    mut visuals: Query<&mut Transform, Without<WheelRaycast>>,
     step: Res<Time<Physics>>,
     mut holds: ResMut<lunco_physics::PhysicsHolds>,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
@@ -246,16 +245,6 @@ fn sync_limits(
         let hit = hits
             .iter_sorted()
             .find(|hit| hit.normal.is_finite() && hit.normal.length_squared() > 1.0e-12);
-        let compression = hit.map_or(0.0, |h| (susp.rest_length - f64::from(h.distance)).max(0.0));
-        // Presentation is derived from the completed pose/query, never clamped to hide overtravel.
-        if let Some(visual) = wheel.visual_entity {
-            if let Ok(mut transform) = visuals.get_mut(visual) {
-                let y = compression as f32; // Explicit rendering boundary.
-                if transform.translation.y != y {
-                    transform.translation.y = y;
-                }
-            }
-        }
         let Some(hit) = hit else {
             commands
                 .entity(entity)

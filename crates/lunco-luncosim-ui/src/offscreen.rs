@@ -33,11 +33,6 @@ impl Plugin for LunCoSimOffscreenPlugin {
         app.world_mut()
             .resource_mut::<lunco_usd_bevy_camera::camera_switch::CameraContractStatus>()
             .required = true;
-        // The shared simulation composition owns Modelica execution. This host
-        // adds scene command surfaces supplied by the workbench in windowed runs.
-        app.add_plugins(lunco_scene_commands::commands::SpawnCommandPlugin);
-        app.add_plugins(lunco_scene_camera::SceneCameraCommandPlugin);
-        app.add_plugins(lunco_scene_selection::SceneSelectionPlugin);
         // The trail has no egui or picking dependency, but it is still part of
         // the rendered presentation and must be present in offscreen captures.
         app.add_plugins(lunco_luncosim_edit_ui::ui::VehicleTrailPlugin);

@@ -49,7 +49,7 @@ File references in `crates/lunco-modelica-core`, `crates/lunco-modelica-api`, an
 - `ExperimentDrafts` — `(DocumentId, ModelRef) → ExperimentDraft { bounds_override: Option<RunBounds>, .. }`.
 
 ### 2.5 "Drilled / focused class"
-- `ModelTabs::drilled_class_for_doc(doc) -> Option<String>` (`model_view/tabs.rs`): the class the user navigated into on a tab. Preferred over auto-ranking everywhere. This is the *one legitimate UI signal* that all paths agree on.
+- `ModelTabs::shared_drilled_class(doc) -> Option<String>` (`lunco-modelica-core/src/model_tabs.rs`): the class every tab of the document is drilled into (`None` when tabs disagree); a view passes its own tab's pin explicitly. Preferred over auto-ranking everywhere. This is the *one legitimate UI signal* that all paths agree on.
 
 ---
 

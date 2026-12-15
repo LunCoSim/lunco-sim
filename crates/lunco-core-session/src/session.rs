@@ -198,7 +198,7 @@ pub enum PossessionPolicy {
 /// single [`authorize`] gate. On a pure client this stays empty (the client
 /// trusts the host); the client's optimistic local apply is gated by
 /// [`SyncApplyGuard`] / [`NetworkRole`], not by ownership.
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, Clone)]
 pub struct SessionRegistry {
     /// rover gid → owning session.
     owners: HashMap<u64, SessionId>,
@@ -2442,6 +2442,7 @@ impl CommandPolicyRegistry {
 ///
 /// Single-player never reaches here (capture no-ops under `Standalone`).
 pub fn authorize(
+    hooks: &lunco_hooks::HookRegistry,
     reg: &SessionRegistry,
     rbac: &SessionRbac,
     policies: &CommandPolicyRegistry,
@@ -2489,7 +2490,15 @@ pub fn authorize(
     // The compiled floor allowed this. If a scripted authorization policy is
     // registered ([`AUTHORIZE_HOOK`], "policy→rhai"), it may FURTHER restrict —
     // never grant. Absent hook ⇒ no-op (identical to the pre-hook gate).
-    authorize_policy(rbac, paths, origin, type_name, target_gid, owns_target)
+    authorize_policy(
+        hooks,
+        rbac,
+        paths,
+        origin,
+        type_name,
+        target_gid,
+        owns_target,
+    )
 }
 
 /// Consult the optional scripted authorization hook ([`AUTHORIZE_HOOK`]) ALONE,
@@ -2507,6 +2516,7 @@ pub fn authorize(
 /// Only reached once any applicable floor has allowed, so the hook can only tighten.
 /// Fails **closed** (a registered hook that faults or returns a non-bool denies).
 pub fn authorize_policy(
+    hooks: &lunco_hooks::HookRegistry,
     rbac: &SessionRbac,
     paths: &ControlPathRegistry,
     origin: SessionId,
@@ -2539,7 +2549,7 @@ pub fn authorize_policy(
             HookValue::Bool(target_gid.is_some_and(|g| paths.is_down(g))),
         ),
     ]);
-    match lunco_hooks::invoke_unclassified(AUTHORIZE_HOOK, &[ctx]) {
+    match hooks.invoke_unclassified(AUTHORIZE_HOOK, &[ctx]) {
         // No hook registered → unchanged behaviour.
         None => Ok(()),
         // Hook allowed.
@@ -2572,6 +2582,7 @@ pub fn authorize_policy(
 /// possession command commits it. Refusing there would block the local bind waiting for
 /// a round trip.
 pub fn may_control(
+    hooks: &lunco_hooks::HookRegistry,
     registry: &SessionRegistry,
     rbac: &SessionRbac,
     session: SessionId,
@@ -2581,7 +2592,7 @@ pub fn may_control(
         return true;
     }
     match registry.owner_of(gid) {
-        Some(owner) => may_take_control(rbac, session, owner, gid),
+        Some(owner) => may_take_control(hooks, rbac, session, owner, gid),
         None => true,
     }
 }
@@ -2595,6 +2606,7 @@ pub fn may_control(
 /// **fails closed**: with no hook registered, or a policy that faults or returns a
 /// non-bool, it returns `false` (no takeover; the current owner keeps the vessel).
 pub fn may_take_control(
+    hooks: &lunco_hooks::HookRegistry,
     rbac: &SessionRbac,
     taker: SessionId,
     owner: SessionId,
@@ -2615,7 +2627,7 @@ pub fn may_take_control(
         ("target", HookValue::Int(target_gid as i64)),
     ]);
     matches!(
-        lunco_hooks::invoke_unclassified(CONTROL_AUTHORITY_HOOK, &[ctx]),
+        hooks.invoke_unclassified(CONTROL_AUTHORITY_HOOK, &[ctx]),
         Some(Ok(v)) if v.as_bool() == Some(true)
     )
 }
@@ -2642,14 +2654,6 @@ mod tests {
     const R2: u64 = 0xB2;
 
     // ── The control-path fact and the policy that reads it ───────────────────
-    //
-    // `lunco_hooks` is a PROCESS-GLOBAL registry and `authorize` consults it on
-    // every call, so a hook registered by one test is visible to every other test
-    // running in parallel. Serialise on the registry, not just on each other.
-    fn hook_lock() -> std::sync::MutexGuard<'static, ()> {
-        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        L.lock().unwrap_or_else(|e| e.into_inner())
-    }
 
     /// A stand-in for an authored `sim/scenarios/teleop_policy.rhai`
     /// (authored in that TWIN, not this repo): refuse `SetPorts` to a vessel whose
@@ -2682,21 +2686,20 @@ mod tests {
     /// camera or semantic controller.
     #[test]
     fn may_control_allows_a_policy_approved_takeover() {
-        let _g = hook_lock();
+        let hooks = lunco_hooks::HookRegistry::default();
         let (reg, rbac, _) = owner_of_r1();
 
         // Free vessel → anyone may take it. Both predicates already agree here.
-        assert!(may_control(&reg, &rbac, B, R2));
+        assert!(may_control(&hooks, &reg, &rbac, B, R2));
         assert!(reg.may_possess(B, R2));
         // Our own vessel → still ours.
-        assert!(may_control(&reg, &rbac, A, R1));
+        assert!(may_control(&hooks, &reg, &rbac, A, R1));
 
         // R1 is owned by A. `may_possess` alone refuses B outright...
         assert!(!reg.may_possess(B, R1), "precondition: exclusive refusal");
         // ...and with NO takeover policy registered, may_control fails closed too.
-        lunco_hooks::unregister(CONTROL_AUTHORITY_HOOK);
         assert!(
-            !may_control(&reg, &rbac, B, R1),
+            !may_control(&hooks, &reg, &rbac, B, R1),
             "no policy ⇒ fail closed, current owner keeps the vessel"
         );
 
@@ -2711,17 +2714,16 @@ mod tests {
                 Ok(lunco_hooks::HookValue::Bool(true))
             }
         }
-        lunco_hooks::register(lunco_hooks::RegisteredHook {
+        hooks.register(lunco_hooks::RegisteredHook {
             id: CONTROL_AUTHORITY_HOOK.to_string(),
             backend: "rust".into(),
             deterministic: true,
             hook: std::sync::Arc::new(AllowTakeover),
         });
         assert!(
-            may_control(&reg, &rbac, B, R1),
+            may_control(&hooks, &reg, &rbac, B, R1),
             "policy allows takeover ⇒ BOTH legs must allow it"
         );
-        lunco_hooks::unregister(CONTROL_AUTHORITY_HOOK);
     }
 
     fn owner_of_r1() -> (SessionRegistry, SessionRbac, CommandPolicyRegistry) {
@@ -2757,14 +2759,13 @@ mod tests {
     /// its own — refusing is a policy's decision, never the core's.
     #[test]
     fn control_path_down_alone_refuses_nothing() {
-        let _g = hook_lock();
-        lunco_hooks::unregister(AUTHORIZE_HOOK);
+        let hooks = lunco_hooks::HookRegistry::default();
         let (reg, rbac, pol) = owner_of_r1();
         let mut paths = ControlPathRegistry::default();
         paths.set(R1, true);
 
         assert!(
-            authorize(&reg, &rbac, &pol, &paths, A, "SetPorts", Some(R1)).is_ok(),
+            authorize(&hooks, &reg, &rbac, &pol, &paths, A, "SetPorts", Some(R1)).is_ok(),
             "no policy registered ⇒ the gate is unchanged, blackout or not"
         );
     }
@@ -2773,14 +2774,14 @@ mod tests {
     /// only the drive.
     #[test]
     fn policy_refuses_drive_while_control_path_is_down() {
-        let _g = hook_lock();
+        let hooks = lunco_hooks::HookRegistry::default();
         let (mut reg, rbac, pol) = owner_of_r1();
         // A owns R2 as well. The per-target assertion below needs a SECOND vessel A
         // may legitimately drive — an unowned one would be refused by the ownership
         // floor before the policy is ever consulted, and the test would pass for
         // entirely the wrong reason.
         reg.claim(A, R2).unwrap();
-        lunco_hooks::register(lunco_hooks::RegisteredHook {
+        hooks.register(lunco_hooks::RegisteredHook {
             id: AUTHORIZE_HOOK.to_string(),
             backend: "rust".into(),
             deterministic: true,
@@ -2789,19 +2790,26 @@ mod tests {
 
         // Link up: the owner drives.
         let up = ControlPathRegistry::default();
-        let drive_up = authorize(&reg, &rbac, &pol, &up, A, "SetPorts", Some(R1));
+        let drive_up = authorize(&hooks, &reg, &rbac, &pol, &up, A, "SetPorts", Some(R1));
 
         // Link down: the same owner, same vessel, refused.
         let mut down = ControlPathRegistry::default();
         down.set(R1, true);
-        let drive_down = authorize(&reg, &rbac, &pol, &down, A, "SetPorts", Some(R1));
+        let drive_down = authorize(&hooks, &reg, &rbac, &pol, &down, A, "SetPorts", Some(R1));
         // …but only DRIVING is refused — a blackout must not lock a student out of
         // possessing, looking around, or the scenario's own commands.
-        let possess_down = authorize(&reg, &rbac, &pol, &down, A, "AcquireControl", Some(R1));
+        let possess_down = authorize(
+            &hooks,
+            &reg,
+            &rbac,
+            &pol,
+            &down,
+            A,
+            "AcquireControl",
+            Some(R1),
+        );
         // And a DIFFERENT vessel is unaffected: the fact is per-target.
-        let other_down = authorize(&reg, &rbac, &pol, &down, A, "SetPorts", Some(R2));
-
-        lunco_hooks::unregister(AUTHORIZE_HOOK);
+        let other_down = authorize(&hooks, &reg, &rbac, &pol, &down, A, "SetPorts", Some(R2));
 
         assert!(drive_up.is_ok(), "link up ⇒ the owner drives");
         assert!(drive_down.is_err(), "link down ⇒ tele-op is refused");
@@ -2817,9 +2825,9 @@ mod tests {
     /// drives an unpossessed vessel, and inheriting the floor would break local play.
     #[test]
     fn local_gate_applies_policy_without_the_ownership_floor() {
-        let _g = hook_lock();
+        let hooks = lunco_hooks::HookRegistry::default();
         let (reg, rbac, pol) = owner_of_r1();
-        lunco_hooks::register(lunco_hooks::RegisteredHook {
+        hooks.register(lunco_hooks::RegisteredHook {
             id: AUTHORIZE_HOOK.to_string(),
             backend: "rust".into(),
             deterministic: true,
@@ -2830,15 +2838,13 @@ mod tests {
         down.set(R2, true);
 
         // R2 is UNOWNED. The full gate refuses it on ownership alone...
-        let full = authorize(&reg, &rbac, &pol, &down, A, "SetPorts", Some(R2));
+        let full = authorize(&hooks, &reg, &rbac, &pol, &down, A, "SetPorts", Some(R2));
         // ...but the local path must still be able to drive an unpossessed vessel,
         // so it consults the policy only — which here refuses R2 for the blackout,
         // not for the ownership.
-        let local_blacked = authorize_policy(&rbac, &down, A, "SetPorts", Some(R2), false);
+        let local_blacked = authorize_policy(&hooks, &rbac, &down, A, "SetPorts", Some(R2), false);
         let clear = ControlPathRegistry::default();
-        let local_clear = authorize_policy(&rbac, &clear, A, "SetPorts", Some(R2), false);
-
-        lunco_hooks::unregister(AUTHORIZE_HOOK);
+        let local_clear = authorize_policy(&hooks, &rbac, &clear, A, "SetPorts", Some(R2), false);
 
         assert!(full.is_err(), "the wire floor refuses an unowned target");
         assert!(
@@ -2856,7 +2862,7 @@ mod tests {
     /// its own, not disabled.
     #[test]
     fn policy_exempts_autonomy_from_the_blackout() {
-        let _g = hook_lock();
+        let hooks = lunco_hooks::HookRegistry::default();
         let mut reg = SessionRegistry::default();
         reg.claim(B, R1).unwrap();
         let mut rbac = SessionRbac::default();
@@ -2871,7 +2877,7 @@ mod tests {
             },
         );
         let pol = CommandPolicyRegistry::default();
-        lunco_hooks::register(lunco_hooks::RegisteredHook {
+        hooks.register(lunco_hooks::RegisteredHook {
             id: AUTHORIZE_HOOK.to_string(),
             backend: "rust".into(),
             deterministic: true,
@@ -2880,9 +2886,8 @@ mod tests {
 
         let mut down = ControlPathRegistry::default();
         down.set(R1, true);
-        let ai_drive = authorize(&reg, &rbac, &pol, &down, B, "SetPorts", Some(R1));
+        let ai_drive = authorize(&hooks, &reg, &rbac, &pol, &down, B, "SetPorts", Some(R1));
 
-        lunco_hooks::unregister(AUTHORIZE_HOOK);
         assert!(ai_drive.is_ok(), "an AiAgent drives through a blackout");
     }
 
@@ -3266,6 +3271,7 @@ mod tests {
 
     #[test]
     fn authorize_drive_requires_ownership() {
+        let hooks = lunco_hooks::HookRegistry::default();
         let pol = CommandPolicyRegistry::default();
         // No mission has declared a blackout: the gate must behave exactly as before.
         let paths = ControlPathRegistry::default();
@@ -3294,16 +3300,28 @@ mod tests {
         );
 
         // The owner may issue control commands.
-        assert!(authorize(&reg, &rbac, &pol, &paths, A, "SetPorts", Some(R1)).is_ok());
-        assert!(authorize(&reg, &rbac, &pol, &paths, A, "SetPorts", Some(R1)).is_ok());
+        assert!(authorize(&hooks, &reg, &rbac, &pol, &paths, A, "SetPorts", Some(R1)).is_ok());
+        assert!(authorize(&hooks, &reg, &rbac, &pol, &paths, A, "SetPorts", Some(R1)).is_ok());
         // A non-owner may not.
-        assert!(authorize(&reg, &rbac, &pol, &paths, B, "SetPorts", Some(R1)).is_err());
+        assert!(authorize(&hooks, &reg, &rbac, &pol, &paths, B, "SetPorts", Some(R1)).is_err());
         // A control command with no target is rejected.
-        assert!(authorize(&reg, &rbac, &pol, &paths, A, "SetPorts", None).is_err());
+        assert!(authorize(&hooks, &reg, &rbac, &pol, &paths, A, "SetPorts", None).is_err());
         // Possession + structural commands are always allowed (arbitration is in
         // `claim`, not the authority gate).
-        assert!(authorize(&reg, &rbac, &pol, &paths, B, "AcquireControl", Some(R1)).is_ok());
-        assert!(authorize(&reg, &rbac, &pol, &paths, B, "SpawnEntity", None).is_ok());
+        assert!(
+            authorize(
+                &hooks,
+                &reg,
+                &rbac,
+                &pol,
+                &paths,
+                B,
+                "AcquireControl",
+                Some(R1)
+            )
+            .is_ok()
+        );
+        assert!(authorize(&hooks, &reg, &rbac, &pol, &paths, B, "SpawnEntity", None).is_ok());
 
         // An authenticated Observer that *owns* the rover may still drive it:
         // ownership is the gate, not the Operator role. (A client connects as
@@ -3322,9 +3340,22 @@ mod tests {
             );
         }
         // Owner-Observer A may drive what it owns, and possess/structural commands.
-        assert!(authorize(&reg, &observer_rbac, &pol, &paths, A, "SetPorts", Some(R1)).is_ok());
         assert!(
             authorize(
+                &hooks,
+                &reg,
+                &observer_rbac,
+                &pol,
+                &paths,
+                A,
+                "SetPorts",
+                Some(R1)
+            )
+            .is_ok()
+        );
+        assert!(
+            authorize(
+                &hooks,
                 &reg,
                 &observer_rbac,
                 &pol,
@@ -3336,7 +3367,19 @@ mod tests {
             .is_ok()
         );
         // An authenticated non-owner is still rejected by the ownership gate.
-        assert!(authorize(&reg, &observer_rbac, &pol, &paths, B, "SetPorts", Some(R1)).is_err());
+        assert!(
+            authorize(
+                &hooks,
+                &reg,
+                &observer_rbac,
+                &pol,
+                &paths,
+                B,
+                "SetPorts",
+                Some(R1)
+            )
+            .is_err()
+        );
 
         // The authenticated FLOOR remains: an UNauthenticated session is rejected
         // even for an owned entity (RBAC infra stays wired, just not role-gated).
@@ -3351,7 +3394,19 @@ mod tests {
                 token: None,
             },
         );
-        assert!(authorize(&reg, &unauth_rbac, &pol, &paths, A, "SetPorts", Some(R1)).is_err());
+        assert!(
+            authorize(
+                &hooks,
+                &reg,
+                &unauth_rbac,
+                &pol,
+                &paths,
+                A,
+                "SetPorts",
+                Some(R1)
+            )
+            .is_err()
+        );
 
         // M2: a session that is `authenticated` but carries NO server-issued token
         // is rejected even for an entity it owns. This is the gate that stops a
@@ -3368,9 +3423,22 @@ mod tests {
                 token: None,
             },
         );
-        assert!(authorize(&reg, &tokenless_rbac, &pol, &paths, A, "SetPorts", Some(R1)).is_err());
         assert!(
             authorize(
+                &hooks,
+                &reg,
+                &tokenless_rbac,
+                &pol,
+                &paths,
+                A,
+                "SetPorts",
+                Some(R1)
+            )
+            .is_err()
+        );
+        assert!(
+            authorize(
+                &hooks,
                 &reg,
                 &tokenless_rbac,
                 &pol,
@@ -3385,6 +3453,7 @@ mod tests {
 
     #[test]
     fn unregistered_command_is_open_by_default() {
+        let hooks = lunco_hooks::HookRegistry::default();
         // The RBAC-readiness invariant: a command with no declared policy resolves
         // to OPEN, so any authenticated Observer may issue it with no target. This
         // keeps "everything works by default" true while the gate is data-driven.
@@ -3405,11 +3474,24 @@ mod tests {
                 token: Some("srv-token-a".to_string()),
             },
         );
-        assert!(authorize(&reg, &rbac, &pol, &paths, A, "SomeBrandNewCommand", None).is_ok());
+        assert!(
+            authorize(
+                &hooks,
+                &reg,
+                &rbac,
+                &pol,
+                &paths,
+                A,
+                "SomeBrandNewCommand",
+                None
+            )
+            .is_ok()
+        );
     }
 
     #[test]
     fn override_tightens_a_command_without_touching_the_gate() {
+        let hooks = lunco_hooks::HookRegistry::default();
         // The RBAC switch: an operator locks `SpawnEntity` down to `Operator` at
         // runtime. The gate code is unchanged — only data in the registry differs.
         let mut pol = CommandPolicyRegistry::default();
@@ -3446,20 +3528,16 @@ mod tests {
         );
 
         // Observer is rejected for the tightened command…
-        assert!(authorize(&reg, &rbac, &pol, &paths, A, "SpawnEntity", None).is_err());
+        assert!(authorize(&hooks, &reg, &rbac, &pol, &paths, A, "SpawnEntity", None).is_err());
         // …a still-open command (AcquireControl) is unaffected…
-        assert!(authorize(&reg, &rbac, &pol, &paths, A, "AcquireControl", None).is_ok());
+        assert!(authorize(&hooks, &reg, &rbac, &pol, &paths, A, "AcquireControl", None).is_ok());
         // …and an Operator passes the tightened command.
-        assert!(authorize(&reg, &rbac, &pol, &paths, B, "SpawnEntity", None).is_ok());
+        assert!(authorize(&hooks, &reg, &rbac, &pol, &paths, B, "SpawnEntity", None).is_ok());
 
         // Clearing the override restores open-by-default.
         pol.clear_override("SpawnEntity");
-        assert!(authorize(&reg, &rbac, &pol, &paths, A, "SpawnEntity", None).is_ok());
+        assert!(authorize(&hooks, &reg, &rbac, &pol, &paths, A, "SpawnEntity", None).is_ok());
     }
-    // NOTE: the scripted-authorization-hook test lives in
-    // `tests/authz_hook.rs` (its own test binary), because it registers under the
-    // process-global `AUTHORIZE_HOOK` id — doing so in this binary would race the
-    // other `authorize()` unit tests running on parallel threads.
 }
 
 #[cfg(test)]

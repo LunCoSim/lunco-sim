@@ -8,7 +8,7 @@ use lunco_core::{Command, on_command};
 /// parse status, linked entities. A debugging verb for "what does the app
 /// actually think is open?", taking no parameters because it always targets
 /// whatever the user is looking at.
-#[Command(default)]
+#[Command(default, window)]
 pub struct InspectActiveDoc {}
 
 #[on_command(InspectActiveDoc)]
@@ -77,6 +77,10 @@ pub fn on_inspect_active_doc(_trigger: On<InspectActiveDoc>, mut commands: Comma
 pub(crate) struct InspectDiagramSelection;
 
 impl lunco_api::ApiQueryProvider for InspectDiagramSelection {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectDiagramSelection"
     }

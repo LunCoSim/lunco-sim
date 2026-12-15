@@ -5,9 +5,10 @@
 // keeps its own state (which shot, which camera) and calls these; nothing here
 // holds state, so the flat prelude namespace stays safe.
 //
-// Shot duration comes from the recorder's frame index. Presentation programs
-// continue sequencing while shared simulation admission is held; every explicit
-// step advances physics, Modelica and simulation timers together.
+// Shot duration comes from the simulation's recording clock: the recorder
+// grants it one frame per landed image. Presentation programs continue
+// sequencing while shared simulation admission is held; every explicit step
+// advances physics, Modelica and simulation timers together.
 
 /// Open a shot from a `// @timing presentation` scenario.
 fn shot_begin(dir, fps, frozen) {
@@ -18,16 +19,17 @@ fn shot_begin(dir, fps, frozen) {
     cmd("StepSimulation", #{ hold: frozen });
 }
 
-/// Frames captured so far in the current shot, or `-1` if nothing is recording.
+/// Images landed so far in the current shot, or `-1` if nothing is recording.
 ///
-/// `query` returns the provider's data map UNWRAPPED — `#{active, frame_index,
-/// is_waiting_for_frame}` — and `()` when the provider is missing. A missing key
-/// reads as `()` in rhai, so an envelope-shaped guard (`st.status == "Ok"`) is
-/// true forever and stalls the sequence; the `-1` here is the honest "not yet".
+/// Reads the simulation-owned `RecordingClockStatus`: a recorder holds the
+/// clock from arming to stop and grants it one frame per landed image. A frame
+/// callback that runs on a new count runs in the simulation update that applied
+/// the grant, so a step it requests lands before the recorder can capture the
+/// next image — in one World or with the window on its own.
 fn shot_frame() {
-    let st = query("GetOfflineRecordingStatus");
-    if type_of(st) == "()" || st.active != true { return -1; }
-    return st.frame_index.to_int();
+    let clock = query("RecordingClockStatus");
+    if type_of(clock) == "()" || clock.held != true { return -1; }
+    return clock.grants.to_int();
 }
 
 /// Advance a held simulation by exactly one shared fixed cycle.

@@ -536,7 +536,7 @@ fn update_terrain_gen_status(
 /// full-5 m-resolution tile (mesh + collider). `0` = the whole DEM (heavy — a
 /// 16 km map is ~10 M verts; prefer tiled streaming). Detail is **never**
 /// decimated.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SpawnDemTerrain {
     pub uri: String,
     /// Fragment shader source for the terrain material. The path is resolved by
@@ -705,7 +705,7 @@ fn edit_id(explicit: &str, kind: &str, seq: &mut TerrainEditSeq) -> crate::terra
 /// Raise or lower terrain with a radial brush, recorded as a named edit layer
 /// so it can be removed later. Document-free terrains only — a doc-backed
 /// terrain's edits are authored to its USD layer instead.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct BrushTerrain {
     /// Brush centre, world X.
     pub x: f32,
@@ -746,7 +746,7 @@ fn on_brush_terrain(
 /// Flatten the terrain toward `target_y` within `radius`, blending back to the
 /// existing surface at the edge — the "level a landing pad" tool. `(x, z)` are
 /// terrain-local metres. Reachable as `cmd("FlattenTerrain", #{x, z, radius, target_y})`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct FlattenTerrain {
     pub x: f32,
     pub z: f32,
@@ -783,7 +783,7 @@ fn on_flatten_terrain(
 /// field, so it lands in mesh + collider + derived maps alike, and it is an
 /// addressable edit — remove it later via `RemoveTerrainLayer{id}`. Reachable
 /// as `cmd("PlaceCrater", #{x, z, radius})`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct PlaceCrater {
     pub x: f32,
     pub z: f32,
@@ -830,7 +830,7 @@ fn on_place_crater(
 /// its own addressable layer (removable via `RemoveTerrainLayer{id}`). Same
 /// mesh/collider derivation as the procedural rock field, so it looks and
 /// drives identically. Reachable as `cmd("PlaceRock", #{x, z, size})`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct PlaceRock {
     pub x: f32,
     pub z: f32,
@@ -886,7 +886,7 @@ fn on_place_rock(
 /// Remove a terrain layer by its [`LayerId`] — undo a specific dig/flatten (or any
 /// addressable layer). Re-bakes via `Changed<TerrainLayerStack>`. Reachable as
 /// `cmd("RemoveTerrainLayer", #{id})`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RemoveTerrainLayer {
     pub id: String,
 }
@@ -949,6 +949,145 @@ struct DemBuild {
 
 #[derive(Component, Clone, Copy)]
 pub(crate) struct DemVisualTargetRes(pub(crate) usize);
+
+/// The products a presentation World needs to draw a terrain the simulation
+/// built: the composed surface oracle and its visual settings. A World that
+/// renders but builds no DEM installs it on the terrain prim, and
+/// [`TerrainSurfaceVisualizationPlugin`](crate::TerrainSurfaceVisualizationPlugin)
+/// streams the visual tiles from it, or builds the static visual mesh of a
+/// terrain that does not stream.
+#[derive(Clone)]
+pub struct TerrainVisualSource {
+    oracle: std::sync::Arc<crate::oracle::SurfaceOracle>,
+    visual_target_res: Option<usize>,
+    lod_viz: bool,
+}
+
+impl PartialEq for TerrainVisualSource {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.oracle, &other.oracle)
+            && self.visual_target_res == other.visual_target_res
+            && self.lod_viz == other.lod_viz
+    }
+}
+
+impl TerrainVisualSource {
+    /// The visual source of a built terrain.
+    pub fn of(height_field: &crate::oracle::DemHeightField, terrain: EntityRef) -> Self {
+        Self {
+            oracle: height_field.0.clone(),
+            visual_target_res: terrain.get::<DemVisualTargetRes>().map(|res| res.0),
+            lod_viz: terrain.contains::<crate::stream_viz::TerrainLodViz>(),
+        }
+    }
+
+    /// Install `source` on a presentation terrain, or retire the terrain's
+    /// visual products when it is `None`. A streaming terrain streams its
+    /// tiles; any other builds its static visual mesh off-thread.
+    pub fn apply(terrain: &mut EntityWorldMut, source: Option<Self>) {
+        let Some(source) = source else {
+            terrain.remove::<(
+                crate::oracle::DemHeightField,
+                DemVisualTargetRes,
+                DemTerrainSurface,
+                crate::stream_viz::TerrainLodViz,
+                TerrainStaticVisual,
+                TerrainStaticVisualTask,
+                Mesh3d,
+            )>();
+            return;
+        };
+        terrain.insert((
+            DemTerrainSurface,
+            crate::oracle::DemHeightField(source.oracle),
+        ));
+        if let Some(res) = source.visual_target_res {
+            terrain.insert(DemVisualTargetRes(res));
+        }
+        if !source.lod_viz {
+            terrain.insert(TerrainStaticVisual);
+            return;
+        }
+        if !terrain.contains::<crate::stream_viz::TerrainLodViz>() {
+            terrain.insert((
+                crate::stream_viz::TerrainLodViz,
+                crate::stream_viz::LodTiles::default(),
+                crate::stream_viz::PendingTileBakes::default(),
+                crate::stream_viz::TerrainNodeGeometry::default(),
+            ));
+        }
+    }
+}
+
+/// A presentation terrain drawn with one static visual mesh, built from its
+/// mirrored oracle.
+#[derive(Component)]
+pub(crate) struct TerrainStaticVisual;
+
+/// The static visual mesh of a [`TerrainStaticVisual`] terrain, in flight.
+#[derive(Component)]
+pub(crate) struct TerrainStaticVisualTask(Task<MeshData>);
+
+/// Build the static visual mesh of each presentation terrain whose oracle
+/// changed, off-thread; a newer oracle replaces (and cancels) the build.
+pub(crate) fn start_static_terrain_visuals(
+    mut commands: Commands,
+    terrains: Query<
+        (
+            Entity,
+            &crate::oracle::DemHeightField,
+            Option<&DemVisualTargetRes>,
+        ),
+        (
+            With<TerrainStaticVisual>,
+            Or<(
+                Changed<crate::oracle::DemHeightField>,
+                Added<TerrainStaticVisual>,
+            )>,
+        ),
+    >,
+) {
+    for (entity, height_field, target) in &terrains {
+        let oracle = height_field.0.clone();
+        let target_res = target.map_or(0, |target| target.0);
+        let task = AsyncComputeTaskPool::get()
+            .spawn(async move { static_visual_mesh(oracle.as_ref(), target_res) });
+        commands
+            .entity(entity)
+            .try_insert(TerrainStaticVisualTask(task));
+    }
+}
+
+/// Install each finished static visual mesh on its terrain.
+pub(crate) fn finish_static_terrain_visuals(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut tasks: Query<(Entity, &mut TerrainStaticVisualTask)>,
+) {
+    use bevy::tasks::futures_lite::future;
+    for (entity, mut task) in &mut tasks {
+        let Some(MeshData {
+            positions,
+            normals,
+            uvs,
+            indices,
+        }) = future::block_on(future::poll_once(&mut task.0))
+        else {
+            continue;
+        };
+        let handle = meshes.add(lunco_obstacle_field::grid_mesh(
+            positions,
+            normals,
+            uvs,
+            indices,
+            bevy::asset::RenderAssetUsages::default(),
+        ));
+        commands
+            .entity(entity)
+            .try_remove::<TerrainStaticVisualTask>()
+            .try_insert(Mesh3d(handle));
+    }
+}
 
 /// The playable DEM crop's georeferencing: its body sphere, projection, centre
 /// and metric lattice, as the raster declared it. Terrain-local `(x, -z)` is the

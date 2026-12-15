@@ -124,13 +124,23 @@ UsdOp  ──►  UsdDocumentRegistry::apply   (journals + inverts)
           UsdVisualProjectionQueued  (bounded ECS binding queue)
               │
               ▼
-          UsdVisualPlugin (lunco-usd-bevy/src/lib.rs)
+          UsdProjectionPlugin (lunco-usd-bevy/src/lib.rs; meshes: UsdVisualPlugin)
               └── match reader.type_name(path) → visual components
                          │
                          ▼
           UsdAnimationPlugin (lunco-usd-bevy-animation)
               └── sample authored timeSamples into visual intent
 ```
+
+Only presentation hosts build meshes. `UsdProjectionPlugin` projects structure
+in every host; the windowed application adds `UsdVisualPlugin` for meshes,
+retessellation and live dimension refresh; appearance intent (`PbrLook`) is
+structural and present everywhere. A `--no-ui` host or a headless scene test
+has no `Mesh3d`. Wait on `QueryUsdPrim` `topology.binding.state == "projected"`
+when a check needs structure only. Run scenarios that assert meshes, such as
+`native_reset_stack`, `native_visibility`, `native_xform_animation`,
+`native_material_terminals`, `primitive_mesh_sharing` and the texture and visual
+completion gates, in a windowed or `--offscreen` session.
 
 The asset loader composes the fetched layer closure and snapshots the complete
 default-time `UsdRead` surface into `UsdStageProjectionPlan` on its worker. The
@@ -247,9 +257,11 @@ notices refresh the actual recorded producer dependencies, and direct
 standard PBR binding changes preserve geometry and native physics.
 Standalone analytic collision-primitive dimension changes update the same
 Avian collider through its native change-detection path and replace the
-related shared mesh. The `collision_enabled` production gate checks these
-identities and the new shape bounds; compound-body and joint topology edits
-still require their graph-safe owner.
+related shared mesh. The headless `collision_enabled` gate checks the entity
+identities and the new collider bounds; `primitive_dimension_mesh.rhai`, run
+through `RunScenarioAsset` in a presentation session, checks the replaced mesh,
+the untouched shared neighbour and the rejected nonpositive size. Compound-body
+and joint topology edits still require their graph-safe owner.
 
 The focused production gate is `lunco://scenarios/tests/native_visibility.rhai`,
 attached to the settled replacement fixture through `RunScenarioAsset`. Require

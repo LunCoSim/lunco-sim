@@ -294,6 +294,10 @@ fn nearest_candidate_precedes(
 pub struct NearestProvider;
 
 impl ApiQueryProvider for NearestProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "Nearest"
     }
@@ -347,6 +351,10 @@ impl ApiQueryProvider for NearestProvider {
 pub struct EntitiesInRadiusProvider;
 
 impl ApiQueryProvider for EntitiesInRadiusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "EntitiesInRadius"
     }

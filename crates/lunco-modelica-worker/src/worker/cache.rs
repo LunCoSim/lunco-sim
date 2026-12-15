@@ -21,15 +21,23 @@ pub(super) struct CompiledArtifactCache {
     entries: BoundedReuseCache<u64, super::CompiledModelArtifact>,
     #[cfg(not(target_arch = "wasm32"))]
     disk_limits: Option<ModelicaArtifactDiskLimits>,
+    hooks: lunco_hooks::HookRegistry,
 }
 
 impl CompiledArtifactCache {
-    pub(super) fn new(capacity: NonZeroUsize) -> Self {
+    /// `hooks` is the owning App's registry, which supplies the artifact
+    /// cache policy consulted before an exact hit is reused.
+    pub(super) fn new(capacity: NonZeroUsize, hooks: lunco_hooks::HookRegistry) -> Self {
         Self {
             entries: BoundedReuseCache::new(capacity),
             #[cfg(not(target_arch = "wasm32"))]
             disk_limits: None,
+            hooks,
         }
+    }
+
+    pub(super) fn hooks(&self) -> &lunco_hooks::HookRegistry {
+        &self.hooks
     }
 
     pub(super) fn compatible_variant(
@@ -752,7 +760,8 @@ mod tests {
             Vec::new(),
         );
         let mut compiler = super::super::ModelicaCompiler::new();
-        let mut cache = CompiledArtifactCache::new(NonZeroUsize::new(2).unwrap());
+        let mut cache =
+            CompiledArtifactCache::new(NonZeroUsize::new(2).unwrap(), Default::default());
         let artifact = super::super::compile_shared(
             &mut cache,
             &mut compiler,
@@ -769,7 +778,8 @@ mod tests {
     fn compiled_artifact_round_trip_uses_native_checked_dae() {
         let (compiler, unit, artifact) = compiled_fixture();
         let limits = ModelicaArtifactDiskLimits::default();
-        let mut cache = CompiledArtifactCache::new(NonZeroUsize::new(2).unwrap());
+        let mut cache =
+            CompiledArtifactCache::new(NonZeroUsize::new(2).unwrap(), Default::default());
         cache.enable_disk(limits);
         let source_identity = compiler
             .source_unit_identity(
@@ -834,7 +844,8 @@ mod tests {
     #[test]
     fn compiled_artifact_identity_covers_source_unit_and_structural_bits() {
         let (mut compiler, unit, _) = compiled_fixture();
-        let mut cache = CompiledArtifactCache::new(NonZeroUsize::new(2).unwrap());
+        let mut cache =
+            CompiledArtifactCache::new(NonZeroUsize::new(2).unwrap(), Default::default());
         cache.enable_disk(ModelicaArtifactDiskLimits::default());
         let key = |compiler: &mut super::super::ModelicaCompiler,
                    unit: &super::super::CompileUnit,
@@ -1072,6 +1083,7 @@ mod reuse_tests {
                 ..Default::default()
             },
             super::super::ModelicaWorkerLimits::default(),
+            lunco_hooks::HookRegistry::default(),
         );
         let result = result_rx.try_recv().unwrap();
         assert!(

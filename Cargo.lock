@@ -8139,6 +8139,7 @@ name = "lunco-api"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "crossbeam-channel",
  "lunco-api-core",
  "lunco-celestial",
  "lunco-command-contracts",
@@ -8411,6 +8412,7 @@ dependencies = [
  "lunco-core-session",
  "lunco-cosim-core",
  "lunco-embodiment-core",
+ "lunco-hooks",
  "lunco-input-core",
  "lunco-interaction-core",
  "lunco-notifications-core",
@@ -8446,6 +8448,7 @@ dependencies = [
  "lunco-cosim-core",
  "lunco-embodiment-core",
  "lunco-environment",
+ "lunco-hooks",
  "lunco-input-core",
  "lunco-interaction-core",
  "lunco-physics",
@@ -8724,6 +8727,7 @@ name = "lunco-core"
 version = "0.6.0-dev"
 dependencies = [
  "bevy",
+ "inventory",
  "lunco-command-contracts",
  "lunco-command-macro",
  "lunco-engineering-values",
@@ -8740,6 +8744,8 @@ dependencies = [
  "bevy",
  "crossbeam-channel",
  "lunco-core",
+ "lunco-hooks",
+ "lunco-tools",
  "serde",
 ]
 
@@ -8959,6 +8965,7 @@ dependencies = [
 name = "lunco-hooks"
 version = "0.1.0"
 dependencies = [
+ "bevy_ecs",
  "inventory",
  "lunco-runtime-context",
  "serde",
@@ -9068,6 +9075,7 @@ dependencies = [
  "lunco-cosim-core",
  "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-hooks",
  "lunco-luncosim-core",
  "lunco-luncosim-runtime",
  "lunco-luncosim-ui",
@@ -9139,7 +9147,6 @@ dependencies = [
  "lunco-core",
  "lunco-core-runtime",
  "lunco-doc",
- "lunco-hooks",
  "lunco-interaction-core",
  "lunco-physics",
  "lunco-render",
@@ -9147,7 +9154,6 @@ dependencies = [
  "lunco-scene-command-contracts",
  "lunco-scene-selection",
  "lunco-spatial",
- "lunco-telemetry-core",
  "lunco-time",
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
@@ -9191,6 +9197,8 @@ dependencies = [
  "lunco-command-contracts",
  "lunco-control-core",
  "lunco-core",
+ "lunco-core-session",
+ "lunco-cosim-core",
  "lunco-doc",
  "lunco-doc-bevy",
  "lunco-embodiment-core",
@@ -9286,6 +9294,7 @@ dependencies = [
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "lunco-usd-bevy-twin",
+ "lunco-usd-commands",
  "lunco-usd-compose",
  "lunco-usd-core",
  "lunco-usd-document",
@@ -9374,30 +9383,47 @@ dependencies = [
 name = "lunco-luncosim-runtime"
 version = "0.1.0-dev"
 dependencies = [
+ "avian3d",
  "bevy",
+ "bevy_transform_interpolation",
+ "big_space",
+ "crossbeam-channel",
+ "crossbeam-queue",
+ "lunco-api",
+ "lunco-api-core",
  "lunco-api-transport",
  "lunco-assets",
  "lunco-assets-core",
  "lunco-assets-runtime",
  "lunco-celestial-spatial",
+ "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-core-session",
+ "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-exposure-core",
  "lunco-luncosim-core",
  "lunco-luncosim-services",
  "lunco-luncosim-simulation",
+ "lunco-modelica-runtime",
  "lunco-networking-sync",
  "lunco-physics",
+ "lunco-render",
  "lunco-scripting",
  "lunco-scripting-bridge-core",
  "lunco-scripting-rhai",
  "lunco-scripting-rhai-runtime",
  "lunco-scripting-rhai-world",
  "lunco-settings",
+ "lunco-signal",
+ "lunco-spatial",
  "lunco-telemetry",
+ "lunco-time",
  "lunco-twin-journal",
+ "lunco-usd-bevy",
  "lunco-usd-bevy-core",
+ "lunco-usd-bevy-runtime-core",
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "lunco-usd-bevy-twin",
@@ -9485,6 +9511,7 @@ dependencies = [
  "lunco-input-core",
  "lunco-luncosim-exposures",
  "lunco-mobility",
+ "lunco-modelica-assets",
  "lunco-modelica-core",
  "lunco-modelica-execution",
  "lunco-modelica-runtime",
@@ -9532,6 +9559,7 @@ dependencies = [
  "lunco-assets-core",
  "lunco-assets-datasets",
  "lunco-assets-runtime",
+ "lunco-avatar",
  "lunco-avatar-camera",
  "lunco-avatar-input",
  "lunco-avatar-ui",
@@ -9540,16 +9568,20 @@ dependencies = [
  "lunco-camera-runtime",
  "lunco-capture",
  "lunco-celestial",
+ "lunco-celestial-ephemeris",
  "lunco-celestial-spatial",
  "lunco-celestial-spatial-core",
  "lunco-command-contracts",
  "lunco-control-core",
+ "lunco-controller",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-core-session",
  "lunco-doc",
  "lunco-doc-bevy",
  "lunco-embodiment-core",
+ "lunco-environment",
+ "lunco-experiments",
  "lunco-exposure-core",
  "lunco-hooks",
  "lunco-input-ui",
@@ -9557,11 +9589,16 @@ dependencies = [
  "lunco-luncosim-edit-core",
  "lunco-luncosim-edit-inspector-ui",
  "lunco-luncosim-edit-ui",
+ "lunco-luncosim-exposures",
  "lunco-luncosim-presentation",
  "lunco-luncosim-runtime",
  "lunco-luncosim-services",
  "lunco-luncosim-simulation",
+ "lunco-modelica-api",
+ "lunco-modelica-core",
  "lunco-modelica-document",
+ "lunco-modelica-runtime",
+ "lunco-modelica-source-roots",
  "lunco-modelica-ui",
  "lunco-modelica-ui-core",
  "lunco-networking",
@@ -9589,16 +9626,21 @@ dependencies = [
  "lunco-terrain-surface",
  "lunco-theme",
  "lunco-time",
+ "lunco-tools",
  "lunco-twin",
  "lunco-ui",
  "lunco-updater",
  "lunco-usd-bevy-camera",
+ "lunco-usd-bevy-runtime",
  "lunco-usd-bevy-runtime-core",
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-twin",
  "lunco-usd-core",
  "lunco-usd-document",
  "lunco-usd-prim-tree-ui",
+ "lunco-usd-sim",
+ "lunco-usd-sim-celestial",
+ "lunco-usd-sim-shader",
  "lunco-usd-ui",
  "lunco-usd-viewport-runtime",
  "lunco-usd-viewport-ui",
@@ -9608,6 +9650,7 @@ dependencies = [
  "lunco-workbench",
  "lunco-workbench-browser",
  "lunco-workbench-core",
+ "lunco-workbench-file-ops",
  "lunco-workbench-guided-ui",
  "lunco-workbench-perf-ui",
  "lunco-workbench-runtime-ui",
@@ -9678,6 +9721,7 @@ dependencies = [
  "lunco-doc",
  "lunco-doc-bevy",
  "lunco-experiments",
+ "lunco-hooks",
  "lunco-modelica-ast",
  "lunco-modelica-core",
  "lunco-modelica-document",
@@ -9686,10 +9730,12 @@ dependencies = [
  "lunco-modelica-runner",
  "lunco-modelica-runtime",
  "lunco-modelica-source-roots",
+ "lunco-modelica-ui-core",
  "lunco-storage",
  "lunco-twin-journal",
  "lunco-workspace",
  "rumoca-compile",
+ "rumoca-tool-fmt",
  "serde",
  "uuid",
  "web-time",
@@ -9699,16 +9745,20 @@ dependencies = [
 name = "lunco-modelica-assets"
 version = "0.1.0"
 dependencies = [
+ "bevy",
  "bincode 2.0.1",
  "log",
  "lunco-assets-core",
+ "lunco-assets-datasets",
  "lunco-assets-path",
  "lunco-assets-runtime",
+ "lunco-core",
  "lunco-modelica-ast",
  "lunco-modelica-compiler",
  "lunco-modelica-core",
  "lunco-modelica-index",
  "lunco-modelica-library",
+ "lunco-modelica-source-roots",
  "rayon",
  "regex",
  "rumoca-compile",
@@ -9845,6 +9895,7 @@ dependencies = [
  "lunco-core-runtime",
  "lunco-doc",
  "lunco-experiments",
+ "lunco-hooks",
  "lunco-modelica-ast",
  "lunco-modelica-compiler",
  "lunco-modelica-core",
@@ -10043,7 +10094,6 @@ dependencies = [
  "lunco-api-core",
  "lunco-api-transport",
  "lunco-assets-core",
- "lunco-assets-datasets",
  "lunco-assets-runtime",
  "lunco-canvas",
  "lunco-command-contracts",
@@ -10101,7 +10151,6 @@ dependencies = [
  "rumoca-compile",
  "rumoca-core",
  "rumoca-phase-parse",
- "rumoca-tool-fmt",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -10138,6 +10187,7 @@ dependencies = [
  "lunco-doc-bevy",
  "lunco-experiments",
  "lunco-hash",
+ "lunco-hooks",
  "lunco-modelica-ast",
  "lunco-modelica-compiler",
  "lunco-modelica-core",
@@ -10549,6 +10599,7 @@ dependencies = [
  "lunco-scene-selection",
  "lunco-scripting-bridge-core",
  "lunco-spatial",
+ "lunco-telemetry-core",
  "lunco-time",
  "lunco-usd-avian",
  "lunco-usd-avian-filters",
@@ -10616,12 +10667,14 @@ dependencies = [
  "lunco-readiness",
  "lunco-scene-validation",
  "lunco-scripting",
+ "lunco-scripting-rhai-world",
  "lunco-settings",
  "lunco-sysml",
  "lunco-sysml-ir",
  "lunco-telemetry-core",
  "lunco-terrain-surface",
  "lunco-time",
+ "lunco-tools",
  "lunco-twin",
  "lunco-usd-avian-contracts",
  "lunco-usd-avian-core",
@@ -10750,6 +10803,7 @@ dependencies = [
  "lunco-time",
  "lunco-tools",
  "lunco-workspace",
+ "serde",
 ]
 
 [[package]]
@@ -10858,6 +10912,7 @@ dependencies = [
  "lunco-core-session",
  "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-hooks",
  "lunco-scripting",
  "lunco-scripting-bridge-core",
  "lunco-scripting-rhai-core",
@@ -11234,6 +11289,10 @@ dependencies = [
 [[package]]
 name = "lunco-tools"
 version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "serde",
+]
 
 [[package]]
 name = "lunco-tools-bevy"
@@ -12471,6 +12530,7 @@ dependencies = [
  "lunco-scripting-bridge-core",
  "lunco-telemetry-core",
  "lunco-theme",
+ "lunco-tools",
  "lunco-viewport-core",
  "lunco-workbench-core",
  "lunco-workbench-widgets",
@@ -16297,6 +16357,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustls-platform-verifier"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1167586491e2b18b8bfbb293e8180ec17c201c4f076d7cb3070ca964e7598f98"
+dependencies = [
+ "core-foundation 0.10.1",
+ "core-foundation-sys",
+ "jni 0.22.4",
+ "log",
+ "once_cell",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-platform-verifier-android",
+ "rustls-webpki",
+ "security-framework",
+ "security-framework-sys",
+ "webpki-root-certs",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "rustls-platform-verifier-android"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eec689c0bc40ff2458a5977b6619cb718087084a18e02a131c599b62d05e1a5f"
+
+[[package]]
 name = "rustls-webpki"
 version = "0.103.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -18398,6 +18485,7 @@ dependencies = [
  "percent-encoding",
  "rustls",
  "rustls-pki-types",
+ "rustls-platform-verifier",
  "ureq-proto",
  "utf8-zero",
  "webpki-roots",
@@ -19011,6 +19099,15 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "url",
  "web-sys",
+]
+
+[[package]]
+name = "webpki-root-certs"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]

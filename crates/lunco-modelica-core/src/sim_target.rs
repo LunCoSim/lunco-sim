@@ -18,7 +18,16 @@
 //! dependency arrow pointing the right way — UI depends on this, never the
 //! reverse — and makes the resolution rules unit-testable without a `World`.
 
-use lunco_experiments::RunBounds;
+use lunco_experiments::{RunBounds, TwinId};
+
+/// Stable per-document scoping key for [`lunco_experiments::ExperimentRegistry`].
+/// Each open document owns its own list of runs — opening Model A
+/// and Model B side-by-side gives two independent experiment streams
+/// instead of one mixed pile (different variable namespaces, no
+/// useful cross-comparison).
+pub fn twin_id_for_doc(doc: lunco_doc::DocumentId) -> TwinId {
+    TwinId(format!("doc:{}", doc.raw()))
+}
 
 /// The fallback simulation horizon when nothing else supplies one (no draft,
 /// no `experiment(...)` annotation). `1.0` is the Modelica

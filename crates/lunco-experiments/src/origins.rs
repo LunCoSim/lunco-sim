@@ -105,7 +105,7 @@ impl ExperimentOrigin {
 
 /// Sole retained origin registry, bounded by the experiment registry's removals.
 /// Admission and replay validate row and origin together before any mutation.
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, Clone)]
 pub struct ExperimentOrigins {
     origins: HashMap<ExperimentId, ExperimentOrigin>,
 }

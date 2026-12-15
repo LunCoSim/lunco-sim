@@ -21,14 +21,14 @@ use std::collections::VecDeque;
 
 /// List runtime UI nodes and layout faults. `surface` limits the list to one
 /// surface id; empty lists every mounted surface.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct InspectRuntimeUiNodes {
     pub surface: String,
 }
 
 /// Press a button or select by element `id` or exact `label`, with the real
 /// pointer. `surface` narrows the search to one surface id.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct PressRuntimeUiNode {
     pub surface: String,
     pub id: String,
@@ -37,7 +37,7 @@ pub struct PressRuntimeUiNode {
 
 /// Click a text input by element `id` or exact `label` and type `text` into
 /// it, one native key press per character. The text is appended.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct TypeRuntimeUiNode {
     pub surface: String,
     pub id: String,

@@ -360,8 +360,8 @@ fn scenario_owner_is_held(world: &World, entity: Entity, held_roots: &[Entity]) 
 pub struct ScriptAuthority(pub Option<SessionId>);
 
 /// Resolve whether this run is [`Attended`](ScenarioAudience::Attended) from
-/// application facts. The UI adapter supplies window presence; headless hosts
-/// can pass `false` without depending on Bevy's window subsystem.
+/// application facts. The host states whether a window presents the run,
+/// from its own App or from a presentation World.
 pub fn scenario_audience(window_present: bool, override_value: Option<&str>) -> ScenarioAudience {
     match override_value {
         Some("1") | Some("true") => ScenarioAudience::Unattended,
@@ -369,21 +369,6 @@ pub fn scenario_audience(window_present: bool, override_value: Option<&str>) -> 
         _ if !window_present => ScenarioAudience::Unattended,
         _ => ScenarioAudience::Attended,
     }
-}
-
-/// Resolve the audience at startup for windowed hosts. The `window-audience`
-/// feature is opt-in so the generic scripting host remains window-free in
-/// headless builds.
-#[cfg(feature = "window-audience")]
-pub fn resolve_scenario_audience(
-    windows: Query<(), With<Window>>,
-    mut audience: ResMut<ScenarioAudience>,
-) {
-    *audience = scenario_audience(
-        !windows.is_empty(),
-        std::env::var("LUNCO_SCENARIO_UNATTENDED").ok().as_deref(),
-    );
-    info!("[scenario] audience: {:?}", *audience);
 }
 
 /// Which network peers execute a scenario's lifecycle hooks. Default
@@ -1101,7 +1086,6 @@ fn scenario_execution_context(
     lease: ScenarioLease,
     simulation_cycle: bool,
 ) -> lunco_core::RuntimeExecutionContext {
-    let rate = world.get_resource::<lunco_core_runtime::SimulationRate>();
     let (sequence, fixed_sample) = if simulation_cycle {
         (
             world
@@ -1109,16 +1093,10 @@ fn scenario_execution_context(
                 .map(|tick| tick.0),
             world
                 .get_resource::<Time<Fixed>>()
-                .zip(rate)
-                .map(|(time, rate)| {
-                    (
-                        rate.tick_seconds(),
-                        if time.delta().is_zero() {
-                            0.0
-                        } else {
-                            rate.tick_seconds()
-                        },
-                    )
+                .zip(world.get_resource::<lunco_core_runtime::SimulationTimeline>())
+                .map(|(time, timeline)| {
+                    let step = timeline.secs_per_tick();
+                    (step, if time.delta().is_zero() { 0.0 } else { step })
                 }),
         )
     } else {
@@ -1134,10 +1112,11 @@ fn scenario_execution_context(
         let delta = fixed_sample.map(|(_, delta)| delta);
         (
             lunco_core::RuntimeClock::Simulation,
-            sequence
-                .zip(timestep)
-                .zip(rate)
-                .map(|((tick, _), rate)| rate.seconds(lunco_core_runtime::SimTick(tick))),
+            sequence.zip(timestep).and_then(|(tick, _)| {
+                world
+                    .get_resource::<lunco_core_runtime::SimulationTimeline>()
+                    .map(|timeline| timeline.seconds_at(lunco_core_runtime::SimTick(tick)))
+            }),
             delta,
         )
     } else {

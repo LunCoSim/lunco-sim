@@ -118,6 +118,10 @@ fn target_kind(target: Option<&RenderTarget>) -> &'static str {
 }
 
 impl ApiQueryProvider for RenderInventoryProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "RenderInventory"
     }

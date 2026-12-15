@@ -31,6 +31,8 @@ lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-physics = { workspace = true }
 lunco-readiness = { workspace = true }
 lunco-scene-validation = { path = "../lunco-scene-validation" }
+lunco-scripting-rhai-world = { path = "../lunco-scripting-rhai-world" }
+lunco-tools = { path = "../lunco-tools" }
 lunco-sysml-ir = { path = "../lunco-sysml-ir" }
 lunco-sysml = { path = "../lunco-sysml", optional = true }
 lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }

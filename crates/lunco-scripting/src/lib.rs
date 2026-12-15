@@ -219,15 +219,11 @@ impl Plugin for LunCoScriptingPlugin {
         }
         app.init_resource::<ScriptRegistry>();
         // Attended (a person is watching) or not — read by the `is_unattended()`
-        // verb so a scenario knows whether to drive itself. Windowed application
-        // hosts opt into resolving this in Startup; the default remains
-        // `Unattended` for headless hosts.
+        // verb so a scenario knows whether to drive itself. The application host
+        // resolves it with `scenario::scenario_audience`; the default remains
+        // `Unattended`.
         #[cfg(any(feature = "rhai", feature = "python"))]
-        {
-            app.init_resource::<lunco_scripting_bridge_core::ScenarioAudience>();
-            #[cfg(feature = "window-audience")]
-            app.add_systems(Startup, scenario::resolve_scenario_audience);
-        }
+        app.init_resource::<lunco_scripting_bridge_core::ScenarioAudience>();
         app.add_observer(on_close_script_document);
         // A3 auto-bridge: when the Twin journal appears, fit a recorder onto every
         // ScriptDocument host so live script edits (rover behaviour changes) record

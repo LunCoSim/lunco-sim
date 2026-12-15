@@ -41,6 +41,9 @@ fn on_tick(me, ctx) {
         t_true(performance.joint_graph_edges == 0,
             "static wheel contacts add no suspension stops to native islands"),
         t_true(performance.step_number > 0 && readiness.ready && !readiness.faulted,
-            "native physics continues without an admission fault")
+            "native physics continues without an admission fault"),
+        t_true(performance.snapshot_publications > 0 && performance.snapshot_bodies > 0
+                && performance.snapshot_max_ms >= performance.snapshot_mean_ms,
+            "each integrated tick publishes a measured body snapshot")
     ], "STATIC WHEEL CONTACT", "STATIC_WHEEL_CONTACT");
 }

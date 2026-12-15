@@ -10,6 +10,10 @@ use super::{ApiQueryError, ApiQueryProvider, ApiQueryResult, query_schema};
 pub struct EnginePerformanceProvider;
 
 impl ApiQueryProvider for EnginePerformanceProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "EnginePerformance"
     }

@@ -54,6 +54,10 @@ pub struct QueryPhysicsStateProvider {
 pub struct PhysicsPerformanceProvider;
 
 impl ApiQueryProvider for PhysicsPerformanceProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "PhysicsPerformance"
     }
@@ -87,6 +91,14 @@ impl ApiQueryProvider for PhysicsPerformanceProvider {
                 "PhysicsPerformance: no completed Avian steps are available yet",
             ));
         }
+
+        let Some(snapshots) = world.get_resource::<lunco_physics::snapshot::SimSnapshots>() else {
+            return Err(ApiQueryError::new(
+                ApiErrorCode::InternalError,
+                "PhysicsPerformance: the simulation snapshot publisher is not installed",
+            ));
+        };
+        let snapshot_cost = snapshots.cost();
 
         let mut bodies = 0usize;
         let mut dynamic = 0usize;
@@ -240,11 +252,20 @@ impl ApiQueryProvider for PhysicsPerformanceProvider {
             "detach_requests": detach_requests,
             "detach_sets": detach_sets,
             "detached_joint_paths": detached_joint_paths,
+            "snapshot_publications": snapshot_cost.count,
+            "snapshot_bodies": snapshot_cost.bodies,
+            "snapshot_last_ms": snapshot_cost.last.as_secs_f64() * 1000.0,
+            "snapshot_mean_ms": snapshot_cost.mean().as_secs_f64() * 1000.0,
+            "snapshot_max_ms": snapshot_cost.max.as_secs_f64() * 1000.0,
         })))
     }
 }
 
 impl ApiQueryProvider for QueryPhysicsStateProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "QueryPhysicsState"
     }

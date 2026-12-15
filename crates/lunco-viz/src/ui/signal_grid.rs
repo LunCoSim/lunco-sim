@@ -33,7 +33,7 @@ pub struct SignalGridEntry {
 /// An admitted channel with no samples yet renders its native waiting state.
 /// Prepare first, inspect the returned plot identities with InspectSignalGrid,
 /// then use ConfigureLinePlot for each plot's existing appearance settings.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ConfigureSignalGrid {
     pub grid: u64,
     pub title: String,
@@ -138,7 +138,7 @@ pub(super) fn configure_signal_grid(
             if !signals.is_active(&source) {
                 return Err(format!("`{}` has no active publisher", entry.signal));
             }
-            if signals.scalar_history(&source).is_none() {
+            if !signals.has_scalar_history(&source) {
                 return Err(format!(
                     "active scalar recorder `{}` is unavailable on {}",
                     entry.signal,
@@ -318,6 +318,10 @@ fn grid_time_span(
 pub(crate) struct InspectSignalGridProvider;
 
 impl lunco_api::queries::ApiQueryProvider for InspectSignalGridProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectSignalGrid"
     }

@@ -460,6 +460,10 @@ fn load_determinism_reference(path: &std::path::Path) -> Result<DeterminismRefer
 struct SceneTestParametersProvider;
 
 impl ApiQueryProvider for SceneTestParametersProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "SceneTestParameters"
     }
@@ -485,6 +489,10 @@ impl ApiQueryProvider for SceneTestParametersProvider {
 struct ReadDeterminismReferenceProvider;
 
 impl ApiQueryProvider for ReadDeterminismReferenceProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadDeterminismReference"
     }
@@ -811,7 +819,7 @@ fn parse_args() -> Result<Cli, String> {
     let mut twin: Option<String> = None;
     let mut component: Option<String> = None;
     let mut max_ticks = DEFAULT_MAX_TICKS;
-    let mut tick_hz = f64::from(lunco_core_runtime::DEFAULT_STEPS_PER_SECOND);
+    let mut tick_hz = lunco_core_runtime::DEFAULT_SIMULATION_HZ;
     let mut verdict_channel: Option<String> = None;
     let mut verification: Option<String> = None;
     let mut expected_source_revision: Option<u64> = None;
@@ -1052,7 +1060,7 @@ USAGE:
     --max-ticks N            Safety bound on cumulative running fixed steps across scene
                              transitions (default {DEFAULT_MAX_TICKS}).
                              Exhausting it with no verdict exits 2.
-    --tick-hz HZ             Manual update rate (default {hz}, the default scene step rate).
+    --tick-hz HZ             Manual update rate (default {hz}, the default simulation rate).
                              Selects the clock input duration per update; the
                              scene's physxScene:timeStepsPerSecond selects the
                              simulation timestep, so one update may run several
@@ -1096,7 +1104,7 @@ EXIT CODES:
     0  scenario emitted PASS
     1  scenario emitted FAIL
     2  no verdict (max ticks exhausted, early app exit, or bad arguments)",
-        hz = lunco_core_runtime::DEFAULT_STEPS_PER_SECOND,
+        hz = lunco_core_runtime::DEFAULT_SIMULATION_HZ,
         seed = DEFAULT_SEED,
         readiness_timeout = DEFAULT_READINESS_TIMEOUT_SECS,
     )
@@ -2106,9 +2114,30 @@ pub fn run() -> u8 {
     app.add_observer(catch_expected_scene_load_failure);
     app.add_observer(capture_scene_load_completed);
     app.add_observer(capture_scene_load_failed);
+    let (feed, link) = lunco_luncosim_runtime::presentation_channel();
+    lunco_luncosim_runtime::install_presentation_feed(&mut app, feed);
 
     app.finish();
     app.cleanup();
+
+    // The presentation World runs on its own thread at the manual update
+    // cadence in wall-clock time, fed by the simulation through the
+    // presentation channel. The simulation never waits for it. It is built
+    // after the simulation App, which owns the logger and the task pools,
+    // and is stopped and joined before the simulation App drops.
+    let _presentation = match lunco_luncosim_runtime::PresentationThread::spawn(
+        link,
+        dt,
+        app.world()
+            .resource::<lunco_assets_core::TwinRoots>()
+            .clone(),
+    ) {
+        Ok(presentation) => presentation,
+        Err(error) => {
+            eprintln!("scene-test presentation World startup failed: {error}");
+            return 2;
+        }
+    };
 
     if let Err(error) = hold_scenarios_closed(&mut app) {
         eprintln!("luncosim test NO-VERDICT  scene={}  — {error}", cli.scene);
@@ -2494,9 +2523,11 @@ pub fn run() -> u8 {
         let fixed = app.world().resource::<Time<Fixed>>();
         let expected_fixed_elapsed = app
             .world()
-            .resource::<lunco_core_runtime::SimulationRate>()
-            .fixed_elapsed(lunco_core_runtime::SimTick(sim_tick));
-        if fixed.elapsed() != expected_fixed_elapsed {
+            .resource::<lunco_core_runtime::SimulationTimeline>()
+            .rates()
+            .fixed_elapsed(sim_tick)
+            .as_nanos();
+        if fixed.elapsed().as_nanos() != expected_fixed_elapsed {
             let world = app.world();
             let virtual_time = world.resource::<Time<Virtual>>();
             let blockers = world

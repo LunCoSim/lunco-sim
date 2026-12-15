@@ -222,7 +222,7 @@ pub struct Clocks {
 pub struct CelestialClock<'w, 's> {
     clocks: Option<Res<'w, Clocks>>,
     mission: Res<'w, crate::MissionClock>,
-    rate: Res<'w, lunco_core_runtime::SimulationRate>,
+    timeline: Res<'w, lunco_core_runtime::SimulationTimeline>,
     domains: Query<
         'w,
         's,
@@ -267,7 +267,7 @@ impl CelestialClock<'_, '_> {
         let parent_s = derived_local_t(
             root.offset,
             root.scale,
-            self.mission.sim_secs(tick.0, &self.rate),
+            self.mission.sim_secs(tick.0, &self.timeline),
         );
         let local_s = derived_local_t(domain.offset, domain.scale, parent_s);
         let epoch = self.mission.mission_epoch0_jd + local_s / crate::SECS_PER_DAY;
@@ -706,7 +706,7 @@ fn spawn_animation_preview(mut commands: Commands) {
 /// [`Playback::start`] rather than a literal `0.0`: [`step_playhead`] clamps to
 /// `[start, end]`, so on a clip whose range starts late a hardcoded 0 lands
 /// outside the range and snaps forward on the next step.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ControlAnimation {
     /// Which driven domain to control. `None` = the shared [`AnimationPreview`].
     ///
@@ -798,10 +798,10 @@ pub fn apply_control_animation(pb: &mut Playback, cmd: &ControlAnimation) -> Res
 }
 
 /// Select how the host advances the application loop, independently of the
-/// live simulation rate controlled by [`SetTimeTransport`]. `Realtime` keeps
+/// transport rate controlled by [`SetTimeTransport`]. `Realtime` keeps
 /// the normal wall-clock cadence; `MaxSpeed` lets headless, recording, and test
 /// hosts run the fixed lattice without an intentional wall-clock wait.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetSimulationExecutionMode {
     /// Host execution policy.
     pub mode: lunco_core_runtime::SimulationExecutionMode,
@@ -823,6 +823,43 @@ fn on_set_simulation_execution_mode(
     }
 }
 
+/// Change the simulation rate: the number of fixed ticks per simulated
+/// second. The change applies from the next tick boundary; simulated time stays
+/// continuous and only later ticks use the new step. A rate outside
+/// `MIN_SIMULATION_HZ..=MAX_SIMULATION_HZ`, or any change while an owner such as
+/// networking holds the rate, is rejected. Each scene starts at
+/// `DEFAULT_SIMULATION_HZ`. Distinct from [`SetTimeTransport`], which scales
+/// simulated time against the wall clock.
+#[Command(default, simulation)]
+pub struct SetSimulationRate {
+    /// Fixed ticks per simulated second.
+    pub hz: f64,
+}
+
+#[on_command(SetSimulationRate)]
+fn on_set_simulation_rate(
+    trigger: On<SetSimulationRate>,
+    tick: Res<lunco_core_runtime::SimTick>,
+    mut timeline: ResMut<lunco_core_runtime::SimulationTimeline>,
+    mut fixed: ResMut<Time<Fixed>>,
+) -> Result<Ack, String> {
+    let before = timeline.hz();
+    let hz = trigger.event().hz;
+    lunco_core_runtime::set_simulation_rate(&mut timeline, &mut fixed, *tick, hz).map_err(
+        |detail| {
+            warn!("[time] rejected SetSimulationRate: {detail}");
+            detail
+        },
+    )?;
+    if before.to_bits() != hz.to_bits() {
+        info!(
+            "[time] simulation rate changed at tick {}: {before} Hz -> {hz} Hz",
+            tick.0
+        );
+    }
+    Ok(Ack::default())
+}
+
 /// Drive the LIVE-WORLD transport (physics/tick clock), distinct from
 /// [`ControlAnimation`] which drives the keyframe preview. Each field optional so
 /// one verb covers pause / play / rate — `{"type":"ExecuteCommand","command":"SetTimeTransport",
@@ -834,7 +871,7 @@ fn on_set_simulation_execution_mode(
 /// exposed on the API/MCP and wrapped by the rhai prelude verbs
 /// `pause()`/`play()`/`set_rate()`, so a cutscene or a "reload-then-pause"
 /// one-liner can freeze the world.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetTimeTransport {
     /// Play (`Some(true)`) / pause (`Some(false)`); `None` leaves it.
     #[serde(default)]
@@ -894,6 +931,7 @@ pub(crate) fn on_scene_owner_retired(
     mut scene_time: Option<ResMut<crate::SceneTimeState>>,
     transport: Option<ResMut<crate::TimeTransport>>,
     pending_scene_pause: Option<ResMut<crate::PendingScenePause>>,
+    rate: RetiredSceneRate,
 ) {
     let Some(state) = scene_time.as_deref_mut() else {
         return;
@@ -903,6 +941,37 @@ pub(crate) fn on_scene_owner_retired(
     }
     state.clear_scene();
     pause_retired_scene(transport, pending_scene_pause);
+    rate.reset();
+}
+
+/// The simulation rate belongs to the retiring scene; its replacement starts at
+/// the default rate.
+#[derive(SystemParam)]
+pub(crate) struct RetiredSceneRate<'w> {
+    tick: Option<Res<'w, lunco_core_runtime::SimTick>>,
+    timeline: Option<ResMut<'w, lunco_core_runtime::SimulationTimeline>>,
+    fixed: Option<ResMut<'w, Time<Fixed>>>,
+}
+
+impl RetiredSceneRate<'_> {
+    fn reset(self) {
+        let (Some(tick), Some(mut timeline), Some(mut fixed)) =
+            (self.tick, self.timeline, self.fixed)
+        else {
+            return;
+        };
+        if timeline.hz().to_bits() == lunco_core_runtime::DEFAULT_SIMULATION_HZ.to_bits() {
+            return;
+        }
+        if let Err(detail) = lunco_core_runtime::set_simulation_rate(
+            &mut timeline,
+            &mut fixed,
+            *tick,
+            lunco_core_runtime::DEFAULT_SIMULATION_HZ,
+        ) {
+            warn!("[time] retired scene kept its simulation rate: {detail}");
+        }
+    }
 }
 
 fn pause_retired_scene(
@@ -973,7 +1042,7 @@ fn apply_time_transport(
 
 /// Rate-scale or seek the celestial child of [`WorldTime`]. The command cannot
 /// re-parent it to wall time or another domain.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetCelestialClock {
     /// Rate relative to the selected parent, bounded to ±100,000×.
     pub scale: Option<f64>,
@@ -1096,7 +1165,7 @@ fn on_set_celestial_clock(
 /// the mission origin and the calendar anchor at the CURRENT tick, so the sim
 /// jumps to that date without a tick discontinuity. Scene-time policy applies
 /// its selected epoch through [`crate::ApplySceneTimeSelection`].
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetMissionEpoch {
     /// Absolute epoch, Julian Date (TDB).
     pub epoch_jd: f64,
@@ -1144,7 +1213,7 @@ pub(crate) struct ApplySceneTimeSelectionParams<'w, 's> {
     resolved: ResMut<'w, ResolvedDomains>,
     last: ResMut<'w, LastClockT>,
     faults: ResMut<'w, lunco_core::RuntimeFaults>,
-    rate: ResMut<'w, lunco_core_runtime::SimulationRate>,
+    timeline: ResMut<'w, lunco_core_runtime::SimulationTimeline>,
     fixed: ResMut<'w, Time<Fixed>>,
     commands: Commands<'w, 's>,
 }
@@ -1166,7 +1235,7 @@ pub(crate) fn on_apply_scene_time_selection(
         mut resolved,
         mut last,
         mut faults,
-        mut rate,
+        mut timeline,
         mut fixed,
         mut commands,
     } = params;
@@ -1200,7 +1269,12 @@ pub(crate) fn on_apply_scene_time_selection(
     }
 
     // The scene's step rate starts at the tick that anchors its mission clock.
-    if let Err(detail) = rate.select(selection.steps_per_second, *tick) {
+    if let Err(detail) = lunco_core_runtime::set_simulation_rate(
+        &mut timeline,
+        &mut fixed,
+        *tick,
+        f64::from(selection.steps_per_second),
+    ) {
         transport.mode = crate::TransportMode::Paused;
         faults.raise(
             "simulation-rate-invalid",
@@ -1211,8 +1285,6 @@ pub(crate) fn on_apply_scene_time_selection(
         bevy::log::error!("[time] {detail}");
         return;
     }
-    fixed.set_timestep(rate.timestep());
-
     let epoch_jd = selection.epoch_jd;
     let source = selection.source;
     scene_time.begin_selection_application(selection);
@@ -1260,7 +1332,7 @@ pub(crate) fn on_apply_scene_time_selection(
     bevy::log::info!(
         "[time] scene epoch {source} installed at SimTick={} JD {epoch_jd:.8}, {} steps per second",
         tick.0,
-        rate.steps_per_second()
+        timeline.hz()
     );
 }
 
@@ -1268,6 +1340,7 @@ register_commands!(
     on_control_animation,
     on_set_simulation_execution_mode,
     on_set_time_transport,
+    on_set_simulation_rate,
     on_set_mission_epoch,
     on_set_celestial_clock
 );
@@ -1486,7 +1559,7 @@ mod tests {
         );
         app.insert_resource(crate::MissionClock::default())
             .insert_resource(lunco_core_runtime::SimTick(11))
-            .init_resource::<lunco_core_runtime::SimulationRate>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .insert_resource(crate::SceneTimeState {
                 transition_id: Some(transition_id),
                 phase: crate::SceneTimePhase::Loading,
@@ -1510,16 +1583,18 @@ mod tests {
                 source: "computer_time",
                 epoch_jd: selected_epoch,
                 warning: None,
-                steps_per_second: lunco_core_runtime::DEFAULT_STEPS_PER_SECOND,
+                steps_per_second: lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32,
             },
         });
 
         let mission = app.world().resource::<crate::MissionClock>();
         assert_eq!(app.world().resource::<lunco_core_runtime::SimTick>().0, 11);
         assert_eq!(mission.anchor.tick0, 11);
-        let rate = app.world().resource::<lunco_core_runtime::SimulationRate>();
-        assert_eq!(mission.epoch_jd(11, rate), selected_epoch);
-        assert_eq!(mission.sim_secs(11, rate), 0.0);
+        let timeline = app
+            .world()
+            .resource::<lunco_core_runtime::SimulationTimeline>();
+        assert_eq!(mission.epoch_jd(11, timeline), selected_epoch);
+        assert_eq!(mission.sim_secs(11, timeline), 0.0);
         assert_eq!(
             app.world().resource::<Time<Fixed>>().elapsed(),
             std::time::Duration::from_secs(3)
@@ -1554,7 +1629,7 @@ mod tests {
             .insert_resource(coordinator)
             .insert_resource(crate::MissionClock::default())
             .insert_resource(lunco_core_runtime::SimTick(0))
-            .init_resource::<lunco_core_runtime::SimulationRate>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .insert_resource(crate::SceneTimeState {
                 transition_id: Some(transition_id),
                 phase: crate::SceneTimePhase::Loading,
@@ -1582,7 +1657,7 @@ mod tests {
                 source: "authored",
                 epoch_jd: 2_461_234.5,
                 warning: None,
-                steps_per_second: lunco_core_runtime::DEFAULT_STEPS_PER_SECOND,
+                steps_per_second: lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32,
             },
         });
         app.update();
@@ -1618,7 +1693,7 @@ mod tests {
             .insert_resource(crate::TimeTransport::default())
             .insert_resource(crate::MissionClock::default())
             .insert_resource(lunco_core_runtime::SimTick(0))
-            .init_resource::<lunco_core_runtime::SimulationRate>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .init_resource::<Time<Fixed>>()
             .insert_resource(lunco_core::RuntimeFaults::default())
             .init_resource::<ResolvedDomains>()
@@ -1633,7 +1708,7 @@ mod tests {
                 source: "authored",
                 epoch_jd: 2_461_234.5,
                 warning: None,
-                steps_per_second: lunco_core_runtime::DEFAULT_STEPS_PER_SECOND,
+                steps_per_second: lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32,
             },
         });
         app.world_mut().trigger(lunco_core::SceneTransitionFailed {
@@ -1990,7 +2065,8 @@ mod tests {
         });
         let mission = crate::MissionClock::anchored(2_451_545.0, 100);
         world.insert_resource(mission);
-        world.init_resource::<lunco_core_runtime::SimulationRate>();
+        let timeline = lunco_core_runtime::SimulationTimeline::default();
+        world.insert_resource(timeline.clone());
         // Presentation views deliberately do not advance during this burst.
         world.insert_resource(WorldTime::default());
         world.insert_resource(ResolvedDomains::default());
@@ -2002,7 +2078,7 @@ mod tests {
                 (celestial, snap(Some(sim), 12.0, 100_000.0, None)),
             ]);
             let roots = RootTimes {
-                sim_secs: mission.sim_secs(tick, &lunco_core_runtime::SimulationRate::default()),
+                sim_secs: mission.sim_secs(tick, &timeline),
                 wall_secs: 999.0,
             };
             let resolved = resolve_clocks(&snapshots, &HashMap::new(), roots, roots, Some(sim));

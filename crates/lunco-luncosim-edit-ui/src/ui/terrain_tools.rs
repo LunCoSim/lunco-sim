@@ -157,7 +157,12 @@ fn terrain_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, tokens: &lunco_theme::
 /// tool's own name, Title-cased. Reading those two is worth doing once the
 /// palette can hold a script result; the arming contract does not change.
 fn script_tools_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, tokens: &lunco_theme::DesignTokens) {
-    let tools = lunco_tools::ui_click_tools();
+    let Some(tools) = ctx
+        .resource::<lunco_tools::ToolRegistry>()
+        .map(lunco_tools::ToolRegistry::ui_click_tools)
+    else {
+        return;
+    };
     if tools.is_empty() {
         return;
     }

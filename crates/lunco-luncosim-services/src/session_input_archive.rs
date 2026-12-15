@@ -41,7 +41,7 @@ struct ArchiveExportCompletions(Arc<Mutex<VecDeque<ArchiveExportCompletion>>>);
 /// `file_stem` is a simple filename stem. The service adds a unique operation
 /// suffix and `.lcsin`, and writes only under the application session-captures
 /// directory.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ExportSessionInputCapture {
     /// Filename stem containing only ASCII letters, digits, `_`, or `-`.
     pub file_stem: String,

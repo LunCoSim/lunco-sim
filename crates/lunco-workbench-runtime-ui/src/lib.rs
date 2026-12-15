@@ -235,7 +235,7 @@ mod runtime_ui_scroll_axis_tests {
 
 /// Set or patch a Twin-authored HTML form's current values. Values are strings
 /// at the form boundary; Twin policy owns domain parsing and validation.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetRuntimeUiFormValues {
     pub form_id: String,
     pub values: BTreeMap<String, String>,
@@ -244,7 +244,7 @@ pub struct SetRuntimeUiFormValues {
 /// Publish keyed rows from the active Twin's presentation policy. A declared
 /// data source can feed a native dropdown without creating a hidden HUI list;
 /// collection sources use the same rows for their authored HUI host.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetRuntimeUiDataSource {
     pub namespace: String,
     pub source: String,
@@ -252,20 +252,20 @@ pub struct SetRuntimeUiDataSource {
 }
 
 /// Set the inline status text for a Twin-authored HTML form.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetRuntimeUiFormStatus {
     pub form_id: String,
     pub status: String,
 }
 
 /// Read Twin-scoped form values for runtime integration tests and diagnostics.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct InspectRuntimeUiForm {
     pub form_id: String,
 }
 
 /// Set whether a dismissible HUD in the current scene may be displayed.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetRuntimeHudVisibility {
     /// Surface id from InspectRuntimeHuds.
     pub id: String,
@@ -274,7 +274,7 @@ pub struct SetRuntimeHudVisibility {
 }
 
 /// Inspect user permission, current eligibility and actual retained HUD visibility.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct InspectRuntimeHuds {}
 
 /// Origin lifetime of semantic UI input. A deferred event cannot acquire the
@@ -3742,10 +3742,11 @@ fn update_runtime_ui_recording_contract(
     gates: Option<Res<RuntimeUiGates>>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     mut contract: ResMut<RuntimeUiRecordingContract>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let recording_active = recording.is_some_and(|state| state.active);
     let manifest_id = manifest_state.applied;
-    let hook_generation = lunco_hooks::generation();
+    let hook_generation = hooks.generation();
     if contract.manifest_id == manifest_id
         && contract.exposure_revision == exposures.revision
         && contract.hook_generation == hook_generation
@@ -3800,7 +3801,7 @@ fn update_runtime_ui_recording_contract(
         ("recording_active", HookValue::Bool(true)),
     ]);
 
-    let result = lunco_hooks::invoke_with_context(
+    let result = hooks.invoke_with_context(
         "runtime.ui.recording",
         &[facts],
         runtime_ui_recording_context(&time),
@@ -3894,6 +3895,7 @@ fn report_runtime_ui_mount_readiness(
     exposures: Res<EngineExposures>,
     roots: Query<(&RuntimeUiSurface, &Visibility, Option<&ComputedNode>)>,
     readiness: Option<ResMut<lunco_readiness::presentation::PresentationReadiness>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     use lunco_readiness::presentation::kinds::UI_MOUNT;
     let Some(mut readiness) = readiness else {
@@ -3925,6 +3927,7 @@ fn report_runtime_ui_mount_readiness(
     } else {
         waiting.sort();
         readiness.report(
+            &hooks,
             UI_MOUNT,
             RUNTIME_UI_READINESS_LABEL,
             &format!("not yet mounted: {}", waiting.join(", ")),
@@ -4427,7 +4430,7 @@ fn sync_runtime_ui_manifest(
     server: Res<AssetServer>,
     mut functions: HtmlFunctions,
     mut surface_layouts: ResMut<RuntimeSurfaceLayouts>,
-    mut faults: ResMut<lunco_core::RuntimeFaults>,
+    mut faults: ResMut<lunco_core::PresentationFaults>,
 ) {
     let selected = workspace.as_ref().and_then(|w| w.active_twin);
     if state.applied == Some(state.revision) && state.selected == selected {
@@ -7949,7 +7952,6 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::picking::pointer::{Location, PointerId};
     use lunco_workbench_core::scene_pick::EguiPointerState;
-    use std::sync::Once;
 
     struct TestRuntimeUiRecordingPolicy;
 
@@ -7993,22 +7995,19 @@ mod tests {
         }
     }
 
-    fn install_runtime_ui_recording_test_policy() {
-        static INSTALLED: Once = Once::new();
-        INSTALLED.call_once(|| {
-            lunco_hooks::register(lunco_hooks::RegisteredHook {
+    fn install_runtime_ui_recording_test_policy(app: &mut App) {
+        app.world_mut()
+            .get_resource_or_init::<lunco_hooks::HookRegistry>()
+            .register(lunco_hooks::RegisteredHook {
                 id: "runtime.ui.recording".into(),
                 backend: "test".into(),
                 deterministic: false,
                 hook: std::sync::Arc::new(TestRuntimeUiRecordingPolicy),
             });
-        });
     }
 
     #[test]
     fn runtime_ui_recording_policy_receives_owner_ui_context() {
-        install_runtime_ui_recording_test_policy();
-
         let manifest: RuntimeUiManifest = serde_json::from_str(
             r#"{
                 "kind": "lunco.runtime-ui-manifest.v1",
@@ -8027,6 +8026,7 @@ mod tests {
         exposures.writer("capture-surface").visible(true);
 
         let mut app = App::new();
+        install_runtime_ui_recording_test_policy(&mut app);
         app.insert_resource(Time::<Real>::default())
             .insert_resource(exposures)
             .insert_resource(RuntimeUiManifestState {
@@ -8114,7 +8114,6 @@ mod tests {
 
     #[test]
     fn recording_candidates_follow_perspective_without_an_exposure_change() {
-        install_runtime_ui_recording_test_policy();
         let manifest: RuntimeUiManifest = serde_json::from_str(
             r#"{"surfaces":[{
                 "id":"capture", "namespace":"capture-surface",
@@ -8137,6 +8136,7 @@ mod tests {
             vec![],
         );
         let mut app = App::new();
+        install_runtime_ui_recording_test_policy(&mut app);
         app.insert_resource(Time::<Real>::default())
             .insert_resource(exposures)
             .insert_resource(layout)

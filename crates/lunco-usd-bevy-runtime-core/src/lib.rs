@@ -25,7 +25,12 @@ mod native_references;
 pub mod scene;
 pub use scene_runtime::SceneSourceRepairReady;
 mod scene_runtime;
+mod stage_replay;
 mod twin_projection;
+pub use stage_replay::{
+    StageEditLog, UsdStageChangeProjectionSet, UsdStageReplayPlugin, replace_stage,
+    replay_stage_op, replays_without_document,
+};
 
 pub use scene_runtime::OpenTwinScene;
 
@@ -48,8 +53,6 @@ impl Plugin for UsdSceneRuntimePlugin {
         ));
         app.init_resource::<lunco_core::RuntimeFaults>();
         app.init_resource::<lunco_usd_core::commands::EmptyViewportReason>();
-        app.add_message::<lunco_usd_bevy_scene::UsdSceneProjectionReset>();
-        app.add_message::<lunco_usd_bevy_scene::UsdSceneChangeBatch>();
         scene::install_scene_lifecycle(app);
         app.add_observer(scene::on_scene_transition_intent);
         app.add_observer(scene_runtime::execute_admitted_restart_scene);
@@ -74,20 +77,11 @@ impl Plugin for UsdSceneRuntimePlugin {
         app.init_resource::<twin_projection::PendingDependentStageRefreshes>();
         app.init_resource::<lunco_usd_bevy_twin::TwinProjectionWake>();
         app.add_observer(twin_projection::wake_twin_projection_on_document_changed);
-        app.init_resource::<live_consume::LiveTransformEditHints>();
         app.init_resource::<twin_projection::ReferenceLayerInputs>();
         app.init_resource::<twin_projection::PendingDocumentProjectionAdmissions>();
-        app.init_resource::<lunco_core_runtime::SimulationProgress>();
         #[cfg(not(target_arch = "wasm32"))]
         dataset_requirements::install(app);
-        use lunco_core::AppSceneExt;
-        app.init_resource::<live_consume::PendingStageProjections>();
-        app.init_scene_resource::<UsdProjectionVisuals>();
-        app.add_systems(bevy::prelude::Last, live_consume::settle_projection_visuals);
-        app.init_resource::<native_assets::PendingNativeAssetPaths>();
-        if !app.is_plugin_added::<lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin>() {
-            app.add_plugins(lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin);
-        }
+        app.add_plugins(UsdStageReplayPlugin);
         app.add_systems(
             bevy::prelude::PreUpdate,
             (
@@ -99,10 +93,25 @@ impl Plugin for UsdSceneRuntimePlugin {
                 twin_projection::sync_stage_dependency_diagnostics,
                 twin_projection::mark_reference_layer_inputs,
                 native_references::advance.run_if(twin_projection::native_reference_inputs_ready),
-                live_consume::project_stage_changes,
-                scene_runtime::drain_pending_scene_restart,
             )
                 .chain()
+                .before(UsdStageChangeProjectionSet)
+                .in_set(lunco_core::RuntimeCycleSet::Lifecycle)
+                .run_if(
+                    bevy::ecs::schedule::common_conditions::resource_exists::<
+                        bevy::asset::AssetServer,
+                    >,
+                )
+                .run_if(
+                    bevy::ecs::schedule::common_conditions::resource_exists::<
+                        bevy::asset::Assets<lunco_usd_bevy_stage::source::UsdSourceBytes>,
+                    >,
+                ),
+        );
+        app.add_systems(
+            bevy::prelude::PreUpdate,
+            scene_runtime::drain_pending_scene_restart
+                .after(UsdStageChangeProjectionSet)
                 .in_set(lunco_core::RuntimeCycleSet::Lifecycle)
                 .run_if(
                     bevy::ecs::schedule::common_conditions::resource_exists::<

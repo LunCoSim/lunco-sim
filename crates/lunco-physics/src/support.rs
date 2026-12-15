@@ -6,7 +6,7 @@
 //! support geometry. It publishes that geometry here instead of making the
 //! terrain know about the model that produced it.
 
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 
 /// The terrain material for a streamed tile is owned by this surface entity.
@@ -311,6 +311,7 @@ pub fn physics_initialization_facts(
 /// capability. Policies return `"accept"`, `"pause"`, or `"reject"`;
 /// rejection and malformed or unavailable policy results remain held errors.
 pub fn evaluate_initialization_policy(
+    hooks: &lunco_hooks::HookRegistry,
     policy: &PhysicsInitializationPolicy,
     facts: lunco_hooks::HookValue,
     context: Result<lunco_core::RuntimeExecutionContext, String>,
@@ -338,7 +339,7 @@ pub fn evaluate_initialization_policy(
                 .to_string(),
         );
     }
-    let Some(hook) = lunco_hooks::get(&hook_id) else {
+    let Some(hook) = hooks.get(&hook_id) else {
         return Err(format!(
             "initialization policy `{}` is selected but hook `{hook_id}` is not registered",
             policy.0
@@ -350,7 +351,7 @@ pub fn evaluate_initialization_policy(
             policy.0
         ));
     }
-    let decision = match lunco_hooks::invoke_with_context(hook_id, &[facts], context) {
+    let decision = match hooks.invoke_with_context(hook_id, &[facts], context) {
         None => {
             return Err(format!(
                 "initialization policy `{}` became unavailable before invocation",
@@ -449,6 +450,24 @@ pub struct PhysicsWheelContact {
     pub ray_max_distance_m: f64,
     /// Fixed-step sample at which this snapshot was published.
     pub sample_tick: u64,
+}
+
+/// Mechanical state of one raycast wheel's axle at the end of a fixed tick.
+///
+/// A raycast wheel has no rigid body, so its roll, steering and suspension
+/// travel are not carried by any body pose. The mobility owner publishes them
+/// here once per tick; the simulation snapshot carries them to every World
+/// that presents the wheel.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct PhysicsWheelAxle {
+    /// Steering rotation of the wheel frame about its authored heading axis.
+    pub heading: DQuat,
+    /// Roll angle about the authored axle, radians, wrapped to `[0, 2π)`.
+    pub roll_angle: f64,
+    /// Roll rate about the authored axle, rad/s; positive is forward roll.
+    pub roll_rate: f64,
+    /// Hub displacement along the suspension axis from the unloaded mount, m.
+    pub travel: f64,
 }
 
 /// The effective collider exclusion set used by one raycast wheel.

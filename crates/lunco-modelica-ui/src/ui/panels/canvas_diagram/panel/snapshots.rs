@@ -51,7 +51,7 @@ pub(crate) fn stash_snapshots(
         // series in `SignalRegistry` (published by
         // `drain_pending_handles`), keeping the lookup uniform
         // — `(entity, path) → samples` — across live and historical.
-        if let Some(playback) = ctx.resource::<lunco_modelica_runner::PlaybackEntities>() {
+        if let Some(playback) = ctx.resource::<crate::ui::core_observers::PlaybackEntities>() {
             for (d, e) in &playback.0 {
                 doc_to_entity.insert(d.raw(), *e);
             }
@@ -166,7 +166,7 @@ fn seed_state_from_latest_experiment(
     doc_id: lunco_doc::DocumentId,
 ) {
     use lunco_experiments::ExperimentRegistry;
-    let twin = crate::ui::doc_pin::twin_id_for_doc(doc_id);
+    let twin = lunco_modelica_core::sim_target::twin_id_for_doc(doc_id);
     let active_plot = ctx
         .resource::<lunco_experiments_ui::ActivePlot>()
         .copied()

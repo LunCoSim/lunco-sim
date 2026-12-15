@@ -14,7 +14,7 @@ use lunco_scripting_rhai_runtime::commands::RunScenario;
 use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
 use lunco_workbench_widgets::UiIcon;
 
-use crate::SaveScenario;
+use lunco_luncosim_runtime::SaveScenario;
 
 /// One draft belongs to an exact runtime script and entity lease.
 #[derive(Default)]
@@ -80,17 +80,18 @@ pub(crate) fn apply_editor_action(action: On<BehaviourEditorAction>, mut command
                 None,
             );
         }
-        let applying = submitted.is_none()
-            && matches!(
-                world.resource::<lunco_core::CommandResults>().get(id),
-                Some(lunco_core::CommandOutcome::Pending)
-            );
+        // A command the simulation runs reports `Pending` here and its
+        // outcome later; the draft tracks it until then.
+        let in_flight = matches!(
+            world.resource::<lunco_core::CommandResults>().get(id),
+            Some(lunco_core::CommandOutcome::Pending)
+        );
         let error = match world.resource::<lunco_core::CommandResults>().get(id) {
             Some(lunco_core::CommandOutcome::Failed(message)) => Some(message.clone()),
             Some(lunco_core::CommandOutcome::Rejected(reason)) => Some(reason.to_string()),
-            Some(lunco_core::CommandOutcome::Succeeded(_)) => None,
-            Some(lunco_core::CommandOutcome::Pending) if applying => None,
-            _ => Some("Behaviour command did not report its admission result".into()),
+            Some(lunco_core::CommandOutcome::Succeeded(_))
+            | Some(lunco_core::CommandOutcome::Pending) => None,
+            None => Some("Behaviour command did not report its admission result".into()),
         };
         if let Some(draft) = world
             .resource_mut::<RhaiEditorVm>()
@@ -98,7 +99,7 @@ pub(crate) fn apply_editor_action(action: On<BehaviourEditorAction>, mut command
             .get_mut(&(target, document))
         {
             draft.error = error;
-            if applying {
+            if in_flight {
                 draft.pending_apply = Some(id);
             }
             if let Some(source) = submitted.filter(|_| draft.error.is_none()) {
@@ -523,6 +524,10 @@ fn line_col_to_char_offset(text: &str, line: u32, column: u32) -> usize {
 /// Read-only projection for automation and accessibility diagnostics of editor state.
 struct InspectBehaviourEditor;
 impl lunco_api::ApiQueryProvider for InspectBehaviourEditor {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectBehaviourEditor"
     }

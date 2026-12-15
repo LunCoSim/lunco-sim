@@ -22,6 +22,10 @@ ownership, lifecycle, and production acceptance.
 - [`open-model-authoring-ux-gaps.md`](open-model-authoring-ux-gaps.md) —
   current generic UX and runtime-evidence backlog derived from vehicle modeling
   and live simulation; it does not propose vehicle-specific core APIs.
+- [`open-simulation-environment-and-signal-mirroring.md`](open-simulation-environment-and-signal-mirroring.md) —
+  simulation-owned illumination with occlusion by every collider (craters, a
+  rover behind another object), future thermal radiation, and on-demand
+  per-body kinematics recording.
 - [`open-200fps-performance-handover.md`](open-200fps-performance-handover.md) —
   the Apollo High-quality frame loop is below the stable 200 FPS target; the
   handover records the Tracy evidence and owner-first optimization plan.

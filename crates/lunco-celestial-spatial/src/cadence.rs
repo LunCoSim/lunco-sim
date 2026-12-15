@@ -94,7 +94,7 @@ impl SettingsSection for CelestialCadenceSettings {
 /// client or language). It is not persisted; the Settings menu owns the
 /// saved preference. A scene test uses it to run under the production budget,
 /// since the scene runner otherwise solves every frame.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct SetCelestialCadence {
     /// Allowed angular error in degrees; finite and greater than zero.
     pub tolerance_deg: f64,

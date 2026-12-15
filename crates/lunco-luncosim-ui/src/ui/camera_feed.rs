@@ -23,17 +23,17 @@ use lunco_workbench_state::{
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Open live image controls. Omitted source follows the selected main camera.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ShowCameraImageSettings {
     pub source: Option<GlobalEntityId>,
 }
 /// Inspect the camera HUD windows actually drawn during the last UI pass.
-#[Command(default)]
+#[Command(default, window)]
 pub struct InspectCameraHudWindows {}
 
 /// Choose the one perspective that shows a camera view's window. A view with no
 /// choice belongs to the View perspective.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetCameraHudPerspective {
     pub feed: u64,
     pub perspective: String,
@@ -490,7 +490,7 @@ fn graph_view_sources_readiness(
                     signal.signal
                 ));
             }
-            Some(lunco_viz::SignalType::Scalar) if signals.scalar_history(&source).is_some() => {}
+            Some(lunco_viz::SignalType::Scalar) if signals.has_scalar_history(&source) => {}
             Some(lunco_viz::SignalType::Scalar) => {
                 return GraphViewSourcesReadiness::Waiting;
             }

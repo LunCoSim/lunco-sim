@@ -37,8 +37,8 @@ fn on_tick(me, ctx) {
     let id = find(PATH);
     if id < 0 { return; }
     track_entity_read(id);
-    if get(id, "Mesh3d") == () { return; }
-    let prim = query("QueryUsdPrim", #{doc_id: this.doc, path: PATH, attrs: ["size"]});
+    let prim = query("QueryUsdPrim", #{doc_id: this.doc, path: PATH, attrs: ["size"], topology: true});
+    if prim.topology.binding.state != "projected" { return; }
     this.done = true;
     report_verdict([
         t_true(prim != () && prim.ok != false && prim.attrs.size == 3.0,

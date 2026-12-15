@@ -77,6 +77,11 @@ def Xform "Rucheyok" (
             doc = "Structure mass, kg. The rover body takes its mass, centre and inertia from its parts: this structure plus the battery, motors, gearboxes and any mounted array, 800 kg in the default configuration."
         )
         bool physics:collisionEnabled = true
+        def Xform "Trim" (
+            prepend references = @lunco://components/mobility/chassis/box_trim.usda@</ChassisTrim>
+        )
+        {
+        }
     }
     def Xform "SolarPanel" (
         prepend references = @lunco://components/power/solar_panel.usda@</SolarPanel>
@@ -372,5 +377,12 @@ def Xform "Rucheyok" (
     {
         double inputs:speed
         double inputs:speed.connect = </Rucheyok.inputs:shaft_speed_RR>
+    }
+    def Xform "AftServicePack" (
+        prepend references = @lunco://components/mobility/chassis/aft_service_pack.usda@</AftServicePack>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.15, 1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 }

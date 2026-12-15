@@ -76,7 +76,7 @@ impl ImageryProduct {
 /// (`twin_address("twin:/…")` in Rhai), which must belong to an open Twin. Each must lie on the terrain's body: a WGS84
 /// source needs a terrain whose DEM declares `WGS84`, and a spherical source
 /// must share the terrain's sphere. A prim target is on the site anchor's body.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct SetTerrainImagery {
     /// Prim to drape instead of the DEM terrains: a mesh (or a prim with one
     /// generated mesh child) carrying a shader material that declares the
@@ -115,7 +115,7 @@ pub struct SetTerrainImagery {
 
 /// Remove every runtime imagery drape, on terrains and prims, restoring the
 /// authored material.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ClearTerrainImagery {}
 
 /// A validated imagery request.
@@ -763,6 +763,10 @@ fn colour(product: ImageryProduct, value: f64, range: [f64; 2]) -> [u8; 4] {
 pub struct TerrainImageryProvider;
 
 impl ApiQueryProvider for TerrainImageryProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "TerrainImagery"
     }

@@ -8,7 +8,7 @@ use lunco_modelica_ast::pretty::ConnectEquation;
 use lunco_modelica_document::ModelicaOp;
 
 /// Add a `connect(a.p, b.q)` equation to a class.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ConnectComponents {
     pub doc_id: DocumentId,
     pub class: String,
@@ -96,7 +96,7 @@ pub fn on_connect_components(trigger: On<ConnectComponents>, mut commands: Comma
 /// Delete the `connect(from, to)` equation joining two component ports. The
 /// inverse of `ConnectComponents`; a connection that isn't there is a logged
 /// no-op.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct DisconnectComponents {
     /// Document to edit; unassigned (`0` over the API) = active.
     pub doc_id: DocumentId,

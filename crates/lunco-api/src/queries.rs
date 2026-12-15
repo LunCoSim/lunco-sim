@@ -8,6 +8,8 @@ use lunco_engineering_values::{Unit, UnitReference, UnitScaleExactness};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub use lunco_core::WorldOwner;
+
 pub mod ports;
 pub use ports::{ReadActuatorStatusProvider, ReadPortsBatchProvider};
 pub mod modelica;
@@ -88,6 +90,10 @@ pub enum SimulationQueryReadScope {
 pub trait ApiQueryProvider: Send + Sync + 'static {
     /// Stable name matched against the command field of `ExecuteCommand`.
     fn name(&self) -> &'static str;
+
+    /// The World that executes this query. Simulation queries read causal
+    /// state at a tick boundary; window queries read presentation state.
+    fn owner(&self) -> WorldOwner;
 
     /// Machine-readable input and response contract for API schema discovery.
     /// Providers that have not declared one remain discoverable by name, with
@@ -186,7 +192,12 @@ pub fn execute_query_response(
     world: &World,
     params: &ApiValue,
 ) -> ApiResponse {
-    match provider.execute(world, params) {
+    query_result_response(provider.execute(world, params))
+}
+
+/// Adapt a provider result, local or routed, to the typed API response.
+pub fn query_result_response(result: ApiQueryResult) -> ApiResponse {
+    match result {
         Ok(value) => ApiResponse::Ok { data: value },
         Err(error) => ApiResponse::error(error.code, error.message),
     }
@@ -462,6 +473,10 @@ pub(crate) fn read_entity_ports(
 }
 
 impl ApiQueryProvider for ReadPortsProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadPorts"
     }
@@ -563,12 +578,19 @@ impl ApiQueryProvider for ReadPortsProvider {
 /// params: none · returns:
 /// `application_available` is true when this request reaches the application
 /// command/query loop, including while simulation is waiting or faulted.
+/// `presentation_fault` is the first presentation-owned fault; it never holds
+/// readiness or simulation.
 /// `{ application_available, ready, world_hold, faulted, fault: {kind, subject, detail} | null,
+///    presentation_fault: {kind, subject, detail} | null,
 ///    preparation_held, preparation: [reason],
 ///    presentation: [{kind, label, detail}], degraded: [{kind, label, detail}],
 ///    readiness_tracked, pending_count, pending: [{kind, subject, label, elapsed_s, action}] }`
 pub struct ReadinessProvider;
 impl ApiQueryProvider for ReadinessProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "GetReadiness"
     }
@@ -578,6 +600,9 @@ impl ApiQueryProvider for ReadinessProvider {
         let registry = world.get_resource::<ReadinessRegistry>();
         let fault = world
             .get_resource::<lunco_core::RuntimeFaults>()
+            .and_then(|faults| faults.first.as_ref());
+        let presentation_fault = world
+            .get_resource::<lunco_core::PresentationFaults>()
             .and_then(|faults| faults.first.as_ref());
         let world_hold = world
             .get_resource::<ReadinessState>()
@@ -655,19 +680,22 @@ impl ApiQueryProvider for ReadinessProvider {
             && !world_hold
             && preparation.is_empty()
             && fault.is_none();
-        let fault = fault.map(|fault| {
+        let fault_value = |fault: &lunco_core::RuntimeFault| {
             ApiValue::map([
                 ("kind", ApiValue::str(fault.kind)),
                 ("subject", ApiValue::str(fault.subject.clone())),
                 ("detail", ApiValue::str(fault.detail.clone())),
             ])
-        });
+        };
+        let fault = fault.map(fault_value);
+        let presentation_fault = presentation_fault.map(fault_value);
         Ok(Some(ApiValue::map([
             ("application_available", ApiValue::Bool(true)),
             ("ready", ApiValue::Bool(ready)),
             ("world_hold", ApiValue::Bool(world_hold)),
             ("faulted", ApiValue::Bool(fault.is_some())),
             ("fault", fault.into_api_value()),
+            ("presentation_fault", presentation_fault.into_api_value()),
             ("preparation_held", ApiValue::Bool(!preparation.is_empty())),
             ("preparation", ApiValue::Array(preparation)),
             ("presentation", ApiValue::Array(presentation)),
@@ -684,6 +712,10 @@ impl ApiQueryProvider for ReadinessProvider {
 pub struct ReadSessionInputStreamProvider;
 
 impl ApiQueryProvider for ReadSessionInputStreamProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadSessionInputStream"
     }
@@ -743,6 +775,10 @@ impl ApiQueryProvider for ReadSessionInputStreamProvider {
 pub struct ReadSessionInputArchiveExportProvider;
 
 impl ApiQueryProvider for ReadSessionInputArchiveExportProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ReadSessionInputArchiveExport"
     }
@@ -810,8 +846,15 @@ impl ApiQueryProvider for ReadSessionInputArchiveExportProvider {
 /// client can poll this query and skip rebuilding its view when the revision is
 /// unchanged. The optional filter avoids serializing unrelated surfaces for a
 /// narrow consumer while retaining one generic API contract.
+///
+/// The registry is presentation state: a window World that registers this
+/// provider serves it with the surfaces it mirrors and those it publishes.
 pub struct ReadExposuresProvider;
 impl ApiQueryProvider for ReadExposuresProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "ReadExposures"
     }

@@ -24,7 +24,7 @@
 //!   scalar port. Physical steering is an ordinary revolute joint, so its angle
 //!   is shown by the same generic joint row.
 
-use avian3d::prelude::{AngularVelocity, RevoluteJoint, Rotation};
+use avian3d::prelude::RevoluteJoint;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use lunco_mobility::WheelRaycast;
@@ -165,7 +165,8 @@ pub fn populate_joint_state_view(
     q_catalog_id: Query<&lunco_core::CatalogEntryId>,
     q_joints: Query<(Entity, &RevoluteJoint, Option<&JointTorqueActuator>)>,
     q_wheels: Query<(Entity, &WheelRaycast)>,
-    q_bodies: Query<(&Rotation, &AngularVelocity)>,
+    q_ids: Query<&lunco_core::GlobalEntityId>,
+    snapshots: Res<lunco_physics::snapshot::SimSnapshots>,
     q_ports: Query<&Port>,
 ) {
     let Some(selected) = selection.primary() else {
@@ -189,18 +190,18 @@ pub fn populate_joint_state_view(
         if root_of(joint.body2, &q_child_of) != root && root_of(joint_entity, &q_child_of) != root {
             continue;
         }
-        let (Ok((rot1, av1)), Ok((rot2, av2))) =
-            (q_bodies.get(joint.body1), q_bodies.get(joint.body2))
-        else {
+        // Body state comes from the completed-tick snapshot.
+        let body = |entity| q_ids.get(entity).ok().and_then(|id| snapshots.body(*id));
+        let (Some(body1), Some(body2)) = (body(joint.body1), body(joint.body2)) else {
             continue;
         };
 
         let Some((angle, axis_world)) =
-            lunco_physics::joint::revolute_coordinate(joint, rot1.0.as_dquat(), rot2.0.as_dquat())
+            lunco_physics::joint::revolute_coordinate(joint, body1.rotation, body2.rotation)
         else {
             continue;
         };
-        let omega = (av2.0 - av1.0).as_dvec3().dot(axis_world);
+        let omega = (body2.angular_velocity - body1.angular_velocity).dot(axis_world);
 
         // Ordinary authored angle drives use Avian's AngularMotor. Wheel
         // joints are owned by the solved scalar torque boundary instead.

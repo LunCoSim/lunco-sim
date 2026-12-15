@@ -11,11 +11,12 @@ const COMMUNICATION_PERIOD_ATTR: &str = "lunco:program:communicationPeriod";
 
 /// Aggregate member communication periods for one generated Modelica solver.
 ///
-/// Authored periods are compared in seconds, within the tolerance a whole
-/// number of ticks is checked with; an omitted period (every master tick) is
-/// its own schedule. A generated wrapper has one scheduler; silently selecting
-/// one member's period would make the other member's authored policy false, so
-/// mixed periods are a terminal projection error.
+/// Periods are compared within the communication tolerance rather than by raw
+/// floating-point spelling, so `0.1` and six default ticks describe the same
+/// schedule. An omitted period (every tick) differs from every authored one.
+/// A generated wrapper has one scheduler; silently
+/// selecting one member's period would make the other member's authored policy
+/// false, so mixed periods are a terminal projection error.
 pub(super) fn aggregate_communication_periods<I>(
     periods: I,
 ) -> Result<Option<f64>, Vec<DomainProjectionError>>
@@ -40,18 +41,13 @@ where
             }
         };
         if let Some((selected_path, selected_period)) = &selected {
-            let same = match (period, *selected_period) {
-                (None, None) => true,
-                (Some(a), Some(b)) => (a - b).abs() <= SAME_PERIOD_EPS_S,
-                _ => false,
-            };
-            if !same {
+            if !lunco_modelica_runtime::same_communication_period(*selected_period, period) {
                 errors.push(DomainProjectionError {
                     path: format!("{path}.{COMMUNICATION_PERIOD_ATTR}"),
                     message: format!(
                         "communication period {} conflicts with {} at {selected_path}.{COMMUNICATION_PERIOD_ATTR}; one generated Modelica solver cannot honor mixed member schedules",
-                        describe(period),
-                        describe(*selected_period)
+                        describe_period(period),
+                        describe_period(*selected_period),
                     ),
                 });
             }
@@ -63,6 +59,13 @@ where
         return Err(errors);
     }
     Ok(selected.and_then(|(_, period)| period))
+}
+
+fn describe_period(period: Option<f64>) -> String {
+    period.map_or_else(
+        || "every tick (omitted)".to_owned(),
+        |secs| format!("{secs:.9}s"),
+    )
 }
 
 fn network_communication_period(

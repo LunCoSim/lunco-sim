@@ -140,21 +140,21 @@ impl RuntimeUiValues {
 
 /// Set typed screen values on one runtime surface namespace of the active
 /// Twin. Values are patched: names not given keep their value.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetRuntimeUiValues {
     pub namespace: String,
     pub values: BTreeMap<String, RuntimeUiValue>,
 }
 
 /// Remove screen values from a namespace; empty `names` removes all of them.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct ClearRuntimeUiValues {
     pub namespace: String,
     pub names: Vec<String>,
 }
 
 /// Read the active Twin's screen values on a namespace, typed.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct InspectRuntimeUiValues {
     pub namespace: String,
 }

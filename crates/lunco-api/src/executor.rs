@@ -99,6 +99,7 @@ pub fn api_request_observer(
     registry: Res<ApiEntityRegistry>,
     query_registry: Res<ApiQueryRegistry>,
     visibility: Res<ApiVisibility>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     type_registry: Res<AppTypeRegistry>,
     mut subscriptions: ResMut<TelemetrySubscriptions>,
     q_meta: Query<(
@@ -109,6 +110,7 @@ pub fn api_request_observer(
         Option<&CelestialBody>,
         Option<&lunco_core::UsdPrimKind>,
     )>,
+    route: Option<Res<crate::route::CommandRoute>>,
 ) {
     let req = trigger.event();
     let correlation_id = req.correlation_id;
@@ -122,9 +124,11 @@ pub fn api_request_observer(
             &registry,
             &query_registry,
             &visibility,
+            &hooks,
             &type_reg,
             &mut subscriptions,
             &q_meta,
+            route.as_deref(),
             correlation_id,
         )
     };
@@ -474,6 +478,7 @@ pub fn api_command_dispatcher(
     mut commands: Commands,
     type_registry: Res<AppTypeRegistry>,
     registry: Res<ApiEntityRegistry>,
+    route: Option<Res<crate::route::CommandRoute>>,
 ) {
     let event = trigger.event();
     let type_reg = type_registry.read();
@@ -484,6 +489,14 @@ pub fn api_command_dispatcher(
     let registration = match find_api_command(&type_reg, &event.command, None) {
         Ok(registration) => registration,
         Err(error) => {
+            if route
+                .as_deref()
+                .is_some_and(|route| route.routes_window_command(&event.command))
+            {
+                let event = event.clone();
+                commands.queue(move |world: &mut World| crate::route::route_command(world, event));
+                return;
+            }
             let message = error.message(&event.command);
             warn!("[lunco-api] {message}");
             let id = event.id;
@@ -494,6 +507,27 @@ pub fn api_command_dispatcher(
             return;
         }
     };
+
+    // A command the other World runs crosses the route; it is validated there.
+    if let Some(route) = route.as_deref() {
+        match route.routes(&event.command, crate::route::command_owner(registration)) {
+            Ok(false) => {}
+            Ok(true) => {
+                let event = event.clone();
+                commands.queue(move |world: &mut World| crate::route::route_command(world, event));
+                return;
+            }
+            Err(message) => {
+                warn!("[lunco-api] {message}");
+                let id = event.id;
+                let correlation_id = event.correlation_id;
+                commands.queue(move |world: &mut World| {
+                    record_rejected_command(world, id, message, correlation_id);
+                });
+                return;
+            }
+        }
+    }
 
     // 2. Resolve typed entity identities, then deserialize the typed value into
     // the reflected command. Internal command events do not use JSON.
@@ -1103,6 +1137,7 @@ fn execute_request(
     registry: &ApiEntityRegistry,
     query_registry: &ApiQueryRegistry,
     visibility: &ApiVisibility,
+    hooks: &lunco_hooks::HookRegistry,
     type_registry: &TypeRegistry,
     subscriptions: &mut TelemetrySubscriptions,
     q_meta: &Query<(
@@ -1113,6 +1148,7 @@ fn execute_request(
         Option<&CelestialBody>,
         Option<&lunco_core::UsdPrimKind>,
     )>,
+    route: Option<&crate::route::CommandRoute>,
     correlation_id: u64,
 ) -> Option<ApiResponse> {
     match request {
@@ -1147,7 +1183,10 @@ fn execute_request(
                     ));
                 }
             };
-            let is_public_command = registration.is_some();
+            // A window-owned command this World has no type for is still a
+            // command: the dispatcher routes it, and the window validates it.
+            let is_public_command = registration.is_some()
+                || route.is_some_and(|route| route.routes_window_command(command));
 
             // Query registry — read-only endpoints that return data. Domain
             // crates register providers via `ApiQueryRegistry::register`. The
@@ -1155,6 +1194,30 @@ fn execute_request(
             // fired back via `ApiResponseEvent`
             // when the queue flushes.
             if !is_public_command {
+                // A query the other World serves crosses the route and is
+                // answered on this request's correlation.
+                let provider_owner = query_registry.get(command).map(|provider| provider.owner());
+                match route.map_or(Ok(false), |route| {
+                    route.routes_query(command, provider_owner)
+                }) {
+                    Err(message) => {
+                        return Some(ApiResponse::error(ApiErrorCode::CommandRejected, message));
+                    }
+                    Ok(true) => {
+                        let name = command.clone();
+                        let typed_params = params.clone();
+                        commands.queue(move |world: &mut World| {
+                            crate::route::route_query(
+                                world,
+                                &name,
+                                typed_params,
+                                crate::route::QueryCaller::Transport(correlation_id),
+                            );
+                        });
+                        return None;
+                    }
+                    Ok(false) => {}
+                }
                 if let Some(provider) = query_registry.get(command) {
                     let typed_params = params.clone();
                     commands.queue(move |world: &mut World| {
@@ -1244,13 +1307,24 @@ fn execute_request(
             ])))
         }
         ApiRequest::DiscoverSchema => {
-            let cmds = discover_commands(type_registry, Some(visibility));
-            let queries = discover_queries(Some(query_registry));
-            let hooks = discover_hooks();
+            let mut cmds = discover_commands(type_registry, Some(visibility));
+            let mut queries = discover_queries(Some(query_registry));
+            // A two-World host lists the window World's contracts too: they
+            // are called through this API and routed to it.
+            if let Some((window_cmds, window_queries)) =
+                route.and_then(crate::route::CommandRoute::window_schema)
+            {
+                cmds.extend(window_cmds.iter().cloned());
+                cmds.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+                cmds.dedup_by(|a, b| a.name == b.name);
+                queries.extend(window_queries.iter().cloned());
+                queries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+                queries.dedup_by(|a, b| a.name == b.name);
+            }
             match api_value_from_serializable(&ApiSchema {
                 commands: cmds,
                 queries,
-                hooks,
+                hooks: discover_hooks(hooks),
             }) {
                 Ok(schema) => Some(ApiResponse::ok(schema)),
                 Err(error) => Some(ApiResponse::error(
@@ -1297,6 +1371,7 @@ pub struct ApiExecutorPlugin;
 
 impl Plugin for ApiExecutorPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<lunco_hooks::HookRegistry>();
         // Session commands (`Ping`) — registered with the command CORE, so any
         // host that can receive a command can answer a readiness probe.
         crate::session::register_all_commands(app);
@@ -1398,7 +1473,7 @@ mod tests {
     // executor's own reflection dispatch — a hand-rolled stand-in would prove the
     // stand-in works, not the dispatcher. Confined to `#[cfg(test)]`, so it never
     // reaches a real App's registry.
-    #[Command(default)]
+    #[Command(default, window)]
     struct TestEcho {
         pub fail: bool,
     }
@@ -1412,7 +1487,7 @@ mod tests {
         },
     }
 
-    #[Command(default)]
+    #[Command(default, window)]
     struct TestNestedCommand {
         pub operations: Vec<NestedCommandOperation>,
     }
@@ -1430,7 +1505,7 @@ mod tests {
         value: f32,
     }
 
-    #[Command]
+    #[Command(window)]
     struct TestNumericCommand {
         pub x: f32,
         pub graphics: Vec<NumericGraphic>,
@@ -1541,12 +1616,12 @@ mod tests {
     #[derive(Resource, Default)]
     struct DeferredAdmissions(Vec<(u64, u64)>);
 
-    #[Command(default)]
+    #[Command(default, window)]
     struct TestDeferred {
         fail: bool,
     }
 
-    #[Command(default)]
+    #[Command(default, window)]
     struct TestImmediateDeferred {}
 
     #[on_command(TestImmediateDeferred)]

@@ -215,7 +215,7 @@ pub fn clear_scene_pointer_dispatch(mut dispatch: ResMut<ScenePointerDispatch>) 
 }
 
 /// Move a keyed presentation object within its mounted document.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetSceneViewObjectPosition {
     /// Mounted USD document.
     pub doc_id: u64,
@@ -230,7 +230,7 @@ pub struct SetSceneViewObjectPosition {
 /// interaction is active. Only one interaction owns movement updates per
 /// document, and the scene-pointer adapter drops passive samples before scene
 /// or terrain resolution when no subscription matches.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetScenePointerMoveHook {
     /// USD document whose pointer movement should reach the hook.
     pub doc_id: u64,
@@ -245,7 +245,7 @@ pub struct SetScenePointerMoveHook {
 }
 
 /// End the active scene-pointer movement subscription for one document.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ClearScenePointerMoveHook {
     /// USD document whose pointer movement should stop reaching a hook.
     pub doc_id: u64,
@@ -262,6 +262,7 @@ fn on_set_scene_pointer_move_hook(
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     active: Res<lunco_core::ActiveCommandId>,
     bindings: Query<&ToolHookBinding>,
+    tools: Res<lunco_tools::ToolRegistry>,
     mut commands: Commands,
 ) -> Result<Ack, String> {
     let command = trigger.event();
@@ -301,6 +302,7 @@ fn on_set_scene_pointer_move_hook(
             .map(|twin| twin.raw())
     });
     let binding = ToolHookBinding::for_scene(
+        &tools,
         command.tool.clone(),
         command.hook.clone(),
         owner_twin_id,
@@ -474,7 +476,7 @@ pub enum UsdCurveViewProjection {
 /// Coalesced geometry update for a projected USD curve or keyed scene view.
 /// Spatial geometry is not projected onto terrain and does not move its anchor.
 /// No USD layer, document generation or physical geometry is changed.
-#[Command(default)]
+#[Command(default, window)]
 pub struct UpdateUsdCurveView {
     /// Mounted document owning the curve and anchor.
     pub doc_id: u64,
@@ -500,6 +502,10 @@ pub struct UpdateUsdCurveView {
 pub struct InspectUsdCurveViewProvider;
 
 impl ApiQueryProvider for InspectUsdCurveViewProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
     fn name(&self) -> &'static str {
         "InspectUsdCurveView"
     }
@@ -1367,9 +1373,12 @@ pub fn disarm_script_tool_on_cancel(
 /// on open), so the armed name can outlive the tool it names. Without this the
 /// palette would show nothing armed while clicks still went to a dead namespace
 /// and failed one snippet at a time.
-pub fn forget_missing_script_tool(mut armed: ResMut<lunco_interaction_core::ArmedScriptTool>) {
+pub fn forget_missing_script_tool(
+    mut armed: ResMut<lunco_interaction_core::ArmedScriptTool>,
+    tools: Res<lunco_tools::ToolRegistry>,
+) {
     let Some(name) = armed.0.clone() else { return };
-    if !lunco_tools::has_function(&name, lunco_tools::UI_CLICK_FN) {
+    if !tools.has_function(&name, lunco_tools::UI_CLICK_FN) {
         warn!("[script-tool] '{name}' is no longer registered — disarming");
         armed.0 = None;
     }
@@ -1934,6 +1943,7 @@ pub(crate) fn on_scene_pointer_event(
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     mut dispatch: ResMut<ScenePointerDispatch>,
     world: SceneToolWorld,
+    tools: Res<lunco_tools::ToolRegistry>,
     mut commands: Commands,
 ) {
     // ScenePickGate emits a foreground capture hit for UI chrome. Resolve the
@@ -2089,6 +2099,7 @@ pub(crate) fn on_scene_pointer_event(
     // The queued hook owns this scene generation. It cannot act on a new Twin
     // or mount if a scene transition retires the picked source before delivery.
     let binding = match ToolHookBinding::for_scene(
+        &tools,
         "scene_interaction".to_owned(),
         "on_pointer".to_owned(),
         owner_twin_id,
@@ -2101,7 +2112,6 @@ pub(crate) fn on_scene_pointer_event(
             return;
         }
     };
-    let binding = commands.spawn((binding, lunco_core::SceneOwned)).id();
     commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
         binding: Some(binding),
         tool: "scene_interaction".to_string(),
@@ -2489,7 +2499,7 @@ pub(crate) fn flush_scene_pointer_moves(
         };
         let args = merge_pointer_move_context(context.args, &subscription.context);
         commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
-            binding: Some(subscription.binding),
+            binding: Some(binding.clone()),
             tool: binding.tool.clone(),
             hook: binding.hook.clone(),
             args,

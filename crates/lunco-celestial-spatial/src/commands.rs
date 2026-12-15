@@ -6,7 +6,7 @@ use lunco_core::Command;
 /// Teleport the avatar to a celestial body's surface.
 ///
 /// Places the camera on the body's Grid in surface-relative mode.
-#[Command]
+#[Command(simulation)]
 pub struct TeleportToSurface {
     /// The avatar entity to teleport.
     pub target: Entity,
@@ -18,7 +18,7 @@ pub struct TeleportToSurface {
 ///
 /// Opens a transactional `OrbitCamera` view in the body's explicit star-fixed
 /// orbit grid. Returning restores the avatar's exact prior surface frame.
-#[Command]
+#[Command(simulation)]
 pub struct LeaveSurface {
     /// The avatar entity leaving the surface.
     pub target: Entity,

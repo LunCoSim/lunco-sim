@@ -36,7 +36,7 @@ const MAX_POINTS: usize = 65_536;
 /// layer of that name. `source` is an asset URI (`lunco://…`, or a Twin file's
 /// stable address from `twin_address(...)`); `unit` is the caller's label for
 /// the values, reported back unchanged.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct LoadRasterLayer {
     /// Layer name, unique within the scene.
     pub layer: String,
@@ -47,7 +47,7 @@ pub struct LoadRasterLayer {
 }
 
 /// Release the layer `layer`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct UnloadRasterLayer {
     /// Layer name.
     pub layer: String,
@@ -220,6 +220,10 @@ fn param_error(message: impl Into<String>) -> ApiQueryError {
 impl ApiQueryProvider for RasterLayerProvider {
     fn name(&self) -> &'static str {
         "RasterLayer"
+    }
+
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
     }
 
     fn execute(&self, world: &World, params: &ApiValue) -> ApiQueryResult {

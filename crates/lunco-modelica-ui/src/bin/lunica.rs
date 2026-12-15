@@ -85,16 +85,18 @@ fn main() {
     let headless = false;
 
     let mut app = App::new();
-    if let Err(error) = lunco_assets_runtime::register_lunco_asset_sources(&mut app) {
+    if let Err(error) = lunco_assets_runtime::register_lunco_asset_sources(
+        &mut app,
+        lunco_assets_core::TwinRoots::default(),
+    ) {
         eprintln!("lunica startup failed: {error}");
         std::process::exit(1);
     }
 
-    // The workbench has no scene to author a step rate, so it runs at the
-    // default `SimulationRate`. Modelica stepping runs in FixedUpdate so the
-    // worker receives a predictable per-tick dt.
-    app.insert_resource(Time::<Fixed>::from_duration(
-        lunco_core_runtime::SimulationRate::default().timestep(),
+    // Physics fixed timestep at the default simulation rate. Modelica stepping runs in
+    // FixedUpdate so the worker receives a predictable per-tick dt.
+    app.insert_resource(Time::<Fixed>::from_hz(
+        lunco_core_runtime::DEFAULT_SIMULATION_HZ,
     ));
 
     // wasm: match the index.html backdrop so the first wgpu clear paints
@@ -113,6 +115,17 @@ fn main() {
         lunco_modelica_core::ModelicaCorePlugin,
         lunco_modelica_execution::ModelicaExecutionPlugin,
     ));
+    #[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
+    app.add_plugins(lunco_modelica_assets::native_library::NativeLibraryIndexerPlugin);
+    // The windowed workbench's in-app Rhai runtime: scenarios, hot reload and
+    // the `cmd()` bridge.
+    #[cfg(all(feature = "ui", feature = "scripting"))]
+    if !headless {
+        app.add_plugins((
+            lunco_scripting_rhai_runtime::LunCoScriptingRhaiRuntimePlugin,
+            lunco_scripting_rhai::LunCoScriptingRhaiPlugin,
+        ));
+    }
 
     // GUI (native windowed, or wasm — always windowed). The whole workbench:
     // WorkbenchPlugin + ModelicaPlugin + clipboard and autosave. The same
@@ -159,7 +172,7 @@ fn main() {
             app.add_plugins(lunco_modelica_api::ModelicaApiQueriesPlugin);
         }
         app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
-            lunco_core_runtime::SimulationRate::default().timestep(),
+            std::time::Duration::from_secs_f64(1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ),
         ));
         info!("[lunica] running HEADLESS: Modelica compile core + API, no window/egui");
     }

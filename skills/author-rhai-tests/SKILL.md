@@ -247,6 +247,36 @@ cycles, frozen clocks, preserved user pause/rate, and atomic rejection of zero
 or ambiguously running step requests. Presentation waits use their typed owner
 clock; simulation-only time helpers must remain rejected outside that cycle.
 
+The scene-test host also runs a presentation World on its own thread at the
+manual update cadence in wall-clock time. Observe it with
+`query("PresentationWorldStatus")` (declare it in `query_reads`): updates,
+offered and followed generation, projected prims, bound and pending
+identities, mirrored versus unmatched snapshot bodies, and `stalled` /
+`stalls_completed`, and `posed_bodies`, `pose_error_m` (largest composed-grid
+versus mirrored distance), `pose_failure`, `ease_alpha` (fixed-step overstep
+fraction in [0, 1]) and `eased_bodies`, plus `stage_ops_applied`,
+`stage_replacements` and `stage_error` for mirrored USD edits, and
+`signals_demanded`, the simulation signals whose samples the window plots
+read (see `signal_demand_mirroring.rhai`), and `transport_rate`,
+`transport_paused` and `presented_rate`, the transport the window presents
+and the simulated seconds it presents per wall second (see
+`fast_physics_sync.rhai`).
+`cmd("StallPresentationWorld", #{ seconds })` holds it (0 < seconds <= 10);
+the window World owns it, so `cmd()` returns `pending`; poll
+`command_result(id)` for the presentation World's answer. The window-owned
+query `ReadPresentationAttribute` answers with the composed real value on the
+presentation stage (`data`) and rejects an attribute without one. A query the
+other World serves cannot be read with the blocking `query()`, which rejects
+it: `let id = request_query(name, #{ ... })`, then poll `query_answer(id)`
+until `status` is no longer `pending` (`ok`/`data` on success, the `query()`
+failure value otherwise). `request_query` also answers a query this World
+serves, at once. Production scenarios do not poll: they subscribe to
+`query_answered`, whose value is the request id, and read the answer there.
+The simulation outruns it, so bound presentation waits
+with `clock_snapshot().wall_elapsed_s`, not ticks. The `presentation_world`
+gate covers follow, stall, recovery, mirrored runtime edits (replayed op and
+stage replacement), restart and retirement.
+
 For an intentional owner-contract repair that changes initialized state, first
 demonstrate the fault and trace state differences to the authored inputs and
 equations. Compare complete selected rows across Compute widths and jitter

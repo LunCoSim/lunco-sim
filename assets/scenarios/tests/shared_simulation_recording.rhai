@@ -6,6 +6,8 @@ fn probe() {
 fn on_start(me, ctx) {
     subscribe("SHARED_RECORDING_FRAME");
     this.failures = [];
+    this.receipt_id = ();
+    this.receipt = ();
     import "lunco://scripting/lib/shots.rhai" as shots;
     let invalid_rejected = false;
     try { shots::shot(#{out: "target/shared-simulation-recording", idx: 0, frames: 0}); }
@@ -24,9 +26,6 @@ fn capture_frame(me, index) {
     let clock = clock_snapshot();
     let observation = #{index: index, tick: clock.sim_tick,
         model_time: probe().modelica_current_time, quantum: clock.simulation_dt_s};
-    if index > 0 {
-        observation.capture_tick = query("GetOfflineRecordingStatus").last_capture_sim_tick.to_int();
-    }
     emit("SHARED_RECORDING_FRAME", observation);
     shot_step();
 }
@@ -36,17 +35,29 @@ fn on_event(me, event, ctx) {
     this.failures.push(t_true(observation.tick - this.start.sim_tick == observation.index,
         "each image callback follows the preceding admitted cycle"));
     if observation.index > 0 {
-        this.failures.push(t_true(observation.capture_tick - this.start.sim_tick == observation.index,
-            "the saved image was requested after its physics cycle"));
         this.failures.push(t_true(abs(observation.model_time - this.model_start
             - observation.index * observation.quantum) < 1.0e-8,
             "capture admission waits for the Modelica receipt"));
     }
     this.callbacks.push(observation.index);
 }
+// The recorder renders where the window does; its receipt is requested and
+// read on a later update.
+fn request_receipt(me) {
+    if this.receipt_id == () {
+        this.receipt_id = request_query("GetOfflineRecordingStatus", #{});
+    }
+}
+fn receipt_ready(me) {
+    let answer = query_answer(this.receipt_id);
+    if answer.status == "pending" { return false; }
+    this.receipt = if answer.ok == true { answer.data } else { #{error: answer} };
+    this.receipt_id = ();
+    true
+}
 fn check_take(me, count) {
     let clock = clock_snapshot();
-    let receipt = query("GetOfflineRecordingStatus");
+    let receipt = this.receipt;
     this.failures += [
         t_true(this.callbacks.len == count, "the take has exactly one callback per image"),
         t_true(receipt.frame_index.to_int() == count && !receipt.active,
@@ -63,7 +74,7 @@ fn four_complete(me) { this.check_take(me, 4); this.baseline(me); }
 fn one_complete(me) { this.check_take(me, 1); this.baseline(me); }
 fn release(me) {
     let clock = clock_snapshot();
-    let receipt = query("GetOfflineRecordingStatus");
+    let receipt = this.receipt;
     this.failures += [
         t_true(receipt.frame_index.to_int() == 2, "a motionless shot completes both images"),
         t_true(clock.sim_tick == this.start.sim_tick && probe().modelica_current_time == this.model_start,
@@ -83,12 +94,13 @@ fn task(me, ctx) {
         wait_until(|m| !clock_snapshot().barrier_held), once(Fn("baseline")),
         shots::shot(#{out: "target/shared-simulation-recording", idx: 0,
             fps: 30, frames: 4, frozen: true, frame: Fn("capture_frame")}),
-        once(Fn("four_complete")),
+        step(Fn("request_receipt"), Fn("receipt_ready")), once(Fn("four_complete")),
         shots::shot(#{out: "target/shared-simulation-recording", idx: 1,
             fps: 30, frames: 1, frozen: true, frame: Fn("capture_frame")}),
-        once(Fn("one_complete")),
+        step(Fn("request_receipt"), Fn("receipt_ready")), once(Fn("one_complete")),
         shots::shot(#{out: "target/shared-simulation-recording", idx: 2,
             fps: 30, frames: 2, frozen: true}),
+        step(Fn("request_receipt"), Fn("receipt_ready")),
         once(Fn("release")), wait(0.1), once(Fn("finished"))
     ])
 }

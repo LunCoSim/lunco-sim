@@ -23,7 +23,7 @@ use crate::requirements_check::ComponentVersions;
 
 /// Pack the active Twin into the zip archive `path`.
 /// Empty `path` asks the windowed workbench where to save it.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ExportTwin {
     /// Destination `.zip` file.
     pub path: String,

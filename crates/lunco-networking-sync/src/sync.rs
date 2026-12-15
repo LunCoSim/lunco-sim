@@ -1047,6 +1047,7 @@ pub fn apply_sync_command(
     // Empty unless a mission declares a blackout, so the gate is unchanged for
     // every app that never uses it.
     control_paths: Res<lunco_core_session::ControlPathRegistry>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     channels: Res<SyncChannelRegistry>,
     role: Res<NetworkRole>,
     mut dedup: ResMut<SyncDedup>,
@@ -1093,6 +1094,7 @@ pub fn apply_sync_command(
         };
         let authorization = if target_gids.is_empty() {
             authorize(
+                &hooks,
                 &session_registry,
                 &rbac,
                 &command_policies,
@@ -1104,6 +1106,7 @@ pub fn apply_sync_command(
         } else {
             target_gids.iter().try_for_each(|target_gid| {
                 authorize(
+                    &hooks,
                     &session_registry,
                     &rbac,
                     &command_policies,
@@ -3599,25 +3602,25 @@ fn on_update_profile_rbac(
 }
 
 /// Set Teach Mode command.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetTeachMode {
     pub enabled: bool,
 }
 
 /// Set Follow Mode command.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetFollowMode {
     pub enabled: bool,
 }
 
 /// Set Target Client command.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetTargetClient {
     pub target: Option<u64>,
 }
 
 /// Set Observe Mode command.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetObserveMode {
     pub enabled: bool,
 }
@@ -3656,7 +3659,7 @@ fn on_set_observe_mode(trigger: On<SetObserveMode>, mut settings: ResMut<Tutoria
 }
 
 /// Set Allow Free Movement command.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct SetAllowFreeMovement {
     pub enabled: bool,
 }
@@ -3674,7 +3677,7 @@ fn on_set_allow_free_movement(
 }
 
 /// Set Follow Opt-In command: local consent to be locked by a broadcasting tutor.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SetFollowOptIn {
     pub enabled: bool,
 }
@@ -3695,7 +3698,7 @@ fn on_set_follow_opt_in(trigger: On<SetFollowOptIn>, mut settings: ResMut<Tutori
 }
 
 /// Share Perspective command (Look-At).
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct SharePerspective {}
 
 #[lunco_core::on_command(SharePerspective)]

@@ -564,6 +564,7 @@ impl ModelicaWorkerPools {
         limits: ModelicaWorkerLimits,
         disk_limits: ModelicaArtifactDiskLimits,
         native_bytes: std::num::NonZeroUsize,
+        hooks: lunco_hooks::HookRegistry,
     ) -> Result<Self, String> {
         let available = std::thread::available_parallelism()
             .map_err(|error| format!("cannot determine Modelica worker CPU capacity: {error}"))?;
@@ -619,7 +620,7 @@ impl ModelicaWorkerPools {
             tx,
             rx,
             next_id: 0,
-            component_cache: cache::prepared::Cache::new(disk_limits)?,
+            component_cache: cache::prepared::Cache::new(disk_limits, hooks)?,
             native_compilation: rumoca_sim::native_compilation::NativeCompilationCache::new(
                 native_bytes,
             ),
@@ -1862,7 +1863,7 @@ fn compile_shared(
             &artifact.authored_bindings.parameter_overrides,
         );
         let key = shared_compile_hash(model_name, unit, doc_uri, library_gen, &parameters);
-        if compiled_cache_allows_reuse(doc_uri, key)? {
+        if compiled_cache_allows_reuse(artifacts.hooks(), doc_uri, key)? {
             if unit.project_edit_interface && artifact.edit_interface.is_none() {
                 artifact.edit_interface = Some(Arc::new(compiler.interface_for_parameter_edits(
                     model_name,
@@ -1904,7 +1905,8 @@ fn compile_shared(
     } else {
         artifacts.compatible_variant(&binding_schema, &parameters)
     };
-    let use_compatible = compatible.is_some() && compiled_cache_allows_reuse(doc_uri, shared_key)?;
+    let use_compatible = compatible.is_some()
+        && compiled_cache_allows_reuse(artifacts.hooks(), doc_uri, shared_key)?;
     let (key, mut artifact) = match compatible {
         Some((key, artifact)) if use_compatible => (key, artifact),
         candidate => {
@@ -1949,8 +1951,13 @@ fn compile_shared(
     Ok(artifact)
 }
 
-fn compiled_cache_allows_reuse(doc_uri: &str, key: u64) -> Result<bool, String> {
+fn compiled_cache_allows_reuse(
+    hooks: &lunco_hooks::HookRegistry,
+    doc_uri: &str,
+    key: u64,
+) -> Result<bool, String> {
     Ok(lunco_assets_core::cache_policy::artifact_cache_decision(
+        hooks,
         "modelica_compiled",
         modelica_cache_scope(doc_uri),
         doc_uri,
@@ -2009,6 +2016,7 @@ fn compile_bound_variant(
             match artifacts.load_disk(disk_key, numeric, binding_schema) {
                 Ok(Some(artifact)) => {
                     let decision = lunco_assets_core::cache_policy::artifact_cache_decision(
+                        artifacts.hooks(),
                         "modelica_compiled",
                         modelica_cache_scope(doc_uri),
                         doc_uri,
@@ -2038,6 +2046,7 @@ fn compile_bound_variant(
         // This call also gives a Twin policy a chance to observe a genuine
         // cache miss; the Rust freshness fence below still forces compilation.
         let _ = lunco_assets_core::cache_policy::artifact_cache_decision(
+            artifacts.hooks(),
             "modelica_compiled",
             modelica_cache_scope(doc_uri),
             doc_uri,
@@ -2844,6 +2853,7 @@ pub fn modelica_worker(
     disk_limits: ModelicaArtifactDiskLimits,
     cache_limits: ModelicaCacheLimits,
     worker_limits: ModelicaWorkerLimits,
+    hooks: lunco_hooks::HookRegistry,
 ) {
     let capacities = match cache_limits.validate() {
         Ok(capacities) => capacities,
@@ -2869,6 +2879,7 @@ pub fn modelica_worker(
         worker_limits,
         disk_limits,
         cache_limits.native_compilation_bytes,
+        hooks.clone(),
     ) {
         Ok(pool) => pool,
         Err(error) => {
@@ -2880,6 +2891,7 @@ pub fn modelica_worker(
         solve_preparation_pool.tx.clone(),
         capacities.compiled_artifacts,
         Some(disk_limits),
+        hooks,
     ) {
         Ok(compiler) => compiler,
         Err(error) => {
@@ -4116,7 +4128,11 @@ impl ModelicaWorkerState {
             steppers: HashMap::new(),
             current_sessions: HashMap::new(),
             cached_models: HashMap::new(),
-            compiled_artifacts: CompiledArtifactCache::new(capacities.compiled_artifacts),
+            // The browser worker has no access to the App's installed policies.
+            compiled_artifacts: CompiledArtifactCache::new(
+                capacities.compiled_artifacts,
+                lunco_hooks::HookRegistry::default(),
+            ),
             compiler: None,
             realtime_models: Default::default(),
             library_gen: 0,
@@ -4929,6 +4945,7 @@ mod worker_budget_tests {
                     live_execution: one,
                     document_execution: one,
                 },
+                lunco_hooks::HookRegistry::default(),
             )
         });
         let entity = Entity::from_raw_u32(7).unwrap();
@@ -4978,6 +4995,7 @@ mod worker_budget_tests {
                     live_execution: one,
                     document_execution: one,
                 },
+                lunco_hooks::HookRegistry::default(),
             )
         });
         let entity = Entity::from_raw_u32(9).unwrap();
@@ -5082,6 +5100,7 @@ mod worker_budget_tests {
             custom,
             Default::default(),
             ModelicaCacheLimits::default().native_compilation_bytes,
+            Default::default(),
         )
         .unwrap();
         let count = pool.pool.worker_count();
@@ -5107,6 +5126,7 @@ mod worker_budget_tests {
                 ModelicaArtifactDiskLimits::default(),
                 ModelicaCacheLimits::default(),
                 limits,
+                lunco_hooks::HookRegistry::default(),
             );
             let result = result_rx.try_recv().unwrap();
             assert!(
@@ -5161,31 +5181,32 @@ mod macro_step_tests {
 
     #[test]
     fn communication_schedule_is_derived_from_its_integer_endpoint() {
-        let model = ModelicaModel {
+        let timeline = lunco_core_runtime::SimulationTimeline::default();
+        let mut model = ModelicaModel {
             current_time: 3.25,
             communication_tick: 195,
             ..Default::default()
         };
-        let rate = lunco_core_runtime::SimulationRate::default();
-        assert_eq!(model.communication_period_ticks(&rate), Ok(1));
-        assert_eq!(model.next_communication_time(&rate), Ok(196.0 / 60.0));
-        let fast = lunco_core_runtime::SimulationRate::fixed(1000).unwrap();
-        assert_eq!(model.next_communication_time(&fast), Ok(0.196));
+
+        assert_eq!(model.validated_communication_period_secs().unwrap(), None);
+        model.reset_communication_schedule(&timeline).unwrap();
+        assert_eq!(
+            model.next_communication_time,
+            timeline.seconds_at(lunco_core_runtime::SimTick(196))
+        );
     }
 
     #[test]
     fn invalid_authored_communication_schedule_is_not_defaulted() {
-        let rate = lunco_core_runtime::SimulationRate::default();
+        let timeline = lunco_core_runtime::SimulationTimeline::default();
         for invalid in [
             f64::NAN,
             f64::INFINITY,
             0.0,
-            LIVE_INTERNAL_STEP_SECS * 0.5,
-            LIVE_INTERNAL_STEP_SECS,
+            -LIVE_INTERNAL_STEP_SECS,
             MAX_MACRO_STEP_DT + LIVE_INTERNAL_STEP_SECS,
-            0.13,
         ] {
-            let model = ModelicaModel {
+            let mut model = ModelicaModel {
                 communication_period_secs: Some(invalid),
                 ..Default::default()
             };
@@ -5193,31 +5214,42 @@ mod macro_step_tests {
                 .communication_period_ticks(&rate)
                 .expect_err("invalid authored schedule must be terminal");
             assert!(error.contains("invalid Modelica communication period"));
-            assert!(model.next_communication_time(&rate).is_err());
+            assert!(model.reset_communication_schedule(&timeline).is_err());
+            assert_eq!(model.next_communication_time, 0.0);
+        }
+        // A valid period that is not a whole number of ticks at the live rate
+        // fails at its communication point.
+        for unrepresentable in [LIVE_INTERNAL_STEP_SECS * 0.5, LIVE_INTERNAL_STEP_SECS] {
+            let mut model = ModelicaModel {
+                communication_period_secs: Some(unrepresentable),
+                ..Default::default()
+            };
+            assert!(model.validated_communication_period_secs().is_ok());
+            let error = model.reset_communication_schedule(&timeline).unwrap_err();
+            assert!(
+                error.contains("whole number of simulation ticks"),
+                "{error}"
+            );
         }
     }
 
     #[test]
-    fn communication_schedule_must_be_a_whole_number_of_ticks_at_the_scene_rate() {
-        let at = |period: f64, steps: u32| {
-            lunco_modelica_runtime::communication_period_ticks(
-                Some(period),
-                &lunco_core_runtime::SimulationRate::fixed(steps).unwrap(),
+    fn communication_ticks_follow_the_live_rate() {
+        use lunco_modelica_runtime::communication_ticks;
+        let tick_60 = 1.0 / 60.0;
+        let tick_30 = 1.0 / 30.0;
+        assert_eq!(communication_ticks(None, tick_60), Ok(1));
+        assert_eq!(communication_ticks(None, tick_30), Ok(1));
+        assert_eq!(communication_ticks(Some(tick_60), tick_60), Ok(1));
+        assert_eq!(communication_ticks(Some(3.0 * tick_60), tick_60), Ok(3));
+        assert_eq!(communication_ticks(Some(2.0 * tick_30), tick_30), Ok(2));
+        assert!(communication_ticks(Some(0.13), tick_60).is_err());
+        assert!(communication_ticks(Some(tick_60), tick_30).is_err());
+        assert!(
+            lunco_modelica_runtime::validate_communication_period_secs(
+                MAX_MACRO_STEP_DT + LIVE_INTERNAL_STEP_SECS
             )
-        };
-        assert_eq!(at(1.0 / 60.0, 60), Ok(1));
-        assert_eq!(at(0.05, 60), Ok(3));
-        assert_eq!(at(0.05, 1000), Ok(50));
-        assert_eq!(at(0.001, 1000), Ok(1));
-        assert!(at(0.001, 60).is_err(), "a period shorter than one tick");
-        assert!(at(0.0125, 60).is_err(), "a period between ticks");
-        assert_eq!(
-            lunco_modelica_runtime::communication_period_ticks(
-                None,
-                &lunco_core_runtime::SimulationRate::fixed(1000).unwrap()
-            ),
-            Ok(1),
-            "an omitted period exchanges on every tick"
+            .is_err()
         );
     }
 
@@ -5393,10 +5425,10 @@ mod macro_step_tests {
     }
 
     #[test]
-    fn resolves_only_omitted_period_to_the_documented_default() {
+    fn resolves_only_omitted_period_to_every_tick() {
         assert_eq!(
-            lunco_modelica_runtime::resolve_communication_period_secs(false, None),
-            Ok(None)
+            lunco_modelica_runtime::resolve_communication_period_secs(false, None).unwrap(),
+            None
         );
         assert!(lunco_modelica_runtime::resolve_communication_period_secs(true, None).is_err());
         assert!(
@@ -5426,7 +5458,7 @@ mod macro_step_tests {
     #[test]
     fn communication_transaction_preserves_large_time_addition() {
         let start = 1e9;
-        let dt = 1.0 / 60.0;
+        let dt = 1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ;
         let stop = start + dt;
         assert!(validate_step_request(start, start, stop, dt).is_ok());
         assert!(validate_step_completion(stop, stop).is_ok());
@@ -5441,7 +5473,7 @@ mod macro_step_tests {
             assert!(validate_step_completion(0.1, invalid).is_err());
         }
         let start = 1e9;
-        let dt = 1.0 / 60.0;
+        let dt = 1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ;
         let stop = start + dt;
         assert!(validate_step_request(start - 1.0, start, stop, dt).is_err());
         assert!(validate_step_completion(stop - 1.0, stop).is_err());
@@ -5664,7 +5696,8 @@ mod artifact_cache_tests {
     #[test]
     fn precompile_rejection_cannot_reuse_prior_compiler_diagnostics() {
         let mut compiler = ModelicaCompiler::new();
-        let mut artifacts = CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap());
+        let mut artifacts =
+            CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap(), Default::default());
         let mut unit = assemble_compile_unit(
             "model Broken Real x; equation x=missing; end Broken;",
             Vec::new(),
@@ -5709,7 +5742,8 @@ mod artifact_cache_tests {
             ("gain".into(), 3.0),
         ]);
         let mut compiler = ModelicaCompiler::new();
-        let mut artifacts = CompiledArtifactCache::new(std::num::NonZeroUsize::new(8).unwrap());
+        let mut artifacts =
+            CompiledArtifactCache::new(std::num::NonZeroUsize::new(8).unwrap(), Default::default());
         let first =
             compile_shared(&mut artifacts, &mut compiler, "Probe", &unit, "probe.mo", 0).unwrap();
         let count = |artifact: &CompiledModelArtifact| {
@@ -5791,7 +5825,8 @@ model Probe
 end Probe;
 "#;
         let mut compiler = ModelicaCompiler::new();
-        let mut artifacts = CompiledArtifactCache::new(std::num::NonZeroUsize::new(4).unwrap());
+        let mut artifacts =
+            CompiledArtifactCache::new(std::num::NonZeroUsize::new(4).unwrap(), Default::default());
         let mut first_dae = None;
         for expected in [60.0, 1.0, 2.0, -4.0, 60.0] {
             let mut unit = assemble_compile_unit(source, Vec::new());
@@ -5861,7 +5896,8 @@ end CoupledArrays;
         unit.parameter_overrides =
             canonical_parameter_overrides(&[("p0.p[2]".into(), 3.0), ("p1.p[2]".into(), 5.0)]);
         let mut compiler = ModelicaCompiler::new();
-        let mut artifacts = CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap());
+        let mut artifacts =
+            CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap(), Default::default());
         let revision = compiler.library_revision();
         let artifact = compile_shared(
             &mut artifacts,
@@ -5924,7 +5960,8 @@ end CoupledArrays;
             Vec::new(),
         );
         let mut compiler = ModelicaCompiler::new();
-        let mut artifacts = CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap());
+        let mut artifacts =
+            CompiledArtifactCache::new(std::num::NonZeroUsize::new(2).unwrap(), Default::default());
         unit.project_edit_interface = false;
         let numerical =
             compile_shared(&mut artifacts, &mut compiler, "Probe", &unit, "first.mo", 0)

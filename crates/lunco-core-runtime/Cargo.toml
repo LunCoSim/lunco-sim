@@ -10,6 +10,8 @@ description = "Bevy runtime schedules and scene-scoped engine resources for LunC
 # snapshot; it samples nothing on targets sysinfo does not support.
 bevy = { workspace = true, features = ["sysinfo_plugin"] }
 lunco-core = { path = "../lunco-core" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
+lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 serde = { workspace = true }
 crossbeam-channel.workspace = true
 

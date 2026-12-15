@@ -17,9 +17,8 @@ command/query API the HTTP API, MCP, and UI use.
 
 The language-neutral host owns documents, backend-neutral lifecycle state,
 scheduling, hot-reload, pause, teardown, lifecycle/document commands, and the
-generic scenario contract. Window presence is an opt-in application adapter
-(`window-audience`); headless and server builds do not compile Bevy's window
-subsystem into this crate.
+generic scenario contract. The application host states whether a window
+presents the run; this crate does not compile Bevy's window subsystem.
 The Rhai world bridge, scenario runtime, authored policies, and Twin-scoped
 native providers live in `lunco-scripting-rhai-world`. Application commands,
 tool/timeline persistence, and the Rhai source graph are composed by the

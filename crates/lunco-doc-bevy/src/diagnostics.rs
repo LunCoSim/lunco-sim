@@ -148,6 +148,19 @@ impl DocumentDiagnostics {
         self.started.remove(&id);
     }
 
+    /// Replace a document's entry with the snapshot its owner published in
+    /// another World; `None` drops it. A replica World holds no compile timing.
+    pub fn mirror(&mut self, id: DocumentId, diagnostics: Option<DocDiagnostics>) {
+        match diagnostics {
+            Some(diagnostics) => {
+                self.by_doc.insert(id, diagnostics);
+            }
+            None => {
+                self.by_doc.remove(&id);
+            }
+        }
+    }
+
     /// The tracked entry for a document, if any.
     pub fn get(&self, id: DocumentId) -> Option<&DocDiagnostics> {
         self.by_doc.get(&id)

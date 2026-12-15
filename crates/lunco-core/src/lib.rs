@@ -50,8 +50,9 @@ pub use assembly::{
 pub use build_identity::BuildIdentity;
 pub use commands::{
     ActiveCommandId, ApiCommandMarker, ClientCommandPolicy, CommandOrigin, CommandOutcome,
-    CommandResults, CommandSettled, DeferredCommandAppExt, DeferredCommands, EditIntent,
-    MarkClientLocalExt, PendingApiRequest, SpawnEntity,
+    CommandDeclaration, CommandResults, CommandSettled, DeferredCommandAppExt, DeferredCommands,
+    EditIntent, HandledCommands, LocalCommandRoute, MarkClientLocalExt, OwnedCommand,
+    PendingApiRequest, SpawnEntity, WorldOwner, route_local_command,
 };
 pub use cycles::{
     RuntimeClock, RuntimeCycle, RuntimeCycleSet, RuntimeExecutionContext,
@@ -60,7 +61,8 @@ pub use cycles::{
 pub use derived::RebuildOnChange;
 pub use events::{CommandOccurred, RuntimeError, SubsystemStateChanged, trigger_runtime_error};
 pub use faults::{
-    DiagnosticSeverity, RuntimeDiagnostic, RuntimeDiagnostics, RuntimeFault, RuntimeFaults,
+    DiagnosticSeverity, PresentationFaults, RuntimeDiagnostic, RuntimeDiagnostics, RuntimeFault,
+    RuntimeFaults,
 };
 pub use identity::Provenance;
 pub use labels::{entity_display_name, humanize_identifier};
@@ -105,6 +107,8 @@ pub use scene_lifecycle::{
 //     listed observer up. Entries may be bare idents or module paths.
 
 pub use lunco_command_macro::{Command, on_command, register_commands};
+#[doc(hidden)]
+pub use inventory as __inventory;
 
 /// Re-exported `serde` so the `#[Command]` proc-macro can reference it
 /// via an absolute path (`::lunco_core::serde::*`). Crates using

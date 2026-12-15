@@ -59,12 +59,24 @@ pub mod ports;
 #[derive(Component)]
 pub struct UsdShaderResolved;
 
-/// Installs the USD shader-intent projection and its port backend.
+/// Installs the USD shader-intent projection.
 ///
 /// Shader authoring is an independent projection phase. Its only ordering
 /// contract with simulation is the shared `ProjectionPrepare` boundary; the
-/// vehicle projector does not need to import this implementation crate.
+/// vehicle projector does not need to import this implementation crate. A
+/// presentation World installs it to draw the scene's materials.
 pub struct UsdShaderPlugin;
+
+/// Installs the shader-parameter port backend, through which co-simulation
+/// connections drive a [`ShaderLook`]'s live values. The simulation installs
+/// it with [`UsdShaderPlugin`].
+pub struct ShaderPortsPlugin;
+
+impl Plugin for ShaderPortsPlugin {
+    fn build(&self, app: &mut App) {
+        ports::build(app);
+    }
+}
 
 impl Plugin for UsdShaderPlugin {
     fn build(&self, app: &mut App) {
@@ -84,7 +96,6 @@ impl Plugin for UsdShaderPlugin {
                 .in_set(UsdSimSet::ProjectionPrepare),
         );
         app.add_observer(refresh_surface_shader);
-        ports::build(app);
     }
 }
 

@@ -41,7 +41,7 @@ use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
 
 /// Poll the same register block on every serial port whose name starts with
 /// `prefix`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct WatchModbus {
     /// Start of the port names to read. On Linux and macOS a `/dev/` path:
     /// `/dev/ttyUSB`, `/dev/ttyACM`, a stable `/dev/serial/by-id/usb-…`
@@ -64,7 +64,7 @@ pub struct WatchModbus {
 
 /// Fetch a JSON document now and then every `every_s` seconds. The URL must
 /// be `https` on a host the Twin declares in `twin.toml` `[network] fetch_hosts`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct WatchJson {
     /// Name carried by the `fetch.json` events of this watch.
     pub id: String,
@@ -74,20 +74,20 @@ pub struct WatchJson {
 }
 
 /// End the Modbus watch started for `prefix`; its threads close their ports.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct UnwatchModbus {
     pub prefix: String,
 }
 
 /// End the JSON watch named `id`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct UnwatchJson {
     pub id: String,
 }
 
 /// Open a page in the user's web browser. The URL must be `https` on a host the
 /// Twin declares in `twin.toml` `[network] page_hosts`.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct OpenWebPage {
     /// `https` URL on a declared page host.
     pub url: String,

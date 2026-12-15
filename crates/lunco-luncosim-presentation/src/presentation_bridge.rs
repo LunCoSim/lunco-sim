@@ -12,7 +12,7 @@ pub(crate) fn register(app: &mut App) {
     app.add_observer(report_simulation_lifecycle);
     app.init_scene_resource::<RuntimeFaultStatus>().add_systems(
         Update,
-        report_runtime_fault_status.run_if(resource_changed::<lunco_core::RuntimeFaults>),
+        report_runtime_fault_status.run_if(fault_reports_changed),
     );
     app.init_resource::<TerrainStatusMirrorState>().add_systems(
         lunco_core::SceneTeardown,
@@ -99,30 +99,49 @@ fn report_simulation_lifecycle(
 #[derive(Resource, Default)]
 struct RuntimeFaultStatus {
     reported: bool,
+    presentation_reported: bool,
 }
 impl SceneResource for RuntimeFaultStatus {}
 
+fn fault_reports_changed(
+    faults: Res<lunco_core::RuntimeFaults>,
+    presentation: Res<lunco_core::PresentationFaults>,
+) -> bool {
+    faults.is_changed() || presentation.is_changed()
+}
+
+/// Publish the first simulation fault and the first presentation fault of the
+/// scene once each.
 fn report_runtime_fault_status(
     faults: Res<lunco_core::RuntimeFaults>,
+    presentation: Res<lunco_core::PresentationFaults>,
     mut status: ResMut<RuntimeFaultStatus>,
     bus: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
 ) {
     let Some(mut bus) = bus else { return };
-    let Some(fault) = faults.first.as_ref() else {
-        return;
-    };
-    if status.reported {
-        return;
-    }
-    bus.push(
-        "Simulation",
-        lunco_status_core::status_bus::StatusLevel::Error,
-        format!(
-            "Simulation stopped: {} [{}]: {}",
-            fault.subject, fault.kind, fault.detail
+    let status = &mut *status;
+    for (fault, reported, source) in [
+        (faults.first.as_ref(), &mut status.reported, "Simulation"),
+        (
+            presentation.first.as_ref(),
+            &mut status.presentation_reported,
+            "Presentation",
         ),
-    );
-    status.reported = true;
+    ] {
+        let Some(fault) = fault else { continue };
+        if *reported {
+            continue;
+        }
+        bus.push(
+            source,
+            lunco_status_core::status_bus::StatusLevel::Error,
+            format!(
+                "{source} stopped: {} [{}]: {}",
+                fault.subject, fault.kind, fault.detail
+            ),
+        );
+        *reported = true;
+    }
 }
 
 /// Scene-derived environment facts retained independently of camera targets.
@@ -261,8 +280,6 @@ fn project_env_settings(
     _ambient: Option<ResMut<bevy::light::GlobalAmbientLight>>,
     // Earthshine is likewise NOT projected here any more — it is an authored
     // light prim, loaded like every other. See the note below.
-    // The exposure single-source-of-truth — see the `exposureEv100` branch.
-    mut lunar_sun: Option<ResMut<lunco_environment::LunarSun>>,
     mut scene_changes: Option<MessageReader<lunco_usd_bevy_scene::UsdSceneChangeBatch>>,
     mut cache: ResMut<EnvironmentProjectionCache>,
 ) {
@@ -375,9 +392,6 @@ fn project_env_settings(
                 bevy::log::info_span!("usd_environment_cached_facts_reuse", generation).entered();
             if let Some(ev) = exposure_ev100 {
                 authored.exposure_ev100 = Some(ev);
-                if let Some(sun) = lunar_sun.as_mut() {
-                    sun.exposure_ev100 = Some(ev);
-                }
             }
             if bloom_intensity.is_some() {
                 scene_bloom = bloom_intensity;
@@ -430,16 +444,9 @@ fn project_env_settings(
                     .filter(|ev| ev.is_finite())
                 {
                     // RECORD it — `apply_authored_env` owns getting it onto cameras,
-                    // including cameras that do not exist yet. Also seed `LunarSun`,
-                    // the documented single source the sun spawn and the celestial
-                    // auto-exposure both read, so a scene that later gains a
-                    // celestial hierarchy ramps toward the authored value instead of
-                    // the studio default.
+                    // including cameras that do not exist yet.
                     authored.exposure_ev100 = Some(ev);
                     snapshot.exposure_ev100 = Some(ev);
-                    if let Some(sun) = lunar_sun.as_mut() {
-                        sun.exposure_ev100 = Some(ev);
-                    }
                 } else {
                     warn!("ignoring invalid authored lunco:env:exposureEv100 on {prim}");
                 }
@@ -1389,9 +1396,10 @@ mod simulation_lifecycle_status_tests {
         app.init_scene_resource::<StatusBus>()
             .init_scene_resource::<RuntimeFaultStatus>()
             .init_resource::<lunco_core::RuntimeFaults>()
+            .init_resource::<lunco_core::PresentationFaults>()
             .add_systems(
                 Update,
-                report_runtime_fault_status.run_if(resource_changed::<lunco_core::RuntimeFaults>),
+                report_runtime_fault_status.run_if(fault_reports_changed),
             );
         app.update();
         assert_eq!(app.world().resource::<StatusBus>().history_total(), 0);
@@ -1444,6 +1452,27 @@ mod simulation_lifecycle_status_tests {
         assert_eq!(
             bus.history().next().unwrap().message,
             "Simulation stopped: joint admission [joint-invalid]: invalid endpoints"
+        );
+
+        // A presentation fault is reported once under its own source.
+        for _ in 0..2 {
+            app.world_mut()
+                .resource_mut::<lunco_core::PresentationFaults>()
+                .raise("camera-path-invalid-curve", None, "camera path", "no curve");
+            app.update();
+        }
+        let messages: Vec<_> = app
+            .world()
+            .resource::<StatusBus>()
+            .history()
+            .map(|event| event.message.clone())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "Simulation stopped: joint admission [joint-invalid]: invalid endpoints",
+                "Presentation stopped: camera path [camera-path-invalid-curve]: no curve",
+            ]
         );
     }
 

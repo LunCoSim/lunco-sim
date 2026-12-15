@@ -182,7 +182,7 @@ pub(crate) fn spawn_client(commands: &mut Commands, prepared: PreparedClient) ->
 /// `lunica.lunco.space:5888` or an `ip:port`). The same typed command the
 /// in-sim *Connect* button, the HTTP API, MCP, and the CLI all dispatch — the
 /// networking internals establish the connection. Replaces any current one.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct JoinServer {
     pub address: String,
     /// Optional self-signed cert SHA-256 digest to pin (hex; colons/whitespace
@@ -194,7 +194,7 @@ pub struct JoinServer {
 }
 
 /// Leave the current session and return to single-player (local sandbox).
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, simulation)]
 pub struct LeaveServer {}
 
 #[lunco_core::on_command(JoinServer)]

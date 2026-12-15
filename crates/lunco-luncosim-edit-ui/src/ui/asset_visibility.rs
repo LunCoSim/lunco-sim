@@ -27,7 +27,7 @@ impl SettingsSection for AssetVisibilitySettings {
 }
 
 /// Set the persisted test-asset visibility preference selected by Rhai policy.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetShowTestAssets {
     /// Whether asset consumers include test content in their listings.
     pub show: bool,

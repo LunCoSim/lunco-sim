@@ -38,7 +38,6 @@ use lunco_core::{on_command, register_commands};
 use lunco_core_session::commands::UpdateProfile;
 use lunco_core_session::{LocalSession, NetworkRole, SessionProfiles};
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment};
-use lunco_notifications_core::{ScreenNotifications, ShowNotification, Toast};
 use lunco_settings::{AppSettingsExt, ProfileSettings};
 use lunco_usd_bevy_scene::{UsdPreviewOnly, UsdPrimPath, is_preview_only, is_preview_only_entity};
 
@@ -73,6 +72,7 @@ fn commit_possession_authority(
 
     let change = if let Some(gid) = target_gid {
         match lunco_core_session::claim_control(
+            &authority.hooks,
             &mut authority.registry,
             &authority.rbac,
             origin,
@@ -161,6 +161,8 @@ impl Plugin for LunCoAvatarPlugin {
         // local binding, so the registry and `ControlLink` commit together.
         app.add_systems(lunco_core::SceneTeardown, clear_scene_possession_claims);
         app.add_systems(Update, sync_flight_authority);
+        // The scene-click resolver reads the possession role derived here.
+        app.add_systems(PostUpdate, sync_possession_roles);
         // Scene-click possession/follow/focus is now bevy_picking-driven: a
         // global `PointerClick` observer (egui occlusion handled by the
         // framework), replacing the old `ScenePointer`-gated Update system.
@@ -197,13 +199,10 @@ impl Plugin for LunCoAvatarPlugin {
             .register_type::<SurfaceRelativeMode>();
 
         app.register_settings_section::<ProfileSettings>();
-        // On-screen notifications (rhai `notify(...)` → `ShowNotification`). The
-        // command itself is registered as a REAL command via `register_commands!`
-        // below (API-discoverable); here we only need its toast queue.
-        app.init_resource::<ScreenNotifications>();
-        // Notifications are a per-client toast — client-local, so a client-targeted
-        // presentation scenario may issue them (see `ClientCommandPolicy`).
-        lunco_core::MarkClientLocalExt::mark_client_local::<ShowNotification>(app);
+        // On-screen notifications (rhai `notify(...)` → `ShowNotification`).
+        if !app.is_plugin_added::<lunco_notifications_core::NotificationsPlugin>() {
+            app.add_plugins(lunco_notifications_core::NotificationsPlugin);
+        }
 
         // Native input → script EVENT bus: project key presses onto the shared
         // `TelemetryEvent` bus so scenarios can `wait_for("key:KeyG")` / `on_event`
@@ -228,20 +227,13 @@ impl Plugin for LunCoAvatarPlugin {
             });
         }
 
-        app.add_systems(
-            Update,
-            (enforce_ownership, sync_profile, tick_notifications),
-        );
+        app.add_systems(Update, (enforce_ownership, sync_profile));
         app.configure_sets(
             lunco_time::InteractionSchedule,
-            // Between restore and record: start from the authoritative stepped pose
-            // (never from the previous frame's render interpolation). This keeps the
-            // locomotion writer's `pos += vel·dt` on the authoritative pose and lets the
-            // step's final pose be snapshotted for the render-rate ease.
-            CameraUpdateSet
-                .after(lunco_time::InteractionRestoreSet)
-                .after(lunco_control_core::InteractionControlSet)
-                .before(lunco_time::InteractionRecordSet),
+            // The flight realization consumes the ports the controller resolved
+            // in this step. The camera runtime places the writers between the
+            // interaction step's restore and record.
+            CameraUpdateSet.after(lunco_control_core::InteractionControlSet),
         );
         // Camera-mode transitions are registered by the camera realization;
         // this package retains only the avatar authority and interaction paths.
@@ -295,27 +287,91 @@ fn demote_former_avatar(trigger: On<Remove<LocalEmbodiment>>, mut commands: Comm
 
 // ─── Raycasting ──────────────────────────────────────────────────────────────
 
+/// The possession role an entity's authoritative control facts give it.
+///
+/// The avatar owner derives it from [`lunco_port_core::InputPorts`],
+/// [`lunco_control_core::ControlBinding`], [`lunco_core::MobilityRoot`] and
+/// [`Embodiment`] wherever those facts live. The scene-click resolver reads only
+/// this role, so a host that presents a mirrored World resolves the same target
+/// as the World that owns the facts. An entity with neither role carries none.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PossessionRole {
+    /// An authored vehicle boundary: a control profile or a mobility owner.
+    pub root: bool,
+    /// A writable vessel command surface: nonempty input ports on an entity
+    /// that is not an embodiment.
+    pub endpoint: bool,
+}
+
+/// Derive [`PossessionRole`] for every entity whose control facts changed.
+#[allow(clippy::type_complexity)]
+fn sync_possession_roles(
+    changed: Query<
+        Entity,
+        Or<(
+            Changed<lunco_port_core::InputPorts>,
+            Changed<lunco_control_core::ControlBinding>,
+            Changed<lunco_core::MobilityRoot>,
+            Changed<Embodiment>,
+        )>,
+    >,
+    mut removed_ports: RemovedComponents<lunco_port_core::InputPorts>,
+    mut removed_bindings: RemovedComponents<lunco_control_core::ControlBinding>,
+    mut removed_roots: RemovedComponents<lunco_core::MobilityRoot>,
+    mut removed_embodiments: RemovedComponents<Embodiment>,
+    facts: Query<(
+        Option<&lunco_port_core::InputPorts>,
+        Has<lunco_control_core::ControlBinding>,
+        Has<lunco_core::MobilityRoot>,
+        Has<Embodiment>,
+        Option<&PossessionRole>,
+    )>,
+    mut commands: Commands,
+) {
+    let mut entities: Vec<Entity> = changed.iter().collect();
+    entities.extend(removed_ports.read());
+    entities.extend(removed_bindings.read());
+    entities.extend(removed_roots.read());
+    entities.extend(removed_embodiments.read());
+    entities.sort_unstable();
+    entities.dedup();
+    for entity in entities {
+        // A despawned entity takes its role with it.
+        let Ok((ports, binding, mobility, embodiment, current)) = facts.get(entity) else {
+            continue;
+        };
+        let role = PossessionRole {
+            root: binding || mobility,
+            endpoint: !embodiment && ports.is_some_and(|ports| !ports.values.is_empty()),
+        };
+        let next = (role.root || role.endpoint).then_some(role);
+        if next.as_ref() == current {
+            continue;
+        }
+        match next {
+            Some(role) => {
+                commands.entity(entity).try_insert(role);
+            }
+            None => {
+                commands.entity(entity).try_remove::<PossessionRole>();
+            }
+        }
+    }
+}
+
 /// Resolves a picked vehicle part to its authored vehicle control root.
 ///
 /// `SelectableRoot` is an editor boundary, and every independently simulated
-/// wheel may carry it. [`lunco_port_core::InputPorts`] is the public interface:
-/// its nonempty vocabulary is the input surface a session may own. A
-/// [`lunco_control_core::ControlBinding`] or [`lunco_core::MobilityRoot`] identifies the
-/// authored vehicle boundary, which takes precedence over nested component
-/// endpoints. An [`Embodiment`] endpoint is excluded even when it carries its own
-/// movement ports; walking past one to this owner makes a click on a vehicle
-/// part possess the vehicle rather than the avatar.
+/// wheel may carry it. A [`PossessionRole`] endpoint is the input surface a
+/// session may own; a role root is the authored vehicle boundary, which takes
+/// precedence over nested component endpoints. An [`Embodiment`] is never an
+/// endpoint, even when it carries its own movement ports; walking past one to
+/// its owner makes a click on a vehicle part possess the vehicle rather than
+/// the avatar. A USD preview is never an endpoint.
 fn find_control_owner_from_hit(
     mut entity: Entity,
     q_parents: &Query<&ChildOf>,
-    q_input_ports: &Query<&lunco_port_core::InputPorts, Without<Embodiment>>,
-    q_vehicle_roots: &Query<
-        (),
-        Or<(
-            With<lunco_control_core::ControlBinding>,
-            With<lunco_core::MobilityRoot>,
-        )>,
-    >,
+    q_roles: &Query<&PossessionRole>,
     q_preview_only: &Query<(), With<UsdPreviewOnly>>,
     q_ground: &Query<Entity, With<lunco_core::Ground>>,
 ) -> Option<Entity> {
@@ -324,19 +380,24 @@ fn find_control_owner_from_hit(
         if q_ground.get(entity).is_ok() {
             return None;
         }
+        let role = q_roles.get(entity).ok();
+        // USD previews intentionally mirror a live vessel's input surface so
+        // their Inspector can describe the assembly, but they are not
+        // simulation endpoints.
+        let endpoint = role.is_some_and(|role| role.endpoint)
+            && !is_preview_only(entity, q_parents, q_preview_only);
         // A vehicle may contain nested Modelica or actuator input surfaces.
         // Those are valid command endpoints for their own generic APIs, but a
         // scene click on a vehicle part must resolve to the vehicle's authored
         // control root so the camera and controller switch as one unit.
-        if is_vessel_control_endpoint(entity, q_input_ports, q_parents, q_preview_only) {
+        if endpoint {
             nearest_endpoint.get_or_insert(entity);
         }
-        if q_vehicle_roots.get(entity).is_ok() {
+        if role.is_some_and(|role| role.root) {
             // A root without its own writable surface is not ready to possess;
             // never fall through to a nested endpoint and split the vehicle's
             // interaction identity.
-            return is_vessel_control_endpoint(entity, q_input_ports, q_parents, q_preview_only)
-                .then_some(entity);
+            return endpoint.then_some(entity);
         }
         if let Ok(parent) = q_parents.get(entity) {
             entity = parent.parent();
@@ -350,7 +411,7 @@ fn find_control_owner_from_hit(
 /// The possession boundary is a writable command surface owned by a domain
 /// entity, not a presentation marker. The local avatar has an `InputPorts`
 /// surface too, but that surface drives its free-flight embodiment and must
-/// never become the vessel selected by a click or a direct possession command.
+/// never become the vessel selected by a direct possession command.
 fn is_vessel_control_endpoint(
     entity: Entity,
     q_input_ports: &Query<&lunco_port_core::InputPorts, Without<Embodiment>>,
@@ -375,16 +436,7 @@ fn is_vessel_control_endpoint(
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct PossessionTargetQuery<'w, 's> {
     parents: Query<'w, 's, &'static ChildOf>,
-    input_ports: Query<'w, 's, &'static lunco_port_core::InputPorts, Without<Embodiment>>,
-    roots: Query<
-        'w,
-        's,
-        (),
-        Or<(
-            With<lunco_control_core::ControlBinding>,
-            With<lunco_core::MobilityRoot>,
-        )>,
-    >,
+    roles: Query<'w, 's, &'static PossessionRole>,
     previews: Query<'w, 's, (), With<UsdPreviewOnly>>,
     ground: Query<'w, 's, Entity, With<lunco_core::Ground>>,
 }
@@ -394,8 +446,7 @@ impl PossessionTargetQuery<'_, '_> {
         find_control_owner_from_hit(
             hit,
             &self.parents,
-            &self.input_ports,
-            &self.roots,
+            &self.roles,
             &self.previews,
             &self.ground,
         )
@@ -491,6 +542,7 @@ struct PossessionAuthority<'w, 's> {
     registry: ResMut<'w, lunco_core_session::SessionRegistry>,
     rbac: Res<'w, lunco_core_session::SessionRbac>,
     session: Res<'w, lunco_core_session::LocalSession>,
+    hooks: Res<'w, lunco_hooks::HookRegistry>,
     q_owned: Query<'w, 's, &'static lunco_core::GlobalEntityId>,
 }
 
@@ -621,41 +673,6 @@ fn on_update_profile(
     );
 }
 
-#[on_command(ShowNotification)]
-pub fn on_show_notification(trigger: On<ShowNotification>, mut notes: ResMut<ScreenNotifications>) {
-    let cmd = trigger.event();
-    let secs = if cmd.secs > 0.0 { cmd.secs } else { 4.5 };
-    let kind = if cmd.kind.is_empty() {
-        "info"
-    } else {
-        cmd.kind.as_str()
-    }
-    .to_string();
-    info!("[notify:{kind}] {}", cmd.text);
-    notes.toasts.push(Toast {
-        text: cmd.text.clone(),
-        kind,
-        remaining: secs,
-    });
-    // Cap the backlog so a chatty script can't grow it unbounded.
-    let overflow = notes.toasts.len().saturating_sub(6);
-    if overflow > 0 {
-        notes.toasts.drain(0..overflow);
-    }
-}
-
-/// Age out toasts on REAL time (independent of sim pause / rate).
-fn tick_notifications(mut notes: ResMut<ScreenNotifications>, time: Res<Time<Real>>) {
-    if notes.toasts.is_empty() {
-        return;
-    }
-    let dt = time.delta_secs();
-    for t in &mut notes.toasts {
-        t.remaining -= dt;
-    }
-    notes.toasts.retain(|t| t.remaining > 0.0);
-}
-
 fn sync_profile(
     role: Res<NetworkRole>,
     local: Res<LocalSession>,
@@ -768,6 +785,7 @@ mod tests {
             .init_resource::<lunco_core_session::SessionRegistry>()
             .init_resource::<lunco_core_session::SessionRbac>()
             .init_resource::<lunco_core_session::LocalSession>()
+            .init_resource::<lunco_hooks::HookRegistry>()
             .add_observer(on_possess_command);
 
         // During a scene/perspective handoff the camera-owned `LocalEmbodiment`
@@ -811,6 +829,7 @@ mod tests {
             .init_resource::<lunco_core_session::SessionRegistry>()
             .init_resource::<lunco_core_session::SessionRbac>()
             .init_resource::<lunco_core_session::LocalSession>()
+            .init_resource::<lunco_hooks::HookRegistry>()
             .add_observer(on_possess_command);
         let target = app
             .world_mut()
@@ -848,6 +867,7 @@ mod tests {
             .init_resource::<lunco_core_session::SessionRegistry>()
             .init_resource::<lunco_core_session::SessionRbac>()
             .init_resource::<lunco_core_session::LocalSession>()
+            .init_resource::<lunco_hooks::HookRegistry>()
             .add_observer(on_possess_command);
         let first = app
             .world_mut()
@@ -884,6 +904,14 @@ mod tests {
         );
     }
 
+    /// Derive the possession roles from the fixture's control facts, then
+    /// resolve `hit` through the scene-click capability.
+    fn resolve_hit(world: &mut World, hit: Entity) -> Option<Entity> {
+        world.run_system_once(sync_possession_roles).unwrap();
+        let mut state: SystemState<PossessionTargetQuery> = SystemState::new(world);
+        state.get(world).unwrap().resolve(hit)
+    }
+
     #[test]
     fn wheel_click_resolves_to_owning_vehicle_command_root() {
         let mut world = World::new();
@@ -902,33 +930,7 @@ mod tests {
             .id();
         let wheel_mesh = world.spawn((Name::new("WheelMesh"), ChildOf(wheel))).id();
 
-        let mut state: SystemState<(
-            Query<&ChildOf>,
-            Query<&lunco_port_core::InputPorts, Without<Embodiment>>,
-            Query<
-                (),
-                Or<(
-                    With<lunco_control_core::ControlBinding>,
-                    With<lunco_core::MobilityRoot>,
-                )>,
-            >,
-            Query<(), With<UsdPreviewOnly>>,
-            Query<Entity, With<lunco_core::Ground>>,
-        )> = SystemState::new(&mut world);
-        let (q_parents, q_input_ports, q_vehicle_roots, q_preview_only, q_ground) =
-            state.get(&world).unwrap();
-
-        assert_eq!(
-            find_control_owner_from_hit(
-                wheel_mesh,
-                &q_parents,
-                &q_input_ports,
-                &q_vehicle_roots,
-                &q_preview_only,
-                &q_ground,
-            ),
-            Some(rover)
-        );
+        assert_eq!(resolve_hit(&mut world, wheel_mesh), Some(rover));
     }
 
     #[test]
@@ -945,31 +947,8 @@ mod tests {
             .id();
         let mesh = world.spawn(ChildOf(actuator)).id();
 
-        let mut state: SystemState<(
-            Query<&ChildOf>,
-            Query<&lunco_port_core::InputPorts, Without<Embodiment>>,
-            Query<
-                (),
-                Or<(
-                    With<lunco_control_core::ControlBinding>,
-                    With<lunco_core::MobilityRoot>,
-                )>,
-            >,
-            Query<(), With<UsdPreviewOnly>>,
-            Query<Entity, With<lunco_core::Ground>>,
-        )> = SystemState::new(&mut world);
-        let (q_parents, q_input_ports, q_vehicle_roots, q_preview_only, q_ground) =
-            state.get(&world).unwrap();
-
         assert_eq!(
-            find_control_owner_from_hit(
-                mesh,
-                &q_parents,
-                &q_input_ports,
-                &q_vehicle_roots,
-                &q_preview_only,
-                &q_ground,
-            ),
+            resolve_hit(&mut world, mesh),
             Some(rover),
             "clicking a vehicle part must possess the vehicle root, not its nested endpoint"
         );
@@ -986,33 +965,7 @@ mod tests {
             .id();
         let mesh = world.spawn(ChildOf(rover)).id();
 
-        let mut state: SystemState<(
-            Query<&ChildOf>,
-            Query<&lunco_port_core::InputPorts, Without<Embodiment>>,
-            Query<
-                (),
-                Or<(
-                    With<lunco_control_core::ControlBinding>,
-                    With<lunco_core::MobilityRoot>,
-                )>,
-            >,
-            Query<(), With<UsdPreviewOnly>>,
-            Query<Entity, With<lunco_core::Ground>>,
-        )> = SystemState::new(&mut world);
-        let (q_parents, q_input_ports, q_vehicle_roots, q_preview_only, q_ground) =
-            state.get(&world).unwrap();
-
-        assert_eq!(
-            find_control_owner_from_hit(
-                mesh,
-                &q_parents,
-                &q_input_ports,
-                &q_vehicle_roots,
-                &q_preview_only,
-                &q_ground,
-            ),
-            Some(rover)
-        );
+        assert_eq!(resolve_hit(&mut world, mesh), Some(rover));
     }
 
     #[test]
@@ -1027,33 +980,7 @@ mod tests {
             .id();
         let mesh = world.spawn(ChildOf(preview)).id();
 
-        let mut state: SystemState<(
-            Query<&ChildOf>,
-            Query<&lunco_port_core::InputPorts, Without<Embodiment>>,
-            Query<
-                (),
-                Or<(
-                    With<lunco_control_core::ControlBinding>,
-                    With<lunco_core::MobilityRoot>,
-                )>,
-            >,
-            Query<(), With<UsdPreviewOnly>>,
-            Query<Entity, With<lunco_core::Ground>>,
-        )> = SystemState::new(&mut world);
-        let (q_parents, q_input_ports, q_vehicle_roots, q_preview_only, q_ground) =
-            state.get(&world).unwrap();
-
-        assert_eq!(
-            find_control_owner_from_hit(
-                mesh,
-                &q_parents,
-                &q_input_ports,
-                &q_vehicle_roots,
-                &q_preview_only,
-                &q_ground,
-            ),
-            None
-        );
+        assert_eq!(resolve_hit(&mut world, mesh), None);
     }
 
     #[test]
@@ -1073,33 +1000,7 @@ mod tests {
             ))
             .id();
 
-        let mut state: SystemState<(
-            Query<&ChildOf>,
-            Query<&lunco_port_core::InputPorts, Without<Embodiment>>,
-            Query<
-                (),
-                Or<(
-                    With<lunco_control_core::ControlBinding>,
-                    With<lunco_core::MobilityRoot>,
-                )>,
-            >,
-            Query<(), With<UsdPreviewOnly>>,
-            Query<Entity, With<lunco_core::Ground>>,
-        )> = SystemState::new(&mut world);
-        let (q_parents, q_input_ports, q_vehicle_roots, q_preview_only, q_ground) =
-            state.get(&world).unwrap();
-
-        assert_eq!(
-            find_control_owner_from_hit(
-                avatar,
-                &q_parents,
-                &q_input_ports,
-                &q_vehicle_roots,
-                &q_preview_only,
-                &q_ground,
-            ),
-            Some(rover)
-        );
+        assert_eq!(resolve_hit(&mut world, avatar), Some(rover));
     }
 
     #[test]
@@ -1109,33 +1010,7 @@ mod tests {
             .spawn((Embodiment, lunco_port_core::InputPorts::new(&["forward"])))
             .id();
 
-        let mut state: SystemState<(
-            Query<&ChildOf>,
-            Query<&lunco_port_core::InputPorts, Without<Embodiment>>,
-            Query<
-                (),
-                Or<(
-                    With<lunco_control_core::ControlBinding>,
-                    With<lunco_core::MobilityRoot>,
-                )>,
-            >,
-            Query<(), With<UsdPreviewOnly>>,
-            Query<Entity, With<lunco_core::Ground>>,
-        )> = SystemState::new(&mut world);
-        let (q_parents, q_input_ports, q_vehicle_roots, q_preview_only, q_ground) =
-            state.get(&world).unwrap();
-
-        assert_eq!(
-            find_control_owner_from_hit(
-                avatar,
-                &q_parents,
-                &q_input_ports,
-                &q_vehicle_roots,
-                &q_preview_only,
-                &q_ground,
-            ),
-            None
-        );
+        assert_eq!(resolve_hit(&mut world, avatar), None);
     }
 
     #[test]
@@ -1146,33 +1021,7 @@ mod tests {
             .id();
         let preview_part = world.spawn(ChildOf(preview_root)).id();
 
-        let mut state: SystemState<(
-            Query<&ChildOf>,
-            Query<&lunco_port_core::InputPorts, Without<Embodiment>>,
-            Query<
-                (),
-                Or<(
-                    With<lunco_control_core::ControlBinding>,
-                    With<lunco_core::MobilityRoot>,
-                )>,
-            >,
-            Query<(), With<UsdPreviewOnly>>,
-            Query<Entity, With<lunco_core::Ground>>,
-        )> = SystemState::new(&mut world);
-        let (q_parents, q_input_ports, q_vehicle_roots, q_preview_only, q_ground) =
-            state.get(&world).unwrap();
-
-        assert_eq!(
-            find_control_owner_from_hit(
-                preview_part,
-                &q_parents,
-                &q_input_ports,
-                &q_vehicle_roots,
-                &q_preview_only,
-                &q_ground,
-            ),
-            None
-        );
+        assert_eq!(resolve_hit(&mut world, preview_part), None);
     }
 
     /// **A retired avatar camera must leave the viewport candidate pool.**
@@ -1265,7 +1114,7 @@ mod tests {
 /// `ControlBinding` (intent→port map from the USD `Controls` scope), alongside
 /// the `SessionRegistry` owner and live `piloted` manual-input authority. Logs one
 /// `[inspect]` line per vessel at INFO. API-driven: `{"type":"ExecuteCommand","command":"InspectVessels"}`.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct InspectVessels {}
 
 #[on_command(InspectVessels)]
@@ -1317,7 +1166,6 @@ fn on_inspect_vessels(_t: On<InspectVessels>, mut commands: Commands) {
 // LunCoAvatarPlugin::build(). Render-bound capture commands are registered by
 // `lunco-capture` with the renderer that owns their implementation.
 register_commands!(
-    on_show_notification,
     on_possess_command,
     on_release_command,
     on_update_profile,

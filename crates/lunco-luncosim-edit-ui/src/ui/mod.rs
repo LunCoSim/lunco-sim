@@ -22,7 +22,6 @@ use lunco_workbench_help_ui::{
 };
 
 pub mod asset_visibility;
-pub(crate) mod authoring_paths;
 /// Unified human-facing authoring evidence: target chain, diagnostics, and
 /// reusable temporary inspection layers.
 pub mod authoring_review;
@@ -412,8 +411,7 @@ impl Plugin for SceneEditUiPlugin {
             .init_scene_resource::<crate::script_tools::ScenePointerDispatch>()
             .init_scene_resource::<crate::scene_drag::ScenePointerDrag>()
             .init_scene_resource::<crate::scene_drag::ViewportRects>()
-            .add_plugins(crate::script_tools::UsdCurveViewPlugin)
-            .add_plugins(crate::perf_bridge::PerfBridgePlugin);
+            .add_plugins(crate::script_tools::UsdCurveViewPlugin);
         app.add_systems(
             lunco_core::SceneTeardown,
             crate::script_tools::reset_scene_pointer_move_hooks,

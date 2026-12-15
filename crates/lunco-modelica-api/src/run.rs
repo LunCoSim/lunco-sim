@@ -18,7 +18,7 @@ type ModelicaDocuments = DocumentRegistry<ModelicaDocument>;
 /// Start an asynchronous Rumoca run for one explicitly selected, current
 /// Modelica document snapshot. Results are read through `RunStatus` and
 /// `GetExperimentResult` using the returned experiment id.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct RunModelicaSolve {
     pub doc_id: DocumentId,
     pub class: String,

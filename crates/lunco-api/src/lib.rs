@@ -43,6 +43,7 @@ pub mod discovery;
 pub mod executor;
 pub mod queries;
 pub mod registry;
+pub mod route;
 pub mod session;
 pub mod subscription;
 
@@ -51,6 +52,10 @@ pub use discovery::*;
 pub use executor::*;
 pub use queries::*;
 pub use registry::*;
+pub use route::{
+    CommandRoute, QueryAnswer, QueryAnswers, QueryCaller, command_owner, command_route,
+    install_command_route, publish_window_served, query_routed, request_query, route_query,
+};
 pub use subscription::*;
 
 /// Add `plugin` only if a plugin of the same type isn't already present.

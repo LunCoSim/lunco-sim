@@ -10,9 +10,6 @@ pub use lunco_modelica_core::*;
 #[cfg(feature = "ui")]
 pub mod ui;
 
-#[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
-mod native_library;
-
 #[cfg(feature = "ui")]
 use bevy::prelude::*;
 #[cfg(feature = "ui")]
@@ -27,10 +24,6 @@ pub struct ModelicaPlugin;
 #[cfg(feature = "ui")]
 impl Plugin for ModelicaPlugin {
     fn build(&self, app: &mut App) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if !app.is_plugin_added::<native_library::NativeLibraryIndexerPlugin>() {
-            app.add_plugins(native_library::NativeLibraryIndexerPlugin);
-        }
         if !app.is_plugin_added::<lunco_modelica_api::edit::ModelicaApiEditPlugin>() {
             app.add_plugins(lunco_modelica_api::edit::ModelicaApiEditPlugin);
         }
@@ -40,15 +33,6 @@ impl Plugin for ModelicaPlugin {
         if !app.is_plugin_added::<lunco_viz::LuncoVizPlugin>() {
             app.add_plugins(lunco_viz::LuncoVizPlugin);
         }
-        #[cfg(feature = "scripting")]
-        if !app.is_plugin_added::<lunco_scripting_rhai_runtime::LunCoScriptingRhaiRuntimePlugin>() {
-            app.add_plugins(lunco_scripting_rhai_runtime::LunCoScriptingRhaiRuntimePlugin);
-        }
-        #[cfg(feature = "scripting")]
-        if !app.is_plugin_added::<lunco_scripting_rhai::LunCoScriptingRhaiPlugin>() {
-            app.add_plugins(lunco_scripting_rhai::LunCoScriptingRhaiPlugin);
-        }
-
         app.add_plugins(ui::ModelicaUiPlugin);
         app.add_plugins(lunco_doc_bevy::ViewSyncPlugin);
 
@@ -164,7 +148,7 @@ fn sim_focus_pace(
         // Unfocused simulation, preparation and animation need a host cadence,
         // but `Continuous` turns them into an unbounded max-speed loop as soon
         // as the compositor stops pacing the window. Keep them at the fixed
-        // realtime cadence so one Twin cannot starve the desktop or other
+        // realtime cadence of the default simulation rate so one Twin cannot starve the desktop or other
         // Twin windows. Focused rendering follows the focused presentation mode.
         bevy::winit::UpdateMode::reactive(std::time::Duration::from_secs_f64(
             1.0 / UNFOCUSED_REALTIME_PRESENTATION_HZ,

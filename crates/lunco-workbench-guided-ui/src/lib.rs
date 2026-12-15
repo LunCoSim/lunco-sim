@@ -27,7 +27,6 @@ pub use hud::{
     SetGuidedHudActions, SetGuidedHudPerspectives, SetHint, SetObjectives,
 };
 
-use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use lunco_core::{AppSceneExt, Command, SceneResource, on_command, register_commands};
@@ -188,7 +187,7 @@ pub struct TourStep {
 
 /// Spotlight a workbench widget by its [`HelpAnchors`](lunco_workbench_core::presentation::HelpAnchors) key,
 /// dimming everything else. Rhai: `spotlight(anchor, caption)`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct Spotlight {
     /// The `HelpAnchors` key of the widget to highlight (e.g. `"twin_browser"`).
     pub anchor: String,
@@ -199,7 +198,7 @@ pub struct Spotlight {
 }
 
 /// Clear any active spotlight. Rhai: `clear_spotlight()`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ClearSpotlight {}
 
 /// Show a guided-tour coach step: spotlight `anchor`, and draw a coach card with
@@ -208,7 +207,7 @@ pub struct ClearSpotlight {}
 /// `cmd:GuidedNext` / `cmd:GuidedBack` / `cmd:GuidedSkip` on the event bus,
 /// which the tour script advances on (a script can simulate a click with
 /// `emit("cmd:GuidedNext", 0)`).
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetTourStep {
     /// 0-based step index (progress dots).
     pub index: i64,
@@ -229,12 +228,12 @@ pub struct SetTourStep {
 }
 
 /// End the guided tour (hide the coach card + scrim). Rhai: `end_tour()`.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ClearTour {}
 
 /// Clear the calling script card and active coach presentation. Other HUD
 /// cards retain their own content, callback bindings, and perspective scope.
-#[Command(default)]
+#[Command(default, window)]
 pub struct ClearGuidedOverlay {}
 
 /// Stop the active guided from the coach card itself. The guided crate
@@ -256,37 +255,27 @@ pub struct GuidedRecoveryRetryRequested;
 /// Advance a guided guided step through the shared typed-command bus.
 /// The command projector supplies the established `cmd:GuidedNext` event
 /// consumed by authored Rhai tours.
-#[Command(default)]
+#[Command(default, window)]
 pub struct GuidedNext {}
 
 /// Return to the previous guided guided step.
-#[Command(default)]
+#[Command(default, window)]
 pub struct GuidedBack {}
 
 /// Stop the current guided guided tour.
-#[Command(default)]
+#[Command(default, window)]
 pub struct GuidedSkip {}
 
-fn on_guided_next(_trigger: On<GuidedNext>, mut world: DeferredWorld) {
-    world.trigger(lunco_core::CommandOccurred {
-        name: stringify!(GuidedNext).to_string(),
-        origin: None,
-    });
-}
+// A guided navigation command is the learner's signal itself: handling it
+// projects its `cmd:` occurrence onto the script bus, where tours read it.
+#[on_command(GuidedNext)]
+fn on_guided_next(_trigger: On<GuidedNext>) {}
 
-fn on_guided_back(_trigger: On<GuidedBack>, mut world: DeferredWorld) {
-    world.trigger(lunco_core::CommandOccurred {
-        name: stringify!(GuidedBack).to_string(),
-        origin: None,
-    });
-}
+#[on_command(GuidedBack)]
+fn on_guided_back(_trigger: On<GuidedBack>) {}
 
-fn on_guided_skip(_trigger: On<GuidedSkip>, mut world: DeferredWorld) {
-    world.trigger(lunco_core::CommandOccurred {
-        name: stringify!(GuidedSkip).to_string(),
-        origin: None,
-    });
-}
+#[on_command(GuidedSkip)]
+fn on_guided_skip(_trigger: On<GuidedSkip>) {}
 
 #[on_command(Spotlight)]
 fn on_spotlight(
@@ -370,21 +359,15 @@ fn on_clear_guided_overlay(
 }
 
 register_commands!(
+    on_guided_next,
+    on_guided_back,
+    on_guided_skip,
     on_spotlight,
     on_clear_spotlight,
     on_set_tour_step,
     on_clear_tour,
     on_clear_guided_overlay,
 );
-
-fn register_guided_navigation(app: &mut App) {
-    app.register_type::<GuidedNext>()
-        .register_type::<GuidedBack>()
-        .register_type::<GuidedSkip>()
-        .add_observer(on_guided_next)
-        .add_observer(on_guided_back)
-        .add_observer(on_guided_skip);
-}
 
 // ── Rendering ─────────────────────────────────────────────────────────────
 
@@ -1226,7 +1209,6 @@ impl Plugin for GuidedOverlayPlugin {
             .add_observer(clear_overlay_on_scene_transition);
         hud::install(app);
         register_all_commands(app);
-        register_guided_navigation(app);
         // HUD / tour / spotlight are per-client presentation — client-local, so a
         // client-targeted guided scenario may drive them (see `ClientCommandPolicy`).
         use lunco_core::MarkClientLocalExt;

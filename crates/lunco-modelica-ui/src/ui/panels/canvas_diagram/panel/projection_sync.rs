@@ -131,9 +131,12 @@ pub(crate) fn poll_and_swap_projection(
                 docstate.last_seen_gen = r#gen;
                 docstate.last_seen_target = target.clone();
                 docstate.last_seen_source_hash = source_hash;
-                let Some(handle) = crate::engine_resource::global_engine_handle() else {
+                let Some(handle) = ctx
+                    .resource::<crate::engine_resource::ModelicaEngineHandle>()
+                    .cloned()
+                else {
                     docstate.projection_error = Some(
-                        "the shared Modelica engine is unavailable while resolving source dependencies"
+                        "the Modelica engine is unavailable while resolving source dependencies"
                             .to_owned(),
                     );
                     docstate.projection_task = None;
@@ -667,6 +670,9 @@ fn spawn_projection_task(
         .and_then(|entity| ctx.get::<lunco_modelica_runtime::ModelicaModel>(entity))
         .map(|model| model.model_name.clone())
         .or_else(|| lunco_modelica_ast::ast_extract::extract_model_name_from_ast(ast_arc.as_ref()));
+    let engine_handle = ctx
+        .resource::<crate::engine_resource::ModelicaEngineHandle>()
+        .cloned();
     let label = match &target_class {
         Some(t) => format!("Projecting {t}"),
         None => "Projecting…".to_string(),
@@ -703,8 +709,9 @@ fn spawn_projection_task(
                         "Modelica diagram target `{requested}` is absent from the current source"
                     )
                 })?;
-                let handle = crate::engine_resource::global_engine_handle()
-                    .ok_or_else(|| "the shared Modelica engine is unavailable".to_owned())?;
+                let handle = engine_handle
+                    .as_ref()
+                    .ok_or_else(|| "the Modelica engine is unavailable".to_owned())?;
                 let (mut isolated, snapshot_result) = {
                     let mut shared = handle.lock();
                     let mut isolated = shared.isolated_for_document_diagram(doc_id, &ast_arc);
@@ -749,7 +756,7 @@ fn spawn_projection_task(
                         &layout,
                     )?;
                 bevy::tasks::futures_lite::future::yield_now().await;
-                let (mut scene, _) = project_scene(&diagram);
+                let (mut scene, _) = project_scene(&diagram, handle.try_lock().as_deref_mut());
                 if semantic_zoom {
                     let mut shared;
                     let engine = match isolated.as_mut() {

@@ -147,9 +147,7 @@ fn close_drilled_tabs_on_class_removed(
     registry: Res<crate::ui::document_context::ModelicaDocuments>,
     mut tabs: ResMut<crate::model_tabs::ModelTabs>,
     mut watermark: ResMut<ClassRemovedWatermark>,
-    mut experiments: Option<ResMut<lunco_experiments::ExperimentRegistry>>,
     mut drafts: Option<ResMut<lunco_modelica_runner::ExperimentDrafts>>,
-    mut steppers: Query<&mut ModelicaModel>,
 ) {
     use lunco_doc::Document as _;
     let doc = trigger.event().doc;
@@ -190,20 +188,11 @@ fn close_drilled_tabs_on_class_removed(
             );
         }
     }
-    // Rebind tabs, unadmitted definitions, drafts, and live entities to the
-    // edited class name. Admitted batch runs retain their execution identity.
+    // Rebind the editor's tabs and unadmitted drafts to the edited class
+    // name. The simulation's participants and experiments follow the rename
+    // in their own owner (`lunco_modelica_runner`).
     for (old, new) in to_rename {
         let touched_tabs = tabs.rename_drilled_class(doc, &old, &new);
-        let touched_experiments = experiments
-            .as_mut()
-            .map(|r| {
-                r.rename_model_ref(
-                    &crate::ui::doc_pin::twin_id_for_doc(doc),
-                    &lunco_experiments::ModelRef(old.clone()),
-                    &lunco_experiments::ModelRef(new.clone()),
-                )
-            })
-            .unwrap_or(0);
         let touched_drafts = drafts
             .as_mut()
             .map(|d| {
@@ -214,27 +203,8 @@ fn close_drilled_tabs_on_class_removed(
                 )
             })
             .unwrap_or(false);
-        // Update any compiled stepper entities linked to this doc
-        // so subsequent telemetry / model-name queries see the new
-        // identity without forcing a recompile. The actual rumoca
-        // session keys off the AST class definition, not this
-        // string, so the running simulation continues uninterrupted.
-        let mut touched_steppers = 0usize;
-        for (e, d) in registry.iter_doc_for_entity() {
-            if d != doc {
-                continue;
-            }
-            if let Ok(mut model) = steppers.get_mut(e) {
-                if model.model_name == old {
-                    model.model_name = new.clone();
-                    touched_steppers += 1;
-                }
-            }
-        }
         bevy::log::info!(
-            "[R4] ClassRenamed({old} → {new}): {touched_tabs} tab(s), \
-             {touched_experiments} experiment(s), drafts={touched_drafts}, \
-             {touched_steppers} stepper(s)"
+            "[R4] ClassRenamed({old} → {new}): {touched_tabs} tab(s), drafts={touched_drafts}"
         );
     }
     watermark.0.insert(doc, highest_gen);
@@ -514,11 +484,13 @@ impl Plugin for ModelicaUiPlugin {
         // fires — drives the progress dots on the example paths.
         app.add_plugins(welcome_progress::WelcomeProgressPlugin);
 
-        // The document registry, journal wire, and `drain_document_changes`
+        // The document registry, journal wire and document event drain
         // live in `ModelicaCorePlugin`; the transport-free edit commands are
         // supplied by `lunco-modelica-api` and installed by `ModelicaPlugin`.
 
+        lunco_core::AppSceneExt::init_scene_resource::<core_observers::PlaybackEntities>(app);
         app.init_resource::<WorkbenchState>()
+            .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
             .init_resource::<DocumentDiagnostics>()
             .init_resource::<crate::model_tabs::ModelTabs>()
@@ -586,12 +558,6 @@ impl Plugin for ModelicaUiPlugin {
             // state into the status bar.
             .add_systems(Update, core_observers::drain_notices_to_status_bus)
             .add_systems(Update, core_observers::mirror_source_roots_to_status_bus)
-            // Reactive UI: feed input/workspace pacing hints into the core
-            // parse scheduler (before it reads them this frame).
-            .add_systems(
-                Update,
-                core_observers::feed_parse_pacing.before(crate::engine_resource::drive_engine_sync),
-            )
             // Reactive UI: project terminal experiment-run events into console,
             // plot auto-pick, and SignalRegistry playback.
             .add_systems(Update, core_observers::project_run_results_to_ui)
@@ -641,9 +607,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::package_browser::on_source_root_changed)
             .add_systems(Update, cleanup_removed_simulators)
             .add_systems(Update, link_added_simulators)
-            // `drain_document_changes` + the A3 journal-wire auto-bridge moved
-            // to `ModelicaCorePlugin` (so headless journals too).
-            .add_systems(Update, commands::drain_open_file_results)
             // Coarse cache invalidation: any doc edit can shift
             // cross-file inheritance chains, so every source-derived
             // memo flushes wholesale. Re-fills lazily on next paint
@@ -713,11 +676,13 @@ impl Plugin for ModelicaUiPlugin {
             .init_resource::<document_openings::CompileBusyHandles>()
             .init_resource::<document_openings::SimulateBusyHandle>()
             .init_resource::<panels::canvas_diagram::CanvasSnapSettings>()
-            .add_systems(Update, document_openings::drive_file_load_openings)
+            .add_systems(Update, document_openings::repaint_while_opening)
+            .add_observer(document_openings::on_modelica_document_loaded)
+            .add_observer(document_openings::on_modelica_document_load_failed)
             .add_systems(Update, document_openings::track_ast_reparse_busy)
             .add_systems(Update, document_openings::track_compile_busy)
             .add_systems(Update, document_openings::track_simulate_busy)
-            .add_systems(Update, panels::canvas_diagram::drive_drill_in_loads)
+            .init_resource::<panels::canvas_diagram::PendingDuplicates>()
             .add_systems(Update, panels::canvas_diagram::drive_duplicate_loads)
             // Flip `cancel` on every non-active tab's in-flight
             // canvas projection. On wasm `AsyncCompute` runs
@@ -1059,7 +1024,7 @@ fn render_assets_settings(ui: &mut bevy_egui::egui::Ui, ctx: &mut MenuCtx) {
             )
             .clicked()
     {
-        ctx.trigger(crate::native_library::NativeLibraryIndexAction::Rebuild);
+        ctx.trigger(lunco_modelica_assets::native_library::RebuildModelicaLibraryIndex {});
     }
 
     // Local-root override — wins over an explicit download. Restart needed

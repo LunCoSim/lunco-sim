@@ -422,7 +422,7 @@ impl ApiLinePattern {
 /// edits belong together: they land as one undo group, and the document is
 /// only re-parsed once at the end. This is the structural authoring surface
 /// for the Modelica document; it does not attach a simulation program to USD.
-#[Command(default)]
+#[Command(default, simulation)]
 pub struct ApplyModelicaOps {
     /// Explicit document to edit.
     pub doc_id: DocumentId,

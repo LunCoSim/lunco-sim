@@ -34,6 +34,7 @@ lunco-port-core = { path = "../lunco-port-core" }
 lunco-control-core = { path = "../lunco-control-core" }
 lunco-spatial = { path = "../lunco-spatial" }
 lunco-core-session = { path = "../lunco-core-session" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-time = { path = "../lunco-time" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }

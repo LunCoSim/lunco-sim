@@ -175,28 +175,34 @@ with the last one each frame silently winning:
 
 | Knob | Sole writer | Purpose |
 |---|---|---|
-| `TimeUpdateStrategy` | `drive_offline_clock` (in `Last`) | advance virtual time exactly `1/fps` per captured frame |
-| `SimulationExecutionMode` | recorder activation/teardown | select `MaxSpeed` for the host while the take is active, then restore the prior mode |
+| Simulation clock | `lunco-time` recording clock, granted by `drive_offline_clock` (in `Last`) | advance simulation time exactly `1/fps` per captured frame |
+| `SimulationExecutionMode` | the recording clock, on hold/release | select `MaxSpeed` for the simulation host while the take is held, then restore the prior mode |
 | `WinitSettings` | `sim_focus_pace` (`lunco-modelica-ui`) | apply the execution mode and decide whether the app may sleep |
 | `Window::present_mode` | the recorder, on start/stop | uncapped (`AutoNoVsync`) while recording |
 
-`drive_offline_clock` runs in `Last`, so the strategy it writes is the one Bevy's
-`TimeSystem` reads at the top of the next frame — the decision is made after every other
-system has run.
+The recorder never writes `TimeUpdateStrategy`. While a take is armed it holds
+the simulation's recording clock with `HoldRecordingClock`, which freezes
+virtual time; after each landed image it grants one frame with
+`AdvanceRecordingClock`. Both commands are simulation-owned, so in the native
+window they cross to the simulation thread in order. `drive_offline_clock` runs
+in `Last`, after every other system, and makes one decision per frame: grant,
+capture or wait.
 
-`lunco-time` admits each running manual duration in full and drains at most 64
-complete fixed cycles per host service pass. The recorder reads the same
-`Time<Fixed>::overstep`: while a whole cycle remains, it writes zero additional
-duration and waits before requesting readback. This preserves the logical frame
-through budget and causal holds, including a 25 FPS frame at 64x. Completion
-uses transport intent and the shared fixed-cycle accumulator, rather than the
-effective virtual-clock pause state: a causal hold can pause that clock with
-part of an image still queued. Readback waits for both the hold to clear and
-all admitted cycles to complete. An explicit user pause still permits a held
-camera shot. It does not
-install or restore a separate virtual-clock cap. The rendered production
-`fixed_budget_recording.rhai` gate exercises this boundary and rejects a
-readback with whole cycles pending.
+The clock applies one grant per simulation update and publishes
+`RecordingClockState`. `lunco-time` admits each grant in full and drains at most
+64 complete fixed cycles per host service pass. The clock reports `settled` only
+once no grant is queued, no whole fixed cycle remains in `Time<Fixed>::overstep`
+for a running transport, and no causal participant or progress hold keeps the
+interval open. This preserves the logical frame through budget and causal holds,
+including a 25 FPS frame at 64x. Completion uses transport intent and the shared
+fixed-cycle accumulator rather than the effective virtual-clock pause state: a
+causal hold can pause that clock with part of an image still queued. An explicit
+user pause still permits a held camera shot. The recorder captures only a
+settled clock that has applied every grant it sent, and only once its own World
+presents the settled tick: the window advances its own clock by exactly the
+seconds the simulation advanced and presents the latest snapshot unblended. The
+rendered production `fixed_budget_recording.rhai` gate exercises this boundary
+and rejects a readback with whole cycles pending.
 
 > [!IMPORTANT]
 > **To keep the app awake, select `MaxSpeed` through the execution policy and hold a
@@ -250,22 +256,38 @@ Fired from rhai as `cmd(name, #{…})` / `query(name)`; the full generated surfa
 | Command | Params | Effect |
 |---|---|---|
 | `StartOfflineRecording` | `#{ output_dir: String, fps: i64 }` | Take over the virtual clock and begin step-by-step capture. `output_dir` ending in `.mp4`/`.mkv`/`.mov` streams to video (§3); else a PNG-sequence directory. |
-| `StopOfflineRecording` | `#{}` | End or cancel capture and restore the prior native update source. |
+| `StopOfflineRecording` | `#{}` | End or cancel capture and release the recording clock, restoring the prior update source and execution mode. |
 | `StepSimulation` | `#{ hold: bool }` / `#{ steps: i64 }` | `hold` freezes/releases shared automatic admission; positive `steps` admit exact complete fixed cycles while held or user-paused, including physics, Modelica and simulation timers. |
 | `ToggleInputOverlay` | `#{ enabled: bool }` | Show/hide the key-press readout (it is burnt into captured frames). |
 | `CloseWindow` | `#{}` | Close the window and exit cleanly — what lets an unattended run terminate. |
 
 ```rhai
-query("GetOfflineRecordingStatus")
-// #{ active, frame_index, is_waiting_for_frame, last_capture_sim_tick }
+query("RecordingClockStatus")
+// #{ held, grants, advanced_secs } — simulation-owned, synchronous
+
+let id = request_query("GetOfflineRecordingStatus", #{});
+// later update:
+query_answer(id)
+// #{ ok, status: "pending" | "ok", data: #{ active, frame_index,
+//    is_waiting_for_frame, last_capture_sim_tick, last_capture_samples, … } }
 ```
+
+Scenarios run in the simulation World. `RecordingClockStatus` reports the
+simulation's recording clock: `held` from arming to stop, and `grants`, one per
+landed image. `shot_frame()` reads it, so a frame callback runs in the
+simulation update that applied the grant, before the clock can settle on the
+next image. `GetOfflineRecordingStatus` is served where the recorder renders —
+the window World in the native GUI — so a simulation script requests it and
+reads the answer on a later update; a blocking `query()` of it is rejected
+there.
 
 > [!WARNING]
 > **`query` returns the provider's data map UNWRAPPED** — there is no `#{status, data}`
 > envelope — or `()` when the provider is missing or errored. Guard on a known key, never
 > on a `status` field: reading a missing key in rhai yields `()`, so an envelope-shaped
 > check (`st.status == "Ok"`) is true forever and stalls the sequence instead of erroring.
-> `shot_frame()` returns `-1` as the honest "not recording yet".
+> `shot_frame()` returns `-1` as the honest "not recording yet". `query_answer` does
+> carry `#{ ok, status }`.
 
 ---
 
@@ -472,7 +494,7 @@ Relevant CLI flags (the full surface is in the [applications index](apps/README.
 
 A capture is reproducible only if every source of wall-clock dependence is pinned:
 
-- **Time** — the recorder pins the frame delta with `TimeUpdateStrategy::ManualDuration`.
+- **Time** — the recorder grants the held recording clock exactly `1/fps` per image.
 - **Physics** — `frozen: true` plus one `shot_step()` per captured frame (§7). A
   free-running beat is not frame-reproducible.
 - **Shot length** — driven off `shot_frame()`, never a tick counter (§5).

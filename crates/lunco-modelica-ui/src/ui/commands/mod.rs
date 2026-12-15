@@ -24,18 +24,23 @@ pub mod util;
 
 // Re-export Command structs for easy access
 pub use compile::{
-    CompileClassPickerEntry, CompileClassPickerState, CompileModel, FastRunActiveModel,
-    FastRunInput, FastRunSetupEntry, FastRunSetupState, PauseActiveModel, PickerPurpose,
-    ResetActiveModel, RestartActiveModel, ResumeActiveModel, RunActiveModel,
+    CompileClassPickerEntry, CompileClassPickerState, CompileFromView, FastRunActiveModel,
+    FastRunInput, FastRunSetupEntry, FastRunSetupState, PickerPurpose,
 };
 pub use diagram::{AddCanvasPlot, MoveComponent};
-pub use doc::{FormatDocument, Redo, SaveActiveDocument, SaveActiveDocumentAs, Undo};
 pub use inspect::InspectActiveDoc;
-pub use lifecycle::drain_open_file_results;
 pub use lifecycle::{
-    CloseDialogState, CreateNewScratchModel, DuplicateModelFromReadOnly, GetFile, Open,
-    OpenInNewView, PendingCloseAfterSave, PendingTabCloseScopes, TabCloseScope,
+    CloseDialogState, DuplicateModelFromReadOnly, GetFile, Open, OpenInNewView,
+    PendingCloseAfterSave, PendingTabCloseScopes, TabCloseScope,
 };
+pub use lunco_modelica_api::document::{
+    FormatDocument, Redo, SaveActiveDocument, SaveActiveDocumentAs, Undo,
+};
+pub use lunco_modelica_api::run_control::{
+    CompileModel, PauseActiveModel, ResetActiveModel, RestartActiveModel, ResumeActiveModel,
+    RunActiveModel,
+};
+pub use lunco_modelica_api::untitled::CreateNewScratchModel;
 pub use nav::{AutoArrangeDiagram, FitCanvas, FocusComponent, PanCanvas, SetViewMode, SetZoom};
 pub use plot::{AddSignalToPlot, NewPlotPanel, SetPlotScrubTime, SetPlotSignals};
 // `Exit` now lives in `lunco_api::session` — see `util`.
@@ -58,8 +63,8 @@ impl Plugin for ModelicaCommandsPlugin {
             .add_observer(lifecycle::on_close_picker_unsupported)
             .add_observer(lifecycle::on_document_closed_cleanup)
             .add_observer(lifecycle::retire_closed_document_views)
-            .add_observer(super::panels::canvas_diagram::loads::retire_twin_duplicates)
-            .add_observer(super::panels::canvas_diagram::loads::retire_remote_duplicates)
+            .add_observer(super::panels::canvas_diagram::duplicates::retire_twin_duplicates)
+            .add_observer(super::panels::canvas_diagram::duplicates::retire_remote_duplicates)
             .add_observer(lifecycle::retire_twin_file_diagnostics)
             .add_observer(lifecycle::retire_remote_file_diagnostics)
             .add_observer(crate::ui::uri_handler::on_modelica_uri_clicked)
@@ -101,12 +106,8 @@ impl Plugin for ModelicaCommandsPlugin {
         // All typed commands, collected by the `register_commands!`
         // invocation below (path form supports the split submodules).
         register_all_commands(app);
-        #[cfg(feature = "api")]
-        {
-            use lunco_core::DeferredCommandAppExt;
-            app.register_deferred_command::<SaveActiveDocument>()
-                .register_deferred_command::<SaveActiveDocumentAs>();
-        }
+        doc::install_save_adapters(app);
+        app.add_observer(lifecycle::open_scratch_model_tab);
     }
 }
 
@@ -118,33 +119,21 @@ register_commands!(
     plot::on_set_plot_signals,
     plot::on_set_plot_scrub_time,
     crate::ui::panels::canvas_diagram::on_auto_arrange_diagram,
-    lifecycle::on_create_new_scratch_model,
     lifecycle::on_duplicate_model_from_read_only,
     nav::on_fit_canvas,
     nav::on_focus_component,
     nav::on_focus_document_by_name,
-    doc::on_format_document,
     lifecycle::on_get_file,
     inspect::on_inspect_active_doc,
     diagram::on_move_component,
-    lifecycle::on_new_modelica_document,
     plot::on_new_plot_panel,
     lifecycle::on_open,
     lifecycle::on_open_class,
-    lifecycle::on_open_file,
     lifecycle::on_open_modelica_source,
     lifecycle::on_open_in_new_view,
     nav::on_pan_canvas,
-    doc::on_redo,
-    doc::on_redo_document,
-    doc::on_save_active_document,
-    doc::on_save_active_document_as,
-    doc::on_save_as_document,
-    doc::on_save_document,
     nav::on_set_view_mode,
     nav::on_set_zoom,
-    doc::on_undo,
-    doc::on_undo_document,
 );
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -164,12 +153,6 @@ pub(super) fn resolve_doc_or_active(world: &World, raw: DocumentId) -> Option<Do
     } else {
         Some(raw)
     }
-}
-
-pub(super) fn entity_for_doc(world: &World, doc: DocumentId) -> Option<Entity> {
-    world
-        .get_resource::<crate::ui::document_context::ModelicaDocuments>()
-        .and_then(|r| r.entities_linked_to(doc).into_iter().next())
 }
 
 pub(super) fn approx_screen_rect() -> lunco_canvas::Rect {

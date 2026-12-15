@@ -28,6 +28,10 @@ use lunco_scripting_rhai_world::world_bridge::RhaiScenarioRuntime;
 struct ScriptStatusProvider;
 
 impl ApiQueryProvider for ScriptStatusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ScriptStatus"
     }
@@ -70,6 +74,10 @@ impl ApiQueryProvider for ScriptStatusProvider {
 struct InspectScriptDocumentProvider;
 
 impl ApiQueryProvider for InspectScriptDocumentProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "InspectScriptDocument"
     }
@@ -160,6 +168,10 @@ impl ApiQueryProvider for InspectScriptDocumentProvider {
 struct ScriptInspectProvider;
 
 impl ApiQueryProvider for ScriptInspectProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ScriptInspect"
     }

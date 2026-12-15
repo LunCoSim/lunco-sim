@@ -247,24 +247,16 @@ impl RuntimeExposurePreparation {
 
 /// Service completions independently of capture cadence and simulation holds.
 pub(super) fn begin_preparation(
-    time: Res<Time<Real>>,
     scene: Res<SceneMountState>,
     stage: Option<Res<lunco_usd_bevy_scene::UsdStageRevision>>,
-    camera: Res<lunco_usd_bevy_camera::camera_switch::CameraSelectionStatus>,
-    local_avatar: Res<TheLocalEmbodiment>,
-    links: Query<&ControlLink, (With<Embodiment>, With<LocalEmbodiment>)>,
-    labels: Query<(
-        Option<&Name>,
-        Option<&lunco_core::markers::Callsign>,
-        Option<&lunco_core::CatalogEntryId>,
-    )>,
     mut owner: ResMut<RuntimeExposurePreparation>,
     mut admission: ResMut<AsyncWorkAdmission>,
     mut exposures: ResMut<EngineExposures>,
     mut refresh: ResMut<ExposureRefresh>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let stamp = SourceStamp {
-        hooks: lunco_hooks::generation(),
+        hooks: hooks.generation(),
         stage: stage.map(|stage| stage.0),
         scene: scene.active_root(),
     };
@@ -294,6 +286,25 @@ pub(super) fn begin_preparation(
         _ => {}
     }
     owner.source = Some(stamp);
+    owner.collect(&mut exposures);
+}
+
+/// Requeue the retained camera surface after the preparation source changed
+/// and released it, or when the object the local avatar controls changed. The
+/// presenting World owns this producer.
+pub(super) fn refresh_camera_exposure(
+    time: Res<Time<Real>>,
+    camera: Res<lunco_usd_bevy_camera::camera_switch::CameraSelectionStatus>,
+    local_avatar: Res<TheLocalEmbodiment>,
+    links: Query<&ControlLink, (With<Embodiment>, With<LocalEmbodiment>)>,
+    labels: Query<(
+        Option<&Name>,
+        Option<&lunco_core::markers::Callsign>,
+        Option<&lunco_core::CatalogEntryId>,
+    )>,
+    mut owner: ResMut<RuntimeExposurePreparation>,
+    mut exposures: ResMut<EngineExposures>,
+) {
     let driven = local_avatar
         .0
         .and_then(|avatar| links.get(avatar).ok())
@@ -304,16 +315,16 @@ pub(super) fn begin_preparation(
         owner.camera_driven = driven;
         owner.refresh_camera = true;
     }
-    if owner.refresh_camera {
-        owner.refresh_camera = false;
-        queue_camera_exposure(
-            &mut owner,
-            &mut exposures,
-            &camera,
-            presentation_execution_context(&time, lunco_core::RuntimePhase::Event),
-        );
+    if !owner.refresh_camera {
+        return;
     }
-    owner.collect(&mut exposures);
+    owner.refresh_camera = false;
+    queue_camera_exposure(
+        &mut owner,
+        &mut exposures,
+        &camera,
+        presentation_execution_context(&time, lunco_core::RuntimePhase::Event),
+    );
 }
 
 /// Submit through shared bounded admission; queue pressure retains owned inputs.
@@ -321,6 +332,7 @@ pub(super) fn submit_preparation(
     mut owner: ResMut<RuntimeExposurePreparation>,
     mut admission: ResMut<AsyncWorkAdmission>,
     mut exposures: ResMut<EngineExposures>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     if owner.flight.is_some() || owner.pending.is_empty() {
         return;
@@ -347,7 +359,7 @@ pub(super) fn submit_preparation(
         AsyncWorkKind::VisualizationPreparation,
         owner.epoch,
         OWNER,
-        lunco_hooks::generation(),
+        hooks.generation(),
         owner.operation,
     );
     let identities = inputs
@@ -357,7 +369,7 @@ pub(super) fn submit_preparation(
     let admitted_inputs = inputs.clone();
     let payload = Arc::new(Mutex::new(Some(inputs)));
     let owned_payload = Arc::clone(&payload);
-    let policy = lunco_hooks::get(RUNTIME_UI_SURFACE_HOOK);
+    let policy = hooks.get(RUNTIME_UI_SURFACE_HOOK);
     let (sender, receiver) = mpsc::channel();
     let job = move || {
         let _span = bevy::log::info_span!("runtime_ui_policy_preparation").entered();
@@ -556,6 +568,7 @@ mod tests {
     #[test]
     fn ui_projection_equal_facts_skip_admission_but_retirement_releases_the_snapshot() {
         let mut world = World::new();
+        world.init_resource::<lunco_hooks::HookRegistry>();
         let mut owner = RuntimeExposurePreparation::default();
         let mut registry = EngineExposures::default();
         let initial = input(InputIdentity::Camera);
@@ -699,6 +712,7 @@ mod tests {
     #[test]
     fn ui_projection_queue_pressure_returns_owned_inputs_without_execution() {
         let mut world = World::new();
+        world.init_resource::<lunco_hooks::HookRegistry>();
         let mut admission = AsyncWorkAdmission::default();
         admission.set_limits(1, 1).unwrap();
         admission

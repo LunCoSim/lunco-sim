@@ -103,6 +103,10 @@ fn parse_channel_key(key: &str) -> Option<(ChannelOwner, &str)> {
 pub(crate) struct ListTelemetryChannelsProvider;
 
 impl ApiQueryProvider for ListTelemetryChannelsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ListTelemetryChannels"
     }
@@ -205,6 +209,10 @@ impl ApiQueryProvider for ListTelemetryChannelsProvider {
 pub(crate) struct QueryTelemetryHistoryProvider;
 
 impl ApiQueryProvider for QueryTelemetryHistoryProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "QueryTelemetryHistory"
     }
@@ -252,9 +260,10 @@ impl ApiQueryProvider for QueryTelemetryHistoryProvider {
         // events. Derive its epoch directly from the current fixed tick instead
         // of the `WorldTime` frame view, which is published after the fixed loop.
         let tick = world.resource::<lunco_core_runtime::SimTick>().0;
-        let epoch_jd = world
-            .resource::<lunco_time::MissionClock>()
-            .epoch_jd(tick, world.resource::<lunco_core_runtime::SimulationRate>());
+        let epoch_jd = world.resource::<lunco_time::MissionClock>().epoch_jd(
+            tick,
+            world.resource::<lunco_core_runtime::SimulationTimeline>(),
+        );
         if !epoch_jd.is_finite() {
             return Err(ApiQueryError::new(
                 ApiErrorCode::InternalError,
@@ -320,6 +329,10 @@ impl ApiQueryProvider for QueryTelemetryHistoryProvider {
 pub(crate) struct ExportTelemetryRecordingProvider;
 
 impl ApiQueryProvider for ExportTelemetryRecordingProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ExportTelemetryRecording"
     }
@@ -458,6 +471,10 @@ fn optional_limit(
 pub(crate) struct SimulationTimingProfileProvider;
 
 impl ApiQueryProvider for SimulationTimingProfileProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "SimulationTimingProfile"
     }
@@ -557,6 +574,47 @@ impl ApiQueryProvider for SimulationTimingProfileProvider {
     }
 }
 
+/// The simulation's recording clock: whether a recorder holds it, the grants
+/// it applied (one per landed image) and the seconds they advanced. A
+/// simulation script that sequences a take reads it synchronously; the
+/// recorder's own status is `GetOfflineRecordingStatus`, served where the
+/// recorder renders.
+pub(crate) struct RecordingClockStatusProvider;
+
+impl ApiQueryProvider for RecordingClockStatusProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
+    fn name(&self) -> &'static str {
+        "RecordingClockStatus"
+    }
+
+    fn execute(&self, world: &World, params: &ApiValue) -> ApiQueryResult {
+        match params {
+            ApiValue::Unit => {}
+            ApiValue::Map(options) if options.is_empty() => {}
+            _ => {
+                return Err(ApiQueryError::new(
+                    ApiErrorCode::DeserializationError,
+                    "RecordingClockStatus: this query accepts no options",
+                ));
+            }
+        }
+        let Some(clock) = world.get_resource::<lunco_time::RecordingClock>() else {
+            return Err(ApiQueryError::new(
+                ApiErrorCode::InternalError,
+                "RecordingClockStatus: the recording clock is unavailable",
+            ));
+        };
+        Ok(Some(api_value!({
+            "held": clock.held(),
+            "grants": clock.advances(),
+            "advanced_secs": clock.advanced_secs(),
+        })))
+    }
+}
+
 fn optional_float(value: Option<f64>) -> ApiValue {
     value.map_or(ApiValue::Unit, ApiValue::Float)
 }
@@ -600,6 +658,7 @@ pub(crate) fn build(app: &mut App) {
     registry.register(QueryTelemetryHistoryProvider);
     registry.register(ExportTelemetryRecordingProvider);
     registry.register(SimulationTimingProfileProvider);
+    registry.register(RecordingClockStatusProvider);
 }
 
 #[cfg(test)]
@@ -713,7 +772,7 @@ mod tests {
             delivery.get("queue_capacity").and_then(ApiValue::as_u64),
             Some(
                 crate::TelemetrySettings::default().max_sample_deliveries_per_update as u64
-                    * u64::from(lunco_time::MAX_FIXED_STEPS_PER_SERVICE)
+                    * lunco_time::MAX_FIXED_STEPS_PER_SERVICE as u64
             )
         );
     }
@@ -794,8 +853,8 @@ mod tests {
         let mut world = World::new();
         init_delivery_status(&mut world);
         world.insert_resource(lunco_core_runtime::SimTick(720));
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.insert_resource(lunco_time::MissionClock::anchored(lunco_time::J2000_JD, 0));
-        world.init_resource::<lunco_core_runtime::SimulationRate>();
         let entity = world.spawn(GlobalEntityId::from_raw(42)).id();
         let signal = SignalRef::new(entity, "motor_current");
         let mut registry = SignalRegistry::default();

@@ -121,7 +121,8 @@ wiring nor runtime physics.
 
 Live Modelica demand and communication endpoints derive from the integer physics
 `SimTick` through `TickClock`. Global pause and speed affect master admission;
-participant pause/reset affect only its child origin. Check timing against
+participant pause/reset affect only its child origin. A `SetSimulationRate` change
+applies to later intervals; the child clock keeps each interval's step. Check timing against
 `clock_snapshot().simulation_dt_s`, not the rounded native `fixed_dt_s` diagnostic.
 Use the authored `modelica_initialization_network` and `shared_simulation_step`
 production gates to verify mixed rates, pause, speed and explicit stepping.
@@ -345,7 +346,7 @@ curl -s -X POST http://127.0.0.1:4101/api/commands -H "Content-Type: application
   `RunModelicaSolve` takes an explicit `doc_id`, `class`, `source_generation`,
   `t_start`, `t_end`, `dt`, and `label`; optional `inputs` is a map of finite
   constant Real bindings and `tolerance` sets the integration tolerance.
-  Workbench `RunExperiment` also supports UI drafts and parameter sweeps.
+  `RunExperiment` (explicit overrides and bounds) runs parameter sweeps.
   `GetExperimentResult`/`SnapshotVariables` give full numeric results headless.
 - Use production `luncosim` for scene-test and visual evidence. Use
   `luncosim-server` or `luncosim --no-ui` for numeric/API evidence only, and
@@ -1008,9 +1009,10 @@ Production regression: attach
 host. It checks rejected explicit and authored bounds leave no experiment
 rows, then requires a valid successor to complete.
 
-`FastRunActiveModel` is the same batch engine but reads bounds from the UI
-"Simulation Setup" draft instead of the command — prefer `RunExperiment` for
-scripted/agent runs so everything is explicit.
+`FastRunActiveModel` is a window verb: it reads the class picker and the UI
+"Simulation Setup" draft and sends the same explicit `RunExperiment`. Prefer
+`RunExperiment` for scripted/agent runs. Without `class`, `RunExperiment` runs the
+document's only runnable class and rejects a document with several.
 
 For Rhai callers, `cmd("RunExperiment", ...)` can return a pending command
 record while the deferred acknowledgement is being assembled. Poll
@@ -1146,12 +1148,13 @@ curl -s -X POST $API -H "Content-Type: application/json" \
 |---|---|---|
 | `CompileModel` | `{doc_id, class?, force?, resume_after_compile?}` | terminal result after initialized session installation; paused unless resume requested |
 | `SetModelicaParameter` | `{entity, key, value}` | checked edit of the selected participant's mutable source parameter; terminal success after exact replacement installation |
-| `RunActiveModel` | `{doc_id, class?}` | resume a clean target or complete after checked compilation/initialization; external ambiguity rejects |
+| `RunActiveModel` | `{doc_id, class?}` | resume a clean target or complete after checked compilation/initialization; an ambiguous document without `class` rejects with its candidates |
 | `PauseActiveModel` / `ResumeActiveModel` / `ResetActiveModel` | `{doc_id}` | checked live stepping control with terminal outcomes; Reset rejects a scene participant |
 | `RestartActiveModel` | `{doc_id}` | checked reset t=0 and running intent; terminal outcome after replacement installation; rejects a scene participant |
-| `FastRunActiveModel` | `{doc, class?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?}` | batch, bounds from UI draft |
+| `FastRunActiveModel` | `{doc, class?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?}` | window verb; draft bounds, then sends `RunExperiment` |
 | `RunExperiment` | `{doc, class?, overrides[], inputs[], t_start?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?, label?}` | dispatch a batch run; acknowledgement returns exact `experiment_id` |
 | `SetModelInput` | `{doc_id, target_gid?, name, value, producer_id?}` | select an editor model by `doc_id` or a live Twin participant by `target_gid`; live API, direct typed, and actorless Rhai callers need a stable nonzero `producer_id` |
+| `CompileFromView` | `{doc_id, class?, run}` | window gesture: the view's drill pin, the shared drilled class or the class picker, then `CompileModel`/`RunActiveModel`; automation sends those directly |
 | `ConfirmClassPicker` | `{qualified?, cancel?}` | only if a picker modal opened in the GUI |
 
 **Results & viz**
@@ -1174,9 +1177,9 @@ curl -s -X POST $API -H "Content-Type: application/json" \
   angles, and rendered mechanism after a full scene reload.
 
 - **Missing `params`** → silent no-op. Always send `"params":{}`.
-- **Multi-class file** → `compile`/`run` need `class`. Without it, if >1
-  non-package class the run aborts with `picker_pending` (the GUI would show a
-  modal). Call `ListCompileCandidates` first, pass the short or qualified name.
+- **Multi-class file** → `CompileModel`/`RunActiveModel` need `class`. Without it, a
+  file with several candidates and no single preferred one is rejected with
+  the candidates. Call `ListCompileCandidates` first, pass the short or qualified name.
 - **Fire before parse** → `no compilable top-level class`. Poll `CompileStatus`
   until `ast_parsed:true` before compiling/running a just-opened doc.
 - **`GetExperimentResult` errors** unless the run has a completed result.
@@ -1185,8 +1188,10 @@ curl -s -X POST $API -H "Content-Type: application/json" \
   class through the source-aware document/library path; `OpenFile` resolves a
   filesystem URI or registered `.mo` asset URI. Registered assets admit their
   stable identity through `load_source_uri` before `SchemeRegistry` resolves
-  the captured load address on the file worker. Twin source opens must retain
-  that exact admitted Twin lifetime. Use `OpenModelicaSource` for an attached
+  the captured load address on the file worker; the engine's
+  `LoadModelicaDocument` installs the result and announces
+  `ModelicaDocumentLoaded`. Twin source opens must retain that exact admitted
+  Twin lifetime. Use `OpenModelicaSource` for an attached
   USD program's source URI and exact `info:sourceAsset:subIdentifier`; the same
   class selection drives standalone USD co-simulation.
 - **File lifetime**: native file opens pin canonical local/replicated root ownership
@@ -1358,9 +1363,9 @@ port, using the already-built production binary:
 
 The first requires a real Rhai verdict and solved participant outputs. The second
 requires the exact terminal `modelica-initialization-failed` fault and a surviving
-process. Omitted `lunco:program:communicationPeriod` exchanges on each fixed
-physics tick. Author a longer integer multiple only for intentional multirate
-exchange; outputs are held between those declared points. The worker applies
+process. Omitted `lunco:program:communicationPeriod` exchanges on each simulation
+tick at the live rate. Author a longer period, a whole number of ticks at the
+rate in force, only for intentional multirate exchange; outputs are held between those declared points. The worker applies
 the complete ordered input vector as one atomic solver transaction. Each interval
 retains the inputs sampled at its start coordinate, including across intervening
 physics ticks for slower participants. `ReadModelicaStepSamples` reports those

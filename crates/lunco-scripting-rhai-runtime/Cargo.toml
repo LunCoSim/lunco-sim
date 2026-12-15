@@ -32,7 +32,8 @@ lunco-storage = { path = "../lunco-storage" }
 lunco-time = { path = "../lunco-time" }
 lunco-spatial = { path = "../lunco-spatial" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
-lunco-tools = { path = "../lunco-tools" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
+lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 lunco-twin-journal = { path = "../lunco-twin-journal" }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }

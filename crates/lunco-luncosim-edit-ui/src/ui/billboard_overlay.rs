@@ -194,7 +194,9 @@ fn camera_body_colliders(
 
 /// Find the occluding labels that drawn scene geometry hides from the exposed
 /// camera. One ray per label that asks for occlusion, is visible and is within
-/// its fade range; labels that do not ask cost nothing.
+/// its fade range; labels that do not ask cost nothing. A World without a
+/// collider index (a presentation World before the simulation's colliders
+/// arrive) has no geometry to cast against, so no label is hidden.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_billboard_occlusion(
     q_billboards: Query<(
@@ -211,13 +213,16 @@ pub fn compute_billboard_occlusion(
     q_parents: Query<&ChildOf>,
     q_bodies: Query<&RigidBodyColliders>,
     selected: Option<Res<SelectedEntities>>,
-    rays: lunco_physics::GridSpatialQuery,
+    rays: Option<lunco_physics::GridSpatialQuery>,
     sensors: Query<(), With<Sensor>>,
     visibility: Query<&InheritedVisibility>,
     sources: Query<&ColliderSourceEntity>,
     mut occlusion: ResMut<BillboardOcclusion>,
 ) {
     occlusion.hidden.clear();
+    let Some(rays) = rays else {
+        return;
+    };
     let Some(camera_entity) = scene_viewport.exposed_camera() else {
         return;
     };
@@ -592,6 +597,30 @@ mod tests {
     use bevy::prelude::*;
     use bevy_egui::egui;
     use lunco_physics::ColliderSourceEntity;
+
+    /// A World with no collider index, as the split window is before the
+    /// simulation's colliders arrive, runs the occlusion pass and hides
+    /// nothing instead of failing its spatial-query parameter.
+    #[test]
+    fn occlusion_without_a_collider_index_hides_nothing() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<lunco_viewport_core::SceneViewport>();
+        world.insert_resource(lunco_spatial::world::ActivePhysicsFrame(
+            Entity::PLACEHOLDER,
+        ));
+        let mut occlusion = super::BillboardOcclusion::default();
+        occlusion.hidden.insert(Entity::PLACEHOLDER);
+        world.insert_resource(occlusion);
+        world
+            .run_system_once(super::compute_billboard_occlusion)
+            .expect("the occlusion pass runs without a collider index");
+        assert!(
+            !world
+                .resource::<super::BillboardOcclusion>()
+                .hides(Entity::PLACEHOLDER)
+        );
+    }
 
     #[test]
     fn a_selected_label_or_one_below_a_selected_prim_is_exempt() {

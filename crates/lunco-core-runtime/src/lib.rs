@@ -14,15 +14,18 @@ pub mod completion_readiness;
 pub mod gate;
 pub mod health;
 pub mod pacing;
-pub mod rate;
 pub mod subsystems;
 pub mod sync;
 pub mod tick_clock;
+pub mod timeline;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use completion_readiness::SimulationCompletionSources;
-pub use rate::{DEFAULT_STEPS_PER_SECOND, MAX_STEPS_PER_SECOND, SimulationRate};
-pub use tick_clock::TickClock;
+pub use tick_clock::{TickClock, simulation_timestep_seconds};
+pub use timeline::{
+    DEFAULT_SIMULATION_HZ, MAX_SIMULATION_HZ, MIN_SIMULATION_HZ, RateSegment, RateTimeline,
+    SimulationTimeline, set_simulation_rate, validate_simulation_hz,
+};
 
 pub use async_work::{
     AsyncWorkAdmission, AsyncWorkAdmissionPlugin, AsyncWorkKey, AsyncWorkKind, AsyncWorkLimitError,
@@ -30,8 +33,8 @@ pub use async_work::{
 };
 pub use cadence::{ApplicationCadence, CadenceClock};
 pub use health::{
-    ENGINE_HEALTH_HISTORY_LEN, EngineHealthSnapshot, GPU_MEMORY_DIAGNOSTIC, ModelicaHealthSnapshot,
-    PhysicsHealthSnapshot,
+    ENGINE_HEALTH_HISTORY_LEN, EngineHealthPlugin, EngineHealthSnapshot, GPU_MEMORY_DIAGNOSTIC,
+    ModelicaHealthSnapshot, PhysicsHealthSnapshot,
 };
 pub use pacing::{
     FramePacingDemand, ScenarioAccessPlan, SimulationBarrier, SimulationBarrierParticipants,
@@ -143,6 +146,10 @@ pub struct LunCoCoreRuntimePlugin;
 
 impl Plugin for LunCoCoreRuntimePlugin {
     fn build(&self, app: &mut App) {
+        // One hook and tool registry per App: policies and tools installed into
+        // this World never reach another App in the same process.
+        app.init_resource::<lunco_hooks::HookRegistry>()
+            .init_resource::<lunco_tools::ToolRegistry>();
         if !app.is_plugin_added::<AsyncWorkAdmissionPlugin>() {
             app.add_plugins(AsyncWorkAdmissionPlugin);
         }
@@ -152,7 +159,6 @@ impl Plugin for LunCoCoreRuntimePlugin {
             .register_type::<lunco_core::GlobalEntityId>()
             .register_type::<lunco_core::Provenance>()
             .register_type::<SimTick>()
-            .register_type::<SimulationRate>()
             .register_type::<health::EngineHealthSnapshot>()
             .register_type::<health::PhysicsHealthSnapshot>();
 
@@ -164,10 +170,7 @@ impl Plugin for LunCoCoreRuntimePlugin {
         app.add_observer(acquire_scene_progress_hold)
             .add_observer(release_completed_scene_progress_hold)
             .add_observer(release_failed_scene_progress_hold);
-        app.add_systems(
-            PostUpdate,
-            health::publish_engine_health.in_set(lunco_core::RuntimeCycleSet::Presentation),
-        );
+        app.add_plugins(EngineHealthPlugin);
         app.add_systems(
             lunco_core::SceneTeardown,
             (
@@ -219,17 +222,17 @@ impl Plugin for LunCoCoreRuntimePlugin {
 
 fn register_core_resources(app: &mut App) {
     app.init_resource::<SimTick>()
-        .init_resource::<SimulationRate>()
+        .init_resource::<SimulationTimeline>()
         .init_resource::<lunco_core::SceneMountState>()
         .init_resource::<lunco_core::CommandResults>()
         .init_resource::<lunco_core::ActiveCommandId>()
         .init_resource::<lunco_core::RuntimeFaults>()
+        .init_resource::<lunco_core::PresentationFaults>()
         .init_resource::<lunco_core::RuntimeDiagnostics>()
         .init_resource::<SimulationBarrier>()
         .init_resource::<SimulationBarrierParticipants>()
         .init_resource::<SimulationProgress>()
         .init_resource::<SimulationDependencyStates>()
-        .init_resource::<health::EngineHealthSnapshot>()
         .init_resource::<health::PhysicsHealthSnapshot>()
         .init_resource::<ApplicationCadence>();
 }
@@ -294,9 +297,11 @@ fn release_scene_progress_hold(
 fn reset_core_scene_state(
     mut rollback: ResMut<RollbackInProgress>,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
+    mut presentation_faults: ResMut<lunco_core::PresentationFaults>,
 ) {
     rollback.0 = false;
     faults.clear();
+    presentation_faults.clear();
 }
 
 fn advance_sim_tick(mut tick: ResMut<SimTick>, vtime: Option<Res<Time<Virtual>>>) {
@@ -413,5 +418,78 @@ mod tests {
         app.world_mut().run_schedule(lunco_core::SceneTeardown);
 
         assert!(!app.world().resource::<lunco_core::RuntimeFaults>().active());
+    }
+
+    /// Two headless Apps in one process keep separate hook policies, tools,
+    /// and active Twin overlays: the per-App registries are the isolation
+    /// boundary for running several Worlds concurrently.
+    #[test]
+    fn two_apps_in_one_process_keep_separate_policies_and_tools() {
+        use lunco_hooks::{HookInvocation, HookRegistry, HookResult, HookValue, RegisteredHook};
+        use lunco_tools::{Tool, ToolRegistry, ToolScope};
+        use std::sync::Arc;
+
+        struct Constant(i64);
+        impl lunco_hooks::ScriptHook for Constant {
+            fn invoke(&self, _invocation: &HookInvocation<'_>) -> HookResult {
+                Ok(HookValue::Int(self.0))
+            }
+        }
+
+        struct Probe;
+        impl Tool for Probe {
+            fn name(&self) -> &str {
+                "isolation_probe"
+            }
+            fn backend(&self) -> &str {
+                "test"
+            }
+            fn functions(&self) -> Vec<String> {
+                vec!["apply/1".into()]
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        let mut first = App::new();
+        first.add_plugins(LunCoCoreRuntimePlugin);
+        let mut second = App::new();
+        second.add_plugins(LunCoCoreRuntimePlugin);
+        let first_hooks = first.world().resource::<HookRegistry>().clone();
+        let second_hooks = second.world().resource::<HookRegistry>().clone();
+        assert!(!first_hooks.same_registry(&second_hooks));
+
+        for (hooks, value) in [(&first_hooks, 1), (&second_hooks, 2)] {
+            hooks.register(RegisteredHook {
+                id: "isolation.policy".into(),
+                backend: "test".into(),
+                deterministic: true,
+                hook: Arc::new(Constant(value)),
+            });
+        }
+        let answer = |hooks: &HookRegistry| {
+            hooks
+                .invoke_unclassified("isolation.policy", &[])
+                .expect("policy installed")
+                .expect("policy result")
+        };
+        assert_eq!(answer(&first_hooks), HookValue::Int(1));
+        assert_eq!(answer(&second_hooks), HookValue::Int(2));
+        first_hooks.unregister("isolation.policy");
+        assert!(first_hooks.get("isolation.policy").is_none());
+        assert_eq!(answer(&second_hooks), HookValue::Int(2));
+
+        let first_tools = first.world().resource::<ToolRegistry>().clone();
+        let second_tools = second.world().resource::<ToolRegistry>().clone();
+        assert!(!first_tools.same_registry(&second_tools));
+        first_tools.register_scoped(ToolScope::Twin("1".into()), Arc::new(Probe));
+        first_tools.set_active_twin(Some("1".into()));
+        assert_eq!(
+            first_tools.active_scope("isolation_probe"),
+            Some(ToolScope::Twin("1".into()))
+        );
+        assert!(second_tools.get("isolation_probe").is_none());
+        assert_eq!(second_tools.generation(), 0);
     }
 }

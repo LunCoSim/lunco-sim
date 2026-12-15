@@ -184,6 +184,10 @@ impl Plugin for UsdQueriesPlugin {
 pub struct AvianMeshCollisionApproximationsProvider;
 
 impl ApiQueryProvider for AvianMeshCollisionApproximationsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "AvianMeshCollisionApproximations"
     }
@@ -215,6 +219,10 @@ fn avian_mesh_approximation_capabilities() -> ApiValue {
 pub struct PlanNurbsCollisionProxyProvider;
 
 impl ApiQueryProvider for PlanNurbsCollisionProxyProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "PlanNurbsCollisionProxy"
     }
@@ -762,6 +770,10 @@ fn metadata_stack_api_value(
 pub struct InspectUsdDocumentProvider;
 
 impl ApiQueryProvider for InspectUsdDocumentProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "InspectUsdDocument"
     }
@@ -902,6 +914,10 @@ impl ApiQueryProvider for InspectUsdDocumentProvider {
 pub struct InspectUsdEditSessionProvider;
 
 impl ApiQueryProvider for InspectUsdEditSessionProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "InspectUsdEditSession"
     }
@@ -992,6 +1008,10 @@ impl ApiQueryProvider for InspectUsdEditSessionProvider {
 pub struct SyncUsdDocumentProvider;
 
 impl ApiQueryProvider for SyncUsdDocumentProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "SyncUsdDocument"
     }
@@ -1076,6 +1096,10 @@ impl ApiQueryProvider for SyncUsdDocumentProvider {
 pub struct ResolveUsdTargetProvider;
 
 impl ApiQueryProvider for ResolveUsdTargetProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
     fn name(&self) -> &'static str {
         "ResolveUsdTarget"
     }

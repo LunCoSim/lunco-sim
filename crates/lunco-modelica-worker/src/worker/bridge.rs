@@ -552,7 +552,7 @@ fn scalar_sample_fingerprint<'a>(values: impl ExactSizeIterator<Item = (&'a str,
 pub fn spawn_modelica_requests(
     channels: Res<ModelicaChannels>,
     master_tick: Res<lunco_core_runtime::SimTick>,
-    rate: Res<lunco_core_runtime::SimulationRate>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
     mut q_models: Query<(
         Entity,
         &mut ModelicaModel,
@@ -611,7 +611,7 @@ pub fn spawn_modelica_requests(
             .as_deref()
             .is_none_or(|participants| participants.requires_barrier(entity));
 
-        if let Err(error) = model.communication_period_ticks(&rate) {
+        if let Err(error) = model.validated_communication_period_secs() {
             let first_report = model.last_error.as_deref() != Some(error.as_str());
             model.paused = true;
             model.is_compiled = false;
@@ -637,7 +637,7 @@ pub fn spawn_modelica_requests(
         // The shared barrier prevents another master interval while a step is
         // pending; participant pause/preparation alone freezes its child clock.
         let active = !model.paused && model.is_compiled && !model.is_compiling;
-        if let Err(error) = model.observe_master_tick(*master_tick, active, &rate) {
+        if let Err(error) = model.observe_master_tick(*master_tick, active, &timeline) {
             model.paused = true;
             model.last_error = Some(error.clone());
             if let Some(faults) = faults.as_deref_mut() {
@@ -705,7 +705,7 @@ pub fn spawn_modelica_requests(
         }
 
         // ── Macro step to the next declared communication point ─────────────
-        let stop_tick = match model.next_communication_tick(&rate) {
+        let stop_tick = match model.next_communication_tick(&timeline) {
             Ok(tick) => tick,
             Err(error) => {
                 model.paused = true;
@@ -724,8 +724,8 @@ pub fn spawn_modelica_requests(
         if model.master_clock.elapsed_ticks() < stop_tick {
             continue;
         }
-        let start_time = rate.span_seconds(model.communication_tick as i64);
-        let stop_time = rate.span_seconds(stop_tick as i64);
+        let start_time = model.master_clock.seconds_at(model.communication_tick);
+        let stop_time = model.master_clock.seconds_at(stop_tick);
         let dt = stop_time - start_time;
 
         let sampled_inputs = model
@@ -884,7 +884,10 @@ fn include_compile_explanation(diagnostics: &mut [lunco_doc::Diagnostic], error:
 /// session fencing to ignore stale results. On `is_new_model`, clears old data
 /// and unpauses the simulation.
 pub fn handle_modelica_responses(
-    channels: Res<ModelicaChannels>,
+    (channels, timeline): (
+        Res<ModelicaChannels>,
+        Res<lunco_core_runtime::SimulationTimeline>,
+    ),
     inactive: Query<
         (),
         Or<(
@@ -2127,6 +2130,21 @@ pub fn handle_modelica_responses(
                 }
                 model.current_time = result.new_time;
                 model.last_step_time = result.new_time;
+                if let Err(error) = model.reset_communication_schedule(&timeline) {
+                    model.paused = true;
+                    model.is_compiled = false;
+                    model.live_solver_snapshot = None;
+                    model.variable_metadata = None;
+                    model.last_error = Some(error.clone());
+                    if let Some(faults) = faults.as_deref_mut() {
+                        faults.raise(
+                            "invalid-modelica-communication-period",
+                            Some(result.entity),
+                            model.model_name.clone(),
+                            error,
+                        );
+                    }
+                }
             }
             if let Some(in_flight) = accepted_step {
                 let sample = lunco_modelica_runtime::ModelicaStepSample {

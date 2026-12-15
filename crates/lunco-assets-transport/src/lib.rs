@@ -34,6 +34,16 @@ mod native {
     /// Timeout for receiving response headers.
     pub const RECV_RESPONSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
+    /// TLS for outbound requests: certificates are verified against the
+    /// operating system trust store, so a root the machine trusts, such as an
+    /// antivirus HTTPS scanner or a corporate proxy, is honored as it is by
+    /// the system's other clients.
+    pub fn tls_config() -> ureq::tls::TlsConfig {
+        ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build()
+    }
+
     /// Returns whether a failed request is worth trying again.
     pub fn is_retryable_download_error(error: &ureq::Error) -> bool {
         match error {
@@ -148,6 +158,7 @@ mod native {
                     .timeout_global(Some(deadline))
                     .max_redirects(max_redirects)
                     .http_status_as_error(false)
+                    .tls_config(tls_config())
                     .build()
                     .into(),
             )
@@ -498,6 +509,7 @@ mod native {
             .timeout_send_request(Some(SEND_REQUEST_TIMEOUT))
             .timeout_recv_response(Some(RECV_RESPONSE_TIMEOUT))
             .timeout_recv_body(None)
+            .tls_config(tls_config())
             .build();
         let agent = ureq::Agent::with_parts(
             config,
@@ -711,7 +723,7 @@ pub use native::{
     BODY_READ_TIMEOUT, CONNECT_TIMEOUT, HttpClient, HttpError, HttpResponse, RECV_RESPONSE_TIMEOUT,
     ResumeCheckpoint, SEND_REQUEST_TIMEOUT, TransferError, TransferEvent, TransferOptions,
     TransferStats, download_bytes_with_resume, download_to_writer, is_retryable_download_error,
-    retry_with_backoff,
+    retry_with_backoff, tls_config,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

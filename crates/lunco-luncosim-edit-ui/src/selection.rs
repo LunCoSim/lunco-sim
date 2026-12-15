@@ -186,7 +186,7 @@ fn find_preview_prim(
 /// Focus the Inspector on one part of the selected object without changing
 /// the selection. The part must be a descendant of the primary selection.
 /// Selection itself is `SelectEntities` (`lunco-scene-commands`).
-#[Command(default)]
+#[Command(default, window)]
 pub struct FocusInspectorPart {
     /// API id of the selected root; it must be the primary selection.
     pub entity_id: u64,
@@ -201,7 +201,7 @@ pub struct FocusInspectorPart {
 /// authored path. Resolving only by path can therefore select an entity from
 /// the wrong document. The handler first validates the lease and then scopes
 /// the projection lookup to its stage handle and preview root.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SelectUsdPrim {
     /// The isolated USD preview that owns the selection.
     pub preview: UsdPreviewId,

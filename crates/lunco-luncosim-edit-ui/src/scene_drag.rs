@@ -77,7 +77,7 @@ impl ScenePointerDrag {
 }
 
 /// Draw or clear a screen-space rectangle over the main 3D view.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetViewportRect {
     /// Caller-chosen key; one rectangle per key.
     pub key: String,
@@ -246,6 +246,7 @@ pub(crate) fn track_scene_pointer_drag(
     cameras: Query<(&Camera, &GlobalTransform), (With<Camera3d>, With<lunco_render::SceneCamera>)>,
     scene_interaction: Res<lunco_interaction_core::SceneInteractionMode>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
+    tools: Res<lunco_tools::ToolRegistry>,
     mut commands: Commands,
 ) {
     let position = pointer.position();
@@ -369,6 +370,7 @@ pub(crate) fn track_scene_pointer_drag(
         ));
     }
     let binding = match ToolHookBinding::for_scene(
+        &tools,
         DRAG_TOOL.to_owned(),
         DRAG_HOOK.to_owned(),
         None,
@@ -381,7 +383,6 @@ pub(crate) fn track_scene_pointer_drag(
             return;
         }
     };
-    let binding = commands.spawn((binding, lunco_core::SceneOwned)).id();
     commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
         binding: Some(binding),
         tool: DRAG_TOOL.to_owned(),

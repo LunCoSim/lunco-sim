@@ -121,7 +121,7 @@ struct ChartSeriesView {
 
 /// List the charts of mounted surfaces with what each one shows. `surface`
 /// limits the list to one surface id; empty lists every chart.
-#[lunco_core::Command(default)]
+#[lunco_core::Command(default, window)]
 pub struct InspectRuntimeUiCharts {
     pub surface: String,
 }

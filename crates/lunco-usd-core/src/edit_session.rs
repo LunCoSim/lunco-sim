@@ -175,7 +175,7 @@ impl UsdProposal {
 ///
 /// This resource owns review metadata only.  It never mirrors authored USD
 /// bytes, and it is cleared when a document closes or is explicitly discarded.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct UsdEditSessions {
     next_id: u64,
     revision: u64,

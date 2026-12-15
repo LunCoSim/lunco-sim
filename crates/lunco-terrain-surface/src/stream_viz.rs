@@ -2252,7 +2252,7 @@ fn snap_band(morph_end: f32, morph_ratio: f32) -> (f32, f32, u32) {
 /// command bus used by the Graphics settings menu. Omitted values remain
 /// unchanged; an invalid candidate is rejected as a whole instead of being
 /// clamped into an undocumented quality level.
-#[Command(default)]
+#[Command(default, window)]
 pub struct SetTerrainRenderingQuality {
     pub tile_resolution: Option<usize>,
     pub cinematic_resolution: Option<usize>,
@@ -3442,6 +3442,7 @@ impl LunarSurfaceContinuationAction {
 }
 
 fn continuation_policy_action(
+    hooks: &lunco_hooks::HookRegistry,
     surface: &ShaderLook,
     source: Option<&lunco_materials::ShaderLookSourceInterface>,
     context: lunco_core::RuntimeExecutionContext,
@@ -3477,10 +3478,10 @@ fn continuation_policy_action(
             lunco_hooks::HookValue::str(surface.shader.clone()),
         ),
     ]);
-    let value =
-        lunco_hooks::invoke_with_context(LUNAR_SURFACE_CONTINUATION_HOOK, &[facts], context)
-            .ok_or_else(|| "continuation decision policy is not installed".to_owned())?
-            .map_err(|error| format!("continuation decision policy failed: {error}"))?;
+    let value = hooks
+        .invoke_with_context(LUNAR_SURFACE_CONTINUATION_HOOK, &[facts], context)
+        .ok_or_else(|| "continuation decision policy is not installed".to_owned())?
+        .map_err(|error| format!("continuation decision policy failed: {error}"))?;
     let action = value
         .get("action")
         .and_then(lunco_hooks::HookValue::as_str)
@@ -3518,7 +3519,7 @@ fn continuation_runtime_context(
 }
 
 fn raise_continuation_fault(
-    faults: &mut lunco_core::RuntimeFaults,
+    faults: &mut lunco_core::PresentationFaults,
     target: Entity,
     surface: &ShaderLook,
     detail: impl Into<String>,
@@ -3604,7 +3605,8 @@ pub(crate) fn sync_terrain_visual_continuations(
     >,
     changed_shader_ready: Query<Entity, Changed<ShaderLookReady>>,
     scene_transition: Option<Res<lunco_core::SceneTransitionCoordinator>>,
-    mut faults: ResMut<lunco_core::RuntimeFaults>,
+    mut faults: ResMut<lunco_core::PresentationFaults>,
+    hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let retired_terrain: HashSet<Entity> = removed_terrain.read().collect();
     let mut changed_terrain_entities: HashSet<Entity> = changed_terrain_sources.iter().collect();
@@ -3665,23 +3667,27 @@ pub(crate) fn sync_terrain_visual_continuations(
         }
         let surface_look = &continuation.surface_look;
         let reflected_interface = reflected_interface.as_ref();
-        let policy_action =
-            match continuation_policy_action(surface_look, reflected_interface, runtime_context) {
-                Ok(action) => action,
-                Err(reason) => {
-                    bind_continuation_look(
-                        &mut commands,
-                        target,
-                        current.as_ref(),
-                        &mut visibility,
-                        shader_ready,
-                        false,
-                        &continuation.surface_look,
-                    );
-                    raise_continuation_fault(&mut faults, target, surface_look, reason);
-                    continue;
-                }
-            };
+        let policy_action = match continuation_policy_action(
+            &hooks,
+            surface_look,
+            reflected_interface,
+            runtime_context,
+        ) {
+            Ok(action) => action,
+            Err(reason) => {
+                bind_continuation_look(
+                    &mut commands,
+                    target,
+                    current.as_ref(),
+                    &mut visibility,
+                    shader_ready,
+                    false,
+                    &continuation.surface_look,
+                );
+                raise_continuation_fault(&mut faults, target, surface_look, reason);
+                continue;
+            }
+        };
         let reflected =
             reflected_interface.is_some_and(|source| source.shader == surface_look.shader);
         let declared = surface_look.interface.as_deref();
@@ -7486,7 +7492,7 @@ pub(crate) fn bind_terrain_maps_to_materials(
     >,
     tile_looks: Query<(&ShaderLook, Option<&TerrainDiagnosticTile>), Without<DemTerrainSurface>>,
     mut commands: Commands,
-    mut faults: ResMut<lunco_core::RuntimeFaults>,
+    mut faults: ResMut<lunco_core::PresentationFaults>,
 ) {
     for (terrain, tiles, maps, authored, heightfield, look, imagery) in changed {
         // The generic USD shader projection already put the material network into
@@ -9956,7 +9962,7 @@ mod draw_partition_tests {
         let mut app = App::new();
         app.add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<Image>()
-            .init_resource::<lunco_core::RuntimeFaults>()
+            .init_resource::<lunco_core::PresentationFaults>()
             .add_systems(Update, bind_terrain_maps_to_materials);
         let image = app
             .world_mut()
@@ -9971,7 +9977,11 @@ mod draw_partition_tests {
             ))
             .id();
         app.update();
-        assert!(!app.world().resource::<lunco_core::RuntimeFaults>().active());
+        assert!(
+            !app.world()
+                .resource::<lunco_core::PresentationFaults>()
+                .active()
+        );
         let grid = Arc::new(lunco_obstacle_field::field::HeightGrid::new_flat(3, 10.0));
         let oracle = crate::oracle::SurfaceOracle::bare(grid);
         app.world_mut()
@@ -9980,7 +9990,7 @@ mod draw_partition_tests {
         app.update();
         let fault = app
             .world()
-            .resource::<lunco_core::RuntimeFaults>()
+            .resource::<lunco_core::PresentationFaults>()
             .first
             .as_ref()
             .unwrap();
@@ -9993,7 +10003,7 @@ mod draw_partition_tests {
         let mut app = App::new();
         app.add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<Image>()
-            .init_resource::<lunco_core::RuntimeFaults>()
+            .init_resource::<lunco_core::PresentationFaults>()
             .add_systems(Update, bind_terrain_maps_to_materials);
         let first = app
             .world_mut()

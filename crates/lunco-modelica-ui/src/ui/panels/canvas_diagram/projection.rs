@@ -87,6 +87,7 @@ impl ProjectionDependencyWait {
 
 pub(super) fn project_scene(
     diagram: &VisualDiagram,
+    mut engine: Option<&mut crate::engine::ModelicaEngine>,
 ) -> (Scene, HashMap<DiagramNodeId, CanvasNodeId>) {
     let mut scene = Scene::new();
     let mut id_map: HashMap<DiagramNodeId, CanvasNodeId> = HashMap::new();
@@ -218,7 +219,10 @@ pub(super) fn project_scene(
                         )
                     })
                     .collect(),
-                port_connector_icons: resolve_port_icons(&node.component_def.ports),
+                port_connector_icons: resolve_port_icons(
+                    engine.as_deref_mut(),
+                    &node.component_def.ports,
+                ),
                 is_conditional: node.is_conditional,
             }),
             ports,

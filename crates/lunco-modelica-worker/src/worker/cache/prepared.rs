@@ -23,12 +23,16 @@ enum Command {
 
 pub(in crate::worker) struct Cache {
     limits: ModelicaArtifactDiskLimits,
+    hooks: lunco_hooks::HookRegistry,
     writer: Sender<Command>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Cache {
-    pub(in crate::worker) fn new(limits: ModelicaArtifactDiskLimits) -> Result<Self, String> {
+    pub(in crate::worker) fn new(
+        limits: ModelicaArtifactDiskLimits,
+        hooks: lunco_hooks::HookRegistry,
+    ) -> Result<Self, String> {
         limits.validate()?;
         // Bound pending roots. A busy writer applies backpressure only on preparation threads.
         let (writer, jobs) = crossbeam_channel::bounded::<Command>(1);
@@ -44,6 +48,7 @@ impl Cache {
             .map_err(|error| error.to_string())?;
         Ok(Self {
             limits,
+            hooks,
             writer,
             thread: Some(thread),
         })
@@ -73,6 +78,7 @@ impl Cache {
             doc_uri: doc_uri.into(),
             writer: self.writer.clone(),
             limits: self.limits,
+            hooks: self.hooks.clone(),
         })
     }
 }
@@ -92,6 +98,7 @@ pub(in crate::worker) struct Request {
     doc_uri: String,
     writer: Sender<Command>,
     limits: ModelicaArtifactDiskLimits,
+    hooks: lunco_hooks::HookRegistry,
 }
 
 fn field(hash: &mut ContentHasher, bytes: &[u8]) {
@@ -154,6 +161,7 @@ impl Request {
             }
         };
         let decision = artifact_cache_decision(
+            &self.hooks,
             "modelica_prepared",
             crate::worker::modelica_cache_scope(&self.doc_uri),
             &self.doc_uri,

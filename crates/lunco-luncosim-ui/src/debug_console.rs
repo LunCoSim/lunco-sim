@@ -22,7 +22,7 @@ impl SettingsSection for DebugConsoleSettings {
 
 /// Persist whether Windows desktop launches open a debug console.
 /// Takes effect on the next start and remains enabled until switched off.
-#[Command]
+#[Command(window)]
 pub struct SetDebugConsoleStartup {
     pub enabled: bool,
 }

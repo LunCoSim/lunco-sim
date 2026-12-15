@@ -5,8 +5,9 @@ use lunco_core::{Command, on_command};
 
 // ─── Command Structs ─────────────────────────────────────────────────────────
 
-/// Move a component instance in the diagram.
-#[Command(default)]
+/// Move a component instance in the diagram. The window resolves the class
+/// and the node size from its canvas and sends the placement to the engine.
+#[Command(default, window)]
 pub struct MoveComponent {
     pub class: String,
     pub name: String,
@@ -17,7 +18,7 @@ pub struct MoveComponent {
 }
 
 /// Drop a "Scope" plot onto the active canvas.
-#[Command(default)]
+#[Command(default, window)]
 pub struct AddCanvasPlot {
     pub x: f32,
     pub y: f32,
