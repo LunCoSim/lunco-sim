@@ -268,9 +268,11 @@ target also requires an explicit control claim.
 5. `capture_screenshot` → `/tmp/x.png` → Read it, to confirm the physical picture.
 
 If the scene has no authored window camera, the windowed luncosim host may use
-its explicit standalone presentation policy after finite USD bounds settle; it
-reports the generated owner in the Camera menu and status history. Headless and
-recording hosts do not opt into that policy. A transient camera-less projection,
+its explicit standalone presentation policy after finite USD bounds settle. It
+frames only visible geometry: an `invisible` prim (such as an altimeter beam)
+does not move the opening view. It reports the generated owner in the Camera
+menu and status history. Headless and recording hosts do not opt into that
+policy. A transient camera-less projection,
 or a boundless standalone scene, is a presentation diagnostic rather than a
 terrain or physics failure.
 

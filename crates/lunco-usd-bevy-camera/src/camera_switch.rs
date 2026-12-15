@@ -1273,7 +1273,16 @@ pub(crate) struct StandalonePresentationQueries<'w, 's> {
             With<lunco_usd_bevy_scene::UsdSceneGeometryPending>,
         )>,
     >,
-    bounds: Query<'w, 's, (Entity, &'static Aabb, &'static GlobalTransform)>,
+    bounds: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Aabb,
+            &'static GlobalTransform,
+            &'static InheritedVisibility,
+        ),
+    >,
     tracks: Query<'w, 's, Entity, With<crate::camera_track::CameraTrack>>,
     authored_cameras: Query<'w, 's, Entity, (With<SceneCamera>, With<UsdPrimPath>)>,
     avatar_cameras: Query<
@@ -1839,7 +1848,7 @@ fn standalone_presentation_bounds(
     q_child_of: &Query<&ChildOf>,
     q_entities: &lunco_usd_bevy_scene::SceneMembers,
     q_root_transforms: &Query<&GlobalTransform, With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-    q_bounds: &Query<(Entity, &Aabb, &GlobalTransform)>,
+    q_bounds: &Query<(Entity, &Aabb, &GlobalTransform, &InheritedVisibility)>,
 ) -> Result<Option<(Vec3, Vec3)>, String> {
     let root_transform = q_root_transforms
         .get(root)
@@ -1852,8 +1861,14 @@ fn standalone_presentation_bounds(
     let mut max = Vec3::splat(f32::NEG_INFINITY);
     let mut found = false;
 
-    for (entity, aabb, transform) in q_bounds.iter() {
+    for (entity, aabb, transform, visibility) in q_bounds.iter() {
         if !entity_belongs_to_root(entity, root, q_scene_roots, q_child_of, q_entities) {
+            continue;
+        }
+        // Frame what the viewer can see. Hidden geometry (an `invisible` USD prim
+        // or a hidden ancestor) still carries bounds, and a long hidden sensor
+        // beam would otherwise push the camera far from the visible vehicle.
+        if !visibility.get() {
             continue;
         }
         if !aabb.center.is_finite()
@@ -2672,6 +2687,7 @@ mod tests {
                 Aabb::from_min_max(Vec3::new(-2.0, -1.0, -3.0), Vec3::new(2.0, 1.0, 3.0)),
                 Transform::from_translation(Vec3::new(0.0, 0.0, -2.0)),
                 GlobalTransform::from(Transform::from_translation(Vec3::new(0.0, 0.0, -2.0))),
+                InheritedVisibility::VISIBLE,
                 ChildOf(root),
             ))
             .id();
@@ -2679,6 +2695,39 @@ mod tests {
             .resource_mut::<lunco_core::SceneMountState>()
             .register_root(root, true);
         (root, visual)
+    }
+
+    fn framed_camera_transform(app: &mut App) -> Transform {
+        app.update();
+        app.update();
+        let camera = app
+            .world()
+            .resource::<StandalonePresentationState>()
+            .camera
+            .expect("standalone camera is provisioned");
+        *app.world().get::<Transform>(camera).unwrap()
+    }
+
+    #[test]
+    fn standalone_presentation_ignores_hidden_geometry() {
+        let mut visible_only = standalone_test_app();
+        standalone_root_with_bounds(&mut visible_only);
+        let expected = framed_camera_transform(&mut visible_only);
+
+        // A hidden 220 m sensor beam below the vehicle, as an `invisible`
+        // altimeter beam projects when the scene has no ground.
+        let mut with_hidden_beam = standalone_test_app();
+        let (root, _) = standalone_root_with_bounds(&mut with_hidden_beam);
+        with_hidden_beam.world_mut().spawn((
+            Aabb::from_min_max(Vec3::new(-0.03, -220.0, -0.03), Vec3::new(0.03, 0.0, 0.03)),
+            Transform::default(),
+            GlobalTransform::default(),
+            InheritedVisibility::HIDDEN,
+            ChildOf(root),
+        ));
+        let framed = framed_camera_transform(&mut with_hidden_beam);
+
+        assert_eq!(framed, expected);
     }
 
     #[test]
