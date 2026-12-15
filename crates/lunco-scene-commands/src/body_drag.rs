@@ -15,7 +15,7 @@ use avian3d::prelude::{
 };
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
-use big_space::prelude::{CellCoord, Grid};
+use big_space::prelude::CellCoord;
 use lunco_api::executor::CommandReply;
 use lunco_command_contracts::{Ack, Reject};
 use lunco_core::{CommandOutcome, GlobalEntityId, on_command};
@@ -45,7 +45,10 @@ struct BodyDragSession {
     targets: HashSet<Entity>,
 }
 
-type SpatialRead<'w, 's> = Query<'w, 's, (Option<&'static CellCoord>, &'static Transform)>;
+type SpatialRead<'w, 's> = (
+    lunco_physics::SimulationPoseQuery<'w, 's>,
+    Query<'w, 's, Option<&'static CellCoord>>,
+);
 type SpatialWrite<'w, 's> = Query<'w, 's, &'static mut Transform>;
 
 fn resolve(
@@ -61,22 +64,18 @@ fn resolve(
 /// transform. Returns `false` when the hierarchy cannot express it.
 fn seat_pose(
     entity: Entity,
-    frame: Entity,
     position: DVec3,
     rotation: DQuat,
     spatial: &mut ParamSet<(SpatialRead, SpatialWrite)>,
-    q_parents: &Query<&ChildOf>,
-    q_grids: &Query<&Grid>,
     commands: &mut Commands,
 ) -> bool {
     let seated = {
-        let q_spatial = spatial.p0();
-        q_spatial.get(entity).ok().and_then(|(old_cell, _)| {
-            let (cell, translation) = lunco_spatial::coords::position_in_grid_to_parent_local(
-                entity, position, frame, q_parents, q_grids, &q_spatial,
-            )?;
-            let local_rotation = lunco_spatial::coords::rotation_in_grid_to_parent_local(
-                entity, rotation, frame, q_parents, q_grids, &q_spatial,
+        let (poses, cells) = spatial.p0();
+        cells.get(entity).ok().and_then(|old_cell| {
+            let (cell, translation, local_rotation) = poses.child_storage(
+                entity,
+                lunco_spatial::coords::GridPos(position),
+                lunco_spatial::coords::GridRot(rotation),
             )?;
             Some((old_cell.copied(), cell, translation, local_rotation))
         })
@@ -89,7 +88,7 @@ fn seat_pose(
         return false;
     };
     transform.translation = translation;
-    transform.rotation = local_rotation.as_quat();
+    transform.rotation = local_rotation;
     match (cell, old_cell) {
         (Some(cell), _) => {
             commands.entity(entity).try_insert(cell);
@@ -171,8 +170,6 @@ fn on_update_body_drag(
     active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
     mut q_drag: Query<(&mut BodyDrag, Option<&mut lunco_physics::KinematicDrive>)>,
     mut spatial: ParamSet<(SpatialRead, SpatialWrite)>,
-    q_parents: Query<&ChildOf>,
-    q_grids: Query<&Grid>,
     mut commands: Commands,
     reply: CommandReply,
 ) -> Result<CommandOutcome, Reject> {
@@ -197,12 +194,9 @@ fn on_update_body_drag(
     }
     if !seat_pose(
         entity,
-        drag.active_frame,
         position,
         rotation,
         &mut spatial,
-        &q_parents,
-        &q_grids,
         &mut commands,
     ) {
         return Err(Reject::InvalidOp(
@@ -225,8 +219,6 @@ fn on_end_body_drag(
     q_drag: Query<&BodyDrag>,
     mut q_velocity: Query<(Option<&mut LinearVelocity>, Option<&mut AngularVelocity>)>,
     mut spatial: ParamSet<(SpatialRead, SpatialWrite)>,
-    q_parents: Query<&ChildOf>,
-    q_grids: Query<&Grid>,
     mut session: ResMut<BodyDragSession>,
     mut progress: ResMut<SimulationProgress>,
     mut commands: Commands,
@@ -243,12 +235,9 @@ fn on_end_body_drag(
         && !frame_changed
         && !seat_pose(
             entity,
-            drag.active_frame,
             drag.original_position,
             drag.original_rotation,
             &mut spatial,
-            &q_parents,
-            &q_grids,
             &mut commands,
         )
     {

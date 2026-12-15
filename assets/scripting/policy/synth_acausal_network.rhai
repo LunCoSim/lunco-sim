@@ -59,10 +59,10 @@ const UNIT_ICON_LINE_COLOR = "{60,90,145}";
 const UNIT_ICON_FILL_COLOR = "{75,130,190}";
 const ROOT_ICON_LINE_COLOR = "{70,85,130}";
 const ROOT_ICON_FILL_COLOR = "{105,120,180}";
-const DIAGRAM_TITLE_COLOR = "{165,175,205}";
-const CAUSAL_WIRE_COLOR = "{95,145,225}";
-const CAUSAL_WIRE_TEXT_COLOR = "{125,165,230}";
-const MEMBER_NAME_COLOR = "{225,235,250}";
+const DIAGRAM_TITLE_COLOR = "{70,85,120}";
+const CAUSAL_WIRE_COLOR = "{40,100,200}";
+const CAUSAL_WIRE_TEXT_COLOR = "{30,80,165}";
+const MEMBER_NAME_COLOR = "{25,35,55}";
 const DIAGRAM_MEMBER_FONT_SIZE_TEXT = "28";
 const DIAGRAM_SUMMARY_FONT_SIZE_TEXT = "33";
 const DIAGRAM_DETAIL_FONT_SIZE_TEXT = "24";
@@ -171,7 +171,7 @@ fn connector_domain_label(type_name) {
     } else {
         "Connector"
     };
-    domain + " · " + member_type
+    domain
 }
 
 fn add_domain_count(counts, path, type_name) {
@@ -669,10 +669,10 @@ fn is_electrical_pin_network(net, members, components) {
 }
 
 fn domain_outline_color(type_name) {
-    if type_name == "LunCo.Electrical.Pin" { return "{225,185,85}"; }
-    if type_name == "LunCo.Thermal.HeatPort" { return "{230,125,105}"; }
-    if type_name == "LunCo.Propulsion.FluidPort" { return "{100,185,220}"; }
-    "{165,150,215}"
+    if type_name == "LunCo.Electrical.Pin" { return "{165,115,10}"; }
+    if type_name == "LunCo.Thermal.HeatPort" { return "{185,70,50}"; }
+    if type_name == "LunCo.Propulsion.FluidPort" { return "{20,120,165}"; }
+    "{100,80,170}"
 }
 
 fn subsystem_graphics(net, members, components, positions) {
@@ -706,9 +706,6 @@ fn subsystem_graphics(net, members, components, positions) {
         outline += ", lineColor=" + domain_outline_color(group.type);
         outline += ", fillPattern=FillPattern.None, radius=16)";
         graphics.push(outline);
-        if group.type != "" && group_has_signal_links(net, group.members) {
-            label_text += " + Signals and I/O";
-        }
         let label = "Text(extent=" + rect(
                 label_center_x - label_half_width,
                 label_y,
@@ -759,12 +756,6 @@ fn member_name_graphics(net, members, positions, components) {
         text += ", textString=" + string_literal(label);
         text += ", textColor=" + MEMBER_NAME_COLOR + ", fontSize=" + DIAGRAM_MEMBER_FONT_SIZE_TEXT + ")";
         graphics.push(text);
-        let class_segments = component_for(components, path).class.split(".");
-        let class_label = class_segments[class_segments.len - 1];
-        let detail = "Text(extent=" + rect(p.x - 130, p.y - 70, p.x + 130, p.y - 42);
-        detail += ", textString=" + string_literal(class_label);
-        detail += ", textColor={165,185,210}, fontSize=20)";
-        graphics.push(detail);
     }
     graphics
 }
@@ -779,10 +770,10 @@ fn branch_frame_graphics(branch, positions, title) {
         right = max(right, p.x);
     }
     let frame = "Rectangle(extent=" + rect(left - 140, first.y - 88, right + 140, first.y + 88);
-    frame += ", lineColor={65,95,135}, fillColor={24,30,43}, fillPattern=FillPattern.Solid, radius=12)";
+    frame += ", lineColor={140,160,195}, fillColor={244,246,250}, fillPattern=FillPattern.Solid, radius=12)";
     let caption = "Text(extent=" + rect(left - 100, first.y + 96, right + 100, first.y + 130);
     caption += ", textString=" + string_literal(title);
-    caption += ", textColor={145,190,235}, fontSize=24)";
+    caption += ", textColor={45,75,125}, fontSize=24)";
     [frame, caption]
 }
 
@@ -792,7 +783,7 @@ fn causal_branch_graphics(net, members, positions) {
     let groups = causal_layout_groups(net, members.keys());
     let graphics = [];
     for branch in groups.branches {
-        let title = path_leaf(branch[0]) + " · " + branch.len.to_string() + " components";
+        let title = path_leaf(branch[0]);
         graphics = append_graphics(graphics, branch_frame_graphics(branch, positions, title));
     }
     graphics
@@ -825,16 +816,11 @@ fn island_frames(islands, positions) {
 fn island_title(island) {
     let title = common_member_prefix(island);
     if title == "" { title = path_leaf(island[0]); }
-    title + " · " + island.len.to_string() + " components"
+    title
 }
 
-fn member_summary_graphics(net, members, size) {
-    let text = "Text(extent=";
-    text += rect(size.left + 24, size.top - 56, size.right - 24, size.top - 16);
-    text += ", textString=" + string_literal(unit_summary_label(net, members));
-    text += ", textColor=" + MEMBER_NAME_COLOR + ", fontSize=" + DIAGRAM_SUMMARY_FONT_SIZE_TEXT + ")";
-    [text]
-}
+// The diagram speaks for itself; no line of counts above it.
+fn member_summary_graphics(net, members, size) { [] }
 
 fn generated_unit_position(index, count) {
     // Keep the generated-layout hook portable across the embedded Rhai
@@ -1397,7 +1383,7 @@ fn boundary_input_bus_graphics(net, members, positions, input, lane_index) {
         let tap = member_causal_wire_graphics(trunk_x, tap_y, target_edge, tap_y, index);
         graphics = append_graphics(graphics, tap);
     }
-    let label_text = port_caption(input) + " · external input";
+    let label_text = port_caption(input);
     let label = "Text(extent=";
     label += rect(trunk_x - 460, min_y - 48, trunk_x - 20, min_y - 12);
     label += ", textString=" + string_literal(label_text);
@@ -1417,43 +1403,6 @@ fn boundary_signal_graphics(net, members, positions) {
             net, members, positions, shared_inputs[index], index
         );
         graphics = append_graphics(graphics, bus);
-    }
-    for link in net.boundary_links {
-        if !has_member(members, link.target_path) { continue; }
-        if shared_input_index.contains(link.input) { continue; }
-        // One pass draws every non-shared input on this receiving component.
-        let key = link.target_path;
-        if handled.contains(key) { continue; }
-        handled[key] = true;
-        let bundle = [];
-        let bundle_inputs = #{};
-        for candidate in net.boundary_links {
-            if candidate.target_path != link.target_path { continue; }
-            if shared_input_index.contains(candidate.input) { continue; }
-            let candidate_input = candidate.target_input;
-            if bundle_inputs.contains(candidate_input) { continue; }
-            bundle.push(candidate);
-            bundle_inputs[candidate_input] = true;
-        }
-        let target = position(positions, link.target_path);
-        let target_edge = target.x - COMPONENT_HALF_WIDTH;
-        let first_offset = (bundle.len - 1) * 15;
-        for index in 0..bundle.len {
-            let input = bundle[index];
-            let y = target.y - first_offset + index * 30;
-            let start_x = target_edge - BOUNDARY_STUB_LENGTH;
-            let line = "Line(points={{";
-            line += start_x.to_string() + "," + y.to_string();
-            line += "},{" + target_edge.to_string() + "," + y.to_string();
-            line += "}}, color=" + CAUSAL_WIRE_COLOR;
-            line += ", thickness=1.5, arrow={Arrow.None,Arrow.Filled})";
-            graphics.push(line);
-            let label = "Text(extent=";
-            label += rect(start_x - 276, y - 14, start_x - 8, y + 14);
-            label += ", textString=" + string_literal(port_caption(input.target_input));
-            label += ", textColor=" + CAUSAL_WIRE_TEXT_COLOR + ", fontSize=" + DIAGRAM_DETAIL_FONT_SIZE_TEXT + ")";
-            graphics.push(label);
-        }
     }
     graphics
 }

@@ -14,7 +14,7 @@
 
 use std::{env, fs::File, path::PathBuf};
 
-use lunco_geotiff::{GeoTransform, LunarFrame};
+use lunco_geotiff::{GeoFrame, GeoTransform};
 use tiff::encoder::{TiffEncoder, colortype};
 
 const SAMPLE_SIDE: usize = 257;
@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         SITE_LAT_DEG,
         SITE_LON_DEG,
     )
-    .with_frame(LunarFrame::MoonMe);
+    .with_frame(GeoFrame::MoonMe);
     let tif_path = texture_dir.join("heightmap.tif");
     let mut encoder = TiffEncoder::new(File::create(&tif_path)?)?;
     let mut image =

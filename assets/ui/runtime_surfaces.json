@@ -202,6 +202,7 @@
       "template": "ui/camera_status.html",
       "stylesheet": "ui/camera_status.css",
       "namespace": "camera-status",
+      "visible_in_perspective": ["sandbox_view"],
       "setting": "ui.camera_status",
       "setting_default": true,
       "interactive": true,

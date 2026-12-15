@@ -703,12 +703,12 @@ mod tests {
 
     #[test]
     fn regional_solar_batch_shares_bounded_enclosures_deterministically() {
-        use lunco_geotiff::{GeoTransform, LunarFrame};
+        use lunco_geotiff::{GeoFrame, GeoTransform};
         use lunco_terrain_bake::regional::RegisteredRegionalSurface;
 
         let geo = |half: f64, res| {
             GeoTransform::centred_square(half * 2.0, res, 1_737_400.0, 26.0, 3.0)
-                .with_frame(LunarFrame::MoonMe)
+                .with_frame(GeoFrame::MoonMe)
         };
         let local = Arc::new(HeightGrid::new_flat(512, 500.0));
         let regional = Arc::new(HeightGrid::new_flat(801, 8000.0));
@@ -769,12 +769,12 @@ mod tests {
 
     #[test]
     fn regional_solar_ray_bounds_only_its_fine_grid_footprint() {
-        use lunco_geotiff::{GeoTransform, LunarFrame};
+        use lunco_geotiff::{GeoFrame, GeoTransform};
         use lunco_terrain_bake::regional::RegisteredRegionalSurface;
 
         let geo = |half: f64, res| {
             GeoTransform::centred_square(half * 2.0, res, 1_737_400.0, 26.0, 3.0)
-                .with_frame(LunarFrame::MoonMe)
+                .with_frame(GeoFrame::MoonMe)
         };
         let local = Arc::new(HeightGrid::new_flat(512, 500.0));
         let regional = Arc::new(HeightGrid::new_flat(801, 8000.0));
@@ -808,7 +808,7 @@ mod tests {
 
     #[test]
     fn registered_surface_occlusion_and_cache_work_are_consistent() {
-        use lunco_geotiff::{GeoTransform, LunarFrame};
+        use lunco_geotiff::{GeoFrame, GeoTransform};
         use lunco_terrain_bake::regional::RegisteredRegionalSurface;
 
         let local = Arc::new(HeightGrid::new_flat(9, 4.0));
@@ -818,7 +818,7 @@ mod tests {
         }
         let geo = |half: f64, res| {
             GeoTransform::centred_square(half * 2.0, res, 1_737_400.0, 26.0, 3.0)
-                .with_frame(LunarFrame::MoonMe)
+                .with_frame(GeoFrame::MoonMe)
         };
         let pair = RegisteredRegionalSurface::new(
             local,

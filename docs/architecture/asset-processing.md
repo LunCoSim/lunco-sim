@@ -82,6 +82,11 @@ publish the prepared artifact at the explicit Twin-relative `output` path, so
 the Twin carries it as authored content. The runtime follows that same route
 for the artifact's `twin://` address and does not inspect other copies.
 
+An entry with `auto = true`, an HTTPS `url` and a 64-character `sha256` is
+downloaded as soon as its manifest's scope is ready, so fonts and similar assets
+arrive without a request. A shared artifact is then loadable at its `lunco://`
+address and is reloaded there when it arrives.
+
 `source` is the entry's primary download. `pipeline.sources.<id>` declares
 additional raw `AssetEntry` downloads with their own URL, checksum, destination
 and shared-cache choice. One request obtains the complete input set, including
@@ -102,14 +107,18 @@ It describes coverage, not additional measurements. `zero_is_nodata = true`
 explicitly selects an orthophoto-style zero mask. DEM, albedo, map and normalmap
 operations share projection-aware sampling. Source polar stereographic
 (north/south), equirectangular and orthographic GeoTIFFs use their standard spherical CRS,
-false origin, scale, tiepoint and area/point registration. Unsupported CRS or
-ellipsoidal metadata is rejected. PDS `SIMPLE CYLINDRICAL`, `EQUIRECTANGULAR`, and polar stereographic sources with an
+false origin, scale, tiepoint and area/point registration. Earth GeoTIFFs in
+WGS84 geographic coordinates (EPSG:4326) or WGS84 UTM (EPSG:326xx/327xx) are
+sampled on the ellipsoid and cropped onto the Earth sphere; their recipe must
+declare `frame = "WGS84"`. Other CRSs, and spherical planetary projections on
+an ellipsoid, are rejected. See
+[DEM georeferencing](57-dem-georeferencing.md#earth-wgs84-sources-on-the-simulation-sphere). PDS `SIMPLE CYLINDRICAL`, `EQUIRECTANGULAR`, and polar stereographic sources with an
 explicit spherical radius, east-positive longitude, map scale and line/sample
 projection offsets use those pixel-centre coordinates directly. The processor
 reads only the required PDS rows and columns. Other plain rasters and PDS
 products retain their extent-based processing contract. Output crops default to a centred
 equirectangular GeoTIFF; `output_projection = "orthographic"` selects a
-tangent-plane crop from a spherical georeferenced source. The processor reads
+tangent-plane crop from a georeferenced source. The processor reads
 only source TIFF chunks intersecting requested grayscale DEM, coverage, albedo
 or normal-map samples.
 DEM artifacts retain f64 values through processing and float64 storage.

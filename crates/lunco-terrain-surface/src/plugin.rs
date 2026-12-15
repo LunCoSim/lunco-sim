@@ -81,6 +81,10 @@ impl Plugin for TerrainSurfacePlugin {
         if !app.is_plugin_added::<TerrainFramePosePlugin>() {
             app.add_plugins(TerrainFramePosePlugin);
         }
+        // Runtime imagery products (`SetTerrainImagery`, `TerrainImagery`)
+        // are terrain data with statistics; the visualization plugin only
+        // binds their drape to streamed tiles.
+        crate::imagery::register(app);
         // The active physics support contract is inspectable at RUNTIME: the ring
         // component is reflected and registered, so the Inspector and reflection
         // API can inspect or retune the authored physics lattice live.

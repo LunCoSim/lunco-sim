@@ -21,3 +21,52 @@ engine, a batch machine, a bounded buffer, an electric load ledger and a
 sampled sensor, with `Examples/RegolithOxygenPlant.mo`. Plant, factory and
 logistics models build on it; see
 [`author-modelica-system`](../../skills/author-modelica-system/SKILL.md).
+
+`LunCo/Sensors/SoilProbe/` simulates an analog soil-moisture probe read by an
+Arduino, one class per layer: soil water (watering, infiltration, drainage),
+the sensing element (dry/wet response curve, calibration drift), the A0
+voltage, the `analogRead`/`Serial.println` sketch, and the host serial bridge
+(`SerialFeed`: calibration to wetness, sequence, unreadable, out-of-order and
+stale frames). `ProbeFeed` is the boundary its consumers read, and its one
+`SerialFeed` owns those rules for both sources. Its `inputs:simulated` selects
+where frames come from: `0` reads the live bridge's raw frames (`SetPorts` on
+`line_id`, `frame_counts`, `line_frames`, `frame_readable`, `frame_time_s` and
+`feed_mode`), `1` reads the simulated sketch with `feed_mode` 1. The bridge is
+transport only and never calibrates: each connection writes a new `line_id` and
+counts `line_frames` from zero, and a new line restarts frame order, so a replay
+may reuse older timestamps. Calibration is authored on the prim as
+`parameters:dry_raw` and `parameters:wet_raw`. Silence is measured on the
+simulation clock, so a paused simulation does not report a stale feed.
+`watering_seq` passes through in both and waters the simulated soil only while
+`simulated` is `1`; `fault_missed` and `fault_stale` corrupt the simulated
+frames or stop the simulated board from printing. The outputs keep the same
+names either way, so a scene flips sources by changing that one authored input.
+`assets/scenes/tests/soil_probe_feed.usda` is the gate.
+
+## Library version and interface changes
+
+`LunCo/package.mo` carries the library `version` and `versionDate`
+annotations. The version follows semantic versioning over the public
+interface of every class: connectors, inputs, outputs and parameters.
+
+- Major: a port or parameter is removed or renamed, or its meaning or unit
+  changes.
+- Minor: a port, parameter or class is added.
+- Patch: equations change behind an unchanged interface.
+
+Every interface change bumps the version in the same commit and adds a note
+below, newest first: the class, what was added, removed or changed, and the
+commit.
+
+### 1.0.0 (2026-12-13)
+
+First versioned release. It includes this interface change:
+
+- `LunCo.Sensors.SoilProbe.ProbeFeed` takes raw serial frames
+  (`985eb0895`). Removed inputs `moisture`, `sample_seq`, `sample_valid` and
+  `sample_time_s`, and the live `feed_mode` value `1`. Added inputs
+  `frame_counts`, `line_id`, `line_frames`, `frame_readable` and
+  `frame_time_s`, parameters `dry_raw` and `wet_raw`, and output
+  `frames_seen`. `raw_counts` now reports the last frame on the line for both
+  sources. A bridge or scene that wrote the removed inputs must write the raw
+  frames instead.

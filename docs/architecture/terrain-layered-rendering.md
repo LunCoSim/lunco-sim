@@ -745,6 +745,7 @@ categorical / vector) and a **refresh policy**:
 |---|---|---|
 | **static baked** | slope, elevation, AO, hazard | bake once off-thread, content-addressed by `SurfaceOracle::surface_key` (like `derived_layers`) |
 | **authored raster** | mineral classification, FeO/TiO₂ abundance, NASA albedo mosaic | load a USD-referenced image once |
+| **runtime imagery** | dated Sentinel-2 NDVI / reflectance | selected by Rhai from the dataset catalog and draped on the overlay layer at runtime (`SetTerrainImagery`; see [doc 57](57-dem-georeferencing.md#runtime-imagery-drapes)) |
 | **in-shader derived** | slope = `acos(normal.y)` | a *render optimisation* of a geometric field — zero bake, but the field's authoritative definition stays the CPU `SurfaceField` (headless), which the shader must match |
 | **dynamic / sim-driven** | **connectivity, illumination-over-time, temperature** | recompute off-thread on a **cadence**, driven by sim time / ephemeris / observer state |
 | **manual / painted** | user-drawn regions, a custom hazard / no-go map, hand annotations | edited in-app via the **brush pipeline**; persisted as a USD layer — a sparse paint field or an authored raster (see *Manual maps*) |
@@ -1008,9 +1009,9 @@ Remaining work, in dependency order:
 
 ## Still open (designed-but-not-detailed / analyst-facing half)
 
-- **External geodata ingest** — the reproject + crop + resample of a real mineral /
-  compositional product (own CRS, resolution, extent) into the terrain tile pyramid. The
-  practical blocker for authored geodata; needs a georef-aware tiler.
+- **Tiled external geodata** — runtime imagery drapes one crop-sized texture per
+  terrain (see [doc 57](57-dem-georeferencing.md#runtime-imagery-drapes)); a product
+  finer than one texture across the crop still needs a georef-aware overlay tile pyramid.
 - **Data probe / readback** — hover/click reads the layer value ("slope 22°, anorthosite,
   comms blocked") and highlights the legend. Extends `query.rs` (height/slope today) to
   sample the active layers. Core analyst tool, not yet specced.

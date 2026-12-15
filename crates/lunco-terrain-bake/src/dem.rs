@@ -28,7 +28,7 @@ use std::io::Cursor;
 use lunco_obstacle_field::field::HeightGrid;
 
 /// Read a heightmap's georeferencing — extent, pixel size, where on the body
-/// the crop sits, and which lunar frame those coordinates are in
+/// the crop sits, and which body frame those coordinates are in
 /// (`GeoTransform::frame`; `None` when the raster does not declare one —
 /// unknown, never a default guess).
 ///
@@ -519,20 +519,20 @@ mod tests {
     /// frame must stay unknown rather than default to the likely answer.
     #[test]
     fn lunar_frame_survives_the_raster_or_stays_unknown() {
-        use lunco_geotiff::LunarFrame;
+        use lunco_geotiff::GeoFrame;
 
         let mut buf = Cursor::new(Vec::new());
         {
             let mut enc = TiffEncoder::new(&mut buf).unwrap();
             let geo =
                 lunco_geotiff::GeoTransform::centred_square(2.0, 2, 1737.0e3, 26.0371, 3.6584)
-                    .with_frame(LunarFrame::MoonMe);
+                    .with_frame(GeoFrame::MoonMe);
             let mut img = enc.new_image::<colortype::Gray32Float>(2, 2).unwrap();
             lunco_geotiff::write_geo_tags(img.encoder(), &geo, "Moon 2000").unwrap();
             img.write_data(&[0.0f32; 4]).unwrap();
         }
         let tf = read_geotiff_transform(buf.get_ref()).unwrap();
-        assert_eq!(tf.frame, Some(LunarFrame::MoonMe));
+        assert_eq!(tf.frame, Some(GeoFrame::MoonMe));
 
         // `encode_dem` declares no frame — the fixture for every pre-frame file.
         let bytes = encode_dem(2, &[0.0f32; 4], 2.0);

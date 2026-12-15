@@ -67,12 +67,19 @@ decision guide for *where* colors/spacing come from in this repo.
 ### Runtime-authored HTML/CSS surfaces
 
 Runtime surfaces under `assets/ui/` are the explicit exception to the egui
-consumer rules above: their authored presentation belongs in Flair CSS. Put
-surface colors, spacing, and rounding in CSS custom-property defaults and use
-`--ui-<property>` bindings for engine-driven state. Do not add a Rust system
-that copies `Theme` fields into the HTML tree every frame. `Theme` remains the
-semantic source for egui/workbench consumers; the runtime HTML contract keeps
-its own reloadable CSS presentation boundary.
+consumer rules above: their authored presentation belongs in Flair CSS.
+`lunco-workbench-runtime-ui` (`apply_runtime_theme`) writes 13 semantic colour
+tokens from `Theme` onto each runtime surface root as CSS custom properties
+when the root is styled and when the theme changes: `--panel-background`,
+`--panel-border`, `--panel-inner`, `--button-background`, `--button-border`,
+`--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`,
+`--ok-color`, `--caution-color`, `--warm-color` and `--danger-color`.
+[`assets/ui/runtime_theme.css`](../../assets/ui/runtime_theme.css) declares
+the same names as defaults for the moment before the root mounts. Use those
+variables for surface colours; keep spacing and rounding in the surface's own
+CSS custom properties, and use `--ui-<property>` bindings for engine-driven
+state. Extend that one injection point when a new semantic colour is needed;
+do not add a second Rust system that copies `Theme` fields into the HTML tree.
 
 ## Tier guide
 

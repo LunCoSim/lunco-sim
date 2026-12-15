@@ -109,26 +109,16 @@ fn marker_pose(
     if !position.is_finite() {
         return Err("Marker center must be finite".into());
     }
-    let frame = world
-        .get_resource::<lunco_spatial::ActivePhysicsFrame>()
-        .ok_or("Active physics frame unavailable")?
-        .0;
-    let mut reads: SystemState<(
-        Query<&ChildOf>,
-        Query<&Grid>,
-        Query<(Option<&CellCoord>, &Transform)>,
-    )> = SystemState::new(world);
-    let (parents, grids, poses) = reads.get(world).map_err(|error| error.to_string())?;
-    let (local_position, rotation) = lunco_spatial::coords::pose_in_parent_local(
-        position,
-        DQuat::IDENTITY,
-        parent,
-        frame,
-        &parents,
-        &grids,
-        &poses,
-    )
-    .ok_or("Marker owner is disconnected from the active physics frame")?;
+    let mut reads: SystemState<(lunco_physics::SimulationPoseQuery, Query<&Grid>)> =
+        SystemState::new(world);
+    let (physics, grids) = reads.get(world).map_err(|error| error.to_string())?;
+    let (local_position, rotation) = physics
+        .to_local(
+            parent,
+            lunco_spatial::coords::GridPos(position),
+            lunco_spatial::coords::GridRot(DQuat::IDENTITY),
+        )
+        .ok_or("Marker owner has no live pose in the active physics frame")?;
     let (cell, translation) =
         crate::commands::checked_pose_storage(grids.get(parent).ok(), local_position)
             .map_err(|error| error.to_string())?;

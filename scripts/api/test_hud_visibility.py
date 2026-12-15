@@ -309,6 +309,7 @@ def main() -> None:
             for view in command(session, "InspectGraphHud")["huds"]:
                 command(session, "RemoveGraphHud", hud=view["hud"])
             feed = command(session, "CreateCameraFeed")["feed"]
+            command(session, "SetCameraHudPerspective", feed=feed, perspective="twin/instruments")
             graph = command(session, "CreateGraphHud")["hud"]
             def camera_windows():
                 return command(session, "InspectCameraHudWindows")

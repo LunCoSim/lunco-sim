@@ -34,6 +34,9 @@ bevy = { workspace = true, features = ["bevy_mesh", "bevy_camera", "bevy_light",
 # `bevy::render::render_resource` only re-exports them, and importing THAT would drag
 # in wgpu + naga. `wgpu-types` is not `wgpu`.
 wgpu-types = "30"
+# Georeferenced imagery sources are decoded with the same TIFF codec the DEM
+# reader uses (`lunco-geotiff` supplies their georeferencing).
+tiff = { workspace = true }
 lunco-core = { path = "../lunco-core" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-spatial = { path = "../lunco-spatial" }

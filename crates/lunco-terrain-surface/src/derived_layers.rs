@@ -157,9 +157,21 @@ pub struct TerrainAuthoredMaps {
     pub normal: Option<lunco_materials::ShaderTexture>,
     /// `inputs:weight_normal`; 0 = no authored normal contribution.
     pub weight_normal: f32,
+    /// Runtime imagery drape that replaces the overlay layer on streamed tiles.
+    /// Published by [`crate::imagery`], never read from or written into the
+    /// USD-projected look, so clearing it restores the authored overlay.
+    pub imagery: Option<crate::imagery::ImageryDrape>,
 }
 
 impl TerrainAuthoredMaps {
+    /// The USD-authored maps alone, for the terrain owner's own look.
+    pub fn without_imagery(&self) -> Self {
+        Self {
+            imagery: None,
+            ..self.clone()
+        }
+    }
+
     /// Project the authored terrain roles already present in a generic `ShaderLook`.
     ///
     /// USD owns the material-network read. This conversion only gives the terrain
@@ -219,6 +231,7 @@ impl TerrainAuthoredMaps {
             mineral,
             surface,
             normal,
+            imagery: None,
         }
     }
 
@@ -1849,14 +1862,14 @@ mod tests {
 
     #[test]
     fn local_derived_maps_reuse_cache_across_regional_changes() {
-        use lunco_geotiff::{GeoTransform, LunarFrame};
+        use lunco_geotiff::{GeoFrame, GeoTransform};
         use lunco_obstacle_field::field::HeightGrid;
         use lunco_terrain_bake::regional::RegisteredRegionalSurface;
 
         let local = Arc::new(HeightGrid::new_flat(3, 10.0));
         let geo = |half, res| {
             GeoTransform::centred_square(half * 2.0, res, 1_737_400.0, 0.0, 0.0)
-                .with_frame(LunarFrame::MoonMe)
+                .with_frame(GeoFrame::MoonMe)
         };
         let make = |height| {
             let mut outer = HeightGrid::new_flat(5, 40.0);

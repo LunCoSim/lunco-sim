@@ -594,42 +594,7 @@ mod active_frame_pose_tests {
     }
 
     #[test]
-    fn active_frame_position_converts_to_the_entity_parent_once() {
-        let mut world = World::new();
-        let active = world
-            .spawn((
-                WorldGridConfig::default().grid(),
-                GlobalTransform::default(),
-            ))
-            .id();
-        let parent_rotation = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
-        let parent = world
-            .spawn((
-                Transform::from_xyz(100.0, -20.0, 50.0).with_rotation(parent_rotation),
-                ChildOf(active),
-            ))
-            .id();
-        let entity = world.spawn((Transform::default(), ChildOf(parent))).id();
-        let desired = DVec3::new(125.0, -17.0, 40.0);
-
-        let mut state: SystemState<(
-            Query<&ChildOf>,
-            Query<&Grid>,
-            Query<(Option<&CellCoord>, &Transform)>,
-        )> = SystemState::new(&mut world);
-        let (parents, grids, spatial) = state.get(&world).unwrap();
-        let (cell, local) =
-            position_in_grid_to_parent_local(entity, desired, active, &parents, &grids, &spatial)
-                .expect("entity and active frame are connected");
-
-        assert!(cell.is_none(), "plain parents do not invent BigSpace cells");
-        let expected =
-            parent_rotation.inverse().as_dquat() * (desired - DVec3::new(100.0, -20.0, 50.0));
-        assert!((local.as_dvec3() - expected).length() < 1.0e-5);
-    }
-
-    #[test]
-    fn active_frame_position_splits_only_for_a_grid_parent() {
+    fn child_storage_splits_cells_and_accepts_only_a_grid() {
         let mut world = World::new();
         let active = world
             .spawn((
@@ -639,7 +604,7 @@ mod active_frame_pose_tests {
                 GlobalTransform::default(),
             ))
             .id();
-        let entity = world.spawn((Transform::default(), ChildOf(active))).id();
+        let plain = world.spawn((Transform::default(), ChildOf(active))).id();
 
         let mut state: SystemState<(
             Query<&ChildOf>,
@@ -647,51 +612,22 @@ mod active_frame_pose_tests {
             Query<(Option<&CellCoord>, &Transform)>,
         )> = SystemState::new(&mut world);
         let (parents, grids, spatial) = state.get(&world).unwrap();
-        let (cell, local) = position_in_grid_to_parent_local(
-            entity,
-            DVec3::new(2_500.0, 0.0, 0.0),
-            active,
-            &parents,
-            &grids,
-            &spatial,
-        )
-        .expect("entity and active frame are connected");
+        let store = |grid| {
+            pose_in_grid_to_child_storage(
+                DVec3::new(2_500.0, 0.0, 0.0),
+                DQuat::IDENTITY,
+                grid,
+                active,
+                &parents,
+                &grids,
+                &spatial,
+            )
+        };
+        let (cell, local, _) = store(active).expect("the active frame is a grid");
 
-        assert_eq!(cell, Some(CellCoord::new(1, 0, 0)));
+        assert_eq!(cell, CellCoord::new(1, 0, 0));
         assert_eq!(local, Vec3::new(500.0, 0.0, 0.0));
-    }
-
-    #[test]
-    fn active_frame_rotation_converts_to_the_entity_parent_once() {
-        let mut world = World::new();
-        let active = world
-            .spawn((
-                WorldGridConfig::default().grid(),
-                GlobalTransform::default(),
-            ))
-            .id();
-        let parent_rotation = Quat::from_rotation_y(0.8);
-        let parent = world
-            .spawn((Transform::from_rotation(parent_rotation), ChildOf(active)))
-            .id();
-        let entity = world.spawn((Transform::default(), ChildOf(parent))).id();
-        let desired = DQuat::from_rotation_x(-0.4);
-
-        let mut state: SystemState<(
-            Query<&ChildOf>,
-            Query<&Grid>,
-            Query<(Option<&CellCoord>, &Transform)>,
-        )> = SystemState::new(&mut world);
-        let (parents, grids, spatial) = state.get(&world).unwrap();
-        let local =
-            rotation_in_grid_to_parent_local(entity, desired, active, &parents, &grids, &spatial)
-                .expect("entity and active frame are connected");
-
-        let expected = (parent_rotation.inverse().as_dquat() * desired).normalize();
-        assert!(
-            local.dot(expected).abs() > 1.0 - 1.0e-12,
-            "local={local:?} expected={expected:?}"
-        );
+        assert!(store(plain).is_none(), "a plain parent has no fixed frame");
     }
 }
 
@@ -1115,126 +1051,31 @@ pub fn pose_in_grid<F: QueryFilter>(
     ))
 }
 
-/// Convert a complete semantic pose into the raw local coordinates of
-/// `parent`, before applying the parent's storage representation.
+/// Convert a complete semantic pose into the representation stored on a new
+/// child of `grid`: `(CellCoord, Transform)`.
 ///
-/// User-facing placement commands speak in `target_grid`; this helper owns the
-/// one inverse parent-pose operation those commands need. Callers that are
-/// writing a direct child of a `Grid` must use
-/// [`pose_in_grid_to_parent_storage`] to perform the required cell split.
-pub fn pose_in_parent_local<F: QueryFilter>(
+/// This walks `Transform`s, so it accepts only a [`Grid`] parent. Under any
+/// other parent, convert with `SimulationPoseQuery::to_local` in
+/// `lunco-physics`, which reads the pose physics holds: a moving parent's
+/// `Transform` is its interpolated render pose.
+pub fn pose_in_grid_to_child_storage<F: QueryFilter>(
     position: DVec3,
     rotation: DQuat,
-    parent: Entity,
+    grid: Entity,
     target_grid: Entity,
     q_parents: &Query<&ChildOf>,
     q_grids: &Query<&Grid>,
     q_spatial: &Query<(Option<&CellCoord>, &Transform), F>,
-) -> Option<(DVec3, DQuat)> {
-    let (parent_position, parent_rotation) = if parent == target_grid {
+) -> Option<(CellCoord, Vec3, DQuat)> {
+    let child_grid = q_grids.get(grid).ok()?;
+    let (grid_position, grid_rotation) = if grid == target_grid {
         (DVec3::ZERO, DQuat::IDENTITY)
     } else {
-        pose_in_grid(parent, target_grid, q_parents, q_grids, q_spatial)?
+        pose_in_grid(grid, target_grid, q_parents, q_grids, q_spatial)?
     };
-    let inverse_parent = parent_rotation.normalize().inverse();
-    Some((
-        inverse_parent * (position - parent_position),
-        (inverse_parent * rotation).normalize(),
-    ))
-}
-
-/// Convert a complete semantic pose into the representation stored on a new
-/// child of `parent`.
-///
-/// A direct child of a `Grid` stores its position as `(CellCoord, Transform)`;
-/// a descendant below an ordinary entity stores only its parent-local
-/// `Transform`. This is the single placement boundary used by scene spawns,
-/// replicated spawns, and runtime waypoint markers.
-pub fn pose_in_grid_to_parent_storage<F: QueryFilter>(
-    position: DVec3,
-    rotation: DQuat,
-    parent: Entity,
-    target_grid: Entity,
-    q_parents: &Query<&ChildOf>,
-    q_grids: &Query<&Grid>,
-    q_spatial: &Query<(Option<&CellCoord>, &Transform), F>,
-) -> Option<(Option<CellCoord>, Vec3, DQuat)> {
-    let (parent_local, local_rotation) = pose_in_parent_local(
-        position,
-        rotation,
-        parent,
-        target_grid,
-        q_parents,
-        q_grids,
-        q_spatial,
-    )?;
-    if let Ok(grid) = q_grids.get(parent) {
-        let (cell, local_translation) = grid.translation_to_grid(parent_local);
-        Some((Some(cell), local_translation, local_rotation))
-    } else {
-        Some((None, parent_local.as_vec3(), local_rotation))
-    }
-}
-
-/// Convert a point expressed in `target_grid` into the storage coordinates of
-/// `entity`'s actual parent.
-///
-/// This is the inverse boundary used by user-facing placement commands. Callers
-/// speak one stable semantic frame (normally [`crate::world::ActivePhysicsFrame`]); this
-/// helper walks the existing hierarchy once, removes the parent's complete f64
-/// pose, and performs BigSpace's cell split only when the parent is a [`Grid`].
-/// A disconnected entity returns `None` rather than silently treating either
-/// frame as identity.
-pub fn position_in_grid_to_parent_local<F: QueryFilter>(
-    entity: Entity,
-    position: DVec3,
-    target_grid: Entity,
-    q_parents: &Query<&ChildOf>,
-    q_grids: &Query<&Grid>,
-    q_spatial: &Query<(Option<&CellCoord>, &Transform), F>,
-) -> Option<(Option<CellCoord>, Vec3)> {
-    let parent = q_parents.get(entity).ok()?.parent();
-    let (cell, local, _) = pose_in_grid_to_parent_storage(
-        position,
-        DQuat::IDENTITY,
-        parent,
-        target_grid,
-        q_parents,
-        q_grids,
-        q_spatial,
-    )?;
-    Some((cell, local))
-}
-
-/// Convert an orientation expressed in `target_grid` into the local rotation
-/// stored on `entity` below its actual parent. The returned rotation is the
-/// same regardless of whether that parent is a Grid; position storage and
-/// rotation storage are split independently at the same boundary.
-///
-/// Rotations are not frame-invariant: a body-fixed parent Grid rotates relative
-/// to an inertial grid, and a nested assembly parent may itself be rotated. This
-/// is the rotational half of [`position_in_grid_to_parent_local`]; user-facing
-/// pose commands must use both halves rather than writing an active-frame
-/// quaternion directly into `Transform`.
-pub fn rotation_in_grid_to_parent_local<F: QueryFilter>(
-    entity: Entity,
-    rotation: DQuat,
-    target_grid: Entity,
-    q_parents: &Query<&ChildOf>,
-    q_grids: &Query<&Grid>,
-    q_spatial: &Query<(Option<&CellCoord>, &Transform), F>,
-) -> Option<DQuat> {
-    let parent = q_parents.get(entity).ok()?.parent();
-    pose_in_grid_to_parent_storage(
-        DVec3::ZERO,
-        rotation,
-        parent,
-        target_grid,
-        q_parents,
-        q_grids,
-        q_spatial,
-    )
-    .map(|(_, _, local_rotation)| local_rotation)
+    let inverse = grid_rotation.normalize().inverse();
+    let (cell, translation) = child_grid.translation_to_grid(inverse * (position - grid_position));
+    Some((cell, translation, (inverse * rotation).normalize()))
 }
 
 /// Convert a complete f64 pose from one arbitrary BigSpace Grid to another.

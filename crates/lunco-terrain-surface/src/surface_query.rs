@@ -974,14 +974,14 @@ mod tests {
 
     #[test]
     fn camera_sphere_uses_registered_regional_source() {
-        use lunco_geotiff::{GeoTransform, LunarFrame};
+        use lunco_geotiff::{GeoFrame, GeoTransform};
         use lunco_terrain_bake::regional::RegisteredRegionalSurface;
         let local = Arc::new(HeightGrid::new_flat(9, 2.0));
         let mut regional = HeightGrid::new_flat(17, 8.0);
         regional.heights.fill(3.0);
         let geo = |half: f64, res| {
             GeoTransform::centred_square(half * 2.0, res, 1_737_400.0, 26.0, 3.0)
-                .with_frame(LunarFrame::MoonMe)
+                .with_frame(GeoFrame::MoonMe)
         };
         let source = RegisteredRegionalSurface::new(
             local,

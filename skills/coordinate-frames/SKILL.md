@@ -241,9 +241,17 @@ second path.
 
 For a new top-level scene or runtime spawn, convert the semantic f64 pose into
 the scene root's parent-local representation with
-`pose_in_grid_to_parent_storage`. The direct Grid child receives the returned
+`pose_in_grid_to_child_storage`. The direct Grid child receives the returned
 `CellCoord` and local `Transform`; do not attach the rover under a terrain
 mesh or write a large parent-local f32 value with a zero cell.
+
+To move an existing entity, convert with `SimulationPoseQuery::child_storage`,
+never through the parent's `Transform`: outside the fixed step that is the
+interpolated render pose, and the difference appears in the child as jitter
+while the parent moves. In Rhai, `set_world_rotation(id, q)` is safe from any
+schedule; turn a gimbal, propeller or other mounted part with
+`set_local_rotation(id, q)`, which needs no parent pose. See "Writing live
+poses" in `docs/architecture/45-big-space-correct-usage.md`.
 
 For Rhai scene tools, use the shared pointer coordinate contract. Rust converts
 the picking backend's `RenderPos` exactly once through the admitted

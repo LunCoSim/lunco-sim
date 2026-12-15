@@ -2185,14 +2185,14 @@ fn bridge_dem_prim_read<R: UsdRead>(
         let local_frame = if reader.has_authored_attribute(dem_layer, region_fields[2]) {
             match reader
                 .text(dem_layer, region_fields[2])
-                .and_then(|s| lunco_geotiff::LunarFrame::parse(&s))
+                .and_then(|s| lunco_geotiff::GeoFrame::parse(&s))
             {
                 Some(frame) => Some(frame),
                 None => {
                     reject_local_surface(
                         commands,
                         prim_path,
-                        "localFrame must be MOON_ME or MOON_PA",
+                        "localFrame must be MOON_ME, MOON_PA, or WGS84",
                     );
                     return;
                 }

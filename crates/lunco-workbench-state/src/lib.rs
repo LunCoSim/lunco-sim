@@ -77,6 +77,9 @@ pub struct WorkspaceCameraViewState {
     pub width: u32,
     pub height: u32,
     pub match_window: bool,
+    /// Perspective showing this view's window; omitted means the View perspective.
+    #[serde(default)]
+    pub perspective: Option<String>,
     #[serde(default)]
     pub position: Option<[f32; 2]>,
     #[serde(default)]
@@ -1859,6 +1862,7 @@ mod tests {
                         width: 960,
                         height: 540,
                         match_window: false,
+                        perspective: Some("analysis".into()),
                         position: Some([24.0, 36.0]),
                         size: Some([480.0, 280.0]),
                     }],

@@ -211,7 +211,7 @@ impl BrowserSection for ModelicaSection {
             let header =
                 egui::CollapsingHeader::new(format!("{twin_name} Modelica files ({count})"))
                     .id_salt(("twin.modelica.files", twin_root))
-                    .default_open(false)
+                    .default_open(true)
                     .open(query.is_active().then_some(true));
             header.show(ui, |ui| {
                 let active_doc = ctx
@@ -223,19 +223,18 @@ impl BrowserSection for ModelicaSection {
                     .resource::<lunco_theme::Theme>()
                     .cloned()
                     .unwrap_or_else(lunco_theme::Theme::dark);
-                for entry in &twin_model_rows {
-                    let absolute_path = twin_root.join(&entry.relative_path);
-                    render_twin_modelica_file(
-                        ui,
-                        ctx,
-                        entry,
-                        &absolute_path,
-                        active_doc,
-                        active_qualified.as_deref(),
-                        &theme,
-                        twin_name,
-                    );
-                }
+                let rows: Vec<&TwinModelicaFileEntry> = twin_model_rows.iter().collect();
+                render_twin_folder(
+                    ui,
+                    ctx,
+                    &rows,
+                    0,
+                    twin_root,
+                    active_doc,
+                    active_qualified.as_deref(),
+                    &theme,
+                    twin_name,
+                );
             });
         }
 
@@ -562,6 +561,75 @@ fn generated_row_label(group: &str, path: &str, grouped: bool) -> String {
     }
 }
 
+/// The Twin's model files as the folders they live in: folders first, then files.
+/// `depth` is how many leading path components the rows already share.
+#[allow(clippy::too_many_arguments)]
+fn render_twin_folder(
+    ui: &mut egui::Ui,
+    ctx: &mut BrowserCtx<'_, '_>,
+    rows: &[&TwinModelicaFileEntry],
+    depth: usize,
+    twin_root: &std::path::Path,
+    active_doc: Option<DocumentId>,
+    active_qualified: Option<&str>,
+    theme: &lunco_theme::Theme,
+    twin_name: &str,
+) {
+    let mut folders =
+        std::collections::BTreeMap::<std::ffi::OsString, Vec<&TwinModelicaFileEntry>>::new();
+    let mut files = Vec::new();
+    for &entry in rows {
+        let mut rest = entry.relative_path.components().skip(depth);
+        match (rest.next(), rest.next()) {
+            (Some(folder), Some(_)) => folders
+                .entry(folder.as_os_str().to_owned())
+                .or_default()
+                .push(entry),
+            _ => files.push(entry),
+        }
+    }
+    let searching = ctx
+        .resource::<BrowserQuery>()
+        .is_some_and(BrowserQuery::is_active);
+    for (name, inside) in folders {
+        let prefix: std::path::PathBuf = inside[0]
+            .relative_path
+            .components()
+            .take(depth + 1)
+            .collect();
+        egui::CollapsingHeader::new(format!("{} ({})", name.to_string_lossy(), inside.len()))
+            .id_salt(("twin.modelica.folder", twin_root, prefix))
+            .default_open(true)
+            .open(searching.then_some(true))
+            .show(ui, |ui| {
+                render_twin_folder(
+                    ui,
+                    ctx,
+                    &inside,
+                    depth + 1,
+                    twin_root,
+                    active_doc,
+                    active_qualified,
+                    theme,
+                    twin_name,
+                );
+            });
+    }
+    for entry in files {
+        let absolute_path = twin_root.join(&entry.relative_path);
+        render_twin_modelica_file(
+            ui,
+            ctx,
+            entry,
+            &absolute_path,
+            active_doc,
+            active_qualified,
+            theme,
+            twin_name,
+        );
+    }
+}
+
 fn render_twin_modelica_file(
     ui: &mut egui::Ui,
     ctx: &mut BrowserCtx<'_, '_>,
@@ -574,6 +642,10 @@ fn render_twin_modelica_file(
 ) {
     let id = ui.make_persistent_id(("twin.modelica.file", absolute_path));
     let path_label = entry.relative_path.to_string_lossy().into_owned();
+    let file_label = entry
+        .relative_path
+        .file_name()
+        .map_or_else(|| path_label.clone(), |name| name.to_string_lossy().into_owned());
     let mut open_file = false;
     let mut show_diagnostics = false;
     lunco_workbench_widgets::tree::branch(
@@ -612,7 +684,7 @@ fn render_twin_modelica_file(
                     let width = ui.available_width();
                     let response = lunco_workbench_widgets::tree::label(
                         ui,
-                        path_label.as_str(),
+                        file_label.as_str(),
                         width,
                         egui::Sense::click(),
                     )

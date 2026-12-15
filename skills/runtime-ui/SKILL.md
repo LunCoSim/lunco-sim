@@ -98,9 +98,10 @@ Collection hosts retain the Rhai-authored row order, clip their list, and
 consume wheel input at the host boundary. They own row lifecycle only; do not
 add a per-surface Rust list resource or a fixed row-count view model.
 
-Use stable `id` attributes and `#id` selectors for authored HUI nodes. Flair
-supports class selectors, but HUI 0.7 does not turn an HTML `class` attribute
-into a `ClassList`; it treats that attribute as an unknown style property.
+Use stable `id` attributes and `#id` selectors for authored HUI nodes. For
+CSS classes write `tag:class="bar wide"`; the runtime maps it to Flair's
+`ClassList`. A plain HTML `class` attribute is not a class: HUI 0.8 parses it
+as an unknown style property and rejects the template.
 
 For a live camera inset, bind the existing feed with `tag:camera_feed="1"`
 inside an admitted surface. A descendant may project an exact subject path
@@ -442,6 +443,89 @@ scale factor times the operator's interface scale
 `physical_rect`; pass `physical_rect` as a `CaptureScreenshot` `region`. See
 [units and interface scale](../../docs/architecture/runtime-authored-ui.md#units-and-interface-scale).
 
+**The viewport decides the layout; nothing scales a finished interface.** Do
+not apply CSS `scale` or a `transform` to anything holding text, a zoom, or a
+design size that is scaled to fit the window. Scaling stretches glyphs
+rasterized at the old size, so they look soft, and the surface's window can
+clip the result. The interface scale is the user's accessibility preference,
+not an authoring tool; author for it, never with it. Size text in `rem`, size
+boxes in `%`, `rem`, `vw`/`vh` or single-unit `clamp()`, and change the
+arrangement with a few `@media` breakpoints (see the recipe below). A script
+that positions nodes in `px` (charts, diagrams) reads the surface's measured
+size instead of assuming a design size. Verify with screenshots at a small and
+a large window size.
+
+### Stylesheet capabilities (bevy_flair 0.9)
+
+Each item below was confirmed in a live surface; anything not listed needs its
+own surface test before a Twin relies on it.
+
+- **Lengths:** `px`, `%`, `vw`, `vh`, `vmin`, `vmax`, `rem` and `em`. `1rem`
+  is Bevy's root size, 20 logical px; `em` follows the element's own
+  `font-size`. `font-size` takes `px`, `rem`, `vw`, `vh`, `vmin` and `vmax`,
+  not `em` or `%` (the parser reports "Dimension 'em' is not supported by
+  FontSize").
+- **Math:** `calc()`, `min()`, `max()` and `clamp()` work when every term has
+  the same unit, for example `clamp(160px, 300px, 240px)` or
+  `calc(25% + 25%)`. Mixed units such as `calc(100% - 20px)` or
+  `clamp(100px, 50%, 240px)` are rejected with "Cannot convert calc expression
+  to final type", and the property keeps its earlier value.
+- **Media queries:** `@media` on `min-width`/`max-width` and
+  `min-height`/`max-height` in logical px, `min-aspect-ratio`,
+  `min-resolution` and `prefers-color-scheme`. The viewport is the window in
+  logical px, not the surface.
+- **Custom properties:** `var(--name)` with properties declared on an ancestor
+  or injected by the theme. A fallback argument (`var(--name, 8px)`) is a
+  parse error.
+- **Selectors:** `#id`, `.class` (from `tag:class`), element types such as
+  `text`, descendant (`#list .row text`), child (`#list > .row`),
+  `:nth-child(2n)`, `:has(#child)` and `:hover`. Specificity follows CSS, so
+  `#list > .row:nth-child(2n)` overrides `#list > .row` but `.row:nth-child(2n)`
+  does not. `:hover` applies to interactive controls (a `<button>` with
+  `on_press`), not to plain nodes.
+
+Recipe, a panel that reflows without any scale factor. It shows one column
+below 900 logical px, two from 900 px and three from 1400 px:
+
+```css
+#readings {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0.6rem;
+  row-gap: 0.4rem;
+  font-size: 0.8rem;
+}
+#readings > .reading {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 2.4rem;
+}
+#readings .value { font-size: 1.2rem; }
+#readings .bar { width: clamp(120px, 200px, 320px); }
+
+@media (min-width: 900px) {
+  #readings { flex-direction: row; flex-wrap: wrap; column-gap: 0.6rem; }
+  #readings > .reading { width: 48%; }
+}
+@media (min-width: 1400px) {
+  #readings > .reading { width: 31%; }
+}
+```
+
+### Forms
+
+A text or number `<input>` becomes an editable field only when all of these
+hold: the surface is `interactive: true`, so the pointer reaches the input
+instead of the scene; the input carries `tag:ui_form` and
+`tag:ui_field` (and `type="text"`/`"number"` or `tag:ui_input`); the Twin is
+active; and the form exists, created by the Twin's policy with
+`SetRuntimeUiFormValues { form_id, values }` before or after mounting.
+Values are strings until Twin Rhai validates them. `SetRuntimeUiFormStatus`
+sets the text of a `tag:ui_status="true"` node in the same form, and
+`InspectRuntimeUiForm` reads the values back in tests.
+
 Only a `window` surface may set `draggable: true`. The primary-button drag
 stores a finite logical top-left override by stable surface id, clamps it to
 the live target after resize/DPI changes, and persists it in the active Twin's
@@ -570,8 +654,8 @@ mutate resources or call a domain API directly.
 
 The generic dropdown mechanic owns only popup lifecycle, typed record
 projection, scrolling, and authored dimensions. It does not parse action
-prefixes or construct options. HUI 0.7 has no native select/accessibility
-tree, so this shared egui primitive is the low-level option. Camera, program,
+prefixes or construct options. HUI 0.8 has no native select control, so this
+shared egui primitive is the low-level option. Camera, program,
 route, and future domain policies remain authored in Rhai.
 
 If a new domain action is needed, author its semantic identifier and handle it
@@ -659,6 +743,7 @@ Useful diagnosis order:
 - blank value → declared `<property>`, exact binding source, exact `map` key;
 - dead button → callback spelling, manifest action, host observer;
 - tofu → explicit bundled font import and asset path;
+- soft or blurry text → a `scale`/`transform` above it; author the size instead;
 - startup jump → manifest placement and change-detected post-style boundary;
 - slow frame → exposure revision/cadence, tree size, egui, physics, and GPU
   measurements separately. Do not infer that HTML is the bottleneck from FPS
@@ -693,11 +778,12 @@ dataset lifecycle transitions and verify Twin replacement retires the scope.
 
 ## Current non-goals
 
-Do not assume support for browser DOM APIs, JavaScript, forms, text editing,
-virtualised lists, full accessibility, arbitrary web CSS, `!important`, global
-stylesheets, font fallback chains, or reliable mixed-unit `calc()`. Add a
-deliberate engine/runtime contract and tests before expanding the surface
-language.
+Do not assume support for browser DOM APIs, JavaScript, form submission or
+validation beyond the [form contract](#forms), rich text editing, sliders or
+select inputs, virtualised lists, screen-reader conformance, arbitrary web
+CSS, `!important`, global stylesheets, font fallback chains, `var()`
+fallbacks, or mixed-unit `calc()`. Add a deliberate engine/runtime contract and
+tests before expanding the surface language.
 
 For docked engineering task layouts, use the workbench perspective hooks rather
 than a retained HUD as a second docking system. [Twin perspectives](../../docs/tutorials/05-twin-perspectives.md)

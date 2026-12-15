@@ -15,6 +15,7 @@
 
 use avian3d::prelude::{Position, RigidBody, Rotation};
 use bevy::ecs::system::{SystemParam, SystemState};
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_api::queries::{ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult};
@@ -211,6 +212,52 @@ impl<F: bevy::ecs::query::QueryFilter + 'static> SimulationPoseQuery<'_, '_, F> 
 
     pub fn position(&self, entity: Entity) -> Option<GridPos> {
         self.pose(entity).map(|(position, _)| position)
+    }
+
+    /// Express an active-frame pose in `parent`'s local axes: the write half
+    /// of [`Self::pose`].
+    ///
+    /// A pose command must use this, never the parent's `Transform`. Outside
+    /// the fixed step a body's `Transform` is the interpolated render pose,
+    /// which trails [`Position`]/[`Rotation`], so converting against it leaves
+    /// that difference in the child.
+    pub fn to_local(
+        &self,
+        parent: Entity,
+        position: GridPos,
+        rotation: GridRot,
+    ) -> Option<(DVec3, DQuat)> {
+        let (parent_position, parent_rotation) = if parent == self.frame.as_ref()?.0 {
+            (DVec3::ZERO, DQuat::IDENTITY)
+        } else {
+            let (position, rotation) = self.pose(parent)?;
+            (position.0, rotation.0)
+        };
+        let inverse = parent_rotation.normalize().inverse();
+        Some((
+            inverse * (position.0 - parent_position),
+            (inverse * rotation.0).normalize(),
+        ))
+    }
+
+    /// The representation an active-frame pose takes in `entity`'s own parent:
+    /// [`Self::to_local`], split into cell and translation below a [`Grid`].
+    pub fn child_storage(
+        &self,
+        entity: Entity,
+        position: GridPos,
+        rotation: GridRot,
+    ) -> Option<(Option<CellCoord>, Vec3, Quat)> {
+        let parent = self.parents.get(entity).ok()?.parent();
+        let (local, rotation) = self.to_local(parent, position, rotation)?;
+        let (cell, translation) = match self.grids.get(parent) {
+            Ok(grid) => {
+                let (cell, translation) = grid.translation_to_grid(local);
+                (Some(cell), translation)
+            }
+            Err(_) => (None, local.as_vec3()),
+        };
+        Some((cell, translation, rotation.as_quat()))
     }
 
     pub fn rotation(&self, entity: Entity) -> Option<GridRot> {
@@ -606,6 +653,52 @@ mod tests {
             .id();
 
         assert!(read(&mut world, body).is_none());
+    }
+
+    #[test]
+    fn child_storage_uses_the_physics_pose_of_a_moving_parent() {
+        let mut world = World::new();
+        let frame = world
+            .spawn(lunco_spatial::WorldGridConfig::default().grid())
+            .id();
+        world.insert_resource(lunco_spatial::ActivePhysicsFrame(frame));
+        let rotation = bevy::math::Quat::from_rotation_y(0.8);
+        let position = DVec3::new(2_500.0, -20.0, 50.0);
+        let body = world
+            .spawn((
+                RigidBody::Dynamic,
+                Position(position),
+                Rotation(rotation),
+                PhysicsPoseSeeded,
+                // The drawn pose trails the solved one.
+                Transform::from_xyz(499.0, -20.0, 50.0),
+                CellCoord::new(1, 0, 0),
+                ChildOf(frame),
+            ))
+            .id();
+        let part = world.spawn((Transform::default(), ChildOf(body))).id();
+        let root = world.spawn((Transform::default(), ChildOf(frame))).id();
+
+        let mut state: SystemState<SimulationPoseQuery> = SystemState::new(&mut world);
+        let poses = state.get(&world).expect("query validates");
+        let desired = DQuat::from_rotation_x(-0.4);
+        let (cell, local, local_rotation) = poses
+            .child_storage(
+                part,
+                GridPos(position + rotation.as_dquat() * DVec3::X),
+                GridRot(desired),
+            )
+            .expect("a seeded parent has a pose");
+        assert!(cell.is_none(), "plain parents do not invent BigSpace cells");
+        assert!(local.abs_diff_eq(Vec3::X, 1.0e-5), "local={local:?}");
+        let expected = (rotation.as_dquat().inverse() * desired).as_quat();
+        assert!(local_rotation.dot(expected).abs() > 1.0 - 1.0e-6);
+
+        let (cell, local, _) = poses
+            .child_storage(root, GridPos(position), GridRot(DQuat::IDENTITY))
+            .expect("the active frame is a grid");
+        assert_eq!(cell, Some(CellCoord::new(1, 0, 0)));
+        assert!(local.abs_diff_eq(Vec3::new(500.0, -20.0, 50.0), 1.0e-3));
     }
 
     #[test]

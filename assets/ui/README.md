@@ -62,9 +62,10 @@ needs a real surface test before it becomes a shared interface convention.
 LunCoSim supplies a narrow native form contract for text and number inputs,
 including pointer focus, caret editing, character limits, numeric filtering,
 tab order, and Twin-scoped values. Keyed row templates can interpolate
-properties into input tags as well. This layer still has no DOM querying,
-JavaScript, accessibility semantics, browser-style event propagation, slider
-or select controls, automatic validation, or rich dialogs. The separate
+properties into input tags as well. Press controls join keyboard focus and
+carry accessibility labels. This layer still has no DOM querying, JavaScript,
+screen-reader conformance, browser-style event propagation, slider or select
+controls, automatic validation, or rich dialogs. The separate
 `bevy_hui_widgets 0.6.0` crate has primitive text-input, slider, and select
 components, but it does not supply the complete editor, focus, clipboard,
 validation, accessibility, or rich-dialog contract required by LunCoSim. It is
@@ -114,9 +115,12 @@ callback per item.
 Unknown fields/actions and unsafe asset paths are rejected before mounting.
 
 Use stable `id` attributes for authored HUI nodes and `#id` selectors in their
-stylesheets. Flair supports class selectors, but HUI 0.7 does not turn an HTML
-`class` attribute into a `ClassList`; the loader treats that attribute as an
-unknown style property and rejects the template.
+stylesheets. For class selectors write `tag:class="a b"`, which the runtime
+maps to Flair's `ClassList`. A plain HTML `class` attribute is not a class: the
+loader treats it as an unknown style property and rejects the template.
+Supported units, `calc()`/`clamp()`, `@media` and selectors are listed in the
+[runtime UI skill](../../skills/runtime-ui/SKILL.md#stylesheet-capabilities-bevy_flair-09);
+a surface never scales itself to fit the window.
 
 The generic `program-browser` surface demonstrates this contract. A Twin or
 Rhai policy enables it on a USD scope, while the runtime exposes only the
@@ -133,9 +137,9 @@ button is a generic dropdown trigger. The manifest names the typed option-array
 fields (`camera_items`, `key`, `label`, and `action`) and the two Rhai-owned
 dimension properties (`dropdown_width` and `dropdown_max_height`). Rust only
 renders that generic record shape and forwards the selected action; the camera
-policy in Rhai turns those actions into typed camera commands. HUI 0.7 has no
-native select/accessibility tree, so the shared egui dropdown is the low-level
-renderer and is not camera-aware.
+policy in Rhai turns those actions into typed camera commands. HUI 0.8 has no
+native select control, so the shared egui dropdown is the low-level renderer
+and is not camera-aware.
 
 Other surfaces can reuse the same dropdown contract for programs, routes,
 telemetry channels, or any other typed option records. The exposure registry

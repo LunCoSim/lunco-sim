@@ -710,6 +710,9 @@ debug = "line-tables-only"
 strip = "none"
 
 [patch.crates-io]
+# Crisp UI text: subpixel glyph positions, whole-pixel quads, coverage correction
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "584e0b51c9a0961b88cd76b2c5be2505d096f9df" }
+bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "584e0b51c9a0961b88cd76b2c5be2505d096f9df" }
 openusd = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }
 openusd-schemas = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }
 openusd-build = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }

@@ -317,7 +317,7 @@ fn read_label(path: &Path, file: &mut std::fs::File) -> std::io::Result<(Label, 
 pub(crate) struct ProjectedPds {
     pub width: u32,
     pub height: u32,
-    pub geo: lunco_geotiff::SphericalRaster,
+    pub geo: lunco_geotiff::SourceRaster,
 }
 
 /// Read projection facts without loading the raster. PDS projection offsets
@@ -400,11 +400,11 @@ pub(crate) fn projected_metadata(path: &Path) -> std::io::Result<Option<Projecte
     Ok(Some(ProjectedPds {
         width,
         height,
-        geo: lunco_geotiff::SphericalRaster {
-            radius_m: radius,
-            pixel_size_m: [scale, scale],
-            origin_m: [-sample * scale, line * scale],
-            false_origin_m: [0.0, 0.0],
+        geo: lunco_geotiff::SourceRaster {
+            datum: lunco_geotiff::Datum::sphere(radius),
+            pixel_size: [scale, scale],
+            origin: [-sample * scale, line * scale],
+            false_origin: [0.0, 0.0],
             projection,
         },
     }))
@@ -676,8 +676,11 @@ END
         lunco_storage::write_file_sync(&label_path, label.as_bytes()).unwrap();
         let metadata = projected_metadata(&path).unwrap().unwrap();
         assert_eq!((metadata.width, metadata.height), (4, 3));
-        assert_eq!(metadata.geo.radius_m, 1_737_400.0);
-        assert!((metadata.geo.pixel_size_m[0] - 59.2252938).abs() < 1e-9);
+        assert_eq!(
+            metadata.geo.datum,
+            lunco_geotiff::Datum::sphere(1_737_400.0)
+        );
+        assert!((metadata.geo.pixel_size[0] - 59.2252938).abs() < 1e-9);
         let center = metadata.geo.pixel_at(0.0, 180.0);
         assert!((center[0] - 1.5).abs() < 1e-12 && (center[1] - 1.0).abs() < 1e-12);
         let window = PdsImage::decode_region(&path, Some((1, 1, 2, 2)), None).unwrap();

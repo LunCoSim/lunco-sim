@@ -591,14 +591,16 @@ actually call, with the fields the deserializer actually accepts. See the
  same semantic frame as `MoveEntity`. Rotation is not frame-invariant: a
  rotating body Grid and a rotated assembly parent both change the local
  quaternion that must be stored on the entity. The observer performs that
- hierarchy conversion once.
+ hierarchy conversion once, against the pose physics holds
+ (`SimulationPoseQuery`), so the value `world_rotation(id)` returns writes
+ back unchanged from any schedule. To turn a mounted part relative to its
+ parent, use [`RotateEntityLocal`].
 
- Written through `Transform`, never through avian's `Rotation`, for exactly
- the reason `MoveEntity` never hand-writes `Position`:
- `lunco_usd_avian_core::PhysicsBridgeSystems::Read` detects the external
- `Transform` write and derives the physics pose from it (carrying it to
- jointed descendants); a hand-written `Rotation` is a second, wronger opinion
- that the bridge's writeback then undoes. The body is pinned Kinematic for the
+ `lunco_usd_avian_core::PhysicsBridgeSystems::Read` derives the physics pose
+ from the external `Transform` write and carries it to jointed descendants.
+ A body therefore receives both pose channels from its physics pose, and the
+ same pose is published to `Position`/`Rotation` with the write so later
+ commands in the frame compose with it. The body is pinned Kinematic for the
  move, as `MoveEntity` does, so the solver treats the new pose as
  authoritative rather than fighting it. When `AngularVelocity` is present,
  the live handler also publishes a bounded one-tick angular pulse so jointed
@@ -611,6 +613,24 @@ actually call, with the fields the deserializer actually accepts. See the
 | `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `ApiEntityRegistry`. |
 | `rotation` | `[f64 ; 4]` |  Target world orientation as `[x, y, z, w]`. Normalised on arrival — a  quaternion that has been interpolated or sampled is unit only to float  tolerance, and refusing it would make this fail for poses that are  perfectly usable. A degenerate (near-zero) quaternion IS refused: it  names no orientation, and silently substituting identity would spin the  body to an attitude the caller never asked for. |
 | `intent` | `lunco_core :: EditIntent` |  Live by default; Persistent explicitly authors the accepted rotation. |
+
+#### `RotateEntityLocal`
+
+ Set an entity's ORIENTATION relative to its parent: a gimbal, a propeller,
+ a dish or any other mounted part.
+
+ Reachable as `cmd("RotateEntityLocal", #{entity_id, rotation: [x, y, z, w]})`,
+ or `set_local_rotation(id, q)` from the rhai prelude. It reads no pose, so it
+ is exact on a moving parent and safe to call every drawn frame. Physics
+ bodies are refused: their orientation belongs to [`RotateEntity`].
+ Runtime presentation only; authored rotations are USD edits.
+
+- *defined in:* `crates/lunco-scene-commands/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`. |
+| `rotation` | `[f64 ; 4]` |  Parent-relative orientation as `[x, y, z, w]`, normalised on arrival. |
 
 #### `SelectSceneEntity`
 

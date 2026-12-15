@@ -1292,8 +1292,11 @@ releases every HUD-owned grid and plot, including while hidden. These native
 windows use the measured View scene area and exclude offline capture.
 View → HUDs → Built-in HUDs includes **+ Add camera view** with the current view count and
 eight-view limit, so the first view can be opened without an existing camera
-window. The action uses `CreateCameraFeed`; the new view then uses its toolbar
-to select a live camera. The same menu lists current guided cards and authored
+window. The new view then uses its toolbar to select a live camera. Each camera
+view window shows in one perspective only: the one it was added in from the menu
+or a window's `+`. Views created with `CreateCameraFeed` belong to the View
+perspective until `SetCameraHudPerspective` names another. The choice is saved
+with the view's geometry; in other perspectives its menu row is unavailable. The same menu lists current guided cards and authored
 runtime HUDs.
 Each provider reports user permission and current eligibility through
 `lunco_workbench_core::HudVisibility`. A checked but unavailable row says
@@ -1430,6 +1433,10 @@ default in `runtime_surfaces.json`. This is project policy, not a user-global
 diagnostic preference. User-global settings remain in
 `~/.lunco/settings.json` for concerns such as perf HUDs, input visualisation,
 theme, and window geometry.
+
+A product Twin can also trim the shell with two scalar settings: `"ui.status_bar" = false`
+removes the status strip, and `"ui.hide_app_tabs" = true` keeps only the View task of the
+application's perspectives in the title bar. The camera status HUD shows only in View.
 
 #### 9b.4 Twin settings view
 

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use lunco_geotiff::LunarFrame;
+use lunco_geotiff::GeoFrame;
 use lunco_terrain_bake::{dem, regional::RegisteredRegionalSurface};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -12,7 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !(5..=6).contains(&args.len()) {
         return Err("usage: regional_probe <local.tif> <regional.tif> <MOON_ME|MOON_PA> <blend_m> <regional_offset_m> [diagnostic-output.tif]".into());
     }
-    let frame = LunarFrame::parse(&args[2]).ok_or("unrecognized declared lunar frame")?;
+    let frame = GeoFrame::parse(&args[2]).ok_or("unrecognized declared body frame")?;
     let blend: f64 = args[3].parse()?;
     let offset: f64 = args[4].parse()?;
     let local_bytes = std::fs::read(&args[0])?;

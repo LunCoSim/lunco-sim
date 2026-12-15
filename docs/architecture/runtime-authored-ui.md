@@ -25,7 +25,7 @@ The shipped contract deliberately uses the smallest stable subset:
 
 | Capability | Runtime contract |
 |---|---|
-| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, and authored row templates |
+| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>`, and authored row templates |
 | HUI events | semantic `on_press` callbacks, including Rhai-authored `tag:action` values and typed `tag:*` parameters; `on_enter`, `on_exit`, `on_spawn`, and `on_change` remain available for a tested surface-specific need |
 | Flair styling | authored `#id` selectors, flex/limited grid layout, overflow clipping, custom properties, transitions, animations, media queries, and bundled font imports where supported by the current Bevy style components |
 | LunCo bridge | revision-gated typed exposures, Rhai-owned view models, keyed collections, retained scrolling, explicit placement, and typed command/event dispatch |
@@ -39,7 +39,7 @@ also works in keyed collection templates: `{property}` values in dynamic
 `tag:*` attributes are resolved against the owning row before the field is
 attached. This completes HUI 0.8's custom-element attribute path for standard
 `<input>` without requiring a browser DOM. The form contract remains small:
-browser placeholder behavior, sliders, selects, automatic validation messages,
+browser placeholder behavior, sliders, automatic validation messages,
 and form submission are not provided. Simple authored viewport modals use the generic
 `modal`/`dismiss_action` surface fields; rich source editing and dialogs remain
 owned by the existing egui workbench.
@@ -420,9 +420,9 @@ authored HUI button is the stable trigger, and the shared egui renderer reads
 the generic records. It forwards the selected action to the leased shared Rhai router. Unclaimed
 actions are published as `runtime.ui.action` to the Twin. Rhai uses the normal typed
 command bridge, so the runtime UI crate does not know camera names, camera
-commands, or camera selection rules. HUI 0.7 has no native select/accessibility
-tree; the generic egui primitive is therefore the low-level dropdown option,
-not a camera widget.
+commands, or camera selection rules. HUI 0.8 has no native select control; the
+generic egui primitive is therefore the low-level dropdown option, not a
+camera widget.
 
 The same contract is usable for any option list: the exposure value is an
 array of maps, the manifest identifies the key/label/action fields plus
@@ -626,8 +626,8 @@ There is no DOM query, JavaScript execution, direct resource mutation, or
 widget-specific Rust callback in an authored template. Standard text and
 number inputs, Twin-scoped forms, editable text, keyed collections, current
 value/status labels, and vertical scrolling are part of the runtime contract.
-Rich modal queue/outcome integration and accessibility semantics are not yet
-provided. A visible authored modal blocks the shared scene-pick gate and Escape
+Rich modal queue/outcome integration is not provided; keyboard and assistive
+access covers authored press controls. A visible authored modal blocks the shared scene-pick gate and Escape
 emits its declared semantic dismiss action. The shared `lunco-ui::modal` host
 remains the owner of focus, queued rich-dialog outcomes, and typed
 `CloseModal` dispatch.
@@ -680,6 +680,16 @@ record into the semantic action's typed `HookValue::Map`. The action identifier
 and parameter names are manifest-owned; option rows and their meaning remain
 Twin-authored. This keeps searchable selection reusable without moving recipe,
 material, or other domain policy into Rust.
+
+### Select fields
+
+`<select>` is a form field whose choices come from a published data source. Put
+`tag:ui_form`, `tag:ui_field`, `tag:ui_source` and `tag:ui_placeholder` on it;
+source rows carry `key` and `label`. Choosing a row stores its key as the form
+value and, with `tag:ui_action`, emits that action with the select's tags, `key`
+and the form's fields. The list is drawn with retained nodes and styled by the
+surface's stylesheet through `select`, `select-label`, `select-chevron`,
+`select-popup`, `select-option` and `selected`.
 
 ### Twin-authored tabbed workspaces
 
@@ -754,7 +764,8 @@ surface subset includes:
 
 - `display`, flex layout, supported grid layout, absolute positioning,
   dimensions, `margin`, `padding`, and gaps;
-- borders, radii, backgrounds, colors, opacity, z-order, and transforms;
+- borders, radii, backgrounds, colors, opacity, z-order, and transforms
+  (never to enlarge text; see [units and interface scale](#units-and-interface-scale));
 - text size, weight, color, alignment, and inherited font properties;
 - `#id`, type, class, descendant/child, state selectors such as `:hover` and
   `:active`, `@import`, custom properties, `var(...)`, transitions, and
@@ -813,10 +824,10 @@ Non-runtime HUI templates retain their inline styles. The low-level
 `hui_rebuild_preserves_retained_runtime_styles_only` regression exercises the
 real HUI style system and the shared production handoff configuration.
 
-Authored HUI nodes use stable `id` attributes and `#id` selectors. Flair also
-supports class selectors, but HUI 0.8 does not create a `ClassList` from an
-HTML `class` attribute; it parses that attribute as an unknown style property
-and rejects the template.
+Authored HUI nodes use stable `id` attributes and `#id` selectors. Class
+selectors come from `tag:class="a b"`, which the runtime maps to Flair's
+`ClassList`. A plain HTML `class` attribute is not a class: HUI 0.8 parses it
+as an unknown style property and rejects the template.
 
 ### 4. Publish capabilities
 
@@ -961,7 +972,11 @@ preference, `workbench_appearance.interface_scale` in `settings.json`
 (default `1.0`, which follows the system; range 0.5–3.0). Change it in
 **Settings ▸ Appearance ▸ Interface scale**, with egui's Ctrl + / Ctrl −, or
 with the `SetInterfaceScale { scale }` API command; all three edit and persist
-the same value. There is no HUD-only scale.
+the same value. There is no HUD-only scale. The interface scale is the user's
+accessibility preference, not an authoring tool: a surface never fits itself to
+a window with a scale factor, zoom or design size. The viewport decides the
+layout through relative units and `@media` breakpoints; see the
+[runtime UI skill](../../skills/runtime-ui/SKILL.md#stylesheet-capabilities-bevy_flair-09).
 
 `lunco-workbench` owns the setting and publishes it as
 `lunco_workbench_core::presentation::InterfaceScale`. The workbench applies it
@@ -1058,15 +1073,22 @@ include:
   no effect rather than being polyfilled;
 - one stylesheet per styled subtree; use `@import` for shared rules;
 - no global stylesheet, and `!important` is detected but ignored;
-- custom-property fallback values are not supported;
-- `calc()` is limited by Bevy's `Val` types; `calc(100% - 20px)` is not a
-  safe assumption, while calculations using compatible variables are useful;
+- custom-property fallback values are not supported: `var(--name, 8px)` is a
+  parse error;
+- `calc()`, `min()`, `max()` and `clamp()` need one unit across all terms;
+  mixed units such as `calc(100% - 20px)` are rejected and the property keeps
+  its earlier value;
+- `em` sizes boxes relative to the element's `font-size`, but `font-size`
+  itself takes `px`, `rem` and viewport units, not `em` or `%`;
 - limited font support: one explicit `@font-face`, with no browser-like local
   or fallback font chain;
-- unsupported web units and features such as `em` and `text-decoration` are
-  not available just because they exist in browser CSS;
-- no automatic form controls, focus model, accessibility tree, or DOM event
-  propagation contract beyond the authored HUI callbacks. The optional
+- web features such as `text-decoration` are not available just because they
+  exist in browser CSS;
+- no browser form submission, select or slider controls, or DOM event
+  propagation beyond the authored HUI callbacks and the small text/number form
+  contract. Keyboard focus and accessibility nodes for press controls are
+  described in [Keyboard and assistive control access](#keyboard-and-assistive-control-access);
+  they are not a claim of screen-reader conformance. The optional
   `bevy_hui_widgets` crate is not this contract; its primitive widgets need an
   explicit LunCo owner and acceptance tests before they can replace egui
   editors or dialogs.
@@ -1317,3 +1339,16 @@ assistive action, invokes the authored camera callback, and verifies that hidden
 controls are withdrawn. It restores the prior desktop accessibility setting and
 exits its owned process through the API. Protocol acceptance is narrower than
 formal screen-reader or cross-platform conformance.
+
+## Text rendering
+
+HUI text is Bevy UI text, drawn by the LunCoSim forks of `bevy_text` and `bevy_ui_render`
+(`[patch.crates-io]` in the workspace `Cargo.toml`). The forks keep it as sharp as egui text:
+
+- antialiased glyphs are rasterized at four horizontal subpixel positions and their quads
+  sit on whole pixels, so linear sampling never splits a stem across two pixels;
+- unrotated, unscaled text origins are rounded to the pixel grid;
+- glyph coverage is corrected for linear-space blending, which otherwise makes dark text
+  thin and grey.
+
+Carry these three changes over when upgrading Bevy.

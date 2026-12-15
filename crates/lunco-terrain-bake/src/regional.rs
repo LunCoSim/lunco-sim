@@ -520,7 +520,7 @@ fn grid_bounds(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lunco_geotiff::LunarFrame;
+    use lunco_geotiff::GeoFrame;
 
     fn grid(res: usize, half: f32, f: impl Fn(f64, f64) -> f64) -> Arc<HeightGrid> {
         let mut grid = HeightGrid::new_flat(res, half);
@@ -538,7 +538,7 @@ mod tests {
 
     fn geo(half: f64, res: usize) -> GeoTransform {
         GeoTransform::centred_square(half * 2.0, res, 1_737_400.0, -84.0, 29.0)
-            .with_frame(LunarFrame::MoonMe)
+            .with_frame(GeoFrame::MoonMe)
     }
 
     fn surface() -> RegisteredRegionalSurface {

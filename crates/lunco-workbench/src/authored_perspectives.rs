@@ -194,6 +194,19 @@ fn facts(layout: &WorkbenchLayout, revision: &Revision) -> HookValue {
     ])
 }
 
+/// A scalar Boolean from the active Twin's `[settings]`, when it sets one.
+pub(crate) fn twin_flag(
+    workspace: Option<&lunco_workspace::WorkspaceResource>,
+    key: &str,
+) -> Option<bool> {
+    let workspace = workspace?;
+    let manifest = workspace.twin(workspace.active_twin?)?.manifest.as_ref()?;
+    match manifest.setting(key) {
+        Some(lunco_twin::TwinSettingValue::Bool(value)) => Some(*value),
+        _ => None,
+    }
+}
+
 fn compose(
     mut layout: ResMut<WorkbenchLayout>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
@@ -276,8 +289,16 @@ fn compose(
     }
     state.job = None;
     admission.preparing = false;
+    // A product Twin may keep only the scene view of the application's tasks in the title bar.
+    // They stay registered, so View → Perspectives and commands still reach them.
+    let hide_app_tabs = twin_flag(workspace.as_deref(), "ui.hide_app_tabs") == Some(true);
     let result = result.and_then(|(application, twin)| {
-        let application = parse(&application, &layout, false)?;
+        let mut application = parse(&application, &layout, false)?;
+        if hide_app_tabs {
+            for perspective in &mut application {
+                perspective.visible &= perspective.id.as_str() == "sandbox_view";
+            }
+        }
         let twin = twin.and_then(|value| parse(&value, &layout, true));
         Ok((application, twin))
     });

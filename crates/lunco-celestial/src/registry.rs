@@ -269,7 +269,7 @@ impl CelestialBodyRegistry {
                 BodyDescriptor {
                     name: "Earth".to_string(),
                     ephemeris_id: ephemeris_id::EARTH,
-                    radius_m: 6371.0e3,
+                    radius_m: lunco_celestial_data::EARTH_MEAN_RADIUS_M,
                     gm: 3.986004418e14,
                     soi_radius_m: Some(924.0e6),
                     parent_id: Some(ephemeris_id::EARTH_MOON_BARYCENTER),

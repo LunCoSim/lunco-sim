@@ -479,7 +479,7 @@ impl SpawnAnchor {
 /// Spawns a USD-based entry at a grid-direct scene position.
 ///
 /// `cell` and `local_pos` are the storage representation produced by
-/// `lunco_spatial::coords::pose_in_grid_to_parent_storage`; they are not a
+/// `lunco_spatial::coords::pose_in_grid_to_child_storage`; they are not a
 /// second semantic coordinate system.
 ///
 /// Returns the root entity that was spawned. The USD asset is loaded

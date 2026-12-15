@@ -938,12 +938,19 @@ pub(super) fn render_layout(
             .resource::<WorkbenchAppearanceSettings>()
             .translucent_tab_content,
     );
-    egui::Panel::bottom("lunco_workbench_status_bar")
-        .frame(egui::Frame::NONE.fill(status_surface_fill))
-        .show_separator_line(false)
-        .show(&mut viewport_ui, |ui| {
-            render_status_bar_inner(ui, world, theme);
-        });
+    // A product Twin may reclaim the strip with `"ui.status_bar" = false`.
+    let show_status_bar = crate::authored_perspectives::twin_flag(
+        world.get_resource::<lunco_workspace::WorkspaceResource>(),
+        "ui.status_bar",
+    ) != Some(false);
+    if show_status_bar {
+        egui::Panel::bottom("lunco_workbench_status_bar")
+            .frame(egui::Frame::NONE.fill(status_surface_fill))
+            .show_separator_line(false)
+            .show(&mut viewport_ui, |ui| {
+                render_status_bar_inner(ui, world, theme);
+            });
+    }
 
     // Every populated slot uses the same dock and active-tab contract.
     // Parked document tabs do not make a scene-only perspective populated.

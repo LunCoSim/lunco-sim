@@ -151,7 +151,9 @@ The main Camera picker includes mounted sensor cameras, grouped by controlled
 USD owner with path-aware search. Use **Image controls…** for the selected main
 camera. Start the first independent camera view from **View → HUDs → Built-in HUDs → + Add
 camera view**; the menu shows the active count out of eight and disables the
-action at the limit. Each camera window keeps source, resolution and **Style**
+action at the limit. A camera window shows only in the perspective it was added
+in; views created by `CreateCameraFeed` show in View (`sandbox_view`) until
+`SetCameraHudPerspective { feed, perspective }` moves them. Each camera window keeps source, resolution and **Style**
 controls on one toolbar line, with the graph HUD frame and `+`/`×` buttons.
 Its image controls affect only that feed. Fixed color exposure (EV100), depth
 range, noise, seed, animation, quantization and shader asset are live typed settings.

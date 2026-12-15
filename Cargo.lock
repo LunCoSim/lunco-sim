@@ -2675,8 +2675,7 @@ dependencies = [
 [[package]]
 name = "bevy_text"
 version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "119d2b37ce3f5ea5a5b9092a7c9eec8d3734de62592d2869bd1d925976f34d05"
+source = "git+https://github.com/LunCoSim/bevy?rev=584e0b51c9a0961b88cd76b2c5be2505d096f9df#584e0b51c9a0961b88cd76b2c5be2505d096f9df"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2786,8 +2785,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui_render"
 version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "620b51b51eb8e7d8b2362ba96263142829560d9aa254e2f28032570667c6b0fb"
+source = "git+https://github.com/LunCoSim/bevy?rev=584e0b51c9a0961b88cd76b2c5be2505d096f9df#584e0b51c9a0961b88cd76b2c5be2505d096f9df"
 dependencies = [
  "bevy_a11y",
  "bevy_app",
@@ -8888,6 +8886,7 @@ name = "lunco-geotiff"
 version = "0.6.0-dev"
 dependencies = [
  "geotiff-core",
+ "lunco-celestial-data",
  "tiff",
 ]
 
@@ -8897,7 +8896,14 @@ version = "0.6.0-dev"
 dependencies = [
  "avian3d",
  "bevy",
+ "libc",
+ "lunco-command-contracts",
+ "lunco-core",
  "lunco-port-core",
+ "lunco-telemetry-core",
+ "serde_json",
+ "ureq",
+ "webbrowser",
 ]
 
 [[package]]
@@ -11185,6 +11191,7 @@ dependencies = [
  "lunco-viewport-core",
  "serde",
  "serde_json",
+ "tiff",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wgpu-types",

@@ -348,6 +348,11 @@ impl ScanSourceIdentity {
 }
 
 impl DatasetEntry {
+    /// Whether an installed download has outlived its `refresh_hours`.
+    pub fn is_stale(&self) -> bool {
+        self.spec.is_stale(&self.path)
+    }
+
     /// Whether an authoritative verified artifact is available to consumers.
     pub fn available(&self) -> bool {
         self.available
@@ -1329,11 +1334,12 @@ impl DatasetRegistry {
         let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else {
             return false;
         };
-        if entry.available()
+        let stale = entry.is_stale();
+        if (entry.available() && !stale)
+            || (matches!(entry.state, DatasetState::Installed) && !stale)
             || matches!(
                 entry.state,
-                DatasetState::Installed
-                    | DatasetState::Queued
+                DatasetState::Queued
                     | DatasetState::Downloading { .. }
                     | DatasetState::Processing { .. }
                     | DatasetState::Cancelling

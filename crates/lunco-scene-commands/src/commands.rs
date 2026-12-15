@@ -9,7 +9,7 @@
 //!   automated tests) drive entity motion exactly the way a human would with
 //!   the gizmo.
 
-use avian3d::prelude::{AngularVelocity, LinearVelocity, RigidBody};
+use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, RigidBody, Rotation};
 use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
@@ -26,6 +26,7 @@ use lunco_scene_command_contracts::{
     DeleteEntity, MoveEntity, SetColliderEnabled, TransformEntity,
 };
 use lunco_scene_selection::SelectedEntities;
+use lunco_spatial::coords::{GridPos, GridRot};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_core::commands::ApplyUsdOps;
 use lunco_usd_document::document::UsdDocument;
@@ -281,9 +282,8 @@ struct SpawnCommandAdmission<'w, 's> {
     catalog: Res<'w, SpawnCatalog>,
     active_frame: Res<'w, lunco_spatial::ActivePhysicsFrame>,
     q_scene_root: Query<'w, 's, (Entity, &'static UsdPrimPath), With<UsdSceneRoot>>,
-    q_parents: Query<'w, 's, &'static ChildOf>,
     q_grids: Query<'w, 's, &'static Grid>,
-    q_spatial: Query<'w, 's, (Option<&'static CellCoord>, &'static Transform)>,
+    poses: lunco_physics::SimulationPoseQuery<'w, 's>,
     q_ids: Query<'w, 's, &'static lunco_core::GlobalEntityId>,
     entity_registry: Res<'w, lunco_api::registry::ApiEntityRegistry>,
     role: Res<'w, lunco_core_session::NetworkRole>,
@@ -363,14 +363,10 @@ pub fn on_spawn_entity_command(
         .map(DQuat::from_array)
         .unwrap_or(DQuat::IDENTITY)
         .normalize();
-    let Some((position, rotation)) = lunco_spatial::coords::pose_in_parent_local(
-        requested_position,
-        requested_rotation,
+    let Some((position, rotation)) = admission.poses.to_local(
         scene_root,
-        admission.active_frame.0,
-        &admission.q_parents,
-        &admission.q_grids,
-        &admission.q_spatial,
+        GridPos(requested_position),
+        GridRot(requested_rotation),
     ) else {
         return Err(Reject::InvalidOp(format!(
             "SPAWN_ENTITY: scene root {scene_root:?} is not attached to active frame {:?}",
@@ -549,9 +545,8 @@ fn commit_runtime_spawn(
     entity_registry: Res<lunco_api::registry::ApiEntityRegistry>,
     q_scene_root: Query<(), (With<UsdSceneRoot>, With<UsdPrimPath>)>,
     q_ids: Query<&lunco_core::GlobalEntityId>,
-    q_parents: Query<&ChildOf>,
     q_grids: Query<&Grid>,
-    q_spatial: Query<(Option<&CellCoord>, &Transform)>,
+    poses: lunco_physics::SimulationPoseQuery,
 ) {
     let record = trigger.event().record();
     let lunco_core_session::SessionInputPayload::RuntimeSpawn {
@@ -647,14 +642,10 @@ fn commit_runtime_spawn(
         );
         return;
     }
-    let Some((position, rotation)) = lunco_spatial::coords::pose_in_parent_local(
-        requested_position,
-        requested_rotation,
+    let Some((position, rotation)) = poses.to_local(
         scene_root,
-        active_frame.0,
-        &q_parents,
-        &q_grids,
-        &q_spatial,
+        GridPos(requested_position),
+        GridRot(requested_rotation),
     ) else {
         reject(
             &mut commands,
@@ -795,8 +786,8 @@ pub fn apply_replicated_spawns(
             warn!("REPL_SPAWN: unknown entry '{}'", job.entry_id);
             continue;
         };
-        let Some((Some(cell), local_position, local_rotation)) =
-            lunco_spatial::coords::pose_in_grid_to_parent_storage(
+        let Some((cell, local_position, local_rotation)) =
+            lunco_spatial::coords::pose_in_grid_to_child_storage(
                 job.position,
                 job.rotation,
                 scene_root,
@@ -908,14 +899,16 @@ pub(crate) fn on_move_entity_command(
 /// same semantic frame as `MoveEntity`. Rotation is not frame-invariant: a
 /// rotating body Grid and a rotated assembly parent both change the local
 /// quaternion that must be stored on the entity. The observer performs that
-/// hierarchy conversion once.
+/// hierarchy conversion once, against the pose physics holds
+/// (`SimulationPoseQuery`), so the value `world_rotation(id)` returns writes
+/// back unchanged from any schedule. To turn a mounted part relative to its
+/// parent, use [`RotateEntityLocal`].
 ///
-/// Written through `Transform`, never through avian's `Rotation`, for exactly
-/// the reason `MoveEntity` never hand-writes `Position`:
-/// `lunco_usd_avian_core::PhysicsBridgeSystems::Read` detects the external
-/// `Transform` write and derives the physics pose from it (carrying it to
-/// jointed descendants); a hand-written `Rotation` is a second, wronger opinion
-/// that the bridge's writeback then undoes. The body is pinned Kinematic for the
+/// `lunco_usd_avian_core::PhysicsBridgeSystems::Read` derives the physics pose
+/// from the external `Transform` write and carries it to jointed descendants.
+/// A body therefore receives both pose channels from its physics pose, and the
+/// same pose is published to `Position`/`Rotation` with the write so later
+/// commands in the frame compose with it. The body is pinned Kinematic for the
 /// move, as `MoveEntity` does, so the solver treats the new pose as
 /// authoritative rather than fighting it. When `AngularVelocity` is present,
 /// the live handler also publishes a bounded one-tick angular pulse so jointed
@@ -965,6 +958,66 @@ pub(crate) fn on_rotate_entity_command(
         &mut commands,
         &reply,
     )
+}
+
+/// Set an entity's ORIENTATION relative to its parent: a gimbal, a propeller,
+/// a dish or any other mounted part.
+///
+/// Reachable as `cmd("RotateEntityLocal", #{entity_id, rotation: [x, y, z, w]})`,
+/// or `set_local_rotation(id, q)` from the rhai prelude. It reads no pose, so it
+/// is exact on a moving parent and safe to call every drawn frame. Physics
+/// bodies are refused: their orientation belongs to [`RotateEntity`].
+/// Runtime presentation only; authored rotations are USD edits.
+#[Command(default, simulation)]
+pub struct RotateEntityLocal {
+    /// API-stable global entity ID from `ListEntities`.
+    pub entity_id: u64,
+    /// Parent-relative orientation as `[x, y, z, w]`, normalised on arrival.
+    pub rotation: [f64; 4],
+}
+
+#[on_command(RotateEntityLocal)]
+pub(crate) fn on_rotate_entity_local_command(
+    trigger: On<RotateEntityLocal>,
+    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    mut commands: Commands,
+    reply: CommandReply,
+) -> Result<CommandOutcome, Reject> {
+    let cmd = trigger.event();
+    let target = registry
+        .resolve(&lunco_core::GlobalEntityId::from_raw(cmd.entity_id))
+        .ok_or_else(|| Reject::InvalidOp("unknown scene entity".into()))?;
+    let rotation = checked_rotation(cmd.rotation)
+        .ok_or_else(|| Reject::InvalidOp("rotation must be finite and nondegenerate".into()))?
+        .as_quat();
+    // Queued so it stays ordered with the other pose commands.
+    Ok(reply.queue(&mut commands, move |world| {
+        let mut entity = world
+            .get_entity_mut(target)
+            .map_err(|_| "rotation target is no longer live".to_string())?;
+        if entity.contains::<RigidBody>() {
+            return Err(format!(
+                "{target:?} is a physics body; its orientation belongs to RotateEntity"
+            ));
+        }
+        if entity.contains::<crate::runtime_markers::RuntimeMarkerPart>() {
+            return Err("Runtime marker pose belongs to SetRuntimeMarker".into());
+        }
+        let mut transform = entity
+            .get_mut::<Transform>()
+            .ok_or_else(|| format!("{target:?} has no transform"))?;
+        if transform.rotation != rotation {
+            transform.rotation = rotation;
+        }
+        Ok(Ack::default())
+    }))
+}
+
+/// A caller's quaternion as a unit rotation; `None` when it names none.
+fn checked_rotation(rotation: [f64; 4]) -> Option<DQuat> {
+    let rotation = DQuat::from_array(rotation);
+    let norm = rotation.length_squared();
+    (rotation.is_finite() && norm.is_finite() && norm >= 1.0e-12).then(|| rotation.normalize())
 }
 
 /// Authored destination for the complete pose command. The live handler owns
@@ -1099,9 +1152,14 @@ struct RuntimePoseInput {
 /// compound runtime commands. Preparation never changes world state.
 pub(crate) struct PreparedRuntimePose {
     target: Entity,
+    /// Requested channels in parent-local f64, for persistent authoring.
     local_position: Option<DVec3>,
     local_rotation: Option<DQuat>,
+    /// Channels written to `Transform`. A physics body writes both.
     translation: Option<Vec3>,
+    rotation: Option<Quat>,
+    /// The body's active-frame pose after this write.
+    native_pose: Option<(GridPos, GridRot)>,
     old_cell: Option<CellCoord>,
     cell: Option<CellCoord>,
     linear_velocity: Option<Vec3>,
@@ -1113,6 +1171,7 @@ pub(crate) struct PreparedRuntimePose {
 pub(crate) struct RuntimePosePreparation<'w, 's> {
     time: Res<'w, Time>,
     active_frame: Res<'w, lunco_spatial::ActivePhysicsFrame>,
+    poses: lunco_physics::SimulationPoseQuery<'w, 's>,
     spatial: Query<'w, 's, (Option<&'static CellCoord>, &'static Transform)>,
     parents: Query<'w, 's, &'static ChildOf>,
     grids: Query<'w, 's, &'static Grid>,
@@ -1134,13 +1193,9 @@ impl RuntimePosePreparation<'_, '_> {
         }
         let requested_rotation = input
             .rotation
-            .map(DQuat::from_array)
             .map(|rotation| {
-                let norm = rotation.length_squared();
-                if !rotation.is_finite() || !norm.is_finite() || norm < 1.0e-12 {
-                    return Err(invalid("rotation must be finite and nondegenerate"));
-                }
-                Ok(rotation.normalize())
+                checked_rotation(rotation)
+                    .ok_or_else(|| invalid("rotation must be finite and nondegenerate"))
             })
             .transpose()?;
         if self.runtime_marker_parts.contains(target) {
@@ -1156,14 +1211,11 @@ impl RuntimePosePreparation<'_, '_> {
             .spatial
             .get(target)
             .map_err(|_| invalid("entity has no transform"))?;
-        let (previous_position, previous_rotation) = lunco_spatial::coords::pose_in_grid(
-            target,
-            active,
-            &self.parents,
-            &self.grids,
-            &self.spatial,
-        )
-        .ok_or_else(|| invalid("entity is disconnected from active physics frame"))?;
+        let (previous_position, previous_rotation) = self
+            .poses
+            .pose(target)
+            .map(|(position, rotation)| (position.0, rotation.0))
+            .ok_or_else(|| invalid("entity has no live pose in the active physics frame"))?;
         if !previous_position.is_finite() || !previous_rotation.is_finite() {
             return Err(invalid("current native pose is non-finite"));
         }
@@ -1174,20 +1226,19 @@ impl RuntimePosePreparation<'_, '_> {
             .parent();
         let target_position = requested_position.unwrap_or(previous_position);
         let rotation = requested_rotation.unwrap_or(previous_rotation);
-        let (local_position, new_rotation) = lunco_spatial::coords::pose_in_parent_local(
-            target_position,
-            rotation,
-            parent,
-            active,
-            &self.parents,
-            &self.grids,
-            &self.spatial,
-        )
-        .ok_or_else(|| invalid("pose cannot be expressed in the parent frame"))?;
+        let (local_position, new_rotation) = self
+            .poses
+            .to_local(parent, GridPos(target_position), GridRot(rotation))
+            .ok_or_else(|| invalid("pose cannot be expressed in the parent frame"))?;
         if !local_position.is_finite() || !new_rotation.is_finite() {
             return Err(invalid("parent-local pose must be finite"));
         }
-        let (cell, new_translation) = if requested_position.is_some() {
+        // A body's Transform is one pose input to the physics bridge. Writing
+        // one channel would hand it the interpolated value of the other.
+        let body = self.bodies.get(target).ok().copied();
+        let write_position = requested_position.is_some() || body.is_some();
+        let write_rotation = requested_rotation.is_some() || body.is_some();
+        let (cell, new_translation) = if write_position {
             let (cell, translation) =
                 checked_pose_storage(self.grids.get(parent).ok(), local_position)?;
             (cell, Some(translation))
@@ -1197,7 +1248,6 @@ impl RuntimePosePreparation<'_, '_> {
 
         let delta = target_position - previous_position;
         let dt = f64::from(self.time.delta_secs().max(1.0 / 240.0));
-        let body = self.bodies.get(target).ok().copied();
         let mut linear_velocity = None;
         let mut angular_velocity = None;
         if requested_position.is_some()
@@ -1250,6 +1300,8 @@ impl RuntimePosePreparation<'_, '_> {
             local_position: requested_position.map(|_| local_position),
             local_rotation: requested_rotation.map(|_| new_rotation),
             translation: new_translation,
+            rotation: write_rotation.then(|| new_rotation.as_quat()),
+            native_pose: body.map(|_| (GridPos(target_position), GridRot(rotation))),
             old_cell: old_cell.copied(),
             cell,
             linear_velocity,
@@ -1270,8 +1322,8 @@ impl PreparedRuntimePose {
             if let Some(translation) = self.translation {
                 transform.translation = translation;
             }
-            if let Some(rotation) = self.local_rotation {
-                transform.rotation = rotation.as_quat();
+            if let Some(rotation) = self.rotation {
+                transform.rotation = rotation;
             }
         }
         if let Some(pulse) = self.linear_velocity {
@@ -1285,6 +1337,21 @@ impl PreparedRuntimePose {
                 .get_mut::<AngularVelocity>()
                 .expect("validated angular velocity receiver")
                 .0 = pulse;
+        }
+        // Publish the physics pose now, so a later read or write in this
+        // frame composes with this one instead of the last fixed step.
+        if let Some((position, rotation)) = self.native_pose {
+            if let Some(mut native) = entity.get_mut::<Position>() {
+                native.0 = position.0;
+            }
+            if let Some(mut native) = entity.get_mut::<Rotation>() {
+                let rotation = rotation.0.as_quat();
+                native.0 = if native.0.dot(rotation) < 0.0 {
+                    -rotation
+                } else {
+                    rotation
+                };
+            }
         }
         if self.translation.is_some() {
             match (self.cell, self.old_cell) {
@@ -1690,6 +1757,7 @@ register_commands!(
     on_detach_joint,
     on_move_entity_command,
     on_rotate_entity_command,
+    on_rotate_entity_local_command,
     on_spawn_entity_command,
     on_select_scene_entity,
     on_set_collider_enabled,
@@ -1720,6 +1788,7 @@ impl Plugin for SpawnCommandPlugin {
             .register_deferred_command::<DetachJoint>()
             .register_deferred_command::<MoveEntity>()
             .register_deferred_command::<RotateEntity>()
+            .register_deferred_command::<RotateEntityLocal>()
             .register_deferred_command::<TransformEntity>()
             .register_deferred_command::<SetColliderEnabled>()
             .register_deferred_command::<lunco_scene_command_contracts::SetSceneView>();
@@ -1817,7 +1886,7 @@ mod tests {
     fn spawn_pose_is_converted_to_scene_root_axes_once() {
         use super::*;
         use bevy::ecs::system::SystemState;
-        use big_space::prelude::{CellCoord, Grid};
+        use big_space::prelude::CellCoord;
 
         let mut world = World::new();
         let active_grid = lunco_spatial::WorldGridConfig::default().grid();
@@ -1832,33 +1901,28 @@ mod tests {
             .spawn((root_cell, root_transform, ChildOf(active)))
             .id();
 
-        let mut state: SystemState<(
-            Query<&ChildOf>,
-            Query<&Grid>,
-            Query<(Option<&big_space::prelude::CellCoord>, &Transform)>,
-        )> = SystemState::new(&mut world);
-        let (parents, grids, spatial) = state.get(&world).unwrap();
-        let (root_position, stored_root_rotation) = lunco_spatial::coords::grid_relative_pose(
-            scene_root, active, &parents, &grids, &spatial,
-        )
-        .expect("scene root pose is available in the active physics frame");
-        let stored_root_rotation = stored_root_rotation.normalize();
+        world.insert_resource(lunco_spatial::ActivePhysicsFrame(active));
+
+        let mut state: SystemState<lunco_physics::SimulationPoseQuery> =
+            SystemState::new(&mut world);
+        let poses = state.get(&world).expect("query validates");
+        let (root_position, stored_root_rotation) = poses
+            .pose(scene_root)
+            .map(|(position, rotation)| (position.0, rotation.0.normalize()))
+            .expect("scene root pose is available in the active physics frame");
         assert!(
             root_position.length() > 1.0e5,
             "cell translation was not composed"
         );
         let requested_position = root_position + stored_root_rotation * expected_local;
         let requested_rotation = stored_root_rotation * expected_rotation;
-        let (actual_position, actual_rotation) = lunco_spatial::coords::pose_in_parent_local(
-            requested_position,
-            requested_rotation,
-            scene_root,
-            active,
-            &parents,
-            &grids,
-            &spatial,
-        )
-        .expect("scene root is connected to active physics frame");
+        let (actual_position, actual_rotation) = poses
+            .to_local(
+                scene_root,
+                GridPos(requested_position),
+                GridRot(requested_rotation),
+            )
+            .expect("scene root is connected to active physics frame");
 
         assert!(
             (actual_position - expected_local).length() < 1e-7,
@@ -2018,6 +2082,9 @@ mod tests {
             .world_mut()
             .spawn((
                 RigidBody::Dynamic,
+                Position::default(),
+                Rotation::default(),
+                lunco_physics::PhysicsPoseSeeded,
                 Transform::default(),
                 GlobalTransform::default(),
                 ChildOf(grid),
@@ -2070,6 +2137,9 @@ mod tests {
             .world_mut()
             .spawn((
                 RigidBody::Dynamic,
+                Position::default(),
+                Rotation::default(),
+                lunco_physics::PhysicsPoseSeeded,
                 Transform::default(),
                 GlobalTransform::default(),
                 ChildOf(grid),
@@ -2176,6 +2246,9 @@ mod tests {
             .world_mut()
             .spawn((
                 RigidBody::Dynamic,
+                Position::default(),
+                Rotation::default(),
+                lunco_physics::PhysicsPoseSeeded,
                 Transform::default(),
                 GlobalTransform::default(),
                 AngularVelocity::default(),
@@ -2206,6 +2279,101 @@ mod tests {
             app.world()
                 .get::<JustMovedKinematic>(body)
                 .is_some_and(|marker| marker.angular_pulse)
+        );
+    }
+
+    /// Between fixed steps a body's `Transform` is its interpolated render
+    /// pose. Commands must compose with the physics pose instead, so neither a
+    /// mounted part nor the body inherits the difference.
+    #[test]
+    fn pose_commands_ignore_the_render_pose_of_a_moving_body() {
+        use super::*;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<lunco_core::CommandResults>()
+            .init_resource::<lunco_core::ActiveCommandId>()
+            .init_resource::<lunco_api::executor::PendingApiRequest>();
+        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.add_observer(on_rotate_entity_command);
+        app.add_observer(on_rotate_entity_local_command);
+
+        let active = app
+            .world_mut()
+            .spawn((
+                lunco_spatial::WorldGridConfig::default().grid(),
+                GlobalTransform::default(),
+            ))
+            .id();
+        app.insert_resource(lunco_spatial::ActivePhysicsFrame(active));
+        let yaw = DQuat::from_rotation_y(0.5);
+        let body = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Position(DVec3::new(2.0, 0.0, 0.0)),
+                Rotation(yaw.as_quat()),
+                lunco_physics::PhysicsPoseSeeded,
+                CellCoord::ZERO,
+                Transform::default(),
+                ChildOf(active),
+            ))
+            .id();
+        let mount = app
+            .world_mut()
+            .spawn((Transform::default(), ChildOf(body)))
+            .id();
+        // Initialising the physics components syncs `Transform`; put the drawn
+        // pose one step behind afterwards.
+        let drawn = Transform::from_xyz(1.0, 0.0, 0.0);
+        app.world_mut().entity_mut(body).insert(drawn);
+        let mut registry = app
+            .world_mut()
+            .resource_mut::<lunco_api::registry::ApiEntityRegistry>();
+        registry.assign(body, lunco_core::GlobalEntityId::from_raw(20));
+        registry.assign(mount, lunco_core::GlobalEntityId::from_raw(21));
+
+        let offset = Quat::from_rotation_y(0.3);
+        app.world_mut().trigger(RotateEntity {
+            intent: lunco_core::EditIntent::Interactive,
+            entity_id: 21,
+            rotation: (yaw * offset.as_dquat()).to_array(),
+        });
+        app.update();
+        let stored = app.world().get::<Transform>(mount).unwrap().rotation;
+        assert!(
+            stored.angle_between(offset) < 1.0e-3,
+            "mount local={stored:?}"
+        );
+
+        app.world_mut().trigger(RotateEntityLocal {
+            entity_id: 21,
+            rotation: DQuat::from_rotation_x(0.2).to_array(),
+        });
+        app.world_mut().trigger(RotateEntityLocal {
+            entity_id: 20,
+            rotation: DQuat::from_rotation_x(0.2).to_array(),
+        });
+        app.update();
+        let stored = app.world().get::<Transform>(mount).unwrap().rotation;
+        assert!(stored.angle_between(Quat::from_rotation_x(0.2)) < 1.0e-3);
+        assert_eq!(
+            *app.world().get::<Transform>(body).unwrap(),
+            drawn,
+            "a physics body refuses a parent-relative rotation"
+        );
+
+        app.world_mut().trigger(RotateEntity {
+            intent: lunco_core::EditIntent::Interactive,
+            entity_id: 20,
+            rotation: yaw.to_array(),
+        });
+        app.update();
+        let written = app.world().get::<Transform>(body).unwrap();
+        assert_eq!(written.translation, Vec3::new(2.0, 0.0, 0.0));
+        assert_eq!(
+            app.world().get::<Position>(body).unwrap().0,
+            DVec3::new(2.0, 0.0, 0.0)
         );
     }
 

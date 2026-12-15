@@ -2,7 +2,11 @@
 //!
 //! Vehicle control laws are authored in Modelica/Rhai and terminate at the
 //! generic cosimulation/physics ports. This crate therefore contains only
-//! reusable sensor projections; it has no vehicle steering policy.
+//! reusable sensor projections; it has no vehicle steering policy. [`external`]
+//! reads devices and web services outside the simulation for scripts to decode.
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+pub mod external;
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
@@ -13,6 +17,8 @@ pub struct LunCoHardwarePlugin;
 
 impl Plugin for LunCoHardwarePlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(all(unix, not(target_arch = "wasm32")))]
+        external::build(app);
         app.register_type::<AngularVelocitySensor>().add_systems(
             FixedUpdate,
             sensor_velocity_system
