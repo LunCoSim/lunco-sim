@@ -68,7 +68,7 @@ fn on_tick(me, ctx) {
         STD + "/CameraHead"], true));
     checks.push(check_chain([STD + "/Body", STD + "/Antenna/Mast"], true));
     checks.push(check_chain([STD + "/Body", STD + "/WifiRadio/RadioHousing"], true));
-    checks.push(check_chain([SKID + "/Chassis", SKID + "/RadioStand",
+    checks.push(check_chain([SKID + "/Chassis", SKID + "/WifiRadio/Pedestal/Post",
         SKID + "/WifiRadio/RadioHousing"], true));
     for side in ["L", "R"] {
         let rocker = STD + "/Rocker" + side;

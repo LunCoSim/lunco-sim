@@ -42,8 +42,8 @@ def Xform "FirstDrive" (
     )
     {
         uniform bool lunco:avatar = true
-        double3 lunco:cameraLookAt = (0.15, 1.21, -3.8)
-        double3 xformOp:translate = (4.15, 2.65, 6.85)
+        double3 lunco:cameraLookAt = (0.12, 0.99, -3.65)
+        double3 xformOp:translate = (4.45, 2.24, 6.35)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float focalLength = 22.0
         def "Controls" (
@@ -67,6 +67,14 @@ def Xform "FirstDrive" (
     {
         double3 xformOp:translate = (0.0, 1.02, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "SolarPanel"
+        {
+            def Xform "Mount" (
+                prepend references = @lunco://components/power/skid_deck_mount.usda@</DeckMount>
+            )
+            {
+            }
+        }
     }
     def Xform "Flag" (
         prepend references = @lunco://markers/route_point.usda@</RoutePoint>
@@ -75,6 +83,15 @@ def Xform "FirstDrive" (
         double3 xformOp:translate = (0.0, 0.0, -18.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         string lunco:billboard:text = "Stop here"
+        over "Dome"
+        {
+            token visibility = "invisible"
+        }
+        def Xform "Flags" (
+            prepend references = @lunco://markers/stop_flags.usda@</StopFlags>
+        )
+        {
+        }
     }
     def Material "Regolith" (
         prepend references = @lunco://structures/landing_pad.usda@</LandingPad/Looks/BlastRegolith>
