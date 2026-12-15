@@ -44,6 +44,7 @@ import super::terrain_surface::{surface_annotation_tints, terrain_detail_normal_
 //!@default lod         0
 //!@default morph_start  1.0e20
 //!@default morph_end    1.0e21
+//!@default morph_floor 0
 //!@default stitch_edges 0,0,0,0
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(16)
@@ -61,6 +62,7 @@ struct Material {
     terrain_half_extent: f32,
     colour_gain: f32,
     slope_band_deg: f32,
+    morph_floor: f32,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
 var<uniform> material: Material;
@@ -76,7 +78,7 @@ struct GeoVertex {
 };
 
 fn morph_weight(vertex: GeoVertex, world_position: vec3<f32>, eye: vec3<f32>) -> f32 {
-    return terrain_morph_weight(world_position, eye, material.morph_start, material.morph_end,
+    return terrain_morph_weight(world_position, eye, material.morph_start, material.morph_end, material.morph_floor,
         vertex.edge_mask, material.stitch_edges);
 }
 

@@ -6,11 +6,12 @@
 //! simulation backend.
 
 use bevy::prelude::*;
-use lunco_api::executor::{DeferredCommandAppExt, PendingApiRequest, finish_command_result};
+use lunco_api::executor::finish_command_result;
 use lunco_api::{ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult};
 use lunco_api::{api_param_str, api_param_u64};
 use lunco_api_core::api_value;
 use lunco_api_core::{ApiErrorCode, ApiValue};
+use lunco_core::{DeferredCommandAppExt, PendingApiRequest};
 use lunco_doc::DocumentOrigin;
 use lunco_twin::{DocumentKindId, FileEntry, FileKind};
 use lunco_workspace::WorkspaceResource;

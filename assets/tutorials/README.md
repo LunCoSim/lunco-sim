@@ -2,7 +2,7 @@
 
 ## Suggested learning paths
 
-1. **Start Here → Lunar Rover Lab** is a hands-on workshop: take control, reach
+1. **Lunar Rover Lab** (**Scenarios → Tutorials → Start Here**) is a hands-on workshop: take control, reach
    a marker, read measured speed, compare two drive runs, move a scene object,
    and save a personal Twin.
 2. **Moon Driving Basics → Slopes & Tip-Over → Rover Variants** builds driving

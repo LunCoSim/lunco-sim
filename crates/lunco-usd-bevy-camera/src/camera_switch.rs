@@ -1261,7 +1261,7 @@ pub(crate) struct StandalonePresentationQueries<'w, 's> {
     scene_roots: Query<'w, 's, (), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
     synced_roots: Query<'w, 's, (), With<lunco_usd_bevy_scene::UsdSceneProjected>>,
     child_of: Query<'w, 's, &'static ChildOf>,
-    entities: Query<'w, 's, Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers<'w, 's>,
     pending: Query<
         'w,
         's,
@@ -1803,7 +1803,7 @@ fn entity_belongs_to_root(
     root: Entity,
     q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
     q_child_of: &Query<&ChildOf>,
-    q_entities: &Query<Entity>,
+    q_entities: &lunco_usd_bevy_scene::SceneMembers,
 ) -> bool {
     lunco_usd_bevy_scene::scene_root_ancestor(entity, q_scene_roots, q_child_of, q_entities)
         .ok()
@@ -1837,7 +1837,7 @@ fn standalone_presentation_bounds(
     root: Entity,
     q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
     q_child_of: &Query<&ChildOf>,
-    q_entities: &Query<Entity>,
+    q_entities: &lunco_usd_bevy_scene::SceneMembers,
     q_root_transforms: &Query<&GlobalTransform, With<lunco_usd_bevy_scene::UsdSceneRoot>>,
     q_bounds: &Query<(Entity, &Aabb, &GlobalTransform)>,
 ) -> Result<Option<(Vec3, Vec3)>, String> {
@@ -2087,7 +2087,7 @@ pub(crate) fn validate_authored_camera_contract(
     pending_projection: Query<Entity, With<lunco_usd_bevy_scene::UsdSceneAwaitingStage>>,
     q_scene_root: Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
     q_child_of: Query<&ChildOf>,
-    q_entities: Query<Entity>,
+    q_entities: lunco_usd_bevy_scene::SceneMembers,
     tracks: Query<
         (
             Entity,

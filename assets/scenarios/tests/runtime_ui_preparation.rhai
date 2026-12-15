@@ -1,7 +1,8 @@
 // @timing presentation
 // Public preparation state, caller clock, failure and recovery while simulation is held.
+// A view-only stage edit re-prepares the surface while its last values stay mounted.
 fn policy_source(marker) {
-    "fn project(facts) { #{visible: " + (marker != "hidden").to_string() + ", properties: #{marker: \"" + marker + "\", clock: runtime_context.clock, cycle: runtime_context.cycle, phase: runtime_context.phase}} }"
+    "fn project(facts) { #{visible: " + (marker != "hidden").to_string() + ", properties: #{marker: \"" + marker + "\", clock: runtime_context.clock, cycle: runtime_context.cycle, phase: runtime_context.phase, prepared_at: runtime_context.time_seconds}} }"
 }
 // The harness invokes this through the ordinary privileged REPL boundary.
 // Scenario actors observe the result; they cannot replace application policy.
@@ -73,8 +74,30 @@ fn on_tick(me, ctx) {
     if this.phase == "recovered" && view.state == "ready" && view.properties.marker == "recovered" {
         this.checks.push(t_true(view.error == (), "a new policy generation clears its retired failure"));
         this.checks.push(t_true(view.visible && clock_snapshot().sim_tick == this.tick, "UI recovery completes independently of held physics"));
-        this.done = true;
-        cmd("StepSimulation", #{hold: false});
-        report_verdict(this.checks, "Runtime UI preparation", "RUNTIME_UI_PREPARATION");
+        this.prepared_at = view.properties.prepared_at;
+        let root = query("QueryUsdPrim", #{path: "/AuthoredRuntimeContracts"});
+        let edit = cmd("ApplyUsdTransientOps", #{doc_id: root.doc_id, ops: [
+            #{AddPrim: #{edit_target: "@view@", parent_path: "/AuthoredRuntimeContracts",
+                name: "StageEditProbe", type_name: "Xform", reference: (), reference_prim_path: ()}},
+        ]});
+        this.checks.push(t_true(edit.ok == true, "a view-only stage edit is applied"));
+        this.phase = "stage-edit";
+        return;
+    }
+    if this.phase == "stage-edit" {
+        if view.state != "ready" || view.properties.marker != "recovered" || !view.visible {
+            this.checks.push(t_true(false, "a stage edit must not blank a mounted surface (state "
+                + view.state + ")"));
+            this.done = true;
+            cmd("StepSimulation", #{hold: false});
+            report_verdict(this.checks, "Runtime UI preparation", "RUNTIME_UI_PREPARATION");
+            return;
+        }
+        if view.properties.prepared_at != this.prepared_at {
+            this.checks.push(t_true(true, "the surface stays ready and visible while a stage edit re-prepares it"));
+            this.done = true;
+            cmd("StepSimulation", #{hold: false});
+            report_verdict(this.checks, "Runtime UI preparation", "RUNTIME_UI_PREPARATION");
+        }
     }
 }

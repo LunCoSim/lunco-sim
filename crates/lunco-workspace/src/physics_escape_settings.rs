@@ -7,6 +7,12 @@ use std::path::Path;
 
 /// Twin manifest key for finite-world escape containment.
 pub const FINITE_WORLD_ESCAPE_GUARD_KEY: &str = "physics.finite_world_escape_guard";
+lunco_twin::declare_twin_setting! {
+    key: FINITE_WORLD_ESCAPE_GUARD_KEY,
+    kind: Bool,
+    owner: "lunco-workspace",
+    description: "Hold a body that escapes the finite physics world.",
+}
 pub(crate) const PHYSICS_SECTION: &str = "physics";
 pub(crate) const FINITE_WORLD_ESCAPE_GUARD_FIELD: &str = "finite_world_escape_guard";
 

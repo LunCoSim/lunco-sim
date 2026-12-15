@@ -119,6 +119,56 @@ Project-owned visibility policy belongs in the active Twin manifest's generic
 input visualisation, and window preferences in `lunco-settings`. Missing Twin
 keys use the surface's authored default, so Rust does not grow a field for
 each new preference.
+A value of the wrong type for a surface or page `setting` (boolean) or a
+workspace `selection_setting` (text) is reported by the Twin settings check
+(`twin-setting-wrong-type`, in Recent Events and `GetDiagnostics`); see
+`docs/architecture/13-twin-and-workflow.md`.
+
+## Where UI state lives
+
+Keep screen state out of Modelica and USD. A panel model whose inputs only feed
+a screen couples the screen to the solver: an undeclared input stops the
+simulation. Choose the owner by what the value is:
+
+| State | Owner | API |
+|---|---|---|
+| Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
+| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source |
+| Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
+| A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
+| A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
+| Recent history of a recorded signal | A manifest chart | `charts` + `<chart tag:ui_chart="id">`, `InspectRuntimeUiCharts` |
+
+Screen values are typed, never JSON: from Rhai pass
+`#{ Text: "soil" }`, `#{ Number: 4.25 }`, `#{ Bool: true }` or
+`#{ Timestamp: #{ utc: "2026-04-02T06:30:00+02:00", format: "%d %b %Y" } }`.
+A timestamp is stored as its UTC instant and shown through the strftime format
+(empty shows RFC 3339). Bind a value like any exposure property; `map` with
+`css: true` turns a tab name or a boolean into `display` for a page or form.
+The namespace must be one the active Twin's manifest declares; a malformed name,
+time or format rejects the whole write. Values survive a scene reload, are never
+shown for another Twin and are dropped on `TwinClosed`. A screen action is
+handled in Rhai (`runtime.ui.action`) and only sets values, so opening a
+dropdown or switching a tab never touches the simulation.
+`assets/scenarios/tests/runtime_ui_values.rhai` is the reference test.
+
+Charts read history the signal registry already records; do not copy samples
+into screen values. Declare the chart in the manifest (prim, signal, label,
+window, optional reference line, event markers and axis limits) and place
+`<chart tag:ui_chart="id" tag:class="...">`; style the chart as a column with a
+size, plus `chart-legend`, `chart-series` and `chart-axis`. The plot is drawn on
+the GPU and resizes with its node. See "Charts" in
+`docs/architecture/runtime-authored-ui.md`;
+`assets/scenarios/tests/runtime_ui_chart.rhai` is the reference test.
+
+Tables replace flat per-cell fields (`s0..s10`): declare the table over a data
+source in the manifest (columns with field, header, width, alignment; the empty
+text; an optional `row_action`), place `<table tag:ui_table="id" tag:class="...">`
+and publish rows with `SetRuntimeUiDataSource`. Rows are keyboard controls and
+the body scrolls. A publication over the limits is rejected with a
+`data-rejected` diagnostic. See "Tables" in
+`docs/architecture/runtime-authored-ui.md`;
+`assets/scenarios/tests/runtime_ui_table.rhai` is the reference test.
 
 ## User visibility
 
@@ -346,6 +396,14 @@ Declare every property that the bridge should write:
 </template>
 ```
 
+To show one model output or scene value, bind the port directly instead of
+writing a projection policy: `"altitude": { "port": { "prim": "/Lander",
+"name": "altitude", "decimals": 1 } }`. The value is read through the port's
+owner once per simulation tick, with the unit from its metadata (`"unit":
+false` drops it). A surface made only of port bindings needs no publisher. Find
+port names with `ListPorts`; a wrong name raises
+`runtime-ui-binding-source-missing`.
+
 Only bindings with `"css": true` also project `--ui-<property-name>` into CSS.
 For collection rows, explicitly list presentation fields in the collection's
 `css` array. Each row publishes its own `--ui-<field-name>` custom properties.
@@ -361,8 +419,9 @@ the manifest-owned outer rectangle separate from CSS-owned internal layout:
 #status-root {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px;
+  gap: var(--space-item);
+  padding: var(--space-panel);
+  border-radius: var(--radius-window);
   background-color: var(--panel-background);
 }
 
@@ -370,6 +429,30 @@ the manifest-owned outer rectangle separate from CSS-owned internal layout:
   color: var(--ui-state-color);
 }
 ```
+
+Size a surface from theme tokens and `rem`, never from a private pixel scale:
+
+| Tokens | Theme source |
+|---|---|
+| `--panel-background`, `--panel-border`, `--panel-inner`, `--button-background`, `--button-border`, `--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`, `--ok-color`, `--caution-color`, `--warm-color`, `--danger-color`, `--highlight-color` | `DesignTokens` colours |
+| `--space-item`, `--space-panel`, `--button-padding-x`, `--button-padding-y` | `SpacingScale` |
+| `--radius-window`, `--radius-button`, `--radius-panel` | `RoundingScale` |
+| `--font-display`, `--font-title`, `--font-section`, `--font-body`, `--font-button`, `--font-label`, `--font-tree`, `--font-caption`, `--font-dense`, `--font-dense-code`, `--font-code` | `TypographyScale` |
+| `1rem` | `TypographyScale::body` (Bevy `RemSize`) |
+
+Let content reflow instead of restating sizes per screen: flex rows with
+`flex-wrap: wrap`, widths in `rem`, and `%`/`vw` for the outer layout. When a
+layout genuinely changes shape, use the standard breakpoints on the logical
+window width: compact `@media (max-width: 1365px)` (1280×720 class), standard
+1366–2559, and large `@media (min-width: 2560px)`. Never scale the surface;
+the interface scale is the user's accessibility preference. `ValidateAsset` on
+a stylesheet runs the `lint.runtime_ui` rule `scale-over-text`: `scale` or
+`transform: scale(...)` on a node that shows text, or on its container, is a
+warning naming the stylesheet, line and selector (see "Runtime UI stylesheet
+rules" in `docs/architecture/lint-substrate.md`). Keep `runtime_surfaces.json`
+beside its stylesheets so the rule can see what each selector styles.
+`assets/scenarios/tests/runtime_ui_theme_sizes.rhai` checks a token-only board
+at 1280×720, 1920×1080 and 2560×1440.
 
 Use the bundled font import for telemetry/status glyphs. Do not rely on Bevy's
 minimal `default_font` or a host-installed fallback.
@@ -465,11 +548,16 @@ own surface test before a Twin relies on it.
   `font-size`. `font-size` takes `px`, `rem`, `vw`, `vh`, `vmin` and `vmax`,
   not `em` or `%` (the parser reports "Dimension 'em' is not supported by
   FontSize").
-- **Math:** `calc()`, `min()`, `max()` and `clamp()` work when every term has
-  the same unit, for example `clamp(160px, 300px, 240px)` or
-  `calc(25% + 25%)`. Mixed units such as `calc(100% - 20px)` or
-  `clamp(100px, 50%, 240px)` are rejected with "Cannot convert calc expression
-  to final type", and the property keeps its earlier value.
+- **Math:** `calc()`, `min()`, `max()` and `clamp()` work in box lengths
+  (`width`, `height`, `min-`/`max-` sizes, `margin`, `padding`, `border`,
+  insets, `gap`, `flex-basis`), also with mixed units such as
+  `calc(100% - 4rem)`, `min(40%, 40rem)` or `clamp(1rem, 5vh, 3rem)`: layout
+  resolves them against the same basis as a percentage, so they follow the
+  window. `round()`, `sqrt()`, `pow()`, `log()` and `exp()` need one unit; a
+  term in a unit that is not a length (`ch`) fails the stylesheet, reported as
+  a `stylesheet-invalid` surface diagnostic. A calculated
+  length switches at the end of a transition instead of interpolating.
+  `font-size` takes no mixed units. `runtime_ui_theme_sizes` is the gate.
 - **Media queries:** `@media` on `min-width`/`max-width` and
   `min-height`/`max-height` in logical px, `min-aspect-ratio`,
   `min-resolution` and `prefers-color-scheme`. The viewport is the window in
@@ -689,8 +777,10 @@ inactive target fails visibly. Reload cancels a pending source edit for that
 asset. `SetShaderSource` validates syntax and queues dependency preparation
 through Bevy’s registered readers. Only the latest edit for the captured Twin
 mount can publish; GPU validation follows in the renderer. `RunScenario`
-hot-reloads Rhai. HTML/CSS use their asset owners. The native file watcher is
-absent from the headless server; web builds use bundled static assets and
+hot-reloads Rhai. HTML/CSS use their asset owners. The windowed app's native
+file watcher covers `assets/` and every mounted Twin root, so saving a Twin's
+`.rhai`, HTML, CSS or manifest reloads it without a restart. Watching is off
+offscreen and absent from the headless server; web builds use bundled static assets and
 browser cache rules.
 
 HUI caveats: one root per template component, no recursive imports, and a
@@ -719,6 +809,14 @@ not leave a stale progress card in the render tree.
 
 ## Verification
 
+Before running, `ValidateTwin` (or `luncosim --validate <twin folder>`)
+checks the Twin's manifests: a named template or stylesheet that is missing
+(`ui-file-missing`), a template that does not parse, a binding to a property
+the template does not declare (`ui-binding-undeclared`, the value is never
+shown) and a `{name}` the template uses without declaring it
+(`ui-property-undeclared`). Sources and surface visibility are checked at
+runtime by the diagnostics below.
+
 For a markup/style-only change:
 
 1. Start the already-built production binary with an explicit free API port.
@@ -728,7 +826,17 @@ For a markup/style-only change:
    for HTML/CSS.
 4. Query the capability side with `ReadExposures` and capture a screenshot with
    `CaptureScreenshot` when the visual result matters.
-5. Check logs for HUI/Flair parse or asset errors.
+5. Read surface diagnostics with `GetDiagnostics { scope: "runtime" }`
+   (findings from the `runtime-ui` producer) or `ReadRecentEvents { source:
+   "runtime-ui" }`. Each finding names the surface, the authored file and the
+   reason: `runtime-ui-template-invalid`, `runtime-ui-stylesheet-invalid`,
+   `runtime-ui-policy-failed`, `runtime-ui-surface-unbound` (a Twin surface
+   whose namespace nothing publishes once the scene has settled) and
+   `runtime-ui-value-dropped` (a binding whose value is not a scalar, or has
+   no `map` entry) and `runtime-ui-binding-source-missing` (a `port` binding
+   whose prim or port the scene does not have). A finding is raised once in Recent Events, with no
+   on-screen notice, and is withdrawn when the file or binding is repaired.
+   A stylesheet with any CSS error fails to load rather than half-applying.
 
 For a Rust change, build the production binary in this worktree and set
 `LUNCOSIM_BIN` to it. Each agent owns a distinct free API port and launches from
@@ -736,7 +844,7 @@ the same checkout and working directory as its terminal. Before replacing your
 own session, send API `Exit` and verify its process and port are gone. Do not
 control another agent's session or use `pkill`.
 
-Useful diagnosis order:
+Useful diagnosis order (read the surface diagnostics first):
 
 - missing surface → namespace, exposure visibility, perspective, gate,
   placement, asset paths;
@@ -779,10 +887,10 @@ dataset lifecycle transitions and verify Twin replacement retires the scope.
 ## Current non-goals
 
 Do not assume support for browser DOM APIs, JavaScript, form submission or
-validation beyond the [form contract](#forms), rich text editing, sliders or
-select inputs, virtualised lists, screen-reader conformance, arbitrary web
+validation beyond the [form contract](#forms), rich text editing, sliders, calendar
+date pickers (offer dates as `<select>`/`<choice>` rows), virtualised lists, screen-reader conformance, arbitrary web
 CSS, `!important`, global stylesheets, font fallback chains, `var()`
-fallbacks, or mixed-unit `calc()`. Add a deliberate engine/runtime contract and
+fallbacks, or mixed-unit `font-size`. Add a deliberate engine/runtime contract and
 tests before expanding the surface language.
 
 For docked engineering task layouts, use the workbench perspective hooks rather

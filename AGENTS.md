@@ -66,9 +66,19 @@ package checks after changing skill metadata or packaging.
   dependencies for an existing capability and its authoritative owner. Reuse
   that mechanism or extend it minimally; add a new mechanism only when no
   suitable owner exists, and record the reason in the change review.
-- Do not reinvent the wheel. First check whether an existing mechanism can cover
-  the feature with a small extension or composition. Add a new feature or
-  refactor only when it is necessary and the outcome is materially better.
+- **Do not reinvent the wheel (strict).** First check whether an existing
+  mechanism can cover the feature with a small extension or composition. Add a
+  new feature or refactor only when it is necessary and the outcome is
+  materially better. Before hand-writing a parser, encoder, file format,
+  protocol, data structure, numeric or geometric algorithm, or other general
+  routine, search for an existing solution in this order: the repository's own
+  crates, crates already in `Cargo.lock`, then maintained crates on crates.io.
+  Use the existing solution when it fits, and prefer a pure-Rust crate that is
+  already in the tree. A dependency that needs a system C library on users'
+  machines (GDAL, PROJ, for example) needs explicit approval, because it changes
+  every packaged build. Hand-written code is allowed only when no maintained
+  option fits. The change review then names the options checked and why each
+  was rejected.
 - Use the current authoritative contract. Invalid state must fail visibly at its
   owner.
 - Never hide invalid or missing state behind a fabricated zero, empty value,
@@ -165,9 +175,15 @@ package checks after changing skill metadata or packaging.
   crates do not read asset bytes with `std::fs`. `lunco-usd-compose` owns USD
   dependency interpretation and assembly (sublayers, references, payloads,
   variants), consumed directly by the USD runtime packages.
-- Modelica owns continuous equations/state; behavior trees own sequencing; Rhai
-  owns scenario glue/policy; Rust owns engine mechanisms. Production Rhai must
-  not use `on_tick` except for test verdicts. Prefer events to polling.
+- Modelica owns every model of the simulated system: anything that carries
+  state between steps or has physical units, including sampled step-by-step
+  and demo models. Behavior trees own sequencing; Rhai owns parameters,
+  scenario glue, policy, display formatting and verdicts; Rust owns engine
+  mechanisms. Ask at every task acceptance which layer owns each model; the
+  rule is stated in
+  [`rust-rhai-modelica-boundary`](skills/rust-rhai-modelica-boundary/SKILL.md#models-of-the-simulated-system-are-modelica).
+  Production Rhai must not use `on_tick` except for test verdicts. Prefer
+  events to polling.
 - Assembly tools follow the same ownership rule: Rhai chooses component/socket/
   joint identities and builds explicit plans from composed USD queries; Rust
   validates generic USD topology and commits the plan through the existing
@@ -305,6 +321,13 @@ package checks after changing skill metadata or packaging.
   seams. Do not duplicate an observable runtime assertion in Rust merely because
   the implementation is Rust; tutorial behavior tests belong in authored Rhai so
   tutorial edits do not require a core rebuild.
+- Do not add Python scripts or Python-driven tests unless Python is the only
+  option. Prefer an authored Rhai scene test: headless, `graphics`, or
+  `editor` (`TEST_KIND`), driving the public command/query surface,
+  including Twin file edits through `SaveSourceText` and document commands.
+  Python is admissible only for a contract no Rhai test can observe, such as a
+  process exit code, a launch/packaging boundary, or a multi-process session,
+  and the review must name why Rhai cannot reach it.
 - Do not embed repository or Twin asset paths in Rust tests. That is a strong
   signal that the test is exercising an asset/runtime contract and belongs in an
   authored USD + Rhai production scene gate (or through `ValidateAsset`/the live
@@ -382,9 +405,10 @@ package checks after changing skill metadata or packaging.
   record concurrent workloads that may affect the result instead of stopping
   someone else's app.
   Launch from the same repository checkout and working directory being used
-  for the task. Verify `/proc/<pid>/cwd`, the binary path, PID, and port match
-  your checkout before controlling or replacing your own session; never use
-  `pkill`.
+  for the task. Verify the process working directory, binary path, PID, and
+  port match your checkout before controlling or replacing your own session
+  (`ProductionSession` in `scripts/api/runtime.py` does this on Linux, macOS
+  and Windows); never use `pkill`.
 - Open LunCoSim windows in the current agent’s desktop workspace when the
   compositor can reliably place the window there before it appears. Keep the
   user’s active workspace and keyboard focus undisturbed. When the agent has no
@@ -438,8 +462,10 @@ package checks after changing skill metadata or packaging.
   system install: keep it writable and relaunch it from its placed path. On
   launch it registers a per-user application-menu entry and icon for desktop
   integration.
-- The shared user asset cache is `~/.lunco/cache/` by default, separate from
-  the app. A real updater test launches the installed app/shortcut or the same
+- The shared user asset cache is `lunco` in the platform user cache directory
+  (`~/.cache/lunco/` on Linux, `~/Library/Caches/lunco/` on macOS,
+  `%LOCALAPPDATA%\lunco\` on Windows), separate from the app; `~/.lunco`
+  holds configuration only. A real updater test launches the installed app/shortcut or the same
   writable AppImage;
   source builds and ordinary archives correctly report `NotInstalled`.
 

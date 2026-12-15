@@ -154,7 +154,7 @@ fn apply_binding(
     trigger: On<ApplyConnectionBinding>,
     mut views: ResMut<UsdCanvasState>,
     active: Res<ActiveCommandId>,
-    pending: Option<Res<lunco_api::executor::PendingApiRequest>>,
+    pending: Option<Res<lunco_core::PendingApiRequest>>,
     mut commands: Commands,
 ) -> Result<CommandOutcome, String> {
     let request = trigger.event();

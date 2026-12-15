@@ -1,0 +1,2 @@
+#readout-root { flex-direction: column; padding: var(--space-panel); }
+#readout-title { font-size: var(--font-title); }

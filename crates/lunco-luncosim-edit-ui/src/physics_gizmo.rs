@@ -113,7 +113,7 @@ const NEWTONS_PER_METER: f32 = 500.0;
 
 /// Resolve the primary selection to its vessel root ([`GridAnchor`]
 /// ancestor when one exists — clicks are already anchor-resolved, but
-/// API `SelectEntity` may hand us a sub-part) and collect the root plus
+/// `SelectEntities` may hand us a sub-part) and collect the root plus
 /// every descendant, capped at [`MAX_SUBTREE`]. Returns `None` when
 /// nothing is selected — the gizmo then draws nothing.
 fn selected_subtree(

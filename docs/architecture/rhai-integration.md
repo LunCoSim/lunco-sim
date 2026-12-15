@@ -233,6 +233,21 @@ A scenario is a `.rhai` program with lifecycle hooks. Attach it to any entity:
   document or Twin close, and scene teardown. The production `route_interaction`
   gate exercises the subscribed preview and verifies that it changes only the
   transient view transform.
+  Primary-button drags in the main 3D view go to `scene_interaction::on_drag`
+  (`scene_drag.rs`). A press is a drag once it travels the
+  `ScenePointerDrag::threshold` (6 logical px); its release is then not a
+  scene click. The hook receives `phase` (`start`, `move`, `end`, `cancel`),
+  `start`, `position`, `min` and `max` in the viewport coordinates of
+  `viewport_position(id)`, `alt`/`shift`/`ctrl`, `pointer_intents` and
+  `scene_interaction_mode`; `end` adds `candidates`, every visible
+  `SelectableRoot` as `{ entity_id, position, mobility, nested }`. A press is
+  never a scene drag when it starts over UI chrome, while a cursor mode or
+  pointer-move interaction is active, while a gizmo handle is dragged, or when
+  the look button is the primary button; such an owner taking the pointer, or
+  Cancel, delivers `cancel`. `SetViewportRect { key, rect }` draws a keyed
+  screen rectangle (empty `rect` clears) until scene teardown. The policy owns
+  the box: the production `box_select` editor gate checks Replace, Shift
+  extend, Ctrl remove and that a drag is not a click.
 - **Direct (code/tests):** insert a `ScriptDocument` into `ScriptRegistry` +
   attach `ScriptedModel { language: Rhai, document_id }`.
 

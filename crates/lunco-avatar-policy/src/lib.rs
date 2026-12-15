@@ -9,6 +9,12 @@ use bevy::prelude::*;
 /// Twin-scoped policy key for intentionally allowing the local avatar to pass
 /// through colliders. The safe behavior is the omitted-value default.
 pub const AVATAR_ALLOW_THROUGH_SOIL_SETTING: &str = "avatar.allow_through_soil";
+lunco_workspace::declare_twin_setting! {
+    key: AVATAR_ALLOW_THROUGH_SOIL_SETTING,
+    kind: Bool,
+    owner: "lunco-avatar-policy",
+    description: "Let the avatar camera pass through soil instead of colliding with it.",
+}
 
 /// Runtime interpretation of the active Twin's avatar collision policy.
 ///

@@ -19,12 +19,12 @@ use crossbeam_channel::{Receiver, Sender};
 use lunco_experiments::solver;
 use lunco_modelica_compiler::{ModelicaCompiler, PreparedSourceRoot};
 use lunco_modelica_runtime::{
-    CompileRequested, InFlightModelicaStep, LoadSourceRootPayload, MAX_MACRO_STEP_DT,
-    ModelicaCacheLimits, ModelicaChannels, ModelicaCommand, ModelicaInitializationOutcome,
-    ModelicaInterfaceOutcome, ModelicaLiveSolverSnapshot, ModelicaModel, ModelicaNotice,
-    ModelicaPreparationOutcome, ModelicaPreparationResult, ModelicaResult, ModelicaRuntimeProfile,
-    ModelicaSessionStarted, ModelicaSolverCapabilities, ModelicaSolverParameters,
-    ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
+    CompileRequested, InFlightModelicaStep, LIVE_INTERNAL_STEP_SECS, LoadSourceRootPayload,
+    MAX_MACRO_STEP_DT, ModelicaCacheLimits, ModelicaChannels, ModelicaCommand,
+    ModelicaInitializationOutcome, ModelicaInterfaceOutcome, ModelicaLiveSolverSnapshot,
+    ModelicaModel, ModelicaNotice, ModelicaPreparationOutcome, ModelicaPreparationResult,
+    ModelicaResult, ModelicaRuntimeProfile, ModelicaSessionStarted, ModelicaSolverCapabilities,
+    ModelicaSolverParameters, ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_modelica_runtime::{ModelicaPreparationId, ModelicaResponseSender};
@@ -2534,10 +2534,6 @@ fn merge_initial_inputs(initial: &mut Vec<(String, f64)>, values: &[(String, f64
 /// model's `experiment(Tolerance=…)` annotation nor the batch runner's default —
 /// see [`live_stepper_options`] and the runtime solver capability contract.
 const LIVE_TOL: f64 = 1e-6;
-
-// Fixed prediction integrates on `LIVE_INTERNAL_STEP_SECS`; adaptive
-// integration owns its accepted steps.
-use lunco_modelica_runtime::LIVE_INTERNAL_STEP_SECS;
 
 const COMMUNICATION_TIME_ROUNDOFF: f64 = 32.0 * f64::EPSILON;
 
@@ -5214,9 +5210,8 @@ mod macro_step_tests {
                 communication_period_secs: Some(invalid),
                 ..Default::default()
             };
-
             let error = model
-                .validated_communication_period_secs()
+                .communication_period_ticks(&rate)
                 .expect_err("invalid authored schedule must be terminal");
             assert!(error.contains("invalid Modelica communication period"));
             assert!(model.reset_communication_schedule(&timeline).is_err());
@@ -5437,7 +5432,17 @@ mod macro_step_tests {
         );
         assert!(lunco_modelica_runtime::resolve_communication_period_secs(true, None).is_err());
         assert!(
-            lunco_modelica_runtime::resolve_communication_period_secs(true, Some(0.13)).is_err()
+            lunco_modelica_runtime::resolve_communication_period_secs(true, Some(f64::NAN))
+                .is_err()
+        );
+        assert!(
+            lunco_modelica_runtime::resolve_communication_period_secs(true, Some(1.0)).is_err(),
+            "a period above the macro-step bound is rejected at admission"
+        );
+        // Whole ticks are checked against the scene's rate, not at admission.
+        assert_eq!(
+            lunco_modelica_runtime::resolve_communication_period_secs(true, Some(0.13)),
+            Ok(Some(0.13))
         );
     }
 

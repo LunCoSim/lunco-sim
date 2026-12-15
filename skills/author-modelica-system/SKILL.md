@@ -47,6 +47,11 @@ ownership in general, use
 | A goal sent live by a user, an AI planner or a mission script ("take bin 4 to the wrapper", "send the hauler to pit B") | Rhai behaviour tree or scenario writing a scalar Modelica `input` | Swappable controller; the model checks the goal against its limits |
 | Breakdowns, absences, a switch between manual and automated | Scalar Modelica `input` (`up`, `staffed`, `automated`) written by Rhai, the UI or a test | The model owns the consequence; the caller only states the fact |
 | Continuous motion, energy, heat, flow | Modelica equations | Physics |
+| A balance updated once a step, hour or day (water, energy, stock), including a demo approximation | Sampled Modelica model (`when sample(...)`), as in `LunCo.Process.Examples.DailyBucket` | It carries state between steps and has units, so it is a model of the system |
+| Parameter values, the order of steps, display formatting and units shown to the user | Rhai | Choices and presentation, not the model |
+
+The rule behind this table is stated once, in
+[Models of the simulated system are Modelica](../rust-rhai-modelica-boundary/SKILL.md#models-of-the-simulated-system-are-modelica).
 
 Keep a decision rule in one place. If a Rhai tree and a Modelica rule both
 pick the next job, the batch result no longer describes the live scene.
@@ -172,7 +177,10 @@ end Packer;
   change notes in [`assets/models/README.md`](../../assets/models/README.md)
   in the same commit. The README states which change bumps which part of
   the version. Running scenes, bridges and Twins write those ports by name,
-  so an unannounced change breaks them on the next reload.
+  so an unannounced change breaks them on the next reload. A Twin states the
+  library version it was built against in `twin.toml`
+  (`[requires] "modelica.LunCo" = "1.0.0"`); opening it with an older or a
+  different-major library raises a `twin-requirement-unmet` warning.
 
 ## Ledgers and limits
 

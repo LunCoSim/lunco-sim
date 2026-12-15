@@ -833,6 +833,7 @@ pub struct ModelicaModel {
     /// Last accepted communication endpoint in master intervals.
     #[reflect(ignore)]
     pub communication_tick: u64,
+    /// Next communication point, in seconds of this participant's clock.
     #[reflect(ignore)]
     pub next_communication_time: f64,
     pub last_step_time: f64,
@@ -927,7 +928,7 @@ impl Default for ModelicaModel {
 }
 
 impl ModelicaModel {
-    /// Validate the model's authored communication period.
+    /// Master ticks in one communication period at the scene's step rate.
     #[inline]
     pub fn validated_communication_period_secs(&self) -> Result<Option<f64>, String> {
         self.communication_period_secs
@@ -935,7 +936,7 @@ impl ModelicaModel {
             .transpose()
     }
 
-    /// Recompute the next communication point on the integer master grid.
+    /// The next communication point, in seconds of this participant's clock.
     #[inline]
     pub fn reset_communication_schedule(
         &mut self,
@@ -979,7 +980,6 @@ impl ModelicaModel {
         self.communication_tick = 0;
         self.current_time = 0.0;
         self.target_time = 0.0;
-        self.next_communication_time = 0.0;
         self.last_step_time = 0.0;
     }
 }

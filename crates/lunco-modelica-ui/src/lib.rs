@@ -100,6 +100,11 @@ impl Plugin for ModelicaWorkbenchPlugin {
     }
 }
 
+/// Window cadence of an unfocused workbench with live simulation or
+/// preparation: a presentation rate, independent of the simulation step rate.
+#[cfg(feature = "ui")]
+const UNFOCUSED_REALTIME_PRESENTATION_HZ: f64 = 60.0;
+
 #[cfg(feature = "ui")]
 fn sim_focus_pace(
     settings: Option<ResMut<bevy::winit::WinitSettings>>,
@@ -146,7 +151,7 @@ fn sim_focus_pace(
         // realtime cadence of the default simulation rate so one Twin cannot starve the desktop or other
         // Twin windows. Focused rendering follows the focused presentation mode.
         bevy::winit::UpdateMode::reactive(std::time::Duration::from_secs_f64(
-            1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ,
+            1.0 / UNFOCUSED_REALTIME_PRESENTATION_HZ,
         ))
     } else {
         idle_mode

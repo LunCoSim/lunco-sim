@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use lunco_assets_datasets::{DatasetRegistry, DatasetScope, SceneDatasetRequirements};
 use lunco_core::{AppSceneExt, SceneResource};
 use lunco_core_runtime::{SimulationProgress, SimulationProgressKey};
+use lunco_readiness::presentation::{Need, PresentationReadiness, kinds};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_bevy_stage::{UsdStageAsset, UsdStageProjectionPlan};
 use std::collections::HashSet;
@@ -26,6 +27,8 @@ struct Inputs {
     mounts_revision: Option<u64>,
     live: Option<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
     dependencies: Vec<Dependency>,
+    /// Presentation-policy decisions the current hold was computed under.
+    decisions: Option<u64>,
 }
 impl SceneResource for Inputs {}
 
@@ -40,6 +43,8 @@ fn update(
     mut requirements: ResMut<SceneDatasetRequirements>,
     mut progress: ResMut<SimulationProgress>,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
+    mut presentation: Option<ResMut<PresentationReadiness>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
     mut commands: Commands,
 ) {
     let root = mount.active_root();
@@ -63,6 +68,7 @@ fn update(
             .as_ref()
             .is_some_and(|registry| registry.is_changed())
         && !requirements.is_changed()
+        && presentation.as_ref().map(|p| p.decisions()) == inputs.decisions
     {
         return;
     }
@@ -151,8 +157,32 @@ fn update(
         .keys()
         .filter_map(|id| registry.as_ref()?.entry(id))
         .filter(|entry| !entry.available())
+        .collect();
+    // Every missing dataset is a presentation fact; the `readiness.presentation`
+    // policy decides which ones hold the scene and which may stay degraded.
+    if let Some(presentation) = presentation.as_deref_mut() {
+        for entry in &missing {
+            presentation.report(
+                &hooks,
+                kinds::DATASET,
+                &entry.id,
+                &format!("{} is {}", entry.name, entry.state.kind()),
+            );
+        }
+        presentation.retain_kind(kinds::DATASET, |id| missing.iter().any(|e| e.id == id));
+    }
+    let missing: Vec<_> = missing
+        .iter()
+        .filter(|entry| {
+            presentation
+                .as_deref()
+                .and_then(|p| p.need(kinds::DATASET, &entry.id))
+                != Some(Need::Optional)
+        })
         .map(|entry| entry.name.as_str())
         .collect();
+    // Recorded without marking `Inputs` changed, which would rescan dependencies.
+    inputs.bypass_change_detection().decisions = presentation.as_ref().map(|p| p.decisions());
     let key = SimulationProgressKey::scene_datasets();
     if !next.pending_scopes.is_empty() || !missing.is_empty() {
         let reason = if !next.pending_scopes.is_empty() {

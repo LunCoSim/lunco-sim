@@ -1,0 +1,56 @@
+#usda 1.0
+(
+    defaultPrim = "OrbitFollow"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "OrbitFollow" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 0.0
+    double lunco:anchor:lon = 0.0
+    double lunco:anchor:height = 550000.0
+    double lunco:time:epochJd = 2461396.0
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 14.5
+    }
+    def Xform "Sat"
+    {
+        custom int lunco:orbit:body = 399
+        custom double lunco:orbit:semiMajorAxisM = 6928137.0
+        custom double lunco:orbit:eccentricity = 0.001
+        custom double lunco:orbit:inclinationDeg = 97.6
+        custom double lunco:orbit:raanDeg = 0.0
+        custom double lunco:orbit:argPeriapsisDeg = 0.0
+        custom double lunco:orbit:meanAnomalyDeg = 0.0
+        def Sphere "Body"
+        {
+            double radius = 0.15
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/orbit_follow.rhai@
+    }
+}

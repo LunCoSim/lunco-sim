@@ -50,8 +50,8 @@ ProtectHome=true
 PrivateTmp=true
 # Writable paths the process actually needs:
 #   - /opt/lunco/certs : the deploy-hook-copied cert the service reads
-#   - /opt/lunco/.lunco/cache: shared engine and Modelica asset cache
-ReadWritePaths=/opt/lunco/certs /opt/lunco/.lunco/cache
+#   - /opt/lunco/.cache/lunco: shared engine and Modelica asset cache
+ReadWritePaths=/opt/lunco/certs /opt/lunco/.cache/lunco
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

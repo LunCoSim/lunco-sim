@@ -524,13 +524,7 @@ fn select_rover(me) {
             toggle: false,
         })
     } else {
-        cmd("SelectEntity", #{
-            entity_id: this.subject,
-            inspector_part_entity_id: 0,
-            extend: false,
-            toggle: false,
-            remove_only: false,
-        })
+        cmd("SelectEntities", #{ entity_ids: [this.subject], gizmo: true })
     };
     if selected == () || selected.ok == false {
         this.failure = "could not establish the pre-existing rover selection";

@@ -1,0 +1,9 @@
+#table-root { width: 100%; height: 100%; flex-direction: column; padding: var(--space-panel); row-gap: var(--space-item); }
+#table-title { font-size: var(--font-section); color: var(--text-color); }
+.plot-table { flex-grow: 1; min-height: 0px; flex-direction: column; background-color: var(--panel-inner); }
+.table-header { padding: var(--space-item); column-gap: var(--space-panel); background-color: var(--panel-background); }
+.table-heading { font-size: var(--font-label); color: var(--muted-color); }
+.table-row { padding: var(--space-item); column-gap: var(--space-panel); }
+.table-row-odd { background-color: var(--button-background); }
+.table-cell { font-size: var(--font-body); color: var(--text-color); }
+.table-empty { padding: var(--space-panel); font-size: var(--font-body); color: var(--muted-color); }

@@ -269,7 +269,7 @@ fn on_add_camera_here(
     q_spatial: Query<(Option<&CellCoord>, &Transform)>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     active: Res<lunco_core::ActiveCommandId>,
-    pending: Option<Res<lunco_api::executor::PendingApiRequest>>,
+    pending: Option<Res<lunco_core::PendingApiRequest>>,
     mut commands: Commands,
 ) -> Result<lunco_core::CommandOutcome, String> {
     // The viewport is the sole presentation owner. Resolve its entity and

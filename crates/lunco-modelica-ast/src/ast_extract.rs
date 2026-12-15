@@ -345,6 +345,22 @@ pub fn qualify(parent: &str, child: &str) -> String {
 /// Rumoca has already removed source quotes and decoded Modelica escapes.
 /// The retained token text is the value, including any literal quotes or
 /// backslashes authored inside the string. Non-string expressions have no value.
+/// The string value of a top-level class annotation entry `name = "..."`,
+/// such as a library's `annotation(version = "1.0.0")`.
+pub fn class_annotation_string(annotation: &[Expression], name: &str) -> Option<String> {
+    annotation.iter().find_map(|entry| match entry {
+        Expression::Modification { target, value, .. }
+            if target.parts.len() == 1 && &*target.parts[0].ident.text == name =>
+        {
+            string_literal_value(value)
+        }
+        Expression::NamedArgument {
+            name: arg, value, ..
+        } if &*arg.text == name => string_literal_value(value),
+        _ => None,
+    })
+}
+
 pub fn string_literal_value(e: &Expression) -> Option<String> {
     match e {
         Expression::Terminal {

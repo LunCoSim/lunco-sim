@@ -88,6 +88,21 @@ impl AssetManifest {
         &self.rels
     }
 
+    /// The engine library's own paths: [`Self::rels`] without the files of a
+    /// folder that holds a `twin.toml`. Those are that Twin's documents, read
+    /// when the Twin is opened, not engine configuration or engine scripts.
+    pub fn engine_rels(&self) -> impl Iterator<Item = &String> {
+        let twin_roots: Vec<&str> = self
+            .rels
+            .iter()
+            .filter_map(|path| path.strip_suffix(lunco_twin::MANIFEST_FILENAME))
+            .filter(|root| root.is_empty() || root.ends_with('/'))
+            .collect();
+        self.rels
+            .iter()
+            .filter(move |path| !twin_roots.iter().any(|root| path.starts_with(root)))
+    }
+
     /// Monotonic revision of the authored library inventory.
     pub fn revision(&self) -> u64 {
         self.revision
@@ -297,121 +312,6 @@ pub fn scan_library(dir: &Path) -> std::io::Result<Vec<String>> {
     catalog_files(dir, MANIFEST_EXTS)
 }
 
-/// Inventory every file below a caller-selected native source root.
-///
-/// Asset consumers use this instead of implementing another recursive
-/// filesystem walk. The returned paths are stable and absolute on native so
-/// diagnostics retain the same URI that the source-root owner supplied.
-/// Traversal and identity failures are reported separately; callers admit the
-/// inventory atomically while surfacing every failed path.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn inventory_files(root: &Path) -> (Vec<std::path::PathBuf>, Vec<String>) {
-    inventory_files_with(root, |_, _| true)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn inventory_files_with(
-    root: &Path,
-    include: impl Fn(&Path, Option<lunco_storage::StorageEntryKind>) -> bool,
-) -> (Vec<std::path::PathBuf>, Vec<String>) {
-    let mut files = Vec::new();
-    let mut diagnostics = Vec::new();
-    if !root.is_absolute() {
-        return (
-            files,
-            vec![format!(
-                "source root must be an admitted absolute directory: {}",
-                root.display()
-            )],
-        );
-    }
-    let mut visited = std::collections::HashSet::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let identity = match lunco_storage::canonicalize_file_path(&dir) {
-            Ok(identity) => identity,
-            Err(error) => {
-                diagnostics.push(format!("cannot identify {}: {error}", dir.display()));
-                continue;
-            }
-        };
-        if !visited.insert(identity) {
-            diagnostics.push(format!(
-                "source directory is reachable more than once: {}",
-                dir.display()
-            ));
-            continue;
-        }
-        let entries = match lunco_storage::read_directory_sync(&dir) {
-            Ok(entries) => entries,
-            Err(error) => {
-                diagnostics.push(format!("cannot read {}: {error}", dir.display()));
-                continue;
-            }
-        };
-        for path in entries {
-            let relative = match path.strip_prefix(root) {
-                Ok(relative) => relative,
-                Err(error) => {
-                    diagnostics.push(format!(
-                        "source entry {} has no owning root: {error}",
-                        path.display()
-                    ));
-                    continue;
-                }
-            };
-            let kind = match lunco_storage::entry_kind_file_sync(&path) {
-                Ok(kind) => kind,
-                Err(lunco_storage::StorageError::Unsupported(_)) if !include(relative, None) => {
-                    continue;
-                }
-                Err(error) => {
-                    diagnostics.push(format!("cannot inspect {}: {error}", path.display()));
-                    continue;
-                }
-            };
-            if !include(relative, Some(kind)) {
-                continue;
-            }
-            let resolved = match lunco_assets_core::existing_path_within_root(root, relative) {
-                Ok(Some(resolved)) => resolved,
-                Ok(None) => {
-                    diagnostics.push(format!("source entry disappeared: {}", path.display()));
-                    continue;
-                }
-                Err(error) => {
-                    diagnostics.push(format!("cannot resolve {}: {error}", path.display()));
-                    continue;
-                }
-            };
-            match kind {
-                lunco_storage::StorageEntryKind::Directory => stack.push(path),
-                lunco_storage::StorageEntryKind::File => {
-                    if !visited.insert(resolved) {
-                        diagnostics.push(format!(
-                            "source file is reachable more than once: {}",
-                            path.display()
-                        ));
-                        continue;
-                    }
-                    if path.to_str().is_none() {
-                        diagnostics.push(format!(
-                            "source path cannot be represented as a UTF-8 identity: {}",
-                            path.display()
-                        ));
-                        continue;
-                    }
-                    files.push(path);
-                }
-                _ => {}
-            }
-        }
-    }
-    files.sort();
-    diagnostics.sort();
-    (files, diagnostics)
-}
-
 /// Read selected UTF-8 sources from the common containment-checked inventory.
 /// Returned source addresses retain native absolute path syntax, including
 /// Windows verbatim prefixes. Consumers derive portable identities only after
@@ -422,7 +322,7 @@ pub fn read_files_with_extension(
     root: &Path,
     extension: &str,
 ) -> (Vec<(String, String)>, Vec<String>) {
-    let (paths, mut diagnostics) = inventory_files(root);
+    let (paths, mut diagnostics) = lunco_assets_core::inventory_files(root);
     let mut files = Vec::new();
     for path in paths.into_iter().filter(|path| {
         path.extension()
@@ -692,42 +592,22 @@ pub fn list_indexed_scene_assets(
                 format!("Workspace Twin is not mounted: {}", twin.root.display()),
             )
         })?;
-        let globs = scene_globs_from_manifest(twin.manifest.as_ref());
-        let default_scene = twin
-            .manifest
-            .as_ref()
-            .and_then(|manifest| manifest.usd.as_ref())
-            .and_then(|usd| usd.default_scene.as_deref())
-            .map(|path| path.replace('\\', "/"));
-        for file in twin.files() {
+        for file in twin.loadable_scenes() {
             let rel = logical_catalog_path(&file.relative_path).map_err(|error| {
                 lunco_assets_core::TwinRootsError::AssetResolution(error.kind(), error.to_string())
             })?;
-            let matches_manifest = globs
-                .iter()
-                .any(|glob| lunco_twin::glob_matches(glob, &rel));
-            let is_default_scene = default_scene.as_deref() == Some(rel.as_str())
-                && lunco_usd_core::commands::is_usd_path(&rel);
-            let is_unmanifested_root_scene = twin.manifest.is_none()
-                && std::path::Path::new(&rel).components().count() == 1
-                && lunco_usd_core::commands::is_usd_path(&rel);
-            if (rel.ends_with(".usda") && matches_manifest)
-                || is_default_scene
-                || is_unmanifested_root_scene
-            {
-                assets.push(AssetFile {
-                    asset_path: lunco_assets_core::twin_uri(&authority, &file.relative_path),
-                    source_uri: lunco_assets_core::twin_uri(
-                        lunco_assets_core::logical_twin_source_identity(twin),
-                        &file.relative_path,
-                    ),
-                    stem: stem_of(&rel),
-                    abs_path: twin.root.join(&file.relative_path),
-                    rel,
-                    twin_authority: Some(authority.clone()),
-                    twin_display_name: Some(twin.display_name()),
-                });
-            }
+            assets.push(AssetFile {
+                asset_path: lunco_assets_core::twin_uri(&authority, &file.relative_path),
+                source_uri: lunco_assets_core::twin_uri(
+                    lunco_assets_core::logical_twin_source_identity(twin),
+                    &file.relative_path,
+                ),
+                stem: stem_of(&rel),
+                abs_path: twin.root.join(&file.relative_path),
+                rel,
+                twin_authority: Some(authority.clone()),
+                twin_display_name: Some(twin.display_name()),
+            });
         }
     }
     Ok(assets)
@@ -782,8 +662,12 @@ fn scene_globs_of_twin(_root: &Path) -> Result<Vec<String>, lunco_assets_core::T
 /// `import` a module from any asset source, and on the web the manifest is the
 /// only way a file is discoverable at all. Omitting it made script modules a
 /// native-only feature by accident.
+///
+/// `toml` is catalogued for Twin manifests: a folder of the library that holds a
+/// `twin.toml` is a Twin, and its files are that Twin's documents rather than
+/// engine configuration.
 #[cfg(not(target_arch = "wasm32"))]
-const MANIFEST_EXTS: &[&str] = &["json", "rhai", "usda", "wesl"];
+const MANIFEST_EXTS: &[&str] = &["json", "rhai", "toml", "usda", "wesl"];
 
 #[cfg(not(target_arch = "wasm32"))]
 fn catalog_files(dir: &Path, extensions: &[&str]) -> std::io::Result<Vec<String>> {
@@ -791,7 +675,7 @@ fn catalog_files(dir: &Path, extensions: &[&str]) -> std::io::Result<Vec<String>
         lunco_storage::StorageError::Io(error) => error,
         error => std::io::Error::other(error.to_string()),
     })?;
-    let (files, diagnostics) = inventory_files_with(&root, |relative, kind| {
+    let (files, diagnostics) = lunco_assets_core::inventory_files_with(&root, |relative, kind| {
         if kind == Some(lunco_storage::StorageEntryKind::Directory) {
             return relative
                 .file_name()

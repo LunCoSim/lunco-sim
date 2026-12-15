@@ -1,0 +1,5 @@
+/* Scales text three ways; the artwork scale is allowed. */
+#card-root { flex-direction: column; padding: var(--space-panel); }
+#card-title { scale: 1.5; }
+.card:hover { transform: scale(1.1); }
+#art { width: 4rem; height: 4rem; transform: scale(2); }

@@ -160,6 +160,115 @@ pub struct TwinManifest {
     /// a new global application setting section.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: BTreeMap<String, TwinSettingValue>,
+
+    /// Lowest component versions this Twin needs (`[requires]`): `engine` for
+    /// the LunCoSim build, `modelica.<Library>` for a bundled Modelica library,
+    /// each a SemVer version. Checked on open by
+    /// [`check_twin_requirements`](crate::check_twin_requirements); absent
+    /// means nothing is checked.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub requires: BTreeMap<String, String>,
+
+    /// Network hosts this Twin may reach (`[network]`). Absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<NetworkManifest>,
+}
+
+/// The `[network]` section of `twin.toml`: the hosts the Twin's scripts may
+/// reach, each a bare lower-case host name (`api.open-meteo.com`). Only
+/// `https` URLs whose host is listed exactly are allowed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct NetworkManifest {
+    /// Hosts `WatchJson` and Rhai `http_request` may fetch from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fetch_hosts: Vec<String>,
+    /// Hosts whose pages `OpenWebPage` may open in the user's browser.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_hosts: Vec<String>,
+}
+
+/// Which list of `[network]` a request is checked against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkHostList {
+    /// `fetch_hosts`: data the Twin's scripts and watches fetch.
+    Fetch,
+    /// `page_hosts`: pages opened in the user's browser.
+    Page,
+}
+
+impl NetworkHostList {
+    /// The `[network]` key of this list.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Fetch => "fetch_hosts",
+            Self::Page => "page_hosts",
+        }
+    }
+}
+
+/// The host of an `https` URL, exactly as written (a port or user name stays
+/// in it, so it never matches a declared host).
+pub fn https_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    Some(rest.split(['/', '?', '#']).next().unwrap_or_default())
+}
+
+impl TwinManifest {
+    /// Allow `url` only if it is `https` and its host is declared exactly in
+    /// this Twin's `[network]` `list`. Returns the host; the error names the
+    /// host, the list and the Twin.
+    pub fn allow_network_url<'a>(
+        &self,
+        list: NetworkHostList,
+        url: &'a str,
+    ) -> Result<&'a str, String> {
+        let Some(host) = https_host(url) else {
+            return Err(format!("only https URLs are allowed, not `{url}`"));
+        };
+        let hosts = self
+            .network
+            .as_ref()
+            .map(|network| network.hosts(list))
+            .unwrap_or_default();
+        if hosts
+            .iter()
+            .any(|declared| NetworkManifest::is_host_name(declared) && declared == host)
+        {
+            return Ok(host);
+        }
+        Err(format!(
+            "host `{host}` is not declared in [network] {} of Twin `{}`",
+            list.key(),
+            self.name
+        ))
+    }
+}
+
+impl NetworkManifest {
+    /// The hosts declared in one list.
+    pub fn hosts(&self, list: NetworkHostList) -> &[String] {
+        match list {
+            NetworkHostList::Fetch => &self.fetch_hosts,
+            NetworkHostList::Page => &self.page_hosts,
+        }
+    }
+
+    /// Whether `host` is a bare lower-case host name: labels of `a-z`, `0-9`
+    /// and inner `-`, joined by single dots. A scheme, port, path or user
+    /// name is not a host and is refused.
+    pub fn is_host_name(host: &str) -> bool {
+        !host.is_empty()
+            && host.len() <= 253
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                    })
+            })
+    }
 }
 
 /// A scalar value persisted in a Twin's generic `[settings]` map.
@@ -421,6 +530,8 @@ impl TwinManifest {
             journal: None,
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
+            requires: BTreeMap::new(),
+            network: None,
         }
     }
 
@@ -615,6 +726,8 @@ mod tests {
             journal: None,
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
+            requires: BTreeMap::new(),
+            network: None,
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         let parsed: TwinManifest = toml::from_str(&text).unwrap();
@@ -677,6 +790,11 @@ mod tests {
                 ("simulation.rate".into(), TwinSettingValue::Number(2.5)),
                 ("mission.name".into(), TwinSettingValue::Text("demo".into())),
             ]),
+            requires: BTreeMap::from([("engine".into(), "0.6.0".into())]),
+            network: Some(NetworkManifest {
+                fetch_hosts: vec!["api.open-meteo.com".into()],
+                page_hosts: vec!["www.openstreetmap.org".into()],
+            }),
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         let parsed: TwinManifest = toml::from_str(&text).unwrap();
@@ -701,6 +819,8 @@ mod tests {
             journal: None,
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
+            requires: BTreeMap::new(),
+            network: None,
         };
         let temp = tempfile::tempdir().expect("temporary manifest directory");
         let path = temp.path().join("twin.toml");
@@ -919,6 +1039,26 @@ uuid = "{id}"
     }
 
     #[test]
+    fn network_hosts_are_bare_host_names() {
+        for host in ["api.open-meteo.com", "localhost", "a-1.example"] {
+            assert!(NetworkManifest::is_host_name(host), "{host}");
+        }
+        for host in [
+            "",
+            "https://api.open-meteo.com",
+            "api.open-meteo.com/v1",
+            "api.open-meteo.com:443",
+            "user@example.com",
+            "Example.com",
+            "-a.example",
+            "a..example",
+            "*.example.com",
+        ] {
+            assert!(!NetworkManifest::is_host_name(host), "{host}");
+        }
+    }
+
+    #[test]
     fn new_mints_uuid_and_current_schema_version() {
         let m = TwinManifest::new("fresh");
         assert_eq!(m.name, "fresh");
@@ -950,6 +1090,8 @@ uuid = "{id}"
             journal: None,
             native_plugins: Vec::new(),
             settings: BTreeMap::new(),
+            requires: BTreeMap::new(),
+            network: None,
         };
         let minted = bare.ensure_uuid();
         assert!(bare.uuid == Some(minted));

@@ -221,7 +221,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
                 vec2(dot(tile_p, axis_u), dot(tile_p, axis_v)),
                 vec2(dot(tile_dx, axis_u), dot(tile_dx, axis_v)),
                 vec2(dot(tile_dy, axis_u), dot(tile_dy, axis_v)),
-                with_normal, with_surface);
+                with_normal, with_surface, regolith);
             tone += weight * regolith_detail_tone(detail, mat.detail_albedo_mean, detail_albedo_weight);
             surface += weight * detail.surface.rg;
             if (with_horizon) {

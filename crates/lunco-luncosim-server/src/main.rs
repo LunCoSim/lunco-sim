@@ -18,5 +18,8 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> lunco_luncosim_core::AppExit {
+    if lunco_luncosim_core::print_version_if_requested() {
+        return lunco_luncosim_core::AppExit::Success;
+    }
     lunco_luncosim_runtime::run_headless()
 }

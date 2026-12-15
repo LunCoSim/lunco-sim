@@ -350,6 +350,10 @@ pub struct EngineHealthChannel;
 /// Frame channels require registered diagnostics; Modelica channels require the
 /// execution snapshot. Physics and Modelica values use their shared snapshots.
 /// Frame-time history retains raw samples so short hitches remain visible.
+/// Sampling rate of the process-wide engine health channels, clamped like any
+/// channel to the scene's step rate.
+const ENGINE_HEALTH_RATE_HZ: f64 = 60.0;
+
 fn spawn_engine_health_channels(
     diags: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
     modelica: Option<Res<lunco_core_runtime::ModelicaHealthSnapshot>>,
@@ -408,7 +412,7 @@ fn spawn_engine_health_channels(
                 // consumer can select the retained series without discovering
                 // a synthetic owner entity.
                 target: Some(Entity::PLACEHOLDER),
-                rate_hz: Some(lunco_core_runtime::DEFAULT_SIMULATION_HZ),
+                rate_hz: Some(ENGINE_HEALTH_RATE_HZ),
                 enabled: true,
                 deadband: None,
                 retention: Some(lunco_core_runtime::ENGINE_HEALTH_HISTORY_LEN),
@@ -2306,7 +2310,7 @@ mod tests {
 
         assert!(
             fast > 50,
-            "a default-rate channel should sample near every step, got {fast}"
+            "a step-rate channel should sample near every step, got {fast}"
         );
         assert!(
             (4..=9).contains(&slow),
@@ -2318,15 +2322,16 @@ mod tests {
         );
     }
 
-    /// A rate above the fixed step cannot be honoured — it must clamp, not alias.
+    /// A rate above the scene's step rate cannot be honoured — it must clamp, not alias.
     #[test]
     fn a_rate_above_the_fixed_step_is_clamped() {
         let p = Parameter {
             rate_hz: Some(10_000.0),
             ..reflect_channel("greedy")
         };
-        let rate = effective_rate(&p, &TelemetrySettings::default(), 30.0);
-        assert_eq!(rate, Some(30.0));
+        let settings = TelemetrySettings::default();
+        assert_eq!(effective_rate(&p, &settings, 60.0), Some(60.0));
+        assert_eq!(effective_rate(&p, &settings, 1000.0), Some(1000.0));
     }
 
     /// A non-positive or non-finite explicit rate is rejected rather than silently

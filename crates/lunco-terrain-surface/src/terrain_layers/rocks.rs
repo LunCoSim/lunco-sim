@@ -592,13 +592,8 @@ impl TerrainLayer for RockScatterLayer {
             let t = ((sz - size.min) / span).clamp(0.0, 1.0);
             ((t * (bucket_count - 1) as f32).round() as usize).min(bucket_count - 1)
         };
-        // The VISUAL a rock gets is its bucket's shared mesh — extent ~0.5–0.7 of
-        // the bucket radius (`faceted_rock_mesh` boxes: half-extents ≤ 0.48·r,
-        // offsets ≤ 0.4·r) — NOT `p.size`. Size collider + sink from the same
-        // bucket radius (derivable headless → identical colliders on the server)
-        // or the wheel stops on an invisible shell up to a metre before the
-        // visible rock: THE "rover hits an invisible wall" report. 0.6·r sunk
-        // 0.25·r keeps the collider inside the visual mass.
+        // Mesh scale, the 0.6·r contact sphere and its 0.25·r burial share
+        // the same bucket radius, including on headless hosts.
         let bucket_radius = |b: usize| -> f32 {
             let r = size.min + span * (b as f32 / (bucket_count - 1) as f32);
             bucket_radius_of(size_bucket(r))

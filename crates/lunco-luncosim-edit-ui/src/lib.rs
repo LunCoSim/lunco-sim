@@ -10,6 +10,7 @@ pub mod diagnostic_visuals;
 pub mod joint_viz;
 pub mod physics_gizmo;
 pub mod physics_viz;
+pub mod scene_drag;
 pub mod script_tools;
 pub mod selection;
 pub mod ui;

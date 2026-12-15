@@ -1,4 +1,4 @@
-//! OS window commands — Minimize / Maximize / Close — and the
+//! OS window commands — Minimize / Maximize / SetWindowSize / Close — and the
 //! `merged_titlebar_window()` helper that configures a `Window` so the
 //! host's egui menu bar doubles as the OS title bar (decorations off on
 //! Linux/Windows, transparent fullsize titlebar on
@@ -83,6 +83,41 @@ fn on_maximize(
     }
 }
 
+/// Set the primary window's logical size, so a UI test can check a layout at
+/// several screen sizes. The window manager may still refuse a size that does
+/// not fit the screen; read the result back with `InspectRuntimeUiNodes`.
+#[Command(default, window)]
+pub struct SetWindowSize {
+    /// Logical width in points, 320..=7680.
+    pub width: f32,
+    /// Logical height in points, 240..=4320.
+    pub height: f32,
+}
+
+#[on_command(SetWindowSize)]
+fn on_set_window_size(
+    trigger: On<SetWindowSize>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut maximized: ResMut<WindowMaximized>,
+) -> Result<lunco_command_contracts::Ack, String> {
+    let (width, height) = (trigger.event().width, trigger.event().height);
+    if !(320.0..=7680.0).contains(&width) || !(240.0..=4320.0).contains(&height) {
+        return Err(format!(
+            "window size {width}x{height} is outside 320..=7680 by 240..=4320"
+        ));
+    }
+    let mut window = windows
+        .single_mut()
+        .map_err(|_| "window size requires exactly one primary window".to_string())?;
+    window.resolution.set(width, height);
+    // A maximized window keeps the monitor's size.
+    window.set_maximized(false);
+    maximized.0 = false;
+    Ok(lunco_command_contracts::Ack::new(
+        lunco_command_contracts::OpId::new(),
+    ))
+}
+
 #[on_command(CloseWindow)]
 fn on_close(
     _trigger: On<CloseWindow>,
@@ -91,10 +126,10 @@ fn on_close(
     messages.write(bevy::app::AppExit::Success);
 }
 
-register_commands!(on_minimize, on_maximize, on_close,);
+register_commands!(on_minimize, on_maximize, on_set_window_size, on_close,);
 
 /// Plugin registering the window-control commands ([`MinimizeWindow`],
-/// [`MaximizeWindow`], [`CloseWindow`]) and the [`WindowMaximized`] resource.
+/// [`MaximizeWindow`], [`SetWindowSize`], [`CloseWindow`]) and the [`WindowMaximized`] resource.
 pub struct WindowCommandPlugin;
 
 impl Plugin for WindowCommandPlugin {

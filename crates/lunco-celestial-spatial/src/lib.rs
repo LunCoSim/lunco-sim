@@ -244,6 +244,7 @@ impl Plugin for CelestialScenePlugin {
         lunco_settings::AppSettingsExt::register_settings_section::<
             cadence::CelestialCadenceSettings,
         >(app);
+        cadence::register_all_commands(app);
         // One writer, in `Last`, commits the CelestialTime sample after every
         // gated consumer has processed it. One epoch/revision pair keeps the
         // complete celestial state transaction together.
@@ -279,6 +280,9 @@ impl Plugin for CelestialScenePlugin {
                 // re-posed to make a site coincide with the world origin.
                 placement::attach_site_scene_to_surface_grid.run_if(cadence::tracked_needs_solve()),
                 placement::place_celestial_bound_entities.run_if(cadence::tracked_needs_solve()),
+                // Every frame: an orbiting vessel moves kilometres per error
+                // budget, and cameras follow it frame by frame.
+                placement::place_orbiting_entities,
                 update_sun_light_system.run_if(cadence::tracked_needs_solve()),
                 soi_transition_system,
             )

@@ -1,7 +1,11 @@
 //! Runtime telemetry for physical rigid-body state.
 //!
 //! Physics state is discovered from the live Avian body, not from authored
-//! telemetry declarations. USD supplies the owning prim path for presentation
+//! telemetry declarations. Only bodies that move publish it: a static body
+//! (a standalone collider, terrain, or `physics:rigidBodyEnabled = false`)
+//! has the authored pose and no kinematics, and its contacts are reported on
+//! the moving body that touches it. An author who needs a value of a static
+//! prim declares it with `LunCoTelemetryAPI`. USD supplies the owning prim path for presentation
 //! and Avian supplies the measured world-frame kinematics. Acceleration is the
 //! physics-owned native-interval measurement, shared with co-simulation and
 //! sensors; this recorder does not calculate a second derivative.
@@ -82,6 +86,7 @@ fn retain_physics_telemetry(
     bodies: Query<
         (
             Entity,
+            &RigidBody,
             &UsdPrimPath,
             Option<&LinearVelocity>,
             Option<&AngularVelocity>,
@@ -193,6 +198,7 @@ fn retain_physics_telemetry(
 
     for (
         entity,
+        body,
         prim,
         linear,
         angular,
@@ -207,6 +213,9 @@ fn retain_physics_telemetry(
         colliders,
     ) in &bodies
     {
+        if body.is_static() {
+            continue;
+        }
         let metadata_dirty = state
             .sources
             .get(&entity)

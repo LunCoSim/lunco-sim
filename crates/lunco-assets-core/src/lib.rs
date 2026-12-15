@@ -15,14 +15,17 @@
 //! redundant downloads and duplicate processed output. Resolution order:
 //!
 //! 1. `LUNCOSIM_CACHE` environment variable (explicit override for CI/custom installs)
-//! 2. `<home>/.lunco/cache`
+//! 2. `lunco` in the platform's user cache directory: `$XDG_CACHE_HOME/lunco`
+//!    or `~/.cache/lunco` on Linux, `~/Library/Caches/lunco` on macOS and
+//!    `%LOCALAPPDATA%\lunco` on Windows.
 //!
-//! If neither an explicit override nor a home directory is available,
-//! cache resolution fails visibly; it never silently creates a worktree-local
-//! cache.
+//! Everything here can be downloaded or regenerated again. `~/.lunco` holds
+//! configuration only. If neither an explicit override nor a platform cache
+//! directory is available, cache resolution fails visibly; it never silently
+//! creates a worktree-local cache.
 //!
 //! ```text
-//! ~/.lunco/cache/             # Shared across ALL worktrees and Twins
+//! ~/.cache/lunco/             # Shared across ALL worktrees and Twins
 //! ├── textures/               # Large binaries (earth.jpg, moon.png)
 //! ├── remote/                 # HTTP-downloaded assets
 //! └── processed/              # AssetProcessor output
@@ -33,7 +36,7 @@
 //! ```rust
 //! use lunco_assets_core::cache_dir;
 //!
-//! let dir = cache_dir();  // → ~/.lunco/cache/
+//! let dir = cache_dir();  // → ~/.cache/lunco/ on Linux
 //! ```
 
 // This crate owns the on-disk asset cache layout, so it legitimately
@@ -62,6 +65,8 @@ pub use native_reader::NativeAssetReader;
 /// [`register_lunco_asset_sources`].
 pub mod scheme_registry;
 pub mod twin_source;
+#[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
+mod twin_watch;
 /// Browser fetch and Cache Storage primitives shared by all wasm asset clients.
 #[cfg(target_arch = "wasm32")]
 pub mod web_fetch;
@@ -80,8 +85,7 @@ pub use scheme_registry::{SchemeRegistry, SchemeRegistryError};
 pub use twin_source::{
     TWIN_SCHEME, TwinAssetRoute, TwinAssetStorage, TwinReadScope, TwinRoots, TwinRootsError,
     TwinRootsSnapshot, local_reference_file, logical_twin_source_identity, parse_twin_root_uri,
-    parse_twin_uri,
-    redact_opaque_twin_authorities, split_twin_rel, stable_source_path, twin_uri,
+    parse_twin_uri, redact_opaque_twin_authorities, split_twin_rel, stable_source_path, twin_uri,
 };
 
 /// Explicit native asset-library root override.
@@ -127,10 +131,12 @@ pub fn asset_manifest_url() -> String {
 /// Resolution:
 ///
 /// 1. `LUNCOSIM_CACHE` env override (CI, moving GBs to another disk).
-/// 2. `<home>/.lunco/cache/` on every native platform.
+/// 2. `lunco` in the platform's user cache directory (`~/.cache/lunco` on
+///    Linux, `~/Library/Caches/lunco` on macOS, `%LOCALAPPDATA%\lunco` on
+///    Windows).
 ///
-/// If no home directory is resolvable, this function panics with an actionable
-/// message. A custom `LUNCOSIM_CACHE` remains the explicit override.
+/// If no platform cache directory is resolvable, this function panics with an
+/// actionable message. A custom `LUNCOSIM_CACHE` remains the explicit override.
 /// Engine assets have no workspace-local cache. Twin-owned data uses
 /// [`twin_cache_dir`].
 ///
@@ -158,15 +164,16 @@ pub fn cache_dir() -> PathBuf {
         if let Some(path) = std::env::var_os("LUNCOSIM_CACHE") {
             return PathBuf::from(path);
         }
-        let home = dirs::home_dir().unwrap_or_else(|| {
-            panic!("unable to resolve the home directory; set LUNCOSIM_CACHE explicitly")
+        let platform_cache = dirs::cache_dir().unwrap_or_else(|| {
+            panic!("unable to resolve the user cache directory; set LUNCOSIM_CACHE explicitly")
         });
-        global_cache_dir(&home)
+        global_cache_dir(&platform_cache)
     }
 }
 
-fn global_cache_dir(home: &Path) -> PathBuf {
-    home.join(".lunco").join("cache")
+/// The shared pool inside a platform user cache directory.
+fn global_cache_dir(platform_cache: &Path) -> PathBuf {
+    platform_cache.join("lunco")
 }
 
 /// Cache roots for engine-library references. Bundled files are staged into
@@ -213,6 +220,12 @@ fn engine_asset_read_roots_with_shared(root: &Path, shared: &Path) -> Vec<PathBu
 /// locations implicitly.
 pub fn twin_cache_dir(twin_root: &std::path::Path) -> PathBuf {
     twin_root.join(TWIN_CACHE_DIR_NAME)
+}
+
+/// The Twin root whose default cache is `cache`, the inverse of
+/// [`twin_cache_dir`]; `None` for any other directory.
+pub fn twin_root_of_cache(cache: &std::path::Path) -> Option<&std::path::Path> {
+    (cache.file_name()? == TWIN_CACHE_DIR_NAME).then(|| cache.parent())?
 }
 
 /// Cross-platform temp directory for short-lived scratch files (panic
@@ -981,11 +994,10 @@ mod tests {
     }
 
     #[test]
-    fn global_cache_uses_the_home_lunco_directory() {
-        let home = Path::new("/home/example");
+    fn global_cache_is_lunco_in_the_platform_cache_directory() {
         assert_eq!(
-            global_cache_dir(home),
-            PathBuf::from("/home/example/.lunco/cache")
+            global_cache_dir(Path::new("/home/example/.cache")),
+            PathBuf::from("/home/example/.cache/lunco")
         );
     }
 
@@ -1028,11 +1040,11 @@ mod tests {
         assert_eq!(
             engine_asset_read_roots_with_shared(
                 package_assets,
-                Path::new("/home/example/.lunco/cache")
+                Path::new("/home/example/.cache/lunco")
             ),
             vec![
                 PathBuf::from("/package/assets"),
-                PathBuf::from("/home/example/.lunco/cache"),
+                PathBuf::from("/home/example/.cache/lunco"),
             ]
         );
     }
@@ -1182,3 +1194,120 @@ mod asset_directory_tests {
 }
 
 pub mod registered_read;
+
+/// Inventory every file below a caller-selected native source root.
+///
+/// Asset consumers use this instead of implementing another recursive
+/// filesystem walk. The returned paths are stable and absolute on native so
+/// diagnostics retain the same URI that the source-root owner supplied.
+/// Traversal and identity failures are reported separately; callers admit the
+/// inventory atomically while surfacing every failed path.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn inventory_files(root: &Path) -> (Vec<std::path::PathBuf>, Vec<String>) {
+    inventory_files_with(root, |_, _| true)
+}
+
+/// [`inventory_files`] with a filter over each entry's root-relative path and
+/// kind; a directory the filter refuses is not entered.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn inventory_files_with(
+    root: &Path,
+    include: impl Fn(&Path, Option<lunco_storage::StorageEntryKind>) -> bool,
+) -> (Vec<std::path::PathBuf>, Vec<String>) {
+    let mut files = Vec::new();
+    let mut diagnostics = Vec::new();
+    if !root.is_absolute() {
+        return (
+            files,
+            vec![format!(
+                "source root must be an admitted absolute directory: {}",
+                root.display()
+            )],
+        );
+    }
+    let mut visited = std::collections::HashSet::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let identity = match lunco_storage::canonicalize_file_path(&dir) {
+            Ok(identity) => identity,
+            Err(error) => {
+                diagnostics.push(format!("cannot identify {}: {error}", dir.display()));
+                continue;
+            }
+        };
+        if !visited.insert(identity) {
+            diagnostics.push(format!(
+                "source directory is reachable more than once: {}",
+                dir.display()
+            ));
+            continue;
+        }
+        let entries = match lunco_storage::read_directory_sync(&dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                diagnostics.push(format!("cannot read {}: {error}", dir.display()));
+                continue;
+            }
+        };
+        for path in entries {
+            let relative = match path.strip_prefix(root) {
+                Ok(relative) => relative,
+                Err(error) => {
+                    diagnostics.push(format!(
+                        "source entry {} has no owning root: {error}",
+                        path.display()
+                    ));
+                    continue;
+                }
+            };
+            let kind = match lunco_storage::entry_kind_file_sync(&path) {
+                Ok(kind) => kind,
+                Err(lunco_storage::StorageError::Unsupported(_)) if !include(relative, None) => {
+                    continue;
+                }
+                Err(error) => {
+                    diagnostics.push(format!("cannot inspect {}: {error}", path.display()));
+                    continue;
+                }
+            };
+            if !include(relative, Some(kind)) {
+                continue;
+            }
+            let resolved = match existing_path_within_root(root, relative) {
+                Ok(Some(resolved)) => resolved,
+                Ok(None) => {
+                    diagnostics.push(format!("source entry disappeared: {}", path.display()));
+                    continue;
+                }
+                Err(error) => {
+                    diagnostics.push(format!("cannot resolve {}: {error}", path.display()));
+                    continue;
+                }
+            };
+            match kind {
+                lunco_storage::StorageEntryKind::Directory => stack.push(path),
+                lunco_storage::StorageEntryKind::File => {
+                    if !visited.insert(resolved) {
+                        diagnostics.push(format!(
+                            "source file is reachable more than once: {}",
+                            path.display()
+                        ));
+                        continue;
+                    }
+                    if path.to_str().is_none() {
+                        diagnostics.push(format!(
+                            "source path cannot be represented as a UTF-8 identity: {}",
+                            path.display()
+                        ));
+                        continue;
+                    }
+                    files.push(path);
+                }
+                _ => {}
+            }
+        }
+    }
+    files.sort();
+    diagnostics.sort();
+    (files, diagnostics)
+}

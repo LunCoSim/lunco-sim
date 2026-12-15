@@ -527,17 +527,27 @@ pub enum SceneRootAncestorError {
     DepthExceeded,
 }
 
+/// Live entities with their authored scene parent, when a runtime owner moved
+/// them out of the scene hierarchy ([`lunco_core::SceneParent`]).
+pub type SceneMembers<'w, 's> = Query<'w, 's, (Entity, Option<&'static lunco_core::SceneParent>)>;
+
 pub fn scene_root_ancestor(
     entity: Entity,
     scene_roots: &Query<(), With<UsdSceneRoot>>,
     child_of: &Query<&ChildOf>,
-    entities: &Query<Entity>,
+    members: &SceneMembers,
 ) -> Result<Option<Entity>, SceneRootAncestorError> {
     walk_scene_root(
         entity,
         |e| scene_roots.contains(e),
-        |e| child_of.get(e).ok().map(ChildOf::parent),
-        |e| entities.contains(e),
+        |e| {
+            members
+                .get(e)
+                .ok()
+                .and_then(|(_, parent)| parent.map(|parent| parent.0))
+                .or_else(|| child_of.get(e).ok().map(ChildOf::parent))
+        },
+        |e| members.contains(e),
     )
 }
 
@@ -549,7 +559,12 @@ pub fn scene_root_in_world(
     walk_scene_root(
         entity,
         |e| world.get::<UsdSceneRoot>(e).is_some(),
-        |e| world.get::<ChildOf>(e).map(ChildOf::parent),
+        |e| {
+            world
+                .get::<lunco_core::SceneParent>(e)
+                .map(|parent| parent.0)
+                .or_else(|| world.get::<ChildOf>(e).map(ChildOf::parent))
+        },
         |e| world.entities().contains(e),
     )
 }
@@ -679,11 +694,13 @@ mod tests {
                 bevy::ecs::relationship::RelationshipHookMode::Skip,
             )
             .id();
-        let mut state: SystemState<(
-            Query<(), With<UsdSceneRoot>>,
-            Query<&ChildOf>,
-            Query<Entity>,
-        )> = SystemState::new(&mut world);
+        // A prim moved onto an unrelated grid keeps its scene through SceneParent.
+        let grid = world.spawn_empty().id();
+        let moved = world
+            .spawn((ChildOf(grid), lunco_core::SceneParent(child)))
+            .id();
+        let mut state: SystemState<(Query<(), With<UsdSceneRoot>>, Query<&ChildOf>, SceneMembers)> =
+            SystemState::new(&mut world);
         let (scene_roots, child_of, entities) = state.get(&world).expect("valid queries");
 
         assert_eq!(
@@ -698,6 +715,12 @@ mod tests {
             scene_root_ancestor(missing_parent, &scene_roots, &child_of, &entities,),
             Err(SceneRootAncestorError::MissingParentEntity)
         );
+        assert_eq!(
+            scene_root_ancestor(moved, &scene_roots, &child_of, &entities,),
+            Ok(Some(root))
+        );
+        assert_eq!(scene_root_in_world(&world, moved), Ok(Some(root)));
+        assert_eq!(scene_root_in_world(&world, grid), Ok(None));
     }
 
     #[test]

@@ -66,9 +66,12 @@
 //! `world_hold` into a `PhysicsHolds` reason and [`HeldForReadiness`] into
 //! disabled bodies and colliders.
 
+pub mod presentation;
+
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use lunco_core::AppSceneExt;
 use lunco_core::{RuntimeClock, RuntimeCycle, RuntimeExecutionContext, RuntimePhase, RuntimeRoute};
 use lunco_hooks::HookValue as H;
 use lunco_settings::{AppSettingsExt, SettingsSection};
@@ -191,10 +194,12 @@ impl Action {
     ///   that object only. A rover whose script has not compiled must not roll
     ///   away, but a second rover that is ready has no reason to wait for it.
     /// - The same wait for the world as a whole holds the world.
-    /// - The deadline ([`Self::DEADLINE_TICKS`], stated here in the seconds the
-    ///   caller measures in) is a terminal failure boundary. It is enforced by
-    ///   [`evaluate_readiness`], which raises a runtime fault and keeps the world
-    ///   held; it is never a permission to proceed with an unresolved item.
+    /// - The deadline ([`Self::DEADLINE_S`], counted in fixed ticks by
+    ///   [`Self::deadline_ticks`]) is a terminal failure boundary for an open wait. It
+    ///   is enforced by [`evaluate_readiness`], which raises a runtime fault and
+    ///   keeps the world held; it is never a permission to proceed with an
+    ///   unresolved item. A [`kinds::PROGRAM_FAILED`] item is not an open wait:
+    ///   its label names the failure and the policy decides its effect.
     pub fn builtin(kind: &str, subject: Subject, _elapsed_s: f64) -> Action {
         match (kind, subject) {
             (kinds::SCENE_LOAD, _) => Action::HoldWorld,
@@ -207,14 +212,19 @@ impl Action {
     }
 
     /// How long any single item may remain pending before the engine raises a
-    /// terminal readiness fault, **in fixed ticks**: 3600 ticks, 60 s at the
-    /// default simulation rate (`lunco_core_runtime::DEFAULT_SIMULATION_HZ`). Policy
-    /// also receives the bound in seconds at the current tick duration.
+    /// terminal readiness fault, in seconds of fixed-clock time. Equal to
+    /// wall-clock seconds only when the fixed clock is keeping up.
+    pub const DEADLINE_S: f64 = 60.0;
+
+    /// [`Self::DEADLINE_S`] as a whole number of fixed ticks of `timestep`
+    /// seconds: the bound the engine counts against.
     ///
     /// Counted in ticks rather than wall-clock seconds so the terminal verdict is
     /// *reproducible*: a slow machine and a fast one both fault at the same tick,
     /// hence at the same simulation state, and a recorded run replays.
-    pub const DEADLINE_TICKS: u64 = 3_600;
+    pub fn deadline_ticks(timestep: f64) -> u64 {
+        (Self::DEADLINE_S / timestep).round() as u64
+    }
 }
 
 /// Handle to one declared wait. Returned by [`ReadinessRegistry::begin`] and
@@ -238,7 +248,7 @@ pub struct PendingItem {
     pub label: String,
     /// Fixed ticks since this item was declared. The authoritative age: it is the
     /// same number on every machine for the same run, which is what makes the
-    /// terminal fault in [`Action::DEADLINE_TICKS`] reproducible.
+    /// terminal fault at [`Action::deadline_ticks`] reproducible.
     pub elapsed_ticks: u64,
     /// [`Self::elapsed_ticks`] in seconds of fixed-clock time (`ticks × timestep`).
     /// Derived, not measured — kept because policy and the API report seconds.
@@ -358,6 +368,7 @@ fn decide(
     subject: Subject,
     label: &str,
     elapsed_ticks: u64,
+    deadline_ticks: u64,
     elapsed_s: f64,
     deadline_s: f64,
     settings: &ReadinessSettings,
@@ -396,7 +407,7 @@ fn decide(
         // The same two bounds in the unit the engine actually counts in. Policy
         // may branch on either; seconds are derived from ticks, so they agree.
         ("elapsed_ticks", H::Int(elapsed_ticks as i64)),
-        ("deadline_ticks", H::Int(Action::DEADLINE_TICKS as i64)),
+        ("deadline_ticks", H::Int(deadline_ticks as i64)),
         ("default_action", H::str(default_action.name())),
         (
             "ignore_failed_models",
@@ -460,6 +471,7 @@ pub fn evaluate_readiness(
     mut last_fixed_s: Local<f64>,
 ) {
     let timestep = time.timestep().as_secs_f64();
+    let deadline_ticks = Action::deadline_ticks(timestep);
     let now_fixed_s = time.elapsed_secs_f64();
     let steps = if timestep > 0.0 {
         (((now_fixed_s - *last_fixed_s) / timestep).round() as i64).max(0) as u64
@@ -493,7 +505,10 @@ pub fn evaluate_readiness(
     for item in registry.items.values_mut() {
         item.elapsed_ticks += steps;
         item.elapsed_s = item.elapsed_ticks as f64 * timestep;
-        if item.elapsed_ticks >= Action::DEADLINE_TICKS {
+        // A failed program is a settled fact, not a wait that can be left open:
+        // its label names the failure and policy alone decides its effect.
+        let can_leak = item.kind != kinds::PROGRAM_FAILED;
+        if can_leak && item.elapsed_ticks >= deadline_ticks {
             if !item.warned {
                 item.warned = true;
                 let (fault_entity, subject) = match item.subject {
@@ -518,8 +533,9 @@ pub fn evaluate_readiness(
                 item.subject,
                 &item.label,
                 item.elapsed_ticks,
+                deadline_ticks,
                 item.elapsed_s,
-                Action::DEADLINE_TICKS as f64 * timestep,
+                Action::DEADLINE_S,
                 &settings,
                 runtime_context,
             );
@@ -590,6 +606,7 @@ impl Plugin for ReadinessPlugin {
             .init_resource::<ReadinessState>()
             .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<lunco_core::RuntimeFaults>()
+            .init_scene_resource::<presentation::PresentationReadiness>()
             .init_resource::<lunco_core::SceneTransitionCoordinator>()
             .init_resource::<lunco_core::SceneMountState>()
             .init_resource::<lunco_core_runtime::SimulationProgress>()
@@ -601,6 +618,7 @@ impl Plugin for ReadinessPlugin {
                     .in_set(ReadinessSet),
             )
             .add_systems(PostUpdate, scene_loading::publish_scene_loading);
+        app.add_systems(PreUpdate, presentation::redecide_presentation_needs);
     }
 }
 
@@ -620,6 +638,14 @@ mod tests {
         let app = app();
         let hooks = app.world().resource::<lunco_hooks::HookRegistry>().clone();
         (app, hooks)
+    }
+
+    /// The deadline is authored in ticks; the seconds figure the policy sees must
+    /// be the same bound, not a second opinion.
+    #[test]
+    fn the_deadline_states_one_bound_in_two_units() {
+        assert_eq!(Action::deadline_ticks(1.0 / 60.0), 3_600);
+        assert_eq!(Action::deadline_ticks(0.001), 60_000);
     }
 
     /// Ages come from fixed ticks, so a wait's reported seconds are a multiple of
@@ -679,7 +705,7 @@ mod tests {
             Action::builtin(
                 kinds::SCENE_LOAD,
                 Subject::World,
-                Action::DEADLINE_TICKS as f64
+                Action::DEADLINE_S
             ),
             Action::HoldWorld
         );
@@ -687,7 +713,7 @@ mod tests {
             Action::builtin(
                 kinds::PROGRAM_COMPILE,
                 Subject::Entity(e),
-                Action::DEADLINE_TICKS as f64
+                Action::DEADLINE_S
             ),
             Action::HoldEntity
         );
@@ -703,7 +729,7 @@ mod tests {
         );
         app.world_mut().resource_mut::<Time<Fixed>>().advance_by(
             std::time::Duration::from_secs_f64(
-                Action::DEADLINE_TICKS as f64 / lunco_core_runtime::DEFAULT_SIMULATION_HZ,
+                Action::DEADLINE_S,
             ),
         );
 
@@ -726,6 +752,46 @@ mod tests {
                 .expect("the failed ticket remains visible")
                 .action,
             Action::HoldWorld
+        );
+    }
+
+    /// A failed program is a settled fact the policy acts on, not an open wait:
+    /// past the deadline it raises no leaked-ticket fault, and a best-effort
+    /// setting keeps the world running.
+    #[test]
+    fn a_failed_program_past_the_deadline_keeps_its_policy_action() {
+        let mut app = app();
+        app.insert_resource(ReadinessSettings {
+            ignore_failed_models: true,
+        });
+        let e = app.world_mut().spawn_empty().id();
+        app.world_mut().resource_mut::<ReadinessRegistry>().begin(
+            Subject::Entity(e),
+            kinds::PROGRAM_FAILED,
+            "Guidance.mo failed: USD input `throttle` has no checked Modelica input",
+        );
+        app.world_mut()
+            .resource_mut::<Time<Fixed>>()
+            .advance_by(std::time::Duration::from_secs_f64(Action::DEADLINE_S));
+
+        app.update();
+
+        assert!(
+            app.world()
+                .resource::<lunco_core::RuntimeFaults>()
+                .first
+                .is_none(),
+            "a failed program must not be reported as a leaked readiness ticket"
+        );
+        assert!(!app.world().resource::<ReadinessState>().world_hold);
+        assert_eq!(
+            app.world()
+                .resource::<ReadinessRegistry>()
+                .pending()
+                .next()
+                .expect("the failure stays listed")
+                .action,
+            Action::Proceed
         );
     }
 

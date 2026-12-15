@@ -6,7 +6,7 @@ import argparse
 import os
 from pathlib import Path
 
-from runtime import BINARY, ROOT, ProductionSession
+from runtime import BINARY, ProductionSession
 
 
 def main():
@@ -21,8 +21,6 @@ def main():
                            expected_exit_code=1,
                            extra_args=('--scene', scene, '--threads', '1'), log_path=args.log) as session:
         pid = session.process.pid
-        if Path(f'/proc/{pid}/cwd').resolve() != ROOT or Path(f'/proc/{pid}/exe').resolve() != BINARY.resolve():
-            raise RuntimeError('owned runtime does not match the source checkout and binary')
         print(f'OWNED pid={pid} port={args.port} binary={BINARY}', flush=True)
         session.process.wait(timeout=450)
     output = args.log.read_text()

@@ -1,0 +1,45 @@
+/*
+ * Light variant (Catppuccin Latte), layered over system.css: the palette plus
+ * the tokens whose palette step differs on a light background.
+ */
+:root {
+  --palette-rosewater: #dc8a78;
+  --palette-flamingo: #dd7878;
+  --palette-pink: #ea76cb;
+  --palette-mauve: #8839ef;
+  --palette-red: #d20f39;
+  --palette-maroon: #e64553;
+  --palette-peach: #fe640b;
+  --palette-yellow: #df8e1d;
+  --palette-green: #40a02b;
+  --palette-teal: #179299;
+  --palette-sky: #04a5e5;
+  --palette-sapphire: #209fb5;
+  --palette-blue: #1e66f5;
+  --palette-lavender: #7287fd;
+  --palette-text: #4c4f69;
+  --palette-subtext1: #5c5f77;
+  --palette-subtext0: #6c6f85;
+  --palette-overlay2: #7c7f93;
+  --palette-overlay1: #8c8fa1;
+  --palette-overlay0: #9ca0b0;
+  --palette-surface2: #acb0be;
+  --palette-surface1: #bcc0cc;
+  --palette-surface0: #ccd0da;
+  --palette-base: #eff1f5;
+  --palette-mantle: #e6e9ef;
+  --palette-crust: #dce0e8;
+
+  --surface-raised: var(--palette-base);
+  --surface-sunken: var(--palette-surface0);
+  --surface-raised-border: var(--palette-overlay0);
+  --scrim: rgb(0 0 0 / 37.65%);
+  --overlay-backdrop: color-mix(in srgb, var(--palette-crust) 92.16%, transparent);
+  --alert-backdrop: color-mix(in srgb, color-mix(in srgb, var(--palette-mantle) 88%, var(--palette-red)) 94.9%, transparent);
+  --widget-text: var(--palette-text);
+  --widget-text-inactive: var(--palette-subtext1);
+  --widget-hovered-fill: var(--palette-surface0);
+  --widget-active-fill: var(--palette-surface1);
+  --widget-border: var(--palette-overlay0);
+  --modelica-icon-remap: none;
+}

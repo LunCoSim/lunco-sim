@@ -22,7 +22,18 @@
 //! window changes size only from a descendant tagged
 //! `tag:ui_resize_handle="true"`.
 mod accessibility;
+mod chart;
+mod choice;
+mod diagnostics;
 mod select;
+mod table;
+mod ui_probe;
+mod values;
+pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDiagnostics};
+pub use values::{
+    ClearRuntimeUiValues, InspectRuntimeUiValues, RuntimeUiValue, RuntimeUiValues,
+    SetRuntimeUiValues,
+};
 
 use bevy::ecs::entity::EntityHashSet;
 use bevy::input::mouse::MouseScrollPixelsPerLine;
@@ -31,7 +42,7 @@ use bevy::picking::events::{PointerClick, PointerDrag, PointerScroll};
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
-use bevy::text::{EditableText, EditableTextFilter, EditableTextSystems};
+use bevy::text::{EditableText, EditableTextFilter, EditableTextSystems, RemSize};
 use bevy::ui::picking_backend::{UiPickingCamera, UiPickingSettings};
 use bevy::window::PrimaryWindow;
 use bevy_egui::{PrimaryEguiContext, egui};
@@ -592,6 +603,7 @@ fn on_set_runtime_ui_form_values(
     workspace: Option<Res<WorkspaceResource>>,
     mut forms: ResMut<RuntimeUiForms>,
     mut exposures: Option<ResMut<EngineExposures>>,
+    diagnostics: Option<ResMut<RuntimeUiDiagnostics>>,
 ) -> Result<Ack, String> {
     let owner = workspace
         .as_deref()
@@ -621,6 +633,12 @@ fn on_set_runtime_ui_form_values(
     let form = forms.forms.entry(event.form_id.clone()).or_default();
     form.pending_fields.extend(event.values.keys().cloned());
     form.values.extend(event.values.clone());
+    if let Some(mut diagnostics) = diagnostics {
+        diagnostics.resolve_subject(
+            RuntimeUiDiagnosticKind::FormMissing,
+            &format!("form:{}", event.form_id),
+        );
+    }
     Ok(Ack::new(OpId::new()))
 }
 
@@ -632,13 +650,14 @@ fn on_set_runtime_ui_data_source(
     manifest_state: Option<Res<RuntimeUiManifestState>>,
     mut forms: ResMut<RuntimeUiForms>,
     mut exposures: Option<ResMut<EngineExposures>>,
+    diagnostics: Option<ResMut<RuntimeUiDiagnostics>>,
 ) -> Result<Ack, String> {
     let active_twin = workspace
         .as_deref()
         .and_then(|workspace| workspace.active_twin)
         .ok_or_else(|| "SetRuntimeUiDataSource requires an active Twin".to_owned())?;
     let event = trigger.event();
-    publish_runtime_ui_data_source(
+    let result = publish_runtime_ui_data_source(
         active_twin,
         &event.namespace,
         &event.source,
@@ -647,7 +666,40 @@ fn on_set_runtime_ui_data_source(
         manifest_state.as_deref(),
         &mut forms,
         exposures.as_deref_mut(),
-    )
+    );
+    // A rejected publication is also shown where an author looks: the
+    // surface's diagnostics, until the source is published within its limits.
+    let surface = manifest_state.as_deref().and_then(|state| {
+        state
+            .manifest()
+            .into_iter()
+            .flat_map(|manifest| &manifest.surfaces)
+            .find(|surface| {
+                surface.namespace == event.namespace
+                    && surface
+                        .data_sources
+                        .iter()
+                        .any(|source| source.source == event.source)
+            })
+            .map(|surface| (surface.id.clone(), surface.source.clone()))
+    });
+    if let (Some(mut diagnostics), Some((surface, file))) = (diagnostics, surface) {
+        let subject = format!("data:{}", event.source);
+        match &result {
+            Ok(_) => diagnostics.resolve(&surface, RuntimeUiDiagnosticKind::DataRejected, &subject),
+            Err(error) => diagnostics.report(RuntimeUiDiagnostic {
+                surface,
+                kind: RuntimeUiDiagnosticKind::DataRejected,
+                file,
+                subject,
+                reason: format!(
+                    "data source `{}` was not published and keeps its previous rows: {error}",
+                    event.source
+                ),
+            }),
+        }
+    }
+    result
 }
 
 fn publish_runtime_ui_data_source(
@@ -898,6 +950,7 @@ fn on_runtime_ui_form_owner_closed(
 }
 
 fn attach_runtime_ui_text_inputs(
+    theme: Option<Res<lunco_theme::Theme>>,
     mut commands: Commands,
     candidates: Query<
         (Entity, &Tags, Option<&Text>, Option<&TemplateProperties>),
@@ -974,28 +1027,31 @@ fn attach_runtime_ui_text_inputs(
             bevy_ui_widgets::SelectAllOnFocus,
             editable,
             bevy::text::TextCursorStyle {
-                color: Color::srgb(0.44, 0.85, 0.77),
+                color: bevy_color(theme.as_deref().map_or_else(
+                    || lunco_theme::Theme::default().tokens.accent,
+                    |t| t.tokens.accent,
+                )),
                 ..default()
             },
             Pickable::default(),
         ));
+        // Pointer focus only lands on a `TabIndex` target, so every input has
+        // one; `tag:ui_tab_index` orders it among the surface's controls.
         let tab_index = tags
             .get("ui_tab_index")
             .and_then(|value| value.parse::<i32>().ok());
-        if let Some(tab_index) = tab_index {
-            entity_commands.insert(bevy::input_focus::tab_navigation::TabIndex(tab_index));
-        }
+        entity_commands.insert(bevy::input_focus::tab_navigation::TabIndex(
+            tab_index.unwrap_or(0),
+        ));
         if kind == "number" {
             entity_commands.insert(EditableTextFilter::new(|character| {
                 character.is_ascii_digit() || matches!(character, '.' | '-')
             }));
         }
         drop(entity_commands);
-        if tab_index.is_some() {
-            commands
-                .entity(surface_root)
-                .insert(bevy::input_focus::tab_navigation::TabGroup::default());
-        }
+        commands
+            .entity(surface_root)
+            .insert(bevy::input_focus::tab_navigation::TabGroup::default());
     }
 }
 
@@ -1394,6 +1450,13 @@ pub struct RuntimeUiSurfaceDefinition {
     /// action dispatch. The runtime does not know what the options represent.
     #[serde(default)]
     pub dropdowns: Vec<RuntimeUiDropdownDefinition>,
+    /// Signal charts; a `<chart tag:ui_chart="id">` element draws each one.
+    #[serde(default)]
+    pub charts: Vec<RuntimeUiChartDefinition>,
+    /// Tables over the surface's data sources; a `<table tag:ui_table="id">`
+    /// element draws each one.
+    #[serde(default)]
+    pub tables: Vec<RuntimeUiTableDefinition>,
     /// Compose one authored page at a time inside this stable surface root.
     /// The shell template owns the tab controls and must include a node with
     /// `id` equal to `workspace.host`; each page remains a separate Twin HTML
@@ -1417,6 +1480,13 @@ pub struct RuntimeUiSurfaceDefinition {
     /// Essential workflow overlays can explicitly opt out.
     #[serde(default = "default_user_dismissible")]
     pub user_dismissible: bool,
+    /// Manifest file that declared this surface, named by diagnostics.
+    #[serde(skip)]
+    pub source: String,
+    /// Declared by the selected Twin's manifest layer rather than the
+    /// application manifest.
+    #[serde(skip)]
+    pub twin_authored: bool,
     /// A modal surface owns the full window while visible and may provide an
     /// authored semantic dismissal action for Escape.
     #[serde(default)]
@@ -1446,13 +1516,96 @@ pub struct RuntimeUiSurfaceDefinition {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeUiBindingDefinition {
+    /// Property of the surface's exposure namespace. Exactly one of `source`
+    /// and `port` is authored.
+    #[serde(default)]
     pub source: String,
+    /// Read the value straight from a port instead of a projected property.
+    #[serde(default)]
+    pub port: Option<RuntimeUiPortBinding>,
     /// Project this authored presentation value into a CSS custom property.
     /// Text-only template values must not enter the CSS token stream.
     #[serde(default)]
     pub css: bool,
     #[serde(default)]
     pub map: HashMap<String, String>,
+}
+
+/// A binding that reads one port of one prim. The application's port reader
+/// publishes it once per simulation tick, formatted, with the unit from the
+/// port's metadata; no projection policy or display model is needed.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiPortBinding {
+    /// USD prim path of the entity that owns the port.
+    pub prim: String,
+    /// Port name, as `ListPorts` reports it.
+    pub name: String,
+    /// Fixed number of decimals; omitted prints the shortest exact form.
+    #[serde(default)]
+    pub decimals: Option<u8>,
+    /// Append the port's unit. Defaults to true.
+    #[serde(default = "default_true")]
+    pub unit: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl RuntimeUiBindingDefinition {
+    /// The exposure property this binding reads: its `source`, or the
+    /// property its port readout is published to.
+    pub fn source_key(&self) -> std::borrow::Cow<'_, str> {
+        match &self.port {
+            Some(port) => format!(
+                "port:{}#{}:{}:{}",
+                port.prim,
+                port.name,
+                port.decimals
+                    .map_or_else(|| "-".to_owned(), |d| d.to_string()),
+                port.unit
+            )
+            .into(),
+            None => self.source.as_str().into(),
+        }
+    }
+
+    /// The port readout this binding needs, published to `namespace`.
+    pub fn port_readout(&self, namespace: &str) -> Option<lunco_exposure_core::PortReadoutRequest> {
+        let port = self.port.as_ref()?;
+        Some(lunco_exposure_core::PortReadoutRequest {
+            namespace: namespace.to_owned(),
+            property: self.source_key().into_owned(),
+            prim: port.prim.clone(),
+            port: port.name.clone(),
+            decimals: port.decimals,
+            unit: port.unit,
+        })
+    }
+}
+
+/// A binding names exactly one source: a namespace property or a port.
+fn validate_binding_source(
+    label: &str,
+    binding: &RuntimeUiBindingDefinition,
+) -> Result<(), String> {
+    match &binding.port {
+        None => require_non_empty(&format!("{label} source"), &binding.source),
+        Some(_) if !binding.source.is_empty() => Err(format!(
+            "{label} names both `source` `{}` and a `port`; keep one",
+            binding.source
+        )),
+        Some(port) => {
+            if !port.prim.starts_with('/') {
+                return Err(format!(
+                    "{label} port prim `{}` must be an absolute USD prim path",
+                    port.prim
+                ));
+            }
+            require_non_empty(&format!("{label} port name"), &port.name)
+        }
+    }
 }
 
 /// Twin-authored pages composed inside one persistent runtime UI surface.
@@ -1527,6 +1680,79 @@ pub struct RuntimeUiCollectionDefinition {
 pub struct RuntimeUiDataSourceDefinition {
     pub source: String,
     pub key: String,
+}
+
+/// A chart of recent signal history, drawn by `<chart tag:ui_chart="id">`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartDefinition {
+    pub id: String,
+    /// Seconds of simulation time shown, ending at the newest sample.
+    pub window_s: f64,
+    /// One to four series; they share the chart's unit.
+    pub series: Vec<RuntimeUiChartSeriesDefinition>,
+    /// A horizontal line at a fixed value, in the series' unit.
+    #[serde(default)]
+    pub reference: Option<RuntimeUiChartReference>,
+    /// Telemetry event names drawn as vertical markers when they occur.
+    #[serde(default)]
+    pub markers: Vec<String>,
+    /// Fixed axis limits; omitted limits follow the visible data.
+    #[serde(default)]
+    pub y_min: Option<f64>,
+    #[serde(default)]
+    pub y_max: Option<f64>,
+}
+
+/// One charted signal: the prim that records it and its signal path.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartSeriesDefinition {
+    pub prim: String,
+    pub signal: String,
+    pub label: String,
+    /// Theme colour: `accent`, `ok`, `caution`, `danger`, `text` or `muted`.
+    /// Omitted, series take `accent`, `ok`, `caution` and `danger` in order.
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// A table of one data source's rows, drawn by `<table tag:ui_table="id">`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiTableDefinition {
+    pub id: String,
+    /// One of the surface's `data_sources`.
+    pub source: String,
+    pub columns: Vec<RuntimeUiTableColumn>,
+    /// Text shown while the source has no rows.
+    pub empty: String,
+    /// Action emitted when a row is pressed or activated from the keyboard,
+    /// with the row's `key` and the table id as parameters.
+    #[serde(default)]
+    pub row_action: Option<String>,
+}
+
+/// One table column: the row field it shows and its header.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiTableColumn {
+    pub field: String,
+    pub header: String,
+    /// `px`, `rem` or `%`; omitted columns share the remaining width.
+    #[serde(default)]
+    pub width: Option<String>,
+    /// `start` (default), `center` or `end`.
+    #[serde(default)]
+    pub align: Option<String>,
+}
+
+/// A labelled horizontal reference line.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartReference {
+    pub value: f64,
+    pub label: String,
 }
 
 /// Generic dropdown mechanics for an authored runtime surface.
@@ -1625,12 +1851,14 @@ impl RuntimeUiManifest {
                     surface.id
                 ));
             }
+            let mut surface = surface.clone();
+            surface.twin_authored = true;
             if let Some(existing) = self.surfaces.iter_mut().find(|s| s.id == surface.id) {
                 let built_in = existing.built_in_hud;
-                *existing = surface.clone();
+                *existing = surface;
                 existing.built_in_hud = built_in;
             } else {
-                self.surfaces.push(surface.clone());
+                self.surfaces.push(surface);
             }
         }
         self.validate()
@@ -1729,9 +1957,11 @@ impl RuntimeUiManifest {
                     || !surface.collections.is_empty()
                     || !surface.data_sources.is_empty()
                     || !surface.dropdowns.is_empty()
+                    || !surface.charts.is_empty()
+                    || !surface.tables.is_empty()
                 {
                     return Err(format!(
-                        "workspace `{}` must declare bindings, collections, data sources, and dropdowns on its pages",
+                        "workspace `{}` must declare bindings, collections, data sources, and dropdowns on its pages; charts and tables belong to a surface without a workspace",
                         surface.id
                     ));
                 }
@@ -1810,7 +2040,7 @@ impl RuntimeUiManifest {
                     }
                     for (target, binding) in &page.bindings {
                         require_non_empty("workspace page binding target", target)?;
-                        require_non_empty("workspace page binding source", &binding.source)?;
+                        validate_binding_source("workspace page binding", binding)?;
                         for (source_value, rendered_value) in &binding.map {
                             require_non_empty("workspace page binding map key", source_value)?;
                             require_non_empty("workspace page binding map value", rendered_value)?;
@@ -2001,7 +2231,7 @@ impl RuntimeUiManifest {
 
             for (target, binding) in &surface.bindings {
                 require_non_empty("binding target", target)?;
-                require_non_empty("binding source", &binding.source)?;
+                validate_binding_source("binding", binding)?;
                 for (source_value, rendered_value) in &binding.map {
                     require_non_empty("binding map key", source_value)?;
                     require_non_empty("binding map value", rendered_value)?;
@@ -2041,6 +2271,8 @@ impl RuntimeUiManifest {
                     ));
                 }
             }
+            chart::validate_charts(&surface.id, &surface.charts)?;
+            table::validate_tables(surface)?;
             let mut dropdown_ids = HashSet::new();
             let mut dropdown_sources = HashSet::new();
             for dropdown in &surface.dropdowns {
@@ -2233,6 +2465,12 @@ impl Plugin for RuntimeUiPlugin {
         app.world_mut()
             .resource_mut::<UiPickingSettings>()
             .require_markers = true;
+        // Twins are checked for misspelled settings only after this owner
+        // has published the keys their runtime UI manifests read.
+        app.init_resource::<lunco_workspace::settings_check::TwinSettingDeclarations>();
+        app.world_mut()
+            .resource_mut::<lunco_workspace::settings_check::TwinSettingDeclarations>()
+            .expect_provider(TWIN_SETTINGS_PROVIDER);
         // The operator's interface scale reaches Bevy UI as `UiScale` before
         // any placement or layout of this frame reads it.
         app.add_systems(PreUpdate, sync_ui_scale_from_interface_scale);
@@ -2284,6 +2522,13 @@ impl Plugin for RuntimeUiPlugin {
             });
         accessibility::install(app);
         select::install(app);
+        choice::install(app);
+        ui_probe::install(app);
+        values::install(app);
+        chart::install(app);
+        table::install(app);
+        app.init_resource::<RemSize>()
+            .add_systems(Update, sync_runtime_rem_size);
         app.add_systems(Startup, register_runtime_hud_menu)
             .add_observer(set_runtime_hud_visibility)
             .add_observer(set_all_runtime_hud_visibility)
@@ -2296,6 +2541,24 @@ impl Plugin for RuntimeUiPlugin {
             .init_resource::<RuntimeUiCaptureState>()
             .init_resource::<RuntimeUiGates>()
             .init_resource::<RuntimeUiCursorMirror>()
+            .init_scene_resource::<RuntimeUiDiagnostics>()
+            .init_resource::<lunco_exposure_core::PortReadouts>()
+            .init_resource::<diagnostics::RuntimeUiPortReadoutOwners>()
+            .add_systems(
+                Update,
+                (
+                    diagnostics::reconcile_runtime_ui_surface_diagnostics
+                        .after(sync_runtime_ui_manifest),
+                    diagnostics::report_runtime_ui_asset_failures,
+                    diagnostics::sync_runtime_ui_port_readouts.after(sync_runtime_ui_manifest),
+                    diagnostics::publish_runtime_ui_diagnostics
+                        .after(diagnostics::sync_runtime_ui_port_readouts)
+                        .after(diagnostics::reconcile_runtime_ui_surface_diagnostics)
+                        .after(diagnostics::report_runtime_ui_asset_failures)
+                        .after(apply_runtime_ui_exposures)
+                        .after(reconcile_runtime_ui_collections),
+                ),
+            )
             .add_systems(
                 PreUpdate,
                 (
@@ -2375,7 +2638,7 @@ impl Plugin for RuntimeUiPlugin {
                         .before(hand_runtime_ui_styling_to_flair)
                         .before(bevy_hui::HuiSystems::Style),
                     register_runtime_ui_input_regions.after(apply_runtime_ui_exposures),
-                    sync_runtime_ui_scrollbar_theme,
+                    sync_runtime_ui_theme_colors,
                     dismiss_runtime_ui,
                 )
                     .in_set(lunco_core::RuntimeCycleSet::Ui),
@@ -2400,6 +2663,9 @@ impl Plugin for RuntimeUiPlugin {
                         .after(sync_runtime_ui_collection_scroll_areas),
                     report_runtime_ui_readiness
                         .after(update_runtime_ui_recording_contract)
+                        .after(apply_runtime_ui_placement_after_style)
+                        .after(bevy::ui::UiSystems::PostLayout),
+                    report_runtime_ui_mount_readiness
                         .after(apply_runtime_ui_placement_after_style)
                         .after(bevy::ui::UiSystems::PostLayout),
                 )
@@ -2844,13 +3110,34 @@ impl RuntimeUiManifestState {
             .map(Option::flatten)
     }
 
+    /// Whether a workspace surface or page of the composed manifest uses
+    /// `namespace`; `None` before any manifest layer is known.
+    fn declares_namespace(
+        &self,
+        selected: Option<TwinId>,
+        namespace: &str,
+    ) -> Result<Option<bool>, String> {
+        self.resolve_manifest(selected, |manifest| {
+            manifest.surfaces.iter().any(|surface| {
+                surface.owner == RuntimeUiSurfaceOwner::Workspace
+                    && (surface.namespace == namespace
+                        || surface.workspace.as_ref().is_some_and(|workspace| {
+                            workspace
+                                .pages
+                                .iter()
+                                .any(|page| page.namespace == namespace)
+                        }))
+            })
+        })
+    }
+
     fn find_data_source(
         &self,
         selected: Option<TwinId>,
         namespace: &str,
         source: &str,
     ) -> Result<Option<Option<String>>, String> {
-        let resolve = |manifest: &RuntimeUiManifest| {
+        self.resolve_manifest(selected, |manifest| {
             manifest.surfaces.iter().find_map(|surface| {
                 if surface.owner != RuntimeUiSurfaceOwner::Workspace {
                     return None;
@@ -2889,14 +3176,23 @@ impl RuntimeUiManifestState {
                     })
                 })
             })
-        };
+        })
+    }
+
+    /// Answer `resolve` from the manifest composed for `selected`: the mounted
+    /// one, or for early Twin publication the same composition as retained
+    /// roots. `None` while no layer for it is known.
+    fn resolve_manifest<T>(
+        &self,
+        selected: Option<TwinId>,
+        resolve: impl Fn(&RuntimeUiManifest) -> T,
+    ) -> Result<Option<T>, String> {
         if self.selected == selected
             && let Some(manifest) = &self.manifest
         {
             return Ok(Some(resolve(manifest)));
         }
 
-        // Early Twin publication uses the same composition as retained roots.
         let app = self.scopes.get(&None);
         if app.is_none() && !selected.is_some_and(|id| self.scopes.contains_key(&Some(id))) {
             return Ok(None);
@@ -3066,6 +3362,8 @@ struct ResolvedRuntimeUiPlacement {
 #[derive(Component, Debug)]
 pub struct RuntimeUiSurface {
     layout_id: String,
+    /// Manifest file that declared the surface, named by diagnostics.
+    source: String,
     namespace: String,
     /// The manifest namespace is replaced by the selected page namespace while
     /// a composed workspace is mounted. `layout_id` remains the one stable
@@ -3163,7 +3461,8 @@ impl RuntimeUiSurface {
                         None => Handle::default(),
                     };
                     let stylesheet = match server {
-                        Some(server) => server.load(
+                        Some(server) => load_runtime_ui_stylesheet(
+                            server,
                             lunco_assets_core::asset_path::load_asset_path(
                                 &page.stylesheet,
                                 None,
@@ -3210,6 +3509,7 @@ impl RuntimeUiSurface {
         collections.extend(base_collections.iter().cloned());
         Ok(Self {
             layout_id: definition.id.clone(),
+            source: definition.source.clone(),
             namespace: initial_namespace.unwrap_or_else(|| definition.namespace.clone()),
             active_workspace_page: initial_page_id,
             workspace: workspace_runtime.take(),
@@ -3582,6 +3882,59 @@ fn runtime_ui_recording_context(time: &Time<Real>) -> lunco_core::RuntimeExecuti
     }
 }
 
+/// Label of the runtime UI item in presentation readiness.
+const RUNTIME_UI_READINESS_LABEL: &str = "runtime UI";
+
+/// Report visible runtime UI surfaces that are not yet mounted and laid out as
+/// a presentation-readiness fact. The mount pass mounts every surface whose
+/// exposure is visible and which its setting, gates and placement allow, so an
+/// unmounted surface is one presentation does not want now. A mounted surface
+/// counts while the presentation system shows it and it has no layout yet.
+fn report_runtime_ui_mount_readiness(
+    manifest_state: Res<RuntimeUiManifestState>,
+    exposures: Res<EngineExposures>,
+    roots: Query<(&RuntimeUiSurface, &Visibility, Option<&ComputedNode>)>,
+    readiness: Option<ResMut<lunco_readiness::presentation::PresentationReadiness>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
+) {
+    use lunco_readiness::presentation::kinds::UI_MOUNT;
+    let Some(mut readiness) = readiness else {
+        return;
+    };
+    let mut waiting = Vec::new();
+    if manifest_state.rebuild_pending {
+        waiting.push("applying the runtime UI manifest".to_owned());
+    }
+    for (surface, visibility, node) in &roots {
+        let visible = exposures
+            .surfaces
+            .get(&surface.namespace)
+            .is_some_and(|exposure| exposure.visible);
+        let laid_out = node.is_some_and(|node| {
+            node.size.x.is_finite()
+                && node.size.y.is_finite()
+                && node.size.x > 0.0
+                && node.size.y > 0.0
+        });
+        if visible && surface.mounted && matches!(*visibility, Visibility::Visible) && !laid_out {
+            waiting.push(surface.layout_id.clone());
+        }
+    }
+    if waiting.is_empty() {
+        if readiness.is_pending(UI_MOUNT, RUNTIME_UI_READINESS_LABEL) {
+            readiness.resolve(UI_MOUNT, RUNTIME_UI_READINESS_LABEL);
+        }
+    } else {
+        waiting.sort();
+        readiness.report(
+            &hooks,
+            UI_MOUNT,
+            RUNTIME_UI_READINESS_LABEL,
+            &format!("not yet mounted: {}", waiting.join(", ")),
+        );
+    }
+}
+
 /// Mirror the Twin-owned recording contract onto the workbench status bus.
 ///
 /// Readiness is evaluated at the end of Bevy's UI lifecycle. The root must have
@@ -3885,6 +4238,20 @@ fn install_runtime_ui_render_readiness(app: &mut App) {
     );
 }
 
+/// Load an authored surface stylesheet so that a CSS error fails the load and
+/// becomes a surface diagnostic, rather than a partly applied style.
+fn load_runtime_ui_stylesheet(
+    server: &AssetServer,
+    path: bevy::asset::AssetPath<'static>,
+) -> Handle<StyleSheet> {
+    server
+        .load_builder()
+        .with_settings(|settings: &mut bevy_flair::parser::CssStyleLoaderSetting| {
+            settings.error_mode = bevy_flair::parser::CssStyleLoaderErrorMode::ReturnError;
+        })
+        .load(path)
+}
+
 fn spawn_runtime_ui_surface(
     commands: &mut Commands,
     definition: &RuntimeUiSurfaceDefinition,
@@ -3895,7 +4262,8 @@ fn spawn_runtime_ui_surface(
             lunco_assets_core::asset_path::load_asset_path(&definition.template, None, None, None)
                 .map_err(|error| error.to_string())?,
         );
-        let stylesheet = server.load(
+        let stylesheet = load_runtime_ui_stylesheet(
+            server,
             lunco_assets_core::asset_path::load_asset_path(
                 &definition.stylesheet,
                 None,
@@ -3926,6 +4294,7 @@ fn admit_runtime_ui_manifest(
     event: On<JsonAssetScopeChanged>,
     workspace: Option<Res<WorkspaceResource>>,
     mut state: ResMut<RuntimeUiManifestState>,
+    mut settings: ResMut<lunco_workspace::settings_check::TwinSettingDeclarations>,
 ) {
     let scope = event.event();
     if let Some(id) = scope.twin_id {
@@ -3994,11 +4363,53 @@ fn admit_runtime_ui_manifest(
         }
         Ok(selected)
     })();
+    // The Twin settings check needs the keys this manifest names.
+    match &result {
+        Ok(manifest) => settings.declare(
+            TWIN_SETTINGS_PROVIDER,
+            scope.twin_id,
+            manifest
+                .as_ref()
+                .map(manifest_setting_keys)
+                .unwrap_or_default(),
+            true,
+        ),
+        Err(_) => settings.declare(TWIN_SETTINGS_PROVIDER, scope.twin_id, Vec::new(), false),
+    }
     state.scopes.insert(scope.twin_id, result);
     state.revision += 1;
     if scope.twin_id.is_none() {
         state.application_revision = state.revision;
     }
+}
+
+/// Provider name of the runtime UI in the Twin settings check.
+const TWIN_SETTINGS_PROVIDER: &str = "runtime-ui";
+
+/// The `[settings]` keys a manifest reads: surface and page switches are
+/// booleans, a workspace page selection is text.
+fn manifest_setting_keys(
+    manifest: &RuntimeUiManifest,
+) -> Vec<(String, lunco_twin::TwinSettingKind)> {
+    use lunco_twin::TwinSettingKind::{Bool, Text};
+    let mut keys = Vec::new();
+    for surface in &manifest.surfaces {
+        keys.extend(surface.setting.iter().map(|key| (key.clone(), Bool)));
+        if let Some(workspace) = &surface.workspace {
+            keys.extend(
+                workspace
+                    .selection_setting
+                    .iter()
+                    .map(|key| (key.clone(), Text)),
+            );
+            for page in &workspace.pages {
+                keys.extend(page.setting.iter().map(|key| (key.clone(), Bool)));
+            }
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    keys
 }
 
 fn retire_runtime_ui_manifest(event: On<TwinClosed>, mut state: ResMut<RuntimeUiManifestState>) {
@@ -4135,6 +4546,10 @@ fn parse_runtime_ui_manifest(
     manifest
         .validate()
         .map_err(|error| format!("{path}: {error}"))?;
+    let mut manifest = manifest;
+    for surface in &mut manifest.surfaces {
+        surface.source = path.to_owned();
+    }
     Ok(Some(manifest))
 }
 
@@ -4146,6 +4561,7 @@ fn parse_runtime_ui_manifest(
 /// manifest before HUI builds it. This keeps HUI's private build state and all
 /// template-owned presentation components within one lifecycle.
 pub fn mount_runtime_ui_surfaces(
+    theme: Option<Res<lunco_theme::Theme>>,
     mut commands: Commands,
     manifest_state: Res<RuntimeUiManifestState>,
     server: Res<AssetServer>,
@@ -4236,7 +4652,7 @@ pub fn mount_runtime_ui_surfaces(
         commands.entity(entity).try_insert((
             HtmlNode(surface.template.clone()),
             Styled::new(surface.stylesheet.clone()),
-            InlineStyle::default(),
+            themed_inline_style(theme.as_deref()),
         ));
         surface.mounted = true;
     }
@@ -4471,6 +4887,7 @@ fn sync_runtime_ui_workspace_selection(
 /// The page entity owns the ordinary HUI template lifecycle; the draggable,
 /// resizable root and its persisted layout identity remain unchanged.
 fn mount_runtime_ui_workspace_page(
+    theme: Option<Res<lunco_theme::Theme>>,
     mut commands: Commands,
     roots: Query<(Entity, &RuntimeUiSurface, &Visibility)>,
     ids: Query<(Entity, &UiId)>,
@@ -4517,7 +4934,7 @@ fn mount_runtime_ui_workspace_page(
             Node::default(),
             HtmlNode(page.template.clone()),
             Styled::new(page.stylesheet.clone()),
-            InlineStyle::default(),
+            themed_inline_style(theme.as_deref()),
             TemplateProperties::default(),
             RuntimeUiWorkspacePageRoot {
                 owner: root,
@@ -4734,6 +5151,7 @@ fn apply_runtime_ui_exposures(
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
     theme: Option<Res<lunco_theme::Theme>>,
+    mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut roots: Query<(
         Entity,
         &mut RuntimeUiSurface,
@@ -4884,7 +5302,7 @@ fn apply_runtime_ui_exposures(
         let theme = if let Some(theme) = theme.as_deref() {
             theme
         } else {
-            default_theme = lunco_theme::Theme::dark();
+            default_theme = lunco_theme::Theme::default();
             &default_theme
         };
         apply_runtime_theme(theme, &mut style, &mut style_changed);
@@ -4904,20 +5322,40 @@ fn apply_runtime_ui_exposures(
             }
         } else {
             for (target, binding) in &surface.bindings {
-                let Some(value) = exposure.properties.get(&binding.source) else {
+                let source = binding.source_key();
+                let Some(value) = exposure.properties.get(source.as_ref()) else {
                     continue;
                 };
+                let dropped = |reason: String| RuntimeUiDiagnostic {
+                    surface: surface.layout_id.clone(),
+                    kind: RuntimeUiDiagnosticKind::ValueDropped,
+                    file: surface.source.clone(),
+                    subject: target.clone(),
+                    reason,
+                };
                 let Some(source_value) = value.scalar_render() else {
+                    diagnostics.report(dropped(format!(
+                        "binding `{target}` reads `{source}`, a {}; bind a scalar value",
+                        diagnostics::value_shape(value)
+                    )));
                     continue;
                 };
                 let rendered = if binding.map.is_empty() {
                     source_value
                 } else {
                     let Some(mapped) = binding.map.get(&source_value) else {
+                        diagnostics.report(dropped(format!(
+                            "binding `{target}` has no map entry for `{source_value}` from `{source}`"
+                        )));
                         continue;
                     };
                     mapped.clone()
                 };
+                diagnostics.resolve(
+                    &surface.layout_id,
+                    RuntimeUiDiagnosticKind::ValueDropped,
+                    target,
+                );
                 apply_runtime_ui_property(
                     target,
                     rendered,
@@ -4964,6 +5402,7 @@ fn reconcile_runtime_ui_collections(
     scrollbars: Query<(), With<bevy_ui_widgets::Scrollbar>>,
     host_children: Query<&Children>,
     theme: Option<Res<lunco_theme::Theme>>,
+    mut diagnostics: ResMut<RuntimeUiDiagnostics>,
 ) {
     let collections_belong_to_active_twin = forms.owner_twin_id
         == workspace
@@ -5053,12 +5492,17 @@ fn reconcile_runtime_ui_collections(
             let exposed_values = match exposure.properties.get(&collection.source) {
                 Some(lunco_exposure_core::ExposureValue::Array(values)) => Some(values.as_slice()),
                 Some(value) => {
-                    warn!(
-                        surface = surface.namespace,
-                        source = collection.source,
-                        value = ?value,
-                        "[runtime-ui] collection source is not an array"
-                    );
+                    diagnostics.report(RuntimeUiDiagnostic {
+                        surface: surface.layout_id.clone(),
+                        kind: RuntimeUiDiagnosticKind::ValueDropped,
+                        file: surface.source.clone(),
+                        subject: format!("collection:{}", collection.source),
+                        reason: format!(
+                            "collection `{}` reads a {}, not a list of rows",
+                            collection.source,
+                            diagnostics::value_shape(value)
+                        ),
+                    });
                     None
                 }
                 None => None,
@@ -5081,13 +5525,24 @@ fn reconcile_runtime_ui_collections(
             let mut ordered = Vec::with_capacity(values.len());
             let mut seen = HashSet::new();
             let mut added_row = false;
+            let mut dropped = Vec::new();
             for value in values {
-                let Some(fields) = collection_item_fields(value, &collection.key) else {
-                    warn!(
-                        surface = surface.namespace,
-                        source = collection.source,
-                        "[runtime-ui] collection item is not a keyed record; skipped"
+                if let ExposureValue::Map(fields) = value {
+                    dropped.extend(
+                        fields
+                            .iter()
+                            .filter(|(_, field)| field.scalar_render().is_none())
+                            .map(|(name, field)| {
+                                format!("`{name}` ({})", diagnostics::value_shape(field))
+                            }),
                     );
+                }
+                let Some(fields) = collection_item_fields(value, &collection.key) else {
+                    dropped.push(format!(
+                        "a {} row without a non-empty `{}` key",
+                        diagnostics::value_shape(value),
+                        collection.key
+                    ));
                     continue;
                 };
                 let Some(key) = fields
@@ -5189,6 +5644,28 @@ fn reconcile_runtime_ui_collections(
                 }
                 ordered.push(entity);
             }
+            let subject = format!("collection:{}", collection.source);
+            if dropped.is_empty() {
+                diagnostics.resolve(
+                    &surface.layout_id,
+                    RuntimeUiDiagnosticKind::ValueDropped,
+                    &subject,
+                );
+            } else {
+                dropped.sort();
+                dropped.dedup();
+                diagnostics.report(RuntimeUiDiagnostic {
+                    surface: surface.layout_id.clone(),
+                    kind: RuntimeUiDiagnosticKind::ValueDropped,
+                    file: surface.source.clone(),
+                    subject,
+                    reason: format!(
+                        "collection `{}` rows dropped non-scalar values: {}",
+                        collection.source,
+                        dropped.join(", ")
+                    ),
+                });
+            }
 
             if has_snapshot && !initial_snapshot_applied {
                 commands
@@ -5226,10 +5703,15 @@ fn reconcile_runtime_ui_collections(
     }
 }
 
-/// Native thumb styling follows the same application theme as authored CSS.
-fn sync_runtime_ui_scrollbar_theme(
+fn bevy_color(color: egui::Color32) -> Color {
+    Color::srgba_u8(color.r(), color.g(), color.b(), color.a())
+}
+
+/// Native thumb and caret styling follow the same theme as authored CSS.
+fn sync_runtime_ui_theme_colors(
     theme: Option<Res<lunco_theme::Theme>>,
     mut thumbs: Query<&mut BackgroundColor, With<RuntimeUiScrollbarThumb>>,
+    mut carets: Query<&mut bevy::text::TextCursorStyle, With<RuntimeUiTextInput>>,
 ) {
     let Some(theme) = theme else {
         return;
@@ -5237,9 +5719,12 @@ fn sync_runtime_ui_scrollbar_theme(
     if !theme.is_changed() {
         return;
     }
-    let color = theme.tokens.accent;
+    let color = bevy_color(theme.tokens.accent);
     for mut background in &mut thumbs {
-        background.0 = Color::srgba_u8(color.r(), color.g(), color.b(), color.a());
+        background.0 = color;
+    }
+    for mut caret in &mut carets {
+        caret.color = color;
     }
 }
 
@@ -5260,6 +5745,23 @@ pub fn collection_item_fields(
         .then_some(fields)
 }
 
+/// The inline style a retained root mounts with: every theme variable its
+/// stylesheets read.
+fn themed_inline_style(theme: Option<&lunco_theme::Theme>) -> InlineStyle {
+    let mut style = InlineStyle::default();
+    let mut changed = false;
+    let default_theme;
+    let theme = match theme {
+        Some(theme) => theme,
+        None => {
+            default_theme = lunco_theme::Theme::default();
+            &default_theme
+        }
+    };
+    apply_runtime_theme(theme, &mut style, &mut changed);
+    style
+}
+
 fn apply_runtime_theme(theme: &lunco_theme::Theme, style: &mut InlineStyle, changed: &mut bool) {
     let tokens = &theme.tokens;
     let values = [
@@ -5276,12 +5778,56 @@ fn apply_runtime_theme(theme: &lunco_theme::Theme, style: &mut InlineStyle, chan
         ("--caution-color", css_color(tokens.warning)),
         ("--warm-color", css_color(tokens.warning)),
         ("--danger-color", css_color(tokens.error)),
+        ("--highlight-color", css_color(tokens.selection_fill)),
     ];
-    for (name, value) in values {
+    let spacing = &theme.spacing;
+    let rounding = &theme.rounding;
+    let typography = &theme.typography;
+    let sizes = [
+        ("--space-item", spacing.item_spacing),
+        ("--space-panel", spacing.window_padding),
+        ("--button-padding-x", spacing.button_padding.x),
+        ("--button-padding-y", spacing.button_padding.y),
+        ("--radius-window", rounding.window),
+        ("--radius-button", rounding.button),
+        ("--radius-panel", rounding.panel),
+        ("--font-display", typography.display),
+        ("--font-title", typography.title),
+        ("--font-section", typography.section),
+        ("--font-body", typography.body),
+        ("--font-button", typography.button),
+        ("--font-label", typography.label),
+        ("--font-tree", typography.tree),
+        ("--font-caption", typography.caption),
+        ("--font-dense", typography.dense_data),
+        ("--font-dense-code", typography.dense_code),
+        ("--font-code", typography.code),
+    ]
+    .map(|(name, size)| (name, format!("{size}px")));
+    for (name, value) in values.into_iter().chain(sizes) {
         if style.get(name) != Some(value.as_str()) {
             style.set(name, value);
             *changed = true;
         }
+    }
+}
+
+/// `rem` in every runtime stylesheet is the theme's body text size, so a
+/// surface sized in `rem` follows the theme's type scale.
+fn sync_runtime_rem_size(theme: Option<Res<lunco_theme::Theme>>, mut rem: ResMut<RemSize>) {
+    let Some(theme) = theme.filter(|theme| theme.is_changed()) else {
+        return;
+    };
+    let body = theme.typography.body;
+    if !(body.is_finite() && body > 0.0) {
+        warn!(
+            "[runtime-ui] the theme's body text size {body} is not a positive size; rem keeps {}px",
+            rem.0
+        );
+        return;
+    }
+    if rem.0 != body {
+        rem.0 = body;
     }
 }
 
@@ -5392,7 +5938,8 @@ fn apply_runtime_ui_workspace_page_exposures(
     )>,
 ) {
     for (entity, mut page, properties, existing_style) in &mut pages {
-        if page.applied_revision == Some(exposures.revision) {
+        let theme_changed = theme.as_ref().is_some_and(|theme| theme.is_changed());
+        if page.applied_revision == Some(exposures.revision) && !theme_changed {
             continue;
         }
         let Some(exposure) = exposures.surfaces.get(&page.namespace) else {
@@ -5408,7 +5955,7 @@ fn apply_runtime_ui_workspace_page_exposures(
         let theme = if let Some(theme) = theme.as_deref() {
             theme
         } else {
-            default_theme = lunco_theme::Theme::dark();
+            default_theme = lunco_theme::Theme::default();
             &default_theme
         };
         apply_runtime_theme(theme, &mut style, &mut style_changed);
@@ -5428,7 +5975,7 @@ fn apply_runtime_ui_workspace_page_exposures(
             }
         } else {
             for (target, binding) in &page.bindings {
-                let Some(value) = exposure.properties.get(&binding.source) else {
+                let Some(value) = exposure.properties.get(binding.source_key().as_ref()) else {
                     continue;
                 };
                 let Some(source_value) = value.scalar_render() else {
@@ -6098,6 +6645,34 @@ fn register_runtime_ui_form_commands(app: &mut App) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn theme_sizes_reach_the_surface_style_and_rem() {
+        use super::*;
+
+        let mut theme = lunco_theme::Theme::default();
+        let mut style = InlineStyle::default();
+        let mut changed = false;
+        apply_runtime_theme(&theme, &mut style, &mut changed);
+        assert!(changed);
+        assert_eq!(style.get("--font-body"), Some("16px"));
+        assert_eq!(style.get("--space-panel"), Some("8px"));
+
+        theme.typography.body = 18.0;
+        theme.rounding.button = 5.5;
+        let mut changed = false;
+        apply_runtime_theme(&theme, &mut style, &mut changed);
+        assert!(changed, "a changed theme size rewrites the surface style");
+        assert_eq!(style.get("--font-body"), Some("18px"));
+        assert_eq!(style.get("--radius-button"), Some("5.5px"));
+
+        let mut app = App::new();
+        app.init_resource::<RemSize>()
+            .insert_resource(theme)
+            .add_systems(Update, sync_runtime_rem_size);
+        app.update();
+        assert_eq!(app.world().resource::<RemSize>().0, 18.0);
+    }
+
+    #[test]
     fn runtime_ui_schedule_builds_with_bevy_ui_and_flair() {
         use super::*;
 
@@ -6409,7 +6984,8 @@ mod tests {
         workspace.active_twin = Some(TwinId::new(41));
         app.insert_resource(exposures)
             .insert_resource(workspace)
-            .insert_resource(RuntimeUiForms::default());
+            .insert_resource(RuntimeUiForms::default())
+            .init_resource::<RuntimeUiDiagnostics>();
         let definition: RuntimeUiSurfaceDefinition = serde_json::from_str(
             r#"{
                 "id":"factory-studio",
@@ -6658,7 +7234,8 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(exposures)
             .insert_resource(forms)
-            .insert_resource(workspace);
+            .insert_resource(workspace)
+            .init_resource::<RuntimeUiDiagnostics>();
         let root = app
             .world_mut()
             .spawn((Node::default(), surface, Visibility::Visible))
@@ -7002,8 +7579,8 @@ mod tests {
                 .get::<bevy::text::TextCursorStyle>(field)
                 .unwrap()
                 .color,
-            Color::srgb(0.44, 0.85, 0.77),
-            "native inputs need a high-contrast visible caret"
+            bevy_color(lunco_theme::Theme::default().tokens.accent),
+            "native inputs need a caret in the theme accent"
         );
         assert_eq!(app.world().get::<EditableText>(field).unwrap().value(), "2");
         assert_eq!(
@@ -7994,6 +8571,7 @@ mod tests {
             .add_message::<RuntimeUiSurfaceResized>()
             .add_message::<RuntimeUiSurfaceReset>()
             .init_resource::<RuntimeSurfaceLayouts>()
+            .init_resource::<RuntimeUiDiagnostics>()
             .add_systems(Update, apply_runtime_ui_surface_interactions);
         app.world_mut().spawn((Window::default(), PrimaryWindow));
 
@@ -8005,6 +8583,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "view-switcher".to_owned(),
+                    source: String::new(),
                     namespace: "view-switcher".to_owned(),
                     workspace: None,
                     active_workspace_page: None,
@@ -8102,6 +8681,7 @@ mod tests {
             .add_message::<RuntimeUiSurfaceResized>()
             .add_message::<RuntimeUiSurfaceReset>()
             .init_resource::<RuntimeSurfaceLayouts>()
+            .init_resource::<RuntimeUiDiagnostics>()
             .add_systems(Update, apply_runtime_ui_surface_interactions);
         app.world_mut().spawn((Window::default(), PrimaryWindow));
 
@@ -8113,6 +8693,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "resizable-window".to_owned(),
+                    source: String::new(),
                     namespace: "resizable-window".to_owned(),
                     workspace: None,
                     active_workspace_page: None,
@@ -8324,6 +8905,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "hud".to_owned(),
+                    source: String::new(),
                     namespace: "hud".to_owned(),
                     workspace: None,
                     active_workspace_page: None,
@@ -8421,6 +9003,7 @@ mod tests {
         let initial_revision = exposures.revision;
         app.insert_resource(exposures)
             .init_resource::<RuntimeSurfaceLayouts>()
+            .init_resource::<RuntimeUiDiagnostics>()
             .insert_resource(RuntimeUiManifestState {
                 applied: Some(1),
                 rebuild_pending: false,
@@ -8439,6 +9022,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "control-hud".to_owned(),
+                    source: String::new(),
                     namespace: "control-hud".to_owned(),
                     workspace: None,
                     active_workspace_page: None,
@@ -8532,6 +9116,7 @@ mod tests {
             owner: RuntimeUiSurfaceOwner::Workspace,
             overlay: false,
             layout_id: "recorded".to_owned(),
+            source: String::new(),
             namespace: "recorded".to_owned(),
             workspace: None,
             active_workspace_page: None,
@@ -8589,6 +9174,7 @@ mod tests {
             let revision = exposures.revision;
             app.insert_resource(exposures)
                 .init_resource::<RuntimeSurfaceLayouts>()
+                .init_resource::<RuntimeUiDiagnostics>()
                 .insert_resource(RuntimeUiManifestState {
                     applied: Some(1),
                     rebuild_pending: false,
@@ -8612,6 +9198,7 @@ mod tests {
                         owner: RuntimeUiSurfaceOwner::Workspace,
                         overlay: false,
                         layout_id: "terrain-progress".to_owned(),
+                        source: String::new(),
                         namespace: "terrain-progress".to_owned(),
                         workspace: None,
                         active_workspace_page: None,
@@ -8669,6 +9256,7 @@ mod tests {
         let revision = exposures.revision;
         app.insert_resource(exposures)
             .init_resource::<RuntimeSurfaceLayouts>()
+            .init_resource::<RuntimeUiDiagnostics>()
             .insert_resource(RuntimeUiManifestState {
                 applied: Some(1),
                 rebuild_pending: false,
@@ -8687,6 +9275,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "terrain-progress".to_owned(),
+                    source: String::new(),
                     namespace: "terrain-progress".to_owned(),
                     workspace: None,
                     active_workspace_page: None,

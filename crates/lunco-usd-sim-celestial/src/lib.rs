@@ -236,6 +236,21 @@ fn select_scene_time_on_transition_completed(
         error!("[usd-time] {error}");
         return;
     };
+    let steps_per_second = match lunco_usd_avian_reader::scene_steps_per_second(&reader) {
+        Ok(steps) => steps,
+        Err(error) => {
+            let error = format!("settled scene `{scene_path}`: {error}");
+            transport.mode = lunco_time::TransportMode::Paused;
+            faults.raise(
+                "simulation-rate-invalid",
+                None,
+                "scene.time.select",
+                error.clone(),
+            );
+            error!("[usd-time] {error}");
+            return;
+        }
+    };
     let has_celestial_source = composed_stage_has_celestial_source(&reader);
     let facts = scene_time_facts(
         transition_kind,
@@ -257,20 +272,21 @@ fn select_scene_time_on_transition_completed(
         sequence: None,
         producer: None,
     };
-    let selection = match lunco_time::select_scene_time(&hooks, &facts, transition_id, context) {
-        Ok(selection) => selection,
-        Err(error) => {
-            transport.mode = lunco_time::TransportMode::Paused;
-            faults.raise(
-                "scene-time-policy-invalid",
-                None,
-                "scene.time.select",
-                error.clone(),
-            );
-            error!("[usd-time] {error}");
-            return;
-        }
-    };
+    let selection =
+        match lunco_time::select_scene_time(&hooks, &facts, transition_id, context, steps_per_second) {
+            Ok(selection) => selection,
+            Err(error) => {
+                transport.mode = lunco_time::TransportMode::Paused;
+                faults.raise(
+                    "scene-time-policy-invalid",
+                    None,
+                    "scene.time.select",
+                    error.clone(),
+                );
+                error!("[usd-time] {error}");
+                return;
+            }
+        };
     if let Some(message) = selection.warning.as_deref().filter(|s| !s.is_empty()) {
         warn!("[usd-time] {message}");
     }

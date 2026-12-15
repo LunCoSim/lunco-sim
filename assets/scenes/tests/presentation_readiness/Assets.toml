@@ -1,0 +1,12 @@
+# Two datasets the runner scene consumes and that are never installed: the
+# URLs do not resolve and neither entry downloads itself. The Twin's
+# presentation policy marks both optional; the scene test makes one required.
+[optional_probe]
+name = "Presentation readiness optional probe"
+url = "https://example.invalid/presentation_readiness/optional.png"
+dest = "probe/optional.png"
+
+[required_probe]
+name = "Presentation readiness required probe"
+url = "https://example.invalid/presentation_readiness/required.png"
+dest = "probe/required.png"

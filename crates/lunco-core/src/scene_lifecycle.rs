@@ -85,6 +85,13 @@ impl AppSceneExt for App {
 #[derive(Component, Debug, Default)]
 pub struct SceneOwned;
 
+/// The authored scene parent of an entity that a runtime owner moved into
+/// another hierarchy, such as a prim placed on a celestial body's rotating
+/// grid. Scene membership follows this link instead of `ChildOf`, so the prim
+/// stays addressable by scene commands while it lives under the grid.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneParent(pub Entity);
+
 /// The scene roots that are currently allowed to complete USD projection.
 ///
 /// Scene replacement is intentionally a transaction boundary.  Despawns are

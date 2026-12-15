@@ -1,97 +1,138 @@
-// Production gate: a live simulation-rate change keeps simulated time and
-// motion continuous, and an invalid rate is rejected without changing the
-// clock. The 50 kg box in simulation_rate.usda is lifted at a constant net
-// acceleration while the rate drops from the default 60 Hz to 30 Hz.
+// @timing presentation
+// A scene authors its simulation step rate with the standard
+// `physxScene:timeStepsPerSecond`. This scene authors 1000, so one fixed tick
+// is one millisecond of simulated time for every clock: the scene clock, the
+// lock-step receipts and the physics solver.
+//
+// A position-driven hinge (20 N m/rad, 4 N m s/rad, unit inertia) is stepped
+// toward its target for exactly 250 cycles. That is 0.25 s at 1 kHz, where the
+// analytic step response is 0.417 of the target. At the default 60 steps per
+// second the same 250 ticks would be 4.2 s and the hinge would have settled.
+//
+// Negative case: a live edit that authors an out-of-range rate is reported by
+// lint as `physics-scene-step-rate-invalid`, and does not change the rate of
+// the running scene, which is selected once at load. The load-time fault for
+// an invalid rate is gated by `simulation_rate_invalid`.
 const TEST_KIND = "headless";
-const BODY = "/SandboxScene/Box50";
-const G = 1.62;
-const LIFT = 2.0;
-const RATE = 30.0;
+const ROOT = "/SimulationRate";
+const STEPS_PER_SECOND = 1000;
+const CYCLES = 250;
+const TARGET = 0.5;
 
 fn simulation_dependencies(me, ctx) {
-    let body = find_path(BODY);
-    #{modelica_entities: [], entity_reads: [body], entity_writes: [body],
-      query_reads: [], required_inputs: []}
+    #{modelica_entities: [],
+      entity_reads: [find_path(ROOT + "/Hinge")],
+      entity_writes: [find_path(ROOT + "/Hinge")],
+      query_reads: ["GetReadiness", "ListOpenDocuments", "QueryUsdPrim", "GetDiagnostics"],
+      required_inputs: []}
 }
-
-fn near(value, expected, tolerance) { abs(value - expected) <= tolerance }
 
 fn on_start(me, ctx) {
-    this.body = find_path(BODY);
-    this.mass = get(this.body, "mass");
-    this.start = elapsed_seconds();
-    this.previous = this.start;
-    this.changed = false;
-    this.done = false;
-    this.slow_steps = 0;
-    this.fast_steps = 0;
     this.checks = [];
-    this.checks.push(t_true(near(dt(), 1.0 / 60.0, 1.0e-12),
-        "a scene starts at the default 60 Hz simulation rate"));
+    this.hinge = find_path(ROOT + "/Hinge");
+    this.request = 0;
 }
 
-fn on_tick(me, ctx) {
-    if this.done { return; }
-    let now = elapsed_seconds();
-    let step = now - this.previous;
-    this.previous = now;
-    let t = now - this.start;
-    let b = this.body;
-    cmd("SetPorts", #{target: b, writes: [
-        ["force_y", if t >= 0.3 { this.mass * (G + LIFT) } else { 0.0 }]]});
+fn check(ok, message) { this.checks.push(t_true(ok, message)); }
 
-    if !this.changed {
-        if step > 0.0 {
-            this.fast_steps += 1;
-            if !near(step, 1.0 / 60.0, 1.0e-9) {
-                this.checks.push(t_true(false, "a 60 Hz tick advanced " + step + " s"));
-            }
-        }
-        if t >= 1.0 {
-            this.changed = true;
-            this.change_time = now;
-            // on_tick sees the boundary that ends the interval in progress, while
-            // the body state is still at the start of that interval.
-            this.change_state_time = now - step;
-            this.change_velocity = get(b, "velocity_y");
-            let invalid_low = cmd("SetSimulationRate", #{hz: 0.0});
-            let invalid_high = cmd("SetSimulationRate", #{hz: 1000.0});
-            this.checks.push(t_true(invalid_low.ok == false && invalid_high.ok == false,
-                "a rate outside the admitted range is rejected"));
-            this.checks.push(t_true(near(dt(), 1.0 / 60.0, 1.0e-12),
-                "a rejected rate leaves the simulation step unchanged"));
-            let accepted = cmd("SetSimulationRate", #{hz: RATE});
-            this.checks.push(t_true(accepted.ok != false,
-                "a rate inside the admitted range is accepted: " + accepted.to_string()));
-            this.checks.push(t_true(near(dt(), 1.0 / RATE, 1.0e-12),
-                "the accepted rate is the step of the following ticks"));
-        }
-        return;
-    }
+fn step(params) {
+    let result = cmd("StepSimulation", params);
+    this.check(result.ok && result.status == "pending",
+        `StepSimulation ${params} is admitted with a pending receipt: ${result}`);
+    this.request = result.id;
+}
 
-    // The interval in progress when the command ran kept its 60 Hz step; every
-    // later interval advances one 30 Hz tick.
-    if step > 0.0 {
-        this.slow_steps += 1;
-        if !near(step, 1.0 / RATE, 1.0e-9) {
-            this.checks.push(t_true(false, "a 30 Hz tick advanced " + step + " s"));
+fn receipt() { command_result(this.request) }
+fn settled() { this.receipt().status != "pending" }
+
+// Unit-inertia second-order step response of the drive at `t` seconds.
+fn step_response(t) {
+    let wn = sqrt(20.0);
+    let zeta = 4.0 / (2.0 * wn);
+    let sigma = zeta * wn;
+    let wd = wn * sqrt(1.0 - zeta * zeta);
+    1.0 - exp(-sigma * t) * (cos(wd * t) + sigma / wd * sin(wd * t))
+}
+
+fn usd_document() {
+    for document in query("ListOpenDocuments", #{}).open_documents {
+        if document.origin != () && document.origin.path.ends_with("simulation_rate.usda") {
+            return document.doc_id;
         }
     }
-    if get(b, "acceleration_valid") > 0.5 && now - this.change_time > 0.2
-        && !near(get(b, "acceleration_magnitude"), LIFT, 0.05) {
-        this.checks.push(t_true(false, "net acceleration at 30 Hz is "
-            + get(b, "acceleration_magnitude") + " m/s^2, expected " + LIFT));
-    }
-    if now - this.change_time >= 1.0 {
-        this.done = true;
-        let velocity = get(b, "velocity_y");
-        let expected = this.change_velocity + LIFT * ((now - step) - this.change_state_time);
-        this.checks.push(t_true(near(velocity, expected, 0.02),
-            "velocity stays continuous across the rate change: " + velocity
-            + " m/s, expected " + expected));
-        this.checks.push(t_true(this.fast_steps >= 50 && this.slow_steps >= 29,
-            "both rates supplied completed ticks: " + this.fast_steps + " at 60 Hz, "
-            + this.slow_steps + " at 30 Hz"));
-        report_verdict(this.checks, "SIMULATION RATE", "SIMULATION_RATE");
-    }
+    ()
+}
+
+fn task(me, ctx) {
+    seq([
+        wait_until(|m| query("GetReadiness").ready),
+        once(|m| {
+            let clock = clock_snapshot();
+            this.check(clock.steps_per_second == STEPS_PER_SECOND,
+                `the scene runs at its authored rate: ${clock.steps_per_second}`);
+            this.check(clock.simulation_dt_s == 0.001 && clock.fixed_dt_s == 0.001,
+                `one tick is one millisecond: simulation_dt_s ${clock.simulation_dt_s}, fixed_dt_s ${clock.fixed_dt_s}`);
+            this.check(clock.clock_contract_ok, `the clock contract holds: ${clock.clock_contract_error}`);
+            this.step(#{hold: true});
+        }),
+        wait_until(|m| this.settled()),
+        once(|m| {
+            let clock = clock_snapshot();
+            this.start_tick = clock.sim_tick;
+            this.start_s = clock.admitted_sim_elapsed_s;
+            let write = cmd("SetPorts", #{target: this.hinge, writes: [["angle", TARGET]]});
+            this.check(write.ok, `the joint target is written while held: ${write}`);
+            this.step(#{steps: CYCLES});
+        }),
+        wait_until(|m| this.settled()),
+        once(|m| {
+            let r = this.receipt();
+            let clock = clock_snapshot();
+            this.check(r.status == "applied" && r.data.cycles == CYCLES
+                && r.data.sim_tick == this.start_tick + CYCLES && clock.sim_tick == r.data.sim_tick,
+                `the receipt reports ${CYCLES} cycles: ${r}`);
+            let elapsed = clock.admitted_sim_elapsed_s - this.start_s;
+            this.check(abs(elapsed - 0.25) < 1.0e-9,
+                `${CYCLES} cycles advance the scene clock by 0.25 s: ${elapsed}`);
+            let angle = get(this.hinge, "angle");
+            let expected = TARGET * this.step_response(0.25);
+            print(`[simulation_rate] hinge angle ${angle} rad after 0.25 s, analytic ${expected}`);
+            this.check(abs(angle - expected) < 0.02 * TARGET,
+                `the hinge follows the 1 kHz step response: ${angle} rad, analytic ${expected} rad`);
+
+            let doc = this.usd_document();
+            this.check(doc != (), "the scene document is open");
+            let edit = cmd("ApplyUsdOp", #{doc_id: doc, op: #{SetAttribute: #{
+                edit_target: "@runtime@", path: ROOT + "/Physics",
+                name: "physxScene:timeStepsPerSecond", type_name: "uint", value: "0"}}});
+            this.check(edit.ok, `the out-of-range rate is authored: ${edit}`);
+        }),
+        // Lint reads the composed stage, so it runs once the edit has composed.
+        wait_until(|m| {
+            let prim = query("QueryUsdPrim", #{path: ROOT + "/Physics"});
+            prim != () && prim.attrs["physxScene:timeStepsPerSecond"] == 0
+        }),
+        once(|m| {
+            let lint = cmd("RunLint", #{});
+            this.check(lint.ok, `lint runs: ${lint}`);
+            this.lint_polls = 0;
+        }),
+        // RunLint publishes a pending scope before the queued inspection runs;
+        // its report is read from the next frame on.
+        wait_until(|m| {
+            this.lint_polls += 1;
+            let report = query("GetDiagnostics", #{scope: "loaded_stages"});
+            this.lint_polls > 1 && report != () && report.available == true && report.complete == true
+        }),
+        once(|m| {
+            let findings = query("GetDiagnostics", #{scope: "loaded_stages"}).diagnostics;
+            let invalid = findings.filter(|f| f.code == "physics-scene-step-rate-invalid");
+            this.check(invalid.len() == 1 && invalid[0].severity == "error"
+                && invalid[0].message.contains("physxScene:timeStepsPerSecond"),
+                `lint reports the out-of-range rate once, as an error: ${invalid}`);
+            this.check(clock_snapshot().steps_per_second == STEPS_PER_SECOND,
+                "a live edit does not change the running scene's rate");
+            report_verdict(this.checks, "SIMULATION RATE", "SIMULATION_RATE");
+        })
+    ])
 }

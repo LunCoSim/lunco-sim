@@ -149,6 +149,8 @@
 //! load-bearing when an asynchronous Modelica participant holds the shared
 //! barrier: update iterations may continue while simulation time is frozen.
 
+mod twin_suite;
+
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -1048,6 +1050,7 @@ USAGE:
                [--max-ticks N] [--tick-hz HZ] [--verdict-channel NAME]
                [--threads N] [--jitter FRAC] [--seed U64] [--readiness-timeout SECS]
     luncosim test --list
+    luncosim test-twin --twin <PATH>   (preflight plus every [verification] case; see `test-twin --help`)
 
     --list                   Print the execution kind and every discovered test scene,
                              using the test Rhai program's literal TEST_KIND declaration.
@@ -1058,8 +1061,10 @@ USAGE:
                              transitions (default {DEFAULT_MAX_TICKS}).
                              Exhausting it with no verdict exits 2.
     --tick-hz HZ             Manual update rate (default {hz}, the default simulation rate).
-                             Selects the clock input duration per update;
-                             the shared runtime retains its physics timestep.
+                             Selects the clock input duration per update; the
+                             scene's physxScene:timeStepsPerSecond selects the
+                             simulation timestep, so one update may run several
+                             fixed ticks.
     --verdict-channel NAME   Only accept a recognized verdict from this channel.
                              Default: the first PASS/FAIL/INCONCLUSIVE/ERROR payload.
     --verification NAME      Require the scene to match a Twin manifest's
@@ -2001,6 +2006,9 @@ fn dirty_authored_scene_document(world: &World) -> Option<String> {
 
 /// Run the production authored-scene command and return its process exit code.
 pub fn run() -> u8 {
+    if std::env::args().nth(1).as_deref() == Some("test-twin") {
+        return twin_suite::run();
+    }
     if std::env::args().any(|argument| argument == "--list") {
         return list_scene_tests();
     }
@@ -2541,7 +2549,7 @@ pub fn run() -> u8 {
             let scenario_gate =
                 world.get_resource::<lunco_scripting::scenario::ScenarioExecutionGate>();
             let error = format!(
-                "fixed-cycle clocks diverged at SimTick={sim_tick}: Time<Fixed>::elapsed()={:?}, expected {} ns; Time<Virtual>(paused={}, delta={:?}); transport={transport:?}; progress={blockers:?}; barrier_held={barrier_held}; scene_time_phase={scene_time_phase:?}; scenario_gate={scenario_gate:?}",
+                "fixed-cycle clocks diverged at SimTick={sim_tick}: Time<Fixed>::elapsed()={:?}, expected {:?}; Time<Virtual>(paused={}, delta={:?}); transport={transport:?}; progress={blockers:?}; barrier_held={barrier_held}; scene_time_phase={scene_time_phase:?}; scenario_gate={scenario_gate:?}",
                 fixed.elapsed(),
                 expected_fixed_elapsed,
                 virtual_time.is_paused(),

@@ -456,7 +456,7 @@ impl SourceLibraryIndexer {
                         ),
                     };
 
-                let category = rumoca_core::parent_scope(full_name)
+                let category = lunco_modelica_ast::modelica_parent_path(full_name)
                     .unwrap_or("")
                     .replace('.', "/");
 

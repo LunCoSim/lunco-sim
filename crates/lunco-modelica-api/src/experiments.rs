@@ -8,7 +8,8 @@
 //! them and sends the explicit class, overrides, inputs and bounds.
 
 use bevy::prelude::*;
-use lunco_api::executor::{DeferredCommandAppExt, PendingApiRequest, finish_command_result};
+use lunco_api::executor::finish_command_result;
+use lunco_core::{DeferredCommandAppExt, PendingApiRequest};
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{ActiveCommandId, Command, on_command, register_commands};
 use lunco_doc::DocumentId;

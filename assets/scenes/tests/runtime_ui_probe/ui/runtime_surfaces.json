@@ -1,0 +1,31 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "probe-panel",
+      "title": "probe-panel",
+      "namespace": "probe-panel",
+      "template": "ui/probe.html",
+      "stylesheet": "ui/probe.css",
+      "interactive": true,
+      "bindings": {
+        "position": {
+          "port": { "prim": "/RuntimeUiProbe/Block", "name": "translation_x", "decimals": 1 }
+        }
+      },
+      "data_sources": [
+        { "source": "crops", "key": "key" },
+        { "source": "modes", "key": "key" },
+        { "source": "pump", "key": "key" },
+        { "source": "unused", "key": "key" }
+      ],
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [20, 80],
+        "width": 320,
+        "height": 400
+      }
+    }
+  ]
+}

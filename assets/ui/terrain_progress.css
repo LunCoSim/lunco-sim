@@ -1,5 +1,4 @@
 @import "runtime_fonts.css";
-@import "runtime_theme.css";
 
 :root {
   --ui-progress-width: 0%;
@@ -38,7 +37,7 @@
   width: 260px;
   height: 8px;
   border-radius: 4px;
-  background-color: rgba(166, 173, 200, 0.20);
+  background-color: var(--button-border);
   overflow: hidden;
 }
 
@@ -72,6 +71,6 @@
 }
 
 #terrain-progress-dismiss:hover {
-  background-color: rgba(127, 212, 255, 0.18);
+  background-color: var(--highlight-color);
   color: var(--text-color);
 }

@@ -1,0 +1,21 @@
+#usda 1.0
+(
+    defaultPrim = "RuntimeDataset"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "RuntimeDataset"
+{
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/runtime_dataset.rhai@
+    }
+}

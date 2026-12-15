@@ -199,12 +199,66 @@ mod native {
                 .iter()
                 .map(|(name, value)| (name.as_str().to_owned(), value.as_bytes().to_vec()))
                 .collect();
+            // ureq refuses a body that reaches its limit, so allow one byte
+            // more and hold the reply to `max_bytes` here.
             let body = response
                 .body_mut()
                 .with_config()
-                .limit(max_bytes)
+                .limit(max_bytes.saturating_add(1))
                 .read_to_vec()
                 .map_err(|_| HttpError::Body)?;
+            if body.len() as u64 > max_bytes {
+                return Err(HttpError::Body);
+            }
+            Ok(HttpResponse {
+                status,
+                headers,
+                body,
+            })
+        }
+    }
+
+    impl HttpClient {
+        /// GET bytes `start..=end` of `url`. The body is read only for a
+        /// `206 Partial Content` reply, at most `end - start + 1` bytes; any
+        /// other status comes back with an empty body.
+        pub fn get_range(
+            &self,
+            url: &str,
+            start: u64,
+            end: u64,
+        ) -> Result<HttpResponse, HttpError> {
+            let request = ureq::http::Request::builder()
+                .method("GET")
+                .uri(url)
+                .header("Range", format!("bytes={start}-{end}"))
+                .body(())
+                .map_err(|_| HttpError::InvalidRequest)?;
+            let mut response = self.0.run(request).map_err(|error| match error {
+                ureq::Error::Timeout(_) => HttpError::Timeout,
+                ureq::Error::HostNotFound => HttpError::HostNotFound,
+                ureq::Error::ConnectionFailed => HttpError::Connection,
+                ureq::Error::Rustls(_) => HttpError::Tls,
+                _ => HttpError::Transport,
+            })?;
+            let status = response.status().as_u16();
+            let headers = response
+                .headers()
+                .iter()
+                .map(|(name, value)| (name.as_str().to_owned(), value.as_bytes().to_vec()))
+                .collect();
+            let body = if status == 206 {
+                response
+                    .body_mut()
+                    .with_config()
+                    // One byte over the range, as in `request`; the caller
+                    // checks the length it received.
+                    .limit(end - start + 2)
+                    .read_to_vec()
+                    .map_err(|_| HttpError::Body)?
+            } else {
+                Vec::new()
+            };
             Ok(HttpResponse {
                 status,
                 headers,
@@ -660,6 +714,11 @@ mod native {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+mod range;
+#[cfg(not(target_arch = "wasm32"))]
+pub use range::RangeReader;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub use native::{
     BODY_READ_TIMEOUT, CONNECT_TIMEOUT, HttpClient, HttpError, HttpResponse, RECV_RESPONSE_TIMEOUT,
     ResumeCheckpoint, SEND_REQUEST_TIMEOUT, TransferError, TransferEvent, TransferOptions,
@@ -670,6 +729,32 @@ pub use native::{
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_of_exactly_the_limit_is_accepted_and_one_more_byte_is_not() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata",
+                    )
+                    .unwrap();
+            }
+        });
+        let client = HttpClient::new(std::time::Duration::from_secs(10), 0);
+        let reply = client.request("GET", &url, &[], None, 4).unwrap();
+        assert_eq!(reply.body, b"data");
+        assert_eq!(
+            client.request("GET", &url, &[], None, 3).err(),
+            Some(HttpError::Body)
+        );
+    }
     use lunco_settings::DownloadSettings;
 
     #[test]

@@ -1,5 +1,4 @@
 @import "runtime_fonts.css";
-@import "runtime_theme.css";
 
 #camera-status-surface-root {
   display: flex;

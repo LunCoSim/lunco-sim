@@ -34,6 +34,7 @@ def Xform "FirstDrive" (
         color3f[] primvars:displayColor = [(0.3499999940395355, 0.33000001311302185, 0.3799999952316284)]
         bool physics:collisionEnabled = true
         rel material:binding:physics = </FirstDrive/PhysicsMaterials/Friction_1_0>
+        custom rel material:binding = </FirstDrive/Regolith>
     }
     def Camera "Avatar" (
         prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"]
@@ -41,9 +42,10 @@ def Xform "FirstDrive" (
     )
     {
         uniform bool lunco:avatar = true
-        double3 lunco:cameraLookAt = (0.0, 0.0, -8.0)
-        double3 xformOp:translate = (14.0, 10.0, 10.0)
+        double3 lunco:cameraLookAt = (0.12, 0.99, -3.65)
+        double3 xformOp:translate = (4.45, 2.24, 6.35)
         uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 22.0
         def "Controls" (
             prepend references = @lunco://vessels/control_profiles.usda@</AvatarControls>
         )
@@ -54,15 +56,25 @@ def Xform "FirstDrive" (
         prepend references = @lunco://lighting/sun.usda@</Sun>
     )
     {
-        double3 xformOp:rotateXYZ = (-35.0, 40.0, 0.0)
+        double3 xformOp:rotateXYZ = (-34.0, 48.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        float inputs:shadow:distance = 66.0
     }
     def Xform "Rover" (
         prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = { string "generation" = "solar" }
     )
     {
         double3 xformOp:translate = (0.0, 1.02, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "SolarPanel"
+        {
+            def Xform "Mount" (
+                prepend references = @lunco://components/power/skid_deck_mount.usda@</DeckMount>
+            )
+            {
+            }
+        }
     }
     def Xform "Flag" (
         prepend references = @lunco://markers/route_point.usda@</RoutePoint>
@@ -70,5 +82,39 @@ def Xform "FirstDrive" (
     {
         double3 xformOp:translate = (0.0, 0.0, -18.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
+        string lunco:billboard:text = "Stop here"
+        over "Dome"
+        {
+            token visibility = "invisible"
+        }
+        def Xform "Flags" (
+            prepend references = @lunco://markers/stop_flags.usda@</StopFlags>
+        )
+        {
+        }
+    }
+    def Material "Regolith" (
+        prepend references = @lunco://structures/landing_pad.usda@</LandingPad/Looks/BlastRegolith>
+    )
+    {
+        over "Shader"
+        {
+            custom color3f inputs:albedo = (0.13500000536441803, 0.12999999523162842, 0.12800000607967377)
+        }
+    }
+    def Xform "Horizon" (
+        prepend references = @lunco://components/terrain/lunar_basin.usda@</LunarBasin>
+    )
+    {
+    }
+    def Xform "NightSky" (
+        prepend references = @lunco://components/environment/starfield_sky.usda@</StarfieldSky>
+    )
+    {
+    }
+    def DomeLight "Bounce"
+    {
+        float inputs:intensity = 4900.0
+        color3f inputs:color = (0.8199999928474426, 0.8600000143051147, 1.0)
     }
 }

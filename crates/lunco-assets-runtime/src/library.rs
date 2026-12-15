@@ -262,7 +262,7 @@ impl LibrarySource {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let root = lunco_assets_core::canonical_directory_root(&root)?;
-            let (paths, diagnostics) = crate::discovery::inventory_files(&root);
+            let (paths, diagnostics) = lunco_assets_core::inventory_files(&root);
             if !diagnostics.is_empty() {
                 return Err(std::io::Error::other(diagnostics.join("\n")));
             }

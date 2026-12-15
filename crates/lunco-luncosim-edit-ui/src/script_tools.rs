@@ -112,6 +112,11 @@ struct ScenePointerMoveHook {
 }
 
 impl ScenePointerDispatch {
+    /// Whether an armed pointer-move interaction owns the pointer.
+    pub(crate) fn has_move_hooks(&self) -> bool {
+        !self.move_hooks.is_empty()
+    }
+
     fn remove_hooks(
         &mut self,
         mut remove: impl FnMut(DocumentId, &ScenePointerMoveHook) -> bool,
@@ -1927,6 +1932,7 @@ fn coordinate_point(position: bevy::math::DVec3, frame: &str, source: &str) -> T
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_scene_pointer_event(
     mut click: On<PointerClick>,
+    drag: Res<crate::scene_drag::ScenePointerDrag>,
     keys: Res<ButtonInput<KeyCode>>,
     previous_hover_map: Res<PreviousHoverMap>,
     armed: Res<lunco_interaction_core::ArmedScriptTool>,
@@ -1952,6 +1958,9 @@ pub(crate) fn on_scene_pointer_event(
         || terrain_active.0
         || drag_active.active
         || world.viewport.exposed_camera().is_none()
+        // The release of a primary drag ends the drag; it is not a click.
+        || (click.button == PointerButton::Primary
+            && drag.suppresses_click(click.pointer.position))
     {
         return;
     }

@@ -657,6 +657,8 @@ color_space = "linear"
             refresh_hours: None,
             bundle: Vec::new(),
             package_only: false,
+            window: None,
+            composite: None,
             process: Some(cfg.clone()),
             extra: Default::default(),
         };

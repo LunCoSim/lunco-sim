@@ -306,7 +306,7 @@ the stage that moves it.
 
    - Rate owner. `lunco_core_runtime::SimulationTimeline` keeps the rate as
      segments, so each boundary keeps its seconds after a change and the
-     mission clock needs no re-anchor. `SetSimulationRate { hz }` (10–240 Hz)
+     mission clock needs no re-anchor. `SetSimulationRate { hz }` (1–10000 Hz)
      changes the step for intervals that start at the current boundary and moves
      `Time<Fixed>`; each scene starts at 60 Hz. Owners that cannot follow a
      change hold a lock: a networking build does, because lightyear fixes its
@@ -320,7 +320,7 @@ the stage that moves it.
      communication period means every tick; an authored one must be a whole
      number of ticks at the rate in force. FMUs check each interval against a
      declared fixed internal step.
-   - Gate. `scenarios/tests/simulation_rate.rhai` lifts a box at constant net
+   - Gate. `scenarios/tests/simulation_rate_live.rhai` lifts a box at constant net
      acceleration, drops the rate from 60 to 30 Hz in flight, and checks the
      tick steps, the velocity line and the rejection of 0 and 1000 Hz.
 5. **Two Worlds, one thread.** Step them in turn. Gate: deterministic profiles

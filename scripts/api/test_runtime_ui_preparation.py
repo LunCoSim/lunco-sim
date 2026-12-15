@@ -40,7 +40,7 @@ def main() -> int:
                 output = args.log.read_text(errors="replace")
                 if "TESTS_FAIL" in output:
                     raise RuntimeError("authored UI preparation verdict failed")
-                if "RUNTIME_UI_PREPARATION" in output and "TESTS_OK 13" in output:
+                if "RUNTIME_UI_PREPARATION" in output and "TESTS_OK 15" in output:
                     break
                 for marker in ("first", "invalid", "invalid-visible", "hidden", "recovered"):
                     if f"UI_POLICY_TEST_STIMULUS:{marker}" in output and marker not in installed:
@@ -65,7 +65,7 @@ def main() -> int:
     except Exception as error:
         print(f"FAIL — {error}; log={args.log}", file=sys.stderr)
         return 1
-    print("PASS — 13 UI and 20 scene checks; API Exit and port release verified")
+    print("PASS — 15 UI and 20 scene checks; API Exit and port release verified")
     return 0
 
 

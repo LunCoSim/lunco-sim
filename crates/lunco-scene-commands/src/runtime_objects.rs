@@ -506,7 +506,7 @@ impl ApiQueryProvider for RuntimeObjectsQuery {
 }
 
 pub(crate) fn install(app: &mut App) {
-    use lunco_api::executor::DeferredCommandAppExt;
+    use lunco_core::DeferredCommandAppExt;
     app.init_scene_resource::<RuntimeObjectSequence>();
     register_all_commands(app);
     app.register_deferred_command::<ReplaceRuntimeObjects>();

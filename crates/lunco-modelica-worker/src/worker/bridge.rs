@@ -242,7 +242,9 @@ pub fn request_modelica_compiles(
             || model.is_compiling
             || model.is_stepping
             || model.document.is_unassigned()
-            || model.validated_communication_period_secs().is_err()
+            || model.communication_period_secs.is_some_and(|period| {
+                lunco_modelica_runtime::validate_communication_period_secs(period).is_err()
+            })
         {
             continue;
         }
@@ -836,6 +838,7 @@ pub fn spawn_modelica_requests(
 /// of the admitted observation order.
 fn failed_modelica_step_detail(
     model: &ModelicaModel,
+    target_time: Option<f64>,
     variables: &ModelicaVariables,
     error: &str,
 ) -> String {
@@ -844,7 +847,8 @@ fn failed_modelica_step_detail(
 
     let mut detail = format!(
         "{error}\n\nValues not produced by the failed Modelica step (communication target t={} s; last accepted sample t={} s):",
-        model.next_communication_time, model.current_time
+        target_time.map_or_else(|| "unknown".to_owned(), |time| time.to_string()),
+        model.current_time
     );
     if values.is_empty() {
         detail.push_str("\n  No previously calculated Modelica values are available.");
@@ -1681,6 +1685,7 @@ pub fn handle_modelica_responses(
                 bevy::log::info_span!("modelica_admit_step_result", entity = ?result.entity)
                     .entered()
             });
+            let mut failed_step_target = None;
             let accepted_step = if !lifecycle_result {
                 let Some(in_flight) = model.in_flight_step.as_ref() else {
                     let detail = format!(
@@ -1755,6 +1760,9 @@ pub fn handle_modelica_responses(
                     .in_flight_step
                     .take()
                     .expect("the validated step transaction remains live through admission");
+                if result.error.is_some() {
+                    failed_step_target = Some(in_flight.stop_time);
+                }
                 result.error.is_none().then_some(in_flight)
             } else {
                 // A lifecycle transition supersedes any older transaction only
@@ -1916,7 +1924,7 @@ pub fn handle_modelica_responses(
                     "Solver error"
                 };
                 let detail = if result.step_id.is_some() {
-                    failed_modelica_step_detail(&model, &variables, err)
+                    failed_modelica_step_detail(&model, failed_step_target, &variables, err)
                 } else {
                     err.clone()
                 };
@@ -2473,7 +2481,7 @@ mod compile_fault_tests {
                 rtol: 1.0e-8,
                 h0: Some(1.0 / 60.0),
                 t_start: 0.0,
-                t_end: super::LIVE_INTERNAL_STEP_SECS,
+                t_end: lunco_modelica_runtime::LIVE_INTERNAL_STEP_SECS,
             },
             parameter_overrides: vec![("mass".to_owned(), 2.0)],
             initial_inputs: Vec::new(),

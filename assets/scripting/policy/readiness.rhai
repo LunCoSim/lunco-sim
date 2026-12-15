@@ -13,11 +13,13 @@
 //                  authoritative age. Ticks, not wall-clock, so the terminal
 //                  verdict lands on the same tick on every machine and a replay
 //                  reproduces. A paused clock does not burn the deadline down.
-//   deadline_ticks the engine's terminal-fault threshold, same units
+//   deadline_ticks the engine's terminal-fault threshold, same units:
+//                  deadline_s at the scene's step rate
 //   elapsed_s      elapsed_ticks x the fixed timestep, for rules that prefer
 //                  seconds. Derived, so it is always a whole number of ticks
-//   deadline_s     deadline_ticks x the fixed timestep; reaching it faults and
-//                  holds the world before this policy may authorize proceed
+//   deadline_s     the terminal-fault bound in fixed-clock seconds; reaching
+//                  it faults and holds the world before this policy may
+//                  authorize proceed
 //   default_action  the persisted default selected by the engine
 //   ignore_failed_models explicit best-effort setting for failed Modelica
 //
@@ -90,4 +92,30 @@ fn readiness_action(ctx) {
 
     // An unrecognised kind is not an emergency. Track it, report it, keep moving.
     "proceed"
+}
+
+// ── Presentation readiness — what `ready` waits for on screen ───────────────
+//
+// `readiness.presentation` is called when a presentation item appears, when its
+// detail changes, and when a policy is installed or replaced, with:
+//
+//   kind    "ui_mount"     visible runtime UI surfaces are not yet mounted
+//           "first_frame"  the viewport has not drawn a complete frame yet
+//           "dataset"      a dataset the scene declares is not installed
+//   label   "runtime UI" | "viewport" | the dataset id
+//   detail  the owner's current reason
+//
+// and must return "required" (`GetReadiness.ready` stays false and lists the
+// item in `presentation`; a required dataset also holds the simulation) or
+// "optional" (`ready` may be true; the item is listed in `degraded`).
+//
+// The shipped rule requires everything: a screenshot taken at `ready` shows
+// the complete scene. A Twin that can run without one of its datasets binds
+// its own rule in its policy manifest, for example:
+//
+//   fn presentation_requirement(ctx) {
+//       if ctx.kind == "dataset" && ctx.label.ends_with("/hires_albedo") { "optional" } else { "required" }
+//   }
+fn presentation_requirement(ctx) {
+    "required"
 }

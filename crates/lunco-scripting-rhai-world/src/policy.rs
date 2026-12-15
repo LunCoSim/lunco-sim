@@ -3740,3 +3740,20 @@ mod tests {
         );
     }
 }
+
+/// Build a standalone hook registry holding the authored application
+/// policies, for one-shot pre-flight commands that never construct an App.
+/// A policy that fails to load is an error: validating against a partial
+/// policy set would report a different result than the running application.
+pub fn load_preflight_hooks() -> Result<lunco_hooks::HookRegistry, String> {
+    let hooks = lunco_hooks::HookRegistry::default();
+    let mut registry = ScriptedPolicyRegistry::new(hooks.clone());
+    let report = load_application_policies(&mut registry, None);
+    if let Some(error) = report.error {
+        return Err(error);
+    }
+    if !report.failed.is_empty() {
+        return Err(report.failed.join("; "));
+    }
+    Ok(hooks)
+}

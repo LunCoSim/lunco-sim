@@ -275,7 +275,7 @@ impl InstancePanel for ModelViewPanel {
             let theme = ctx
                 .resource::<lunco_theme::Theme>()
                 .cloned()
-                .unwrap_or_else(lunco_theme::Theme::dark);
+                .unwrap_or_else(lunco_theme::Theme::default);
             let mut banner_duplicate_clicked = false;
             egui::Frame::NONE
                 .fill(theme.tokens.alert_backdrop)
@@ -431,7 +431,7 @@ fn render_unified_toolbar(
     let tokens = ctx
         .resource::<lunco_theme::Theme>()
         .map(|t| t.tokens.clone())
-        .unwrap_or_else(|| lunco_theme::Theme::dark().tokens);
+        .unwrap_or_else(|| lunco_theme::Theme::default().tokens);
 
     let compile_state = ctx
         .resource::<DocumentDiagnostics>()
@@ -871,7 +871,7 @@ fn render_icon_view(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
     let theme = ctx
         .resource::<lunco_theme::Theme>()
         .cloned()
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
     let active = ctx
         .resource::<lunco_workspace::WorkspaceResource>()
         .and_then(|ws| ws.active_document);

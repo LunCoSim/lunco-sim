@@ -35,11 +35,11 @@ use std::sync::{Arc, OnceLock};
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use lunco_api_core::{ApiErrorCode, ApiResponse, ApiValue};
-use lunco_core::{CommandOrigin, CommandOutcome, CommandResults, WorldOwner};
+use lunco_core::{CommandOrigin, CommandOutcome, CommandResults, DeferredCommands, WorldOwner};
 
 use crate::discovery::find_api_command;
 use crate::executor::{
-    ApiCommandEvent, ApiIdCounter, ApiResponseEvent, DeferredCommands, emit_command_response,
+    ApiCommandEvent, ApiIdCounter, ApiResponseEvent, emit_command_response,
 };
 use crate::queries::{ApiQueryError, ApiQueryRegistry, ApiQueryResult, execute_query_value};
 
@@ -790,7 +790,7 @@ mod tests {
     #[on_command(DeferredProbe)]
     fn on_deferred_probe(
         trigger: On<DeferredProbe>,
-        pending: Res<crate::executor::PendingApiRequest>,
+        pending: Res<lunco_core::PendingApiRequest>,
         mut commands: Commands,
     ) {
         let _ = cmd;
@@ -853,7 +853,7 @@ mod tests {
                 __register_on_routed_probe(&mut app);
                 app.register_type::<WindowOnlyProbe>();
                 __register_on_window_only_probe(&mut app);
-                crate::executor::DeferredCommandAppExt::register_deferred_command::<DeferredProbe>(
+                lunco_core::DeferredCommandAppExt::register_deferred_command::<DeferredProbe>(
                     &mut app,
                 );
                 __register_on_deferred_probe(&mut app);

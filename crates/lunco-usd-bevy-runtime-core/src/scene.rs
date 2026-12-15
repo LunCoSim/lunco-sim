@@ -227,7 +227,7 @@ struct SceneProjectionOutcomes<'w, 's> {
         ),
     >,
     roots: Query<'w, 's, (), With<UsdSceneRoot>>,
-    entities: Query<'w, 's, Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers<'w, 's>,
     previews: Query<'w, 's, (), With<lunco_usd_bevy_scene::UsdPreviewOnly>>,
 }
 
@@ -329,6 +329,7 @@ fn record_scene_load_terminal_outcome(
     datasets: (
         Option<Res<lunco_assets_datasets::SceneDatasetRequirements>>,
         Option<Res<lunco_assets_datasets::DatasetRegistry>>,
+        Option<Res<lunco_readiness::presentation::PresentationReadiness>>,
     ),
     mut commands: Commands,
 ) {
@@ -461,13 +462,20 @@ fn record_scene_load_terminal_outcome(
 
     if let (Some(requirements), Some(registry)) = (&datasets.0, &datasets.1) {
         let root = mount_state.as_deref().and_then(|mount| mount.active_root());
+        // A missing dataset the presentation policy marks optional does not
+        // hold the load; the scene runs degraded without it.
+        let optional = |id: &str| {
+            datasets.2.as_deref().and_then(|presentation| {
+                presentation.need(lunco_readiness::presentation::kinds::DATASET, id)
+            }) == Some(lunco_readiness::presentation::Need::Optional)
+        };
         if requirements.scene.is_none()
             || requirements.scene != root
             || !requirements.pending_scopes.is_empty()
             || requirements
                 .artifacts
                 .keys()
-                .any(|id| registry.installed(id).is_none())
+                .any(|id| registry.installed(id).is_none() && !optional(id))
         {
             return;
         }

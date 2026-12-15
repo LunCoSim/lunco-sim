@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use egui;
+use lunco_command_contracts::{Ack, Reject};
 use lunco_core::{on_command, register_commands};
 use lunco_doc_bevy::OpenFile;
 use lunco_workbench_widgets::text_editor;
@@ -236,7 +237,7 @@ struct PendingSourceWrites {
 }
 
 struct PendingSourceWrite {
-    tab: EditorTabId,
+    tab: Option<EditorTabId>,
     path: PathBuf,
     saved_text: String,
     update: bool,
@@ -285,9 +286,36 @@ fn on_open_twin_source(trigger: On<OpenTwinSource>, mut pending: ResMut<PendingS
     });
 }
 
+/// Admit a save only for a safe path inside an open Twin; the write itself
+/// completes asynchronously and reports a failure to Recent Events.
 #[on_command(SaveSourceText)]
-fn on_save_source_text(trigger: On<SaveSourceText>, mut pending: ResMut<PendingSourceRequests>) {
-    pending.saves.push(trigger.event().clone());
+fn on_save_source_text(
+    trigger: On<SaveSourceText>,
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    mut pending: ResMut<PendingSourceRequests>,
+) -> Result<Ack, Reject> {
+    let command = trigger.event();
+    let relative = Path::new(&command.relative_path);
+    if !safe_relative_path(relative) {
+        return Err(Reject::InvalidOp(format!(
+            "SaveSourceText path `{}` must be relative inside the Twin",
+            command.relative_path
+        )));
+    }
+    let root = Path::new(&command.twin_root);
+    let open = workspace.is_some_and(|workspace| {
+        workspace
+            .twins()
+            .any(|(_, twin)| twin.root.as_path() == root)
+    });
+    if !open {
+        return Err(Reject::InvalidOp(format!(
+            "SaveSourceText root `{}` is not an open Twin",
+            command.twin_root
+        )));
+    }
+    pending.saves.push(command.clone());
+    Ok(Ack::default())
 }
 
 fn drain_pending_source_requests(world: &mut World) {
@@ -413,7 +441,7 @@ fn close_source_state_on_twin_closed(
         .retain(|read| !closed_tabs.contains(&read.tab));
     pending_writes
         .tasks
-        .retain(|write| !closed_tabs.contains(&write.tab));
+        .retain(|write| write.tab.is_none_or(|tab| !closed_tabs.contains(&tab)));
 }
 
 fn source_tab_belongs_to_root(state: &SourceTabState, root: &Path) -> bool {
@@ -627,14 +655,19 @@ fn start_write(world: &mut World, command: SaveSourceText) {
     let root = PathBuf::from(&command.twin_root);
     let relative = PathBuf::from(&command.relative_path);
     let Some((_, _, path)) = resolve_twin_file(world, &root, &relative) else {
+        report_write_failure(
+            world,
+            format!(
+                "{} was not saved: its Twin closed before the write",
+                root.join(&relative).display()
+            ),
+        );
         return;
     };
-    let Some(tab) = world
+    // An open tab follows the write; without one the file is still written.
+    let tab = world
         .resource::<EditorTabs<SourceTabState>>()
-        .find(|state| state.path == path)
-    else {
-        return;
-    };
+        .find(|state| state.path == path);
     let bytes = command.text.clone().into_bytes();
     #[cfg(not(target_arch = "wasm32"))]
     let task = {
@@ -690,10 +723,15 @@ fn drain_pending_source_writes(world: &mut World) {
             continue;
         };
         let succeeded = result.is_ok();
-        if let Some(tab) = world
-            .resource_mut::<EditorTabs<SourceTabState>>()
-            .get_mut(write.tab)
-        {
+        if let (Err(error), None) = (&result, write.tab) {
+            report_write_failure(world, error.clone());
+        }
+        if let Some(tab) = write.tab.and_then(|tab| {
+            world
+                .resource_mut::<EditorTabs<SourceTabState>>()
+                .into_inner()
+                .get_mut(tab)
+        }) {
             tab.state.saving = false;
             match result {
                 Ok(()) => {
@@ -752,6 +790,18 @@ fn drain_source_tab_closes(world: &mut World) {
     let mut pending = world.resource_mut::<PendingTabCloses>();
     for tab in unclaimed {
         pending.push(tab);
+    }
+}
+
+/// A failed save with no tab to show it is a Recent Events error.
+fn report_write_failure(world: &mut World, message: String) {
+    warn!("[SourceEditor] {message}");
+    if let Some(mut bus) = world.get_resource_mut::<lunco_status_core::status_bus::StatusBus>() {
+        bus.push(
+            "source-editor",
+            lunco_status_core::status_bus::StatusLevel::Error,
+            message,
+        );
     }
 }
 

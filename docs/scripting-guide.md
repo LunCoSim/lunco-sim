@@ -393,7 +393,16 @@ The subject follows the route points. Re-issue `RunScenario` on the same entity 
 no rebuild, no restart (the outgoing program's `on_stop` runs first). For a
 scene-authored file-backed program, use
 `uniform asset info:sourceAsset = @lunco://scenarios/my_rover_mission.rhai@` instead;
-the asset pipeline owns loading and hot replacement.
+the asset pipeline owns loading and hot replacement. Saving a watched file
+reloads it: the windowed app watches the engine `assets/` tree and every
+mounted Twin root (`twin://`), wherever the Twin folder lives, including its
+`.rhai`, HTML, CSS and JSON manifests. A Twin tool under `<twin>/tools/` is
+validated again and replaces the installed version. A script that fails to load,
+such as one with a syntax error, raises one Recent Events warning naming its
+Twin, file and Rhai position; an installed tool keeps its last good version.
+Closing the Twin stops its watcher.
+Offscreen and headless runs do not watch files; re-issue `RunScenario` or
+reload the scene there.
 
 ### Run authored tests without rebuilding
 
@@ -494,7 +503,7 @@ You'll use these constantly (the complete table is in
 | `cmd(name, #{params})` | **WRITE** — fire any command by name (spawn, possess, set input…). Returns `#{ id, ok, data, error }`. |
 | `query(name, #{params})` | **READ** — call a read-only query provider (Raycast, Nearest, GroundHeight, `CausalTrace`…). Successful data is returned directly; no-data is `()`; failures return `#{ok:false,error}`. |
 | `query("ListSpawnCatalog", #{})` | **READ** — discover the authoritative `entry_id`, name, category, default transform, source, and `origin` (`builtin` or named `twin`) for assets accepted by `cmd("SpawnEntity", ...)`. |
-| `query("ValidateTwin", #{path: "/work/rover-twin", policy: "warn"})` | **READ** — admit Twin-wide namespace preparation; poll with only the returned `operation_id`, consume `ready.report` or terminal `failed.diagnostic`. Collisions default to warnings; `policy: "error"` fails them. |
+| `query("ValidateTwin", #{path: "/work/rover-twin", policy: "warn"})` | **READ** — admit Twin-wide namespace and loadable-scene preparation; poll with only the returned `operation_id`, consume `ready.report` or terminal `failed.diagnostic`. Collisions default to warnings; `policy: "error"` fails them. |
 | `asset_source_relative_uri(document, relative)` | **READ** — resolve a safe document-relative asset while preserving its stable source identity (`twin://…`, `lunco://…`); URI algebra only, with no filesystem read. |
 | `get(id, "Comp.field")` / `set(id, "Comp.field", v)` | reflected component read/write (vectors → `[x,y,z]`); scalar co-simulation names use the canonical `PortRegistry` surface. |
 | `find(name)` / `world_pos(id)` | locate an entity; read its f64 active-frame array vector. Use `world_point(id)` when the value crosses a position or authoring boundary. |
@@ -721,7 +730,9 @@ leaves and `mission(me, ctx)` declaration.
 A **tool library** is a named bundle of reusable policy, callable as
 `libname::fn(...)` from any hook. A library may also lazily import another
 registered tool with ordinary Rhai syntax (`import "other_tool" as other_tool`);
-the tool resolver uses the registry and does not read dependency files.
+the tool resolver uses the registry and does not read dependency files. A Twin
+tool may import an engine tool this way; a name that no tool provides keeps the
+importing tool from loading.
 That namespace call does not declare an asset dependency. A scenario that needs
 a source-defined tool before its first lifecycle hook should import the explicit
 `lunco://` asset URI; see [Rhai asset dependencies](architecture/56-asset-resolution-and-cache.md#rhai-imports-use-the-shared-asset-identity).
@@ -1626,7 +1637,7 @@ scoped to that hook.
 
 ### Native HTTP tasks
 
-A presentation program can wait for an operator-configured HTTP connection while other scenario tasks and the simulation continue. Compose `http_task` with `seq`, `forever` or `par_all`. Each entry starts one request. Its continuation receives the scenario's usual `this`, the host entity and the terminal response.
+A presentation program can wait for an HTTP request while other scenario tasks and the simulation continue. Compose `http_task` with `seq`, `forever` or `par_all`. Each entry starts one request. Its continuation receives the scenario's usual `this`, the host entity and the terminal response.
 
 ```rhai
 // @timing presentation
@@ -1635,12 +1646,35 @@ fn received(me, reply) {
     else { this.error = if reply.error != () {reply.error} else {"HTTP " + reply.status}; }
 }
 fn task(me, ctx) {
-    http_task("warehouse", (), Fn("received"))
+    let url = "https://api.open-meteo.com/v1/forecast?latitude=" + this.lat + "&longitude=" + this.lon;
+    http_task(url, (), Fn("received"))
 }
 ```
 
 For another asynchronous operation use `await_task(submit, poll, complete)`. The submission callback receives `me` and returns a handle. Poll receives `(me, handle)`; return unit while pending and a value on completion. The continuation receives `(me, value)` once. A thrown submission or polling error reaches the continuation as a map with `ok=false` and `error`. Each entry into the task starts a fresh operation. Leaving a task discards its continuation. An HTTP request already sent to the server can still finish and its abandoned handle expires. All three callbacks share scenario state through `this`.
 
-Set `LUNCOSIM_HTTP_CONNECTIONS` in the native process environment to a JSON map of named connections. Each entry contains `twin` (absolute mounted folder), `url` (exact endpoint), `method` (GET or POST) and optionally `bearer_env` (name of an environment variable holding the token). Use HTTPS. A local fixture can use credential-free HTTP with a loopback IP. GET takes unit; POST takes a Rhai value serialized as JSON. Redirects are disabled.
+A Twin's own data files are read the same way: `twin_read("data/probe.csv")` (or `twin_read(path, max_bytes)`, at most 16 MiB) returns a handle, and `twin_read_result(id)` is unit while pending, then `#{ ok, text, error }`; `await_task(|me| twin_read(path), |me, id| twin_read_result(id), Fn("loaded"))` wraps it. The path is relative to the Twin and cannot leave it or read `.lunco/`. Parse the text with `parse_csv(text)` (an array of maps by header; `#{ delimiter, header }` options), `parse_jsonl(text)`, `parse_json` or `parse_toml`, and write rows with `to_csv(rows, columns)` or `to_jsonl(values)`; a malformed row throws an error naming its line. `lunco://scripting/lib/geojson.rhai` reads GeoJSON: `geojson::features(text)` validates it, `geojson::to_site(geometry)` places it in the site frame, `geojson::area_m2` and `geojson::length_m` measure it. Celestial data and geodesy are Rust functions: `celestial_bodies()`, `celestial_body(id | name)`, `site_frame()`, `site_position(point)` with batch `site_positions(points)` and `site_geolocations(positions)`, `great_circle_distance(a, b, radius_m)`, `geodetic_to_body_fixed`, `body_fixed_to_geodetic` and `wrap_lon`. See [architecture 63](architecture/63-data-formats-for-scripts.md).
 
-For interactive controllers, `http_request(name, body)` returns an integer handle immediately; `http_result(id)` returns unit while pending, then consumes one result with `ok`, `status`, `text` and `error`. HTTP errors retain the status and response body. Transport failures carry a diagnostic. A bounded number of workers share the Rustls HTTP connection pool. Requests have a 20-second network timeout and 60 KiB body limits. Completed, unconsumed handles can expire after two minutes. Fixed simulation callbacks cannot initiate or consume HTTP.
+The script chooses any `http` or `https` URL, query included. `http_request(url)` sends a GET, `http_request(url, body)` a POST (a unit body sends a GET), and `http_request(method, url, body)` any upper-case method, such as `PUT`, `PATCH` or `DELETE`. A string body is sent as `text/plain`, any other Rhai value as JSON, and unit sends no body. A malformed URL, another scheme or a method that is not an upper-case token throws an error naming it. Redirects are disabled. A Twin never carries an account key: the user's `http_credentials` settings section maps a host to the environment variable that holds its bearer token (`{"http_credentials": {"bearer_env": {"api.example.com": "EXAMPLE_TOKEN"}}}` in `settings.json`); a mapped variable that is not set rejects the request with its name.
+
+For interactive controllers, `http_request` returns an integer handle immediately; `http_result(id)` returns unit while pending, then consumes one result with `ok`, `status`, `text` and `error`. HTTP errors retain the status and response body. Transport failures carry a diagnostic. A bounded number of workers share the Rustls HTTP connection pool. Requests have a 20-second network timeout, a 60 KiB request body limit and a 1 MiB response limit. Read a JSON response with `parse_json(reply.text)`. Completed, unconsumed handles can expire after two minutes. Fixed simulation callbacks cannot initiate or consume HTTP.
+
+### Runtime datasets
+
+A presentation or operator callback can declare a dataset of its own Twin while it runs, with the fields of an `Assets.toml` entry, then fetch it through the usual dataset commands:
+
+```rhai
+// @timing presentation
+let id = declare_dataset("scene_2026_04_02", #{
+    name: "Sentinel-2 scene 2026-04-02",
+    url: "https://example.org/scenes/2026-04-02/B04.tif",
+    dest: "sentinel/2026-04-02/B04.tif",
+    sha256: "",
+});
+cmd("RequestDataset", #{ id: id });
+// Later: query("ListDatasets", #{}) gives its state, and CancelDataset stops it.
+```
+
+`declare_dataset(key, entry)` returns the dataset id. The entry is in the `runtime` group of `ListDatasets` and its artifact has the Twin's usual `twin://` address. Declaring the key again replaces the entry, unless its operation is still running: cancel it first. It writes only to the Twin's cache: `shared = true` and a processed output with `output_root = "twin"` are refused, as are a key the Twin's `Assets.toml` already declares, a key that is not letters, digits, `_`, `-` and `.`, and a field of the wrong type. A runtime dataset lasts until the Twin closes; its cached files stay, so declaring it again later finds them installed. Fixed simulation callbacks cannot declare datasets.
+
+An entry with `window: #{ min_lat, min_lon, max_lat, max_lon }` reads only that box of a cloud-optimized GeoTIFF through HTTP byte ranges, so a field of a Sentinel-2 band is fetched without the scene. `lunco://scripting/lib/stac.rhai` builds these entries from a STAC search: `stac::search_body(collection, area, first, last, max_cloud_cover, limit)` is the body to POST to `<api>/search` with `http_request`, `stac::items(reply.text)` reads the items oldest first with cloud cover and band reflectance, and `stac::declare_item(item, #{ B04: "red", B08: "nir", SCL: "scl" }, area)` declares one windowed dataset per band, tagged with the `imagery` table that `lunco://scripting/lib/imagery.rhai` selects acquisitions by. Request each returned id with `RequestDataset`, then drape with `imagery::ndvi_request` and `SetTerrainImagery`. A scene without a DEM terrain reads the same bands as values instead: `cmd("LoadRasterLayer", #{ layer: "nir", source: entry.artifact_uri, unit: "DN" })`, then `query("RasterLayer", #{ layer: "nir", points: [[lat, lon], ...] }).values`, with `site_geolocation([x, y, z])` giving the `lat`/`lon` of a site position. To fill gaps (tile edges, clouds) from other dates, declare a `composite` entry listing the bands in order of preference; each cell takes the first source with a valid, unmasked value, and the composite's `metadata` reports how many cells each source filled (see the geo-assets skill).

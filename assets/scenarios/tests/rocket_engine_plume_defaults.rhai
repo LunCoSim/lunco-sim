@@ -78,7 +78,7 @@ fn on_start(me,ctx) {
     let matches=[];
     for doc in query("ListOpenDocuments",#{}).open_documents {
         if doc.kind=="usd" && doc.origin.path!=()
-            && doc.origin.path.ends_with("/scenes/tests/rocket_engine_plume_defaults.usda") {matches.push(doc.doc_id);}
+            && doc.origin.path.ends_with("rocket_engine_plume_defaults.usda") {matches.push(doc.doc_id);}
     }
     if matches.len()!=1 {throw "Plume gate requires exactly one owning fixture document: "+matches;}
     this.doc=matches[0];

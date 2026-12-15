@@ -1,0 +1,231 @@
+//! First complete viewport frame, as a presentation-readiness fact.
+//!
+//! The windowed viewport has drawn a complete frame of the current scene when
+//! no mesh asset is loading, no visual subsystem reports in-flight work (the
+//! recorder's own definition, [`lunco_capture::screenshot::scene_visual_work_pending`]),
+//! and the render world has rendered its views with every pipeline compiled,
+//! including mesh phase items whenever a mesh is visible to a view. Until then the `first_frame` item is
+//! pending. It is reported once per scene: later streaming does not make a
+//! frame that was already complete incomplete. While no 3D camera is active
+//! (a diagram or document perspective), no viewport is on screen and nothing
+//! is pending.
+
+use bevy::prelude::*;
+use bevy::render::render_phase::{
+    BinnedPhaseItem, BinnedRenderPhase, CachedRenderPipelinePhaseItem, SortedPhaseItem,
+    SortedRenderPhase, ViewBinnedRenderPhases, ViewSortedRenderPhases,
+};
+use bevy::render::render_resource::{CachedRenderPipelineId, PipelineCache};
+use lunco_readiness::presentation::{PresentationReadiness, kinds::FIRST_FRAME};
+
+/// Label of the viewport item in presentation readiness.
+const VIEWPORT_LABEL: &str = "viewport";
+
+/// Mesh phase items a render view submitted, and whether every pipeline they
+/// need is compiled.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ViewPhaseReadiness {
+    pub(crate) opaque: usize,
+    pub(crate) alpha_mask: usize,
+    pub(crate) transmissive: usize,
+    pub(crate) transparent: usize,
+    pub(crate) pipelines_ready: bool,
+}
+
+impl ViewPhaseReadiness {
+    pub(crate) fn items(&self) -> usize {
+        self.opaque + self.alpha_mask + self.transmissive + self.transparent
+    }
+}
+
+/// The render-world phases a view's readiness is read from.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct ViewPhases<'w> {
+    opaque: Option<Res<'w, ViewBinnedRenderPhases<bevy::core_pipeline::core_3d::Opaque3d>>>,
+    alpha_mask: Option<Res<'w, ViewBinnedRenderPhases<bevy::core_pipeline::core_3d::AlphaMask3d>>>,
+    transparent:
+        Option<Res<'w, ViewSortedRenderPhases<bevy::core_pipeline::core_3d::Transparent3d>>>,
+    transmissive: Option<Res<'w, ViewSortedRenderPhases<bevy::pbr::Transmissive3d>>>,
+    cache: Res<'w, PipelineCache>,
+}
+
+impl ViewPhases<'_> {
+    /// Phase items of one view; a view with no item has no pipeline to wait on.
+    pub(crate) fn readiness(&self, view: &bevy::render::view::ExtractedView) -> ViewPhaseReadiness {
+        let key = &view.retained_view_entity;
+        let (opaque, opaque_ready) = binned(
+            self.opaque.as_deref().and_then(|p| p.0.get(key)),
+            |key| key.pipeline,
+            &self.cache,
+        );
+        let (alpha_mask, mask_ready) = binned(
+            self.alpha_mask.as_deref().and_then(|p| p.0.get(key)),
+            |key| key.pipeline,
+            &self.cache,
+        );
+        let (transparent, transparent_ready) = sorted(
+            self.transparent.as_deref().and_then(|p| p.0.get(key)),
+            &self.cache,
+        );
+        let (transmissive, transmissive_ready) = sorted(
+            self.transmissive.as_deref().and_then(|p| p.0.get(key)),
+            &self.cache,
+        );
+        ViewPhaseReadiness {
+            opaque,
+            alpha_mask,
+            transmissive,
+            transparent,
+            pipelines_ready: opaque_ready && mask_ready && transparent_ready && transmissive_ready,
+        }
+    }
+}
+
+/// Every occupied bin must have its concrete color pipeline available.
+fn binned<P: BinnedPhaseItem>(
+    phase: Option<&BinnedRenderPhase<P>>,
+    pipeline: impl Fn(&P::BatchSetKey) -> CachedRenderPipelineId,
+    cache: &PipelineCache,
+) -> (usize, bool) {
+    let Some(phase) = phase else { return (0, true) };
+    let keys = phase
+        .multidrawable_meshes
+        .keys()
+        .chain(phase.batchable_meshes.keys().map(|(key, _)| key))
+        .chain(phase.unbatchable_meshes.keys().map(|(key, _)| key))
+        .chain(phase.non_mesh_items.keys().map(|(key, _)| key));
+    let mut items = 0;
+    let mut ready = true;
+    for key in keys {
+        items += 1;
+        ready &= cache.get_render_pipeline(pipeline(key)).is_some();
+    }
+    (items, ready)
+}
+
+fn sorted<P: SortedPhaseItem + CachedRenderPipelinePhaseItem>(
+    phase: Option<&SortedRenderPhase<P>>,
+    cache: &PipelineCache,
+) -> (usize, bool) {
+    phase.map_or((0, true), |phase| {
+        (
+            phase.items.len(),
+            phase
+                .items
+                .values()
+                .all(|item| cache.get_render_pipeline(item.cached_pipeline()).is_some()),
+        )
+    })
+}
+
+/// What the render views submitted in the last render frame. The editor's
+/// viewport renders into an image the workbench shows, so every view counts.
+#[derive(Resource, Debug, Default, Clone, Copy)]
+struct WindowRenderReceipt {
+    /// Views rendered in that frame.
+    views: usize,
+    /// Mesh phase items across those views.
+    items: usize,
+    /// Every pipeline those items need is compiled.
+    pipelines_ready: bool,
+}
+
+fn record_window_render_views(
+    views: Query<&bevy::render::view::ExtractedView, With<bevy::render::camera::ExtractedCamera>>,
+    phases: ViewPhases,
+    mut receipt: ResMut<WindowRenderReceipt>,
+) {
+    let mut next = WindowRenderReceipt {
+        pipelines_ready: true,
+        ..default()
+    };
+    for view in &views {
+        let view = phases.readiness(view);
+        next.views += 1;
+        next.items += view.items();
+        next.pipelines_ready &= view.pipelines_ready;
+    }
+    *receipt = next;
+}
+
+/// One-frame handoff of the render receipt to the main world.
+fn copy_window_render_receipt(
+    mut main_world: ResMut<bevy::render::MainWorld>,
+    receipt: Res<WindowRenderReceipt>,
+) {
+    if let Some(mut main) = main_world.get_resource_mut::<WindowRenderReceipt>() {
+        *main = *receipt;
+    }
+}
+
+/// Whether the current scene's first complete frame has been drawn.
+#[derive(Resource, Default)]
+struct FirstFramePresented(bool);
+impl lunco_core::SceneResource for FirstFramePresented {}
+
+fn report_first_frame(
+    mount: Res<lunco_core::SceneMountState>,
+    cameras: Query<&Camera, With<Camera3d>>,
+    meshes: Query<&bevy::mesh::Mesh3d>,
+    in_view: Query<&ViewVisibility, With<bevy::mesh::Mesh3d>>,
+    asset_server: Res<AssetServer>,
+    bus: Option<Res<lunco_status_core::status_bus::StatusBus>>,
+    receipt: Res<WindowRenderReceipt>,
+    mut presented: ResMut<FirstFramePresented>,
+    readiness: Option<ResMut<PresentationReadiness>>,
+    hooks: Res<lunco_hooks::HookRegistry>,
+) {
+    let Some(mut readiness) = readiness else {
+        return;
+    };
+    let viewport_shown = cameras.iter().any(|camera| camera.is_active);
+    if presented.0 || mount.active_root().is_none() || !viewport_shown {
+        if readiness.is_pending(FIRST_FRAME, VIEWPORT_LABEL) {
+            readiness.resolve(FIRST_FRAME, VIEWPORT_LABEL);
+        }
+        return;
+    }
+    let blocker = lunco_capture::screenshot::scene_visual_work_pending(
+        &meshes,
+        &asset_server,
+        bus.as_deref(),
+    )
+    .or_else(|| {
+        if receipt.views == 0 {
+            Some("the viewport has not rendered a view yet".to_owned())
+        } else if in_view.iter().any(|visibility| visibility.get()) && receipt.items == 0 {
+            // A camera that sees no mesh draws none; only a visible mesh
+            // must reach the frame.
+            Some("the viewport has not drawn the scene's meshes yet".to_owned())
+        } else if !receipt.pipelines_ready {
+            Some("render pipelines are still compiling".to_owned())
+        } else {
+            None
+        }
+    });
+    match blocker {
+        Some(detail) => readiness.report(&hooks, FIRST_FRAME, VIEWPORT_LABEL, &detail),
+        None => {
+            presented.0 = true;
+            readiness.resolve(FIRST_FRAME, VIEWPORT_LABEL);
+            info!("[readiness] the viewport drew its first complete frame of the scene");
+        }
+    }
+}
+
+/// Install first-frame readiness for the windowed application.
+pub(crate) fn install(app: &mut App) {
+    use lunco_core::AppSceneExt;
+    app.init_resource::<WindowRenderReceipt>()
+        .init_scene_resource::<FirstFramePresented>()
+        .add_systems(PostUpdate, report_first_frame);
+    if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+        render_app
+            .init_resource::<WindowRenderReceipt>()
+            .add_systems(bevy::render::ExtractSchedule, copy_window_render_receipt)
+            .add_systems(
+                bevy::render::Render,
+                record_window_render_views.in_set(bevy::render::RenderSystems::Prepare),
+            );
+    }
+}

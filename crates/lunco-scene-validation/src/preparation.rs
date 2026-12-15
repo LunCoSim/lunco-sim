@@ -213,23 +213,38 @@ impl PolicyPreparation {
         reference: &str,
         policy: &str,
         snapshot: TwinNamespaceSnapshot,
+        scenes: Vec<ValidationReport>,
         registry_errors: Vec<String>,
         revisions: &[ReadRevision],
     ) -> Result<PreparedTwinResult, String> {
-        let findings = lunco_lint::run_lint_with_registration(
+        let mut findings = lunco_lint::run_lint_with_registration(
             "twin",
             crate::twin_lint::facts(&snapshot, policy),
             self.context,
             self.registration("twin"),
         );
+        for manifest in &snapshot.runtime_ui {
+            findings.extend(lunco_lint::run_lint_with_registration(
+                "runtime_ui",
+                manifest.clone(),
+                self.context,
+                self.registration("runtime_ui"),
+            ));
+        }
         match self.kind {
             QueryKind::Twin => {
+                // The same `lint.usd` policy `ValidateAsset` applies to one file.
+                let scenes = scenes
+                    .into_iter()
+                    .map(|scene| self.finish_asset(scene, ""))
+                    .collect();
                 let report = crate::validate::finish_twin_report(
                     reference,
                     policy,
                     snapshot,
                     registry_errors,
                     findings,
+                    scenes,
                 );
                 Ok(PreparedTwinResult::Query {
                     report: lunco_api_core::api_value_from_serializable(&report)
@@ -306,10 +321,13 @@ fn capture_fence(
         }
     }
     let hooks = world.resource::<lunco_hooks::HookRegistry>();
-    let domains: &[&'static str] = if matches!(kind, QueryKind::Twin | QueryKind::TwinLint) {
-        &["twin"]
+    // `ValidateTwin` also validates each loadable scene with the USD policy.
+    let domains: &[&'static str] = if kind == QueryKind::Twin {
+        &["twin", "runtime_ui", "usd"]
+    } else if kind == QueryKind::TwinLint {
+        &["twin", "runtime_ui"]
     } else {
-        &["modelica", "usd", "sysml", "wesl", "rhai"]
+        &["modelica", "usd", "sysml", "wesl", "rhai", "runtime_ui"]
     };
     Ok(OwnerFence {
         runtime,
@@ -866,6 +884,7 @@ async fn prepare(
                     &reference,
                     &policy,
                     inspect_prepared_twin(&input, &prepared.sources),
+                    prepared_scenes(&input, &prepared.sources),
                     input.registry_errors,
                     &prepared.revisions,
                 )?),
@@ -906,6 +925,7 @@ async fn prepare(
                         &reference,
                         &policy,
                         inspect_prepared_twin(&input, &prepared.sources),
+                        prepared_scenes(&input, &prepared.sources),
                         input.registry_errors,
                         &prepared.revisions,
                     )?),
@@ -952,8 +972,34 @@ async fn prepare(
                     roots: roots.as_ref(),
                 },
             )?;
-            let (report, text) =
-                crate::validate::validate_prepared_bytes(&reference, path.path(), bytes, recipe);
+            let companions = if crate::runtime_ui_lint::is_stylesheet(path.path()) {
+                let source = path.source().clone_owned();
+                crate::runtime_ui_lint::read_companions(
+                    &path.path().to_string_lossy().replace('\\', "/"),
+                    |companion| {
+                        let server = server.clone();
+                        let companion = bevy::asset::AssetPath::from_path_buf(companion.into())
+                            .with_source(source.clone());
+                        Box::pin(async move {
+                            lunco_assets_core::registered_read::read_registered_asset_bytes(
+                                &server, &companion, limit,
+                            )
+                            .await
+                            .map_err(|error| error.to_string())
+                        })
+                    },
+                )
+                .await
+            } else {
+                crate::runtime_ui_lint::UiCompanions::default()
+            };
+            let (report, text) = crate::validate::validate_prepared_bytes(
+                &reference,
+                path.path(),
+                bytes,
+                recipe,
+                companions,
+            );
             Ok(Prepared {
                 facts: PreparedFacts::Asset {
                     report: prepared_policy.finish_asset(report, &text),
@@ -978,7 +1024,7 @@ async fn prepare(
                 )
                 .map_err(|error| error.to_string())?
             };
-            let (resolved, mut bytes) = admission.read_bounded(&path, limit).await?;
+            let (resolved, mut bytes) = admission.clone().read_bounded(&path, limit).await?;
             let scope = scope
                 .as_ref()
                 .filter(|scope| resolved.path.starts_with(&scope.root));
@@ -1070,8 +1116,30 @@ async fn prepare(
             };
             let (revisions, mounts) =
                 read_identities(&id, &bytes, recipe.as_ref(), identity_scope)?;
-            let (report, text) =
-                crate::validate::validate_prepared_bytes(&reference, &resolved.path, bytes, recipe);
+            let companions = if crate::runtime_ui_lint::is_stylesheet(&resolved.path) {
+                crate::runtime_ui_lint::read_companions(
+                    &resolved.path.to_string_lossy().replace('\\', "/"),
+                    |companion| {
+                        let admission = admission.clone();
+                        Box::pin(async move {
+                            admission
+                                .read_bounded(std::path::Path::new(&companion), limit)
+                                .await
+                                .map(|(_, bytes)| bytes)
+                        })
+                    },
+                )
+                .await
+            } else {
+                crate::runtime_ui_lint::UiCompanions::default()
+            };
+            let (report, text) = crate::validate::validate_prepared_bytes(
+                &reference,
+                &resolved.path,
+                bytes,
+                recipe,
+                companions,
+            );
             Ok(Prepared {
                 facts: PreparedFacts::Asset {
                     report: prepared_policy.finish_asset(report, &text),
@@ -1155,10 +1223,13 @@ fn read_identities(
     Ok((revisions, mounts))
 }
 enum PreparedTwinSource {
-    Modelica(String),
+    /// Modelica source, or a runtime UI manifest, template or stylesheet.
+    Text(String),
     Usd {
         entries: Vec<crate::twin_lint::NamespaceEntry>,
         errors: Vec<String>,
+        /// For a loadable scene, its `ValidateAsset` report before lint policy.
+        scene: Option<ValidationReport>,
     },
 }
 struct PreparedTwinSources {
@@ -1202,7 +1273,7 @@ async fn prepare_twin_sources(
         );
     }
     // USD bytes live only through this source's inspection. The persistent
-    // source-byte allowance is occupied only by retained Modelica text.
+    // source-byte allowance is occupied only by retained source text.
     let mut retained_bytes = 0_usize;
     let mut read_revisions = HashMap::<String, String>::new();
     let mut prepared = PreparedTwinSources {
@@ -1212,12 +1283,7 @@ async fn prepare_twin_sources(
     };
     for relative in &input.files {
         let usd = crate::validate::is_usd_path(relative);
-        if !usd
-            && relative
-                .extension()
-                .and_then(|extension| extension.to_str())
-                != Some("mo")
-        {
+        if !usd && !crate::twin_lint::is_inspected_text(relative) {
             continue;
         }
         let result = async {
@@ -1274,22 +1340,10 @@ async fn prepare_twin_sources(
                                         .map_err(|error| error.to_string())?
                                         .as_path(),
                                 ),
-                                Some(
-                                    &lunco_assets_core::TwinReadScope::declared_with_routes(
-                                        &input.source_name,
-                                        &input.root,
-                                        lunco_assets_catalog::read_twin_asset_routes(
-                                            &lunco_assets_datasets::DatasetScope::Twin {
-                                                source_identity: input.source_name.clone(),
-                                                authority: None,
-                                                display_name: input.source_name.clone(),
-                                                root: input.root.clone(),
-                                            },
-                                        )
-                                        .map_err(|error| error.to_string())?,
-                                    )
-                                    .map_err(|error| error.to_string())?,
-                                ),
+                                Some(&crate::validate::twin_read_scope(
+                                    &input.source_name,
+                                    &input.root,
+                                )?),
                                 lunco_usd_compose::recipe::StageClosureLimits {
                                     max_bytes: limits.max_bytes.saturating_sub(retained_bytes),
                                     ..limits
@@ -1335,13 +1389,31 @@ async fn prepare_twin_sources(
                         .iter()
                         .map(ToString::to_string)
                         .collect::<Vec<_>>();
+                    let scene_path = input
+                        .scenes
+                        .contains(relative)
+                        .then(|| relative.to_string_lossy().replace('\\', "/"));
+                    let scene;
                     match lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe) {
                         Ok(stage) => {
-                            crate::twin_lint::inspect_usd_stage(&stage, relative, &mut entries)
+                            crate::twin_lint::inspect_usd_stage(&stage, relative, &mut entries);
+                            scene = scene_path.map(|path| {
+                                crate::validate::validate_composed_usd(&path, &stage, &recipe)
+                            });
                         }
-                        Err(error) => errors.push(format!("{}: {error}", relative.display())),
+                        Err(error) => {
+                            errors.push(format!("{}: {error}", relative.display()));
+                            scene = scene_path.map(|path| {
+                                ValidationReport::new(&path, "usd")
+                                    .error(format!("compose: {error}"))
+                            });
+                        }
                     }
-                    Ok(PreparedTwinSource::Usd { entries, errors })
+                    Ok(PreparedTwinSource::Usd {
+                        entries,
+                        errors,
+                        scene,
+                    })
                 }
                 None => {
                     let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
@@ -1354,7 +1426,7 @@ async fn prepare_twin_sources(
                                 .to_owned(),
                         );
                     }
-                    Ok(PreparedTwinSource::Modelica(text))
+                    Ok(PreparedTwinSource::Text(text))
                 }
             }
         }
@@ -1370,6 +1442,29 @@ async fn prepare_twin_sources(
         .sort_by(|left, right| (&left.path, &left.cid).cmp(&(&right.path, &right.cid)));
     Ok(prepared)
 }
+/// The scene reports prepared for `input`'s loadable scenes, in its order. A
+/// scene whose source could not be read is a failed report.
+fn prepared_scenes(
+    input: &TwinInspectionInput,
+    sources: &HashMap<PathBuf, Result<PreparedTwinSource, String>>,
+) -> Vec<ValidationReport> {
+    input
+        .scenes
+        .iter()
+        .map(|relative| {
+            let path = relative.to_string_lossy().replace('\\', "/");
+            match sources.get(relative) {
+                Some(Ok(PreparedTwinSource::Usd {
+                    scene: Some(scene), ..
+                })) => scene.clone(),
+                Some(Err(error)) => ValidationReport::new(&path, "usd").error(error.clone()),
+                _ => ValidationReport::new(&path, "usd")
+                    .error("the scene source was not prepared".to_owned()),
+            }
+        })
+        .collect()
+}
+
 fn inspect_prepared_twin(
     input: &TwinInspectionInput,
     sources: &HashMap<PathBuf, Result<PreparedTwinSource, String>>,
@@ -1377,9 +1472,9 @@ fn inspect_prepared_twin(
     crate::twin_lint::inspect_input(
         input,
         |relative| match sources.get(relative) {
-            Some(Ok(PreparedTwinSource::Modelica(text))) => Ok(text.clone()),
+            Some(Ok(PreparedTwinSource::Text(text))) => Ok(text.clone()),
             Some(Ok(PreparedTwinSource::Usd { .. })) => {
-                Err("USD facts have no Modelica source text".to_owned())
+                Err("USD facts have no source text".to_owned())
             }
             Some(Err(error)) => Err(error.clone()),
             None => Err("Indexed source was not prepared".to_owned()),
@@ -1388,13 +1483,14 @@ fn inspect_prepared_twin(
             Some(Ok(PreparedTwinSource::Usd {
                 entries: prepared_entries,
                 errors: prepared_errors,
+                ..
             })) => {
                 entries.extend(prepared_entries.iter().cloned());
                 errors.extend(prepared_errors.iter().cloned());
             }
-            Some(Ok(PreparedTwinSource::Modelica(_))) => {
+            Some(Ok(PreparedTwinSource::Text(_))) => {
                 errors.push(format!(
-                    "{}: Modelica source has no USD facts",
+                    "{}: a text source has no USD facts",
                     relative.display()
                 ));
             }

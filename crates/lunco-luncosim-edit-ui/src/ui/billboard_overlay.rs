@@ -347,7 +347,7 @@ pub fn draw_billboard_overlay(
         .unwrap_or_else(|| ctx.content_rect());
     let theme = theme
         .map(|t| t.clone())
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
 
     // Use the root background paint list, not a second custom Background layer.
     // egui does not guarantee an order between ad-hoc layers that are absent

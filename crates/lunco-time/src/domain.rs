@@ -1213,6 +1213,8 @@ pub(crate) struct ApplySceneTimeSelectionParams<'w, 's> {
     resolved: ResMut<'w, ResolvedDomains>,
     last: ResMut<'w, LastClockT>,
     faults: ResMut<'w, lunco_core::RuntimeFaults>,
+    timeline: ResMut<'w, lunco_core_runtime::SimulationTimeline>,
+    fixed: ResMut<'w, Time<Fixed>>,
     commands: Commands<'w, 's>,
 }
 
@@ -1233,6 +1235,8 @@ pub(crate) fn on_apply_scene_time_selection(
         mut resolved,
         mut last,
         mut faults,
+        mut timeline,
+        mut fixed,
         mut commands,
     } = params;
     let selection = &trigger.event().selection;
@@ -1264,6 +1268,23 @@ pub(crate) fn on_apply_scene_time_selection(
         return;
     }
 
+    // The scene's step rate starts at the tick that anchors its mission clock.
+    if let Err(detail) = lunco_core_runtime::set_simulation_rate(
+        &mut timeline,
+        &mut fixed,
+        *tick,
+        f64::from(selection.steps_per_second),
+    ) {
+        transport.mode = crate::TransportMode::Paused;
+        faults.raise(
+            "simulation-rate-invalid",
+            None,
+            "scene.time.select",
+            detail.clone(),
+        );
+        bevy::log::error!("[time] {detail}");
+        return;
+    }
     let epoch_jd = selection.epoch_jd;
     let source = selection.source;
     scene_time.begin_selection_application(selection);
@@ -1309,8 +1330,9 @@ pub(crate) fn on_apply_scene_time_selection(
         delta_secs: 0.0,
     });
     bevy::log::info!(
-        "[time] scene epoch {source} installed at SimTick={} JD {epoch_jd:.8}",
-        tick.0
+        "[time] scene epoch {source} installed at SimTick={} JD {epoch_jd:.8}, {} steps per second",
+        tick.0,
+        timeline.hz()
     );
 }
 
@@ -1561,6 +1583,7 @@ mod tests {
                 source: "computer_time",
                 epoch_jd: selected_epoch,
                 warning: None,
+                steps_per_second: lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32,
             },
         });
 
@@ -1606,6 +1629,7 @@ mod tests {
             .insert_resource(coordinator)
             .insert_resource(crate::MissionClock::default())
             .insert_resource(lunco_core_runtime::SimTick(0))
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .insert_resource(crate::SceneTimeState {
                 transition_id: Some(transition_id),
                 phase: crate::SceneTimePhase::Loading,
@@ -1633,6 +1657,7 @@ mod tests {
                 source: "authored",
                 epoch_jd: 2_461_234.5,
                 warning: None,
+                steps_per_second: lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32,
             },
         });
         app.update();
@@ -1668,6 +1693,8 @@ mod tests {
             .insert_resource(crate::TimeTransport::default())
             .insert_resource(crate::MissionClock::default())
             .insert_resource(lunco_core_runtime::SimTick(0))
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<Time<Fixed>>()
             .insert_resource(lunco_core::RuntimeFaults::default())
             .init_resource::<ResolvedDomains>()
             .init_resource::<LastClockT>()
@@ -1681,6 +1708,7 @@ mod tests {
                 source: "authored",
                 epoch_jd: 2_461_234.5,
                 warning: None,
+                steps_per_second: lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32,
             },
         });
         app.world_mut().trigger(lunco_core::SceneTransitionFailed {

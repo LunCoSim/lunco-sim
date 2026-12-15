@@ -182,7 +182,9 @@ mod tests {
         let mut strides = Vec::new();
         let _ = context.run_ui(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                lunco_theme::TypographyScale::default().apply_to_style(ui.style_mut());
+                lunco_theme::Theme::default()
+                    .typography
+                    .apply_to_style(ui.style_mut());
                 let expected = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
                 for open in [false, true] {
                     let start = ui.cursor().top();

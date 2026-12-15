@@ -11,7 +11,9 @@ bevy = { workspace = true }
 egui = { workspace = true }
 crossbeam-channel = { workspace = true }
 lunco-assets-core = { path = "../lunco-assets-core" }
+lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-core = { path = "../lunco-core" }
+lunco-status-core = { path = "../lunco-status-core" }
 lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-storage = { path = "../lunco-storage" }

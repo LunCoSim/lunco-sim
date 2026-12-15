@@ -8,6 +8,7 @@ description = "Reusable LunCoSim OS-window commands, placement, and geometry per
 [dependencies]
 bevy = { workspace = true }
 lunco-core = { path = "../lunco-core" }
+lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-settings = { path = "../lunco-settings" }
 serde = { workspace = true }
 

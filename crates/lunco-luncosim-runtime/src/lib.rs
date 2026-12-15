@@ -35,6 +35,12 @@ pub use presentation_world::{
 pub use save_scenario::SaveScenario;
 
 const TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET: &str = "celestial.globe_lod.max_resident_mesh_bytes";
+lunco_workspace::declare_twin_setting! {
+    key: TWIN_GLOBE_LOD_RESIDENT_MESH_BUDGET,
+    kind: Integer,
+    owner: "lunco-luncosim-runtime",
+    description: "Resident globe LOD mesh budget in bytes.",
+}
 
 /// How a simulation is presented, as its host composes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -511,7 +517,7 @@ pub fn run_headless() -> lunco_luncosim_core::AppExit {
     lunco_luncosim_core::log_build_identity(mode);
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "luncosim-server — headless LunCoSim runtime\n\nUsage: luncosim-server [--api PORT] [--scene PATH] [--load-default-scene | --no-load-default-scene] [--headless-max-speed] [--host [PORT] | --connect ADDRESS] [--datasets]\n\nNetworking is idle unless --host or --connect is supplied.\n--datasets installs dataset provisioning, so the API's RequestDataset,\nProcessDataset and CancelDataset download and prepare engine and Twin data."
+            "luncosim-server — headless LunCoSim runtime\n\nUsage: luncosim-server [--version] [--api PORT] [--scene PATH] [--load-default-scene | --no-load-default-scene] [--headless-max-speed] [--host [PORT] | --connect ADDRESS] [--datasets]\n\nNetworking is idle unless --host or --connect is supplied.\n--datasets installs dataset provisioning, so the API's RequestDataset,\nProcessDataset and CancelDataset download and prepare engine and Twin data."
         );
         return lunco_luncosim_core::AppExit::Success;
     }

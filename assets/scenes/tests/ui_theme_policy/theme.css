@@ -1,0 +1,5 @@
+/* Twin theme values under every theme. */
+:root {
+  --accent: #ff0000;
+  --font-body: 18px;
+}

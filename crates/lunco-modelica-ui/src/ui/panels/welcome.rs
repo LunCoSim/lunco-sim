@@ -340,7 +340,7 @@ impl Panel for WelcomePanel {
         let theme = ctx
             .resource::<lunco_theme::Theme>()
             .cloned()
-            .unwrap_or_else(lunco_theme::Theme::dark);
+            .unwrap_or_else(lunco_theme::Theme::default);
         // Use semantic tokens so cards stay "raised" (lighter than
         // panel) in both Dark and Light. Reading `surface0` directly
         // gave dark cards on a light panel in Latte, where the

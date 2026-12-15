@@ -1,0 +1,33 @@
+#usda 1.0
+(
+    defaultPrim = "SelectionContract"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "SelectionContract"
+{
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/selection_contract.rhai@
+    }
+    def Cube "A"
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (-2.0, 0.5, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "B"
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (2.0, 0.5, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

@@ -477,7 +477,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.60.2",
+ "windows-sys 0.59.0",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -889,10 +889,10 @@ dependencies = [
 [[package]]
 name = "avian3d"
 version = "0.8.0"
-source = "git+https://github.com/LunCoSim/avian?rev=e0d3683a48daaa5f7b8f817feaceae5c12c68c16#e0d3683a48daaa5f7b8f817feaceae5c12c68c16"
+source = "git+https://github.com/LunCoSim/avian?rev=2fd4c509c5bd914bcdfee23fbfc190e21765be88#2fd4c509c5bd914bcdfee23fbfc190e21765be88"
 dependencies = [
  "approx 0.5.1",
- "avian_derive 0.2.3 (git+https://github.com/LunCoSim/avian?rev=e0d3683a48daaa5f7b8f817feaceae5c12c68c16)",
+ "avian_derive 0.2.3 (git+https://github.com/LunCoSim/avian?rev=2fd4c509c5bd914bcdfee23fbfc190e21765be88)",
  "bevy",
  "bevy_curve",
  "bevy_heavy",
@@ -929,7 +929,7 @@ dependencies = [
 [[package]]
 name = "avian_derive"
 version = "0.2.3"
-source = "git+https://github.com/LunCoSim/avian?rev=e0d3683a48daaa5f7b8f817feaceae5c12c68c16#e0d3683a48daaa5f7b8f817feaceae5c12c68c16"
+source = "git+https://github.com/LunCoSim/avian?rev=2fd4c509c5bd914bcdfee23fbfc190e21765be88#2fd4c509c5bd914bcdfee23fbfc190e21765be88"
 dependencies = [
  "proc-macro-error3",
  "proc-macro2",
@@ -1723,8 +1723,7 @@ dependencies = [
 [[package]]
 name = "bevy_flair_css_parser"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b531e2a74ee352161ce8db9092530a4a882fa31fea14db1b5aa55e8cb2135a4"
+source = "git+https://github.com/LunCoSim/bevy_flair?rev=9e8601ecbbee28b7b965400c2b7067a59aa87f57#9e8601ecbbee28b7b965400c2b7067a59aa87f57"
 dependencies = [
  "ariadne",
  "bevy_app",
@@ -1756,7 +1755,7 @@ dependencies = [
 [[package]]
 name = "bevy_flair_style"
 version = "0.9.0"
-source = "git+https://github.com/LunCoSim/bevy_flair?rev=554b2344ec5f5ade2dcc75199b56932a7718dd94#554b2344ec5f5ade2dcc75199b56932a7718dd94"
+source = "git+https://github.com/LunCoSim/bevy_flair?rev=9e8601ecbbee28b7b965400c2b7067a59aa87f57#9e8601ecbbee28b7b965400c2b7067a59aa87f57"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2295,7 +2294,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2675,7 +2674,7 @@ dependencies = [
 [[package]]
 name = "bevy_text"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=584e0b51c9a0961b88cd76b2c5be2505d096f9df#584e0b51c9a0961b88cd76b2c5be2505d096f9df"
+source = "git+https://github.com/LunCoSim/bevy?rev=d4f5a14a2f98097f93b68a6db0ab96bfdb022163#d4f5a14a2f98097f93b68a6db0ab96bfdb022163"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2746,8 +2745,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui"
 version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7926fba78f133376db0cba73a054db6931952379b5bfdc63f2fe9ba0c3b96c39"
+source = "git+https://github.com/LunCoSim/bevy?rev=d4f5a14a2f98097f93b68a6db0ab96bfdb022163#d4f5a14a2f98097f93b68a6db0ab96bfdb022163"
 dependencies = [
  "accesskit",
  "bevy_a11y",
@@ -2785,7 +2783,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=584e0b51c9a0961b88cd76b2c5be2505d096f9df#584e0b51c9a0961b88cd76b2c5be2505d096f9df"
+source = "git+https://github.com/LunCoSim/bevy?rev=d4f5a14a2f98097f93b68a6db0ab96bfdb022163#d4f5a14a2f98097f93b68a6db0ab96bfdb022163"
 dependencies = [
  "bevy_a11y",
  "bevy_app",
@@ -3614,7 +3612,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4229,7 +4227,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0b1fab2ae45819af2d0731d60f2afe17227ebb1a1538a236da84c93e9a60162"
 dependencies = [
  "dispatch2",
- "nix",
+ "nix 0.31.3",
  "windows-sys 0.61.2",
 ]
 
@@ -4360,7 +4358,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccc2776f0c61eca1ca32528f85548abd1a4be8fb53d1b21c013e4f18da1e7090"
 dependencies = [
  "data-encoding",
- "syn 2.0.118",
+ "syn 1.0.109",
 ]
 
 [[package]]
@@ -5163,7 +5161,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5914,7 +5912,7 @@ dependencies = [
  "libc",
  "libudev-sys",
  "log",
- "nix",
+ "nix 0.31.3",
  "objc2-core-foundation",
  "objc2-io-kit",
  "uuid",
@@ -6124,6 +6122,19 @@ name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
+name = "globset"
+version = "0.4.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e47d37d2ae4464254884b60ab7071be2b876a9c35b696bd018ddcc76847309cd"
+dependencies = [
+ "aho-corasick",
+ "bstr",
+ "log",
+ "regex-automata",
+ "regex-syntax",
+]
 
 [[package]]
 name = "gloo-timers"
@@ -6668,6 +6679,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ignore"
+version = "0.4.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b17771570a2b94107741a7b033f19132c2eee21d59d21b24d2ced26500bd66e"
+dependencies = [
+ "crossbeam-deque",
+ "globset",
+ "log",
+ "memchr",
+ "regex-automata",
+ "same-file",
+ "walkdir",
+ "winapi-util",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6810,6 +6837,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "io-kit-sys"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "617ee6cf8e3f66f3b4ea67a4058564628cde41901316e19f559e14c7c72c5e7b"
+dependencies = [
+ "core-foundation-sys",
+ "mach2 0.4.3",
+]
+
+[[package]]
 name = "is-terminal"
 version = "0.4.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6817,7 +6854,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -8224,6 +8261,7 @@ dependencies = [
 name = "lunco-assets-core"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "bevy",
  "dirs",
  "futures-lite",
@@ -8274,6 +8312,7 @@ dependencies = [
  "lunco-assets-datasets",
  "lunco-assets-path",
  "lunco-assets-transport",
+ "lunco-geotiff",
  "lunco-hooks",
  "lunco-settings",
  "lunco-storage",
@@ -8282,6 +8321,7 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.18",
+ "tiff",
  "toml 1.1.2+spec-1.1.0",
 ]
 
@@ -8339,7 +8379,6 @@ dependencies = [
  "lunco-settings",
  "lunco-storage",
  "lunco-twin",
- "lunco-usd-core",
  "lunco-workspace",
  "mime_guess2",
  "serde",
@@ -8595,6 +8634,7 @@ dependencies = [
  "lunco-assets-datasets",
  "lunco-celestial",
  "lunco-celestial-spatial-core",
+ "lunco-command-contracts",
  "lunco-control-core",
  "lunco-core",
  "lunco-core-runtime",
@@ -8887,6 +8927,7 @@ version = "0.6.0-dev"
 dependencies = [
  "geotiff-core",
  "lunco-celestial-data",
+ "quick-xml 0.39.4",
  "tiff",
 ]
 
@@ -8900,8 +8941,13 @@ dependencies = [
  "lunco-command-contracts",
  "lunco-core",
  "lunco-port-core",
+ "lunco-status-core",
  "lunco-telemetry-core",
+ "lunco-twin",
+ "lunco-workspace",
  "serde_json",
+ "serialport",
+ "tempfile",
  "ureq",
  "webbrowser",
 ]
@@ -8945,6 +8991,7 @@ dependencies = [
 name = "lunco-hooks-rhai"
 version = "0.1.0"
 dependencies = [
+ "csv",
  "lunco-hooks",
  "rhai",
  "serde_json",
@@ -9227,6 +9274,7 @@ dependencies = [
  "lunco-render",
  "lunco-scene-camera",
  "lunco-scene-catalog",
+ "lunco-scene-commands",
  "lunco-scene-selection",
  "lunco-scripting-bridge-core",
  "lunco-scripting-rhai-core",
@@ -9411,6 +9459,7 @@ dependencies = [
  "lunco-doc-bevy",
  "lunco-experiments",
  "lunco-hooks",
+ "lunco-luncosim-core",
  "lunco-modelica-api",
  "lunco-modelica-core",
  "lunco-modelica-document",
@@ -10550,6 +10599,7 @@ dependencies = [
  "lunco-scene-selection",
  "lunco-scripting-bridge-core",
  "lunco-spatial",
+ "lunco-telemetry-core",
  "lunco-time",
  "lunco-usd-avian",
  "lunco-usd-avian-filters",
@@ -10607,6 +10657,7 @@ dependencies = [
  "lunco-cosim-core",
  "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-luncosim-core",
  "lunco-luncosim-edit-ui",
  "lunco-luncosim-runtime",
  "lunco-luncosim-services",
@@ -10616,12 +10667,14 @@ dependencies = [
  "lunco-readiness",
  "lunco-scene-validation",
  "lunco-scripting",
+ "lunco-scripting-rhai-world",
  "lunco-settings",
  "lunco-sysml",
  "lunco-sysml-ir",
  "lunco-telemetry-core",
  "lunco-terrain-surface",
  "lunco-time",
+ "lunco-tools",
  "lunco-twin",
  "lunco-usd-avian-contracts",
  "lunco-usd-avian-core",
@@ -10645,6 +10698,8 @@ dependencies = [
  "lunco-api-core",
  "lunco-core",
  "lunco-signal",
+ "lunco-telemetry-core",
+ "serde",
 ]
 
 [[package]]
@@ -10695,6 +10750,7 @@ dependencies = [
  "lunco-usd-sim-authoring",
  "lunco-workspace",
  "openusd",
+ "quick-xml 0.39.4",
  "rhai",
  "rumoca-phase-parse",
  "serde",
@@ -10880,6 +10936,7 @@ version = "0.1.0-dev"
 dependencies = [
  "anyhow",
  "bevy",
+ "futures-lite",
  "lunco-api",
  "lunco-api-core",
  "lunco-assets-core",
@@ -10887,6 +10944,7 @@ dependencies = [
  "lunco-assets-path",
  "lunco-assets-runtime",
  "lunco-assets-transport",
+ "lunco-celestial",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",
@@ -10911,6 +10969,7 @@ dependencies = [
  "lunco-telemetry-core",
  "lunco-tools",
  "lunco-tools-rhai",
+ "lunco-twin",
  "lunco-twin-journal",
  "lunco-usd-avian-contracts",
  "lunco-workspace",
@@ -11168,6 +11227,8 @@ dependencies = [
  "lunco-api-core",
  "lunco-assets-core",
  "lunco-camera-core",
+ "lunco-celestial",
+ "lunco-celestial-spatial-core",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",
@@ -11203,6 +11264,8 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_egui",
+ "cssparser",
+ "cssparser-color",
  "lunco-assets-datasets",
  "lunco-assets-runtime",
  "lunco-settings",
@@ -11254,8 +11317,10 @@ name = "lunco-twin"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "inventory",
  "lunco-doc",
  "lunco-storage",
+ "semver",
  "serde",
  "serde_ignored",
  "smol_str 0.3.6",
@@ -11438,6 +11503,7 @@ version = "0.1.0-dev"
 dependencies = [
  "avian3d",
  "bevy",
+ "lunco-core-runtime",
  "lunco-physics",
  "lunco-usd-avian-contracts",
  "lunco-usd-bevy-mesh",
@@ -11651,6 +11717,7 @@ dependencies = [
  "lunco-doc-bevy",
  "lunco-hash",
  "lunco-hooks",
+ "lunco-readiness",
  "lunco-render",
  "lunco-spatial",
  "lunco-storage",
@@ -11957,9 +12024,11 @@ dependencies = [
  "lunco-celestial",
  "lunco-celestial-spatial-core",
  "lunco-core",
+ "lunco-core-runtime",
  "lunco-environment",
  "lunco-hooks",
  "lunco-time",
+ "lunco-usd-avian-reader",
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "lunco-usd-compose",
@@ -12519,14 +12588,18 @@ dependencies = [
  "bevy_flair",
  "bevy_hui",
  "bevy_ui_widgets",
+ "chrono",
  "lunco-assets-core",
  "lunco-assets-path",
  "lunco-assets-runtime",
  "lunco-command-contracts",
+ "lunco-controller",
  "lunco-core",
+ "lunco-core-runtime",
  "lunco-exposure-core",
  "lunco-hooks",
  "lunco-interaction-core",
+ "lunco-readiness",
  "lunco-render",
  "lunco-status-core",
  "lunco-theme",
@@ -12564,9 +12637,11 @@ dependencies = [
  "egui",
  "lunco-assets-core",
  "lunco-assets-runtime",
+ "lunco-command-contracts",
  "lunco-core",
  "lunco-doc-bevy",
  "lunco-settings",
+ "lunco-status-core",
  "lunco-storage",
  "lunco-theme",
  "lunco-workbench-core",
@@ -12588,6 +12663,7 @@ name = "lunco-workbench-window"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "lunco-command-contracts",
  "lunco-core",
  "lunco-settings",
  "serde",
@@ -12608,6 +12684,8 @@ name = "lunco-workspace"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "ignore",
+ "lunco-assets-core",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-doc",
@@ -12617,9 +12695,12 @@ dependencies = [
  "lunco-telemetry-core",
  "lunco-twin",
  "lunco-twin-journal",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
+ "toml_edit 0.25.12+spec-1.1.0",
+ "zip 9.0.5",
 ]
 
 [[package]]
@@ -13241,6 +13322,17 @@ dependencies = [
 
 [[package]]
 name = "nix"
+version = "0.26.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "598beaf3cc6fdd9a5dfb1630c2800c7acd31df7aaf0f565796fba2b53ca1af1b"
+dependencies = [
+ "bitflags 1.3.2",
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
+name = "nix"
 version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
@@ -13381,7 +13473,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -15120,7 +15212,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -16214,7 +16306,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -16650,6 +16742,24 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "serialport"
+version = "4.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ba5f8f29aa20853c4e3e85a33ec580eb66be1f057142e77a333834a318bacf2"
+dependencies = [
+ "bitflags 2.13.0",
+ "cfg-if",
+ "core-foundation 0.10.1",
+ "core-foundation-sys",
+ "io-kit-sys",
+ "mach2 0.4.3",
+ "nix 0.26.4",
+ "scopeguard",
+ "unescaper",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -17349,8 +17459,7 @@ dependencies = [
 [[package]]
 name = "taffy"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "639627c87f43b9181c811f40a6296409e093a17bc761214cba3c15df74f86b99"
+source = "git+https://github.com/LunCoSim/taffy?rev=367f9e9efe2db88c966d79d548a9569358a7df8f#367f9e9efe2db88c966d79d548a9569358a7df8f"
 dependencies = [
  "arrayvec",
  "serde",
@@ -17394,10 +17503,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.4",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -17425,7 +17534,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix 1.1.4",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -17825,6 +17934,7 @@ dependencies = [
  "indexmap",
  "toml_datetime 1.1.1+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.3",
 ]
 
@@ -18224,6 +18334,15 @@ name = "ume"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "11c524dc90cd71769e23e877ffdcb128f867970f1febdb8eb11a776f5f49e7fc"
+
+[[package]]
+name = "unescaper"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7285e83a80ce76f5e7bce79fa41f68d78ba62d1003cf27bf748ab24413808cf4"
+dependencies = [
+ "thiserror 2.0.18",
+]
 
 [[package]]
 name = "unicase"
@@ -19293,7 +19412,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -20345,7 +20464,7 @@ dependencies = [
  "indexmap",
  "lzma-rust2",
  "memchr",
- "nix",
+ "nix 0.31.3",
  "pbkdf2",
  "ppmd-rust",
  "sha1 0.11.0",

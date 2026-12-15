@@ -37,18 +37,6 @@ pub(crate) fn selection_intent(shift_held: bool, ctrl_held: bool) -> SelectionIn
     }
 }
 
-fn command_selection_intent(extend: bool, toggle: bool, remove_only: bool) -> SelectionIntent {
-    if remove_only {
-        SelectionIntent::Remove
-    } else if toggle {
-        SelectionIntent::Toggle
-    } else if extend {
-        SelectionIntent::Extend
-    } else {
-        SelectionIntent::Replace
-    }
-}
-
 fn usd_selection_intent(extend: bool, toggle: bool) -> SelectionIntent {
     if toggle {
         SelectionIntent::Toggle
@@ -63,20 +51,14 @@ pub(crate) fn on_select_entity_target(
     trigger: On<SelectEntityTarget>,
     mut selected: ResMut<SelectedEntities>,
     mut inspector_target: ResMut<SelectionTarget>,
-    q_old: Query<Entity, With<Selected>>,
     mut commands: Commands,
 ) {
     let request = trigger.event();
-    apply_selection(
-        &mut commands,
-        &mut selected,
-        q_old.iter(),
-        request.target,
-        request.intent,
-    );
+    apply_selection(&mut selected, request.target, request.intent);
     inspector_target.part = None;
+    // A selection gesture is the same semantic step as the selection command.
     commands.trigger(lunco_core::CommandOccurred {
-        name: "SelectEntity".to_string(),
+        name: "SelectEntities".to_string(),
         origin: None,
     });
 }
@@ -201,31 +183,15 @@ fn find_preview_prim(
     None
 }
 
-/// Select an entity by API id — the headless/scriptable equivalent of a
-/// viewport selection gesture. Drives the same [`SelectedEntities`]
-/// resource and [`Selected`] highlight the mouse path uses, so the Inspector
-/// immediately shows that entity's components (Transform, Physics, Shader
-/// Parameters, …). Pass `entity_id == 0` to clear the selection.
-///
-/// Selection is an editor concept (it targets the Inspector/gizmo), so this
-/// command lives in the `ui`-gated selection module — a headless server exposes
-/// no selection.
+/// Focus the Inspector on one part of the selected object without changing
+/// the selection. The part must be a descendant of the primary selection.
+/// Selection itself is `SelectEntities` (`lunco-scene-commands`).
 #[Command(default, window)]
-pub struct SelectEntity {
-    /// API-stable global entity ID from `ListEntities`, resolved to the live
-    /// Bevy entity by `ApiEntityRegistry`. `0` clears the selection.
+pub struct FocusInspectorPart {
+    /// API id of the selected root; it must be the primary selection.
     pub entity_id: u64,
-    /// If true, maintains the previous selection and adds this entity to it (like Shift-click)
-    pub extend: bool,
-    /// If true, toggles the selection state of the entity (like Cmd/Ctrl-click)
-    pub toggle: bool,
-    /// If true, removes this entity without adding it when it is not selected
-    /// (the Ctrl+Left-click viewport intent).
-    pub remove_only: bool,
-    /// Optional child entity to focus in the Inspector without changing the
-    /// already-selected root. The handler validates that it is a descendant.
-    #[serde(default)]
-    pub inspector_part_entity_id: u64,
+    /// API id of a descendant to focus, or `0` to focus the whole object.
+    pub part_entity_id: u64,
 }
 
 /// Select a composed USD prim in one explicit open and focused preview.
@@ -245,115 +211,71 @@ pub struct SelectUsdPrim {
     pub toggle: bool,
 }
 
-/// THE single selection-mutation, shared by every selection surface: the
-/// Rhai scene-interaction policy, the `SelectEntity` API command
-/// ([`on_select_entity`]), and the Explorer list (`ui::entity_list`).
+/// Apply a selection gesture (viewport, Explorer, prim tree, preview) to the
+/// shared [`SelectedEntities`]. Keyed by `Entity`, **never** by api_id —
+/// several instances of one USD asset can share an api_id. A gesture enables
+/// the edit gizmo on the resulting selection; the highlight and gizmo
+/// components follow from [`project_selection_highlight`].
 ///
-/// Keyed by `Entity`, **never** by api_id — multiple instances of one USD asset
-/// can share an api_id, so resolving id→entity returns the wrong instance.
-/// Highlights with `Selected` + `GizmoSelected` (so the sibling gizmo package
-/// can maintain its render proxy) and maintains [`SelectedEntities`].
-///
-/// It deliberately does **not** touch [`lunco_interaction_core::DragModeActive`]: selecting
-/// only highlights. The shared scene-interaction mode reserves plain clicks
-/// for selection in Editor and modifier clicks for selection/removal in View;
-/// possession is independently gated by that same mode and key intent.
-///
-/// - [`SelectionIntent::Replace`] → replace the selection with `target`.
-/// - [`SelectionIntent::Extend`] → add `target` while retaining the old set.
-/// - [`SelectionIntent::Toggle`] → add or remove `target`.
-/// - [`SelectionIntent::Remove`] → remove `target`, never add it.
+/// It deliberately does **not** touch [`lunco_interaction_core::DragModeActive`]:
+/// selecting only highlights.
 pub(crate) fn apply_selection(
-    commands: &mut Commands,
     selected: &mut SelectedEntities,
-    old_selected: impl IntoIterator<Item = Entity>,
     target: Entity,
     intent: SelectionIntent,
 ) {
     // A direct editor gesture supersedes a command-owned stable path request.
-    // The live entity selection remains the single UI focus after this point.
     selected.stable_paths.clear();
-    if intent == SelectionIntent::Replace {
-        for e in old_selected {
-            if e != target {
-                commands
-                    .entity(e)
-                    .remove::<Selected>()
-                    .remove::<GizmoSelected>();
-            }
-        }
-        selected.entities.clear();
-    }
-
-    match intent {
-        SelectionIntent::Remove => {
-            commands
-                .entity(target)
-                .remove::<Selected>()
-                .remove::<GizmoSelected>();
-            selected.entities.retain(|e| *e != target);
-        }
-        SelectionIntent::Toggle if selected.entities.contains(&target) => {
-            commands
-                .entity(target)
-                .remove::<Selected>()
-                .remove::<GizmoSelected>();
-            selected.entities.retain(|e| *e != target);
-        }
-        SelectionIntent::Replace | SelectionIntent::Extend | SelectionIntent::Toggle => {
-            commands
-                .entity(target)
-                .try_insert((Selected, GizmoSelected));
-            if !selected.entities.contains(&target) {
-                selected.entities.push(target);
-            }
-        }
-    }
+    selected.apply(&[target], intent);
+    selected.gizmo = !selected.entities.is_empty();
 }
 
 /// Replaces the Inspector/command focus without enabling edit manipulation.
-///
-/// `SelectedEntities` and `Selected` are the established focus source for the
-/// Inspector, Explorer, and Command Deck. `GizmoSelected` is deliberately not
-/// part of that contract: only an explicit editor selection may enable a
-/// transform handle. Possession uses this path.
-fn apply_focus(
-    commands: &mut Commands,
-    selected: &mut SelectedEntities,
-    old_selected: impl IntoIterator<Item = Entity>,
-    target: Entity,
+/// Possession uses this path: only an explicit editor selection may enable a
+/// transform handle.
+fn apply_focus(selected: &mut SelectedEntities, target: Entity) {
+    selected.stable_paths.clear();
+    selected.apply(&[target], SelectionIntent::Replace);
+    selected.gizmo = false;
+}
+
+/// Clears the whole selection. Shared by the Cancel intent and selection
+/// surfaces that lose their target.
+pub(crate) fn clear_selection(selected: &mut SelectedEntities) {
+    selected.stable_paths.clear();
+    selected.apply(&[], SelectionIntent::Replace);
+}
+
+/// Project [`SelectedEntities`] onto the editor's highlight and gizmo
+/// components. The resource is the only selection state; [`Selected`] marks
+/// exactly its entities and [`GizmoSelected`] marks them only while the
+/// selection accepts manipulation, whichever command or gesture changed it.
+pub(crate) fn project_selection_highlight(
+    selected: Res<SelectedEntities>,
+    q_marked: Query<(Entity, Has<Selected>, Has<GizmoSelected>)>,
+    mut commands: Commands,
 ) {
-    for entity in old_selected {
-        if entity != target {
+    if !selected.is_changed() {
+        return;
+    }
+    for (entity, highlighted, gizmo) in &q_marked {
+        if (highlighted || gizmo) && !selected.entities.contains(&entity) {
             commands
                 .entity(entity)
                 .remove::<Selected>()
                 .remove::<GizmoSelected>();
         }
     }
-    selected.entities.clear();
-    commands
-        .entity(target)
-        .try_insert(Selected)
-        .remove::<GizmoSelected>();
-    selected.entities.push(target);
-}
-
-/// Clears the whole selection (highlight + gizmo + resource). Shared by the
-/// id-0 `SelectEntity` and the Escape/Backspace path.
-pub(crate) fn clear_selection(
-    commands: &mut Commands,
-    selected: &mut SelectedEntities,
-    old_selected: impl IntoIterator<Item = Entity>,
-) {
-    selected.stable_paths.clear();
-    for e in old_selected {
-        commands
-            .entity(e)
-            .remove::<Selected>()
-            .remove::<GizmoSelected>();
+    for &entity in &selected.entities {
+        let Ok(mut target) = commands.get_entity(entity) else {
+            continue;
+        };
+        if selected.gizmo {
+            target.try_insert((Selected, GizmoSelected));
+        } else {
+            target.try_insert(Selected).remove::<GizmoSelected>();
+        }
     }
-    selected.entities.clear();
 }
 
 /// Makes the controlled vessel the existing Inspector/command focus.
@@ -366,109 +288,67 @@ pub(crate) fn clear_selection(
 /// camera at its current view.
 pub fn select_possessed_vessel(
     q_avatar: Query<Ref<ControlLink>, (With<Embodiment>, With<LocalEmbodiment>)>,
-    q_old: Query<Entity, With<Selected>>,
     mut selected: ResMut<SelectedEntities>,
     mut inspector_target: ResMut<SelectionTarget>,
-    mut commands: Commands,
 ) {
     for link in q_avatar.iter() {
         if !link.is_changed() || selected.primary() == Some(link.target) {
             continue;
         }
-        apply_focus(&mut commands, &mut selected, q_old.iter(), link.target);
+        apply_focus(&mut selected, link.target);
         inspector_target.part = None;
     }
 }
 
-// Resolves the api_id and routes through the shared `apply_selection` (or
-// `clear_selection` on id 0).
-// `SelectEntity` is editor-only (Inspector highlight + gizmo), so it is registered
-// by `SceneEditPlugin` rather than the headless `SpawnCommandPlugin` — but it goes
-// through the SAME type+observer registration as every other verb.
-register_commands!(on_select_entity, on_select_usd_prim);
+register_commands!(on_focus_inspector_part, on_select_usd_prim);
 
-#[on_command(SelectEntity)]
-pub fn on_select_entity(
-    trigger: On<SelectEntity>,
+#[on_command(FocusInspectorPart)]
+pub fn on_focus_inspector_part(
+    trigger: On<FocusInspectorPart>,
     registry: Res<lunco_api::registry::ApiEntityRegistry>,
-    mut selected: ResMut<SelectedEntities>,
+    selected: Res<SelectedEntities>,
     mut inspector_target: ResMut<SelectionTarget>,
-    q_old: Query<Entity, With<Selected>>,
     q_parents: Query<&ChildOf>,
-    mut commands: Commands,
-) {
+) -> Result<lunco_command_contracts::Ack, String> {
     let cmd = trigger.event();
-
-    if cmd.entity_id == 0 {
-        clear_selection(&mut commands, &mut selected, q_old.iter());
-        inspector_target.part = None;
-        info!("SELECT_ENTITY: cleared selection");
-        return;
-    }
-
-    let global_id = lunco_core::GlobalEntityId::from_raw(cmd.entity_id);
-    let Some(target) = registry.resolve(&global_id) else {
-        warn!("SELECT_ENTITY: no api_id={} in registry", cmd.entity_id);
-        if command_selection_intent(cmd.extend, cmd.toggle, cmd.remove_only)
-            == SelectionIntent::Replace
-        {
-            clear_selection(&mut commands, &mut selected, q_old.iter());
-            inspector_target.part = None;
-        }
-        return;
+    let resolve = |id: u64| registry.resolve(&lunco_core::GlobalEntityId::from_raw(id));
+    let Some(root) = resolve(cmd.entity_id) else {
+        return Err(format!(
+            "FOCUS_INSPECTOR_PART: no live entity has API id {}",
+            cmd.entity_id
+        ));
     };
-
-    if cmd.inspector_part_entity_id != 0 {
-        if selected.primary() != Some(target) {
-            warn!(
-                "SELECT_ENTITY: inspector part requires selected root api_id={}",
-                cmd.entity_id
-            );
-            return;
-        }
-        let part_id = lunco_core::GlobalEntityId::from_raw(cmd.inspector_part_entity_id);
-        let Some(part) = registry.resolve(&part_id) else {
-            warn!(
-                "SELECT_ENTITY: no inspector part api_id={}",
-                cmd.inspector_part_entity_id
-            );
-            return;
-        };
-        let mut current = part;
-        let mut is_descendant = false;
-        for _ in 0..32 {
-            let Ok(parent) = q_parents.get(current) else {
-                break;
-            };
-            current = parent.parent();
-            if current == target {
-                is_descendant = true;
-                break;
-            }
-        }
-        if !is_descendant {
-            warn!(
-                "SELECT_ENTITY: inspector part api_id={} is not below selected root api_id={}",
-                cmd.inspector_part_entity_id, cmd.entity_id
-            );
-            return;
-        }
-        inspector_target.part = Some(part);
-        return;
+    if selected.primary() != Some(root) {
+        return Err(format!(
+            "FOCUS_INSPECTOR_PART: API id {} is not the primary selection",
+            cmd.entity_id
+        ));
     }
-
-    apply_selection(
-        &mut commands,
-        &mut selected,
-        q_old.iter(),
-        target,
-        command_selection_intent(cmd.extend, cmd.toggle, cmd.remove_only),
-    );
-    inspector_target.part = None;
-    info!(
-        "SELECT_ENTITY: selected api_id={} ({target:?})",
-        cmd.entity_id
-    );
+    if cmd.part_entity_id == 0 {
+        inspector_target.part = None;
+        return Ok(lunco_command_contracts::Ack::new(
+            lunco_command_contracts::OpId::new(),
+        ));
+    }
+    let Some(part) = resolve(cmd.part_entity_id) else {
+        return Err(format!(
+            "FOCUS_INSPECTOR_PART: no live entity has API id {}",
+            cmd.part_entity_id
+        ));
+    };
+    let below_root = q_parents
+        .iter_ancestors(part)
+        .any(|ancestor| ancestor == root);
+    if !below_root {
+        return Err(format!(
+            "FOCUS_INSPECTOR_PART: API id {} is not below the selected API id {}",
+            cmd.part_entity_id, cmd.entity_id
+        ));
+    }
+    inspector_target.part = Some(part);
+    Ok(lunco_command_contracts::Ack::new(
+        lunco_command_contracts::OpId::new(),
+    ))
 }
 
 #[on_command(SelectUsdPrim)]
@@ -479,9 +359,7 @@ pub(crate) fn on_select_usd_prim(
     q_parents: Query<&ChildOf>,
     mut selected: ResMut<SelectedEntities>,
     mut inspector_target: ResMut<SelectionTarget>,
-    q_old: Query<Entity, With<Selected>>,
     mut sessions: ResMut<crate::ui::EditorSessionSelections>,
-    mut commands: Commands,
 ) {
     let cmd = trigger.event();
     let Some(viewport) = viewport.as_deref() else {
@@ -528,7 +406,7 @@ pub(crate) fn on_select_usd_prim(
             cmd.preview.0, cmd.path
         );
         if usd_selection_intent(cmd.extend, cmd.toggle) == SelectionIntent::Replace {
-            clear_selection(&mut commands, &mut selected, q_old.iter());
+            clear_selection(&mut selected);
             inspector_target.part = None;
             sessions.record_command(session, &selected, &inspector_target, &q_paths, &q_parents);
         }
@@ -536,9 +414,7 @@ pub(crate) fn on_select_usd_prim(
     };
 
     apply_selection(
-        &mut commands,
         &mut selected,
-        q_old.iter(),
         target,
         usd_selection_intent(cmd.extend, cmd.toggle),
     );
@@ -626,7 +502,7 @@ pub(crate) fn find_selectable(
 
 /// The `Cancel` intent clears the selection and gizmo. Split out of the click
 /// path because it's keyboard-driven, not a pointer pick. Deselects through the same
-/// `SelectEntity` mutation path.
+/// shared selection mutation.
 ///
 /// Reads [`lunco_control_core::CancelIntent`] rather than raw `Escape`/`Backspace`: the
 /// bindings live in `assets/config/keybindings.json`, so one rebind moves every
@@ -640,15 +516,13 @@ pub(crate) fn find_selectable(
 pub fn handle_deselect_keys(
     cancel: lunco_control_core::CancelIntent,
     cursor_mode: lunco_interaction_core::CursorModeActive,
-    q_selected_old: Query<Entity, With<Selected>>,
     mut selected: ResMut<SelectedEntities>,
     mut inspector_target: ResMut<SelectionTarget>,
-    mut commands: Commands,
 ) {
     if cursor_mode.any() || !cancel.just_pressed() {
         return;
     }
-    clear_selection(&mut commands, &mut selected, q_selected_old.iter());
+    clear_selection(&mut selected);
     inspector_target.part = None;
     // `DragModeActive` is driven by the sibling gizmo package from the gizmo's
     // active state; removing `GizmoSelected` above clears it next tick.
@@ -728,7 +602,7 @@ pub fn compute_selection_aabb(
 }
 
 /// Render an authored scene selection independently of edit handles or possession.
-/// Rhai selects the subject through SelectSceneEntity; the existing scene owner
+/// Rhai selects the subject through SelectEntities; the existing scene owner
 /// resolves it again if USD replaces its rendered entity.
 pub(crate) fn draw_selection_bounds(
     selected: Option<Res<SelectedEntities>>,
@@ -871,11 +745,12 @@ mod tests {
     }
 
     #[test]
-    fn extend_adds_and_remove_only_never_adds() {
+    fn extend_adds_and_remove_never_adds() {
         let mut app = App::new();
         app.init_resource::<SelectedEntities>()
             .init_resource::<SelectionTarget>()
-            .add_observer(on_select_entity_target);
+            .add_observer(on_select_entity_target)
+            .add_systems(Update, project_selection_highlight);
 
         let first = app.world_mut().spawn_empty().id();
         let second = app.world_mut().spawn_empty().id();
@@ -889,7 +764,7 @@ mod tests {
         ] {
             app.world_mut()
                 .trigger(SelectEntityTarget { target, intent });
-            app.world_mut().flush();
+            app.update();
         }
 
         assert_eq!(
@@ -899,56 +774,6 @@ mod tests {
         assert!(app.world().get::<Selected>(first).is_none());
         assert!(app.world().get::<Selected>(second).is_some());
         assert!(app.world().get::<Selected>(unselected).is_none());
-    }
-
-    #[test]
-    fn public_select_entity_command_exposes_remove_only_semantics() {
-        let mut app = App::new();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>()
-            .init_resource::<SelectedEntities>()
-            .init_resource::<SelectionTarget>()
-            .add_observer(on_select_entity);
-
-        let first = app.world_mut().spawn_empty().id();
-        let second = app.world_mut().spawn_empty().id();
-        app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(first, lunco_core::GlobalEntityId::from_raw(41));
-        app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(second, lunco_core::GlobalEntityId::from_raw(42));
-
-        for command in [
-            SelectEntity {
-                entity_id: 41,
-                ..default()
-            },
-            SelectEntity {
-                entity_id: 42,
-                extend: true,
-                ..default()
-            },
-            SelectEntity {
-                entity_id: 41,
-                remove_only: true,
-                ..default()
-            },
-            SelectEntity {
-                entity_id: 41,
-                remove_only: true,
-                ..default()
-            },
-        ] {
-            app.world_mut().trigger(command);
-            app.world_mut().flush();
-        }
-
-        assert_eq!(
-            app.world().resource::<SelectedEntities>().entities,
-            vec![second]
-        );
-        assert!(app.world().get::<Selected>(first).is_none());
-        assert!(app.world().get::<Selected>(second).is_some());
     }
 
     #[test]
@@ -1102,7 +927,10 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<SelectedEntities>()
             .init_resource::<SelectionTarget>()
-            .add_systems(Update, select_possessed_vessel);
+            .add_systems(
+                Update,
+                (select_possessed_vessel, project_selection_highlight).chain(),
+            );
 
         let previously_selected = app.world_mut().spawn(Selected).id();
         app.world_mut()
@@ -1131,7 +959,8 @@ mod tests {
         app.init_resource::<SelectedEntities>()
             .init_resource::<SelectionTarget>()
             .insert_resource(lunco_interaction_core::DragModeActive::default())
-            .add_observer(on_select_entity_target);
+            .add_observer(on_select_entity_target)
+            .add_systems(Update, project_selection_highlight);
 
         let first = app.world_mut().spawn_empty().id();
         let second = app.world_mut().spawn_empty().id();
@@ -1140,7 +969,7 @@ mod tests {
             target: first,
             intent: SelectionIntent::Toggle,
         });
-        app.world_mut().flush();
+        app.update();
         assert_eq!(
             app.world().resource::<SelectedEntities>().entities,
             vec![first]
@@ -1154,7 +983,7 @@ mod tests {
             target: second,
             intent: SelectionIntent::Toggle,
         });
-        app.world_mut().flush();
+        app.update();
         assert_eq!(
             app.world().resource::<SelectedEntities>().entities,
             vec![first, second]
@@ -1166,7 +995,7 @@ mod tests {
             target: first,
             intent: SelectionIntent::Toggle,
         });
-        app.world_mut().flush();
+        app.update();
         assert_eq!(
             app.world().resource::<SelectedEntities>().entities,
             vec![second]

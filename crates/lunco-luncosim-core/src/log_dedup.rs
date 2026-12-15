@@ -27,6 +27,11 @@
 //!
 //! Only WARN and ERROR are deduped; INFO/DEBUG/TRACE pass untouched, so the hot
 //! logging path pays nothing but a level comparison.
+//!
+//! The same console filter hides INFO-level spans. Those are profiling scopes
+//! (for example `rhai_native_task_tick`), which Tracy still receives; printing
+//! their fields as a prefix on every console line buries the message. DEBUG and
+//! TRACE spans keep their console context when enabled.
 
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -93,9 +98,9 @@ impl Visit for MsgVisitor {
 pub struct DedupFilter;
 
 impl<S> Filter<S> for DedupFilter {
-    fn enabled(&self, _meta: &Metadata<'_>, _cx: &Context<'_, S>) -> bool {
-        // Interest is level-independent here; the real work is per-event.
-        true
+    fn enabled(&self, meta: &Metadata<'_>, _cx: &Context<'_, S>) -> bool {
+        // Event interest is level-independent here; the real work is per-event.
+        !meta.is_span() || *meta.level() > Level::INFO
     }
 
     fn event_enabled(&self, event: &Event<'_>, _cx: &Context<'_, S>) -> bool {

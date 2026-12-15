@@ -189,8 +189,6 @@ fn sync_editor_session_selection(
     mut inspector_target: ResMut<lunco_scene_selection::SelectionTarget>,
     q_paths: Query<(Entity, &UsdPrimPath)>,
     q_parents: Query<&ChildOf>,
-    q_selected: Query<Entity, With<crate::selection::Selected>>,
-    mut commands: Commands,
     mut sessions: ResMut<EditorSessionSelections>,
     mut last_preview: Local<Option<lunco_usd_viewport_core::UsdPreviewId>>,
 ) {
@@ -276,23 +274,10 @@ fn sync_editor_session_selection(
     if desired.matches(&selected, &inspector_target) {
         return;
     }
-    for entity in q_selected
-        .iter()
-        .filter(|entity| !desired.entities.contains(entity))
-    {
-        commands
-            .entity(entity)
-            .remove::<crate::selection::Selected>()
-            .remove::<edit_gizmo::GizmoSelected>();
-    }
-    for &entity in &desired.entities {
-        if !q_selected.contains(entity) {
-            commands
-                .entity(entity)
-                .try_insert((crate::selection::Selected, edit_gizmo::GizmoSelected));
-        }
-    }
+    // Each session's selection is an edit selection, so it carries the gizmo;
+    // `project_selection_highlight` applies the components.
     selected.entities.clone_from(&desired.entities);
+    selected.gizmo = !selected.entities.is_empty();
     inspector_target.part = desired.target;
 }
 
@@ -424,6 +409,8 @@ impl Plugin for SceneEditUiPlugin {
             .init_scene_resource::<scene_context_menu::SceneContextMenuState>()
             .init_scene_resource::<lunco_interaction_core::ArmedScriptTool>()
             .init_scene_resource::<crate::script_tools::ScenePointerDispatch>()
+            .init_scene_resource::<crate::scene_drag::ScenePointerDrag>()
+            .init_scene_resource::<crate::scene_drag::ViewportRects>()
             .add_plugins(crate::script_tools::UsdCurveViewPlugin);
         app.add_systems(
             lunco_core::SceneTeardown,
@@ -480,6 +467,7 @@ impl Plugin for SceneEditUiPlugin {
         app.add_observer(terrain_tools::on_terrain_ui_action);
         app.add_observer(crate::selection::on_select_entity_target);
         app.add_systems(Update, crate::selection::handle_deselect_keys);
+        app.add_systems(PostUpdate, crate::selection::project_selection_highlight);
         app.add_observer(crate::script_tools::on_scene_pointer_event);
         app.add_observer(crate::script_tools::on_scene_pointer_move_event);
         app.add_observer(crate::script_tools::on_scene_pointer_enter_event);
@@ -491,6 +479,8 @@ impl Plugin for SceneEditUiPlugin {
         crate::diagnostic_visuals::register_all_commands(app);
         crate::script_tools::register_all_commands(app);
         crate::selection::register_all_commands(app);
+        crate::scene_drag::register_all_commands(app);
+        app.add_systems(Update, crate::scene_drag::track_scene_pointer_drag);
         app.add_systems(Update, crate::selection::draw_selection_bounds);
 
         // Camera-path overlay: state + the gizmo pass that draws it, and the
@@ -858,6 +848,7 @@ impl Plugin for SceneEditUiPlugin {
                 (
                     billboard_overlay::compute_billboard_occlusion,
                     billboard_overlay::draw_billboard_overlay,
+                    crate::scene_drag::draw_viewport_rects,
                 )
                     .chain(),
             );

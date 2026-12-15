@@ -9,7 +9,8 @@
 //! class must be unambiguous.
 
 use bevy::prelude::*;
-use lunco_api::executor::{DeferredCommandAppExt, PendingApiRequest, finish_command_result};
+use lunco_api::executor::finish_command_result;
+use lunco_core::{DeferredCommandAppExt, PendingApiRequest};
 use lunco_api_core::ApiErrorCode;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{ActiveCommandId, Command, on_command, register_commands};

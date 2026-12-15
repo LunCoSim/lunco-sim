@@ -1,0 +1,65 @@
+#usda 1.0
+(
+    defaultPrim = "VehicleGallery"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "VehicleGallery" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    doc = "Lunar hardware study. Compare the descent lander with a six-wheel solar rover at the same scale. Inspect the referenced finishes and wheel, foot and panel assemblies."
+    kind = "assembly"
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    over "Sun"
+    {
+        double3 xformOp:rotateXYZ = (-38.0, 112.0, 0.0)
+        float inputs:shadow:distance = 56.0
+    }
+    def DomeLight "Fill"
+    {
+        float inputs:intensity = 8100.0
+        color3f inputs:color = (0.7200000286102295, 0.8199999928474426, 1.0)
+    }
+    def Plane "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
+    )
+    {
+        uniform token lunco:terrain:surfaceRole = "flat-site"
+        uniform token axis = "Y"
+        double width = 1.0
+        double length = 1.0
+        bool physics:collisionEnabled = true
+        color3f[] primvars:displayColor = [(0.13500000536441803, 0.13899999856948853, 0.14399999380111694)]
+        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
+        custom double3 xformOp:scale = (800.0, 1.0, 800.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom rel material:binding:physics = </VehicleGallery/PhysicsMaterials/Friction_1_0>
+    }
+    def Xform "Lander" (
+        prepend references = @lunco://vessels/landers/descent_lander.usda@</DescentLander>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 5.29, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "Rover" (
+        prepend references = @lunco://vessels/rovers/rocker_bogie.usda@</RockerBogie>
+        variants = { string "generation" = "solar"; string "power" = "battery" }
+    )
+    {
+        custom double3 xformOp:translate = (5.5, 0.87, -5.2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Camera" (
+        prepend references = @lunco://components/cameras/visual_review_camera.usda@</VisualReviewCamera>
+    )
+    {
+        double3 xformOp:translate = (-7.5, 8.4, -21.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (1.1, 3.3, -1.4)
+        float focalLength = 23.0
+    }
+}

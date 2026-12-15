@@ -85,6 +85,7 @@ impl Plugin for TerrainSurfacePlugin {
         // are terrain data with statistics; the visualization plugin only
         // binds their drape to streamed tiles.
         crate::imagery::register(app);
+        crate::raster_layers::register(app);
         // The active physics support contract is inspectable at RUNTIME: the ring
         // component is reflected and registered, so the Inspector and reflection
         // API can inspect or retune the authored physics lattice live.

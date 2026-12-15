@@ -99,6 +99,16 @@ preserved native mass in both headless and windowed hosts.
 `connection_transaction` also verifies that a rejected live Modelica sample
 leaves its companion target unchanged and prevents native integration.
 
+## Twin verification suites
+
+A Twin author runs every registered case with one command,
+`"$LUNCOSIM_BIN" test-twin --twin <folder>`. It runs the preflight plus each
+`[verification]` case, prints a per-case verdict with the engine build, and
+exits non-zero if anything fails; see
+[sysml-requirements](../sysml-requirements/SKILL.md#run-every-verification-case-of-a-twin).
+Register each case in `twin.toml` so the suite runs it. Do not gate a case
+behind an environment variable or a manual step.
+
 ## Authoring workflow
 
 1. Split the behavior into the smallest independently verifiable component
@@ -197,7 +207,8 @@ leaves its companion target unchanged and prevents native integration.
 
 For cross-run determinism, keep profile selection and state comparison in the
 authored Rhai test. It reads the runner's typed parameters, selects a matching
-profile from `scripts/tests/fixtures/deterministic-physics-reference.json`, and
+profile from the host platform's
+`scripts/tests/fixtures/deterministic-physics-reference-<os>-<arch>.json`, and
 requests only the expected row for each selected state. Rust decodes that JSON
 at the `luncosim test --determinism-reference PATH` process boundary and serves
 typed rows through the existing `query(...)` bridge. Rhai compares the six
@@ -283,6 +294,16 @@ or mutating its completed scenario during subsequent ticks and scene replacement
 A fresh-scene startup test asserts that `on_start` observes tick 0 and the first
 `on_tick` observes tick 1; startup readiness must hold the shared clock until
 those callbacks can begin in order.
+
+A fixed tick runs the scenario before it steps physics. On tick k the scenario
+clock (`sim_tick()`, `clock_snapshot().fixed_elapsed_s`) already reads k·dt,
+while the physics state it reads is from (k−1)·dt, which is
+`clock_snapshot().physics_elapsed_s`. A port write (`write_ports()` or
+`SetPorts`) on tick k is admitted at the next fixed tick, acts over step k+1,
+and is first visible on tick k+2; `SetPorts` values stay latched until written
+again. Label physics samples with `physics_elapsed_s`, and allow the one-step
+command delay when a controller is compared with another simulator.
+`physics_clock_alignment.usda` is the gate for this contract.
 For USD Modelica networks, the startup gate also covers member-source resolution,
 network synthesis, and generated port-surface publication; the binding epoch
 must not classify authored connections while that interface is pending. Solver
@@ -338,6 +359,21 @@ task deadline must specify its clock and cancellation/failure result as part of
 the task contract. The shared `auto_tests.rhai` prelude already owns assertions
 and terminal verdicts; do not add a parallel test DSL unless the Rhai task
 surface demonstrably cannot express a required contract.
+
+## Pixel evidence
+
+When a contract is about what a camera shows, measure the rendered window
+instead of trusting entity poses. `cmd("MeasureScreenshot", #{ threshold,
+region, request })` reads back the next frame and publishes
+`viewport.image.measured` (`width`, `height`, `mean_luma`, `max_luma`,
+`lit_count`, `lit_fraction`, `lit_bbox`) or `viewport.image.failed` with the
+same `request`; handle them in `on_event`. Luma is display-referred Rec. 709
+in `0..=1`. Compare two measurements that differ only in the subject, for
+example shown and hidden through `SetSceneView`, so window chrome and the
+background cancel. One window capture runs at a time and a second request is
+refused while one is pending; the offline recorder owns the target during a
+`graphics` run, so pixel gates use `TEST_KIND = "editor"`. The orbit camera
+gate `orbit_follow.rhai` is the reference.
 
 ## Production commands
 

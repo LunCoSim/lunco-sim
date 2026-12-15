@@ -43,7 +43,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+mod chart_feeds;
 mod policy_projection;
+mod port_readouts;
 use policy_projection::{
     InputIdentity, ProjectionInput, RuntimeExposurePreparation, begin_preparation, on_twin_closed,
     refresh_camera_exposure, submit_preparation,
@@ -78,6 +80,11 @@ impl Plugin for RuntimeExposuresPlugin {
         if !app.is_plugin_added::<PresentationExposuresPlugin>() {
             app.add_plugins(PresentationExposuresPlugin);
         }
+        app.init_resource::<lunco_exposure_core::PortReadouts>()
+            .add_systems(Update, port_readouts::publish_port_readouts)
+            .init_resource::<lunco_exposure_core::ChartFeeds>()
+            .add_systems(Update, chart_feeds::feed_charts)
+            .add_observer(chart_feeds::record_chart_markers);
         app.add_systems(
             Update,
             (
@@ -309,6 +316,12 @@ fn publish_application_cadence_exposure(
 }
 
 const LUNAR_MAP_SETTING_KEY: &str = "ui.lunar_map";
+lunco_twin::declare_twin_setting! {
+    key: LUNAR_MAP_SETTING_KEY,
+    kind: Bool,
+    owner: "lunco-luncosim-exposures",
+    description: "Publish the lunar map surface.",
+}
 const RUNTIME_UI_SURFACE_HOOK: &str = "runtime.ui.surface";
 
 fn runtime_ui_execution_context(time: &Time<Real>) -> lunco_core::RuntimeExecutionContext {
@@ -2065,7 +2078,7 @@ pub(crate) struct ExposureQueries<'w, 's> {
         ),
     >,
     usd_paths: Query<'w, 's, (Entity, &'static lunco_usd_bevy_scene::UsdPrimPath)>,
-    entities: Query<'w, 's, Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers<'w, 's>,
     /// Preview descendants also carry `UsdPrimPath`, but are render-only
     /// projections and must never populate live operator exposures.
     scene_roots: Query<'w, 's, (), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
@@ -2709,7 +2722,7 @@ impl RuntimeSurfaceRootCache {
         q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
         q_parents: &Query<&ChildOf>,
         q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-        q_entities: &Query<Entity>,
+        q_entities: &lunco_usd_bevy_scene::SceneMembers,
         stages: &Assets<UsdStageAsset>,
         canonical: &CanonicalStages,
     ) {
@@ -2967,7 +2980,7 @@ fn authored_runtime_surfaces(
     q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
     q_parents: &Query<&ChildOf>,
     q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-    q_entities: &Query<Entity>,
+    q_entities: &lunco_usd_bevy_scene::SceneMembers,
     stages: &Assets<UsdStageAsset>,
     canonical: &CanonicalStages,
 ) -> Vec<AuthoredRuntimeSurface> {
@@ -3042,7 +3055,7 @@ fn is_active_scene_entity(
     scene_mount: &SceneMountState,
     q_parents: &Query<&ChildOf>,
     q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-    q_entities: &Query<Entity>,
+    q_entities: &lunco_usd_bevy_scene::SceneMembers,
 ) -> bool {
     scene_root_ancestor(entity, q_scene_roots, q_parents, q_entities)
         .is_ok_and(|root| is_active_scene_root(scene_mount, root))
@@ -3098,7 +3111,7 @@ fn authored_runtime_programs(
     scene_mount: &SceneMountState,
     q_parents: &Query<&ChildOf>,
     q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-    q_entities: &Query<Entity>,
+    q_entities: &lunco_usd_bevy_scene::SceneMembers,
 ) -> Vec<AuthoredRuntimeProgram> {
     // A surface may own programs directly, or bind them through the generic
     // USD `programs` relationship. The latter keeps programs in a separate
@@ -3248,7 +3261,6 @@ pub(crate) fn on_camera_selection_status_changed(
         &mut exposures,
         &status,
         presentation_execution_context(&time, lunco_core::RuntimePhase::Event),
-        status.last_changed().get(),
     );
 }
 
@@ -3265,7 +3277,6 @@ pub(crate) fn publish_initial_camera_exposure(
         &mut exposures,
         &status,
         presentation_execution_context(&time, lunco_core::RuntimePhase::Initialization),
-        status.last_changed().get(),
     );
 }
 
@@ -3274,7 +3285,6 @@ fn queue_camera_exposure(
     exposures: &mut EngineExposures,
     status: &lunco_usd_bevy_camera::camera_switch::CameraSelectionStatus,
     runtime_context: lunco_core::RuntimeExecutionContext,
-    source_revision: u32,
 ) {
     // Keep the full path as the authoritative fact for Rhai/diagnostics, and
     // derive one deterministic identity label for compact status surfaces.
@@ -3344,7 +3354,7 @@ fn queue_camera_exposure(
     preparation.queue(
         ProjectionInput {
             namespace: "camera-status".to_owned(),
-            identity: InputIdentity::Camera(source_revision),
+            identity: InputIdentity::Camera,
             facts: ProjectionFacts::Ready(facts),
             context: runtime_context,
             telemetry: Vec::new(),

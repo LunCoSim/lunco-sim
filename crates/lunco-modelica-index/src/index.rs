@@ -224,7 +224,7 @@ pub enum ClassResolutionState {
 impl ClassEntry {
     /// Short name (leaf segment of the qualified name).
     pub fn short_name(&self) -> &str {
-        rumoca_core::top_level_last_segment(&self.name)
+        lunco_modelica_ast::modelica_last_segment(&self.name)
     }
 
     /// Second-level segment of the qualified name — e.g.
@@ -785,7 +785,7 @@ impl ModelicaIndex {
 }
 
 fn is_subcomponent(qualified: &str, used: &std::collections::HashSet<&str>) -> bool {
-    let short = rumoca_core::top_level_last_segment(qualified);
+    let short = lunco_modelica_ast::modelica_last_segment(qualified);
     used.contains(qualified) || used.contains(short)
 }
 

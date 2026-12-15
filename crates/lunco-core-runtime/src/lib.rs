@@ -159,6 +159,7 @@ impl Plugin for LunCoCoreRuntimePlugin {
             .register_type::<lunco_core::GlobalEntityId>()
             .register_type::<lunco_core::Provenance>()
             .register_type::<SimTick>()
+            .register_type::<health::EngineHealthSnapshot>()
             .register_type::<health::PhysicsHealthSnapshot>();
 
         register_core_resources(app);

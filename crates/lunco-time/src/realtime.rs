@@ -86,7 +86,7 @@ mod tests {
         app.update();
         app.world_mut()
             .resource_mut::<SimulationStepControl>()
-            .request(Some(true), None, true)
+            .request(Some(true), None, true, crate::StepReply::default())
             .unwrap();
         app.update();
         app.world_mut()
@@ -102,7 +102,7 @@ mod tests {
         // Queued manual cycles still require service while automatic time is held.
         app.world_mut()
             .resource_mut::<SimulationStepControl>()
-            .request(None, Some(1), false)
+            .request(None, Some(1), false, crate::StepReply::default())
             .unwrap();
         app.update();
         assert!(

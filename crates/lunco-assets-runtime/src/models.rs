@@ -117,6 +117,14 @@ pub fn model_source(filename: &str) -> Result<Option<String>, String> {
     read_source(&root, candidate).map(Some)
 }
 
+/// The `package.mo` of a structured package under the engine Modelica library.
+pub fn package_declaration(package: &str) -> Result<String, String> {
+    let package_root = lunco_assets_core::models_package_root_path(package)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("Modelica package `{package}` has no structured source root"))?;
+    read_source(&package_root, Path::new("package.mo"))
+}
+
 /// Every `.mo` in a structured package under the engine Modelica library.
 pub fn package_files(package: &str) -> Result<Vec<(String, String)>, String> {
     let package_root = lunco_assets_core::models_package_root_path(package)

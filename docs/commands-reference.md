@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**360 commands** across **64** crates. All documented.
+**374 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -24,8 +24,8 @@ actually call, with the fields the deserializer actually accepts. See the
 **Scene editing & authoring**
 
 - [`lunco-luncosim-edit-core`](#lunco-luncosim-edit-core) (1 command)
-- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (31 commands)
-- [`lunco-scene-commands`](#lunco-scene-commands) (3 commands)
+- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (32 commands)
+- [`lunco-scene-commands`](#lunco-scene-commands) (4 commands)
 
 **USD / scenes**
 
@@ -43,6 +43,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Vessels, mobility & control**
 
 - [`lunco-controller`](#lunco-controller) (5 commands)
+- [`lunco-hardware`](#lunco-hardware) (5 commands)
 
 **Embodiment & possession**
 
@@ -51,7 +52,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Workbench UI & panels**
 
 - [`lunco-ui`](#lunco-ui) (1 command)
-- [`lunco-workbench`](#lunco-workbench) (5 commands)
+- [`lunco-workbench`](#lunco-workbench) (6 commands)
 
 **Scripting & scenarios**
 
@@ -75,7 +76,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Terrain**
 
-- [`lunco-terrain-surface`](#lunco-terrain-surface) (9 commands)
+- [`lunco-terrain-surface`](#lunco-terrain-surface) (13 commands)
 
 **Obstacle fields**
 
@@ -93,8 +94,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - [`lunco-assets-datasets`](#lunco-assets-datasets) (4 commands)
 - [`lunco-camera-core`](#lunco-camera-core) (8 commands)
-- [`lunco-capture`](#lunco-capture) (13 commands)
-- [`lunco-celestial-spatial`](#lunco-celestial-spatial) (3 commands)
+- [`lunco-capture`](#lunco-capture) (14 commands)
+- [`lunco-celestial-spatial`](#lunco-celestial-spatial) (4 commands)
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
 - [`lunco-core-runtime`](#lunco-core-runtime) (1 command)
 - [`lunco-core-session`](#lunco-core-session) (6 commands)
@@ -103,9 +104,8 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
-- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (6 commands)
-- [`lunco-modelica-api`](#lunco-modelica-api) (29 commands)
-- [`lunco-modelica-assets`](#lunco-modelica-assets) (1 command)
+- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (8 commands)
+- [`lunco-modelica-api`](#lunco-modelica-api) (11 commands)
 - [`lunco-modelica-runtime`](#lunco-modelica-runtime) (1 command)
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
 - [`lunco-modelica-ui-core`](#lunco-modelica-ui-core) (3 commands)
@@ -132,9 +132,9 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (14 commands)
 - [`lunco-workbench-help-ui`](#lunco-workbench-help-ui) (1 command)
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
-- [`lunco-workbench-runtime-ui`](#lunco-workbench-runtime-ui) (6 commands)
-- [`lunco-workbench-window`](#lunco-workbench-window) (3 commands)
-- [`lunco-workspace`](#lunco-workspace) (12 commands)
+- [`lunco-workbench-runtime-ui`](#lunco-workbench-runtime-ui) (14 commands)
+- [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
+- [`lunco-workspace`](#lunco-workspace) (15 commands)
 
 ---
 
@@ -249,6 +249,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `x` | `f64` |   |
 | `y` | `f64` |   |
 
+#### `FocusInspectorPart`
+
+ Focus the Inspector on one part of the selected object without changing
+ the selection. The part must be a descendant of the primary selection.
+ Selection itself is `SelectEntities` (`lunco-scene-commands`).
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/selection.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entity_id` | `u64` |  API id of the selected root; it must be the primary selection. |
+| `part_entity_id` | `u64` |  API id of a descendant to focus, or `0` to focus the whole object. |
+
 #### `FrameConnectionDiagram`
 
  Frame the complete Connections system, or center a card at its natural scale.
@@ -344,28 +357,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | `key` | `String` |   |
 | `port` | `Option < String >` |   |
 | `reveal` | `bool` |   |
-
-#### `SelectEntity`
-
- Select an entity by API id — the headless/scriptable equivalent of a
- viewport selection gesture. Drives the same [`SelectedEntities`]
- resource and [`Selected`] highlight the mouse path uses, so the Inspector
- immediately shows that entity's components (Transform, Physics, Shader
- Parameters, …). Pass `entity_id == 0` to clear the selection.
-
- Selection is an editor concept (it targets the Inspector/gizmo), so this
- command lives in the `ui`-gated selection module — a headless server exposes
- no selection.
-
-- *defined in:* `crates/lunco-luncosim-edit-ui/src/selection.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `ApiEntityRegistry`. `0` clears the selection. |
-| `extend` | `bool` |  If true, maintains the previous selection and adds this entity to it (like Shift-click) |
-| `toggle` | `bool` |  If true, toggles the selection state of the entity (like Cmd/Ctrl-click) |
-| `remove_only` | `bool` |  If true, removes this entity without adding it when it is not selected  (the Ctrl+Left-click viewport intent). |
-| `inspector_part_entity_id` | `u64` |  Optional child entity to focus in the Inspector without changing the  already-selected root. The handler validates that it is a descendant. |
 
 #### `SelectUsdPrim`
 
@@ -522,6 +513,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `show` | `bool` |  Whether asset consumers include test content in their listings. |
 
+#### `SetViewportRect`
+
+ Draw or clear a screen-space rectangle over the main 3D view.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/scene_drag.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `key` | `String` |  Caller-chosen key; one rectangle per key. |
+| `rect` | `Vec < f64 >` |  `[min_x, min_y, max_x, max_y]` in the same logical viewport  coordinates as Rhai `viewport_position(id)` and the drag hook. Empty  clears the rectangle. |
+
 #### `UndoConnectionView`
 
  Undo or redo a view-document edit independently of source-document history.
@@ -632,21 +634,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`. |
 | `rotation` | `[f64 ; 4]` |  Parent-relative orientation as `[x, y, z, w]`, normalised on arrival. |
 
-#### `SelectSceneEntity`
+#### `SelectEntities`
 
- Select one live scene entity through the render-free shared selection
- resource. Editor packages may add highlights or gizmos, but authored tools
- only need this canonical entity selection so a later pointer context can
- carry the selected USD path in both interactive and headless runs.
+ Change the live scene selection. The one selection command for the API,
+ Rhai and tools, in Editor and runtime modes alike; the editor projects its
+ highlight and transform gizmo from the resulting [`SelectedEntities`].
 
 - *defined in:* `crates/lunco-scene-commands/src/commands.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `entity_id` | `u64` |  API-stable global entity ID from the live entity registry. `0` clears. |
-| `extend` | `bool` |  Retain the current selection and add this entity. |
-| `toggle` | `bool` |  Toggle this entity in the current selection. |
-| `remove_only` | `bool` |  Remove this entity without adding it. |
+| `entity_ids` | `Vec < u64 >` |  API-stable global entity IDs from `ListEntities`. Every id must name a  live entity, or the command is rejected and nothing changes. |
+| `intent` | `SelectionIntent` |  `Replace` (default; an empty list clears), `Extend`, `Toggle` or  `Remove`. |
+| `gizmo` | `bool` |  Show the editor's transform gizmo on the resulting selection. |
 
 ## USD / scenes
 
@@ -1121,6 +1121,70 @@ actually call, with the fields the deserializer actually accepts. See the
 | `edge` | `String` |  `pressed`, `released`, or `pulse`. |
 | `producer_id` | `Option < u64 >` |  Stable caller identity for API, direct typed, and actorless Rhai input.  It must be nonzero and remain the same across that producer's session.  Twin Rhai scenarios use their stable actor identity instead. |
 
+### `lunco-hardware` <a id="lunco-hardware"></a>
+
+#### `OpenWebPage`
+
+ Open a page in the user's web browser. The URL must be `https` on a host the
+ Twin declares in `twin.toml` `[network] page_hosts`.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `url` | `String` |  `https` URL on a declared page host. |
+
+#### `UnwatchJson`
+
+ End the JSON watch named `id`.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `String` |   |
+
+#### `UnwatchModbus`
+
+ End the Modbus watch started for `prefix`; its threads close their ports.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `prefix` | `String` |   |
+
+#### `WatchJson`
+
+ Fetch a JSON document now and then every `every_s` seconds. The URL must
+ be `https` on a host the Twin declares in `twin.toml` `[network] fetch_hosts`.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `String` |  Name carried by the `fetch.json` events of this watch. |
+| `url` | `String` |  `https` URL on a declared fetch host. |
+| `every_s` | `u64` |   |
+
+#### `WatchModbus`
+
+ Poll the same register block on every serial port whose name starts with
+ `prefix`.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `prefix` | `String` |  Start of the port names to read. On Linux and macOS a `/dev/` path:  `/dev/ttyUSB`, `/dev/ttyACM`, a stable `/dev/serial/by-id/usb-…`  name that survives a replug, or a `/dev/serial/by-path/…` name for an  adapter with no serial number, fixed to the USB socket it is in. On Windows a `COM` name: `COM` for every  port, `COM3` for one. |
+| `baud` | `u32` |   |
+| `parity` | `String` |  `none`, `even` or `odd`; omitted means `none` (8N1). |
+| `address` | `u8` |   |
+| `registers` | `String` |  `holding` (function 0x03) or `input` (function 0x04); omitted means  `holding`. |
+| `start` | `u16` |   |
+| `count` | `u16` |   |
+| `period_ms` | `u64` |  Time between reads, 20 to 60000 ms. |
+
 ## Embodiment & possession
 
 ### `lunco-avatar` <a id="lunco-avatar"></a>
@@ -1168,6 +1232,18 @@ actually call, with the fields the deserializer actually accepts. See the
 | `use_authored_colors` | `Option < bool >` |   |
 | `show_hover_values` | `Option < bool >` |   |
 
+#### `PostRecentEvent`
+
+ Add an entry to Recent Events under the `script` source, without an
+ on-screen notice. `level` is `info` (the default), `warn` or `error`.
+
+- *defined in:* `crates/lunco-workbench/src/recent_events.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `text` | `String` |  The message text. |
+| `level` | `String` |  `info`, `warn` or `error`; empty means `info`. |
+
 #### `SetCommandKeyBinding`
 
  Set a named application command shortcut, including its typed arguments and
@@ -1209,14 +1285,14 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SetTheme`
 
- Set or toggle the active theme mode. Omit `mode` to toggle.
+ Select a theme by one of the names the theme policy offers.
 
 - *defined in:* `crates/lunco-workbench/src/theme_command.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `mode` | `Option < String >` |  `"dark"` / `"light"` (case-insensitive). When `None`, toggles. |
-| `persist` | `Option < bool >` |  `false` = apply for this session only, leave `settings.json` alone.  Default `true` (the historical behavior). |
+| `name` | `String` |   |
+| `persist` | `Option < bool >` |  `false` = apply for this session only, leave `settings.json` alone.  Default `true`. |
 
 ## Scripting & scenarios
 
@@ -1610,6 +1686,9 @@ actually call, with the fields the deserializer actually accepts. See the
 
  Hold/release automatic simulation advancement or request exact fixed cycles.
  Each requested cycle uses the same physics, Modelica and scenario schedule.
+ The command settles once its cycles have completed, with `cycles`,
+ `sim_tick` and `fixed_elapsed_s`; the simulation state read afterwards is
+ the state at the end of the last cycle.
 
 - *defined in:* `crates/lunco-time/src/stepping.rs`
 
@@ -1681,6 +1760,14 @@ actually call, with the fields the deserializer actually accepts. See the
 | `amplitude` | `f32` |   |
 | `id` | `String` |  Optional stable id for the edit (so it can be removed later). Empty = auto. |
 
+#### `ClearTerrainImagery`
+
+ Remove every runtime imagery drape, on terrains and prims, restoring the
+ authored material.
+
+- *defined in:* `crates/lunco-terrain-surface/src/imagery.rs`
+- *fields:* none — call with `ClearTerrainImagery` (no params)
+
 #### `FlattenTerrain`
 
  Flatten the terrain toward `target_y` within `radius`, blending back to the
@@ -1696,6 +1783,21 @@ actually call, with the fields the deserializer actually accepts. See the
 | `radius` | `f32` |   |
 | `target_y` | `f32` |   |
 | `id` | `String` |  Optional stable id for the edit (so it can be removed later). Empty = auto. |
+
+#### `LoadRasterLayer`
+
+ Load one band of a georeferenced raster as the layer `layer`, replacing a
+ layer of that name. `source` is an asset URI (`lunco://…`, or a Twin file's
+ stable address from `twin_address(...)`); `unit` is the caller's label for
+ the values, reported back unchanged.
+
+- *defined in:* `crates/lunco-terrain-surface/src/raster_layers.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `layer` | `String` |  Layer name, unique within the scene. |
+| `source` | `String` |  Asset URI of the GeoTIFF. |
+| `unit` | `String` |  Unit of the band's values, as the dataset declares it. |
 
 #### `PlaceCrater`
 
@@ -1766,6 +1868,37 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `id` | `String` |   |
+
+#### `SetTerrainImagery`
+
+ Drape georeferenced imagery over every DEM terrain whose crop is
+ georeferenced, or over the prim `target`. The selection — which acquisition, which bands, which
+ classes to mask, the display range — is the caller's policy; this command
+ only executes it.
+
+ Sources are asset URIs of GeoTIFF/COG rasters in a CRS `lunco-geotiff`
+ reads: `lunco://…` for library assets, or a Twin file's stable address
+ (`twin_address("twin:/…")` in Rhai), which must belong to an open Twin. Each must lie on the terrain's body: a WGS84
+ source needs a terrain whose DEM declares `WGS84`, and a spherical source
+ must share the terrain's sphere. A prim target is on the site anchor's body.
+
+- *defined in:* `crates/lunco-terrain-surface/src/imagery.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `Option < Entity >` |  Prim to drape instead of the DEM terrains: a mesh (or a prim with one  generated mesh child) carrying a shader material that declares the  overlay layer, whose texture coordinates are a planar map of its  footprint, in a scene with one site anchor. `None` drapes every DEM  terrain. |
+| `product` | `String` |  `"ndvi"` or `"reflectance"`. |
+| `red` | `String` |  Red band source (Sentinel-2 B04). |
+| `nir` | `String` |  Near-infrared band source (Sentinel-2 B08); required for `"ndvi"`. |
+| `classes` | `String` |  Optional scene-classification source (Sentinel-2 SCL), sampled by  nearest neighbour. |
+| `mask_classes` | `Vec < u32 >` |  Class values in `classes` that mask a texel (cloud, shadow, no data). |
+| `reflectance_scale` | `f64` |  Reflectance = digital number × `reflectance_scale` + `reflectance_offset`,  as the product metadata declares. |
+| `reflectance_offset` | `f64` |  See `reflectance_scale`. |
+| `range_min` | `f64` |  Product value shown at the low end of the colour ramp. |
+| `range_max` | `f64` |  Product value shown at the high end of the colour ramp. |
+| `resolution` | `u32` |  Drape texels per side. |
+| `opacity` | `f32` |  Drape opacity over the lit terrain, `0..=1`. |
+| `label` | `String` |  Caller identity of this selection (an acquisition id), reported back by  the `TerrainImagery` query. |
 
 #### `SetTerrainOverlay`
 
@@ -1840,6 +1973,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `collider_ring` | `bool` |  Stream a canonical-res collider ring around runtime physical support  footprints instead of one static full-DEM collider (replaces it — physics  rides the streamed tiles). |
 | `collider` | `crate :: collider_ring :: TerrainColliderSettings` |  Physics-only collider-ring lattice. Omitted command fields use the  documented terrain-physics defaults and never read graphics quality. |
 | `crater_density` | `f32` |  Convenience: add a crater layer at this density (craters per hectare). `0`  (default) = no craters. The USD path instead composes layers as child prims  (see [`crate::terrain_layers`]); this is for the quick command path. |
+
+#### `UnloadRasterLayer`
+
+ Release the layer `layer`.
+
+- *defined in:* `crates/lunco-terrain-surface/src/raster_layers.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `layer` | `String` |  Layer name. |
 
 ## Obstacle fields
 
@@ -2165,6 +2308,28 @@ actually call, with the fields the deserializer actually accepts. See the
 | `feed` | `Option < u64 >` |   |
 | `source` | `Option < GlobalEntityId >` |   |
 
+#### `MeasureScreenshot`
+
+ Measure the brightness of the rendered window, or of a region of it, so a
+ test can judge what a camera actually shows.
+
+ The frame is read back from the GPU after this command returns. The result
+ arrives as the event `viewport.image.measured` with `request`, `width`,
+ `height`, `mean_luma`, `max_luma`, `lit_count`, `lit_fraction` and, when
+ any pixel is lit, `lit_bbox` (`[x, y, w, h]` within the region). A failed
+ measurement publishes `viewport.image.failed` with `request` and `error`.
+ Luma is display-referred Rec. 709 of the sRGB-encoded pixels, in `0..=1`.
+ One capture of the window runs at a time; a request made while another is
+ pending is refused.
+
+- *defined in:* `crates/lunco-capture/src/screenshot.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `region` | `Vec < u32 >` |  Optional region `[x, y, w, h]` in physical pixels. Empty measures the  whole frame; a region outside the frame fails the measurement. |
+| `threshold` | `f64` |  A pixel is lit when its luma exceeds this; strictly between 0 and 1. |
+| `request` | `String` |  Caller token echoed in the result event. |
+
 #### `ProjectCameraFeedSubject`
 
  Project an exact scene subject into a live feed's image coordinates.
@@ -2263,6 +2428,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `target` | `Entity` |  The avatar entity leaving the surface. |
+
+#### `SetCelestialCadence`
+
+ Set the celestial angular error budget for this session, in degrees (any
+ client or language). It is not persisted; the Settings menu owns the
+ saved preference. A scene test uses it to run under the production budget,
+ since the scene runner otherwise solves every frame.
+
+- *defined in:* `crates/lunco-celestial-spatial/src/cadence.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tolerance_deg` | `f64` |  Allowed angular error in degrees; finite and greater than zero. |
 
 #### `SetLinkCadence`
 
@@ -2597,6 +2775,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - *defined in:* `crates/lunco-luncosim-ui/src/ui/scripted_menus.rs`
 - *fields:* none — call with `InspectScriptedMenus` (no params)
 
+#### `SaveScenario`
 #### `SetDebugConsoleStartup`
 
  Persist whether Windows desktop launches open a debug console.
@@ -3234,7 +3413,13 @@ actually call, with the fields the deserializer actually accepts. See the
  Share Perspective command (Look-At).
 
 - *defined in:* `crates/lunco-networking-sync/src/sync.rs`
-- *fields:* none — call with `SharePerspective` (no params)
+
+| Field | Type | Description |
+|---|---|---|
+| `tutor_session` | `u64` |   |
+| `active_doc` | `Option<DocumentId>` |   |
+| `active_perspective` | `Option<String>` |   |
+| `avatar_state` | `Option<FramedAvatarPose>` |   |
 
 ### `lunco-notifications-core` <a id="lunco-notifications-core"></a>
 
@@ -4711,6 +4896,10 @@ actually call, with the fields the deserializer actually accepts. See the
 
  Persist an editable source buffer, optionally refreshing its owning domain.
 
+ The file must be a safe relative path inside an open Twin; otherwise the
+ command is rejected. The file is written whether or not a source tab shows
+ it; a failed write with no tab is reported in Recent Events.
+
 - *defined in:* `crates/lunco-workbench-core/src/source.rs`
 
 | Field | Type | Description |
@@ -5004,12 +5193,34 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-workbench-runtime-ui` <a id="lunco-workbench-runtime-ui"></a>
 
+#### `ClearRuntimeUiValues`
+
+ Remove screen values from a namespace; empty `names` removes all of them.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/values.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+| `names` | `Vec < String >` |   |
+
 #### `InspectRuntimeHuds`
 
  Inspect user permission, current eligibility and actual retained HUD visibility.
 
 - *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
 - *fields:* none — call with `InspectRuntimeHuds` (no params)
+
+#### `InspectRuntimeUiCharts`
+
+ List the charts of mounted surfaces with what each one shows. `surface`
+ limits the list to one surface id; empty lists every chart.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/chart.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
 
 #### `InspectRuntimeUiForm`
 
@@ -5020,6 +5231,51 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `form_id` | `String` |   |
+
+#### `InspectRuntimeUiNodes`
+
+ List runtime UI nodes and layout faults. `surface` limits the list to one
+ surface id; empty lists every mounted surface.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiTables`
+
+ List the tables of mounted surfaces with what each one shows. `surface`
+ limits the list to one surface id; empty lists every table.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/table.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiValues`
+
+ Read the active Twin's screen values on a namespace, typed.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/values.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+
+#### `PressRuntimeUiNode`
+
+ Press a button or select by element `id` or exact `label`, with the real
+ pointer. `surface` narrows the search to one surface id.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `label` | `String` |   |
 
 #### `SetRuntimeHudVisibility`
 
@@ -5069,6 +5325,32 @@ actually call, with the fields the deserializer actually accepts. See the
 | `form_id` | `String` |   |
 | `values` | `BTreeMap < String, String >` |   |
 
+#### `SetRuntimeUiValues`
+
+ Set typed screen values on one runtime surface namespace of the active
+ Twin. Values are patched: names not given keep their value.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/values.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+| `values` | `BTreeMap < String, RuntimeUiValue >` |   |
+
+#### `TypeRuntimeUiNode`
+
+ Click a text input by element `id` or exact `label` and type `text` into
+ it, one native key press per character. The text is appended.
+
+- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `label` | `String` |   |
+| `text` | `String` |   |
+
 ### `lunco-workbench-window` <a id="lunco-workbench-window"></a>
 
 #### `CloseWindow`
@@ -5095,6 +5377,19 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-workbench-window/src/window_command.rs`
 - *fields:* none — call with `MinimizeWindow` (no params)
+
+#### `SetWindowSize`
+
+ Set the primary window's logical size, so a UI test can check a layout at
+ several screen sizes. The window manager may still refuse a size that does
+ not fit the screen; read the result back with `InspectRuntimeUiNodes`.
+
+- *defined in:* `crates/lunco-workbench-window/src/window_command.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `width` | `f32` |  Logical width in points, 320..=7680. |
+| `height` | `f32` |  Logical height in points, 240..=4320. |
 
 ### `lunco-workspace` <a id="lunco-workspace"></a>
 
@@ -5138,6 +5433,29 @@ actually call, with the fields the deserializer actually accepts. See the
 | `path` | `String` |  Target Twin folder. The manifest is created here; missing ancestors are  created by the storage-backed manifest writer. |
 | `name` | `String` |  Human-readable name. Empty uses the target folder name. |
 | `default_scene` | `String` |  Optional Twin-relative USD stage opened when the Twin is admitted. |
+| `starter` | `String` |  Optional starter to copy into the new folder: the name of a folder  under the engine's `assets/starters/`. Its `twin.toml` is kept, with  this Twin's name, a new uuid and the current `[requires]` versions.  Empty writes only a minimal `twin.toml`. |
+
+#### `ExportTwin`
+
+ Pack the active Twin into the zip archive `path`.
+ Empty `path` asks the windowed workbench where to save it.
+
+- *defined in:* `crates/lunco-workspace/src/export.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `path` | `String` |  Destination `.zip` file. |
+| `replace` | `bool` |  Overwrite an existing file at `path`. |
+
+#### `LoadTwinData`
+
+ Ask for the data document `name`; the answer is a `twin.data` event.
+
+- *defined in:* `crates/lunco-workspace/src/twin_data.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `String` |   |
 
 #### `OpenFolder`
 
@@ -5197,6 +5515,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `key` | `String` |  Namespaced setting key to remove. |
 
+#### `SaveTwinData`
+
+ Replace the Twin's local data document `name` with `json`.
+
+- *defined in:* `crates/lunco-workspace/src/twin_data.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `String` |  Letters, digits, `-` and `_`. |
+| `json` | `String` |   |
+
 #### `SetProjectPhysicsEscapeGuard`
 
  Request a local finite-world escape override; `None` restores inheritance.
@@ -5254,7 +5583,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 360 commands from the runtime schema; scanned 1174 .rs files for docs (0 parse failure(s) skipped).
+<!-- 374 commands from the runtime schema; scanned 1195 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
 -->

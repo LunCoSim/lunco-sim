@@ -69,28 +69,19 @@ def Xform "SolarPanel" (
     custom double outputs:heat_w = 0.0
     def Scope "Looks"
     {
-        def Material "SolarPanel"
+        def Material "SolarPanel" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/SolarPanel>
+        )
         {
-            token outputs:surface
-            token outputs:surface.connect = </SolarPanel/Looks/SolarPanel/Shader.outputs:surface>
-            def Shader "Shader"
-            {
-                uniform token info:implementationSource = "sourceAsset"
-                color3f inputs:cell_color = (0.05000000074505806, 0.05000000074505806, 0.3499999940395355)
-                color3f inputs:bus_color = (0.8500000238418579, 0.8500000238418579, 0.8999999761581421)
-                color3f inputs:frame_color = (0.3499999940395355, 0.3499999940395355, 0.3799999952316284)
-                float inputs:cell_rows = 12.0
-                float inputs:cell_cols = 6.0
-                float inputs:cell_gap = 0.019999999552965164
-                float inputs:bus_width = 0.004000000189989805
-                float inputs:border = 0.05000000074505806
-                token outputs:surface
-                uniform asset info:wesl:sourceAsset = @lunco://shaders/solar_panel.wesl@
-            }
+        }
+        def Material "GraphiteLaminate" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/GraphiteLaminate>
+        )
+        {
         }
     }
     def Cube "PanelFrame" (
-        prepend apiSchemas = ["PhysicsCollisionAPI"]
+        prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
     )
     {
         double size = 1.0
@@ -99,6 +90,12 @@ def Xform "SolarPanel" (
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         color3f[] primvars:displayColor = [(0.44999998807907104, 0.44999998807907104, 0.47999998927116394)]
         bool physics:collisionEnabled = true
+        custom rel material:binding = </SolarPanel/Looks/GraphiteLaminate>
+        def Xform "Trim" (
+            prepend references = @lunco://components/power/array_frame.usda@</ArrayFrame>
+        )
+        {
+        }
     }
     def Cube "PanelSurface" (
         prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]

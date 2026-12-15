@@ -25,7 +25,8 @@ use std::path::{Path, PathBuf};
 pub struct ValidationReport {
     /// The path as the caller gave it.
     pub path: String,
-    /// Asset kind, from the extension: `modelica` | `usd` | `sysml` | `wesl` | `rhai`.
+    /// Asset kind, from the extension: `modelica` | `usd` | `sysml` | `wesl` |
+    /// `rhai` | `runtime_ui` (`.css`).
     pub kind: String,
     /// True iff `errors` is empty — the file would survive the load path.
     pub ok: bool,
@@ -159,7 +160,15 @@ fn validate_asset_with_policy(
     } else {
         None
     };
-    let (report, text) = validate_prepared_bytes(reference, &path, bytes, recipe);
+    let companions = if crate::runtime_ui_lint::is_stylesheet(&path) {
+        bevy::tasks::futures_lite::future::block_on(crate::runtime_ui_lint::read_companions(
+            &path.to_string_lossy().replace('\\', "/"),
+            |companion| Box::pin(async move { read_native_bytes_bounded(Path::new(&companion)) }),
+        ))
+    } else {
+        crate::runtime_ui_lint::UiCompanions::default()
+    };
+    let (report, text) = validate_prepared_bytes(reference, &path, bytes, recipe, companions);
     if let Some(hooks) = authored_policy {
         apply_lint_policy(hooks, report, &text)
     } else {
@@ -185,6 +194,7 @@ pub(crate) fn validate_prepared_bytes(
     path: &Path,
     bytes: Vec<u8>,
     recipe: Option<lunco_usd_compose::recipe::StageRecipe>,
+    companions: crate::runtime_ui_lint::UiCompanions,
 ) -> (ValidationReport, String) {
     if is_usd_path(path) {
         let report = ValidationReport::new(reference, "usd");
@@ -198,14 +208,10 @@ pub(crate) fn validate_prepared_bytes(
             Ok(stage) => stage,
             Err(error) => return (report.error(format!("compose: {error}")), String::new()),
         };
-        let mut report = validate_usd_stage(report, &stage);
-        report.errors.extend(
-            recipe
-                .dependency_diagnostics
-                .iter()
-                .map(ToString::to_string),
+        return (
+            validate_composed_usd(reference, &stage, &recipe),
+            String::new(),
         );
-        return (report.finish(), String::new());
     }
     let text = match String::from_utf8(bytes) {
         Ok(text) => text,
@@ -227,8 +233,9 @@ pub(crate) fn validate_prepared_bytes(
         "sysml" | "kerml" => validate_sysml(reference, path, &text),
         "wesl" => validate_wesl(reference, &text),
         "rhai" => validate_rhai(reference, &text),
+        "css" => validate_stylesheet(reference, path, &text, &companions),
         other => ValidationReport::new(reference, "unknown").error(format!(
-            "unsupported extension `.{other}` — supported: .mo, .usd, .usda, .usdc, .sysml, .kerml, .wesl, .rhai"
+            "unsupported extension `.{other}` — supported: .mo, .usd, .usda, .usdc, .sysml, .kerml, .wesl, .rhai, .css"
         )),
     };
     (report, text)
@@ -329,6 +336,9 @@ pub struct TwinValidationReport {
     pub read_errors: Vec<String>,
     /// Structured policy findings, for callers that do not parse display lines.
     pub findings: Vec<TwinValidationFinding>,
+    /// Every loadable scene of the Twin, validated as `ValidateAsset` validates
+    /// one `.usda` file. A scene error fails the Twin report.
+    pub scenes: Vec<ValidationReport>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -350,6 +360,7 @@ fn twin_validation_error(
         collisions: Vec::new(),
         read_errors: Vec::new(),
         findings: Vec::new(),
+        scenes: Vec::new(),
     }
 }
 
@@ -398,14 +409,56 @@ pub fn validate_twin(
         }
     };
     let snapshot = crate::twin_lint::inspect_twin(tools, &twin);
-    let findings = lunco_lint::run_lint(hooks, "twin", crate::twin_lint::facts(&snapshot, policy));
+    let mut findings =
+        lunco_lint::run_lint(hooks, "twin", crate::twin_lint::facts(&snapshot, policy));
+    for manifest in &snapshot.runtime_ui {
+        findings.extend(lunco_lint::run_lint(hooks, "runtime_ui", manifest.clone()));
+    }
+    let source_name = lunco_assets_core::twin_source::logical_twin_source_identity(&twin);
+    let scope = match twin_read_scope(&source_name, &twin.root) {
+        Ok(scope) => scope,
+        Err(message) => return twin_validation_error(reference, policy, message),
+    };
+    let scenes = twin
+        .loadable_scenes()
+        .into_iter()
+        .map(|scene| {
+            let mut report = validate_asset_with_policy(
+                &twin.root.join(&scene.relative_path).to_string_lossy(),
+                Some(hooks),
+                Some(&scope),
+            );
+            report.path = scene.relative_path.to_string_lossy().replace('\\', "/");
+            report
+        })
+        .collect();
     finish_twin_report(
         reference,
         policy,
         snapshot,
         crate::twin_lint::TwinInspectionInput::capture(tools, &twin).registry_errors,
         findings,
+        scenes,
     )
+}
+
+/// The read scope Twin validation composes scenes under, so `twin:/` and
+/// `twin://` references bind to the Twin and its declared asset routes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn twin_read_scope(
+    source_name: &str,
+    root: &Path,
+) -> Result<lunco_assets_core::TwinReadScope, String> {
+    let routes =
+        lunco_assets_catalog::read_twin_asset_routes(&lunco_assets_datasets::DatasetScope::Twin {
+            source_identity: source_name.to_owned(),
+            authority: None,
+            display_name: source_name.to_owned(),
+            root: root.to_path_buf(),
+        })
+        .map_err(|error| error.to_string())?;
+    lunco_assets_core::TwinReadScope::declared_with_routes(source_name, root, routes)
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn finish_twin_report(
@@ -414,6 +467,7 @@ pub(crate) fn finish_twin_report(
     snapshot: crate::twin_lint::TwinNamespaceSnapshot,
     registry_errors: Vec<String>,
     lint_findings: Vec<Diagnostic>,
+    scenes: Vec<ValidationReport>,
 ) -> TwinValidationReport {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -435,6 +489,20 @@ pub(crate) fn finish_twin_report(
     }
     errors.extend(registry_errors);
     errors.extend(snapshot.read_errors.iter().cloned());
+    for scene in &scenes {
+        errors.extend(
+            scene
+                .errors
+                .iter()
+                .map(|error| format!("scene {}: {error}", scene.path)),
+        );
+        warnings.extend(
+            scene
+                .warnings
+                .iter()
+                .map(|warning| format!("scene {}: {warning}", scene.path)),
+        );
+    }
     TwinValidationReport {
         path: reference.to_string(),
         twin: snapshot.twin,
@@ -447,6 +515,7 @@ pub(crate) fn finish_twin_report(
         collisions: snapshot.collisions,
         read_errors: snapshot.read_errors,
         findings,
+        scenes,
     }
 }
 
@@ -593,6 +662,23 @@ fn validate_modelica(reference: &str, path: &Path, text: &str) -> ValidationRepo
 }
 
 // ─── .usda ──────────────────────────────────────────────────────────────────
+
+/// The `ValidateAsset` checks of one composed USD stage, before its lint
+/// policy: the shared reader for single files and for the scenes of a Twin.
+pub(crate) fn validate_composed_usd(
+    reference: &str,
+    stage: &CanonicalStage,
+    recipe: &lunco_usd_compose::recipe::StageRecipe,
+) -> ValidationReport {
+    let mut report = validate_usd_stage(ValidationReport::new(reference, "usd"), stage);
+    report.errors.extend(
+        recipe
+            .dependency_diagnostics
+            .iter()
+            .map(ToString::to_string),
+    );
+    report.finish()
+}
 
 fn validate_usd_stage(mut report: ValidationReport, stage: &CanonicalStage) -> ValidationReport {
     let view = stage.view();
@@ -779,6 +865,31 @@ fn validate_wesl(reference: &str, text: &str) -> ValidationReport {
     report.finish()
 }
 
+// ─── .css ───────────────────────────────────────────────────────────────────
+
+/// A runtime UI stylesheet: its rules, paired with the manifest beside it and
+/// the templates that manifest renders under it, for `lint.runtime_ui`.
+fn validate_stylesheet(
+    reference: &str,
+    path: &Path,
+    text: &str,
+    companions: &crate::runtime_ui_lint::UiCompanions,
+) -> ValidationReport {
+    let mut report = ValidationReport::new(reference, "runtime_ui");
+    match crate::runtime_ui_lint::parse_stylesheet(text) {
+        Ok(rules) => {
+            report.info = json!({ "rules": rules.len() });
+            report.lint_facts = Some(crate::runtime_ui_lint::facts(
+                &path.to_string_lossy().replace('\\', "/"),
+                &rules,
+                companions,
+            ));
+            report.finish()
+        }
+        Err(error) => report.error(error),
+    }
+}
+
 // ─── .rhai ──────────────────────────────────────────────────────────────────
 
 /// Compile-only — a bare engine with no bindings; nothing runs. Scripts using
@@ -807,6 +918,23 @@ fn validate_rhai(reference: &str, text: &str) -> ValidationReport {
 pub fn run_cli(hooks: &lunco_hooks::HookRegistry, paths: &[String]) -> i32 {
     let mut failed = false;
     for p in paths {
+        if Path::new(p).is_dir() {
+            let report = validate_twin(hooks, &lunco_tools::ToolRegistry::default(), p, "warn");
+            let verdict = if report.ok { "OK" } else { "FAIL" };
+            println!(
+                "{verdict}  {} (twin, {} scenes)",
+                report.path,
+                report.scenes.len()
+            );
+            for e in &report.errors {
+                println!("  error: {e}");
+            }
+            for w in &report.warnings {
+                println!("  warning: {w}");
+            }
+            failed |= !report.ok;
+            continue;
+        }
         let report = validate_asset(hooks, p);
         let verdict = if report.ok { "OK" } else { "FAIL" };
         println!("{verdict}  {} ({})", report.path, report.kind);
@@ -1317,6 +1445,43 @@ def Xform \"Battery\" (\n\
             report.ok,
             "an external Twin gets the same lunco:// mount as runtime: {:?}",
             report.errors
+        );
+    }
+
+    #[test]
+    fn twin_validation_composes_scenes_with_twin_root_references() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (relative, body) in [
+            (
+                "twin.toml",
+                "name = \"fixture\"\nversion = \"0.1.0\"\n[usd]\nscenes = [\"scenes/*.usda\"]\n",
+            ),
+            (
+                "scenes/surface.usda",
+                "#usda 1.0\n(\n    metersPerUnit = 1\n    subLayers = [@twin:/environments/world.usda@]\n)\n",
+            ),
+            (
+                "environments/world.usda",
+                "#usda 1.0\ndef Scope \"World\" {}\n",
+            ),
+        ] {
+            let path = dir.path().join(relative);
+            lunco_storage::ensure_directory_sync(path.parent().expect("parent")).expect("parent");
+            lunco_storage::write_file_sync(&path, body.as_bytes()).expect("write fixture");
+        }
+
+        let report = validate_twin(
+            &lunco_hooks::HookRegistry::default(),
+            &lunco_tools::ToolRegistry::default(),
+            dir.path().to_str().unwrap(),
+            "warn",
+        );
+
+        assert_eq!(report.scenes.len(), 1, "{:?}", report.errors);
+        assert!(
+            report.scenes[0].errors.is_empty(),
+            "{:?}",
+            report.scenes[0].errors
         );
     }
 

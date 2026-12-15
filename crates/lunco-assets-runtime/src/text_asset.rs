@@ -196,8 +196,7 @@ fn discover_text_assets(
     let results_root_uri = format!("{asset_root_uri}{}/", lunco_twin::RESULTS_DIR_NAME);
     entries.extend(
         manifest
-            .rels()
-            .iter()
+            .engine_rels()
             .filter(|path| {
                 matches!(
                     std::path::Path::new(path)

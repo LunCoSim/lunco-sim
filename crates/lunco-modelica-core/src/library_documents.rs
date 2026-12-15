@@ -110,7 +110,7 @@ fn selected_class_source(
     }
 
     let class_slice = &full_source[full_start..full_end];
-    let parent_pkg = rumoca_core::parent_scope(qualified).unwrap_or("");
+    let parent_pkg = lunco_modelica_ast::modelica_parent_path(qualified).unwrap_or("");
     Ok(if parent_pkg.is_empty() {
         class_slice.to_string()
     } else {

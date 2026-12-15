@@ -38,21 +38,39 @@ private presentation bridge test checks exact history messages across reset.
 
 `lunco-core-runtime::SimTick` is the integer master. `SimulationTimeline` owns the
 live simulation rate and maps every tick boundary to seconds. Its rate segments
-are retained, so a boundary keeps its seconds after a rate change.
-`SetSimulationRate { hz }` (bounds `MIN_SIMULATION_HZ..=MAX_SIMULATION_HZ`,
-10–240 Hz) changes the step for intervals that start at the current boundary and
-moves `Time<Fixed>` onto it; an interval already in progress keeps its step. A
-request outside the bounds, or any change while an owner holds the rate (a
-networking build: lightyear fixes its tick duration), is a terminal command
-rejection. Each scene starts at `DEFAULT_SIMULATION_HZ` (60 Hz): retiring a scene
-resets the rate. `TickClock` admits participant intervals from the master exactly
-once, with checked tick arithmetic, and records each admitted interval's rate.
-Modelica demand and communication endpoints are integer ticks; floating seconds
-are derived from the participant clock at dispatch, never accumulated. An omitted
-Modelica communication period exchanges on every tick; an authored period must
-be a whole number of ticks at the rate in force, or the participant faults at
-its next communication point. An FMU steps each admitted interval and checks it
-against a declared fixed internal step.
+are retained, so a boundary keeps its seconds after a rate change, and `SimTick`
+runs continuously across scenes. Consumers convert ticks and seconds only through
+this resource. `SetSimulationRate { hz }` (bounds
+`MIN_SIMULATION_HZ..=MAX_SIMULATION_HZ`, 1–10000 Hz) changes the step for
+intervals that start at the current boundary and moves `Time<Fixed>` onto it; an
+interval already in progress keeps its step. A request outside the bounds, or any
+change while an owner holds the rate (a networking build: lightyear fixes its tick
+duration), is a terminal command rejection.
+
+**Scene step rate.** A scene authors its rate with the standard PhysxSceneAPI
+field `physxScene:timeStepsPerSecond` on its `PhysicsScene` prims. Omitted, it
+is `DEFAULT_SIMULATION_HZ` (60 steps per second). The value must be an integer in
+`1..=10000`, and every `PhysicsScene` that authors it must agree, because one
+scene has one simulation clock. The shared reader is
+`lunco_usd_avian_reader::scene_steps_per_second`. The scene-time selection reads
+it with the epoch facts. `ApplySceneTimeSelection` changes the timeline's rate and
+sets Bevy's fixed timestep at the same tick that anchors the mission clock. Fixed
+ticks stay held until then, so a scene's first tick already runs at its rate. An
+invalid rate raises the runtime fault `simulation-rate-invalid` and holds
+scene-time admission; lint reports the authored cause as
+`physics-scene-step-rate-invalid`. Retiring a scene resets the rate to
+`DEFAULT_SIMULATION_HZ`. Physics, Modelica dispatch, FMUs, telemetry stamps, Rhai
+clocks and readiness ages all follow the timeline. The headless host paces one tick
+of the live rate per realtime cycle.
+
+`TickClock` admits participant intervals from the master exactly once, with
+checked tick arithmetic, and records each admitted interval's rate. Modelica
+demand and communication endpoints are integer ticks; floating seconds are derived
+from the participant clock at dispatch, never accumulated. An omitted Modelica
+communication period exchanges on every tick; an authored period must be a whole
+number of ticks at the rate in force, or the participant faults at its next
+communication point. An FMU steps each admitted interval and checks it against a
+declared fixed internal step.
 A participant pause reanchors its child without accruing intervals; reset or
 recompilation resets that child's origin. Global pause admits no master ticks,
 and speed changes alter tick demand without changing the interval.
@@ -64,6 +82,7 @@ current step; `admitted_sim_elapsed_s` is the integer master's seconds projectio
 for scheduler and solver diagnostics. They must not be accumulated as a second
 Modelica or timer clock. `simulation_timestep_seconds` rejects a native timestep
 that does not represent the current step.
+`clock_snapshot().steps_per_second` reports the rate in force.
 
 The live transport exposes one bounded ladder: `0.1x, 0.25x, 0.5x, 1x, 2x,
 4x, 8x, 16x, 32x, 64x`. Every accepted positive rate advances the fixed-step
@@ -174,12 +193,43 @@ recording drivers select input durations without installing a separate cap.
 hold stops automatic advancement without changing user pause/rate. Positive
 step requests while held or paused add exact fixed-cycle demand to the same
 runner and accumulator; they never bypass preparation, native admission,
-participant barriers or runtime faults. The runner consumes demand before the
-cycle begins, marks that complete cycle active, and restores transport projection
-afterward. `SimulationStepControl` registers its scene lifetime at initialization;
-its final reset follows shutdown and entity-removal callbacks. Release retires
-pending demand, terminal faults cancel it, and scene
-teardown resets the control. A cycle callback may release the hold safely.
+participant barriers or runtime faults. The runner takes one cycle of demand
+before the cycle begins, marks that complete cycle active, and restores
+transport projection afterward. A cycle the runner rejects is requested again,
+so a request runs exactly its count of completed cycles.
+`SimulationStepControl` registers its scene lifetime at initialization; its
+final reset follows shutdown and entity-removal callbacks.
+
+Every request keeps a receipt, and `StepSimulation` is a deferred command: it is
+admitted as pending and settles once all of its cycles have completed, with
+`cycles`, `sim_tick` and `fixed_elapsed_s` in its data. A hold-only request
+settles at once with `cycles = 0`. An HTTP caller receives that result on its
+request; a Rhai caller reads `command_result(id)`. While held, nothing else
+advances the simulation, so the state read after settlement is the state at
+the end of the last requested cycle. Releasing the hold settles open receipts
+as rejected, a terminal fault as failed, and scene teardown as rejected, each
+with the reason. A cycle callback may release the hold safely.
+
+**External lock-step control.** An external controller holds the simulation
+(`StepSimulation {hold: true}`), writes its inputs (`SetPorts`, for example a
+joint `angle` target), requests `steps: N` and waits for that request's
+response, then reads the state. Inputs written while held act from the first
+requested cycle. One request for N cycles and N requests for one cycle reach
+the same state; `lockstep_control` gates both, the receipts, and the rejected
+cases. A request is answered at the end of the host frame that completes its
+cycles, so its round trip is about one frame whatever the batch size. On the
+two-hinge gate scene, through HTTP on a local headless debug build: one cycle per
+request took a median of 19 ms (2–23 ms); ten cycles took 17 ms; sixty cycles
+took 21 ms (0.36 ms per cycle).
+
+Control rate: a controller's decision rate in simulated time is the scene's
+step rate. A scene that needs finer control authors a higher
+`physxScene:timeStepsPerSecond`, for example 1000 for a 1 kHz joint servo.
+`simulation_rate` gates that rate with lock-step joint control and the rejected
+rates. Each external request still costs about one host frame of wall time.
+A controller that needs a decision on every tick of a fast scene, faster in
+wall time than that, runs in-process as Rhai or Modelica on the fixed schedule.
+A slower external controller requests several cycles per decision.
 Native `PhysicsHolds` project their own `PhysicsIntegration` progress key;
 editor dragging owns a distinct `SceneInteraction` key. Both gate complete
 simulation admission. These are engine admission mechanisms; authored Rhai
@@ -256,9 +306,12 @@ failure faults scene-time admission and holds the coupled simulation. The sky
 clock displays unavailable UTC explicitly, and rejected seeks/Now actions emit
 a warning instead of committing a value from another time scale.
 
-Until the selection is installed, `SceneTimeState` holds the physical fixed
-loop and gates USD time-sample animation, celestial placement/presentation, and
-USD DEM terrain construction. Applying the selection reanchors the mission
+While a scene is loading and until its selection is installed, `SceneTimeState`
+holds the physical fixed loop; USD time-sample animation, celestial
+placement/presentation, and USD DEM terrain construction run only once the
+selection is ready. With no scene mounted, the fixed loop is not held by scene
+time, so an Application participant such as a workbench Modelica model advances
+whenever the transport runs. Applying the selection reanchors the mission
 calendar at the current global `SimTick` and installs the selected scene epoch;
 it does not reset `SimTick` or `Time<Fixed>`. A replacement scene therefore
 starts its local mission time at zero while every fixed-cycle consumer retains
@@ -354,6 +407,12 @@ at the preceding boundary for inputs and the completed boundary for outputs.
 Initialization samples the current boundary. Physics and Modelica keep their
 ordinary fixed cadence. Physical directions and solar visibility use the shared
 `SimulationPoseQuery`, including seeded native poses for moving mounts.
+A prim on an authored Kepler orbit is placed every frame from the current
+celestial time, in its body's rotating grid, so a fast orbiter moves smoothly
+while the tree solve stays gated: in LEO the 0.01° budget opens about every
+0.16 s, during which the orbiter covers more than a kilometre. Typed
+`SetCelestialCadence` sets the budget for the session without persisting it;
+the scene runner solves every frame unless a test sets the production budget.
 The celestial presentation gate applies its certified angular error budget and
 stays closed while a mounted scene is waiting for the required
 `scene.time.select` policy to commit its epoch. The first celestial solve then
@@ -512,7 +571,12 @@ or AsyncCompute. The snapshot also reports fixed and physics clock deltas, the n
 test can check whether physics advanced at the expected fixed boundary. A
 scenario's `FixedUpdate` callback runs before that tick's Avian
 `FixedPostUpdate` step, so at a constant rate `physics_elapsed_s` must equal
-`(sim_tick - 1) * fixed_dt_s` there. A hold or coupling barrier can clear
+`(sim_tick - 1) * fixed_dt_s` there: the physics state a scenario reads on
+tick k is from (k−1)·dt, one step behind its clock. A port write on tick k is
+admitted at the next fixed tick and acts over step k+1. This read-then-command
+ordering is intended. Label physics samples with `physics_elapsed_s`, and count
+the one-step command delay when comparing a controller with another simulator.
+`physics_clock_alignment.usda` checks both. A hold or coupling barrier can clear
 `physics_dt_s` when it pauses the clock; that sampled delta is not a
 physics-cycle counter. Use elapsed-time conservation to validate completed
 physics cycles. The native physics owner records completion at the end of

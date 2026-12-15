@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from runtime import BINARY, POLL_INTERVAL_S, ProductionSession, ROOT, get_json
+from runtime import POLL_INTERVAL_S, ProductionSession, ROOT, get_json
 
 
 def tail(path: Path, lines: int = 20) -> str:
@@ -120,11 +120,6 @@ def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | N
             windowed=True,
         ) as session:
             pid = session.process.pid
-            if sys.platform.startswith("linux") and (
-                Path(f"/proc/{pid}/cwd").resolve() != ROOT
-                or Path(f"/proc/{pid}/exe").resolve() != BINARY.resolve()
-            ):
-                raise RuntimeError("runtime process does not match this checkout and binary")
             print(f"OWNED pid={pid} port={port} cwd={ROOT}", flush=True)
             wait_for_scene(session, scene, min(timeout, 45.0))
             # Wait for the scene-time selection boundary before issuing this

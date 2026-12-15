@@ -137,12 +137,13 @@ pub(crate) fn spring_arm_system(
             })
         });
 
+        let [zoom_min, zoom_max] = arm.zoom_range_m;
         apply_scroll_zoom(
             &mut arm.distance,
             &mut zoom.delta,
             CAMERA_ZOOM_SENSITIVITY,
-            5.0,
-            200.0,
+            zoom_min,
+            zoom_max,
         );
 
         let filter = collision_filters.filter_for(arm.target, &q_children);

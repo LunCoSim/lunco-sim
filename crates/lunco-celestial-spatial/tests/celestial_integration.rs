@@ -650,7 +650,9 @@ fn rendered_and_analytical_orbit_use_the_same_typed_frame_transform() {
     let body_inertial =
         lunco_celestial::frames::Pos::<lunco_celestial::frames::BodyInertial>::at_body(
             earth,
-            orbit.elements.position_bevy_m(descriptor.gm, jd),
+            orbit
+                .elements
+                .position_bevy_m(&descriptor.central_gravity(), jd),
         );
     let expected =
         lunco_celestial::transform::FrameTree::new(jd, registry, ephemeris.provider.as_ref())

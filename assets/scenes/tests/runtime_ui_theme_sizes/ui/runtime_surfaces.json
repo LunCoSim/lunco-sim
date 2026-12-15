@@ -1,0 +1,20 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "sizes-board",
+      "title": "sizes-board",
+      "namespace": "sizes-board",
+      "template": "ui/board.html",
+      "stylesheet": "ui/board.css",
+      "placement": {
+        "mode": "viewport"
+      },
+      "bindings": {
+        "title": {
+          "source": "title"
+        }
+      }
+    }
+  ]
+}

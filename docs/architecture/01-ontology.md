@@ -397,7 +397,7 @@ Two propagators exist:
 | Mode | Description | Physics Engine | Used When |
 | :--- | :--- | :--- | :--- |
 | **Full physics** | Avian `RigidBody` active. Thrust, collision, contacts. | avian (f64) | Entity is near player or on a surface |
-| **On rails** | No `RigidBody`. `KeplerOrbit` (`lunco-celestial`): analytical two-body Keplerian propagation around a registry body. | Analytical only | Entity is distant, orbiting, or time-warping |
+| **On rails** | No `RigidBody`. `KeplerOrbit` (`lunco-celestial`): analytical Keplerian propagation around a registry body, with the body's secular J2 drift when its catalog entry has one. | Analytical only | Entity is distant, orbiting, or time-warping |
 
 There is no per-entity mode component: an entity is one or the other by
 construction. A runtime switch with a blended hand-off between propagators —

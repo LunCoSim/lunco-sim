@@ -10,6 +10,7 @@ name = "lunco_luncosim_services"
 path = "src/lib.rs"
 
 [dependencies]
+lunco-luncosim-core = { path = "../lunco-luncosim-core" }
 lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
 bevy = { workspace = true, features = ["bevy_asset", "bevy_image", "bevy_shader"] }
 lunco-api-transport = { path = "../lunco-api-transport", default-features = false, optional = true }

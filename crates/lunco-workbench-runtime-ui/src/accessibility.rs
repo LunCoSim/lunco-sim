@@ -32,6 +32,25 @@ fn surface_active(
     }
 }
 
+/// A control's accessible label: its `aria_label`, else its own and its
+/// descendants' text joined by spaces.
+pub(super) fn control_label(
+    entity: Entity,
+    tags: Option<&Tags>,
+    children: &Query<&Children>,
+    texts: &Query<&Text>,
+) -> String {
+    tags.and_then(|tags| tags.get("aria_label"))
+        .cloned()
+        .unwrap_or_else(|| {
+            std::iter::once(entity)
+                .chain(children.iter_descendants(entity))
+                .filter_map(|entity| texts.get(entity).ok().map(|text| text.0.clone()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+}
+
 fn activate_control(
     event: On<ActivateControl>,
     controls: Query<(
@@ -206,16 +225,7 @@ fn sync_nodes(
             }
             continue;
         }
-        let label = tags
-            .and_then(|tags| tags.get("aria_label"))
-            .cloned()
-            .unwrap_or_else(|| {
-                std::iter::once(entity)
-                    .chain(children.iter_descendants(entity))
-                    .filter_map(|entity| texts.get(entity).ok().map(|text| text.0.clone()))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            });
+        let label = control_label(entity, tags, &children, &texts);
         let description = tags
             .and_then(|tags| tags.get("aria_description"))
             .filter(|description| !description.trim().is_empty());

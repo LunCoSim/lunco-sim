@@ -22,7 +22,6 @@ use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelMenuGroup, PanelSlot};
 use std::collections::HashMap;
 
 use crate::diagnostic_visuals::{DiagnosticVisualKind, DiagnosticVisualStore};
-use crate::selection::SelectEntity;
 
 /// One live diagnostic copied into a render-ready panel model.
 #[derive(Clone, Debug, Default)]
@@ -578,6 +577,7 @@ mod tests {
                     vertical_offset: 0.0,
                     track_heading: false,
                     attitude: Default::default(),
+                    zoom_range_m: lunco_camera_core::DEFAULT_FOLLOW_ZOOM_RANGE_M,
                 },
             ))
             .id();
@@ -793,12 +793,10 @@ impl Panel for AuthoringReviewPanel {
                 });
             }
             if let Some(entity_id) = select {
-                ctx.trigger(SelectEntity {
-                    entity_id,
-                    extend: false,
-                    toggle: false,
-                    remove_only: false,
-                    inspector_part_entity_id: 0,
+                ctx.trigger(lunco_scene_commands::commands::SelectEntities {
+                    entity_ids: vec![entity_id],
+                    intent: lunco_scene_selection::SelectionIntent::Replace,
+                    gizmo: true,
                 });
             }
         });

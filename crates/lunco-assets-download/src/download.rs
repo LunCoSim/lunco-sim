@@ -124,10 +124,26 @@ pub fn download_source(
         return Ok(());
     }
 
+    if let Some(composite) = &entry.composite {
+        return build_composite(
+            entry,
+            composite,
+            &dest,
+            dest_root,
+            &transfer_dir,
+            &policy,
+            &control,
+        );
+    }
+
     if !policy.allow_network {
         return Err(DownloadError::PolicyDenied(format!(
             "asset `{key}` is not installed and the download policy denies network access"
         )));
+    }
+
+    if let Some(window) = entry.window {
+        return download_window(entry, window, &dest, &transfer_dir, &policy, &mut control);
     }
 
     // `installed_destination_present` above already accepted a pinned
@@ -461,6 +477,245 @@ pub fn download_source(
         println!("    (pin this digest in the source declaration for integrity verification)");
     }
 
+    Ok(())
+}
+
+/// Most bytes a window read may fetch from its source.
+#[cfg(not(target_arch = "wasm32"))]
+const WINDOW_FETCH_LIMIT: u64 = 256 * 1024 * 1024;
+/// Most samples a window may hold: 8192², a 82 km square at 10 m.
+#[cfg(not(target_arch = "wasm32"))]
+const WINDOW_SAMPLE_LIMIT: u64 = 8192 * 8192;
+
+/// Read the declared box of a cloud-optimized GeoTIFF through byte ranges and
+/// install it at `dest` as a GeoTIFF with the source's georeferencing.
+#[cfg(not(target_arch = "wasm32"))]
+fn download_window(
+    entry: &AssetEntry,
+    window: lunco_assets_datasets::GeoWindow,
+    dest: &Path,
+    transfer_dir: &Path,
+    policy: &DownloadPolicy,
+    control: &mut DownloadControl<'_>,
+) -> Result<(), DownloadError> {
+    use sha2::{Digest, Sha256};
+    println!(
+        "  ↓ reading {}..{} N, {}..{} E of {} ({})...",
+        window.min_lat, window.max_lat, window.min_lon, window.max_lon, entry.name, entry.url
+    );
+    if let Some(cb) = control.phase.as_mut() {
+        cb(
+            &entry.name,
+            DownloadPhase::Connecting {
+                attempt: 1,
+                offset: 0,
+            },
+        );
+    }
+    let reader = lunco_assets_transport::RangeReader::open(
+        &entry.url,
+        WINDOW_FETCH_LIMIT,
+        control.cancel.clone(),
+    )
+    .map_err(|error| {
+        if error == "cancelled" {
+            DownloadError::Cancelled
+        } else {
+            DownloadError::DownloadFailed(entry.url.clone(), error)
+        }
+    })?;
+    let area = lunco_geotiff::GeographicBox {
+        min_lat: window.min_lat,
+        min_lon: window.min_lon,
+        max_lat: window.max_lat,
+        max_lon: window.max_lon,
+    };
+    let bytes = lunco_geotiff::copy_geographic_window(reader, &area, WINDOW_SAMPLE_LIMIT).map_err(
+        |error| {
+            if control
+                .cancel
+                .as_ref()
+                .is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire))
+            {
+                DownloadError::Cancelled
+            } else {
+                DownloadError::DownloadFailed(entry.url.clone(), error.to_string())
+            }
+        },
+    )?;
+    if let Some(cb) = control.progress.as_mut() {
+        cb(&entry.name, bytes.len() as u64, bytes.len() as u64);
+    }
+    if let Some(cb) = control.phase.as_mut() {
+        cb(&entry.name, DownloadPhase::Verifying);
+    }
+    let hash = hex_digest(&Sha256::digest(&bytes));
+    if let Some(expected) = entry.sha256.as_ref().filter(|hash| !hash.is_empty())
+        && !hash.eq_ignore_ascii_case(expected)
+    {
+        return Err(DownloadError::HashMismatch(expected.clone(), hash));
+    }
+    std::fs::create_dir_all(transfer_dir)
+        .map_err(|e| DownloadError::WriteFailed(transfer_dir.to_path_buf(), e.to_string()))?;
+    let staged = transfer_dir.join("window.tif");
+    std::fs::write(&staged, &bytes)
+        .map_err(|e| DownloadError::WriteFailed(staged.clone(), e.to_string()))?;
+    let _stage = StagingPath::file(staged.clone());
+    if let Some(cb) = control.phase.as_mut() {
+        cb(&entry.name, DownloadPhase::Installing);
+    }
+    install_staged_path(
+        &staged,
+        dest,
+        entry.version.as_deref(),
+        None,
+        policy,
+        control,
+    )?;
+    println!("  ✓ installed window at {}", dest.display());
+    if entry.sha256.as_deref().unwrap_or("").is_empty() {
+        println!("    sha256 = \"{hash}\"");
+    }
+    Ok(())
+}
+
+/// Most cells a composite grid may hold, and most samples one source band
+/// may hold.
+#[cfg(not(target_arch = "wasm32"))]
+const COMPOSITE_CELL_LIMIT: u64 = 8192 * 8192;
+
+/// Resolve a composite source path: relative to the owning cache, as `dest`
+/// is, or `twin:/<path>` relative to the declaring Twin's root.
+#[cfg(not(target_arch = "wasm32"))]
+fn composite_source_path(
+    entry: &AssetEntry,
+    path: &str,
+    dest_root: Option<&Path>,
+) -> Result<std::path::PathBuf, DownloadError> {
+    let invalid = |message: String| DownloadError::InvalidDeclaration(message);
+    if let Some(relative) = path.strip_prefix("twin:/") {
+        let root = dest_root
+            .and_then(lunco_assets_core::twin_root_of_cache)
+            .ok_or_else(|| invalid(format!("`{path}` names a Twin file outside a Twin cache")))?;
+        let relative = Path::new(relative.trim_start_matches('/'));
+        if relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(invalid(format!("`{path}` must stay inside the Twin")));
+        }
+        return Ok(root.join(relative));
+    }
+    let mut source = entry.clone();
+    source.composite = None;
+    source.dest = Some(path.to_owned());
+    entry_dest_path(&source, dest_root).map_err(|error| invalid(format!("`{path}`: {error}")))
+}
+
+/// Merge the declared sources onto the composite grid and install the
+/// GeoTIFF at `dest`, its report as `GDAL_METADATA`, and a marker holding the
+/// declaration digest. Needs no network: every source must already be on disk.
+#[cfg(not(target_arch = "wasm32"))]
+fn build_composite(
+    entry: &AssetEntry,
+    spec: &lunco_assets_datasets::CompositeSpec,
+    dest: &Path,
+    dest_root: Option<&Path>,
+    transfer_dir: &Path,
+    policy: &DownloadPolicy,
+    control: &DownloadControl<'_>,
+) -> Result<(), DownloadError> {
+    println!(
+        "  ⧉ compositing {} from {} sources...",
+        entry.name,
+        spec.sources.len()
+    );
+    let read = |path: &str| -> Result<lunco_geotiff::GeoRaster, DownloadError> {
+        let file = composite_source_path(entry, path, dest_root)?;
+        let bytes = std::fs::read(&file).map_err(|error| {
+            DownloadError::ReadFailed(format!(
+                "composite source `{path}` ({}): {error}",
+                file.display()
+            ))
+        })?;
+        lunco_geotiff::GeoRaster::decode(&bytes, COMPOSITE_CELL_LIMIT).map_err(|error| {
+            DownloadError::InvalidDeclaration(format!("composite source `{path}`: {error}"))
+        })
+    };
+    let mut bands = Vec::with_capacity(spec.sources.len());
+    for source in &spec.sources {
+        let classes = source.classes.as_deref().map(read).transpose()?;
+        bands.push((read(&source.band)?, classes));
+    }
+    let inputs: Vec<lunco_geotiff::CompositeInput<'_>> = bands
+        .iter()
+        .zip(&spec.sources)
+        .map(|((band, classes), source)| lunco_geotiff::CompositeInput {
+            band,
+            classes: classes.as_ref(),
+            mask_classes: &source.mask_classes,
+        })
+        .collect();
+    let grid = lunco_geotiff::CompositeGrid {
+        min_lat: spec.min_lat,
+        min_lon: spec.min_lon,
+        max_lat: spec.max_lat,
+        max_lon: spec.max_lon,
+        width: spec.width,
+        height: spec.height,
+    };
+    let filter = match spec.filter.as_deref() {
+        Some("nearest") => lunco_geotiff::SampleFilter::Nearest,
+        _ => lunco_geotiff::SampleFilter::Bilinear,
+    };
+    let merged = lunco_geotiff::composite(&grid, &inputs, filter, COMPOSITE_CELL_LIMIT)
+        .map_err(|error| DownloadError::InvalidDeclaration(error.to_string()))?;
+    let mut metadata = vec![
+        (
+            "composite_sources".to_owned(),
+            spec.sources.len().to_string(),
+        ),
+        (
+            "composite_cells".to_owned(),
+            (u64::from(spec.width) * u64::from(spec.height)).to_string(),
+        ),
+        (
+            "composite_missing_cells".to_owned(),
+            merged.missing.to_string(),
+        ),
+    ];
+    let mut credits: Vec<&str> = Vec::new();
+    for (index, (source, cells)) in spec.sources.iter().zip(&merged.filled).enumerate() {
+        metadata.push((format!("source_{index}_label"), source.label.clone()));
+        metadata.push((format!("source_{index}_band"), source.band.clone()));
+        metadata.push((format!("source_{index}_cells"), cells.to_string()));
+        metadata.push((
+            format!("source_{index}_attribution"),
+            source.attribution.clone(),
+        ));
+        if !source.attribution.is_empty() && !credits.contains(&source.attribution.as_str()) {
+            credits.push(&source.attribution);
+        }
+    }
+    metadata.push(("attribution".to_owned(), credits.join("; ")));
+    let bytes = lunco_geotiff::write_geographic_band(&grid, &merged.samples, &metadata)
+        .map_err(|error| DownloadError::InvalidDeclaration(error.to_string()))?;
+    std::fs::create_dir_all(transfer_dir)
+        .map_err(|e| DownloadError::WriteFailed(transfer_dir.to_path_buf(), e.to_string()))?;
+    let staged = transfer_dir.join("composite.tif");
+    std::fs::write(&staged, &bytes)
+        .map_err(|e| DownloadError::WriteFailed(staged.clone(), e.to_string()))?;
+    let _stage = StagingPath::file(staged.clone());
+    install_staged_path(&staged, dest, None, None, policy, control)?;
+    let marker = lunco_assets_datasets::composite_marker_path(dest);
+    std::fs::write(&marker, spec.digest())
+        .map_err(|e| DownloadError::WriteFailed(marker.clone(), e.to_string()))?;
+    println!(
+        "  ✓ installed composite at {} ({} of {} cells missing)",
+        dest.display(),
+        merged.missing,
+        u64::from(spec.width) * u64::from(spec.height)
+    );
     Ok(())
 }
 
@@ -1314,6 +1569,143 @@ mod tests {
         server.join().unwrap();
     }
 
+    /// A 20.47 km square of the Moon in 10 m samples (8 MiB), strips of 16
+    /// rows, each sample holding its own index.
+    fn lunar_band() -> Vec<u8> {
+        use tiff::encoder::{TiffEncoder, colortype};
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        {
+            let mut encoder = TiffEncoder::new(&mut bytes).unwrap();
+            let mut image = encoder.new_image::<colortype::Gray16>(2048, 2048).unwrap();
+            image.rows_per_strip(16).unwrap();
+            let geo =
+                lunco_geotiff::GeoTransform::centred_square(20_470.0, 2048, 1_737_400.0, 0.0, 0.0);
+            lunco_geotiff::write_geo_tags(image.encoder(), &geo, "Moon 2000").unwrap();
+            let samples: Vec<u16> = (0..2048 * 2048).map(|i| i as u16).collect();
+            image.write_data(&samples).unwrap();
+        }
+        bytes.into_inner()
+    }
+
+    /// Serve `body` with byte ranges until the listener is dropped; count the
+    /// bytes sent.
+    fn serve_ranges(body: Vec<u8>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::BufRead;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/band.tif", listener.local_addr().unwrap());
+        let sent = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = sent.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut range = (0, body.len() - 1);
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        let (a, b) = value.trim().split_once('-').unwrap();
+                        range = (
+                            a.parse().unwrap(),
+                            b.parse::<usize>().unwrap().min(body.len() - 1),
+                        );
+                    }
+                }
+                let (a, b) = range;
+                let mut reply = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{}\r\nConnection: close\r\n\r\n",
+                    b - a + 1,
+                    body.len()
+                )
+                .into_bytes();
+                reply.extend_from_slice(&body[a..=b]);
+                counter.fetch_add(b - a + 1, std::sync::atomic::Ordering::Relaxed);
+                let _ = stream.write_all(&reply);
+            }
+        });
+        (url, sent)
+    }
+
+    #[test]
+    fn a_window_reads_part_of_a_remote_geotiff_and_installs_it_georeferenced() {
+        let band = lunar_band();
+        let (url, sent) = serve_ranges(band.clone());
+        let manifest: lunco_assets_datasets::AssetCatalog = toml::from_str(&format!(
+            "[field]\nname='Field'\nurl='{url}'\ndest='field/B04.tif'\n\
+             window={{min_lat=-0.002, min_lon=-0.002, max_lat=0.002, max_lon=0.002}}\n"
+        ))
+        .unwrap();
+        manifest.validate().unwrap();
+        let entry = &manifest.assets["field"];
+        let root = tempfile::tempdir().unwrap();
+        let settings = DownloadSettings {
+            max_attempts: 1,
+            ..Default::default()
+        };
+        download_source(entry, "field", &settings, test_control(), Some(root.path())).unwrap();
+        let sent = sent.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            sent < band.len() / 8,
+            "fetched {sent} of {} bytes",
+            band.len()
+        );
+
+        let installed = std::fs::read(root.path().join("field/B04.tif")).unwrap();
+        let mut decoder = tiff::decoder::Decoder::new(std::io::Cursor::new(installed)).unwrap();
+        let raster = lunco_geotiff::read_source_raster(&mut decoder)
+            .unwrap()
+            .unwrap();
+        let (width, height) = decoder.dimensions().unwrap();
+        // ±0.002° on a 1737.4 km sphere is ±61 m: about 12 samples plus margin.
+        assert!(
+            (12..=20).contains(&width) && (12..=20).contains(&height),
+            "{width} x {height}"
+        );
+        // The window's own coordinates of the centre, against the source's.
+        let [x, y] = raster.pixel_at(0.0, 0.0);
+        let mut source = tiff::decoder::Decoder::new(std::io::Cursor::new(band)).unwrap();
+        let [sx, sy] = lunco_geotiff::read_source_raster(&mut source)
+            .unwrap()
+            .unwrap()
+            .pixel_at(0.0, 0.0);
+        let (x0, y0) = (sx - x, sy - y);
+        assert!((x0 - x0.round()).abs() < 1e-6 && (y0 - y0.round()).abs() < 1e-6);
+        let samples = match decoder.read_image().unwrap() {
+            tiff::decoder::DecodingResult::U16(samples) => samples,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            samples[0],
+            (y0.round() as usize * 2048 + x0.round() as usize) as u16
+        );
+
+        // A window outside the raster is a readable failure.
+        let far: lunco_assets_datasets::AssetCatalog = toml::from_str(&format!(
+            "[far]\nname='Far'\nurl='{url}'\ndest='far.tif'\n\
+             window={{min_lat=10.0, min_lon=10.0, max_lat=10.1, max_lon=10.1}}\n"
+        ))
+        .unwrap();
+        let error = download_source(
+            &far.assets["far"],
+            "far",
+            &settings,
+            test_control(),
+            Some(root.path()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("window lies outside the raster"), "{error}");
+        // A window over an archive is refused by the catalog.
+        let archive: lunco_assets_datasets::AssetCatalog = toml::from_str(
+            "[a]\nname='A'\nurl='https://example.invalid/a.tar.gz'\ndest='a'\n\
+             window={min_lat=0.0, min_lon=0.0, max_lat=1.0, max_lon=1.0}\n",
+        )
+        .unwrap();
+        assert!(archive.validate().is_err());
+    }
+
     #[test]
     fn scratch_name_is_opaque_and_cross_platform() {
         let scratch = scratch_name(10_737, 0);
@@ -1371,6 +1763,8 @@ mod tests {
             recommended: false,
             auto: false,
             refresh_hours: None,
+            window: None,
+            composite: None,
             process: None,
             bundle: Vec::new(),
             package_only: false,
@@ -1400,6 +1794,8 @@ mod tests {
             recommended: false,
             auto: false,
             refresh_hours: None,
+            window: None,
+            composite: None,
             process: None,
             bundle: Vec::new(),
             package_only: false,
@@ -1440,6 +1836,8 @@ mod tests {
             recommended: false,
             auto: false,
             refresh_hours: None,
+            window: None,
+            composite: None,
             process: None,
             bundle: Vec::new(),
             package_only: false,

@@ -23,6 +23,13 @@ pub(super) fn aggregate_communication_periods<I>(
 where
     I: IntoIterator<Item = Result<(String, Option<f64>), DomainProjectionError>>,
 {
+    const SAME_PERIOD_EPS_S: f64 = 1e-9;
+    let describe = |period: Option<f64>| {
+        period.map_or_else(
+            || "every master tick".to_owned(),
+            |period| format!("{period:.9}s"),
+        )
+    };
     let mut errors = Vec::new();
     let mut selected: Option<(String, Option<f64>)> = None;
     for period in periods {

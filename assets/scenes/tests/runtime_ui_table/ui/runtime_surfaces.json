@@ -1,0 +1,35 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "plot-table",
+      "title": "plot-table",
+      "namespace": "plot-table",
+      "template": "ui/table.html",
+      "stylesheet": "ui/table.css",
+      "interactive": true,
+      "bindings": { "title": { "source": "title" } },
+      "data_sources": [ { "source": "plots", "key": "key" } ],
+      "tables": [
+        {
+          "id": "plots",
+          "source": "plots",
+          "columns": [
+            { "field": "name", "header": "Plot", "width": "8rem" },
+            { "field": "crop", "header": "Crop" },
+            { "field": "harvest", "header": "Yield t/ha", "width": "7rem", "align": "end" }
+          ],
+          "empty": "No plots surveyed yet",
+          "row_action": "plot.open"
+        }
+      ],
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [20, 80],
+        "width": 520,
+        "height": 420
+      }
+    }
+  ]
+}

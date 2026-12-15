@@ -42,15 +42,19 @@
 //! milestones once this surface is wired into the UI.
 
 pub mod collision_settings;
+pub mod export;
 pub mod journal_persistence;
 pub mod open;
 pub mod physics_escape_settings;
 pub mod recents;
 pub mod rename;
+pub mod requirements_check;
 pub mod scene_settings;
 pub mod session;
+pub mod settings_check;
 pub mod telemetry_settings;
 pub mod twin_data;
+pub mod twin_findings;
 pub mod ui_settings;
 
 pub use collision_settings::ContinuousCollisionSettings;
@@ -77,7 +81,9 @@ pub use ui_settings::ProjectUiSettings;
 
 pub use lunco_doc::{DocumentId, DocumentOrigin};
 pub use lunco_storage::StorageHandle;
-pub use lunco_twin::{DocumentKindId, FileKind, Twin, TwinMode, TwinSettingValue};
+pub use lunco_twin::{
+    DocumentKindId, FileKind, Twin, TwinMode, TwinSettingValue, declare_twin_setting,
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TwinId

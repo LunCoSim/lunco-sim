@@ -1,0 +1,22 @@
+<template>
+  <property name="level">-</property>
+  <property name="inflow">-</property>
+  <property name="outflow">-</property>
+  <property name="valve">-</property>
+  <property name="overflow">-</property>
+  <node id="board">
+    <text id="board-title">Tank</text>
+    <text id="source">Inflow source: recorded data, replayed offline</text>
+    <node tag:class="row"><text tag:class="label">Level</text><text tag:class="value">{level}</text></node>
+    <node tag:class="row"><text tag:class="label">Inflow</text><text tag:class="value">{inflow}</text></node>
+    <node tag:class="row"><text tag:class="label">Outflow</text><text tag:class="value">{outflow}</text></node>
+    <node tag:class="row"><text tag:class="label">Overflowing</text><text tag:class="value">{overflow}</text></node>
+    <node tag:class="row">
+      <text tag:class="label">Valve opening</text>
+      <button id="valve-close" on_press="runtime_ui_authored_action" tag:action="valve.close"><text>-</text></button>
+      <text tag:class="value">{valve}</text>
+      <button id="valve-open" on_press="runtime_ui_authored_action" tag:action="valve.open"><text>+</text></button>
+    </node>
+    <chart id="level-chart" tag:ui_chart="level" tag:class="level-chart" />
+  </node>
+</template>

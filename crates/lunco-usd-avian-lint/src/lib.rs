@@ -616,6 +616,26 @@ fn drive_facts(reader: &StageView<'_>, joint_paths: &[SdfPath]) -> Vec<H> {
     drives
 }
 
+/// Authored joint armatures, judged by the same reader and validation the
+/// runtime projection uses before installing the rotor inertia.
+fn armature_facts(reader: &StageView<'_>, joint_paths: &[SdfPath]) -> Vec<H> {
+    joint_paths
+        .iter()
+        .filter_map(|path| {
+            let spec = lunco_usd_avian_reader::joint::read_joint_spec_for_lint(reader, path)?;
+            let armature = spec.armature?;
+            let error = spec.armature().err();
+            Some(H::map([
+                ("path", H::str(path.to_string())),
+                ("joint_type", H::str(spec.joint_type)),
+                ("armature", H::Float(armature)),
+                ("valid", H::Bool(error.is_none())),
+                ("error", error.map(H::str).unwrap_or(H::Unit)),
+            ]))
+        })
+        .collect()
+}
+
 /// The site anchor selects body-surface gravity, so lint needs to compare its
 /// body identity with the composed celestial declarations. Keep value
 /// extraction beside the other composed-stage facts; the Rhai policy owns the
@@ -1399,6 +1419,15 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ]));
     }
 
+    // The stage's step rate as the time owner selects it. An invalid rate is
+    // reported by the `physics-scene-step-rate-invalid` rule; the remaining
+    // stage facts describe the default rate the runtime would not reach.
+    let step_rate = lunco_usd_avian_reader::scene_steps_per_second(reader);
+    let fixed_hz = f64::from(
+        *step_rate
+            .as_ref()
+            .unwrap_or(&(lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32)),
+    );
     Ok(H::map([
         (
             "stage",
@@ -1423,20 +1452,21 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                             }),
                     ),
                 ),
+                ("fixed_hz", H::Float(fixed_hz)),
                 (
-                    "default_simulation_hz",
-                    H::Float(lunco_core_runtime::DEFAULT_SIMULATION_HZ),
+                    "step_rate_error",
+                    step_rate
+                        .as_ref()
+                        .err()
+                        .map_or(H::Unit, |error| H::str(error)),
                 ),
                 (
                     "physics_substeps",
                     H::Int(lunco_physics::DEFAULT_SUBSTEP_COUNT as i64),
                 ),
                 (
-                    "default_substep_dt",
-                    H::Float(
-                        1.0 / (lunco_core_runtime::DEFAULT_SIMULATION_HZ
-                            * lunco_physics::DEFAULT_SUBSTEP_COUNT as f64),
-                    ),
+                    "substep_dt",
+                    H::Float(1.0 / (fixed_hz * lunco_physics::DEFAULT_SUBSTEP_COUNT as f64)),
                 ),
             ]),
         ),
@@ -1444,6 +1474,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ("mass_parts", H::Array(mass_parts)),
         ("joints", H::Array(joints)),
         ("drives", H::Array(drive_facts(reader, &joint_paths))),
+        ("armatures", H::Array(armature_facts(reader, &joint_paths))),
         ("filtered_pairs", H::Array(filtered_pairs)),
         ("collision_groups", H::Array(collision_groups)),
         ("collections", H::Array(collections)),

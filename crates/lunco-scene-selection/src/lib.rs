@@ -48,6 +48,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectSelectionProvider {
             "selected": selected_ids,
             "primary": primary,
             "paths": selected.stable_paths.clone(),
+            "gizmo": selected.gizmo,
             "stale_count": stale_count,
         })))
     }
@@ -69,6 +70,9 @@ pub struct SelectedEntities {
     /// re-projection without putting selection state in USD or in a
     /// feature-specific registry.
     pub stable_paths: Vec<String>,
+    /// Whether the selection accepts edit manipulation: the editor shows its
+    /// transform gizmo on selected entities only while this is set.
+    pub gizmo: bool,
 }
 
 impl lunco_core::SceneResource for SelectedEntities {}
@@ -77,6 +81,44 @@ impl SelectedEntities {
     /// Returns the primary selected entity, if any.
     pub fn primary(&self) -> Option<Entity> {
         self.entities.last().copied()
+    }
+
+    /// Apply one selection operation to `targets`, keeping insertion order.
+    /// The one mutation shared by the selection command and editor gestures;
+    /// a `Replace` with no targets clears the selection.
+    pub fn apply(&mut self, targets: &[Entity], intent: SelectionIntent) {
+        match intent {
+            SelectionIntent::Replace => {
+                self.entities.clear();
+                for target in targets {
+                    if !self.entities.contains(target) {
+                        self.entities.push(*target);
+                    }
+                }
+            }
+            SelectionIntent::Extend => {
+                for target in targets {
+                    if !self.entities.contains(target) {
+                        self.entities.push(*target);
+                    }
+                }
+            }
+            SelectionIntent::Toggle => {
+                for target in targets {
+                    if self.entities.contains(target) {
+                        self.entities.retain(|entity| entity != target);
+                    } else {
+                        self.entities.push(*target);
+                    }
+                }
+            }
+            SelectionIntent::Remove => {
+                self.entities.retain(|entity| !targets.contains(entity));
+            }
+        }
+        if self.entities.is_empty() {
+            self.gizmo = false;
+        }
     }
 }
 
@@ -89,10 +131,14 @@ pub struct SelectionTarget {
 
 impl lunco_core::SceneResource for SelectionTarget {}
 
-/// Semantic selection operation shared by viewport and panel input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Semantic selection operation shared by the selection command, viewport and
+/// panel input.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, Reflect,
+)]
 pub enum SelectionIntent {
     /// Replace the current selection with the target.
+    #[default]
     Replace,
     /// Add the target while retaining the current selection.
     Extend,
@@ -110,6 +156,63 @@ pub struct SelectEntityTarget {
     /// Semantic selection operation to apply.
     pub intent: SelectionIntent,
 }
+
+/// Publish `selection.changed` whenever the selected entities or the gizmo
+/// flag change. The payload lists the API ids in selection order, the primary
+/// id (the last one; absent when nothing is selected) and the gizmo flag.
+fn publish_selection_changes(
+    selected: Res<SelectedEntities>,
+    registry: Option<Res<lunco_api::registry::ApiEntityRegistry>>,
+    mut published: Local<Option<(Vec<Entity>, bool)>>,
+    mut commands: Commands,
+) {
+    if !selected.is_changed() {
+        return;
+    }
+    let current = (selected.entities.clone(), selected.gizmo);
+    if published.as_ref() == Some(&current) || (published.is_none() && current.0.is_empty()) {
+        *published = Some(current);
+        return;
+    }
+    *published = Some(current);
+    let ids: Vec<lunco_telemetry_core::TelemetryValue> = selected
+        .entities
+        .iter()
+        .filter_map(|entity| {
+            registry
+                .as_deref()
+                .and_then(|registry| registry.api_id_for(*entity))
+                .map(|id| lunco_telemetry_core::TelemetryValue::U64(id.get()))
+        })
+        .collect();
+    let mut data = std::collections::BTreeMap::new();
+    if let Some(primary) = ids.last() {
+        data.insert("primary".to_owned(), primary.clone());
+    }
+    data.insert(
+        "selected".to_owned(),
+        lunco_telemetry_core::TelemetryValue::Array(ids),
+    );
+    data.insert(
+        "gizmo".to_owned(),
+        lunco_telemetry_core::TelemetryValue::Bool(selected.gizmo),
+    );
+    // A selection change is a causal command/UI fact, not a simulation step.
+    commands.trigger(lunco_telemetry_core::OrderedTelemetryEvent(
+        lunco_telemetry_core::TelemetryEvent {
+            name: SELECTION_CHANGED_EVENT.to_owned(),
+            source: 0,
+            severity: lunco_telemetry_core::Severity::Info,
+            data: lunco_telemetry_core::TelemetryValue::Map(data),
+            timestamp: 0.0,
+            sim_secs: 0.0,
+            sim_tick: 0,
+        },
+    ));
+}
+
+/// Telemetry event published when the selection changes.
+pub const SELECTION_CHANGED_EVENT: &str = "selection.changed";
 
 /// Mirrors selection into the render-free telemetry focus consumed by runtime
 /// exposure and telemetry surfaces.
@@ -132,9 +235,40 @@ impl Plugin for SceneSelectionPlugin {
             .init_scene_resource::<SelectionTarget>()
             .init_resource::<lunco_api::queries::ApiQueryRegistry>()
             .init_scene_resource::<lunco_signal::TelemetryFocus>()
-            .add_systems(Update, mirror_selection_to_telemetry_focus);
+            .add_systems(
+                Update,
+                (
+                    mirror_selection_to_telemetry_focus,
+                    publish_selection_changes,
+                ),
+            );
         app.world_mut()
             .resource_mut::<lunco_api::queries::ApiQueryRegistry>()
             .register(InspectSelectionProvider);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_keeps_order_and_clears_the_gizmo_with_the_last_entity() {
+        let (a, b, c) = (
+            Entity::from_raw_u32(1).unwrap(),
+            Entity::from_raw_u32(2).unwrap(),
+            Entity::from_raw_u32(3).unwrap(),
+        );
+        let mut selected = SelectedEntities::default();
+        selected.apply(&[a, b, a], SelectionIntent::Replace);
+        assert_eq!(selected.entities, [a, b]);
+        selected.gizmo = true;
+        selected.apply(&[c, a], SelectionIntent::Extend);
+        assert_eq!(selected.entities, [a, b, c]);
+        selected.apply(&[b, a], SelectionIntent::Toggle);
+        assert_eq!(selected.entities, [c]);
+        selected.apply(&[c], SelectionIntent::Remove);
+        assert!(selected.entities.is_empty());
+        assert!(!selected.gizmo);
     }
 }

@@ -178,6 +178,7 @@ pub struct LoadTwinToolLibrary {
     pub relative_path: String,
 }
 
+#[derive(Clone)]
 struct PendingTwinTool {
     handle: Handle<crate::source_asset::RhaiSource>,
     twin: lunco_workspace::TwinId,
@@ -185,15 +186,46 @@ struct PendingTwinTool {
     relative_path: String,
 }
 
-/// Async source assets requested by the authored Twin loading policy.
+/// Async source assets requested by the authored Twin loading policy, and the
+/// sources of installed Twin tools. Holding an installed tool's source keeps
+/// it watched: an edit reloads it and sends it back through validation.
 #[derive(Resource, Default)]
 pub struct PendingTwinTools {
     items: Vec<PendingTwinTool>,
+    installed: Vec<PendingTwinTool>,
 }
 
 impl PendingTwinTools {
     fn release_twin(&mut self, twin: lunco_workspace::TwinId) {
         self.items.retain(|item| item.twin != twin);
+        self.installed.retain(|item| item.twin != twin);
+    }
+
+    fn install(&mut self, item: PendingTwinTool) {
+        self.installed.retain(|installed| {
+            installed.twin != item.twin || installed.library_name != item.library_name
+        });
+        self.installed.push(item);
+    }
+}
+
+/// Send an installed Twin tool whose source file changed back through
+/// validation and installation. A reload that fails to parse keeps the
+/// installed version; the source owner reports the failure.
+fn revalidate_modified_twin_tools(
+    mut events: MessageReader<AssetEvent<crate::source_asset::RhaiSource>>,
+    mut pending: ResMut<PendingTwinTools>,
+) {
+    for event in events.read() {
+        let AssetEvent::Modified { id } = event else {
+            continue;
+        };
+        let pending = &mut *pending;
+        let (modified, kept) = std::mem::take(&mut pending.installed)
+            .into_iter()
+            .partition::<Vec<_>, _>(|item| item.handle.id() == *id);
+        pending.installed = kept;
+        pending.items.extend(modified);
     }
 }
 
@@ -390,6 +422,7 @@ fn drain_pending_twin_tools(
             validation.len(),
             if validation.len() == 1 { "" } else { "s" },
         );
+        pending.install(item);
     }
     if let Some(driver) = driver.as_deref_mut() {
         lunco_scripting::scenario::ScenarioRuntime::maintain(&mut driver.runtime);
@@ -415,7 +448,8 @@ pub fn register_twin_tool_loading(app: &mut App) {
         .add_observer(wind_down_twin_tool_scope)
         .add_systems(
             Update,
-            drain_pending_twin_tools
+            (revalidate_modified_twin_tools, drain_pending_twin_tools)
+                .chain()
                 .after(crate::source_asset::RhaiSourceAssetSet)
                 .after(crate::world_bridge::RhaiBuiltinPreparationSet)
                 .before(lunco_core::RuntimeCycleSet::Repl),

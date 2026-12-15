@@ -42,6 +42,8 @@ import bevy_pbr::render::{
 //!@default seamless_u  0
 //!@ui      v_scale     0.1 10 "V scale / aspect ratio"
 //!@default v_scale     1.0
+//!@ui      fingers_per_cell  0 64 "Collector fingers per cell"
+//!@default fingers_per_cell  0
 struct Material {
     cell_color:  vec3<f32>,
     cell_rows:   f32,
@@ -53,6 +55,7 @@ struct Material {
     border:      f32,
     seamless_u:  f32,
     v_scale:     f32,
+    fingers_per_cell: f32,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
@@ -88,7 +91,17 @@ fn fragment(input: VertexOutput, @builtin(front_facing) is_front: bool) -> @loca
     let bus_y = line_coverage(uv.y, cols, bus * mat.v_scale, footprint.y);
     let seam = gap_x + gap_y - gap_x * gap_y;
     let metal = bus_x + bus_y - bus_x * bus_y;
-    var color = mat.cell_color * (1.0 - seam) + vec3<f32>(0.02) * (seam - metal)
+    // The narrow collectors meet a pair of ribbons in each cell. Integrate
+    // each pitch independently so subpixel wires keep their mean coverage.
+    let fingers = round(mat.fingers_per_cell);
+    let fine = line_coverage(uv.y, cols * fingers, bus * mat.v_scale * 0.12, footprint.y);
+    let ribbon = line_coverage(uv.x + 0.25 / rows, rows * 2.0, bus * 0.55, footprint.x);
+    let conductor = select(0.0, ribbon + (1.0 - ribbon) * fine, fingers > 0.0);
+    let cell = floor(uv * vec2(rows, cols));
+    let tint = fract(dot(cell, vec2(0.75488, 0.56984))) - 0.5;
+    let resolved = 1.0 - smoothstep(0.15, 0.75, max(footprint.x * rows, footprint.y * cols));
+    let glass = mat.cell_color * (1.0 + select(0.0, 0.18 * tint * resolved, fingers > 0.0));
+    var color = mix(glass, mat.bus_color, conductor) * (1.0 - seam) + vec3<f32>(0.02) * (seam - metal)
               + mix(mat.cell_color, mat.bus_color, 0.9) * metal;
 
     let border_x = (mat.seamless_u < 0.5) && (uv.x < border || uv.x > 1.0 - border);
@@ -109,8 +122,8 @@ fn fragment(input: VertexOutput, @builtin(front_facing) is_front: bool) -> @loca
     pbr_input.N = pbr_input.world_normal;
     pbr_input.V = pbr_functions::calculate_view(input.world_position, pbr_input.is_orthographic);
     pbr_input.material.base_color = vec4(color, 1.0);
-    // Glassy cell surface: low roughness so panels catch a sun glint.
-    pbr_input.material.perceptual_roughness = 0.3;
+    // The protective cover is continuous over the cells and conductors.
+    pbr_input.material.perceptual_roughness = select(0.3, 0.46, border_x || border_y);
     pbr_input.material.metallic = 0.0;
     pbr_input.material.reflectance = vec3(0.5);
 

@@ -34,10 +34,10 @@ cargo run -p lunco-assets -- <ACTION> [FLAGS]
 
 ## Cache Layout
 
-Engine assets are stored in the shared cache returned by `lunco_assets_core::cache_dir()` (by default `~/.lunco/cache/`):
+Engine assets are stored in the shared cache returned by `lunco_assets_core::cache_dir()` (by default `~/.cache/lunco` on Linux (or `$XDG_CACHE_HOME/lunco`), `~/Library/Caches/lunco` on macOS and `%LOCALAPPDATA%\lunco` on Windows):
 
 ```
-~/.lunco/cache/
+~/.cache/lunco/
 ├── textures/
 │   ├── earth_source.jpg   (raw download)
 │   └── earth.png          (processed for engine)

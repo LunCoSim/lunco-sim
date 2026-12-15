@@ -387,7 +387,7 @@ fn draw_guided_recovery(
     let screen = ctx.viewport_rect();
     let theme = theme
         .map(|t| t.clone())
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
     let card_fill = {
         let [r, g, b, _] = theme.tokens.surface_raised.to_array();
         egui::Color32::from_rgba_unmultiplied(r, g, b, 252)
@@ -582,7 +582,7 @@ fn draw_spotlight(
     };
     let theme = theme
         .map(|t| t.clone())
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
     let target = if key.is_empty() {
         None
     } else {
@@ -670,7 +670,7 @@ fn paint_scrim(
     target: Option<egui::Rect>,
     // Passed in rather than read via `lunco_theme::active(ctx)`: that cache is
     // only published by the Modelica canvas, so everywhere else it silently
-    // returns `Theme::dark()` (see the note in `lib.rs`).
+    // returns the system theme (see the note in `lib.rs`).
     scrim: egui::Color32,
     accent: egui::Color32,
 ) {
@@ -783,7 +783,7 @@ fn draw_tour(
 
     let theme = theme
         .map(|t| t.clone())
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
     let accent = theme.tokens.accent;
     let accent_text = theme.colors.base;
     let muted = theme.tokens.text_subdued;

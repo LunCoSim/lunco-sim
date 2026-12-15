@@ -371,7 +371,7 @@ mod tests {
         world.init_resource::<Time<Fixed>>();
         world.insert_resource(crate::TimeTransport { mode, rate });
         let mut steps = crate::SimulationStepControl::default();
-        steps.request(Some(step_held), None, false).unwrap();
+        steps.request(Some(step_held), None, false, crate::StepReply::default()).unwrap();
         world.insert_resource(steps);
         let mut progress = lunco_core_runtime::SimulationProgress::default();
         if progress_held {

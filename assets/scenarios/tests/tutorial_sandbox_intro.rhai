@@ -49,7 +49,7 @@ fn on_tick(me, ctx) {
     if this.step == 0 { emit("cmd:GuidedNext", 0); }
     else if this.step == 1 { emit("cmd:GuidedNext", 0); }
     else if this.step == 2 { emit("cmd:GuidedNext", 0); }
-    else if this.step == 3 { emit("cmd:SelectEntity", 0); }
+    else if this.step == 3 { emit("cmd:SelectEntities", 0); }
     else if this.step == 4 { emit("cmd:SpawnEntity", 0); }
     else if this.step == 5 { emit("cmd:AcquireControl", 0); }
     else if this.step == 6 { emit("cmd:ReleaseControlSource", 0); }

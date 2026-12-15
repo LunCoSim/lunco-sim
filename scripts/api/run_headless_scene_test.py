@@ -6,7 +6,7 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from runtime import BINARY, ROOT, ProductionSession, RuntimeErrorWithLog
+from runtime import ProductionSession, RuntimeErrorWithLog
 
 
 def main():
@@ -22,11 +22,11 @@ def main():
     args.log.parent.mkdir(parents=True, exist_ok=True)
     args.log.write_text('')
     try:
+        # The scene verdict is the exit code; this runner reports it, not the session.
         with ProductionSession(args.port, subcommand='test', require_readiness=False,
-                               extra_args=test_args, log_path=args.log) as session:
+                               expected_exit_code=None, extra_args=test_args,
+                               log_path=args.log) as session:
             pid = session.process.pid
-            if Path(f'/proc/{pid}/cwd').resolve() != ROOT or Path(f'/proc/{pid}/exe').resolve() != BINARY.resolve():
-                raise RuntimeErrorWithLog('the owned test process does not match this checkout and binary')
             print(f'OWNED scene-test pid={pid} port={args.port} log={args.log}', flush=True)
             code = session.process.wait(timeout=args.timeout)
         return code if code >= 0 else 128 - code

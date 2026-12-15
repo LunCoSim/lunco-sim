@@ -51,23 +51,15 @@ fn on_pointer(context) {
 
     if drill && context.selected_entity_id == target
         && context.inspector_part_entity_id != () {
-        cmd("SelectEntity", #{
+        cmd("FocusInspectorPart", #{
             entity_id: target,
-            inspector_part_entity_id: context.inspector_part_entity_id,
-            extend: false,
-            toggle: false,
-            remove_only: false,
+            part_entity_id: context.inspector_part_entity_id,
         });
         return #{ ok: true, handled: true, action: "inspect_part" };
     }
 
-    cmd("SelectEntity", #{
-        entity_id: target,
-        inspector_part_entity_id: 0,
-        extend: extend || drill,
-        toggle: false,
-        remove_only: remove,
-    });
+    let intent = if remove { "Remove" } else if extend || drill { "Extend" } else { "Replace" };
+    cmd("SelectEntities", #{ entity_ids: [target], intent: intent, gizmo: true });
     #{ ok: true, handled: true, action: "select" }
 }
 
@@ -76,4 +68,53 @@ fn on_pointer(context) {
 // resolution or Rhai dispatch while the interaction is idle.
 fn on_pointer_move(context) {
     waypoint_editor::on_pointer_move(context)
+}
+
+// A primary drag on the scene is a selection box. The viewport adapter
+// delivers `start`, `move`, `end` and `cancel` past its drag threshold; it
+// owns no box logic. The box uses the same semantic intents as a click:
+// selection.replace, selection.extend or selection.remove. On release, every
+// outermost selectable root inside the box is selected; an empty Replace box
+// clears the selection.
+const SELECTION_BOX = "scene_interaction.selection_box";
+
+fn box_intent(context) {
+    if pointer_intent(context, "selection.remove") { return "Remove"; }
+    if pointer_intent(context, "selection.extend") { return "Extend"; }
+    if pointer_intent(context, "selection.replace") { return "Replace"; }
+    ()
+}
+
+fn inside_box(context, position) {
+    position[0] >= context.min[0] && position[0] <= context.max[0]
+        && position[1] >= context.min[1] && position[1] <= context.max[1]
+}
+
+fn on_drag(context) {
+    if context == () || context.button != "primary" { return #{ ok: true, handled: false }; }
+    let intent = box_intent(context);
+    if context.phase == "start" || context.phase == "move" {
+        if intent == () { return #{ ok: true, handled: false }; }
+        let rect = [context.min[0], context.min[1], context.max[0], context.max[1]];
+        let drawn = cmd("SetViewportRect", #{ key: SELECTION_BOX, rect: rect });
+        if drawn.ok != true { throw "Selection box could not be drawn: " + drawn.error; }
+        return #{ ok: true, handled: true, action: "selection_box" };
+    }
+    let cleared = cmd("SetViewportRect", #{ key: SELECTION_BOX, rect: [] });
+    if cleared.ok != true { throw "Selection box could not be cleared: " + cleared.error; }
+    if context.phase != "end" || intent == () {
+        return #{ ok: true, handled: true, action: "selection_box_cancelled" };
+    }
+    let ids = [];
+    for candidate in context.candidates {
+        if !candidate.nested && inside_box(context, candidate.position) {
+            ids.push(candidate.entity_id);
+        }
+    }
+    if ids.is_empty() && intent != "Replace" {
+        return #{ ok: true, handled: true, action: "selection_box_empty" };
+    }
+    let result = cmd("SelectEntities", #{ entity_ids: ids, intent: intent, gizmo: true });
+    if result.ok != true { throw "Box selection rejected: " + result.error; }
+    #{ ok: true, handled: true, action: "selection_box", count: ids.len() }
 }

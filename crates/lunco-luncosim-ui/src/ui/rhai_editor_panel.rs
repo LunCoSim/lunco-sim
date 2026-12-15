@@ -272,7 +272,7 @@ impl Panel for RhaiEditorPanel {
         let theme = ctx
             .resource::<lunco_theme::Theme>()
             .cloned()
-            .unwrap_or_else(lunco_theme::Theme::dark);
+            .unwrap_or_else(lunco_theme::Theme::default);
         ctx.resource_scope::<RhaiEditorVm, ()>(|ctx, vm| {
             if vm.entity.is_none() {
                 empty_hint(ui, "Select a prim to edit its Rhai behaviour.");

@@ -4,7 +4,6 @@
  * BackgroundColor, or TextColor after the template is built.
  */
 @import "runtime_fonts.css";
-@import "runtime_theme.css";
 
 :root {
   --ui-tilt-color: var(--ok-color);
@@ -237,7 +236,7 @@
   row-gap: 3px;
   padding-top: 6px;
   border-top-width: 1px;
-  border-top-color: rgba(166, 173, 200, 0.35);
+  border-top-color: var(--button-border);
 }
 
 #vessel-hud-comms-heading,

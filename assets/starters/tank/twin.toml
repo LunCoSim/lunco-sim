@@ -1,0 +1,20 @@
+# Starter Twin. CreateTwin copies this folder and rewrites `name`, `uuid` and
+# `[requires]` for the new Twin; everything else is yours to change.
+name = "Tank starter"
+version = "0.1.0"
+
+[usd]
+default_scene = "scenes/tank.usda"
+
+[verification]
+[[verification.cases]]
+name = "Starter::TankFollowsRecordedInflow"
+scene = "scenes/verify_fill.usda"
+script = "scenarios/verify_fill.rhai"
+verdict_channel = "STARTER_FILL"
+
+[[verification.cases]]
+name = "Starter::ClosedValveOverflowIsDetected"
+scene = "scenes/verify_overflow.usda"
+script = "scenarios/verify_overflow.rhai"
+verdict_channel = "STARTER_OVERFLOW"

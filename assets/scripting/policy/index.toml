@@ -52,6 +52,12 @@ entry = "readiness_action"
 deterministic = true
 
 [[policies]]
+hook = "readiness.presentation"
+source = "readiness.rhai"
+entry = "presentation_requirement"
+deterministic = true
+
+[[policies]]
 hook = "scene.time.select"
 source = "scene_time.rhai"
 entry = "select_scene_time"
@@ -234,6 +240,12 @@ entry = "lint_sysml"
 deterministic = true
 
 [[policies]]
+hook = "lint.runtime_ui"
+source = "lint_runtime_ui.rhai"
+entry = "lint_runtime_ui"
+deterministic = true
+
+[[policies]]
 hook = "lint.twin"
 source = "lint_twin.rhai"
 entry = "lint_twin"
@@ -250,4 +262,10 @@ skip_when_hook_unavailable = true
 hook = "workbench.perspectives.defaults"
 source = "workbench_perspectives.rhai"
 entry = "assemble"
+skip_when_hook_unavailable = true
+
+[[policies]]
+hook = "ui.theme.select"
+source = "ui_theme.rhai"
+entry = "select_theme"
 skip_when_hook_unavailable = true

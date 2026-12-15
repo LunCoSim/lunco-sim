@@ -59,7 +59,7 @@ pub fn on_set_plot_scrub_time(
     trigger: On<SetPlotScrubTime>,
     mut commands: Commands,
     active_id: Option<Res<lunco_core::ActiveCommandId>>,
-    pending_request: Option<Res<lunco_api::executor::PendingApiRequest>>,
+    pending_request: Option<Res<lunco_core::PendingApiRequest>>,
 ) {
     let request = trigger.event().clone();
     let command_id = active_id.as_ref().and_then(|id| id.get());

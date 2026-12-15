@@ -309,6 +309,21 @@ settings, retention, and query/history integration. The dependency direction is
 deliberate: `lunco-core` emits generic facts and does not depend on telemetry;
 the telemetry crates consume those facts.
 
+The black-box logger is a console presentation, not a recorder. Scenarios and
+API telemetry subscriptions receive every event with its full typed payload.
+The console gets one line per event under the `blackbox` log target:
+`[BLACKBOX] EVENT: name=…, severity=…, data=…, sim_secs=…, sim_tick=…`. The
+`data` field is a bounded summary: a uniform array prints as `[24× 0]`, a large
+map of strings as a value histogram (`{250 keys: running=118 waiting=62 …}`),
+and anything longer than 120 characters ends in an explicit `…(+N chars)`
+marker. An event whose emitter repeats the last printed payload is not printed
+again; the next change carries `hidden_repeats=N`, and scene teardown reports
+repeats still pending. Mechanical events (`cmd:*`, `key:*`, `link.*` and the raw
+`scene.pointer` observation) log at debug. Use `RUST_LOG=info,blackbox=warn` to
+silence the console stream or `RUST_LOG=info,blackbox=debug` to include
+mechanical events; read full payloads through an API telemetry subscription.
+The console layer omits INFO-level span context, which is kept for Tracy.
+
 Discrete producers emit `TelemetryEvent`. The telemetry owner stamps a copy
 and dispatches `StampedTelemetryEvent`, whose payload cannot be constructed by
 subscribers. Rust observers subscribe to that stamped boundary; Rhai and API
@@ -755,6 +770,16 @@ struct TelemetrySettings {          // impl SettingsSection, KEY = "telemetry"
 
 At the default retention, filling all 24,576 histories costs approximately
 563 MiB for scalar samples. Histories grow as samples arrive.
+
+The native physics recorder (`lunco-usd-sim-telemetry`) publishes about 30
+kinematic, mass and contact channels per **moving** body: dynamic and
+kinematic. A static body publishes none. Its pose is the authored one, it has
+no velocity or acceleration, and its contacts appear on the moving body that
+touches it. A Twin with hundreds of static colliders (a field, fences, terrain
+tiles) therefore adds no channels. A value of a static prim that matters is
+declared with `LunCoTelemetryAPI`. The headless scene test
+`scenes/tests/static_body_telemetry.usda` checks a dynamic, a kinematic, a
+disabled and four standalone static bodies.
 
 `max_channels` is a scoped setting. The user settings value is the system
 scope; a project may override it under `telemetry.max_channels` in

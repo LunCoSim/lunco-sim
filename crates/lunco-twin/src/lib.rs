@@ -65,6 +65,8 @@ mod document_kind_registry;
 mod error;
 mod file_kind;
 mod manifest;
+mod requirements;
+mod settings_schema;
 
 #[cfg(feature = "bevy")]
 pub use document_kind_registry::DocumentKindRegistryPlugin;
@@ -73,9 +75,14 @@ pub use error::TwinError;
 pub use file_kind::{FileEntry, FileKind};
 pub use manifest::{
     ComponentManifest, DEFAULT_SCENE_GLOBS, JournalManifest, MANIFEST_FILENAME, ModelicaExternal,
-    ModelicaManifest, NativePluginManifest, RESULTS_DIR_NAME, SysmlManifest, TwinChildRef,
-    TwinManifest, TwinSettingValue, UsdManifest, VerificationCase, VerificationManifest,
-    glob_matches,
+    ModelicaManifest, NativePluginManifest, NetworkHostList, NetworkManifest, RESULTS_DIR_NAME,
+    SysmlManifest, TwinChildRef, TwinManifest, TwinSettingValue, UsdManifest, VerificationCase,
+    VerificationManifest, glob_matches, https_host,
+};
+pub use requirements::{TwinRequirementProblem, check_twin_requirements};
+pub use settings_schema::{
+    __inventory, TwinSettingDeclaration, TwinSettingKind, TwinSettingProblem, check_twin_settings,
+    declared_twin_setting, declared_twin_settings,
 };
 
 // Re-export lunco-doc and lunco-storage so downstream crates don't need
@@ -526,6 +533,52 @@ impl Twin {
     /// All files discovered inside the Twin, classified.
     pub fn files(&self) -> &[FileEntry] {
         &self.files
+    }
+
+    /// The indexed files that are loadable scenes: `.usda` files matching the
+    /// `[usd] scenes` globs (or [`DEFAULT_SCENE_GLOBS`]), the declared
+    /// `default_scene`, and, for a folder without `twin.toml`, USD files at its
+    /// root. The order follows [`files`](Self::files).
+    pub fn loadable_scenes(&self) -> Vec<&FileEntry> {
+        let globs: Vec<String> = self
+            .manifest
+            .as_ref()
+            .and_then(|manifest| manifest.usd.as_ref())
+            .and_then(|usd| usd.scenes.clone())
+            .unwrap_or_else(|| {
+                DEFAULT_SCENE_GLOBS
+                    .iter()
+                    .map(|g| (*g).to_owned())
+                    .collect()
+            });
+        let default_scene = self
+            .manifest
+            .as_ref()
+            .and_then(|manifest| manifest.usd.as_ref())
+            .and_then(|usd| usd.default_scene.as_deref())
+            .map(|path| path.replace('\\', "/"));
+        let is_usd = |rel: &str| {
+            matches!(
+                Path::new(&rel.to_ascii_lowercase())
+                    .extension()
+                    .and_then(|extension| extension.to_str()),
+                Some("usda" | "usdc" | "usd")
+            )
+        };
+        self.files
+            .iter()
+            .filter(|file| {
+                let Some(rel) = file.relative_path.to_str() else {
+                    return false;
+                };
+                let rel = rel.replace(std::path::MAIN_SEPARATOR, "/");
+                (rel.ends_with(".usda") && globs.iter().any(|glob| glob_matches(glob, &rel)))
+                    || (default_scene.as_deref() == Some(rel.as_str()) && is_usd(&rel))
+                    || (self.manifest.is_none()
+                        && file.relative_path.components().count() == 1
+                        && is_usd(&rel))
+            })
+            .collect()
     }
 
     /// Discover the indexed parent directories for files with `extension`.
@@ -1394,6 +1447,8 @@ version = "0.1.0"
             journal: None,
             native_plugins: Vec::new(),
             settings: Default::default(),
+            requires: Default::default(),
+            network: None,
         };
         twin.promote_to_twin(manifest).unwrap();
         assert!(twin.has_manifest());

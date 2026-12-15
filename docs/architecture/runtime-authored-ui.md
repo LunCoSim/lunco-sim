@@ -25,7 +25,7 @@ The shipped contract deliberately uses the smallest stable subset:
 
 | Capability | Runtime contract |
 |---|---|
-| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>`, and authored row templates |
+| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>` and `<choice>`, signal `<chart>`, data-source `<table>`, and authored row templates |
 | HUI events | semantic `on_press` callbacks, including Rhai-authored `tag:action` values and typed `tag:*` parameters; `on_enter`, `on_exit`, `on_spawn`, and `on_change` remain available for a tested surface-specific need |
 | Flair styling | authored `#id` selectors, flex/limited grid layout, overflow clipping, custom properties, transitions, animations, media queries, and bundled font imports where supported by the current Bevy style components |
 | LunCo bridge | revision-gated typed exposures, Rhai-owned view models, keyed collections, retained scrolling, explicit placement, and typed command/event dispatch |
@@ -324,7 +324,7 @@ The fields are:
 | `id` | Stable manifest identity; unique within the manifest. |
 | `template`, `stylesheet` | Asset paths under the normal Bevy asset root. |
 | `namespace` | Exact key in `EngineExposures`; use a capability name, not a widget name. |
-| `bindings` | Optional map from template property name to exposure property name. A `map` translates exact rendered values. `css: true` explicitly projects a binding into a CSS custom property; prose stays in template text. |
+| `bindings` | Optional map from template property name to a value source: either `source`, an exposure property name, or `port`, `{ "prim": "/Path", "name": "port_name", "decimals": 2, "unit": true }`, which reads a declared port directly (see below). A `map` translates exact rendered values. `css: true` explicitly projects a binding into a CSS custom property; prose stays in template text. |
 | `actions` | Maps a unique HUI callback name to a built-in semantic action or a Twin-authored action identifier. Built-ins are handled by the host or shared Rhai action policy; unclaimed identifiers become the typed `runtime.ui.action` event for the Twin. |
 | `title` | Optional nonblank human-readable HUD menu label. The stable identity is still `id`. |
 | `built_in_hud` | Application manifest only: lists a dismissible surface in Built-in HUDs even when scene composition has not admitted it. Twin layers cannot assign this classification. Other dismissible runtime surfaces list under Twin HUDs for the active Twin. |
@@ -575,6 +575,41 @@ bridge tries every exposure property against a template property with the same
 name. This is convenient for small surfaces, but explicit bindings are easier
 to review when a capability is shared by several interfaces.
 
+#### Script-owned screen values
+
+`SetRuntimeUiValues { namespace, values }` stores typed screen values
+(`RuntimeUiValue::Text`, `Number`, `Bool`, `Timestamp { utc, format }`) for a
+namespace the active Twin's manifest declares; `InspectRuntimeUiValues` reads
+them back typed and `ClearRuntimeUiValues` removes them. `RuntimeUiValues` in
+`lunco-workbench-runtime-ui` owns them for the Twin that set them: they survive
+a scene reload, are not shown while another Twin is active and are dropped on
+`TwinClosed`. A timestamp is validated as RFC 3339, kept as a UTC instant and
+shown through its strftime format. The publisher writes them into
+`EngineExposures` through `lunco_exposure_core::HeldProperties`, so a surface
+binds them like any property, a projection that replaces the namespace gets them
+back at once, and a namespace no producer presents is shown while it holds a
+value. Nothing reaches Modelica, USD or the simulation clock. A surface with no
+other producer is reported unbound only after the scene's programs have had one
+simulation tick to publish.
+
+#### Port bindings
+
+A binding with `port` shows one port of one prim without a projection policy.
+The surface records a `PortReadoutRequest` in `lunco_exposure_core::PortReadouts`.
+The application reader (`lunco-luncosim-exposures::port_readouts`) resolves the
+prim in the mounted scene through `UsdPrimIndex` and reads the port through
+`PortRegistry`. It runs once per simulation tick, and when the requests or the
+mounted scene change. It writes the formatted value into the surface namespace:
+`decimals` fixes the number of decimals, and `unit` (default true) appends the
+unit from the port's `PortMetadata`. A namespace that no producer presents
+(`ExposureSurface::presented`; form data-source rows do not present one)
+belongs to the reader, which shows it while it carries a value; if another
+producer hides it, that producer decides. A missing prim
+or port withdraws the value and raises `runtime-ui-binding-source-missing`,
+naming the binding and the port. A port with no sample yet shows nothing.
+Requests come from the applied manifest, so closing a Twin or unmounting the
+scene withdraws its readouts. Discover port names with `ListPorts`.
+
 ### 2. Declare properties and structure
 
 The stable runtime contract uses a deliberately small HUI vocabulary:
@@ -685,11 +720,102 @@ material, or other domain policy into Rust.
 
 `<select>` is a form field whose choices come from a published data source. Put
 `tag:ui_form`, `tag:ui_field`, `tag:ui_source` and `tag:ui_placeholder` on it;
-source rows carry `key` and `label`. Choosing a row stores its key as the form
+source rows carry `key` and `label`. A form exists once the Twin publishes it
+with `SetRuntimeUiFormValues`; until then inputs do not attach and a choice is
+not stored: a `form-missing` diagnostic names the surface, form and field, and
+publishing the form withdraws it. Choosing a row stores its key as the form
 value and, with `tag:ui_action`, emits that action with the select's tags, `key`
 and the form's fields. The list is drawn with retained nodes and styled by the
 surface's stylesheet through `select`, `select-label`, `select-chevron`,
 `select-popup`, `select-option` and `selected`.
+
+`<choice>` takes the same tags and rows but draws every option inline, so the
+current one is always visible: a segmented control, or an on/off toggle over a
+two-row source. Pressing an option stores and emits exactly like a select.
+Classes: `choice`, `choice-option`, `choice-option-label`, `selected` on the
+stored option, and `choice-empty` for the `tag:ui_empty` text shown while the
+source has no rows. A date picker is a select or choice over a source of the
+dates the Twin offers, for example the acquisition dates of an imagery
+catalogue. `UI test commands` list choice options as buttons by label. The
+editor scene test `scenes/tests/runtime_ui_probe/runner.usda` covers choosing,
+the empty text and the `form-missing` diagnostic.
+
+### Charts
+
+`<chart tag:ui_chart="id">` draws recent signal history. The surface manifest
+declares each chart under `charts`:
+
+```json
+{ "id": "height", "window_s": 20,
+  "series": [ { "prim": "/Scene/Probe", "signal": "position.y", "label": "Height", "color": "accent" } ],
+  "reference": { "value": 40, "label": "Release check" },
+  "markers": [ "probe.mark" ], "y_min": 0 }
+```
+
+A chart has one to four series, each a prim path and a recorded signal path
+from the signal registry (`ListSignals`), and a window of simulation seconds
+ending at the newest sample. Series share the chart's unit. `color` names a
+theme colour (`accent`, `ok`, `caution`, `danger`, `text`, `muted`).
+`reference` draws a dashed horizontal line. `markers` names telemetry events
+(`emit(...)` in Rhai) that are drawn as vertical lines at their simulation time.
+`y_min`/`y_max` fix axis limits; omitted ones follow the visible data and the
+reference. A surface with a workspace declares no charts.
+
+The surface asks `ChartFeeds` (`lunco-exposure-core`) for the series. The
+application feeder (`lunco-luncosim-exposures`) resolves each prim in the
+mounted scene, snapshots its history when the requests, scene or recorded
+signals change (at most at the exposure cadence) and decimates it on the async
+compute pool to at most 256 points that keep each bucket's minimum and maximum.
+The plot is one `MaterialNode` drawn by `assets/shaders/runtime_ui_chart.wesl`:
+lines, gaps for non-finite samples, a grid, the reference line and markers, so
+it resizes with its node and costs one draw call. The legend and the axis
+labels (the top and bottom of the axis with the unit, and the window) are text
+nodes. The stylesheet lays out the chart (`flex-direction: column` and a size)
+and styles `chart-legend`, `chart-series`, `chart-reference`, `chart-plot` and
+`chart-axis` (`chart-axis-max`, `chart-axis-min`, `chart-axis-span`); series
+and the reference line colour their own legend entries. A series whose prim or signal is missing raises
+`binding-source-missing`, and one in another unit `value-dropped`; neither is
+drawn. `InspectRuntimeUiCharts` reports what each chart shows. The editor scene
+test `scenes/tests/runtime_ui_chart/runner.usda`
+(`assets/scenarios/tests/runtime_ui_chart.rhai`) checks a falling probe, the
+negative cases, resizing and the frame time with six charts.
+
+### Tables
+
+`<table tag:ui_table="id">` shows the rows of one data source under a header.
+The surface manifest declares each table under `tables`:
+
+```json
+{ "id": "plots", "source": "plots", "empty": "No plots surveyed yet",
+  "row_action": "plot.open",
+  "columns": [
+    { "field": "name", "header": "Plot", "width": "8rem" },
+    { "field": "crop", "header": "Crop" },
+    { "field": "harvest", "header": "Yield t/ha", "width": "7rem", "align": "end" } ] }
+```
+
+`source` is one of the surface's `data_sources`; the Twin publishes its rows
+with `SetRuntimeUiDataSource`. A table has 1 to 12 columns, each a row field and
+header text, with an optional width (`px`, `rem` or `%`; columns without one
+share the rest) and alignment (`start`, `center`, `end`). `empty` is shown while
+the source has no rows or has not been published. A publication over the data
+source limits (128 rows, 32 fields a row, 2048 characters a value, 256 KiB in
+all) is rejected: the rows already shown stay and a `data-rejected` diagnostic
+names the source until it is published within its limits. Rows are kept by
+key, so republishing updates cells in place and keeps focus. Every row is a
+control: Tab, the pointer and the Controls menu focus it, Up and Down move
+between rows, the focused row scrolls into view, and Enter, Space or a press
+emits `row_action` with the row's `key` and the `table` id. The body scrolls
+with the wheel. The stylesheet lays out the table (`flex-direction: column` and
+a size, or `flex-grow` with `min-height: 0px`) and styles `table-header`,
+`table-heading`, `table-body`, `table-row`, `table-row-odd`, `table-cell` and
+`table-empty`. `InspectRuntimeUiTables` reports headings, row keys, the rows in
+view, the scroll offset and the focused row. A surface with a workspace
+declares no tables. The editor scene test
+`scenes/tests/runtime_ui_table/runner.usda`
+(`assets/scenarios/tests/runtime_ui_table.rhai`) checks the empty state, 100
+rows, scrolling, the row action from pointer and keyboard, and the rejected
+publication.
 
 ### Twin-authored tabbed workspaces
 
@@ -772,7 +898,14 @@ surface subset includes:
   keyframe animations.
 
 Keep the outer rectangle in the manifest and use CSS for the contents of that
-rectangle. For a value that changes at runtime, expose a property and consume
+rectangle. Size the contents from the theme: `apply_runtime_theme` writes the
+`lunco-theme` colours, spacing (`--space-item`, `--space-panel`,
+`--button-padding-x/y`), radii (`--radius-window`, `--radius-button`,
+`--radius-panel`) and text sizes (`--font-display` … `--font-code`) into each
+surface root when it mounts and when the theme changes, and
+`sync_runtime_rem_size` sets Bevy's `RemSize` to the theme's body text size, so
+`rem` is the type scale. The theme stylesheets are the only source of these
+values (see `crates/lunco-theme/README.md`). For a value that changes at runtime, expose a property and consume
 its explicitly selected `--ui-<property-name>` custom property (`"css": true`
 on the manifest binding):
 
@@ -861,7 +994,9 @@ async admission. Headless and windowed consumers use this same path. The owner
 retains one job plus the latest pending input per surface, and atomically commits
 validated results. Policy generation, active source revision and subject identity
 fence stale completions; closing a Twin retires its surfaces immediately.
-Existing ready samples remain available during continuous refresh. New surfaces
+Existing ready samples remain available during continuous refresh, and a
+stage edit or policy reload in the same scene re-prepares every surface while
+its last values stay mounted; only another scene root resets them. New surfaces
 or replaced identities start `pending`, hidden with no properties. Invalid
 policy results become `failed`, with an error and no partial view. Such failures
 remain terminal until the source or identity changes. Native synchronous domain
@@ -1075,9 +1210,14 @@ include:
 - no global stylesheet, and `!important` is detected but ignored;
 - custom-property fallback values are not supported: `var(--name, 8px)` is a
   parse error;
-- `calc()`, `min()`, `max()` and `clamp()` need one unit across all terms;
-  mixed units such as `calc(100% - 20px)` are rejected and the property keeps
-  its earlier value;
+- `calc()`, `min()`, `max()` and `clamp()` may mix length units in box
+  lengths (`calc(100% - 20px)`, `min(40%, 40rem)`); layout resolves them
+  against the same basis as a percentage. `round()`, `sqrt()`, `pow()`,
+  `log()` and `exp()` need one unit, and a term in a unit that is not a length
+  (`ch`) fails the stylesheet, reported as a `stylesheet-invalid` surface
+  diagnostic. A calculated
+  length switches at the end of a transition instead of interpolating, and
+  `font-size` takes no mixed units;
 - `em` sizes boxes relative to the element's `font-size`, but `font-size`
   itself takes `px`, `rem` and viewport units, not `em` or `%`;
 - limited font support: one explicit `@font-face`, with no browser-like local
@@ -1099,7 +1239,40 @@ status glyphs; relying on it produces tofu on some platforms. If a surface
 needs a new glyph set, bundle and explicitly author the font asset rather than
 assuming a host-installed font.
 
+## Surface diagnostics
+
+`lunco-workbench-runtime-ui` owns `RuntimeUiDiagnostics`: one entry per
+surface, kind and subject, naming the surface, the authored file and the
+reason. The kinds are a template or stylesheet that fails to load (a CSS error
+fails the stylesheet load, so the surface never half-applies a style), a failed
+projection policy, a Twin surface whose namespace nothing publishes once the
+scene has mounted and settled, a binding or chart series whose source is
+missing, a data source publication rejected for breaking its limits, a select
+or choice that stores into a form the Twin has not published, and a
+bound value or chart series that is dropped because it is
+not a scalar, has no `map` entry or is in another unit than its chart. A new entry is raised once in Recent Events
+under the `runtime-ui` source; a known entry only takes its current reason, so a
+changing value does not raise it again. There is no on-screen notice. The
+current set is projected into `RuntimeDiagnostics` under the `runtime-ui`
+producer, which `GetDiagnostics { scope: "runtime" }` reads, and is republished
+after scene teardown. An entry is withdrawn when its cause is gone. None of
+them holds or faults the simulation. The editor scene test
+`scenes/tests/runtime_ui_diagnostics/runner.usda`
+(`assets/scenarios/tests/runtime_ui_diagnostics.rhai`) checks each kind and a
+failed scene projection policy. It then repairs the Twin's files through
+`SaveSourceText` and Twin file watching and requires every entry to clear.
+Finally it writes the broken files back and requires them to be raised again.
+
+Before a run, `ValidateTwin` and `RunLint { scope: "twin" }` apply the
+`lint.runtime_ui` manifest rules to the Twin's manifests: a named file that is
+missing, a template that does not parse, a binding to a property its template
+does not declare, and a `{name}` the template uses without declaring it (see
+"Runtime UI manifest rules" in `lint-substrate.md`).
+
 ## Debugging checklist
+
+- Start with the surface diagnostics: `GetDiagnostics { scope: "runtime" }` or
+  `ReadRecentEvents { source: "runtime-ui" }`.
 
 - Surface absent: check the namespace, `visible`, perspective, gate, and a
   valid placement rectangle.
@@ -1307,7 +1480,13 @@ same `ActivateControl` admission observer. It checks the current exact entity,
 surface ancestry, visibility and disabled state at delivery. Reparenting outside
 an interactive surface or removing callbacks retires the menu entry, native node
 and tab stop. Authored `tag:ui_tab_index` is preserved when a control is enabled
-again; omitted button indices use the shared zero-order navigation group.
+again; omitted button and input indices use the shared zero-order navigation
+group. Every input is a tab stop, because pointer focus only lands on one.
+
+UI tests address these controls by element id or label: `InspectRuntimeUiNodes`
+lists roles, labels, visible text, rectangles and layout faults, and
+`PressRuntimeUiNode`/`TypeRuntimeUiNode` deliver real pointer and key input to
+one resolved control (see `skills/test-via-api`).
 
 Keyboard routing and the focus outline query the primary egui context directly.
 Windowless recordings can run the same surface systems without an egui camera.

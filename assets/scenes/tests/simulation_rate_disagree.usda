@@ -1,0 +1,32 @@
+#usda 1.0
+(
+    defaultPrim = "SimulationRateDisagree"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "SimulationRateDisagree" (
+    doc = "Invalid on purpose: two PhysicsScenes author different simulation step rates, 60 and 1000, for one scene clock."
+)
+{
+    def PhysicsScene "Physics"
+    {
+        float physics:gravityMagnitude = 0.0
+        custom uint physxScene:timeStepsPerSecond = 60
+    }
+    def PhysicsScene "FastPhysics"
+    {
+        float physics:gravityMagnitude = 0.0
+        custom uint physxScene:timeStepsPerSecond = 1000
+    }
+    def Sphere "Body" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double radius = 0.5
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

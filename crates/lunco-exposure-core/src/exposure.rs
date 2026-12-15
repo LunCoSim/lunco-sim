@@ -53,6 +53,9 @@ pub struct ExposureSurface {
     /// Whether a validated projection is available for this source cohort.
     pub state: ExposureState,
     pub visible: bool,
+    /// A producer has decided this namespace's visibility. Data that only
+    /// joins a namespace, such as form data-source rows, leaves it false.
+    pub presented: bool,
     /// Canonical entity identity represented by this surface, when it is
     /// subject-scoped. Presentation policy uses this typed identity instead of
     /// matching names or serialised payloads.
@@ -225,8 +228,19 @@ impl EngineExposures {
 
 impl ExposureWriter<'_> {
     pub fn visible(&mut self, value: bool) {
-        if self.surface.visible != value {
+        if self.surface.visible != value || !self.surface.presented {
             self.surface.visible = value;
+            self.surface.presented = true;
+            *self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Hide the namespace and give up deciding its visibility, so another
+    /// producer may present it.
+    pub fn withdraw_presentation(&mut self) {
+        if self.surface.visible || self.surface.presented {
+            self.surface.visible = false;
+            self.surface.presented = false;
             *self.revision = self.revision.wrapping_add(1);
         }
     }

@@ -13,12 +13,12 @@ use crate::SimTick;
 /// Simulation rate of a new world and of every scene until a command changes it.
 pub const DEFAULT_SIMULATION_HZ: f64 = 60.0;
 
-/// Lowest admitted simulation rate. One tick must fit inside the longest
-/// Modelica macro step a live worker transaction may integrate.
-pub const MIN_SIMULATION_HZ: f64 = 10.0;
+/// Lowest admitted simulation rate.
+pub const MIN_SIMULATION_HZ: f64 = 1.0;
 
-/// Highest admitted simulation rate.
-pub const MAX_SIMULATION_HZ: f64 = 240.0;
+/// Highest admitted simulation rate. A stiff joint or a fast control loop can
+/// run at 1 kHz instead of being bounded by a 60 Hz tick.
+pub const MAX_SIMULATION_HZ: f64 = 10_000.0;
 
 /// Validate a requested simulation rate.
 pub fn validate_simulation_hz(hz: f64) -> Result<f64, String> {

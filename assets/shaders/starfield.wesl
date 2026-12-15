@@ -1,7 +1,6 @@
 //!@capability lunco.shadow-receiver.surface.v1
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
-import bevy_pbr::render::utils::coords_to_viewport_uv;
-import bevy_render::view::View;
+import super::sky_view::{background_ray, solar_disc};
 import super::lunco_noise::vnoise_quintic;
 
 //! Procedural night sky for the general `ShaderMaterial` — stars and the Milky
@@ -119,11 +118,6 @@ import super::lunco_noise::vnoise_quintic;
 //! (field names → std140 offsets) and the `//!@` annotations straight out of this
 //! file. Edit live (hot-reload) or via the Inspector / `SetObjectProperty`.
 
-
-// The background pipeline owns a minimal view bind group. It is intentionally
-// not the mesh/PBR view layout: a camera background needs only the camera
-// matrices and does not participate in clustered lights or mesh visibility.
-@group(0) @binding(0) var<uniform> view: View;
 
 const PI: f32 = 3.14159265359;
 /// One arcminute in radians — the natural unit for a star's rendered size.
@@ -496,23 +490,7 @@ fn stars(d: vec3<f32>, px: f32) -> vec3<f32> {
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    // Reconstruct the ray from a finite near-plane point, matching Bevy's
-    // built-in skybox path. Using the view inverse keeps this correct for
-    // perspective, orthographic, and custom camera projections without a
-    // sphere or far-plane assumption, and transforming a direction avoids
-    // precision loss at large world translations.
-    // FullscreenVertexOutput.uv is intentionally in [0, 2], not [0, 1]. Use
-    // the fragment position and the authoritative viewport so sub-viewports
-    // and resolution overrides reconstruct the same ray as Bevy's skybox.
-    let viewport_uv = coords_to_viewport_uv(in.position.xy, view.viewport);
-    let view_position_homogeneous = view.view_from_clip * vec4(
-        viewport_uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0),
-        1.0,
-        1.0,
-    );
-    let view_ray_direction =
-        view_position_homogeneous.xyz / view_position_homogeneous.w;
-    let d = normalize((view.world_from_view * vec4(view_ray_direction, 0.0)).xyz);
+    let d = background_ray(in.position.xy);
     // Angular size of one pixel, in radians. `d` is a unit vector, so the
     // screen-space derivative of it IS the per-pixel angular step, which makes
     // the star anti-aliasing resolution-independent and correct under any FOV,
@@ -522,20 +500,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let g = galactic_frame();
     var color = stars(d, px) + milky_way(d, g);
-    if (mat.sun_tan_radius > 0.0) {
-        let world_ray = d;
-        let sun_ray = normalize(mat.sun_dir_world);
-        // Cross magnitude retains small angular separation at the disc edge.
-        let sun_angle = atan2(length(cross(world_ray, sun_ray)), dot(world_ray, sun_ray));
-        let sun_radius = atan(mat.sun_tan_radius);
-        let edge = max(px * 0.5, 1.0e-6);
-        let sun_disc = 1.0 - smoothstep(
-            max(sun_radius - edge, 0.0),
-            sun_radius + edge,
-            sun_angle,
-        );
-        color += vec3(14.0, 12.5, 10.0) * sun_disc;
-    }
+    color += solar_disc(d, px, mat.sun_dir_world, mat.sun_tan_radius);
     // Returned straight, with no `apply_pbr_lighting` and no fog: this is an
     // emissive backdrop, not a surface. Values above 1.0 are left ALONE so the
     // pipeline's bloom sees them — clamping here is what makes bright stars read

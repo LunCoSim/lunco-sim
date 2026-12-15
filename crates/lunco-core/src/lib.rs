@@ -50,8 +50,9 @@ pub use assembly::{
 pub use build_identity::BuildIdentity;
 pub use commands::{
     ActiveCommandId, ApiCommandMarker, ClientCommandPolicy, CommandOrigin, CommandOutcome,
-    CommandDeclaration, CommandResults, EditIntent, HandledCommands, LocalCommandRoute,
-    MarkClientLocalExt, OwnedCommand, SpawnEntity, WorldOwner, route_local_command,
+    CommandDeclaration, CommandResults, CommandSettled, DeferredCommandAppExt, DeferredCommands,
+    EditIntent, HandledCommands, LocalCommandRoute, MarkClientLocalExt, OwnedCommand,
+    PendingApiRequest, SpawnEntity, WorldOwner, route_local_command,
 };
 pub use cycles::{
     RuntimeClock, RuntimeCycle, RuntimeCycleSet, RuntimeExecutionContext,
@@ -85,8 +86,8 @@ pub use scene::{
     SceneTransitionRequest, SceneTransitionStarted,
 };
 pub use scene_lifecycle::{
-    AppSceneExt, SceneMountState, SceneOwned, SceneResource, SceneTeardown, run_scene_teardown,
-    run_scene_teardown_with_entities,
+    AppSceneExt, SceneMountState, SceneOwned, SceneParent, SceneResource, SceneTeardown,
+    run_scene_teardown, run_scene_teardown_with_entities,
 };
 
 // ── Typed Command Macros ──────────────────────────────────────────────────────

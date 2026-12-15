@@ -98,12 +98,14 @@ a single file.
 There are two runtime cache owners:
 
 - Engine datasets and Twin entries marked `shared = true` use the global
-  `~/.lunco/cache`, shared across worktrees and Twins.
+  cache, shared across worktrees and Twins.
 - Twin-owned downloads and derived products use `<twin>/.cache`, so the Twin
   folder can be transferred with its data.
 
-On native platforms, the shared cache defaults to `~/.lunco/cache`. Set
-`LUNCOSIM_CACHE` to select another location.
+On native platforms, the shared cache defaults to `lunco` in the platform's user
+cache directory: `~/.cache/lunco` on Linux (or `$XDG_CACHE_HOME/lunco`), `~/Library/Caches/lunco` on macOS and `%LOCALAPPDATA%\lunco` on Windows. Everything there can be downloaded or regenerated
+again; `~/.lunco` holds configuration only. Set `LUNCOSIM_CACHE` to select
+another location.
 
 `lunco-assets-core` constructs the global and Twin-local cache paths (`cache_dir()` and `twin_cache_dir()`). `lunco-assets-datasets::dataset_cache_root()` selects each declaration's shared or scope-local cache; the engine scope's local base is the global cache. Twin `Assets.toml` declarations also build explicit `twin://` routes from each logical artifact path to exactly one owner. Callers pass the scope's local cache base to `entry_dest_path()` and dataset processing; they do not construct `.cache` paths or choose shared storage independently.
 
@@ -237,6 +239,21 @@ they do not depend on `AssetEvent::Added` being consumed in the same update as
 the asset server reports readiness. Later asset events publish revisions and
 hot reload through the same cache.
 
+File watching follows the source registration. `lunco://` watches only the
+authored `assets/` tree. `twin://` is mounted at runtime, so `TwinRoots` owns
+its watchers: when Bevy watching is on (the windowed app with the
+`lunco-assets-core/file_watcher` feature; offscreen turns it off), each
+admitted mount authority gets a platform watcher on its canonical root, and its
+events reach the `twin://` source as `<authority>/<rel>`, the same address the
+reader serves. Retiring the mount (`TwinClosed` → `unregister_root`, or
+`unregister_authority`) drops that watcher. A watcher that cannot start logs a
+warning naming the root; the Twin stays readable without hot reload.
+
+Engine sources are `AssetManifest::engine_rels`: the library inventory without
+the files of any folder that holds a `twin.toml`. Those belong to that Twin and
+are read through `twin://` when it is opened, so a test Twin stored under
+`assets/` never registers its scripts or JSON documents as engine sources.
+
 There is no global Rhai preload. An unused scenario or library does no I/O, and a
 Twin mount does not trigger a project-wide script scan. Scenario preparation
 captures the loaded transitive source closure and compiles its ASTs off-thread;
@@ -250,6 +267,11 @@ tool during its first lifecycle hook must use a literal asset import such as
 `import "lunco://scripting/tools/waypoint_editor" as waypoint_editor;`. This
 keeps the tool source in the scenario's normal asynchronous dependency closure;
 the bare tool-registry import form is for composing already registered tools.
+A bare import (`import "assembly_edit"`, no folder and no scheme) declares a
+source dependency only when a file of that name sits beside the importer;
+otherwise the tool registry owns it, so a Twin tool may import an engine tool by
+name. A bare name that neither provides fails the importing tool's validation.
+A path or URI import always names a file, and a missing one fails the load.
 
 ## `lunco-assets-path` owns URI/path algebra; assets core/runtime own resolution
 
@@ -638,7 +660,7 @@ Earth without touching the engine's manifests.
 
 Three arrival routes, one code path: downloaded now into the global cache,
 found there from an earlier run, or supplied by the Twin in its own authored
-tree/cache. The desktop startup policy selects the default Earth and Moon
+tree/cache. The desktop startup policy selects the Earth, Moon and star
 maps for background download and processing when they are missing. The
 Built-in assets card shows progress and recovery actions. A body with no
 imagery renders its own colour (ocean blue, regolith grey).
@@ -665,7 +687,8 @@ third-party tools see a material instead of a Rust constant; and one logical
 asset identity reaches genuinely derived outputs.
 
 The stock maps are global-cache datasets, not release payloads. A Twin may read
-`lunco://textures/earth.png` and `lunco://textures/moon.png` from that cache
+`lunco://textures/earth.png`, `lunco://textures/moon.png` and
+`lunco://textures/stars.png` from that cache
 without owning duplicate bytes. `lunar_color` follows the same rule: it is
 declared but not downloaded until a consumer needs it.
 
@@ -677,6 +700,15 @@ use that same metadata, so download selection and delivered selection cannot
 drift. Native and web targets stage into the packaged `assets/` tree at each
 artifact's logical path. Entries with no target remain user-provisioned resources and
 never enter a release by accident.
+
+The sandbox's `components/environment/catalogue_sky.usda` samples the prepared
+8192 × 4096 [Deep Star Maps](https://svs.gsfc.nasa.gov/3895/) catalogue raster
+from NASA/Goddard Space Flight Center Scientific Visualization Studio
+([usage terms](https://svs.gsfc.nasa.gov/help/)). The dataset is keyed by
+`engine/celestial/stars`. The sky uses a fixed J2000 orientation with north
+at +Y. Camera rotation changes the sampling direction. Translation leaves
+it unchanged. The solar disc follows the scene light independently. The
+cached map has finite resolution and does not track the observer's epoch.
 
 Package-only manifest inputs (`package_only = true`) are fetched and integrity-
 checked by the existing CI bundle download/staging commands. They require a
@@ -709,7 +741,7 @@ stay in the authored Twin folder.
 
 `lunco-assets-runtime::library` is the common installed-source store for native
 filesystem and in-memory backends. `LibrarySource::filesystem` prepares a complete,
-language-neutral resident inventory through `discovery::inventory_files`;
+language-neutral resident inventory through `lunco_assets_core::inventory_files`;
 source-language consumers filter that inventory themselves. Installation
 records the configured source-library filesystem root independently of source
 ordering, so additional engine-owned Modelica roots remain readable without

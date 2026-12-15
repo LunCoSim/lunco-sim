@@ -12,6 +12,12 @@ use std::path::Path;
 
 /// Twin manifest key for the telemetry channel limit.
 pub const TELEMETRY_MAX_CHANNELS_KEY: &str = "telemetry.max_channels";
+lunco_twin::declare_twin_setting! {
+    key: TELEMETRY_MAX_CHANNELS_KEY,
+    kind: Integer,
+    owner: "lunco-workspace",
+    description: "Maximum number of live telemetry channels for this Twin (a positive integer).",
+}
 pub(crate) const TELEMETRY_SECTION: &str = "telemetry";
 pub(crate) const MAX_CHANNELS_FIELD: &str = "max_channels";
 

@@ -333,7 +333,12 @@ and `SceneOwned` entities, flushes removal callbacks, then runs registered
 resource resets. `run_scene_teardown` uses the same boundary without a supplied
 hierarchy. This ordering prevents terminal callbacks from repopulating an
 already-cleared store. Tag scene-owned entities outside the USD hierarchy with
-`SceneOwned`; their linked children are reclaimed too. All scene transition
+`SceneOwned`; their linked children are reclaimed too. A runtime owner that
+moves a scene prim into another hierarchy, such as celestial placement putting
+an orbiting or anchored prim on its body's grid, records the prim's authored
+parent as `SceneParent`. Scene membership (`scene_root_ancestor`,
+`scene_root_in_world`) follows that link, so scene commands still reach the
+prim. All scene transition
 routes must use this owner boundary, including same-path restart and active
 Twin closure. Closing an inactive Twin or rejecting a replacement does not run
 this global scene cleanup.

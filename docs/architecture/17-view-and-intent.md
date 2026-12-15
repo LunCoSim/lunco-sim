@@ -312,7 +312,12 @@ The celestial camera adapter is `lunco-camera-celestial`. It resolves the
 camera's body-fixed ENU frame from its own live BigSpace pose and
 `GravityBody` binding, then publishes the backend-neutral `SurfaceCameraFrame`.
 It also owns the celestial-body query used for adaptive perspective clip
-planes. `lunco-avatar-camera` places avatar orbital cameras in explicit
+planes. The near plane grows with the distance to the nearest celestial
+surface, and it stays at a twentieth of the distance to the subject a spring
+arm or orbit camera follows, so a small spacecraft framed from metres away in
+orbit is not clipped by a plane sized for the planet below. A followed
+subject's rendered bounding radius scales its boom length, height and
+scroll-zoom range from the defaults tuned for a 2 m-radius rover. `lunco-avatar-camera` places avatar orbital cameras in explicit
 body-centered inertial grids; the avatar runtime does not write
 celestial projection precision or orbital placement.
 The generic runtime consumes that contract without importing celestial or

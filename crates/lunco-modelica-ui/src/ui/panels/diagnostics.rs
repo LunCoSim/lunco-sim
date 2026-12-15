@@ -134,7 +134,7 @@ impl Panel for DiagnosticsPanel {
         let theme = ctx
             .resource::<lunco_theme::Theme>()
             .cloned()
-            .unwrap_or_else(lunco_theme::Theme::dark);
+            .unwrap_or_else(lunco_theme::Theme::default);
         let muted = theme.tokens.text_subdued;
         let mut clear_requested = false;
         let has_model = ctx

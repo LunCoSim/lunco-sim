@@ -1,0 +1,15 @@
+name = "Twin requirements check"
+version = "0.1.0"
+
+[usd]
+default_scene = "runner.usda"
+
+# Each entry fails one way: this build's engine is older than 99.0.0, its
+# LunCo library is a newer major version than 0.9.0, no bundled library is named
+# `NoSuchLibrary`, and `soon` is not a version. Every one is reported; the
+# Twin still opens and runs this scene.
+[requires]
+engine = "99.0.0"
+"modelica.LunCo" = "0.9.0"
+"modelica.NoSuchLibrary" = "1.0.0"
+"modelica.Malformed" = "soon"

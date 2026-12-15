@@ -1115,10 +1115,10 @@ reject gates provide production coverage.
 
   ```powershell
   git rev-parse HEAD
-  Get-FileHash .\scripts\tests\fixtures\deterministic-physics-reference.json -Algorithm SHA256
+  Get-FileHash .\scripts\tests\fixtures\deterministic-physics-reference-windows-x86_64.json -Algorithm SHA256
   cargo build --bin luncosim -j 4
   $env:LUNCO_ASSET_ROOT = Join-Path (Get-Location) 'assets'
-  .\target\debug\luncosim.exe test --scene assets/scenes/tests/multi_rover_stress_4.usda --threads 1 --jitter 0.0 --seed 6840157149251759617 --determinism-reference scripts/tests/fixtures/deterministic-physics-reference.json
+  .\target\debug\luncosim.exe test --scene assets/scenes/tests/multi_rover_stress_4.usda --threads 1 --jitter 0.0 --seed 6840157149251759617 --determinism-reference scripts/tests/fixtures/deterministic-physics-reference-windows-x86_64.json
   ```
 
   Send the complete output and the two identity values; the Rhai gate prints

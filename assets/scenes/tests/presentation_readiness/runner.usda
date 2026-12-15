@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "PresentationReadiness"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "PresentationReadiness"
+{
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/presentation_readiness.rhai@
+    }
+    def Cube "Block"
+    {
+    }
+    def Material "Probes"
+    {
+        def Shader "OptionalProbe"
+        {
+            uniform token info:id = "UsdUVTexture"
+            custom asset inputs:file = @twin://presentation_readiness/probe/optional.png@
+        }
+        def Shader "RequiredProbe"
+        {
+            uniform token info:id = "UsdUVTexture"
+            custom asset inputs:file = @twin://presentation_readiness/probe/required.png@
+        }
+    }
+}

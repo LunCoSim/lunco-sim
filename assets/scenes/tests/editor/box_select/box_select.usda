@@ -1,0 +1,79 @@
+#usda 1.0
+(
+    defaultPrim = "BoxSelect"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "BoxSelect"
+{
+    def DistantLight "Light"
+    {
+        custom float intensity = 1.0
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        uniform token lunco:cameraRole = "viewport"
+        uniform token lunco:cameraPose = "authored"
+        double3 lunco:cameraLookAt = (0.0, 1.0, -8.0)
+        custom double3 xformOp:translate = (0.0, 1.0, 4.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 35.0
+        float2 clippingRange = (0.10000000149011612, 1000.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Camera",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/box_select.rhai@
+    }
+    def Cube "A" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.5
+        custom double3 xformOp:translate = (-3.0, 1.0, -8.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 1.0
+        bool physics:rigidBodyEnabled = false
+        bool physics:collisionEnabled = true
+    }
+    def Cube "B" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.5
+        custom double3 xformOp:translate = (0.0, 1.0, -8.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 1.0
+        bool physics:rigidBodyEnabled = false
+        bool physics:collisionEnabled = true
+    }
+    def Cube "C" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.5
+        custom double3 xformOp:translate = (3.0, 1.0, -8.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 1.0
+        bool physics:rigidBodyEnabled = false
+        bool physics:collisionEnabled = true
+    }
+}

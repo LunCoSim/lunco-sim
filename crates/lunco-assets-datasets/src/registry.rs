@@ -691,6 +691,9 @@ pub fn dataset_state_changed(
     }
 }
 
+/// Group of the datasets a Twin script declares while it runs.
+pub const RUNTIME_GROUP: &str = "runtime";
+
 /// Registry of all declared engine and Twin datasets.
 #[derive(Resource, Default, Clone)]
 pub struct DatasetRegistry {
@@ -1050,6 +1053,117 @@ impl DatasetRegistry {
                 0
             }
         }
+    }
+
+    /// Declare or replace one dataset of a discovered Twin scope while it runs,
+    /// with the fields an `Assets.toml` entry has. It is registered in the
+    /// `runtime` group, writes only to the Twin's own cache and lasts until the
+    /// scope is retired. A key the Twin's manifests declare, or one whose
+    /// operation is running, is refused. Returns the dataset id and the scope's
+    /// asset routes, which the caller installs for the Twin's mount.
+    pub fn declare_runtime(
+        &mut self,
+        scope: &DatasetScope,
+        key: &str,
+        spec: AssetEntry,
+    ) -> Result<(String, Vec<lunco_assets_core::TwinAssetRoute>), String> {
+        if !matches!(scope, DatasetScope::Twin { .. }) {
+            return Err("only a Twin can declare a dataset at runtime".into());
+        }
+        if !self.is_scope_scanned(scope) {
+            return Err(format!(
+                "the datasets of '{}' are still being discovered",
+                scope.label()
+            ));
+        }
+        if let Some(Err(error)) = self.twin_routes.get(scope) {
+            return Err(format!(
+                "the datasets of '{}' failed to load: {error}",
+                scope.label()
+            ));
+        }
+        if spec.shared {
+            return Err(format!(
+                "dataset '{key}': a runtime dataset writes only to its Twin's cache, not the shared cache"
+            ));
+        }
+        if spec.package_only {
+            return Err(format!(
+                "dataset '{key}': a runtime dataset cannot be package-only"
+            ));
+        }
+        if spec
+            .process
+            .as_ref()
+            .is_some_and(|process| process.output_root != "cache")
+        {
+            return Err(format!(
+                "dataset '{key}': a runtime dataset writes its processed output to the cache (output_root = \"cache\")"
+            ));
+        }
+        let id = dataset_id(scope, RUNTIME_GROUP, key);
+        let previous = self.entries.iter().position(|entry| entry.id == id);
+        if let Some(index) = previous {
+            let current = &self.entries[index];
+            if current.group != RUNTIME_GROUP {
+                return Err(format!(
+                    "dataset '{key}' is declared by the Twin's {} manifest",
+                    current.group
+                ));
+            }
+            if matches!(
+                current.state,
+                DatasetState::Queued
+                    | DatasetState::Downloading { .. }
+                    | DatasetState::Processing { .. }
+                    | DatasetState::Cancelling
+            ) {
+                return Err(format!(
+                    "dataset '{key}' is {}; cancel it before declaring it again",
+                    current.state.kind()
+                ));
+            }
+        }
+        let catalog = AssetCatalog {
+            assets: std::collections::BTreeMap::from([(key.to_owned(), spec)]),
+        };
+        catalog
+            .validate()
+            .map_err(|error| format!("dataset '{key}': {error}"))?;
+        let mut prepared = Self::default();
+        if prepared.register_catalog_scoped(catalog, RUNTIME_GROUP, scope.clone()) == 0 {
+            return Err(prepared.pending_failures.join("; "));
+        }
+        let entry = prepared.entries.pop().expect("one entry was registered");
+        let replaced = previous.map(|index| self.entries.remove(index));
+        let restore = |registry: &mut Self, error: String| {
+            registry.entries.retain(|entry| entry.id != id);
+            if let Some(replaced) = replaced.clone() {
+                registry.entries.push(replaced);
+            }
+            Err(error)
+        };
+        if let Err(conflict) = self.process_output_conflict(
+            &entry.key,
+            &entry.spec,
+            &entry.sources,
+            entry.output.as_ref(),
+        ) {
+            return restore(self, conflict);
+        }
+        self.entries.push(entry);
+        let cached = self.twin_routes.remove(scope);
+        let routes = match self.twin_asset_routes(scope) {
+            Ok(routes) => routes,
+            Err(error) => {
+                if let Some(cached) = cached {
+                    self.twin_routes.insert(scope.clone(), cached);
+                }
+                return restore(self, format!("dataset '{key}': {error}"));
+            }
+        };
+        self.twin_routes.insert(scope.clone(), Ok(routes.clone()));
+        Ok((id, routes))
     }
 
     /// Record a registry-owned failure for the runtime telemetry drain.

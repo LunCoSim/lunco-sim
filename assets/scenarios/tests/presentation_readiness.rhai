@@ -1,0 +1,109 @@
+// @timing presentation
+// Presentation readiness, as one windowed editor scene test.
+//
+// The Twin around this scene declares two datasets the scene consumes and that
+// are never installed. Its `readiness.presentation` policy marks both optional,
+// so the scene becomes ready with both listed as degraded, once the viewport
+// has drawn its first complete frame and the runtime UI is mounted.
+//
+// The negative case: a scene policy (`SetRhaiPolicy`, authored under
+// `/PresentationReadiness/Policies`) makes the required probe required.
+// Readiness must turn false and name it, and the dataset must hold the
+// simulation, while the optional probe stays degraded. Removing the scene
+// policy restores the Twin's rule, and the scene must become ready again.
+const TEST_KIND = "editor";
+
+const TIMEOUT_FRAMES = 3600;
+const POLICY = "PresentationProbe";
+
+fn simulation_dependencies(me, ctx) {
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [],
+       query_reads: ["GetReadiness", "ListOpenDocuments"], required_inputs: [] }
+}
+
+fn named(items, kind, text) {
+    for item in items {
+        if item.kind == kind && (item.label.contains(text) || item.detail.contains(text)) { return true; }
+    }
+    false
+}
+
+fn runner_doc() {
+    for document in query("ListOpenDocuments").open_documents {
+        if document.kind == "usd" && document.origin.kind == "file"
+            && document.origin.path.ends_with("presentation_readiness/runner.usda") {
+            return document.doc_id;
+        }
+    }
+    ()
+}
+
+fn on_start(me, ctx) {
+    this.phase = "ready";
+    this.checks = [];
+    this.waited = 0;
+}
+
+fn advance(phase) {
+    this.phase = phase;
+    this.waited = 0;
+}
+
+fn finish(failure) {
+    if failure != "" { this.checks.push(t_true(false, failure)); }
+    this.phase = "done";
+    report_verdict(this.checks, "PRESENTATION READINESS", "PRESENTATION_READINESS");
+}
+
+fn on_tick(me, ctx) {
+    if this.phase == "done" { return; }
+    this.waited += 1;
+    let ready = query("GetReadiness");
+    if this.waited > TIMEOUT_FRAMES {
+        this.finish("timed out in phase " + this.phase + "; readiness: " + ready);
+        return;
+    }
+    if this.phase == "ready" {
+        if ready.ready != true { return; }
+        this.checks.push(t_true(named(ready.degraded, "dataset", "optional probe")
+            && named(ready.degraded, "dataset", "required probe"),
+            "ready lists the missing optional datasets as degraded: " + ready.degraded));
+        this.checks.push(t_true(ready.presentation.len() == 0,
+            "ready has drawn the first frame and mounted the runtime UI: " + ready.presentation));
+        this.checks.push(t_true(ready.preparation_held == false, "optional datasets do not hold the simulation"));
+        let set = cmd("SetRhaiPolicy", #{ name: POLICY, seam: "readiness.presentation",
+            entry: "presentation_requirement",
+            source: `fn presentation_requirement(ctx) {
+                if ctx.kind == "dataset" && ctx.detail.contains("optional probe") { "optional" } else { "required" }
+            }`,
+            deterministic: true });
+        this.checks.push(t_true(set.ok == true, "a scene policy can replace the presentation rule: " + set));
+        this.advance("held");
+        return;
+    }
+    if this.phase == "held" {
+        if !named(ready.presentation, "dataset", "required probe") { return; }
+        this.checks.push(t_true(ready.ready == false, "a missing required dataset keeps readiness false"));
+        this.checks.push(t_true(named(ready.degraded, "dataset", "optional probe")
+            && !named(ready.presentation, "dataset", "optional probe"),
+            "a missing optional dataset stays degraded, not required"));
+        this.checks.push(t_true(ready.preparation.to_string().contains("required probe")
+            && !ready.preparation.to_string().contains("optional probe"),
+            "only the required dataset holds the simulation: " + ready.preparation));
+        let doc = runner_doc();
+        let removed = if doc == () { #{ ok: false, error: "runner document is not open" } } else {
+            cmd("ApplyUsdOps", #{ doc_id: doc, label: "retire presentation policy",
+                ops: [#{ RemovePrim: #{ edit_target: "@root@", path: "/PresentationReadiness/Policies/" + POLICY } }] })
+        };
+        this.checks.push(t_true(removed.ok == true || removed.status == "applied",
+            "the scene policy is retired: " + removed));
+        this.advance("restored");
+        return;
+    }
+    if this.phase == "restored" {
+        if ready.ready != true { return; }
+        this.checks.push(t_true(named(ready.degraded, "dataset", "required probe"),
+            "retiring the scene policy restores the Twin's rule"));
+        this.finish("");
+    }
+}

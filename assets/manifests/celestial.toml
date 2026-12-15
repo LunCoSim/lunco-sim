@@ -15,6 +15,20 @@
 # texture without any crate hardcoding a path. Register a body's imagery by
 # adding an entry here.
 
+# NASA/Goddard Space Flight Center Scientific Visualization Studio.
+# Deep Star Maps, J2000 catalogue raster, https://svs.gsfc.nasa.gov/3895/
+# NASA SVS public domain usage terms: https://svs.gsfc.nasa.gov/help/
+[stars]
+name = "Deep Star Maps (NASA SVS, J2000)"
+url = "https://svs.gsfc.nasa.gov/vis/a000000/a003800/a003895/starmap_8k.jpg"
+dest = "textures/starmap_8k.jpg"
+sha256 = "ec28e645863d55d4c0513a07fc846eaf06fc4f4b2246e4a6b10535f990309360"
+
+[stars.process]
+kind = "texture"
+target_resolution = [8192, 4096]
+output = "textures/stars.png"
+
 [earth]
 name = "Earth Blue Marble (NASA Next Generation)"
 # NASA's current Science CDN serves this immutable dataset through CloudFront;

@@ -97,6 +97,16 @@ top of its Coulomb impulses. The raycast realization consumes its vehicle tire
 curve independently of collider materials. Command ownership must remain
 explicit when a reset-stack body leaves its vessel transform subtree; the
 joint actuator stores its authored vehicle command owner.
+A geared actuator's rotor inertia is the standard `PhysxJointAPI` attribute
+`float physxJoint:armature` (kg m^2, reflected to the joint axis) on a
+`PhysicsRevoluteJoint`. The native solver treats it as a rotor turning with the
+hinge: a torque about the axis accelerates body and rotor together, so a joint
+with inertia `I` about its axis responds as `I + armature`. It adds no inertia to
+either body and works with or without a drive. A negative or non-finite value,
+or an armature on another joint type, is reported by `joint-armature-invalid`
+and the runtime rejects the joint (`usd-physics-joint-armature-invalid`).
+`joint_armature` is the production gate.
+
 Physical wheel brakes use a native zero-speed velocity motor with the authored
 torque cap. Contact relaxation retains that driven axis and shares one bounded
 substep impulse across its passes. Co-simulation publishes solved motor effort
@@ -665,6 +675,26 @@ the last valid environment. Preview and retired source leases cannot write
 global gravity, and celestial takeover keeps its selected surface model.
 Run `simulation_core_fifth_gravity.rhai` to verify typed live magnitude/direction
 edits and invalid-value containment in the production runtime.
+
+**The step rate is authored per scene too.** The standard PhysxSceneAPI field
+`physxScene:timeStepsPerSecond` on the `PhysicsScene` sets the fixed ticks per
+simulated second (default 60, admitted `1..=10000`). Author a higher rate for
+stiff joints or fast control loops, for example 1000 for a 1 kHz servo:
+
+```usda
+def PhysicsScene "Physics"
+{
+    custom uint physxScene:timeStepsPerSecond = 1000
+}
+```
+
+The rate is selected once, when the scene's time is selected at load; a live
+edit does not change a running scene's rate. Every PhysicsScene that authors
+the field must agree. An out-of-range or disagreeing rate faults the load with
+`simulation-rate-invalid`, and lint reports it as
+`physics-scene-step-rate-invalid`. Physics, Modelica communication periods
+(whole ticks at this rate), FMUs, telemetry and Rhai `dt()` all follow it.
+`simulation_rate` and `simulation_rate_invalid` are the gates.
 
 **Traction is gravity-dependent, and test thresholds must be too.** At 1.62 a
 rover is traction-limited well below its drivetrain's `omega_max * r` ceiling

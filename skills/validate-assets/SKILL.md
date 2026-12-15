@@ -1,7 +1,7 @@
 ---
 name: validate-assets
 description: >
-  Pre-flight a LunCoSim `.mo`, `.usda`, `.sysml`, `.kerml`, `.wesl`, or `.rhai` asset with
+  Pre-flight a LunCoSim `.mo`, `.usda`, `.sysml`, `.kerml`, `.wesl`, `.rhai` or runtime UI `.css` asset with
   `ValidateAsset` or the production CLI, or inspect one Twin's resolver
   namespaces with `ValidateTwin`. Use for parse, reference, schema,
   shader-parameter, Modelica, SysML, namespace, or authored-lint checks. These are
@@ -38,6 +38,10 @@ verification cases).
   assets/shaders/rover_hull.wesl \
   requirements/system.sysml
 ```
+
+A directory path is validated as a Twin, like `ValidateTwin` with the `warn`
+policy: namespaces plus every loadable scene, printed as
+`OK|FAIL  <folder> (twin, N scenes)` with `scene <path>:` error lines.
 
 The flag is intercepted in `crates/lunco-luncosim/src/bin/luncosim.rs`
 **before** the Bevy `App` is built, and the process `exit`s — nothing is
@@ -127,10 +131,11 @@ Runtime `ready.report` contains this shape; native CLI reports use it directly.
 passed, *not* the resolved disk path — if you need to know which file was read,
 pass an unambiguous one.
 
-### Twin-wide namespace pre-flight
+### Twin-wide pre-flight
 
 Use `ValidateTwin` when the question spans the complete Twin rather than one
-file. It reads the indexed Twin folder and compares only names that share a
+file. It reads the indexed Twin folder, validates its loadable scenes, and
+compares only names that share a
 real resolver namespace and scope. The report includes each entry's owner,
 source, domain, scope, and resolution rule, plus the complete collision group.
 Equal names in independent Modelica roots, asset directories, or USD stages are
@@ -151,6 +156,29 @@ Poll its returned operation ID using the same protocol as `ValidateAsset`.
 prepared report. The query does not rename files or choose a winner. Its Rhai policy
 is `assets/scripting/policy/lint_twin.rhai`, so a running session can replace
 `lint.twin` for the next explicit check.
+
+`ValidateTwin` also applies the `lint.runtime_ui` manifest rules to each
+runtime UI manifest of the Twin: `ui-file-missing` and `ui-template-invalid`
+are errors; `ui-binding-undeclared` and `ui-property-undeclared` warn about a
+value the template can never show. The production gate is
+`luncosim test --scene scenes/tests/runtime_ui_manifest_lint/runner.usda`.
+
+`ValidateTwin` also validates every loadable scene of the Twin — the
+`[usd] default_scene` plus each `.usda` matched by `[usd] scenes` (or the
+default `scenes/**`/`sim/scenes/**` globs) — exactly as `ValidateAsset`
+validates one `.usda`: composition, wheel and program-parameter checks, and the
+authored `lint.usd` policy. `report.scenes` holds one asset report per scene;
+each scene error also enters `report.errors` as `scene <path>: …` and fails the
+report. Layers outside the declared scenes are referenced content and are not
+validated as scenes. The production gate is
+`luncosim test --scene scenes/tests/twin_scene_validation/runner.usda`.
+
+Validation never compiles Modelica. An undeclared authored input, an
+incompatible connection unit, or a `.connect` target that the model does not
+declare is known only after compilation, so it is reported when the simulation
+admits the program, by the runtime: the `modelica-compile-failed` fault, the
+connection unit check, and `BrokenConnection`. The readiness item then names
+the failed program.
 
 Workspace Twin opens tolerate unknown `twin.toml` fields and publish a
 `TWIN_MANIFEST_UNKNOWN_FIELDS` Warning to Recent Events and telemetry. Unknown
@@ -193,6 +221,7 @@ the stage, or silently save. See the [model-authoring guide](../../docs/scriptin
 | `.usd`/`.usda`/`.usdc` | byte-layer preparation → **compose the reference closure** → strict `WheelParams::read` on every `PhysxVehicleWheelAPI` prim | yes |
 | `.wesl` | `ParamSchema::parse` — reflect the `struct Material` uniform + `//!@` annotations | **no** — warnings only |
 | `.rhai` | `rhai::Engine::new().compile()`, nothing executed | yes |
+| `.css` | runtime UI stylesheet split into rules, paired with the `runtime_surfaces.json` beside it and its templates, + authored `lint.runtime_ui` policy (`scale-over-text`, `scale-unchecked`) | yes, for an unbalanced stylesheet; lint findings are warnings |
 | anything else | `unsupported extension` error | yes |
 
 USD extensions enter the same byte-layer owner. Text layers compose normally.
@@ -330,7 +359,8 @@ use their dedicated contract rules),
 `vehicle-part-collision-contract` (error),
 `dynamic-body-no-collider` (warn), `mass-outside-any-body` (warn),
 `joint-drive-invalid-parameters` (error), `joint-drive-negative-stiffness`
-(error), `joint-drive-negative-damping` (error), `invalid-gear-drive` (error),
+(error), `joint-drive-negative-damping` (error), `joint-armature-invalid`
+(error), `invalid-gear-drive` (error),
 and `invalid-network-synthesizer` (error). Collection ownership is derived
 from the composed member role schemas by the same runtime classifier; an
 absent selector does not make a physical actuator collection a Modelica

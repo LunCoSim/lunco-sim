@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "SimulationRateInvalid"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "SimulationRateInvalid" (
+    doc = "Launcher at the default step rate. Its scenario declares simulation-rate-invalid and loads simulation_rate_disagree.usda."
+)
+{
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/simulation_rate_invalid.rhai@
+    }
+}

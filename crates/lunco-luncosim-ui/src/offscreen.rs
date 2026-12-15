@@ -135,31 +135,7 @@ fn report_offscreen_render_view(
         Option<&bevy::render::view::ExtractedView>,
         Option<&bevy::render::view::visibility::RenderVisibleEntities>,
     )>,
-    opaque_phases: Option<
-        Res<
-            bevy::render::render_phase::ViewBinnedRenderPhases<
-                bevy::core_pipeline::core_3d::Opaque3d,
-            >,
-        >,
-    >,
-    alpha_mask_phases: Option<
-        Res<
-            bevy::render::render_phase::ViewBinnedRenderPhases<
-                bevy::core_pipeline::core_3d::AlphaMask3d,
-            >,
-        >,
-    >,
-    transparent_phases: Option<
-        Res<
-            bevy::render::render_phase::ViewSortedRenderPhases<
-                bevy::core_pipeline::core_3d::Transparent3d,
-            >,
-        >,
-    >,
-    transmissive_phases: Option<
-        Res<bevy::render::render_phase::ViewSortedRenderPhases<bevy::pbr::Transmissive3d>>,
-    >,
-    pipeline_cache: Res<bevy::render::render_resource::PipelineCache>,
+    phases: crate::viewport_readiness::ViewPhases,
     target: Res<OffscreenCaptureTargetId>,
     mut readiness: ResMut<lunco_capture::screenshot::OfflineRenderReadiness>,
     mut ready_reported: Local<bool>,
@@ -181,32 +157,14 @@ fn report_offscreen_render_view(
                 .map(|class| class.entities_cpu_culling.len() + class.entities_gpu_culling.len())
                 .sum()
         });
-        let opaque = opaque_phases
-            .as_deref()
-            .and_then(|phases| phases.0.get(&view.retained_view_entity));
-        let masked = alpha_mask_phases
-            .as_deref()
-            .and_then(|phases| phases.0.get(&view.retained_view_entity));
-        let transparent = transparent_phases
-            .as_deref()
-            .and_then(|phases| phases.0.get(&view.retained_view_entity));
-        let transmissive = transmissive_phases
-            .as_deref()
-            .and_then(|phases| phases.0.get(&view.retained_view_entity));
-        let (opaque_items, opaque_ready) =
-            phase_readiness(opaque, |key| key.pipeline, &pipeline_cache);
-        let (alpha_mask_items, alpha_mask_ready) =
-            phase_readiness(masked, |key| key.pipeline, &pipeline_cache);
-        let (transparent_items, transparent_ready) =
-            sorted_phase_readiness(transparent, &pipeline_cache);
-        let (transmissive_items, transmissive_ready) =
-            sorted_phase_readiness(transmissive, &pipeline_cache);
-        let pipelines_ready =
-            opaque_items + alpha_mask_items + transparent_items + transmissive_items > 0
-                && opaque_ready
-                && alpha_mask_ready
-                && transparent_ready
-                && transmissive_ready;
+        let phase = phases.readiness(view);
+        let (opaque_items, alpha_mask_items, transparent_items, transmissive_items) = (
+            phase.opaque,
+            phase.alpha_mask,
+            phase.transparent,
+            phase.transmissive,
+        );
+        let pipelines_ready = phase.items() > 0 && phase.pipelines_ready;
         *readiness = lunco_capture::screenshot::OfflineRenderReadiness {
             camera: Some(view.retained_view_entity.main_entity.id()),
             target: Some(target),
@@ -230,48 +188,6 @@ fn report_offscreen_render_view(
 #[cfg(feature = "api-transport")]
 #[derive(Resource, Default)]
 struct OffscreenCaptureTargetId(Option<AssetId<Image>>);
-
-/// Every occupied bin must have its concrete color pipeline available.
-#[cfg(feature = "api-transport")]
-fn phase_readiness<P: bevy::render::render_phase::BinnedPhaseItem>(
-    phase: Option<&bevy::render::render_phase::BinnedRenderPhase<P>>,
-    pipeline: impl Fn(&P::BatchSetKey) -> bevy::render::render_resource::CachedRenderPipelineId,
-    cache: &bevy::render::render_resource::PipelineCache,
-) -> (usize, bool) {
-    let Some(phase) = phase else { return (0, true) };
-    let keys = phase
-        .multidrawable_meshes
-        .keys()
-        .chain(phase.batchable_meshes.keys().map(|(key, _)| key))
-        .chain(phase.unbatchable_meshes.keys().map(|(key, _)| key))
-        .chain(phase.non_mesh_items.keys().map(|(key, _)| key));
-    let mut items = 0;
-    let mut ready = true;
-    for key in keys {
-        items += 1;
-        ready &= cache.get_render_pipeline(pipeline(key)).is_some();
-    }
-    (items, ready)
-}
-
-#[cfg(feature = "api-transport")]
-fn sorted_phase_readiness<
-    P: bevy::render::render_phase::SortedPhaseItem
-        + bevy::render::render_phase::CachedRenderPipelinePhaseItem,
->(
-    phase: Option<&bevy::render::render_phase::SortedRenderPhase<P>>,
-    cache: &bevy::render::render_resource::PipelineCache,
-) -> (usize, bool) {
-    phase.map_or((0, true), |phase| {
-        (
-            phase.items.len(),
-            phase
-                .items
-                .values()
-                .all(|item| cache.get_render_pipeline(item.cached_pipeline()).is_some()),
-        )
-    })
-}
 
 /// Copy the previous render-frame acknowledgement into the main world during
 /// extraction. `MainWorld` is available at this boundary, while render-phase

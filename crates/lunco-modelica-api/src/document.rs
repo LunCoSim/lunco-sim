@@ -426,7 +426,7 @@ fn queue_active_document_save(
 }
 
 /// The API transport correlation of the command being handled, if any.
-fn transport_correlation(pending: Option<&lunco_api::executor::PendingApiRequest>) -> Option<u64> {
+fn transport_correlation(pending: Option<&lunco_core::PendingApiRequest>) -> Option<u64> {
     pending
         .map(|request| request.correlation_id)
         .filter(|id| *id != 0)
@@ -438,7 +438,7 @@ pub fn on_save_active_document(
     workspace: Res<lunco_workspace::WorkspaceResource>,
     active: Res<lunco_core::ActiveCommandId>,
     mut commands: Commands,
-    pending: Option<Res<lunco_api::executor::PendingApiRequest>>,
+    pending: Option<Res<lunco_core::PendingApiRequest>>,
 ) {
     let correlation_id = transport_correlation(pending.as_deref());
     queue_active_document_save(
@@ -457,7 +457,7 @@ pub fn on_save_active_document_as(
     workspace: Res<lunco_workspace::WorkspaceResource>,
     active: Res<lunco_core::ActiveCommandId>,
     mut commands: Commands,
-    pending: Option<Res<lunco_api::executor::PendingApiRequest>>,
+    pending: Option<Res<lunco_core::PendingApiRequest>>,
 ) {
     let correlation_id = transport_correlation(pending.as_deref());
     queue_active_document_save(
@@ -497,7 +497,7 @@ mod save_context_tests {
         app.insert_resource(documents)
             .insert_resource(lunco_workspace::WorkspaceResource(workspace))
             .init_resource::<lunco_core::ActiveCommandId>()
-            .init_resource::<lunco_api::executor::PendingApiRequest>()
+            .init_resource::<lunco_core::PendingApiRequest>()
             .init_resource::<lunco_core::CommandResults>();
         (app, target, other)
     }
@@ -647,7 +647,7 @@ pub struct ModelicaDocumentCommandsPlugin;
 
 impl Plugin for ModelicaDocumentCommandsPlugin {
     fn build(&self, app: &mut App) {
-        use lunco_api::DeferredCommandAppExt;
+        use lunco_core::DeferredCommandAppExt;
         register_all_commands(app);
         app.register_deferred_command::<SaveActiveDocument>()
             .register_deferred_command::<SaveActiveDocumentAs>();

@@ -51,6 +51,7 @@ domain "modelica" → hook `lint.modelica` → assets/scripting/policy/lint_mode
 domain "sysml"    → hook `lint.sysml`    → assets/scripting/policy/lint_sysml.rhai
 domain "twin"     → hook `lint.twin`     → assets/scripting/policy/lint_twin.rhai
 domain "physics"  → hook `lint.physics`  → assets/scripting/policy/lint_physics.rhai
+domain "runtime_ui" → hook `lint.runtime_ui` → assets/scripting/policy/lint_runtime_ui.rhai
 ```
 
 The authored `lint.rhai` policy rejects behavior that branches on the Rust
@@ -93,10 +94,11 @@ facts.vehicle_parts[] #{ path, type, vehicle, body, purpose, collision_api,
                          rigid_body_api, collision_attribute_authored,
                          render_excluded_by_proxy, visual_only, shape_valid,
                          contract }
-facts.stage     #{ meters_per_unit_authored, default_simulation_hz,
-                   physics_substeps, default_substep_dt }
+facts.stage     #{ meters_per_unit_authored, fixed_hz, step_rate_error,
+                   physics_substeps, substep_dt }
 facts.drives[]  #{ path, joint_type, body0, body1, valid, realization,
                    stiffness, damping, max_force }
+facts.armatures[] #{ path, joint_type, armature, valid, error }
 facts.gear_drives[] #{ path, valid, realization, ratio, rest_offset,
                        target_velocity, stiffness, damping, max_force }
 facts.prims[]   #{ path, type, parent, schemas[], attributes[],
@@ -132,6 +134,8 @@ omission is not a stability lint error. The reader's `valid` fact uses the same
 parameter validation as runtime admission. Rhai reports negative gains,
 non-finite targets or gains, and negative or NaN force limits. Omitted limits
 and explicit positive infinity retain the USD unlimited-force default.
+`armatures` lists each authored `physxJoint:armature` in kg m^2 with the
+runtime's own validation: a finite, non-negative value on a revolute joint.
 `gear_drives` similarly comes from the canonical
 `lunco-usd-sim-authoring` reader; its owner integrates valid coefficients
 implicitly, without guessed asset-specific gain caps.
@@ -305,6 +309,16 @@ The equivalent HTTP/MCP calls use `ExecuteCommand` with `command` set to
 native directory/file URI, then uses the operation protocol above. Prepared
 source-read failures fail its report; namespace collision severity remains
 controlled by the authored policy.
+
+`ValidateTwin` (not Twin `RunLint`) also validates every loadable scene of the Twin — the
+`[usd] default_scene` plus each `.usda` matched by `[usd] scenes` (or the
+default `scenes/**`/`sim/scenes/**` globs) — exactly as `ValidateAsset`
+validates one `.usda`: composition, wheel and program-parameter checks, and the
+authored `lint.usd` policy. `report.scenes` holds one asset report per scene;
+each scene error also enters `report.errors` as `scene <path>: …` and fails the
+report. Layers outside the declared scenes are referenced content and are not
+validated as scenes. The production gate is
+`luncosim test --scene scenes/tests/twin_scene_validation/runner.usda`.
 
 Twin `RunLint` captures its exact Workspace Twin, live mount, lint revision,
 scene generation, and caller runtime context at dispatch. Its queued typed Ack
@@ -490,6 +504,7 @@ merely **wrong** — `error` severities join `errors`, everything else joins
 | `joint-drive-invalid-parameters` | error | drive targets or gains are non-finite, or the force limit is negative or NaN |
 | `joint-drive-negative-stiffness` | error | a drive has negative stiffness and injects energy |
 | `joint-drive-negative-damping` | error | a drive has negative damping and injects energy |
+| `joint-armature-invalid` | error | `physxJoint:armature` is negative, non-finite, or authored on a joint other than a revolute; the runtime rejects that joint |
 | `invalid-gear-drive` | error | a `PhysxPhysicsGearJoint` angular drive has values the canonical USD-sim reader refuses to install |
 | `invalid-network-synthesizer` | error | the composed `CollectionAPI:components` members have incompatible domain roles and runtime cannot select an owner |
 | `port-owner-collision` | error, live `RunLint` | one composed entity exposes the same public port name through multiple runtime owners; routing follows registry precedence, so the owners need distinct names |
@@ -508,6 +523,83 @@ by the generated Modelica synthesizer. The linter must not interpret an absent
 selector as the default Modelica owner for a physical actuator collection. A
 mixed or otherwise invalid role set is reported as `invalid-network-synthesizer`
 instead of being assigned a fallback owner.
+
+## Runtime UI stylesheet rules
+
+`ValidateAsset` reads a `.css` file as kind `runtime_ui`
+(`crates/lunco-scene-validation/src/runtime_ui_lint.rs`). A stylesheet alone
+cannot say what it styles, so the facts pair it with the `runtime_surfaces.json`
+beside it (the documented layout keeps the manifest, templates and stylesheets
+together in `ui/`) and with every template that manifest renders under the
+stylesheet: a surface's own template and its collection row templates, or a
+workspace page's. The companions are read through the same reader as the
+stylesheet: the registered asset reader for `lunco://` and `twin://` sources,
+the admitted bounded file reader for files. Templates are read for element,
+`id`, `tag:class` and shown text only; the runtime still mounts them with HUI.
+
+```
+facts.stylesheet   path of the stylesheet
+facts.manifest     #{ path, readable, error } of runtime_surfaces.json, or ()
+facts.templates[]  #{ path, readable, error }
+facts.rules[]      #{ selector, line, declarations[] #{ property, value },
+                      matches[] #{ template, element, id, classes[], holds_text },
+                      resolved }
+```
+
+`matches` lists the template nodes a rule's selectors match: element, `#id`,
+`.class`, descendant and child combinators; pseudo-classes select the same
+node. A selector with attribute or sibling combinators has `resolved: false`.
+`holds_text` is true for a node that shows text at or below it, including
+`input`, `select`, `table` and `chart`.
+
+| Rule | Severity | Says |
+|---|---|---|
+| `scale-over-text` | warn | `scale` or `transform: scale(...)` applies to a node that shows text, or to a container of text. Glyphs are rasterized at the authored size, so scaling stretches them; size text with `--font-*` tokens and `rem`, boxes with lengths. Scaling a text-free node is allowed |
+| `scale-unchecked` | warn | a scaling rule whose targets could not be checked: no readable manifest beside the stylesheet, no surface that uses it, an unreadable template, or an unmodelled selector |
+
+The headless scene test `scenes/tests/runtime_ui_scale_lint.usda`
+(`assets/scenarios/tests/runtime_ui_scale_lint.rhai`) validates a scaling, a
+clean and an unpaired stylesheet of the fixture Twin
+`scenes/tests/runtime_ui_scale_lint/`.
+
+### Runtime UI manifest rules
+
+The Twin inspector shared by `ValidateTwin` and `RunLint { scope: "twin" }`
+also reads every JSON file of the Twin; each one of kind
+`lunco.runtime-ui-manifest.v1` becomes one `lint.runtime_ui` call with
+`facts.document == "manifest"`:
+
+```
+facts.manifest     the manifest's Twin-relative path
+facts.surfaces[]   one per surface and per workspace page (`surface/page`):
+                   #{ id, files[] #{ role, path, external, readable, error },
+                      template_checked, template_error, declared[], used[],
+                      bindings[] #{ name, css } }
+```
+
+`declared` lists the template's `<property name>` declarations; `used` lists
+every `{name}` it interpolates in text or attribute values. Templates are read
+as the HUI parser reads them: a bare `&` is text and attribute values are taken
+as written. A path with a scheme names an asset outside the Twin
+(`external: true`) and is not read. The runtime projects a bound or
+script-supplied value only into a declared property, which is what makes these
+rules exact rather than heuristic:
+
+| Rule | Severity | Says |
+|---|---|---|
+| `ui-file-missing` | error | a template, stylesheet or row template the manifest names is not in the Twin or cannot be read |
+| `ui-template-invalid` | error | the surface's template does not parse |
+| `ui-binding-undeclared` | warn | a binding targets a property the template does not declare, so its value is never shown |
+| `ui-property-undeclared` | warn | the template interpolates `{name}` without declaring it, so nothing can supply it |
+
+Whether a binding's exposure, port or signal exists, and whether a Twin
+surface's namespace is ever published, are facts of the running scene. The
+runtime reports them as the `binding-source-missing` and `surface-unbound`
+surface diagnostics (see "Surface diagnostics" in
+`runtime-authored-ui.md`). The headless scene test
+`scenes/tests/runtime_ui_manifest_lint/runner.usda`
+(`assets/scenarios/tests/runtime_ui_manifest_lint.rhai`) runs `ValidateTwin`
+over a Twin with one clean surface and one with each fault.
 
 ### Two rules that were measured firing on the whole fleet
 

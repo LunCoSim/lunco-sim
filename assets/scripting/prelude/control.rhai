@@ -194,3 +194,4 @@ fn animation_rate(rate)        { cmd("ControlAnimation", #{ rate: rate }) }
 // each phase without any Rust — drawn by the avatar UI overlay, logged headless.
 fn notify(msg)                 { cmd("ShowNotification", #{ text: msg }) }
 fn notify_kind(msg, kind)      { cmd("ShowNotification", #{ text: msg, kind: kind }) }
+fn recent_event(msg, level)    { cmd("PostRecentEvent", #{ text: msg, level: level }) }

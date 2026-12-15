@@ -156,7 +156,7 @@ def main() -> None:
         before = settled(session)
         preparing_states = []
         for target in [args.entity, 0, args.entity, 0]:
-            execute(session, "SelectEntity", {"entity_id": target})
+            execute(session, "SelectEntities", {"entity_ids": [target] if target else []})
             selected = settled(session)
             preparing_states.append(selected["preparing"])
         verdict(session, before, signal, 0, 0, "W", preparing_states)

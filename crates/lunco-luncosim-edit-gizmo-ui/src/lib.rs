@@ -84,10 +84,18 @@ struct GizmoDragSession {
 /// taking over when the pointer leaves the image. A cancelled preview gesture
 /// continues blocking pan until release so ownership never transfers midway.
 #[derive(Resource, Default)]
-struct GizmoPointerCapture {
+pub struct GizmoPointerCapture {
     proxy: Option<Entity>,
     preview: bool,
     cancelled: bool,
+}
+
+impl GizmoPointerCapture {
+    /// Whether a gizmo handle owns the primary button: from the press that
+    /// grabbed it until release or cancellation.
+    pub fn captured(&self) -> bool {
+        self.proxy.is_some()
+    }
 }
 
 /// The authoritative owner of a gizmo transaction.

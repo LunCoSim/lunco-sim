@@ -46,7 +46,7 @@ fn on_save_scenario(
     backed: Res<lunco_usd_bevy_twin::DocBackedTwinScenes>,
     mut commands: Commands,
     active: Res<lunco_core::ActiveCommandId>,
-    pending: Option<Res<lunco_api::executor::PendingApiRequest>>,
+    pending: Option<Res<lunco_core::PendingApiRequest>>,
 ) -> Result<lunco_core::CommandOutcome, String> {
     let target = trigger.event().target;
 
@@ -95,7 +95,7 @@ fn on_save_scenario(
 lunco_core::register_commands!(on_save_scenario);
 
 pub(crate) fn register(app: &mut App) {
-    use lunco_api::executor::DeferredCommandAppExt;
+    use lunco_core::DeferredCommandAppExt;
     register_all_commands(app);
     app.register_deferred_command::<SaveScenario>();
 }

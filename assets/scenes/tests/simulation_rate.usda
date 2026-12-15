@@ -1,64 +1,47 @@
 #usda 1.0
 (
-    defaultPrim = "SandboxScene"
+    defaultPrim = "SimulationRate"
     upAxis = "Y"
     metersPerUnit = 1.0
 )
 
-def Xform "SandboxScene" (
-    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
-    kind = "assembly"
-    doc = "A 50 kg box lifted at a constant net acceleration while the simulation rate changes live from 60 Hz to 30 Hz. Checks that rates outside the admitted range are rejected, each tick advances by the active step, and velocity stays continuous across the change."
-    prepend apiSchemas = ["LunCoCatalogAPI"]
+def Xform "SimulationRate" (
+    doc = "A unit-inertia sphere on a world-anchored hinge with a position drive (20 N m/rad, 4 N m s/rad), in a scene that authors 1000 simulation steps per second."
 )
 {
-    uniform bool lunco:spawnable = false
-    def Cube "Ground" (
-        prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
-    )
+    def PhysicsScene "Physics"
     {
-        double size = 1.0
-        double3 xformOp:translate = (0.0, -0.5, 0.0)
-        double3 xformOp:scale = (200.0, 1.0, 200.0)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-        color3f[] primvars:displayColor = [(0.4000000059604645, 0.4000000059604645, 0.44999998807907104)]
-        bool physics:collisionEnabled = true
-        rel material:binding:physics = </SandboxScene/PhysicsMaterials/Friction_1_0>
+        float physics:gravityMagnitude = 0.0
+        custom uint physxScene:timeStepsPerSecond = 1000
     }
-    def Camera "Avatar" (
-        prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"]
-    )
-    {
-        uniform bool lunco:avatar = true
-        double3 lunco:cameraLookAt = (0.0, 0.5, 0.0)
-        double3 xformOp:translate = (0.0, 4.0, 9.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        def "Controls" (
-            prepend references = @lunco://vessels/control_profiles.usda@</AvatarControls>
-        )
-        {
-        }
-    }
-    def Cube "Box50" (
+    def Sphere "Body" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
     )
     {
-        double size = 1.0
-        double3 xformOp:translate = (6.0, 0.5, 0.0)
+        double radius = 0.5
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        color3f[] primvars:displayColor = [(0.20000000298023224, 0.800000011920929, 0.8999999761581421)]
-        float physics:mass = 50.0
-        bool physics:collisionEnabled = true
     }
-    def Scope "Scenario"
+    def PhysicsRevoluteJoint "Hinge" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
     {
-        custom string lunco:scenario = "simulation_rate"
-        def Scope "Test" (
-            prepend apiSchemas = ["LunCoProgramAPI"]
-        )
-        {
-            uniform token info:implementationSource = "sourceAsset"
-            uniform asset info:sourceAsset = @lunco://scenarios/tests/simulation_rate.rhai@
-        }
+        rel physics:body1 = </SimulationRate/Body>
+        uniform token physics:axis = "Y"
+        point3f physics:localPos0 = (0.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 0.3490658402442932
+        float drive:angular:physics:damping = 0.06981316953897476
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/simulation_rate.rhai@
     }
 }

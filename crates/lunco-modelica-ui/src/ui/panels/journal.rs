@@ -84,7 +84,7 @@ impl Panel for JournalPanel {
         let theme = ctx
             .resource::<lunco_theme::Theme>()
             .cloned()
-            .unwrap_or_else(lunco_theme::Theme::dark);
+            .unwrap_or_else(lunco_theme::Theme::default);
         let muted = theme.tokens.text_subdued;
 
         let active_doc = ctx

@@ -31,6 +31,8 @@ lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-physics = { workspace = true }
 lunco-readiness = { workspace = true }
 lunco-scene-validation = { path = "../lunco-scene-validation" }
+lunco-scripting-rhai-world = { path = "../lunco-scripting-rhai-world" }
+lunco-tools = { path = "../lunco-tools" }
 lunco-sysml-ir = { path = "../lunco-sysml-ir" }
 lunco-sysml = { path = "../lunco-sysml", optional = true }
 lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }
@@ -38,6 +40,7 @@ lunco-settings = { path = "../lunco-settings", optional = true }
 lunco-time = { path = "../lunco-time" }
 lunco-terrain-surface = { path = "../lunco-terrain-surface" }
 lunco-twin = { path = "../lunco-twin" }
+lunco-luncosim-core = { path = "../lunco-luncosim-core" }
 lunco-workspace = { path = "../lunco-workspace", optional = true }
 lunco-usd-avian-contracts = { path = "../lunco-usd-avian-contracts" }
 lunco-usd-avian-joints = { path = "../lunco-usd-avian-joints" }

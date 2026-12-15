@@ -48,3 +48,6 @@ ownership, lifecycle, and production acceptance.
 - [`open-deterministic-simulation-contract.md`](open-deterministic-simulation-contract.md) —
   cross-domain tick determinism, async preparation/admission, physics profile,
   and replay evidence still required after stable execution ordering landed.
+- [`open-manipulator-joint-accuracy.md`](open-manipulator-joint-accuracy.md) —
+  soft joint servos on articulated arms, the MuJoCo reference benchmark and the
+  plan to close the gap.

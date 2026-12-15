@@ -1,0 +1,4 @@
+# ExportTwin fixture: `.secrets` (a dot entry) and the paths `.gitignore` lists
+# must stay out of the archive; the model and the scene must be in it.
+name = "Twin export"
+version = "0.1.0"

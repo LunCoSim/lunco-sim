@@ -91,10 +91,7 @@ pub struct BillboardViewOcclusion {
 
 /// Whether scene geometry may hide this label now: the runtime value when a
 /// producer supplied one, otherwise the authored attribute.
-pub fn billboard_occludes(
-    authored: &UsdBillboard,
-    live: Option<&BillboardViewOcclusion>,
-) -> bool {
+pub fn billboard_occludes(authored: &UsdBillboard, live: Option<&BillboardViewOcclusion>) -> bool {
     live.map_or(authored.occlude, |live| live.occlude)
 }
 

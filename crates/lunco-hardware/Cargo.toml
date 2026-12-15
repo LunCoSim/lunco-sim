@@ -11,6 +11,9 @@ lunco-port-core = { path = "../lunco-port-core" }
 lunco-core = { path = "../lunco-core" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
+lunco-workspace = { path = "../lunco-workspace" }
+lunco-status-core = { path = "../lunco-status-core" }
+lunco-twin = { path = "../lunco-twin" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -18,7 +21,11 @@ libc = "0.2"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde_json = { workspace = true }
 webbrowser = "1.2"
+serialport = { version = "4", default-features = false }
 ureq = { workspace = true, features = ["rustls", "gzip"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

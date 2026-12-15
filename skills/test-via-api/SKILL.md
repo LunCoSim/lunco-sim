@@ -441,9 +441,42 @@ view-model. Use `CaptureScreenshot` for the visual check. `ReloadShader` and
 `RunScenario` reload WESL and Rhai respectively; neither reloads HTML/CSS.
 
 Runtime UI is a small native HUI/Flair language, not a browser DOM. Do not
-expect JavaScript, forms, text inputs, full CSS, or host-font fallback. Read the
+expect JavaScript, full CSS, or host-font fallback; forms are the typed
+`tag:ui_form` inputs and selects. Read the
 [runtime UI skill](../runtime-ui/SKILL.md) for the supported surface contract,
 placement/dock ownership, font rules, and performance gates.
+
+### Drive runtime UI by element id or label
+
+Address runtime UI controls by their template `id` or exact visible label,
+never by pixel coordinates:
+
+- `InspectRuntimeUiNodes { surface }` lists every button, input, select, text
+  and identified node of the mounted surfaces with its role, label, visible
+  text (an input's current value, a select's chosen label), logical window
+  `rect`, `visible` and `enabled`. Its `issues` report text that does not fit
+  its box (`clipped-text`), controls hidden by an enclosing box (`clipped`),
+  overlapping controls in one surface (`overlap`) and controls outside the
+  window (`outside-window`). `window` is the logical window size.
+- `PressRuntimeUiNode { id | label, surface? }` presses a button, select or open
+  select option; `TypeRuntimeUiNode { id | label, text }` clicks a text input and
+  types into it. Both queue native pointer and key events, one per frame,
+  through `InjectWindowInput`, so picking, focus and callbacks run exactly as
+  for a user. Assert the effect afterwards (`InspectRuntimeUiForm`, the node's
+  `text`), not the acknowledgement.
+- A control that cannot be used fails with a reason prefix: `not-found`,
+  `ambiguous` (two visible controls share the label; name it by id),
+  `hidden` (not shown, including `display: none` or not yet laid out),
+  `disabled` or `unreachable` (a surface that takes no input, outside the
+  window, or scrolled out of view).
+- `SetWindowSize { width, height }` sets the logical window size for a layout
+  sweep. A tiling or maximizing compositor keeps its own geometry, so read
+  `window` back and run the sweep on a private display (see
+  [`debug-ui-interactions`](../debug-ui-interactions/SKILL.md#display-and-workspace-handling)).
+
+`assets/scenarios/tests/runtime_ui_probe.rhai` is the reference editor scene
+test: it types, chooses an option, checks every refusal and sweeps 1280x720,
+1366x768, 1920x1080 and 2560x1440.
 
 ## Session lifecycle
 
@@ -594,7 +627,8 @@ curl -s -X POST http://127.0.0.1:4101/api/commands \
 ```
 
 Poll the returned `operation_id`; `ready.report` contains indexed entries,
-resolver scopes, collisions, source-read errors, and namespace findings. For a
+resolver scopes, collisions, source-read errors, namespace findings, and one
+`ValidateAsset` report per loadable scene in `scenes`. For a
 mounted browser Twin pass its stable `twin://<source-identity>` address instead
 of a native folder. For the active Twin after `OpenFolder`/`OpenTwin`, use
 `cmd("RunLint", #{scope: "twin", policy: "warn"})` and read
@@ -604,6 +638,29 @@ is the terminal report. Native and mounted browser Twin lint share the same
 async preparation. Unreadable or invalid sources fail the scope even with
 `policy: "warn"`; retirement or supersession discards the exact operation.
 Loaded-stage lint remains available on both platforms.
+
+## Lock-step external control
+
+To drive the simulation from an external controller (a robot stack, an
+optimizer, a learning loop), hold it, write inputs, step and read:
+
+```bash
+api() { curl -s http://127.0.0.1:4101/api/commands -H 'content-type: application/json' \
+  -d "{\"type\":\"ExecuteCommand\",\"command\":\"$1\",\"params\":$2}"; }
+api StepSimulation '{"hold":true}'
+api SetPorts '{"target":<joint id>,"writes":[["angle",0.5]]}'
+api StepSimulation '{"steps":1}'   # answers after the cycle: {cycles, sim_tick, fixed_elapsed_s}
+api ReadPorts '{"api_id":<joint id>,"port_names":["angle"]}'
+```
+
+`StepSimulation` answers only after its cycles have completed, so no sleep or
+polling is needed, and the state read next belongs to `sim_tick`. `steps: 0`,
+and steps while the simulation runs unheld, are rejected; releasing the hold
+rejects an open request. One cycle is one tick of the scene's step rate; a
+scene that needs finer control authors `physxScene:timeStepsPerSecond` (see
+the author-usd-physics skill). The contract and the control-rate decision are
+in `docs/architecture/19-unified-time-and-clock.md`; `lockstep_control` and
+`simulation_rate` are the gates.
 
 ## Command ownership
 
@@ -713,6 +770,12 @@ before accepting a reference update. The contract and capture ownership are in
 
 ## Diagnosing common failures
 
+- **Read Recent Events first**: `query("ReadRecentEvents", #{source: "runtime-ui", after: last})`
+  returns the history the status bar shows, oldest first, each with a sequence
+  number that only grows; pass the last one seen as `after` to read only newer
+  events. Omit `source` for every source. Scripts add an entry with
+  `recent_event(text, level)` (`PostRecentEvent`), which shows no on-screen
+  notice; test verdicts from `report_verdict` are recorded under `script`.
 - **Non-Unicode native CLI arguments**: the process rejects them with exit code
   2 before startup. Use the storage-owned file URI conversion when a native
   filesystem address must cross a Unicode command boundary.

@@ -1,0 +1,6 @@
+# The Twin's authored dataset. A script may not redeclare its key. The URL
+# does not resolve and nothing downloads it.
+[authored]
+name = "Runtime dataset authored entry"
+url = "https://fixture.invalid/runtime_dataset/authored.txt"
+dest = "authored/authored.txt"

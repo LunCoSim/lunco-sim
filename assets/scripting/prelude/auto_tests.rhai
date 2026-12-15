@@ -152,7 +152,8 @@ fn emit_test_verdict(channel, verdict, failures, check_count) {
     });
 }
 
-/// Print the failures, emit their typed verdict on `channel`, and raise a toast.
+/// Print the failures, emit their typed verdict on `channel`, and record it in
+/// Recent Events.
 /// Call once after assertions. For an expected scene-load failure, declare it
 /// first, report the verdict, and call load_scene(path) afterward.
 /// Returns true on pass.
@@ -167,14 +168,14 @@ fn report_verdict(fails, title, channel) {
         print("TESTS_OK " + fails.len());
         print(title + ": PASS");
         emit_test_verdict(channel, "PASS", [], fails.len());
-        notify_kind(title + ": PASS", "success");
+        recent_event(title + ": PASS", "info");
         return true;
     }
     for f in real { print("  FAIL: " + f); }
     print("TESTS_FAIL " + real.len() + "/" + fails.len());
     print(title + ": FAIL");
     emit_test_verdict(channel, "FAIL", real, fails.len());
-    notify_kind(title + ": FAIL", "error");
+    recent_event(title + ": FAIL", "error");
     false
 }
 
@@ -211,7 +212,7 @@ fn report_verdict_state(title, verdict, channel, reasons, check_count) {
         print("TESTS_OK " + check_count);
         print(title + ": PASS");
         emit_test_verdict(channel, "PASS", [], check_count);
-        notify_kind(title + ": PASS", "success");
+        recent_event(title + ": PASS", "info");
         return true;
     }
     for reason in reasons { print("  " + label + ": " + reason); }
@@ -221,7 +222,7 @@ fn report_verdict_state(title, verdict, channel, reasons, check_count) {
     let kind = if verdict == "inconclusive" || verdict == "unverified" {
         "warn"
     } else { "error" };
-    notify_kind(title + ": " + label, kind);
+    recent_event(title + ": " + label, kind);
     false
 }
 
@@ -413,7 +414,7 @@ fn fail_fast(reason, title, channel) {
     print("TESTS_FAIL 1/1");
     print(title + ": FAIL");
     emit_test_verdict(channel, "FAIL", [reason], 1);
-    notify_kind(title + ": FAIL — " + reason, "error");
+    recent_event(title + ": FAIL — " + reason, "error");
     false
 }
 

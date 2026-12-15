@@ -102,10 +102,11 @@
 //       scopes applying CollectionAPI:components, including codeless-schema
 //       runtimes whose applied-schema enumeration is incomplete.
 //
-//   facts.stage  #{ meters_per_unit_authored, default_simulation_hz,
-//                   physics_substeps, default_substep_dt }
-//       the default simulation rate and solver substeps; the live rate is
-//       a runtime command, not an authored stage fact.
+//   facts.stage  #{ meters_per_unit_authored, fixed_hz, step_rate_error,
+//                   physics_substeps, substep_dt }
+//       the fixed-step contract the time owner selects from every
+//       PhysicsScene's physxScene:timeStepsPerSecond (default when none is
+//       authored). step_rate_error is () or why that selection fails.
 //
 //   facts.site_gravity_anchors[] #{ path, body_id, body_valid }
 //       explicit root site anchors; an omitted body ID uses the runtime Moon
@@ -117,6 +118,10 @@
 //       semantic drive facts produced by the same typed USD→Avian reader as
 //       runtime projection. `realization` is `force_based` or
 //       `acceleration_based`; dimensional coefficients remain authoritative.
+//
+//   facts.armatures[]  #{ path, joint_type, armature, valid, error }
+//       authored `physxJoint:armature` (kg m^2) judged by the runtime joint
+//       reader; `error` names the violated contract when `valid` is false.
 //
 //   facts.gear_drives[]  #{ path, valid, realization, ratio, rest_offset,
 //                           target_velocity, stiffness, damping, max_force }
@@ -390,6 +395,7 @@ fn lint_usd(facts) {
     for f in control_binding_contract(facts) { out.push(f); }
     for f in stage_meters_per_unit_missing(facts) { out.push(f); }
     for f in epoch_api_requires_authored_time(facts) { out.push(f); }
+    for f in physics_scene_step_rate_invalid(facts) { out.push(f); }
     for f in site_anchor_gravity_source(facts) { out.push(f); }
     for f in sight_line_contract(facts) { out.push(f); }
     for f in direction_consumer_contract(facts) { out.push(f); }
@@ -419,6 +425,7 @@ fn lint_usd(facts) {
     for f in dynamic_body_no_collider(facts) { out.push(f); }
     for f in mass_outside_any_body(facts) { out.push(f); }
     for f in invalid_joint_drive_coefficients(facts) { out.push(f); }
+    for f in invalid_joint_armature(facts) { out.push(f); }
     for f in invalid_gear_drive(facts) { out.push(f); }
     for f in invalid_wheel_attachment_topology(facts) { out.push(f); }
     for f in sprung_foot_not_lowest(facts) { out.push(f); }
@@ -774,6 +781,18 @@ fn invalid_joint_drive_coefficients(facts) {
     out
 }
 
+/// The revolute solve installs an armature only when it is finite and
+/// non-negative on a hinge; the runtime rejects the joint otherwise.
+fn invalid_joint_armature(facts) {
+    let out=[];
+    for armature in facts.armatures {
+        if armature.valid { continue; }
+        out.push(finding("joint-armature-invalid","error",armature.path,
+            armature.error + ". Author physxJoint:armature as a finite rotor inertia >= 0 on a PhysicsRevoluteJoint."));
+    }
+    out
+}
+
 /// The custom gear projection has one canonical reader. A malformed ratio,
 /// drive value or drive type means the runtime refuses to install the coupling;
 /// report that authoring error before a run. Positive coefficients are not
@@ -858,6 +877,22 @@ fn stage_meters_per_unit_missing(facts) {
             "warn",
             "<stage>",
             "Stage omits metersPerUnit; OpenUSD defaults to 0.01 m/unit (centimetres). Author metersPerUnit = 1 for a LunCo metre-stage asset.",
+        ));
+    }
+    out
+}
+
+/// One scene has one simulation clock. An unreadable, out-of-range, or
+/// disagreeing physxScene:timeStepsPerSecond faults the scene at load with
+/// `simulation-rate-invalid`; lint names the authored cause first.
+fn physics_scene_step_rate_invalid(facts) {
+    let out = [];
+    if facts.stage.step_rate_error != () {
+        out.push(finding(
+            "physics-scene-step-rate-invalid",
+            "error",
+            "<stage>",
+            facts.stage.step_rate_error + ". Author one integer physxScene:timeStepsPerSecond on the PhysicsScene, or omit it for the default rate.",
         ));
     }
     out

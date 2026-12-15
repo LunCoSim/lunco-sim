@@ -8,6 +8,9 @@ set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 1
+# shellcheck source=python_interpreter.sh
+source "$REPO_ROOT/scripts/python_interpreter.sh"
+PYTHON="$(resolve_python)" || exit 2
 
 # Editor acceptance runs are throwaway by design. Do not load or write a
 # developer's settings or Twin runtime overlay while exercising a fixture.
@@ -102,7 +105,7 @@ for scene in "${SCENES[@]}"; do
     index=$((index + 1))
     echo "==> editor $name"
     if LUNCOSIM_CONFIG="$LOG_DIR/config-${name}-$$-$index" \
-        python3 scripts/api/run_editor_scene_test.py \
+        "$PYTHON" scripts/api/run_editor_scene_test.py \
         --port "$port" \
         --timeout "$EDITOR_TIMEOUT" \
         --scene "$scene" \

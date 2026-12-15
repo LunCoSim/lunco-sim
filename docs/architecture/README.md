@@ -123,6 +123,7 @@ the banner pattern). **Draft** = under live review, may be wrong.
 | [`editor-authoring-capability-gaps.md`](editor-authoring-capability-gaps.md) | Remaining generic capabilities that shorten the live component edit/checkpoint loop without adding a second USD writer |
 | [`rhai-integration.md`](rhai-integration.md) | Why rhai, and the as-built scripting surface. The *how-to* is [`../scripting-guide.md`](../scripting-guide.md) |
 | [`hook-policies.md`](hook-policies.md) | Function-shaped policy seams: owner-side macro declarations, link-time reflection, dynamic application/Twin policy loading, typed Rhai/API binding, and failure semantics |
+| [`63-data-formats-for-scripts.md`](63-data-formats-for-scripts.md) | **Rust reads the bytes, Rhai gives them meaning.** Which formats live where (Twin file reads, CSV, JSON Lines, GeoJSON, STAC, GeoTIFF), the celestial and geodesy functions scripts call, and the shared worker-handle mechanism |
 | [`62-deterministic-runtime-and-async-boundaries.md`](62-deterministic-runtime-and-async-boundaries.md) | Cross-domain tick ordering, async preparation and revision admission, causal dependencies, numerical scope, and the remaining deterministic replay contract |
 | [`63-simulation-thread-ownership.md`](63-simulation-thread-ownership.md) | Design: dedicated simulation thread, snapshot and command boundary, staged migration, and the path to several worlds, networking, SIL and HIL |
 | [`rhai-test-strategy.md`](rhai-test-strategy.md) | Test ownership, the Rust/Rhai boundary, and production verification commands |

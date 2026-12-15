@@ -72,7 +72,7 @@ follow view; the numeric series established the temporal reversal result.
   pause/resume, one-step admission, 0.25x and 8x transport, unchanged physical
   quanta, mission epoch reset, and 100,000x celestial running/paused/single-step
   behavior. The test host exited successfully and released its port.
-- `target/debug/luncosim test --api 4521 --scene assets/scenes/tests/multi_rover_stress_4.usda --threads 1 --jitter 0.5 --seed 6840157149251759617 --determinism-reference scripts/tests/fixtures/deterministic-physics-reference.json`:
+- `target/debug/luncosim test --api 4521 --scene assets/scenes/tests/multi_rover_stress_4.usda --threads 1 --jitter 0.5 --seed 6840157149251759617 --determinism-reference scripts/tests/fixtures/deterministic-physics-reference-linux-x86_64.json`:
   PASS, 24 checks, 780 ticks, exact reference comparison. This is one maintained
   deterministic profile, not the complete matrix or cross-platform proof.
 - `cargo test -p lunco-luncosim-simulation --lib physics_presentation -j 4`: all

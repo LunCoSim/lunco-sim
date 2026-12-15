@@ -238,7 +238,7 @@ pub fn render_root_subtree(
     let theme = ctx
         .resource::<lunco_theme::Theme>()
         .cloned()
-        .unwrap_or_else(lunco_theme::Theme::dark);
+        .unwrap_or_else(lunco_theme::Theme::default);
 
     // Read-only render: read the cache, render the root's children, and
     // collect (1) any user action and (2) lazy-scan requests. Both are

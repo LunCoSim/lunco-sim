@@ -352,7 +352,7 @@ impl Panel for SysmlRequirementsPanel {
             let theme = ctx
                 .resource::<lunco_theme::Theme>()
                 .cloned()
-                .unwrap_or_else(lunco_theme::Theme::dark);
+                .unwrap_or_else(lunco_theme::Theme::default);
             let mut panel_state = ctx
                 .resource::<SysmlRequirementPanelState>()
                 .cloned()
@@ -421,7 +421,7 @@ impl Panel for SysmlRequirementDetailsPanel {
         let theme = ctx
             .resource::<lunco_theme::Theme>()
             .cloned()
-            .unwrap_or_else(lunco_theme::Theme::dark);
+            .unwrap_or_else(lunco_theme::Theme::default);
         let Some(view_model) = ctx.resource::<SysmlRequirementsViewModel>() else {
             ui.label("SysML requirements view is not available.");
             return;

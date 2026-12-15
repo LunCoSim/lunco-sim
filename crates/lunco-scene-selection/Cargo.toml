@@ -11,6 +11,8 @@ lunco-core = { path = "../lunco-core" }
 lunco-signal = { path = "../lunco-signal" }
 lunco-api = { path = "../lunco-api" }
 lunco-api-core = { path = "../lunco-api-core" }
+lunco-telemetry-core = { path = "../lunco-telemetry-core" }
+serde = { workspace = true }
 
 [lints]
 workspace = true

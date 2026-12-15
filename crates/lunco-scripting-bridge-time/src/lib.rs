@@ -278,6 +278,7 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
                 (
                     timeline.seconds_at(lunco_core_runtime::SimTick(tick.unwrap_or(0))),
                     timeline.secs_per_tick(),
+                    timeline.hz(),
                 )
             });
         let mut clock_contract_error = String::new();
@@ -302,7 +303,7 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
         }
         let tick = tick.unwrap_or(0);
         let fixed_dt = fixed_snapshot.map_or(f64::NAN, |(_, _, timestep)| timestep);
-        let admitted_sim_elapsed = timeline_snapshot.map_or(f64::NAN, |(elapsed, _)| elapsed);
+        let admitted_sim_elapsed = timeline_snapshot.map_or(f64::NAN, |(elapsed, _, _)| elapsed);
         let real_snapshot = world
             .get_resource::<Time<Real>>()
             .map(|time| (time.delta_secs_f64(), time.elapsed_secs_f64()));
@@ -443,7 +444,11 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
             // fields below retain their actual rounded values for solver diagnostics.
             (
                 "simulation_dt_s".to_owned(),
-                b.float(timeline_snapshot.map_or(f64::NAN, |(_, step)| step)),
+                b.float(timeline_snapshot.map_or(f64::NAN, |(_, step, _)| step)),
+            ),
+            (
+                "steps_per_second".to_owned(),
+                timeline_snapshot.map_or_else(|| b.unit(), |(_, _, hz)| b.uint(hz.round() as u64)),
             ),
             ("fixed_dt_s".to_owned(), b.float(fixed_dt)),
             (

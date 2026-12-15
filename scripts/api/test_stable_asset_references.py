@@ -39,7 +39,7 @@ def main():
                 command('CloseUsdPreview', preview=preview['preview'])
             command('ActivatePerspective', id='rover_build')
             command('FocusPanel', id='rhai_editor')
-            command('SelectEntity', entity_id=target)
+            command('SelectEntities', entity_ids=[target], gizmo=True)
             doc = wait_for(session, lambda: command('InspectBehaviourEditor')['selected_document'], 'script document')
             # Direct HTTP is intentional: the scripting adapter also normalizes
             # diagnostics, so it cannot prove the provider's wire boundary.

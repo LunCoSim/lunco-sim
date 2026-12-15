@@ -525,7 +525,7 @@ pub fn shader_assignment_ops(
 pub fn on_set_object_property(
     trigger: On<SetObjectProperty>,
     active: Res<lunco_core::ActiveCommandId>,
-    pending: Res<lunco_api::executor::PendingApiRequest>,
+    pending: Res<lunco_core::PendingApiRequest>,
     mut commands: Commands,
 ) {
     let cmd = trigger.event().clone();

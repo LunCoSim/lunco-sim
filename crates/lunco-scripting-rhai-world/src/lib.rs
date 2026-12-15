@@ -7,7 +7,10 @@
 //! in [`lunco-scripting-rhai-runtime`](../lunco-scripting-rhai-runtime).
 
 #[cfg(not(target_arch = "wasm32"))]
-mod http;
+mod celestial;
+#[cfg(not(target_arch = "wasm32"))]
+mod datasets;
+pub mod http;
 pub mod mission_progress;
 #[cfg(feature = "native-plugins")]
 pub mod native_plugins;
@@ -15,4 +18,6 @@ pub mod policy;
 pub mod public_state;
 pub mod source_asset;
 pub mod tool_libs;
+mod twin_files;
+mod worker_jobs;
 pub mod world_bridge;

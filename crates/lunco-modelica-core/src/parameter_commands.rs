@@ -33,7 +33,7 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(Update, finish_parameter_commands);
     #[cfg(feature = "api")]
     {
-        use lunco_api::executor::DeferredCommandAppExt;
+        use lunco_core::DeferredCommandAppExt;
         app.register_deferred_command::<SetModelicaParameter>();
     }
 }
@@ -71,7 +71,7 @@ fn on_set_modelica_parameter(
     trigger: On<SetModelicaParameter>,
     mut commands: Commands,
     active: Res<ActiveCommandId>,
-    #[cfg(feature = "api")] pending: Option<Res<lunco_api::executor::PendingApiRequest>>,
+    #[cfg(feature = "api")] pending: Option<Res<lunco_core::PendingApiRequest>>,
 ) {
     let command = trigger.event().clone();
     let command_id = active.get();

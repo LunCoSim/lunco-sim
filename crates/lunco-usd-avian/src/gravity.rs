@@ -31,24 +31,8 @@ impl GravitySourceLease {
         {
             return false;
         }
-        let Some(mut roots) =
-            bevy::ecs::query::QueryState::<(), With<UsdSceneRoot>>::try_new(world)
-        else {
-            return false;
-        };
-        let Some(mut parents) = bevy::ecs::query::QueryState::<&ChildOf>::try_new(world) else {
-            return false;
-        };
-        let Some(mut entities) = bevy::ecs::query::QueryState::<Entity>::try_new(world) else {
-            return false;
-        };
-        if !scene_root_ancestor(
-            self.entity,
-            &roots.query(world),
-            &parents.query(world),
-            &entities.query(world),
-        )
-        .is_ok_and(|root| root == self.root)
+        if !lunco_usd_bevy_scene::scene_root_in_world(world, self.entity)
+            .is_ok_and(|root| root == self.root)
         {
             return false;
         }
@@ -82,7 +66,7 @@ fn owner_root(
     parents: &Query<&ChildOf>,
     previews: &Query<(), With<UsdPreviewOnly>>,
     roots: &Query<(), With<UsdSceneRoot>>,
-    entities: &Query<Entity>,
+    entities: &lunco_usd_bevy_scene::SceneMembers,
     mount: Option<&lunco_core::SceneMountState>,
 ) -> Result<Option<Entity>, ()> {
     if is_preview_only(entity, parents, previews) {
@@ -205,7 +189,7 @@ pub(super) fn project_initial_gravity(
     parents: Query<&ChildOf>,
     previews: Query<(), With<UsdPreviewOnly>>,
     roots: Query<(), With<UsdSceneRoot>>,
-    entities: Query<Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers,
     mount: Option<Res<lunco_core::SceneMountState>>,
     stages: Res<Assets<UsdStageAsset>>,
     canonical: NonSend<CanonicalStages>,
@@ -234,7 +218,7 @@ pub(super) fn refresh_gravity(
     parents: Query<&ChildOf>,
     previews: Query<(), With<UsdPreviewOnly>>,
     roots: Query<(), With<UsdSceneRoot>>,
-    entities: Query<Entity>,
+    entities: lunco_usd_bevy_scene::SceneMembers,
     mount: Option<Res<lunco_core::SceneMountState>>,
     stages: Res<Assets<UsdStageAsset>>,
     canonical: NonSend<CanonicalStages>,

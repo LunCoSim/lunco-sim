@@ -12,6 +12,7 @@ path = "src/lib.rs"
 [dependencies]
 lunco-assets-datasets = { path = "../lunco-assets-datasets" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
+lunco-celestial = { path = "../lunco-celestial", default-features = false }
 lunco-core = { path = "../lunco-core" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 anyhow = { workspace = true }
@@ -39,11 +40,13 @@ lunco-scripting-bridge-usd = { path = "../lunco-scripting-bridge-usd" }
 lunco-scripting-rhai-core = { path = "../lunco-scripting-rhai-core" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 lunco-tools-rhai = { path = "../lunco-tools-rhai" }
+lunco-twin = { path = "../lunco-twin" }
 lunco-twin-journal = { path = "../lunco-twin-journal", features = ["hooks"] }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-hooks-native = { path = "../lunco-hooks-native", optional = true }
 lunco-settings = { path = "../lunco-settings" }
 lunco-storage = { path = "../lunco-storage" }
+futures-lite = { workspace = true }
 lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 lunco-sysml-rhai = { path = "../lunco-sysml-rhai", optional = true }
 lunco-scene-validation = { path = "../lunco-scene-validation", optional = true }

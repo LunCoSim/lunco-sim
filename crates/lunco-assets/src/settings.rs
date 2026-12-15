@@ -4,6 +4,12 @@ use lunco_settings::{AssetProcessingSettings, SettingsSection};
 use lunco_twin::TwinSettingValue;
 
 pub const TWIN_TEXTURE_DECODE_MAX_BYTES: &str = "assets.texture_decode_max_bytes";
+lunco_twin::declare_twin_setting! {
+    key: TWIN_TEXTURE_DECODE_MAX_BYTES,
+    kind: Integer,
+    owner: "lunco-assets",
+    description: "Largest texture, in bytes, the Twin's dataset decoder accepts.",
+}
 
 pub fn texture_decode_budget(
     settings: &AssetProcessingSettings,

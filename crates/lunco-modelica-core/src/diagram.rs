@@ -647,7 +647,7 @@ impl ModelicaComponentBuilder {
 
         // Create nodes
         for (qualified_name, class_type) in &all_classes {
-            let short_name = rumoca_core::top_level_last_segment(qualified_name);
+            let short_name = lunco_modelica_ast::modelica_last_segment(qualified_name);
 
             let kind = match class_type {
                 ClassType::Package | ClassType::Class => NodeKind::Subsystem,
@@ -664,7 +664,9 @@ impl ModelicaComponentBuilder {
 
         // Add containment edges
         for (qualified_name, _) in &all_classes {
-            if let Some((parent_name, _child)) = rumoca_core::split_last_top_level(qualified_name) {
+            if let Some((parent_name, _child)) =
+                lunco_modelica_ast::modelica_split_last(qualified_name)
+            {
                 if let Some(&parent_id) = name_to_id.get(parent_name) {
                     if let Some(&child_id) = name_to_id.get(qualified_name) {
                         // Find port indices (create if needed)

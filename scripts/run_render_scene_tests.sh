@@ -22,6 +22,9 @@ set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 1
+# shellcheck source=python_interpreter.sh
+source "$REPO_ROOT/scripts/python_interpreter.sh"
+PYTHON="$(resolve_python)" || exit 2
 
 # Render acceptance runs are throwaway by design. Do not load or write a
 # developer's settings or Twin runtime overlay while exercising a fixture.
@@ -75,8 +78,14 @@ fi
 # threshold. A PNG can be large and still be a black frame; these checks inspect
 # the actual rendered pixels. The render gate is intentionally explicit about
 # this host prerequisite instead of silently downgrading to "file exists".
-if ! command -v identify >/dev/null 2>&1 || ! command -v convert >/dev/null 2>&1; then
-    echo "render scene gate: ImageMagick (identify + convert) is required for pixel assertions" >&2
+# ImageMagick 7 ships `magick`; ImageMagick 6 ships `convert`. The version probe
+# rejects Windows' unrelated System32 `convert` disk tool.
+if command -v magick >/dev/null 2>&1; then
+    IMAGEMAGICK=(magick)
+elif convert -version 2>/dev/null | grep -q ImageMagick; then
+    IMAGEMAGICK=(convert)
+else
+    echo "render scene gate: ImageMagick (magick or convert) is required for pixel assertions" >&2
     exit 2
 fi
 
@@ -180,7 +189,7 @@ for scene in "${SCENES[@]}"; do
             # contribute tonal variation before the HDRI visual review is valid.
             sky_height=$((RENDER_HEIGHT / 4))
             read -r sky_mean sky_std < <(
-                convert "$last" -crop "${RENDER_WIDTH}x${sky_height}+0+0" \
+                "${IMAGEMAGICK[@]}" "$last" -crop "${RENDER_WIDTH}x${sky_height}+0+0" \
                     -format '%[fx:mean] %[fx:standard_deviation]' info: 2>/dev/null
             )
             if ! awk -v mean="${sky_mean:-0}" -v std="${sky_std:-0}" \
@@ -208,7 +217,7 @@ for scene in "${SCENES[@]}"; do
         # Numerical GPU panels turn red on a contract violation. Ignore the
         # frame margin; the authored panel covers the central half.
         read -r green_min red_max < <(
-            convert "$last" -crop "$((RENDER_WIDTH / 2))x$((RENDER_HEIGHT / 2))+$((RENDER_WIDTH / 4))+$((RENDER_HEIGHT / 4))" \
+            "${IMAGEMAGICK[@]}" "$last" -crop "$((RENDER_WIDTH / 2))x$((RENDER_HEIGHT / 2))+$((RENDER_WIDTH / 4))+$((RENDER_HEIGHT / 4))" \
                 -format '%[fx:minima.g] %[fx:maxima.r]' info: 2>/dev/null
         )
         if ! awk -v green="${green_min:-0}" -v red="${red_max:-1}" \
@@ -220,11 +229,11 @@ for scene in "${SCENES[@]}"; do
     if [[ -z "$reason" && "$name" == "sun_disc_occlusion" ]]; then
         # Authored angle/direction failures are red. Opaque depth must cover
         # exactly the left half of the sky disc while the right remains visible.
-        blue=$(convert "$last" -fx 'b > 0.8 && r < 0.2 && g < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
-        green=$(convert "$last" -fx 'g > 0.8 && r < 0.2 && b < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
-        yellow=$(convert "$last" -fx 'r > 0.8 && g > 0.8 && b < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
-        red=$(convert "$last" -fx 'r > 0.8 && g < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
-        left_yellow=$(convert "$last" -crop "$((RENDER_WIDTH / 2))x${RENDER_HEIGHT}+0+0" \
+        blue=$("${IMAGEMAGICK[@]}" "$last" -fx 'b > 0.8 && r < 0.2 && g < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
+        green=$("${IMAGEMAGICK[@]}" "$last" -fx 'g > 0.8 && r < 0.2 && b < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
+        yellow=$("${IMAGEMAGICK[@]}" "$last" -fx 'r > 0.8 && g > 0.8 && b < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
+        red=$("${IMAGEMAGICK[@]}" "$last" -fx 'r > 0.8 && g < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
+        left_yellow=$("${IMAGEMAGICK[@]}" "$last" -crop "$((RENDER_WIDTH / 2))x${RENDER_HEIGHT}+0+0" \
             -fx 'r > 0.8 && g > 0.8 && b < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
         if ! awk -v blue="${blue:-0}" -v green="${green:-0}" -v yellow="${yellow:-0}" \
             -v red="${red:-1}" -v left="${left_yellow:-1}" \
@@ -248,11 +257,11 @@ for scene in "${SCENES[@]}"; do
     if [[ -z "$reason" && "$name" =~ ^(vertex_shadow_alignment|shared_shadow_allocation|sun_material_precision|sun_material_precision_dem)$ ]]; then
         # Both numerical probes must be visible; disagreement with native
         # rendering state turns a probe red.
-        green_coverage=$(convert "$last" -fx 'g > 0.8 && r < 0.2 && b < 0.2' \
+        green_coverage=$("${IMAGEMAGICK[@]}" "$last" -fx 'g > 0.8 && r < 0.2 && b < 0.2' \
             -format '%[fx:mean]' info: 2>/dev/null)
-        cyan_coverage=$(convert "$last" -fx 'g > 0.8 && b > 0.8 && r < 0.2' \
+        cyan_coverage=$("${IMAGEMAGICK[@]}" "$last" -fx 'g > 0.8 && b > 0.8 && r < 0.2' \
             -format '%[fx:mean]' info: 2>/dev/null)
-        red_coverage=$(convert "$last" -fx 'r > 0.8 && g < 0.2' \
+        red_coverage=$("${IMAGEMAGICK[@]}" "$last" -fx 'r > 0.8 && g < 0.2' \
             -format '%[fx:mean]' info: 2>/dev/null)
         if ! awk -v green="${green_coverage:-0}" -v cyan="${cyan_coverage:-0}" \
             -v red="${red_coverage:-1}" \
@@ -270,7 +279,7 @@ for scene in "${SCENES[@]}"; do
         roi_x=$((RENDER_WIDTH / 4))
         roi_y=$((RENDER_HEIGHT / 6))
         read -r subject_mean subject_std < <(
-            convert "$last" \
+            "${IMAGEMAGICK[@]}" "$last" \
                 -crop "${roi_width}x${roi_height}+${roi_x}+${roi_y}" \
                 -colorspace Gray \
                 -format '%[fx:mean] %[fx:standard_deviation]' info: 2>/dev/null
@@ -292,19 +301,19 @@ for scene in "${SCENES[@]}"; do
         [[ "$band_height" -gt 0 ]] || band_height=1
         near_y=$((RENDER_HEIGHT - band_height))
         read -r terrain_mean terrain_std < <(
-            convert "$last" -colorspace Gray \
+            "${IMAGEMAGICK[@]}" "$last" -colorspace Gray \
                 -format '%[fx:mean] %[fx:standard_deviation]' info: 2>/dev/null
         )
         read -r far_mean far_std < <(
-            convert "$last" -crop "${RENDER_WIDTH}x${band_height}+0+0" \
+            "${IMAGEMAGICK[@]}" "$last" -crop "${RENDER_WIDTH}x${band_height}+0+0" \
                 -colorspace Gray -format '%[fx:mean] %[fx:standard_deviation]' info: 2>/dev/null
         )
         read -r middle_mean middle_std < <(
-            convert "$last" -crop "${RENDER_WIDTH}x${band_height}+0+${band_height}" \
+            "${IMAGEMAGICK[@]}" "$last" -crop "${RENDER_WIDTH}x${band_height}+0+${band_height}" \
                 -colorspace Gray -format '%[fx:mean] %[fx:standard_deviation]' info: 2>/dev/null
         )
         read -r near_mean near_std < <(
-            convert "$last" -crop "${RENDER_WIDTH}x${band_height}+0+${near_y}" \
+            "${IMAGEMAGICK[@]}" "$last" -crop "${RENDER_WIDTH}x${band_height}+0+${near_y}" \
                 -colorspace Gray -format '%[fx:mean] %[fx:standard_deviation]' info: 2>/dev/null
         )
         if ! awk \
@@ -332,7 +341,7 @@ for scene in "${SCENES[@]}"; do
     if [[ -z "$reason" && "$RENDER_QUALITY" == "high" && "$name" =~ ^sun_material_precision(_dem)?$ ]]; then
         # Keep the material resident while crossing the horizon and changing
         # the authored angle; an initial frame alone cannot exercise coalescing.
-        if ! python3 scripts/api/test_sun_material_precision.py \
+        if ! "$PYTHON" scripts/api/test_sun_material_precision.py \
             --port "$RENDER_API_PORT" --scene "$REPO_ROOT/assets/scenes/tests/${name}.usda" \
             --output "$output/transitions" >"$output/transitions.log" 2>&1; then
             reason="live Sun material GPU transitions failed; see $output/transitions.log"
@@ -340,7 +349,7 @@ for scene in "${SCENES[@]}"; do
     fi
 
     if [[ -z "$reason" && "$name" == "terrain_shader_appearance" ]]; then
-        if ! python3 scripts/api/test_terrain_overlay_prepasses.py \
+        if ! "$PYTHON" scripts/api/test_terrain_overlay_prepasses.py \
             --port "$RENDER_API_PORT" --quality "$RENDER_QUALITY" \
             --output "$output/overlays" >"$output/overlays.log" 2>&1; then
             reason="terrain diagnostic prepass transitions failed; see $output/overlays.log"

@@ -12,6 +12,7 @@
 pub mod lint_command;
 mod physics_lint;
 mod preparation;
+mod runtime_ui_lint;
 pub use preparation::QueryPreparationLimits;
 /// Typed, policy-neutral semantic SysML snapshot for authored Rhai tools.
 pub mod sysml_analysis;

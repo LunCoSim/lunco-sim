@@ -88,7 +88,7 @@ diagnostic.
 `SimTick` is the integer authority. Modelica's `TickClock` derives demand and
 communication endpoints from admitted intervals; simulation Rhai and timers use
 the same seconds projection, `SimulationTimeline`. `SetSimulationRate { hz }`
-changes the tick step live at the current boundary (10–240 Hz, 60 by default,
+changes the tick step live at the current boundary (1–10000 Hz, 60 by default,
 reset per scene; networking builds hold it); time stays continuous across it. Compare logical intervals with
 `clock_snapshot().simulation_dt_s`; native `fixed_*` and `physics_*` samples
 retain their rounded duration values for diagnostics. See architecture 19 for

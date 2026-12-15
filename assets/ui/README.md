@@ -216,9 +216,10 @@ Runtime styles should import `runtime_fonts.css`, which selects the bundled Fira
 Sans asset. Bevy's minimal `default_font` does not cover the Unicode glyphs
 needed by many telemetry/status surfaces; do not depend on a host-installed font.
 
-HTML surface colors, spacing, and rounding are authored CSS custom-property
-defaults. `lunco-theme` remains the semantic theme source for egui/workbench
-consumers, but it does not overwrite HTML stylesheet variables every frame.
+Colors, spacing, radii and text sizes come from the application theme. Each
+surface root mounts with the theme variables (`--text-color`, `--space-panel`,
+`--font-body`, …) and follows theme changes, so stylesheets read them with
+`var()` and declare no color or size of their own for these roles.
 
 ## Reloading
 

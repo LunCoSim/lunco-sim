@@ -1,5 +1,4 @@
 @import "runtime_fonts.css";
-@import "runtime_theme.css";
 
 #lunica-schema-root {
   display: flex;
@@ -24,7 +23,7 @@
   column-gap: 20px;
   padding-bottom: 5px;
   border-bottom-width: 1px;
-  border-bottom-color: rgba(166, 173, 200, 0.24);
+  border-bottom-color: var(--button-border);
 }
 
 #lunica-schema-heading-copy {
@@ -93,9 +92,9 @@
   min-height: 31px;
   padding: 5px 7px;
   border-width: 1px;
-  border-color: rgba(127, 212, 255, 0.36);
+  border-color: var(--highlight-color);
   border-radius: 6px;
-  background-color: rgba(127, 212, 255, 0.08);
+  background-color: var(--highlight-color);
 }
 
 #schema-slot-0-0-title,
@@ -137,7 +136,7 @@
   row-gap: 3px;
   padding-top: 3px;
   border-top-width: 1px;
-  border-top-color: rgba(166, 173, 200, 0.2);
+  border-top-color: var(--button-border);
 }
 
 #lunica-schema-flow-lines {

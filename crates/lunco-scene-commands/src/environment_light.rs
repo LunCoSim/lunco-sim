@@ -13,7 +13,7 @@ use openusd_schemas::lux::tokens as lux;
 fn on_set_environment_light(
     trigger: On<SetEnvironmentLight>,
     active: Res<lunco_core::ActiveCommandId>,
-    pending: Res<lunco_api::executor::PendingApiRequest>,
+    pending: Res<lunco_core::PendingApiRequest>,
     mut commands: Commands,
 ) {
     let cmd = trigger.event().clone();
@@ -54,7 +54,7 @@ fn on_set_environment_light(
 register_commands!(on_set_environment_light);
 
 pub(crate) fn install(app: &mut App) {
-    use lunco_api::executor::DeferredCommandAppExt;
+    use lunco_core::DeferredCommandAppExt;
     register_all_commands(app);
     app.register_deferred_command::<SetEnvironmentLight>();
 }

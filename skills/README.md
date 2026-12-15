@@ -103,7 +103,7 @@ parse check into runtime evidence.
 | [**test-via-api**](test-via-api/SKILL.md) | Verify a change end-to-end via the API instead of asking the user to click |
 | [**author-rhai-tests**](author-rhai-tests/SKILL.md) | Put behavioral and asset-backed tests in Rhai and run them through production |
 | [**debug-ui-interactions**](debug-ui-interactions/SKILL.md) | Reproduce and verify headful UI workflows with typed native key and pointer events |
-| [**validate-assets**](validate-assets/SKILL.md) | Pre-flight a `.mo`/`.usda`/`.sysml`/`.kerml`/`.wesl`/`.rhai` or an entire Twin namespace — does it parse, resolve, and lint correctly? — in seconds; plus `ValidateSysml`/`RunLint` for Twin and loaded-scene checks |
+| [**validate-assets**](validate-assets/SKILL.md) | Pre-flight a `.mo`/`.usda`/`.sysml`/`.kerml`/`.wesl`/`.rhai`/runtime UI `.css` or an entire Twin namespace — does it parse, resolve, and lint correctly? — in seconds; plus `ValidateSysml`/`RunLint` for Twin and loaded-scene checks |
 | [**performance-profiling**](performance-profiling/SKILL.md) | Diagnose FPS, physics timing, periodic stalls, Builder/View differences, and Tracy evidence without reducing quality or changing BigSpace/substeps |
 
 ## Extend the engine

@@ -24,9 +24,14 @@ fn main() -> lunco_luncosim_core::AppExit {
     lunco_updater::initialize_velopack();
 
     #[cfg(not(target_family = "wasm"))]
+    if lunco_luncosim_core::print_version_if_requested() {
+        return lunco_luncosim_core::AppExit::Success;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     if std::env::args()
         .skip(1)
-        .any(|a| a == "test" || a == "test-component")
+        .any(|a| a == "test" || a == "test-component" || a == "test-twin")
     {
         std::process::exit(lunco_scene_runner::run() as i32);
     }
@@ -58,24 +63,13 @@ fn main() -> lunco_luncosim_core::AppExit {
             // The app is intentionally not constructed for pre-flight. Resolve
             // the same authored application policy manifest used at startup,
             // but keep its derived registry local to this one-shot command.
-            let hooks = lunco_hooks::HookRegistry::default();
-            let mut policy_registry =
-                lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry::new(hooks.clone());
-            let report = lunco_scripting_rhai_world::policy::load_application_policies(
-                &mut policy_registry,
-                None,
-            );
-            if let Some(error) = report.error {
-                eprintln!("--validate cannot load application policies: {error}");
-                std::process::exit(1);
-            }
-            if !report.failed.is_empty() {
-                eprintln!(
-                    "--validate cannot load application policies: {}",
-                    report.failed.join("; ")
-                );
-                std::process::exit(1);
-            }
+            let hooks = match lunco_scripting_rhai_world::policy::load_preflight_hooks() {
+                Ok(hooks) => hooks,
+                Err(error) => {
+                    eprintln!("--validate cannot load application policies: {error}");
+                    std::process::exit(1);
+                }
+            };
             std::process::exit(lunco_scene_validation::validate::run_cli(&hooks, &paths));
         }
     }

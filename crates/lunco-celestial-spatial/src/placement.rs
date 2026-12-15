@@ -15,9 +15,12 @@
 //!
 //! **Bound entities**: prims with a [`GeodeticAnchor`] (ground stations) or a
 //! [`KeplerOrbit`] (satellites) are re-parented onto their body's rotating
-//! grid and positioned each epoch tick — body-fixed coordinates for anchors
-//! (the grid's spin carries them), inverse-rotated inertial coordinates for
-//! orbits. Without a matching grid (no solar hierarchy) they are hidden;
+//! grid. Anchors are placed when the celestial cadence opens, in body-fixed
+//! coordinates the grid's spin carries. Orbiting prims are placed every frame,
+//! in inertial coordinates inverse-rotated by the spin the grid actually has:
+//! a LEO vessel travels about 1.3 km per 0.01° of orbit, so placing it only
+//! when the angular error budget opens would make it, and every camera near
+//! it, jump. Without a matching grid (no solar hierarchy) they are hidden;
 //! comms math is unaffected either way.
 
 use bevy::math::{DQuat, DVec3};
@@ -27,8 +30,7 @@ use big_space::prelude::{CellCoord, Grid};
 use lunco_time::CelestialTime;
 
 use lunco_celestial::geo::{
-    GeodeticAnchor, LocalTangentFrame, SiteAnchor, body_rotation, equatorial_frame,
-    geodetic_to_body_fixed,
+    GeodeticAnchor, LocalTangentFrame, SiteAnchor, equatorial_frame, geodetic_to_body_fixed,
 };
 use lunco_celestial::kepler::KeplerOrbit;
 use lunco_celestial::{CelestialBody, CelestialBodyRegistry, ReferenceFrame};
@@ -294,24 +296,22 @@ pub fn orbital_pin_scene_visibility(
     }
 }
 
-/// Place `GeodeticAnchor`/`KeplerOrbit` prims on their body's rotating grid;
-/// hide them when no matching grid exists. The site-anchor root is the scene
-/// itself and is never moved.
+/// Place `GeodeticAnchor` prims on their body's rotating grid; hide them when
+/// no matching grid exists. The site-anchor root is the scene itself and is
+/// never moved. An anchor takes precedence over an orbit on the same prim.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn place_celestial_bound_entities(
-    celestial_time: Res<CelestialTime>,
     registry: Res<CelestialBodyRegistry>,
     frame_index: Res<ReferenceFrameIndex>,
     q_grids: Query<&Grid>,
     mut q_bound: Query<
         (
             Entity,
-            Option<&GeodeticAnchor>,
-            Option<&KeplerOrbit>,
+            &GeodeticAnchor,
+            Option<&ChildOf>,
             Option<&mut Visibility>,
         ),
         (
-            Or<(With<GeodeticAnchor>, With<KeplerOrbit>)>,
             Without<SiteAnchor>,
             // A terrain's anchor attributes describe the DEM's georeference;
             // they do not place the terrain entity as a second body-fixed
@@ -336,17 +336,10 @@ pub fn place_celestial_bound_entities(
     >,
     mut commands: Commands,
 ) {
-    if q_bound.is_empty() {
-        return;
-    }
-    let jd = celestial_time.epoch_jd;
     // Temporal cadence is owned by `cadence::tracked_needs_solve` at the
-    // registration boundary. A second Local epoch gate here used to place
-    // bound entities at a different cadence from the body frames.
-
-    for (entity, anchor, orbit, visibility) in q_bound.iter_mut() {
-        let body = anchor.map(|a| a.body).or_else(|| orbit.map(|o| o.body));
-        let Some(body) = body else { continue };
+    // registration boundary, shared with the body frames.
+    for (entity, anchor, parent, visibility) in q_bound.iter_mut() {
+        let body = anchor.body;
         let Some(desc) = registry.get(body) else {
             continue;
         };
@@ -368,36 +361,156 @@ pub fn place_celestial_bound_entities(
             continue;
         };
 
-        // Grid-local pose. The body grids ROTATE (body_rotation_system):
-        // anchors are body-fixed (constant in the grid), orbits are inertial
-        // (inverse-rotated into the grid).
-        let (local, rotation) = if let Some(anchor) = anchor {
-            let p = geodetic_to_body_fixed(&anchor.geodetic, desc.radius_m);
-            let up = p.normalize_or_zero();
-            (p, DQuat::from_rotation_arc(DVec3::Y, up).as_quat())
-        } else if let Some(orbit) = orbit {
-            // Elements are referenced to the body's EQUATOR (`kepler.rs`), so
-            // lift them out of the orbit frame with `equatorial_frame` before
-            // cancelling the body's spin. Without that lift the two rotations
-            // collapsed (`R⁻¹·p` rendered through the grid's `R` gives back
-            // `p`) and inclination silently ended up measured about the
-            // ECLIPTIC pole — 23.4° off Earth's, ±23.4° of ground-track error.
-            let p_orbit = orbit.elements.position_bevy_m(desc.gm, jd);
-            let p_inertial = equatorial_frame(desc, jd) * p_orbit;
-            (
-                body_rotation(desc, jd).inverse() * p_inertial,
-                Quat::IDENTITY,
-            )
-        } else {
+        // Grid-local pose: anchors are body-fixed, constant in the rotating
+        // grid.
+        let local = geodetic_to_body_fixed(&anchor.geodetic, desc.radius_m);
+        let rotation = DQuat::from_rotation_arc(DVec3::Y, local.normalize_or_zero()).as_quat();
+        attach_to_body_grid(
+            entity,
+            parent.map(ChildOf::parent),
+            grid_entity,
+            grid,
+            local,
+            rotation,
+            visibility,
+            &q_children,
+            &q_spatial,
+            &mut commands,
+        );
+    }
+}
+
+/// Place `KeplerOrbit` prims on their body's rotating grid every frame, and
+/// hide them when no matching grid exists.
+///
+/// The inertial position is taken at the live epoch and expressed in the grid
+/// through the spin the grid actually has. The grid is re-posed only when the
+/// celestial cadence opens; using its applied rotation rather than
+/// `body_rotation(jd)` keeps the vessel exact in the inertial frame between
+/// solves, so a camera following it sees smooth motion while the surface below
+/// stays within the angular error budget. A prim already on its grid is moved
+/// in place, without re-parenting.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn place_orbiting_entities(
+    celestial_time: Res<CelestialTime>,
+    registry: Res<CelestialBodyRegistry>,
+    frame_index: Res<ReferenceFrameIndex>,
+    q_grids: Query<(&Grid, &Transform)>,
+    mut q_orbiting: Query<
+        (
+            Entity,
+            &KeplerOrbit,
+            Option<&ChildOf>,
+            Option<&mut CellCoord>,
+            Option<&mut Transform>,
+            Option<&mut Visibility>,
+        ),
+        (Without<SiteAnchor>, Without<GeodeticAnchor>, Without<Grid>),
+    >,
+    q_children: Query<&Children>,
+    q_spatial: Query<
+        (),
+        (
+            With<Transform>,
+            With<GlobalTransform>,
+            Without<CellCoord>,
+            Without<Grid>,
+        ),
+    >,
+    mut commands: Commands,
+) {
+    let jd = celestial_time.epoch_jd;
+    for (entity, orbit, parent, cell, transform, mut visibility) in q_orbiting.iter_mut() {
+        let Some(desc) = registry.get(orbit.body) else {
             continue;
         };
+        let Some(grid_entity) = frame_index.resolve(ReferenceFrame::BodyFixed { body: orbit.body })
+        else {
+            if let Some(vis) = visibility.as_deref_mut() {
+                if *vis != Visibility::Hidden {
+                    *vis = Visibility::Hidden;
+                }
+            }
+            continue;
+        };
+        let Ok((grid, grid_transform)) = q_grids.get(grid_entity) else {
+            error_once!(
+                "[celestial] resolved body-fixed frame {:?} is not a Grid",
+                grid_entity
+            );
+            continue;
+        };
+        // Elements are referenced to the body's EQUATOR (`kepler.rs`), so lift
+        // them out of the orbit frame with `equatorial_frame` before cancelling
+        // the body's spin; without the lift, inclination would be measured
+        // about the ecliptic pole, ±23.4° of ground-track error on Earth.
+        let p_orbit = orbit.elements.position_bevy_m(&desc.central_gravity(), jd);
+        let p_inertial = equatorial_frame(desc, jd) * p_orbit;
+        let local = grid_transform.rotation.as_dquat().inverse() * p_inertial;
+        match (parent, cell, transform) {
+            (Some(parent), Some(mut cell), Some(mut transform))
+                if parent.parent() == grid_entity =>
+            {
+                let (new_cell, new_translation) = grid.translation_to_grid(local);
+                if *cell != new_cell {
+                    *cell = new_cell;
+                }
+                if transform.translation != new_translation {
+                    transform.translation = new_translation;
+                }
+            }
+            _ => attach_to_body_grid(
+                entity,
+                parent.map(ChildOf::parent),
+                grid_entity,
+                grid,
+                local,
+                Quat::IDENTITY,
+                visibility,
+                &q_children,
+                &q_spatial,
+                &mut commands,
+            ),
+        }
+    }
+}
 
+/// Re-parent a bound prim onto its body grid at a grid-local position and make
+/// it visible. The first move records the prim's authored parent as its
+/// [`lunco_core::SceneParent`], so scene commands still reach it on the grid.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn attach_to_body_grid(
+    entity: Entity,
+    previous_parent: Option<Entity>,
+    grid_entity: Entity,
+    grid: &Grid,
+    local: DVec3,
+    rotation: Quat,
+    visibility: Option<Mut<Visibility>>,
+    q_children: &Query<&Children>,
+    q_spatial: &Query<
+        (),
+        (
+            With<Transform>,
+            With<GlobalTransform>,
+            Without<CellCoord>,
+            Without<Grid>,
+        ),
+    >,
+    commands: &mut Commands,
+) {
+    {
         let (new_cell, new_translation) = grid.translation_to_grid(local);
         commands
             .entity(entity)
             .try_insert(lunco_spatial::GridAnchor);
+        if let Some(parent) = previous_parent.filter(|parent| *parent != grid_entity) {
+            commands
+                .entity(entity)
+                .try_insert_if_new(lunco_core::SceneParent(parent));
+        }
         lunco_spatial::attach::migrate_to_grid(
-            &mut commands,
+            commands,
             entity,
             grid_entity,
             new_cell,
@@ -420,7 +533,7 @@ pub fn place_celestial_bound_entities(
         // spacecraft/link-beam spawn paths hit and fix the same way
         // (trajectories.rs, celestial_views.rs, link_beams.rs): explicitly stamp the
         // marker on every spatial descendant here.
-        stamp_low_precision_roots(entity, &q_children, &q_spatial, &mut commands);
+        stamp_low_precision_roots(entity, q_children, q_spatial, commands);
         if let Some(mut vis) = visibility {
             if *vis != Visibility::Inherited {
                 *vis = Visibility::Inherited;

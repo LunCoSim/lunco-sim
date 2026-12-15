@@ -218,6 +218,14 @@ when several documents can mount the same authored path. Generic `MoveEntity`
 persistence resolves the write document from the moved entity's stage, not the
 active editor tab.
 
+A primary drag on the main 3D view becomes `scene_interaction::on_drag` once it
+travels 6 logical px, and its release is not a click. Drive one with
+`input_pointer_press`, two or more `input_pointer_move` steps and
+`input_pointer_release`, each in its own input frame; hold a modifier key
+around the whole gesture for Shift extend or Ctrl remove. In the simulation
+perspective a plain click possesses or activates, so prove "a drag is not a
+click" with a Shift gesture, as `assets/scenarios/tests/box_select.rhai` does.
+
 Scene `PointerMove` and `PointerEnter` observers may collect raw hits, but
 the viewport must dispatch movement only for a document with an active typed
 `SetScenePointerMoveHook` subscription. Supply a caller-owned `interaction_id`
@@ -356,6 +364,13 @@ UI tool queue independently of simulation readiness. Verify menus and document
 controls while a scene is waiting for required data, and reject callbacks after
 their exact provider, Twin or scene target retires.
 
+Find, press and type into runtime controls by element id or label with
+`InspectRuntimeUiNodes`, `PressRuntimeUiNode` and `TypeRuntimeUiNode`; they
+send real pointer and key input at the control's centre and refuse a control
+that is `not-found`, `ambiguous`, `hidden`, `disabled` or `unreachable`. The
+inspection's `issues` list clipped text, overlapping controls and controls
+outside the window. See [`test-via-api`](../test-via-api/SKILL.md#drive-runtime-ui-by-element-id-or-label).
+
 ## Modelica diagram source identity
 
 When verifying diagrams that reuse a qualified class name, keep both documents
@@ -378,7 +393,13 @@ windowed test. For native presentation timing on Linux, use the GPU-backed
 Wayland output in the [performance driver](../../scripts/perf/README.md).
 For X11 UI interaction, start `xvfb-run -a` with inherited `DISPLAY`,
 `WAYLAND_DISPLAY`, and `WAYLAND_SOCKET` cleared so the test uses the private
-X11 server. Verify the window rendered there. Use the headless runner for
+X11 server. Verify the window rendered there. On a Wayland desktop without
+Xvfb, a non-rootless `Xwayland :<free display> -geometry 2600x1500` is a
+private X server with no window manager, shown as one window on the desktop:
+run the app or `scripts/run_editor_scene_tests.sh` with `DISPLAY` set to it and
+`WAYLAND_DISPLAY`/`WAYLAND_SOCKET` cleared, and stop that Xwayland process
+afterwards. Use it whenever a test sets the window size: a tiling or
+maximizing compositor ignores `SetWindowSize`. Use the headless runner for
 checks that do not require a window. If graphical isolation is unavailable,
 report the limitation before attempting a shared-desktop launch.
 

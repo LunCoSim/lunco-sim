@@ -61,9 +61,7 @@ pub mod prelude {
     pub use crate::diagrams::{ChartSeries, time_series_plot};
     pub use crate::widget;
     pub use bevy_egui::egui;
-    pub use lunco_theme::{
-        Theme, ThemeApplySet, ThemeMode, ThemePlugin, TypographyRole, TypographyScale,
-    };
+    pub use lunco_theme::{Theme, ThemeApplySet, ThemePlugin, TypographyRole, TypographyScale};
 }
 
 /// Minimal plugin that initializes LunCoSim-specific UI resources.

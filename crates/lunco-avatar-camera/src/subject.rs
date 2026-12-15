@@ -27,6 +27,62 @@ use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment};
 use lunco_environment::GravityBody;
 use lunco_spatial::attach::{migrate_to_grid, migrate_to_grid_local_pose};
 
+/// Radius of the subject the default follow framings were tuned for: a rover
+/// a few metres across. A subject's own bounding radius scales its framing.
+const REFERENCE_SUBJECT_RADIUS_M: f64 = 2.0;
+/// The framing scale stays within these bounds, so a sub-centimetre part or
+/// a kilometre-long structure still gets a usable boom.
+const SUBJECT_FRAMING_SCALE: (f64, f64) = (0.05, 50.0);
+
+/// Reads a subject's rendered bounds to size its follow framing.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct SubjectBounds<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    bounds: Query<
+        'w,
+        's,
+        (
+            &'static bevy::camera::primitives::Aabb,
+            &'static GlobalTransform,
+        ),
+    >,
+    transforms: Query<'w, 's, &'static GlobalTransform>,
+}
+
+impl SubjectBounds<'_, '_> {
+    /// Bounding radius of the subject's meshes about its origin, or `None`
+    /// before any of them has bounds (a subject with no visual has no size).
+    fn radius_m(&self, subject: Entity) -> Option<f64> {
+        let origin = self.transforms.get(subject).ok()?.affine();
+        let to_subject = origin.inverse();
+        let mut radius: Option<f64> = None;
+        let mut stack = vec![subject];
+        while let Some(entity) = stack.pop() {
+            if let Ok((aabb, global)) = self.bounds.get(entity) {
+                let local = to_subject * global.affine();
+                let center = local.transform_point3a(aabb.center);
+                let half = local.matrix3.abs() * aabb.half_extents;
+                let extent = f64::from(center.length() + half.length());
+                if extent.is_finite() {
+                    radius = Some(radius.map_or(extent, |r: f64| r.max(extent)));
+                }
+            }
+            if let Ok(children) = self.children.get(entity) {
+                stack.extend(children.iter());
+            }
+        }
+        radius.filter(|r| *r > 0.0)
+    }
+
+    /// Framing scale relative to the reference rover-sized subject.
+    fn framing_scale(&self, subject: Entity) -> f64 {
+        self.radius_m(subject).map_or(1.0, |radius| {
+            (radius / REFERENCE_SUBJECT_RADIUS_M)
+                .clamp(SUBJECT_FRAMING_SCALE.0, SUBJECT_FRAMING_SCALE.1)
+        })
+    }
+}
+
 /// A target that has an authored control profile or a Modelica actuation
 /// backend has a meaningful heading for the default camera policy.
 type Controllable = bevy::prelude::Or<(
@@ -131,6 +187,7 @@ fn apply_subject_camera(
     track_heading: bool,
     target_gravity: Option<GravityBody>,
     clear_control: bool,
+    framing_scale: f64,
     q_grids: &Query<&Grid>,
     q_parents: &Query<&ChildOf>,
     q_spatial: &Query<(Option<&CellCoord>, &Transform), Without<Embodiment>>,
@@ -151,7 +208,10 @@ fn apply_subject_camera(
         CameraFollow::Chase => (25.0, 3.0, -0.25),
         CameraFollow::Heading => (15.0, 2.0, -0.25),
     };
-    let vertical_offset = focus_height.map_or(vertical_offset, |height| height.0);
+    let distance = distance * framing_scale;
+    let vertical_offset =
+        focus_height.map_or(vertical_offset * framing_scale as f32, |height| height.0);
+    let zoom_range_m = lunco_camera_core::DEFAULT_FOLLOW_ZOOM_RANGE_M.map(|m| m * framing_scale);
     let surface_frame = target_gravity.and_then(|gravity| {
         surface_target_frame(
             target_position,
@@ -226,6 +286,7 @@ fn apply_subject_camera(
                 CameraFollow::Chase => FollowAttitude::FullAttitude,
                 CameraFollow::Heading => FollowAttitude::Heading,
             },
+            zoom_range_m,
         });
     if matches!(follow, CameraFollow::Heading) {
         if let Some(gravity) = target_gravity {
@@ -276,6 +337,7 @@ pub(crate) fn on_bind_camera_target(
         Controllable,
     >,
     q_gravity: Query<&GravityBody>,
+    bounds: SubjectBounds,
     mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
 ) {
     let request = trigger.event();
@@ -328,6 +390,7 @@ pub(crate) fn on_bind_camera_target(
         track_heading,
         target_gravity,
         false,
+        bounds.framing_scale(request.target),
         &q_grids,
         &q_parents,
         &q_spatial,
@@ -375,6 +438,7 @@ pub(crate) fn on_follow_command(
     q_spatial: Query<(Option<&CellCoord>, &Transform), Without<Embodiment>>,
     q_target: Query<(Option<&CameraFollow>, Option<&CameraFollowHeight>), Controllable>,
     q_gravity: Query<&GravityBody>,
+    bounds: SubjectBounds,
     local_avatar: Option<Res<lunco_embodiment_core::roles::TheLocalEmbodiment>>,
     mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
 ) {
@@ -425,6 +489,7 @@ pub(crate) fn on_follow_command(
         track_heading,
         target_gravity,
         true,
+        bounds.framing_scale(cmd.target),
         &q_grids,
         &q_parents,
         &q_spatial,

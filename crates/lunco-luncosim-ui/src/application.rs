@@ -320,6 +320,7 @@ USAGE:
 
 FLAGS:
     -h, --help           Print this help and exit.
+    -V, --version        Print the version and build identity and exit.
         --no-ui          Run headless (no window). Also via LUNCO_NO_UI=1.
         --api [PORT]     Serve the HTTP command API (default {api}). NOT implied
                          by --no-ui: without this flag there is no API port.
@@ -331,9 +332,10 @@ FLAGS:
         --load-default-scene     Enable automatic default-scene loading for this run.
         --no-load-default-scene  Disable automatic default-scene loading for this run.
         --window-pos SPEC  Place the OS window, e.g. 1920x1080+0+0.
-        --validate PATH…   Pre-flight-check asset files (.mo/.usda/.sysml/.kerml/.wesl/.rhai):
-                         parse-only, no window/GPU/app. Prints a report and
-                         exits 0 (all ok) or 1 (any failed).
+        --validate PATH…   Pre-flight-check asset files (.mo/.usda/.sysml/.kerml/.wesl/.rhai)
+                         or a Twin folder (its namespaces and every loadable
+                         scene): parse-only, no window/GPU/app. Prints a report
+                         and exits 0 (all ok) or 1 (any failed).
 
 RECORDING:
         --record-offline <dir|out.mp4>
@@ -572,6 +574,9 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
     GuiOptions::install_recording(record_preset, recording, record_limit, &mut app);
 
     if !offscreen {
+        crate::viewport_readiness::install(&mut app);
+        #[cfg(feature = "package-icons")]
+        app.insert_resource(crate::WindowIconBytes(crate::window_icon_bytes()));
         app.add_plugins(crate::LunCoSimUiPlugin {
             config: crate::LunCoSimUiConfig {
                 product_version: lunco_luncosim_core::PRODUCT_VERSION,

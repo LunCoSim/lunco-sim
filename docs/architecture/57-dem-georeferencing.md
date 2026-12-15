@@ -235,3 +235,24 @@ product value under each, or `()` where masked or outside the crop. The
 product is a pure function of the pinned source bytes and the request, so a
 replay over the same cached datasets reproduces it without a network.
 The production gate is `assets/scenes/tests/terrain_imagery/terrain_imagery_runtime.usda`.
+
+### Imagery on a prim, without a DEM
+
+The same request with a `target` drapes the product on that prim instead of the
+terrains: a flat field plane or authored ground, in a scene with one site
+anchor. The target is a mesh, or a prim with one generated mesh child. It
+carries a shader material that declares the overlay layer, as
+`terrain_layered.wesl` does. Its texture coordinates must be a planar map of
+its footprint. The owner fits an affine map from the mesh's UVs to site
+positions and refuses the target unless that map reproduces every vertex. It
+then places each texel centre on the body through the site's tangent frame,
+the conversion `site_geolocation` uses. It samples the whole decoded bands
+there through `lunco_geotiff::GeoRaster`. A spherical source must share the
+site body's sphere, and a WGS84 source needs a site on Earth. Products, masks
+and colours are those of the terrain drape. The drape replaces the prim look's
+overlay texture and weight. Clearing it, or loading a newer request, restores
+the overlay the look carried before. A look its owner rewrites under a drape is
+captured again. In the `TerrainImagery` query a prim entry has `prim: true`,
+`overlay` (whether its look shows the drape) and its `entity`. Its `points` are
+site-frame `[x, z]`. A target that is not drapeable reports `failed` with the
+reason. The gate is `assets/scenes/tests/prim_imagery.usda`.

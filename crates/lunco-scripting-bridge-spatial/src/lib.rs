@@ -90,6 +90,75 @@ pub fn geolocation(gid: u64) -> Option<lunco_celestial::Geodetic> {
     .flatten()
 }
 
+/// The site frame of a surface scene: the `SiteAnchor` geodetic, its body and
+/// that body's radius. Script conversions between site positions and
+/// latitude/longitude read it once and convert any number of points in pure
+/// math, through the same tangent frame as `geolocation`, so a point and an
+/// entity standing on it agree. `None` unless the scene has exactly one
+/// `SiteAnchor` on a body in the registry.
+#[derive(Clone, Debug)]
+pub struct SiteFrame {
+    /// NAIF id of the body.
+    pub body_id: i32,
+    /// The body's name in the registry.
+    pub body_name: String,
+    /// The body's mean radius, metres.
+    pub radius_m: f64,
+    /// Where the site origin lies on the body.
+    pub anchor: lunco_celestial::Geodetic,
+}
+
+impl SiteFrame {
+    fn tangent(&self) -> lunco_celestial::LocalTangentFrame {
+        lunco_celestial::LocalTangentFrame::body_fixed(&self.anchor, self.radius_m)
+    }
+
+    /// Latitude, longitude and height of a site-frame position.
+    pub fn geodetic_of(&self, position: DVec3) -> lunco_celestial::Geodetic {
+        lunco_celestial::body_fixed_to_geodetic(self.tangent().to_frame(position), self.radius_m)
+    }
+
+    /// Site-frame position of a point on the body; the exact inverse of
+    /// [`Self::geodetic_of`].
+    pub fn position_of(&self, geodetic: &lunco_celestial::Geodetic) -> DVec3 {
+        self.tangent()
+            .from_frame(lunco_celestial::geodetic_to_body_fixed(
+                geodetic,
+                self.radius_m,
+            ))
+    }
+}
+
+/// The scene's [`SiteFrame`], read once.
+pub fn site_frame() -> Option<SiteFrame> {
+    with_world(|world| world.run_system_cached(read_site_frame).ok().flatten()).flatten()
+}
+
+fn read_site_frame(
+    q_site: Query<&lunco_celestial::GeodeticAnchor, With<lunco_celestial::SiteAnchor>>,
+    bodies: Res<lunco_celestial::CelestialBodyRegistry>,
+) -> Option<SiteFrame> {
+    let anchor = q_site.single().ok()?;
+    let body = bodies.get(anchor.body)?;
+    Some(SiteFrame {
+        body_id: body.ephemeris_id,
+        body_name: body.name.clone(),
+        radius_m: body.radius_m,
+        anchor: anchor.geodetic,
+    })
+}
+
+/// The bodies of the celestial registry, in registry order.
+pub fn celestial_bodies() -> Vec<lunco_celestial::BodyDescriptor> {
+    with_world(|world| {
+        world
+            .get_resource::<lunco_celestial::CelestialBodyRegistry>()
+            .map(|registry| registry.bodies.clone())
+    })
+    .flatten()
+    .unwrap_or_default()
+}
+
 fn read_geolocation(
     In(entity): In<Entity>,
     q_parents: Query<&ChildOf>,

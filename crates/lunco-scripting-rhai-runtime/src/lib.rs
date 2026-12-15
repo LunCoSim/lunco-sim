@@ -9,7 +9,7 @@
 #[cfg(feature = "rhai")]
 use bevy::prelude::*;
 #[cfg(feature = "rhai")]
-use lunco_api::executor::DeferredCommandAppExt;
+use lunco_core::DeferredCommandAppExt;
 
 #[cfg(feature = "rhai")]
 pub mod commands;
@@ -52,6 +52,7 @@ impl Plugin for LunCoScriptingRhaiRuntimePlugin {
             app.add_plugins(lunco_scripting_rhai_world::source_asset::RhaiSourceAssetPlugin);
         }
         lunco_scripting_rhai_world::mission_progress::install(app);
+        lunco_scripting_rhai_world::http::install(app);
         lunco_scripting_rhai_world::public_state::install(app);
         app.add_plugins(lunco_scripting_rhai_world::policy::ApplicationPolicyPlugin);
         let tools = app

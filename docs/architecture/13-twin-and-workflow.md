@@ -408,6 +408,145 @@ with `setting_default`; the shipped camera-status surface declares `true`.
 Twin settings are authored in `twin.toml`; user-global preferences are stored
 in `<OS config dir>/lunco/settings.json` (or `LUNCOSIM_CONFIG/settings.json`).
 
+#### Starters
+
+`CreateTwin { starter }` copies a folder under `assets/starters/` into the new
+Twin instead of writing a bare manifest. The copy refuses, before writing
+anything, when the target already has any of the starter's files. It then
+rewrites the copied `twin.toml`: this Twin's name, a new uuid, and the
+`[requires]` versions below. Everything else (scenes, verification cases,
+dashboard) is the starter's own content; the engine lists starter folders for
+**File → New** and never names their files. A starter's `twin.toml` must
+declare `[verification]` cases that pass under `luncosim test-twin`, including
+a negative case. `assets/starters/tank/` is the shipped starter.
+
+#### Sharing a Twin
+
+**File ▸ Export Twin…** (API: `ExportTwin { path, replace }`) packs the active
+Twin into one `.zip`. The archive holds the Twin folder under its own name, so
+unpacking it gives a folder that **File ▸ Open Twin** opens. Two things stay
+out: dot entries (`.lunco` local state, `.git`, `.env`, …) and every path the
+Twin's `.gitignore` lists. Keep credentials and private data in one of those.
+The archived `twin.toml` is the author's text with any missing `[requires]`
+versions of the running engine added. An existing file is overwritten only
+with `replace` (the save picker sets it after confirming). Packing runs on
+the I/O pool. A finished export raises `twin.exported` (`twin`, `path`,
+`included`, `excluded`, `notice`) and shows in Recent Events; a failure is a
+`TWIN_EXPORT_FAILED` warning.
+
+#### Required component versions
+
+`[requires]` names the lowest version of each component the Twin needs, as
+SemVer: `engine` for the LunCoSim build, `modelica.<Library>` for a bundled
+Modelica library.
+
+```toml
+[requires]
+engine = "0.6.0"
+"modelica.LunCo" = "1.0.0"
+```
+
+Owners publish what this build provides in
+`lunco_workspace::requirements_check::ComponentVersions`: the application
+publishes `engine` from its stamped product version, and the Modelica source
+roots publish `modelica.<Package>` from the `version` annotation of each
+bundled package's `package.mo`, read off the main thread at startup. Once all
+owners have published, `lunco_workspace::requirements_check` checks every
+open Twin (rules in `lunco_twin::check_twin_requirements`):
+
+- an older version is `twin-requirement-unmet` ("needs X or newer; this build
+  has Y");
+- a newer version with another major version is also
+  `twin-requirement-unmet` (its interface may differ);
+- a component this build does not provide is `twin-requirement-unknown`, and a
+  value that is not SemVer is `twin-requirement-invalid`.
+
+The Twin still opens; findings are warnings in Recent Events
+(`TWIN_REQUIREMENT_UNMET`) and in `GetDiagnostics` under the
+`twin-requirements` producer. A Twin without `[requires]` is not checked.
+`CreateTwin` writes the versions of every published component. The gate is
+`assets/scenarios/tests/twin_requirements_check.rhai`.
+
+Both this check and the settings check below report through
+`lunco_workspace::twin_findings::TwinFindings`, which raises a finding once in
+Recent Events, raises it again after a scene change clears that history, and
+keeps it in `GetDiagnostics` while it stands.
+
+#### Network hosts
+
+`[network]` lists the hosts the Twin's scripts may reach, as bare lower-case
+host names:
+
+```toml
+[network]
+fetch_hosts = ["api.open-meteo.com"]     # WatchJson
+page_hosts = ["www.openstreetmap.org"]   # OpenWebPage
+```
+
+`lunco_twin::TwinManifest::allow_network_url` is the one rule: a URL is
+allowed only when it is `https` and its host equals a declared host exactly;
+redirects are not followed. `lunco-hardware` applies it to `WatchJson` and
+`OpenWebPage`. Rhai `http_request` is not limited to these hosts: a Twin
+script may call any http or https URL (see the scripting guide). A Twin script is held to its own Twin's list; any other caller (the
+API, an application script) to the active Twin's; with no open Twin nothing is
+reachable. A rejection names the host and the list it is missing from. When a
+Twin opens, Recent Events lists its declared hosts (source `Twin network`),
+again after a scene change clears that history. An entry that is not a host
+name is ignored and reported as `twin-network-host-invalid`. There is no
+engine default and no environment override. A bearer token for
+`http_request` never comes from the Twin: the user's `http_credentials`
+settings section maps a host to the environment variable holding its token.
+The gate is
+`assets/scenarios/tests/twin_network_hosts.rhai`.
+
+#### Known keys and the settings check
+
+An engine owner declares each `[settings]` key it reads with
+`lunco_twin::declare_twin_setting!` (key, type, owner, description); the
+registry is `lunco_twin::declared_twin_settings()`. Keys whose names come from
+Twin data are published by the owner that reads the data: the runtime UI
+publishes each manifest's surface and page `setting` (boolean) and workspace
+`selection_setting` (text) keys in
+`lunco_workspace::settings_check::TwinSettingDeclarations`.
+
+`lunco_workspace::settings_check` checks every open Twin once those owners
+have published for it, and again when the manifest changes:
+
+- a known key with a value of another type is reported as
+  `twin-setting-wrong-type`, naming the key and the expected type;
+- a namespace (the text before the first `.`) belongs to the engine when an
+  owner declares a key in it and no Twin data names a key in it. An undeclared
+  key there is reported as `twin-setting-unknown`, with the closest declared
+  key when one is within two edits. Namespaces no owner declares, and `ui`,
+  which runtime UI manifests share, belong to the Twin: its scripts read keys
+  there by names no check can enumerate, so undeclared keys there are not
+  reported. The headless runtime has no runtime UI, so it reports wrong types
+  only.
+
+Findings are raised in Recent Events (`TWIN_SETTINGS_INVALID`) and kept in
+`GetDiagnostics` under the `twin-settings` producer while the entry stays
+wrong. Nothing is held: the owner of the key ignores a wrong value as before.
+`SetTwinSetting` rejects a value of the wrong type for a declared key. The
+gate is `assets/scenarios/tests/twin_settings_check.rhai`.
+
+| Key | Type | Owner |
+|---|---|---|
+| `scene.load_default` | boolean | `lunco-workspace` |
+| `telemetry.max_channels` | integer | `lunco-workspace` |
+| `physics.finite_world_escape_guard` | boolean | `lunco-workspace` |
+| `avatar.allow_through_soil` | boolean | `lunco-avatar-policy` |
+| `usd.runtime_persistence` | boolean | `lunco-usd-core` |
+| `usd.editor_autosave` | boolean | `editor_workflow.rhai` (declared in `lunco-usd-core`) |
+| `assets.texture_decode_max_bytes` | integer | `lunco-assets` |
+| `celestial.globe_lod.max_resident_mesh_bytes` | integer | `lunco-luncosim-runtime` |
+| `render.backend` | text | `lunco-luncosim-ui` |
+| `render.samples_per_pixel` | integer | `lunco-luncosim-ui` |
+| `ui.lunar_map` | boolean | `lunco-luncosim-exposures` |
+| `ui.hide_app_tabs` | boolean | `lunco-workbench` |
+| `ui.status_bar` | boolean | `lunco-workbench` |
+
+A new engine key needs its declaration at the owner and a row here.
+
 #### Scoped settings
 
 A scoped setting has a system value in the user's `lunco/settings.json`, an

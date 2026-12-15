@@ -22,7 +22,7 @@ A full mission layers cleanly — never blur the layers:
 |---|---|---|
 | **Structure + wiring** ("what") | bodies, colliders, mass/inertia, joints, topology, program prims, port connections | **USD** (authored) |
 | **System intent + acceptance contract** | parts/ports/connections, requirements, satisfy/verify traceability | **SysML v2** (enabled by default in the production app/core/server) |
-| **Subsystem dynamics** ("how a part behaves") | thrust, propellant, battery, thermal, controllers | **Modelica / rhai** (cosim) |
+| **Subsystem dynamics** ("how a part behaves") | thrust, propellant, battery, thermal, controllers, step-by-step balances | **Modelica** (cosim); Rhai sets its inputs and sequences it |
 | **Substrate + behavior library** ("the laws") | solver, force/joint/port plumbing, parameterized wheel/suspension/friction | **Rust** (reusable, never bespoke) |
 
 > **Rust ships parameterized behaviors; it never hardcodes a vehicle.** A 6-wheel
@@ -33,8 +33,12 @@ A full mission layers cleanly — never blur the layers:
 colliders, contacts, joints. Modelica owns everything else that evolves: thermal,
 electrical, propulsion, structural. Modelica reaches physics through cosim ports,
 and may also carry GNC or flight-software math (an equation is an equation); what it
-must never become is a second physics engine. SysML owns requirement intent and
-traceability; Rhai observes the composed stage and emits the executable verdict.
+must never become is a second physics engine. A model that updates once a step,
+hour or day is still Modelica when it carries state or has units; Rhai chooses
+its inputs, sequences it and formats its outputs (see
+[Models of the simulated system are Modelica](../rust-rhai-modelica-boundary/SKILL.md#models-of-the-simulated-system-are-modelica)).
+SysML owns requirement intent and traceability; Rhai observes the composed stage
+and emits the executable verdict.
 Rhai is the default scenario backend. Python is optional and is not part of the
 normal Twin workflow.
 
@@ -92,7 +96,9 @@ query("ValidateTwin", #{path: "/work/rover-twin", policy: "error"});
 ```
 
 Retain the returned `operation_id` and poll `ValidateTwin` with only that ID.
-Read `ready.report`; `failed.diagnostic` is terminal. Mounted browser callers
+Read `ready.report`; `failed.diagnostic` is terminal. `report.scenes` holds
+the `ValidateAsset` report of every loadable scene, and a scene error fails the
+Twin report. Mounted browser callers
 use the current assigned `twin://<authority>` instead of a native folder. See
 [validate-assets](../validate-assets/SKILL.md#api--against-a-running-luncosim).
 

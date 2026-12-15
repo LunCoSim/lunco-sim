@@ -738,7 +738,10 @@ world time. This gate covers session construction; the first normal
 co-simulation step remains governed by the per-step barrier after activation.
 A terminal Modelica error also releases the preparation key, while the
 readiness owner keeps the failure visible as `program_failed` and applies its
-configured failed-participant action.
+configured failed-participant action. The item's label is
+`<program> failed: <reason>`. It is a settled failure, not an open wait, so the
+readiness deadline never reports it as an unclosed ticket or overrides the
+policy's action.
 This includes a USD program rejected before it has a `ModelicaModel`: its
 `SimComponent::Error` is already a terminal preparation fact. The USD readiness
 producer derives one ticket per program from the current solver or pre-solver
@@ -1692,7 +1695,12 @@ The whole-simulation guarantee remains open because:
    mass-property folds use that key order. Missing, duplicate, or empty keys
    raise a runtime fault and hold physics. The production
    `multi_rover_stress.rhai` gate compares selected states directly against
-   `scripts/tests/fixtures/deterministic-physics-reference.json`. The scene-test
+   the host platform's reference,
+   `scripts/tests/fixtures/deterministic-physics-reference-<os>-<arch>.json`
+   (`<os>-<arch>` as Rust's `std::env::consts` names it). Exact equality is a
+   same-platform promise, so each platform keeps its own reference captured by
+   `scripts/capture_deterministic_physics_reference.py`, which records the
+   platform in the provenance; a host without one fails the gate. The scene-test
    runner decodes that file into typed records at the
    `--determinism-reference PATH` process boundary and exposes one requested
    value through the existing Rhai query bridge. Rhai selects the profile from

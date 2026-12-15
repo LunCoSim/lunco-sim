@@ -1,0 +1,100 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "field-1",
+   "properties": {
+    "name": "North field",
+    "crop": "maize"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       20.401,
+       45.251
+      ],
+      [
+       20.404,
+       45.251
+      ],
+      [
+       20.404,
+       45.253
+      ],
+      [
+       20.401,
+       45.253
+      ],
+      [
+       20.401,
+       45.251
+      ]
+     ],
+     [
+      [
+       20.4015,
+       45.2515
+      ],
+      [
+       20.401999999999997,
+       45.2515
+      ],
+      [
+       20.401999999999997,
+       45.252
+      ],
+      [
+       20.4015,
+       45.252
+      ],
+      [
+       20.4015,
+       45.2515
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "well",
+   "properties": {
+    "name": "Well"
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     20.4,
+     45.25,
+     78.0
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "Track"
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      20.4,
+      45.25
+     ],
+     [
+      20.4,
+      45.251
+     ],
+     [
+      20.401,
+      45.251
+     ]
+    ]
+   }
+  }
+ ]
+}

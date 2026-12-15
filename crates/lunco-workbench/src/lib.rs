@@ -74,6 +74,7 @@ mod interface_scale;
 mod keybindings;
 mod layout_render;
 mod navigation;
+mod recent_events;
 mod render;
 mod resource_preview;
 mod session;
@@ -100,6 +101,7 @@ pub mod control_status;
 pub mod perspective_command;
 pub mod theme_command;
 pub use interface_scale::SetInterfaceScale;
+pub use recent_events::PostRecentEvent;
 
 /// Desired pixel widths for the side / right dock panes. Read each
 /// frame by [`WorkbenchLayout::enforce_fixed_widths`] which rewrites
@@ -979,6 +981,7 @@ impl Plugin for WorkbenchPlugin {
         authored_perspectives::install(app);
         navigation::install(app);
         keybindings::install(app);
+        recent_events::install(app);
         register_all_commands(app);
         app.register_panel(twin_settings::TwinSettingsPanel::default());
         drain_registered_panels(app.world_mut());

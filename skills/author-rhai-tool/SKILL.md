@@ -302,6 +302,10 @@ Tool dependencies use Rhai's normal import syntax and load when referenced:
 import "assembly_edit" as assembly_edit;
 ```
 
+A bare name like this resolves through the tool registry, so a Twin tool under
+`<twin>/tools/` imports an engine tool by name without copying it. A path import
+(`./helper`, `lunco://…`) always names a file.
+
 The registration command validates the candidate against the production Rhai
 engine (prelude, host verbs, asset imports, and current tool registry) before
 persistence. Missing tools and import cycles are reported as registration

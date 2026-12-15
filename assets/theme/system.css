@@ -1,0 +1,175 @@
+/*
+ * LunCoSim system theme (Catppuccin Mocha colors). This stylesheet declares
+ * every theme token; further stylesheets selected by the `ui.theme.select` policy
+ * layer on top of it. A Twin changes colors with `theme.css` in its root.
+ *
+ * Values: hex, rgb() or named colors, var(--token) and
+ * color-mix(in srgb, <color> <percent>%, <color>). Sizes are `px`.
+ */
+:root {
+  /* Palette */
+  --palette-rosewater: #f5e0dc;
+  --palette-flamingo: #f2cdcd;
+  --palette-pink: #f5c2e7;
+  --palette-mauve: #cba6f7;
+  --palette-red: #f38ba8;
+  --palette-maroon: #eba0ac;
+  --palette-peach: #fab387;
+  --palette-yellow: #f9e2af;
+  --palette-green: #a6e3a1;
+  --palette-teal: #94e2d5;
+  --palette-sky: #89dceb;
+  --palette-sapphire: #74c7ec;
+  --palette-blue: #89b4fa;
+  --palette-lavender: #b4befe;
+  --palette-text: #cdd6f4;
+  --palette-subtext1: #bac2de;
+  --palette-subtext0: #a6adc8;
+  --palette-overlay2: #9399b2;
+  --palette-overlay1: #7f849c;
+  --palette-overlay0: #6c7086;
+  --palette-surface2: #585b70;
+  --palette-surface1: #45475a;
+  --palette-surface0: #313244;
+  --palette-base: #1e1e2e;
+  --palette-mantle: #181825;
+  --palette-crust: #11111b;
+
+  /* Semantic tokens. */
+  --accent: var(--palette-mauve);
+  --success: var(--palette-green);
+  --warning: var(--palette-yellow);
+  --error: var(--palette-red);
+  --success-subdued: color-mix(in srgb, var(--success) 40%, transparent);
+  --warning-subdued: color-mix(in srgb, var(--warning) 40%, transparent);
+  --error-subdued: color-mix(in srgb, var(--error) 40%, transparent);
+  --text: var(--palette-text);
+  --text-subdued: var(--palette-subtext0);
+  --surface-raised: var(--palette-surface0);
+  --surface-sunken: var(--palette-crust);
+  --surface-raised-border: var(--palette-surface2);
+  --scrim: rgb(0 0 0 / 62.75%);
+  --overlay-backdrop: color-mix(in srgb, var(--palette-mantle) 92.16%, transparent);
+  --alert-backdrop: color-mix(in srgb, color-mix(in srgb, var(--palette-crust) 82%, var(--palette-red)) 92.16%, transparent);
+  --overlay-border: var(--palette-overlay0);
+  --inactive: var(--palette-overlay1);
+  --node-card: var(--surface-raised);
+  --node-card-body: color-mix(in srgb, var(--surface-raised) 82%, var(--palette-peach));
+  --node-card-selected: color-mix(in srgb, var(--surface-raised) 65%, var(--palette-blue));
+  --node-border: var(--surface-raised-border);
+  --node-border-selected: var(--palette-blue);
+  --port-input: var(--palette-sky);
+  --port-output: var(--palette-green);
+  --port-outline: var(--surface-sunken);
+
+  /* Widgets and windows. */
+  --window-fill: var(--palette-crust);
+  --panel-fill: var(--palette-mantle);
+  --extreme-background: var(--palette-base);
+  --widget-text: var(--palette-subtext1);
+  --widget-text-inactive: var(--palette-subtext0);
+  --widget-text-hovered: var(--palette-text);
+  --widget-text-active: var(--palette-text);
+  --widget-hovered-fill: var(--palette-surface1);
+  --widget-active-fill: var(--palette-surface2);
+  --widget-border: var(--palette-surface1);
+  --selection-fill: color-mix(in srgb, var(--accent) 40%, transparent);
+  --selection-stroke: var(--accent);
+
+  /* Schematic editors. */
+  --wire-electrical: var(--palette-blue);
+  --wire-mechanical: var(--palette-maroon);
+  --wire-thermal: var(--palette-peach);
+  --wire-fluid: var(--palette-teal);
+  --wire-signal: var(--palette-mauve);
+  --wire-boolean: var(--palette-red);
+  --wire-integer: var(--palette-green);
+  --wire-multibody: var(--palette-lavender);
+  --wire-unknown: var(--palette-overlay1);
+  --class-model-badge: var(--palette-blue);
+  --class-block-badge: var(--palette-green);
+  --class-class-badge: var(--palette-overlay1);
+  --class-connector-badge: var(--palette-peach);
+  --class-record-badge: var(--palette-mauve);
+  --class-type-badge: var(--palette-overlay0);
+  --class-package-badge: var(--palette-red);
+  --class-function-badge: var(--palette-sapphire);
+  --class-operator-badge: var(--palette-yellow);
+  --class-badge-fg: var(--palette-base);
+  --schematic-text-muted: var(--palette-subtext0);
+  --schematic-text-heading: var(--palette-text);
+  --canvas-card: var(--palette-surface1);
+  --canvas-paper: var(--palette-surface0);
+
+  /* Edit journal. */
+  --journal-add: var(--palette-green);
+  --journal-remove: var(--palette-red);
+  --journal-modify: var(--palette-yellow);
+  --journal-wire: var(--palette-blue);
+  --journal-unwire: var(--palette-peach);
+  --journal-text: var(--palette-subtext0);
+  --journal-snapshot: var(--palette-lavender);
+  --journal-lifecycle: var(--palette-teal);
+  --journal-other: var(--palette-overlay1);
+
+  /* Plot series, picked by a stable hash of the signal path. */
+  --plot-series-1: var(--palette-blue);
+  --plot-series-2: var(--palette-peach);
+  --plot-series-3: var(--palette-green);
+  --plot-series-4: var(--palette-red);
+  --plot-series-5: var(--palette-mauve);
+  --plot-series-6: var(--palette-teal);
+  --plot-series-7: var(--palette-yellow);
+  --plot-series-8: var(--palette-pink);
+  --plot-series-9: var(--palette-sky);
+  --plot-series-10: var(--palette-lavender);
+  --plot-series-11: var(--palette-maroon);
+  --plot-series-12: var(--palette-sapphire);
+  --plot-series-invalid: var(--palette-overlay0);
+
+  /* Authored Modelica icon colors. `invert` maps the canonical library colors to
+     the anchors below and inverts the lightness of every other color within the
+     bounds; `none` paints authored colors unchanged. */
+  --modelica-icon-remap: invert;
+  --modelica-invert-min: 0.18;
+  --modelica-invert-max: 0.92;
+  --modelica-black: var(--palette-text);
+  --modelica-white: var(--palette-surface2);
+  --modelica-blue: var(--palette-sapphire);
+  --modelica-red: var(--palette-red);
+  --modelica-dark-red: var(--palette-maroon);
+  --modelica-green: var(--palette-green);
+  --modelica-dark-green: var(--palette-green);
+  --modelica-pale-gray: var(--palette-surface2);
+  --modelica-light-gray: var(--palette-overlay2);
+  --modelica-gray: var(--palette-overlay1);
+  --modelica-mid-gray: var(--palette-overlay0);
+  --modelica-dark-gray: var(--palette-subtext0);
+
+  /* Text sizes by role, in logical pixels. */
+  --font-display: 32px;
+  --font-title: 24px;
+  --font-section: 20px;
+  --font-body: 16px;
+  --font-button: 16px;
+  --font-label: 14px;
+  --font-tree: 14px;
+  --font-caption: 12px;
+  --font-dense: 11px;
+  --font-dense-code: 11px;
+  --font-code: 14px;
+
+  /* Spacing. */
+  --space-item: 4px;
+  --space-panel: 8px;
+  --button-padding-x: 6px;
+  --button-padding-y: 2px;
+  --titlebar-height: 32px;
+  --titlebar-control-width: 28px;
+  --titlebar-control-height: 28px;
+
+  /* Corner radii. */
+  --radius-window: 6px;
+  --radius-button: 4px;
+  --radius-panel: 0px;
+}

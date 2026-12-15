@@ -195,14 +195,9 @@ fn select(path) {
     // shared scene-selection owner instead of authoring a runtime USD prim:
     // selecting a program must not advance the document generation or make
     // canonical doc_id reads wait for a structural projection.
-    let result = cmd("SelectSceneEntity", #{
-        entity_id: entity_id,
-        extend: false,
-        toggle: false,
-        remove_only: false,
-    });
+    let result = cmd("SelectEntities", #{ entity_ids: [entity_id] });
     if result == () || result.ok == false {
-        return failure(if result == () { "SelectSceneEntity command is unavailable in this host" } else { result.error });
+        return failure(if result == () { "SelectEntities command is unavailable in this host" } else { result.error });
     }
     emit_selected(path);
     return #{ ok: true, path: path, entity_id: entity_id };
