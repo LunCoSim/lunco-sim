@@ -200,9 +200,10 @@ if startup_selection_hook != () {
         #{id:"twin/mission/moon", scope:"twin", group:"celestial", key:"moon", state:"missing"},
         #{id:"engine/terrain/moon", scope:"engine", group:"terrain", key:"moon", state:"missing"},
         #{id:"engine/celestial/moon", scope:"engine", group:"celestial", key:"moon", state:"missing"},
+        #{id:"engine/celestial/stars", scope:"engine", group:"celestial", key:"stars", state:"missing"},
         #{id:"engine/celestial/mars", scope:"engine", group:"celestial", key:"mars", state:"missing"},
     ]]);
-    checks.push(t_true(selected.ok && selected.value == ["engine/celestial/earth", "engine/celestial/moon"],
+    checks.push(t_true(selected.ok && selected.value == ["engine/celestial/earth", "engine/celestial/moon", "engine/celestial/stars"],
         "startup selects the authored engine datasets and excludes matching Twin keys and other engine datasets"));
 }
 

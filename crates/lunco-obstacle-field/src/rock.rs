@@ -1,9 +1,7 @@
 //! Procedural faceted rock meshes.
 //!
-//! A boulder is built from several overlapping, randomly-oriented boxes merged
-//! into one mesh — angular and varied like real rubble, but cheap, flat-shaded,
-//! and deterministic from a seed. Generated once per (size-bucket, variant) and
-//! shared across all instances, so thousands of rocks cost a handful of meshes.
+//! A buried core and smaller fractured blocks share one seeded mesh per size
+//! bucket. Each block uses 12 triangles, including on the highest quality tier.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -23,7 +21,7 @@ fn axis(i: usize) -> Vec3 {
     }
 }
 
-/// Append one oriented box (flat-shaded, per-face normals) to the buffers.
+/// Split the normals along a fracture but share corner positions across faces.
 fn append_box(
     positions: &mut Vec<[f32; 3]>,
     normals: &mut Vec<[f32; 3]>,
@@ -32,6 +30,7 @@ fn append_box(
     half: Vec3,
     offset: Vec3,
     rot: Quat,
+    cuts: [f32; 8],
 ) {
     let h = [half.x, half.y, half.z];
     for a in 0..3 {
@@ -48,10 +47,12 @@ fn append_box(
                 center + du + dv,
                 center - du + dv,
             ];
-            let normal = rot * (na * sign);
             let start = positions.len() as u32;
             for corner in corners {
-                let p = rot * corner + offset;
+                let cut = cuts[corner.cmpgt(Vec3::ZERO).bitmask() as usize];
+                let p = rot * (corner * cut) + offset;
+                let radial = corner.normalize_or_zero();
+                let normal = rot * (na * sign).lerp(radial, 0.74).normalize();
                 positions.push([p.x, p.y, p.z]);
                 normals.push([normal.x, normal.y, normal.z]);
                 uvs.push([0.0, 0.0]);
@@ -90,18 +91,25 @@ pub fn faceted_rock_mesh(seed: u64, cube_count: usize, radius: f32) -> Mesh {
     let mut uvs: Vec<[f32; 2]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
 
-    for _ in 0..cube_count.max(1) {
-        let s = radius * rng.random_range(0.45..0.95);
-        let half = Vec3::new(
-            s * rng.random_range(0.6..1.0),
-            s * rng.random_range(0.5..0.9),
-            s * rng.random_range(0.6..1.0),
-        ) * 0.5;
-        let offset = Vec3::new(
-            rng.random_range(-0.4..0.4),
-            rng.random_range(-0.15..0.35),
-            rng.random_range(-0.4..0.4),
-        ) * radius;
+    for i in 0..cube_count.max(1) {
+        // Keep the largest fragment centred on the contact sphere. Smaller
+        // fragments overlap it even when their longest axes tilt away.
+        let (half, offset) = if i == 0 {
+            (Vec3::new(0.51, 0.49, 0.45), Vec3::new(0.0, 0.09, 0.0))
+        } else {
+            (
+                Vec3::new(
+                    rng.random_range(0.27..0.43),
+                    rng.random_range(0.19..0.36),
+                    rng.random_range(0.22..0.39),
+                ),
+                Vec3::new(
+                    rng.random_range(-0.34..0.34),
+                    rng.random_range(0.01..0.28),
+                    rng.random_range(-0.34..0.34),
+                ),
+            )
+        };
         let rot = Quat::from_euler(
             EulerRot::XYZ,
             rng.random_range(0.0..std::f32::consts::TAU),
@@ -113,9 +121,10 @@ pub fn faceted_rock_mesh(seed: u64, cube_count: usize, radius: f32) -> Mesh {
             &mut normals,
             &mut uvs,
             &mut indices,
-            half,
-            offset,
+            half * radius,
+            offset * radius,
             rot,
+            std::array::from_fn(|_| rng.random_range(0.75..1.12)),
         );
     }
 
@@ -123,9 +132,18 @@ pub fn faceted_rock_mesh(seed: u64, cube_count: usize, radius: f32) -> Mesh {
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     );
+    let colors: Vec<_> = positions
+        .iter()
+        .map(|p| {
+            let dust = (0.7 - p[1] / radius.max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+            let tone = 0.59 + 0.18 * dust;
+            [tone, tone * 0.97, tone * 0.94, 1.0]
+        })
+        .collect();
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }

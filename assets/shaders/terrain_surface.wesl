@@ -10,7 +10,7 @@ import bevy_pbr::render::{
 // Production and diagnostic vertices share the same camera-distance morph and
 // parent-edge stitch law in forward, prepass, and shadow views.
 fn terrain_morph_weight(
-    world_position: vec3<f32>, eye: vec3<f32>, start: f32, end: f32,
+    world_position: vec3<f32>, eye: vec3<f32>, start: f32, end: f32, floor_weight: f32,
     edge_mask: vec4<f32>, stitch_edges: vec4<f32>,
 ) -> f32 {
     var morph = 0.0;
@@ -19,7 +19,7 @@ fn terrain_morph_weight(
     }
     // A fine edge meets its coarser neighbour on their shared parent lattice.
     let edge = edge_mask * stitch_edges;
-    return clamp(max(morph, max(max(edge.x, edge.y), max(edge.z, edge.w))), 0.0, 1.0);
+    return clamp(max(max(morph, floor_weight), max(max(edge.x, edge.y), max(edge.z, edge.w))), 0.0, 1.0);
 }
 
 /// C1 material fade across a rectangular crop. Multiplying the axial weights
@@ -46,6 +46,15 @@ fn terrain_local_overlap_weight(
                         select(widths.z, widths.w, uv.y < 0.5));
     let weight = smoothstep(vec2(0.0), max(min(widths_m, vec2(0.5 * half_extent)), vec2(1e-6)), edge_m);
     return weight.x * weight.y;
+}
+
+// At a finite DEM join, the exterior carries the site's base colour and
+// surface map, but not its local detail normals or horizon lookup. Ease those
+// signals out over the final eighth of the measured crop on each axis.
+fn terrain_finite_detail_weight(uv: vec2<f32>) -> f32 {
+    let edge = min(uv, vec2(1.0) - uv);
+    let fade = smoothstep(vec2(0.0), vec2(0.125), edge);
+    return fade.x * fade.y;
 }
 
 /// Preserve the measured crop's texture footprint, then progressively average

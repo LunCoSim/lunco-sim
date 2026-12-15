@@ -241,6 +241,10 @@ GPU acceptance still require the rendered fixture and a clean process log.
    (add `--windowed` for a desktop view). It exercises slope, LOD-depth, and
    restored production rendering with all prepasses active. Both vertex stages
    use the shared `terrain_morph_weight` law and the viewing camera's LOD origin.
+   For a moving camera, inspect `TerrainLodStatus` with
+   `include_draw_cover=true`. Check the per-tile `morph_floor` through splits
+   and merges, continuity of the presented cover and the failed stream count.
+   A stationary screenshot alone cannot verify a handoff.
    Reject GPU validation errors in the process log even when domain
    `RuntimeDiagnostics` is clear; a new screenshot can contain a retained frame
    after GPU submission fails.

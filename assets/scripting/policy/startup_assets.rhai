@@ -3,7 +3,7 @@ fn select_startup_assets(datasets) {
     // DejaVu Sans supplies the UI's arrow, math and symbol glyphs; packaged
     // builds already ship it, so this only fetches it for a source checkout.
     let startup = #{
-        celestial: ["earth", "moon"],
+        celestial: ["earth", "moon", "stars"],
         fonts: ["dejavu_sans"],
     };
     let selected = [];
