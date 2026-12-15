@@ -40,6 +40,12 @@ Sun term by the fraction of the solar direction above `h₀ + a·cos φ + b·sin
 so crater walls and clods cast their own shadows at a low Sun. A single-channel
 roughness image requires `detail_ao_weight = 0`.
 
+The shared detail sampler adds a second, finer normal sample for synthesized
+regolith at close range. The projected texture footprint fades it out before
+it becomes subpixel. Imported surface scans retain their authored normals.
+This affects shading only. Contact heights and wheel sinkage continue to use
+the terrain and soil models.
+
 `regolith.wesl` meshes without a heightfield blend the three axis projections of
 the tile by their normal, so steep and vertical faces keep unstretched detail.
 

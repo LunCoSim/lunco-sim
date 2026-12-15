@@ -659,7 +659,7 @@ Earth without touching the engine's manifests.
 
 Three arrival routes, one code path: downloaded now into the global cache,
 found there from an earlier run, or supplied by the Twin in its own authored
-tree/cache. The desktop startup policy selects the default Earth and Moon
+tree/cache. The desktop startup policy selects the Earth, Moon and star
 maps for background download and processing when they are missing. The
 Built-in assets card shows progress and recovery actions. A body with no
 imagery renders its own colour (ocean blue, regolith grey).
@@ -686,7 +686,8 @@ third-party tools see a material instead of a Rust constant; and one logical
 asset identity reaches genuinely derived outputs.
 
 The stock maps are global-cache datasets, not release payloads. A Twin may read
-`lunco://textures/earth.png` and `lunco://textures/moon.png` from that cache
+`lunco://textures/earth.png`, `lunco://textures/moon.png` and
+`lunco://textures/stars.png` from that cache
 without owning duplicate bytes. `lunar_color` follows the same rule: it is
 declared but not downloaded until a consumer needs it.
 
@@ -698,6 +699,15 @@ use that same metadata, so download selection and delivered selection cannot
 drift. Native and web targets stage into the packaged `assets/` tree at each
 artifact's logical path. Entries with no target remain user-provisioned resources and
 never enter a release by accident.
+
+The sandbox's `components/environment/catalogue_sky.usda` samples the prepared
+8192 × 4096 [Deep Star Maps](https://svs.gsfc.nasa.gov/3895/) catalogue raster
+from NASA/Goddard Space Flight Center Scientific Visualization Studio
+([usage terms](https://svs.gsfc.nasa.gov/help/)). The dataset is keyed by
+`engine/celestial/stars`. The sky uses a fixed J2000 orientation with north
+at +Y. Camera rotation changes the sampling direction. Translation leaves
+it unchanged. The solar disc follows the scene light independently. The
+cached map has finite resolution and does not track the observer's epoch.
 
 Package-only manifest inputs (`package_only = true`) are fetched and integrity-
 checked by the existing CI bundle download/staging commands. They require a

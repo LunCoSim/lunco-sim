@@ -182,6 +182,10 @@ runtime prim or caching an entity id.
   pass, so there is no radius, culling volume, collision surface, or mesh
   vertex shader to maintain. Use `UsdLuxDomeLight` for a textured environment
   light; it is a separate lighting contract.
+- For a fixed catalogue backdrop, prepare `engine/celestial/stars` in Data &
+  libraries and reference `lunco://components/environment/catalogue_sky.usda`.
+  Check the sky across the +Z meridian and with the camera translated.
+  The procedural starfield is the self-contained choice for offline scenes.
 - **Custom-shader inputs are snake_case** — the ShaderMaterial reflection binds the WESL struct's field names (`star_density`, `point_size`, `brightness`). A camelCase `inputs:starDensity` is a dead wire: no error, no effect, and hours of "why does tuning the sky do nothing".
 - **Exposure and illuminance only mean something together.** The frame's brightness is `illuminance / 2^EV100`, so a scene that copies a `DistantLight` intensity from one file and an `exposureEv100` from another lands stops away from either. Author both on purpose: the sun prim's `inputs:intensity` and the `LunCoEnvironment` prim's `lunco:env:exposureEv100`.
 - **Celestial time comes from one scene-time policy.** After the scene transaction settles, a `SolarSystem` reference makes body poses ephemeris-driven. The policy uses a valid non-zero `lunco:time:epochJd` on the selected scene root, or current computer UTC converted to TDB when no epoch is authored. Time-dependent consumers wait for the decision. Missing or invalid authored time warns and is linted; author a root epoch for repeatable scenes.
