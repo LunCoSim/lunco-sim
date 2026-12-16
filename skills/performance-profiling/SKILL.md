@@ -2104,7 +2104,12 @@ are not installed or have not published; do not fabricate zero FPS. The
 `engine.frame_time` telemetry channel is sampled on the simulation clock, so catch-up
 ticks may repeat one render diagnostic. It cannot qualify a render-frame percentile.
 The production `engine_performance.rhai` gate covers rolling paused-frame publication
-and unavailable headless diagnostics.
+and unavailable headless diagnostics. The editor gate
+`scenes/tests/crater_cup_realtime.usda` measures achieved simulation rate against wall
+time in the production window: run it with the machine otherwise idle, since it
+checks real time. A jointed tire's axle balance evaluates its Modelica soil contact
+about six times per step; profile `solve_axle_step_with_roundoff` first if that gate
+regresses.
 
 For whole fixed-step timing, use the `PhysicsPerformance` query's
 `step_time_samples_ms` history in every host that installs the shared USD

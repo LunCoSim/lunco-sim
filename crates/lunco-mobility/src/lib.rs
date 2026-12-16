@@ -1757,18 +1757,84 @@ pub(crate) fn solve_axle_step_with_roundoff(
         if converged(residual, scale) {
             return Ok(prediction);
         }
+        // Residuals at the bracket ends, for interpolation. The contact law is
+        // monotone, so the residual rises at least `slope` per unit speed and
+        // the root lies within `|residual| / slope` of an evaluated speed: one
+        // such step from the prediction normally crosses the root, bracketing
+        // it tightly. Where it does not, it still narrows its own side, and
+        // the physical bound closes the other.
+        let (mut lower_residual, mut upper_residual) = (None, None);
         if residual > 0.0 {
             upper = prediction;
+            upper_residual = Some(residual);
         } else {
             lower = prediction;
+            lower_residual = Some(residual);
         }
-        for _ in 0..=64 {
-            // Within either sign, IEEE-754 magnitude
-            // bits are ordered by speed. Bisect representable speeds rather
-            // than real-valued interval widths, which can take over 1,000
-            // halvings to reach a root near zero from a physical load bound.
+        let probe = (prediction - residual / slope).clamp(lower, upper);
+        if probe > lower && probe < upper {
+            let (residual, scale) = evaluate(probe)?;
+            if converged(residual, scale) {
+                return Ok(probe);
+            }
+            if residual > 0.0 {
+                upper = probe;
+                upper_residual = Some(residual);
+            } else {
+                lower = probe;
+                lower_residual = Some(residual);
+            }
+        }
+        let lower_residual = match lower_residual {
+            Some(residual) => residual,
+            None => {
+                let (residual, scale) = evaluate(lower)?;
+                if converged(residual, scale) {
+                    return Ok(lower);
+                }
+                residual
+            }
+        };
+        let upper_residual = match upper_residual {
+            Some(residual) => residual,
+            None => {
+                let (residual, scale) = evaluate(upper)?;
+                if converged(residual, scale) {
+                    return Ok(upper);
+                }
+                residual
+            }
+        };
+        let (mut lower_residual, mut upper_residual) = (lower_residual, upper_residual);
+        // Within either sign, IEEE-754 magnitude bits are ordered by speed,
+        // so the bracket width in representable speeds is their distance.
+        let representable_width =
+            |lower: f64, upper: f64| lower.abs().to_bits().abs_diff(upper.abs().to_bits());
+        // Each contact-law evaluation is a full algebraic solve, so the root
+        // is searched by Illinois regula falsi inside the bracket, which
+        // converges superlinearly on this monotone residual. After
+        // `STALLED_STEPS` interpolations in a row that do not halve the
+        // bracket's representable width, one step bisects it, so the bracket
+        // still halves at least every `STALLED_STEPS + 1` steps.
+        const STALLED_STEPS: u32 = 3;
+        let mut stalled = 0;
+        let mut retained = None;
+        for _ in 0..=(STALLED_STEPS + 1) * 64 {
+            let width = representable_width(lower, upper);
+            // Bisect representable speeds rather than real-valued interval
+            // widths, which can take over 1,000 halvings to reach a root near
+            // zero from a physical load bound.
             let magnitude = f64::from_bits(lower.abs().to_bits().midpoint(upper.abs().to_bits()));
-            let middle = if upper <= 0.0 { -magnitude } else { magnitude };
+            let bisection = if upper <= 0.0 { -magnitude } else { magnitude };
+            let adjacent = bisection == lower || bisection == upper;
+            let interpolated = (stalled < STALLED_STEPS
+                && !adjacent
+                && upper_residual > lower_residual)
+                .then(|| {
+                    lower + (upper - lower) * (-lower_residual / (upper_residual - lower_residual))
+                })
+                .filter(|trial| trial.is_finite() && *trial > lower && *trial < upper);
+            let middle = interpolated.unwrap_or(bisection);
             let (residual, scale) = evaluate(middle)?;
             if converged(residual, scale) {
                 return Ok(middle);
@@ -1820,11 +1886,34 @@ pub(crate) fn solve_axle_step_with_roundoff(
                 }
                 break;
             }
-            if residual > 0.0 {
+            // Illinois: an end kept twice in a row has its residual halved,
+            // so the interpolation does not stall against that end.
+            let kept_lower = residual > 0.0;
+            if kept_lower {
                 upper = middle;
+                upper_residual = residual;
             } else {
                 lower = middle;
+                lower_residual = residual;
             }
+            if interpolated.is_none() {
+                stalled = 0;
+                retained = None;
+                continue;
+            }
+            if retained == Some(kept_lower) {
+                if kept_lower {
+                    lower_residual *= 0.5;
+                } else {
+                    upper_residual *= 0.5;
+                }
+            }
+            retained = Some(kept_lower);
+            stalled = if representable_width(lower, upper) > width / 2 {
+                stalled + 1
+            } else {
+                0
+            };
         }
         Err("axle contact law did not converge to a finite torque balance")
     };
@@ -2279,6 +2368,35 @@ mod tire_patch_tests {
             assert_eq!(
                 result.unwrap_err(),
                 "axle contact law did not converge to a finite torque balance"
+            );
+        }
+    }
+
+    #[test]
+    fn axle_balance_needs_few_evaluations_of_a_smooth_contact_law() {
+        // Each contact-law evaluation is a full algebraic solve in a jointed
+        // tire, so the torque balance must converge superlinearly on a smooth
+        // saturating law; bisecting representable speeds takes over 50.
+        for (initial, drive) in [(0.0, 120.0), (2.0, -80.0), (-1.5, 0.0), (0.3, 5.0)] {
+            let evaluations = std::cell::Cell::new(0_u32);
+            let contact = |speed: f64| {
+                evaluations.set(evaluations.get() + 1);
+                176.0 * (speed * 3.0 - 0.4).tanh()
+            };
+            let step =
+                solve_axle_step(initial, 1.946, 0.45, drive, 0.0, 176.0, 1.0 / 60.0, contact)
+                    .unwrap();
+            let residual = (1.946 * 60.0 + 0.45) * step.speed
+                + 176.0 * (step.speed * 3.0 - 0.4).tanh()
+                - (1.946 * 60.0 * initial + drive);
+            assert!(
+                residual.abs() <= 176.0 * (64.0 * f64::EPSILON) * 4.0,
+                "initial={initial}, drive={drive}, residual={residual}"
+            );
+            assert!(
+                evaluations.get() <= 16,
+                "initial={initial}, drive={drive} took {} evaluations",
+                evaluations.get()
             );
         }
     }

@@ -220,7 +220,11 @@ private dock layout.
    expand or collapse their complete diagnostics when the row is clicked
    and expose that affordance
    through the row cursor and tooltip, while attention rows retain their typed
-   action control. The performance HUD measures its complete metric line and
+   action control. The performance HUD shows two labelled readouts: graphics
+   (the window's frame rate, frame time and p99) in the body text colour, and
+   simulation (the achieved physics step rate `engine-health.physics_fps`, the
+   physics step time and Modelica cost) in the accent colour, since the
+   simulation runs on its own thread and clock. It measures its complete metric line and
    reserves enough room for it before allocating a sparkline. When space is
    tight, it shortens the metric text and scales it to remain on one row; its
    rolling raw frame-time samples come from the shared

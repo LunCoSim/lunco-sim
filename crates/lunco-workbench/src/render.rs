@@ -1632,20 +1632,17 @@ pub(crate) fn render_status_bar_inner(
         Vec::new()
     };
     let frame_time_p99 = telemetry_values_stats(&frame_time_samples).map(|stats| stats.p99 as f32);
-    let (_, perf_text) = perf_hud_text(
-        perf_stats.fps,
-        perf_stats.frame_ms,
-        perf_stats.physics_ms,
-        perf_stats.modelica_ms_per_physics_step,
-        frame_time_p99,
-    );
-    let compact_perf_text = perf_hud_compact_text(
-        perf_stats.fps,
-        perf_stats.frame_ms,
-        perf_stats.physics_ms,
-        perf_stats.modelica_ms_per_physics_step,
-        frame_time_p99,
-    );
+    let perf_readout = PerfReadout {
+        fps: perf_stats.fps,
+        frame_ms: perf_stats.frame_ms,
+        frame_p99_ms: frame_time_p99,
+        physics_hz: perf_stats.physics_hz,
+        physics_ms: perf_stats.physics_ms,
+        modelica_ms_per_physics_step: perf_stats.modelica_ms_per_physics_step,
+    };
+    let perf_segments = perf_readout.full();
+    let compact_perf_segments = perf_readout.compact();
+    let perf_text = perf_segments.joined();
     let required_perf_width = perf_text_width(ui, &perf_text)
         + STATUS_BAR_PERF_EDGE_INSET
         + ui.spacing().item_spacing.x
@@ -1952,12 +1949,12 @@ pub(crate) fn render_status_bar_inner(
                         let item_spacing = ui.spacing().item_spacing.x;
                         let full_width = perf_text_width(ui, &perf_text);
                         let available_text_width = (ui.available_width() - item_spacing).max(1.0);
-                        let text = if full_width <= available_text_width {
-                            &perf_text
+                        let segments = if full_width <= available_text_width {
+                            &perf_segments
                         } else {
-                            &compact_perf_text
+                            &compact_perf_segments
                         };
-                        let required_width = perf_text_width(ui, text);
+                        let required_width = perf_text_width(ui, &segments.joined());
                         let sparkline_width =
                             perf_hud_sparkline_width(perf_width, required_width, item_spacing);
                         let label_width =
@@ -1969,7 +1966,7 @@ pub(crate) fn render_status_bar_inner(
                         }
                         ui.add_sized(
                             [label_width, 18.0],
-                            egui::Label::new(egui::RichText::new(text).font(font)),
+                            egui::Label::new(segments.layout(font, theme)),
                         )
                         .on_hover_text(&perf_tooltip);
                         render_values_sparkline(
@@ -2561,46 +2558,102 @@ fn status_bar_perf_width(available_width: f32, requested_width: f32) -> f32 {
     )
 }
 
-fn perf_hud_text(
+/// The status bar's performance readout. Graphics (the window's frame rate
+/// and frame time) and simulation (the achieved physics step rate and the
+/// cost of a step) are separate readouts: the simulation runs on its own
+/// thread and clock, so neither number implies the other.
+struct PerfReadout {
     fps: f32,
     frame_ms: f32,
+    frame_p99_ms: Option<f32>,
+    physics_hz: Option<f32>,
     physics_ms: Option<f32>,
     modelica_ms_per_physics_step: Option<f64>,
-    p99_ms: Option<f32>,
-) -> (String, String) {
-    let mut required = format!("FPS {:05.1} · {:05.1}ms", fps, frame_ms);
-    if let Some(ms) = physics_ms {
-        required.push_str(&format!(" · phys {:05.1}ms", ms));
-    }
-    if let Some(ms) = modelica_ms_per_physics_step {
-        required.push_str(&format!(" · Modelica {ms:.3}ms/step"));
-    }
-
-    let mut full = required.clone();
-    if let Some(ms) = p99_ms {
-        full.push_str(&format!(" · p99 {:05.1}ms", ms));
-    }
-    (required, full)
 }
 
-fn perf_hud_compact_text(
-    fps: f32,
-    frame_ms: f32,
-    physics_ms: Option<f32>,
-    modelica_ms_per_physics_step: Option<f64>,
-    p99_ms: Option<f32>,
-) -> String {
-    let mut text = format!("FPS {fps:.1} · {frame_ms:.1}ms");
-    if let Some(ms) = physics_ms {
-        text.push_str(&format!(" · phys {ms:.1}ms"));
+/// The two labelled readouts of [`PerfReadout`] as text.
+#[derive(Debug, PartialEq)]
+struct PerfSegments {
+    graphics: String,
+    simulation: Option<String>,
+}
+
+impl PerfReadout {
+    /// Fixed-width numbers, so the readout does not jitter while it updates.
+    fn full(&self) -> PerfSegments {
+        let mut graphics = format!("FPS {:05.1} · {:05.1}ms", self.fps, self.frame_ms);
+        if let Some(ms) = self.frame_p99_ms {
+            graphics.push_str(&format!(" · p99 {ms:05.1}ms"));
+        }
+        let simulation = self.simulation_text(
+            |hz| format!("Physics {hz:05.1}Hz"),
+            |ms| format!("{ms:05.1}ms/step"),
+            |ms| format!("Modelica {ms:.3}ms/step"),
+        );
+        PerfSegments {
+            graphics,
+            simulation,
+        }
     }
-    if let Some(ms) = modelica_ms_per_physics_step {
-        text.push_str(&format!(" · Modelica {ms:.3}ms"));
+
+    /// The same metrics at their natural width, for a narrow status bar.
+    fn compact(&self) -> PerfSegments {
+        let mut graphics = format!("FPS {:.1} · {:.1}ms", self.fps, self.frame_ms);
+        if let Some(ms) = self.frame_p99_ms {
+            graphics.push_str(&format!(" · p99 {ms:.1}ms"));
+        }
+        let simulation = self.simulation_text(
+            |hz| format!("Physics {hz:.1}Hz"),
+            |ms| format!("{ms:.1}ms"),
+            |ms| format!("Modelica {ms:.3}ms"),
+        );
+        PerfSegments {
+            graphics,
+            simulation,
+        }
     }
-    if let Some(ms) = p99_ms {
-        text.push_str(&format!(" · p99 {ms:.1}ms"));
+
+    fn simulation_text(
+        &self,
+        rate: impl Fn(f32) -> String,
+        step: impl Fn(f32) -> String,
+        modelica: impl Fn(f64) -> String,
+    ) -> Option<String> {
+        let parts: Vec<String> = [
+            self.physics_hz.map(&rate),
+            self.physics_ms.map(&step),
+            self.modelica_ms_per_physics_step.map(&modelica),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
-    text
+}
+
+impl PerfSegments {
+    fn joined(&self) -> String {
+        match &self.simulation {
+            Some(simulation) => format!("{} │ {simulation}", self.graphics),
+            None => self.graphics.clone(),
+        }
+    }
+
+    /// Graphics in the body text colour, simulation in the accent colour.
+    fn layout(&self, font: egui::FontId, theme: &lunco_theme::Theme) -> egui::text::LayoutJob {
+        let mut job = egui::text::LayoutJob::default();
+        let format = |color| egui::TextFormat {
+            font_id: font.clone(),
+            color,
+            ..Default::default()
+        };
+        job.append(&self.graphics, 0.0, format(theme.tokens.text));
+        if let Some(simulation) = &self.simulation {
+            job.append(" │ ", 0.0, format(theme.tokens.text_subdued));
+            job.append(simulation, 0.0, format(theme.tokens.accent));
+        }
+        job
+    }
 }
 
 /// Memory lines for the performance tooltip. An unmeasured value is named
@@ -4277,27 +4330,39 @@ mod tests {
     }
 
     #[test]
-    fn perf_hud_keeps_required_metrics_before_optional_detail() {
-        let (required, full) = perf_hud_text(22.3, 44.8, Some(0.5), Some(0.125), Some(92.4));
-
-        assert!(full.starts_with(&required));
+    fn perf_hud_separates_graphics_from_simulation() {
+        let readout = PerfReadout {
+            fps: 22.3,
+            frame_ms: 44.8,
+            frame_p99_ms: Some(92.4),
+            physics_hz: Some(0.5),
+            physics_ms: Some(0.5),
+            modelica_ms_per_physics_step: Some(0.125),
+        };
         assert_eq!(
-            required,
-            "FPS 022.3 · 044.8ms · phys 000.5ms · Modelica 0.125ms/step"
+            readout.full(),
+            PerfSegments {
+                graphics: "FPS 022.3 · 044.8ms · p99 092.4ms".into(),
+                simulation: Some("Physics 000.5Hz · 000.5ms/step · Modelica 0.125ms/step".into()),
+            }
         );
         assert_eq!(
-            full,
-            "FPS 022.3 · 044.8ms · phys 000.5ms · Modelica 0.125ms/step · p99 092.4ms"
+            readout.compact().joined(),
+            "FPS 22.3 · 44.8ms · p99 92.4ms │ Physics 0.5Hz · 0.5ms · Modelica 0.125ms"
         );
-        assert!(full.find("phys").unwrap() < full.find("p99").unwrap());
     }
 
     #[test]
-    fn compact_perf_hud_preserves_all_metrics() {
-        assert_eq!(
-            perf_hud_compact_text(22.3, 44.8, Some(0.5), Some(0.125), Some(92.4)),
-            "FPS 22.3 · 44.8ms · phys 0.5ms · Modelica 0.125ms · p99 92.4ms"
-        );
+    fn perf_hud_without_physics_shows_only_graphics() {
+        let readout = PerfReadout {
+            fps: 60.0,
+            frame_ms: 16.7,
+            frame_p99_ms: None,
+            physics_hz: None,
+            physics_ms: None,
+            modelica_ms_per_physics_step: None,
+        };
+        assert_eq!(readout.full().joined(), "FPS 060.0 · 016.7ms");
     }
 
     #[test]

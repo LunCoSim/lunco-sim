@@ -1835,7 +1835,7 @@ struct PendingShotStart {
 /// These entries are published by `lunco-luncosim-ui`, which mirrors state this crate
 /// cannot name onto the bus: terrain by `report_terrain_stream_status` (from
 /// `lunco_terrain_surface::TerrainStreamStatus`) and scene by
-/// `report_scene_spawn_status` (from `lunco_usd_bevy_runtime_core::scene::SceneLoadInFlight` +
+/// `report_scene_spawn_status` (from `lunco_usd_bevy_runtime_core::scene::ScenePreparation` +
 /// `UsdSceneAwaitingStage`), scene geometry under `SCENE_VISUAL_SOURCE`, plus
 /// Modelica participant state. The entries are the SAME
 /// consts the publishers push under, not copies of their spelling — see
@@ -1863,7 +1863,7 @@ const VISUAL_BUSY_SOURCES: &[&str] = &[
 /// Three clauses, deliberately composed rather than left as scattered ad-hoc checks:
 ///
 /// 1. **There is geometry to record at all.** A backstop for a scene that spawns
-///    without ever setting the `SceneLoadInFlight` guard clause (3) reads: with no
+///    without ever setting the scene-load guard clause (3) reads: with no
 ///    meshes, clause (2) is vacuously true and the gate would fire on an empty
 ///    viewport. This mirrors the guard in `start_camera_paths_when_terrain_ready`
 ///    (`crates/lunco-luncosim/src/lib.rs:2264`), which likewise refuses to read an
@@ -1874,7 +1874,7 @@ const VISUAL_BUSY_SOURCES: &[&str] = &[
 /// 3. **No visual subsystem reports in-flight work on the [`StatusBus`]** (see
 ///    [`VISUAL_BUSY_SOURCES`]). This carries the weight of the condition, and is how
 ///    the gate shares — rather than re-implements — the existing definitions of
-///    ready. `"scene"` is `SceneLoadInFlight`: prims are still spawning, the state
+///    ready. `"scene"` is the scene load in flight (`ScenePreparation`): prims are still spawning, the state
 ///    that produced the original half-loaded opening frame. `"scene-visuals"`
 ///    tracks generated geometry that remains after structural projection.
 ///    `"terrain"` is `TerrainStreamStatus`, the same read that gates camera paths

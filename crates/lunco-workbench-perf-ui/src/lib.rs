@@ -51,6 +51,9 @@ pub struct PerfStats {
     pub fps: f32,
     /// Smoothed frame time in milliseconds.
     pub frame_ms: f32,
+    /// Achieved physics step rate: completed steps per wall-clock second.
+    /// `None` when no physics-aware plugin is publishing.
+    pub physics_hz: Option<f32>,
     /// Wall-clock cost of the avian physics step, ms. `None` when no
     /// physics-aware plugin is publishing.
     pub physics_ms: Option<f32>,
@@ -116,6 +119,7 @@ fn sync_perf_stats(
     if !settings.enabled.unwrap_or(false) {
         if stats.fps != 0.0
             || stats.frame_ms != 0.0
+            || stats.physics_hz.is_some()
             || stats.physics_ms.is_some()
             || stats.modelica_ms_per_physics_step.is_some()
             || stats.modelica_worker_step_ms.is_some()
@@ -129,6 +133,8 @@ fn sync_perf_stats(
     stats.fps = exposure_number(exposures.as_deref(), "fps").unwrap_or_default() as f32;
     stats.frame_ms =
         exposure_number(exposures.as_deref(), "frame_time_ms").unwrap_or_default() as f32;
+    stats.physics_hz =
+        exposure_number(exposures.as_deref(), "physics_fps").map(|value| value as f32);
     stats.physics_ms =
         exposure_number(exposures.as_deref(), "physics_step_ms").map(|value| value as f32);
     stats.modelica_ms_per_physics_step =

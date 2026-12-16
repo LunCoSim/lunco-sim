@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    prepend references = @lunco://scenes/luncosim/crater_cup.usda@</World>
+    doc = "Crater Cup skid-steer mules on the physical drivetrain: every drawn wheel spins about its axle at spawn and after driving, while the wheel body's own transform does not (negative case)."
+)
+{
+    def Xform "Judge"
+    {
+        def Scope "WheelOrientation" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/wheel_visual_orientation.rhai@
+            custom double inputs:driveTime = 3.0
+            custom double inputs:throttle = 0.5
+            custom rel inputs:subjects = [</World/Scout>, </World/Miner>, </World/Tailings>, </World/Tanker>]
+        }
+    }
+}

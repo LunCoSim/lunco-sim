@@ -1,0 +1,23 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    prepend references = @lunco://scenes/luncosim/crater_cup.usda@</World>
+    doc = "Crater Cup keeps real time: physics steps at the scene's rate at 1x without skipping ticks, an unreachable transport rate is reported as a shortfall (negative case), and the Scout mast camera turns as fast at a throttled step rate while a half-speed clock slows it (negative case)."
+)
+{
+    def Xform "Judge"
+    {
+        def Scope "Realtime" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/crater_cup_realtime.rhai@
+        }
+    }
+}
