@@ -977,9 +977,11 @@ fn report_terrain_generation_status(
 ///
 /// These signals cover different windows and none subsumes the others:
 ///
-/// * [`SceneLoadInFlight`](lunco_usd_bevy_runtime_core::scene::SceneLoadInFlight) — present from
-///   `LoadScene` until the stage and its structural projection have drained.
-///   This covers the gap BEFORE any prim entity exists, which an entity count
+/// * [`ScenePreparation`](lunco_usd_bevy_runtime_core::scene::ScenePreparation) — the
+///   simulation's scene load in flight (from `LoadScene` until the stage and its
+///   structural projection have drained) and its progress holds. The World that
+///   loads the scene publishes it; a split window reads its mirror. The load in
+///   flight covers the gap BEFORE any prim entity exists, which an entity count
 ///   alone reads as "nothing to wait for".
 /// * `UsdSceneAwaitingStage` entities — prims queued on a stage that has not resolved.
 ///   This covers spawns with no `LoadScene` guard behind them (deferred instance
@@ -993,10 +995,9 @@ fn report_terrain_generation_status(
 /// post-projection visual streaming belongs in its scene-loading notice; keeping
 /// both consumers on this shared mirror avoids dropping readiness signals.
 fn report_scene_spawn_status(
-    in_flight: Option<Res<lunco_usd_bevy_runtime_core::scene::SceneLoadInFlight>>,
+    preparation: Option<Res<lunco_usd_bevy_runtime_core::scene::ScenePreparation>>,
     visuals: Option<Res<lunco_usd_bevy_runtime_core::UsdProjectionVisuals>>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
-    progress: Option<Res<lunco_core_runtime::SimulationProgress>>,
     awaiting: Query<(), With<lunco_usd_bevy_scene::UsdSceneAwaitingStage>>,
     projecting: Query<(), With<lunco_usd_bevy_scene::UsdSceneProjectionQueued>>,
     pending_meshes: Query<(), With<lunco_usd_bevy_scene::UsdSceneGeometryPending>>,
@@ -1014,20 +1015,9 @@ fn report_scene_spawn_status(
     const VISUAL_SOURCE: &str = lunco_status_core::status_bus::SCENE_VISUAL_SOURCE;
     const PROJECTION_SOURCE: &str = lunco_status_core::status_bus::USD_PROJECTION_SOURCE;
     const PREPARATION_SOURCE: &str = lunco_status_core::status_bus::SIMULATION_PREPARATION_SOURCE;
-    let projection = progress
-        .as_deref()
-        .and_then(|progress| {
-            use lunco_core_runtime::SimulationProgressOwner;
-            progress
-                .blockers()
-                .find(|blocker| blocker.key.owner == SimulationProgressOwner::UsdDocumentProjection)
-                .or_else(|| {
-                    progress.blockers().find(|blocker| {
-                        blocker.key.owner == SimulationProgressOwner::UsdDocumentAuthoring
-                    })
-                })
-        })
-        .map(|blocker| blocker.reason.as_str());
+    let preparation = preparation.as_deref();
+    let in_flight = preparation.and_then(|preparation| preparation.loading_path.as_deref());
+    let projection = preparation.and_then(|preparation| preparation.projection.as_deref());
     let projection = visuals
         .as_deref()
         .and_then(|visuals| visuals.progress())
@@ -1062,9 +1052,9 @@ fn report_scene_spawn_status(
         bus.set_progress(SOURCE, "unloading current scene", 0, 0);
         return;
     }
-    if let Some(g) = in_flight {
+    if let Some(loading_path) = in_flight {
         let source =
-            lunco_assets_core::asset_path::source_uri_for_address(&g.path, roots.as_deref());
+            lunco_assets_core::asset_path::source_uri_for_address(loading_path, roots.as_deref());
         let path = match source {
             Ok(path) => path,
             Err(error) => {
@@ -1108,19 +1098,16 @@ fn report_scene_spawn_status(
     } else {
         bus.remove_progress(VISUAL_SOURCE);
         bus.remove_progress(SOURCE);
-        let Some(progress) = progress.as_deref() else {
+        let Some((first, count)) = preparation.and_then(|preparation| {
+            Some((preparation.first_blocker.as_deref()?, preparation.blockers))
+        }) else {
             bus.remove_progress(PREPARATION_SOURCE);
             return;
         };
-        let Some(first) = progress.blockers().next() else {
-            bus.remove_progress(PREPARATION_SOURCE);
-            return;
-        };
-        let count = progress.blockers().count();
         let message = if count == 1 {
-            first.reason.clone()
+            first.to_owned()
         } else {
-            format!("{} ({count} operations pending)", first.reason)
+            format!("{first} ({count} operations pending)")
         };
         bus.set_progress(PREPARATION_SOURCE, message, 0, 0);
     }

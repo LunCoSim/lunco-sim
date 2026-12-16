@@ -563,9 +563,6 @@ pub(crate) fn facts(stylesheet: &str, rules: &[CssRule], companions: &UiCompanio
     ])
 }
 
-/// The manifest kind the runtime UI owner admits.
-pub(crate) const MANIFEST_KIND: &str = "lunco.runtime-ui-manifest.v1";
-
 /// The properties one template declares with `<property name>` and the ones
 /// it interpolates as `{name}` in text or attribute values.
 #[derive(Debug, Default, PartialEq)]
@@ -642,8 +639,8 @@ pub(crate) fn template_properties(text: &str) -> Result<TemplateProperties, Stri
     }
 }
 
-/// Lint facts for one runtime UI manifest of a Twin, or `None` when `text` is
-/// not a runtime UI manifest. `files` are the Twin's files; manifest paths are
+/// Lint facts for the runtime UI manifest a Twin declares, whose `kind` the
+/// caller checked; `None` when `text` is not JSON. `files` are the Twin's files; manifest paths are
 /// relative to the Twin root, and a path with a scheme names an asset outside
 /// the Twin, which this inspection does not read.
 pub(crate) fn manifest_facts(
@@ -653,9 +650,6 @@ pub(crate) fn manifest_facts(
     read_text: &dyn Fn(&std::path::Path) -> Result<String, String>,
 ) -> Option<H> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    if value.get("kind").and_then(|kind| kind.as_str()) != Some(MANIFEST_KIND) {
-        return None;
-    }
     let field = |value: &serde_json::Value, key: &str| {
         value.get(key).and_then(|v| v.as_str()).map(str::to_owned)
     };
@@ -874,10 +868,9 @@ mod tests {
     }
 
     #[test]
-    fn manifest_facts_report_missing_files_and_ignore_other_json() {
+    fn manifest_facts_report_missing_files() {
         let files = [std::path::PathBuf::from("ui/a.html")];
         let read = |_: &std::path::Path| Ok("<template><node/></template>".to_owned());
-        assert!(manifest_facts("data.json", r#"{"kind":"other"}"#, &files, &read).is_none());
         let facts = manifest_facts(
             "ui/runtime_surfaces.json",
             r#"{"kind":"lunco.runtime-ui-manifest.v1","surfaces":[

@@ -1,0 +1,12 @@
+# JSON documents of the engine asset library, declared by role.
+#
+# Each engine owner reads only the document declared for its role and checks
+# the document's `kind` as its format version. Another JSON file of the same
+# kind (a draft or test copy) is never read. A Twin declares its own documents
+# in the `[documents]` table of its `twin.toml`.
+[documents]
+input_bindings = "config/keybindings.json"
+runtime_ui = "ui/runtime_surfaces.json"
+tutorial_catalog = "tutorials/catalog.json"
+program_contracts = "config/program_contracts.json"
+modelica_example_paths = "modelica/example_paths.json"

@@ -36,8 +36,6 @@ use crate::models::bundled_models;
 use crate::ui::welcome_progress::ExampleProgress;
 use lunco_modelica_index::visual_diagram::{library_class_library, library_index_available};
 
-const EXAMPLE_PATHS_KIND: &str = "lunco.modelica-example-paths.v1";
-
 /// Panel id.
 pub const WELCOME_PANEL_ID: PanelId = PanelId("modelica_welcome");
 
@@ -71,7 +69,7 @@ pub struct ExamplePath {
 }
 
 /// Open registry of example paths rendered by the [`WelcomePanel`]. Seeded
-/// from an external authored asset by its semantic kind; any plugin
+/// from the engine library's declared `modelica_example_paths` document; any plugin
 /// can [`register`](Self::register) more — the example paths are editable **data**,
 /// not a `const` array welded into the render (spec 011 §6). Class-based (open
 /// source library classes to read/run), lunica-local example navigation data.
@@ -100,18 +98,19 @@ pub enum ExamplePathCatalogState {
     Failed(String),
 }
 
-/// Candidate external JSON assets from which the example-path catalog is
-/// discovered by its authored kind.
+/// The engine library's declared `modelica_example_paths` document: its
+/// declaration (for messages) and its loading text, or `None` when the engine
+/// library declares none.
 #[derive(Resource, Clone, Debug)]
-pub struct ExamplePathCatalogAssets(pub Vec<(String, Handle<lunco_assets_runtime::TextAsset>)>);
+pub struct ExamplePathCatalogAsset(pub Option<(String, Handle<lunco_assets_runtime::TextAsset>)>);
 
 /// Begin loading the example catalog through Bevy's platform-neutral asset
-/// path. The file is selected from the runtime manifest by its authored kind,
-/// so its location is not a Rust contract.
+/// path. The engine library's `documents.toml` names the file, so its location
+/// is not a Rust contract.
 pub fn load_example_path_catalog(
     mut commands: Commands,
     text_assets: Option<Res<lunco_assets_runtime::TextAssetCatalog>>,
-    existing: Option<Res<ExamplePathCatalogAssets>>,
+    existing: Option<Res<ExamplePathCatalogAsset>>,
 ) {
     let Some(text_assets) = text_assets else {
         return;
@@ -119,17 +118,10 @@ pub fn load_example_path_catalog(
     if existing.is_some() || !text_assets.ready() {
         return;
     }
-    let candidates = text_assets
-        .entries()
-        .iter()
-        .filter(|entry| entry.twin_id.is_none() && entry.asset_path.ends_with(".json"))
-        .filter_map(|entry| {
-            entry
-                .source_handle()
-                .map(|handle| (entry.asset_path.clone(), handle.clone()))
-        })
-        .collect::<Vec<_>>();
-    commands.insert_resource(ExamplePathCatalogAssets(candidates));
+    let declared = text_assets
+        .engine_document(lunco_twin::DocumentRole::ModelicaExamplePaths)
+        .map(|entry| (entry.declared.clone(), entry.handle.clone()));
+    commands.insert_resource(ExamplePathCatalogAsset(declared));
     commands.insert_resource(ExamplePathCatalogState::Loading);
 }
 
@@ -137,16 +129,16 @@ pub fn load_example_path_catalog(
 pub fn update_example_path_catalog(
     server: Option<Res<AssetServer>>,
     assets: Option<Res<Assets<lunco_assets_runtime::TextAsset>>>,
-    candidates: Option<Res<ExamplePathCatalogAssets>>,
+    declared: Option<Res<ExamplePathCatalogAsset>>,
     mut registry: ResMut<ExamplePathRegistry>,
     mut state: ResMut<ExamplePathCatalogState>,
 ) {
     let (Some(server), Some(assets)) = (server, assets) else {
         return;
     };
-    let Some(candidates) = candidates else {
+    let Some(declared) = declared else {
         *state = ExamplePathCatalogState::Failed(
-            "example catalog asset candidates were not installed".to_string(),
+            "the example catalog declaration was not installed".to_string(),
         );
         return;
     };
@@ -156,51 +148,34 @@ pub fn update_example_path_catalog(
     ) {
         return;
     }
-    let mut pending = false;
-    let mut found = None;
-    let mut error = None;
-    for (path, handle) in &candidates.0 {
-        let Some(asset) = assets.get(handle) else {
-            if !server
-                .get_load_state(handle.id())
-                .is_some_and(|state| state.is_failed())
-            {
-                pending = true;
-            }
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&asset.text) else {
-            continue;
-        };
-        if value.get("kind").and_then(serde_json::Value::as_str) != Some(EXAMPLE_PATHS_KIND) {
-            continue;
-        }
-        match serde_json::from_value::<ExamplePathRegistry>(value) {
-            Ok(loaded) if found.is_none() => found = Some(loaded),
-            Ok(_) => {
-                error = Some(format!(
-                    "more than one asset is marked {EXAMPLE_PATHS_KIND}"
-                ))
-            }
-            Err(parse_error) => {
-                error = Some(format!(
-                    "{path}: invalid example-path catalog: {parse_error}"
-                ))
-            }
-        }
-    }
-    if pending {
-        return;
-    }
-    if let Some(error) = error {
-        *state = ExamplePathCatalogState::Failed(error);
-    } else if let Some(loaded) = found {
-        registry.paths = loaded.paths;
-        *state = ExamplePathCatalogState::Ready;
-    } else {
+    let role = lunco_twin::DocumentRole::ModelicaExamplePaths;
+    let Some((declaration, handle)) = &declared.0 else {
         *state = ExamplePathCatalogState::Failed(format!(
-            "runtime asset listing contains no asset marked {EXAMPLE_PATHS_KIND}"
+            "{} declares no {role} document",
+            lunco_twin::ENGINE_DOCUMENTS_FILENAME
         ));
+        return;
+    };
+    let Some(asset) = assets.get(handle) else {
+        if server
+            .get_load_state(handle.id())
+            .is_some_and(|state| state.is_failed())
+        {
+            *state =
+                ExamplePathCatalogState::Failed(format!("{declaration}: the file cannot be read"));
+        }
+        return;
+    };
+    let loaded = role.check_kind(declaration, &asset.text).and_then(|()| {
+        serde_json::from_str::<ExamplePathRegistry>(&asset.text)
+            .map_err(|error| format!("{declaration}: invalid example-path catalog: {error}"))
+    });
+    match loaded {
+        Ok(loaded) => {
+            registry.paths = loaded.paths;
+            *state = ExamplePathCatalogState::Ready;
+        }
+        Err(error) => *state = ExamplePathCatalogState::Failed(error),
     }
 }
 

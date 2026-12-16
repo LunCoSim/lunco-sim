@@ -238,8 +238,10 @@ egui host camera, dock rectangles, and scene-pick ownership.
 
 ## Application and workspace surface ownership
 
-The shared `JsonAssetScopeChanged` lifecycle admits one typed
-`lunco.runtime-ui-manifest.v1` document per application or open Twin scope.
+The shared `JsonAssetScopeChanged` lifecycle admits the `runtime_ui` document
+each application or open Twin scope declares
+([declared documents](13-twin-and-workflow.md#declared-documents)); its `kind`
+is `lunco.runtime-ui-manifest.v1`.
 
 | `owner` | Where to declare it | Lifetime and interaction |
 |---|---|---|

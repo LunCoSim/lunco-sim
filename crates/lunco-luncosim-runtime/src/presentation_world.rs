@@ -1938,6 +1938,12 @@ enum MirrorSystems {
     Check,
 }
 
+/// Each frame's re-pose of mirrored bodies whose prims were just projected.
+/// A presentation system that reads a projected body's simulated pose, such
+/// as the wheel visual mount, runs after it.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProjectedBodyPoses;
+
 /// Mirror the latest snapshot of the followed generation onto the entities
 /// bound to its body identities.
 fn take_latest_snapshot(
@@ -2051,29 +2057,20 @@ fn pose_mirrored_bodies(
     }
     let frame = frame.0;
     for (entity, body, cell, mut transform) in &mut q_bodies {
-        let pose = lunco_spatial::coords::solved_body_local_pose(
+        let pose = solve_mirrored_pose(
             entity,
-            body.position,
-            body.rotation,
+            body,
             cell,
             frame,
-            |parent| {
-                q_mirrored
-                    .get(parent)
-                    .ok()
-                    .map(|parent| (parent.position, parent.rotation))
-            },
+            &q_mirrored,
             &q_parents,
             &q_grids,
             &q_plain,
             &mut chain,
         );
         match pose {
-            Ok((translation, rotation)) => {
-                if transform.translation != translation || transform.rotation != rotation {
-                    transform.translation = translation;
-                    transform.rotation = rotation;
-                }
+            Ok(pose) => {
+                set_mirrored_pose(&mut transform, pose);
                 poses.posed += 1;
             }
             Err(error) => {
@@ -2082,6 +2079,91 @@ fn pose_mirrored_bodies(
                     .get_or_insert_with(|| format!("{entity}: {error}"));
             }
         }
+    }
+}
+
+/// Pose each mirrored body whose prim was just projected. The projection
+/// writes the authored transform, which differs from the simulated pose once
+/// the simulation moved the body or rewrote it at setup (a split wheel), and
+/// a held or paused simulation sends no new pose that would correct it. This
+/// runs every frame, since a paused window runs no fixed step.
+#[allow(clippy::type_complexity)]
+fn pose_projected_mirrored_bodies(
+    frame: Res<ActivePhysicsFrame>,
+    frame_error: Res<MirroredFrameError>,
+    q_parents: Query<&ChildOf>,
+    q_grids: Query<&Grid>,
+    q_plain: Query<(Option<&CellCoord>, &Transform), Without<MirroredBody>>,
+    q_mirrored: Query<&MirroredBody>,
+    mut q_bodies: Query<
+        (Entity, &MirroredBody, Option<&CellCoord>, &mut Transform),
+        Added<lunco_usd_bevy_scene::UsdSceneProjected>,
+    >,
+    mut poses: ResMut<MirroredPoses>,
+    mut chain: Local<Vec<(DVec3, Quat)>>,
+) {
+    if q_bodies.is_empty() || frame_error.0.is_some() {
+        return;
+    }
+    let frame = frame.0;
+    for (entity, body, cell, mut transform) in &mut q_bodies {
+        match solve_mirrored_pose(
+            entity,
+            body,
+            cell,
+            frame,
+            &q_mirrored,
+            &q_parents,
+            &q_grids,
+            &q_plain,
+            &mut chain,
+        ) {
+            Ok(pose) => set_mirrored_pose(&mut transform, pose),
+            Err(error) => {
+                poses
+                    .failure
+                    .get_or_insert_with(|| format!("{entity}: {error}"));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_mirrored_pose(
+    entity: Entity,
+    body: &MirroredBody,
+    cell: Option<&CellCoord>,
+    frame: Entity,
+    q_mirrored: &Query<&MirroredBody>,
+    q_parents: &Query<&ChildOf>,
+    q_grids: &Query<&Grid>,
+    q_plain: &Query<(Option<&CellCoord>, &Transform), Without<MirroredBody>>,
+    chain: &mut Vec<(DVec3, Quat)>,
+) -> Result<(Vec3, Quat), String> {
+    lunco_spatial::coords::solved_body_local_pose(
+        entity,
+        body.position,
+        body.rotation,
+        cell,
+        frame,
+        |parent| {
+            q_mirrored
+                .get(parent)
+                .ok()
+                .map(|parent| (parent.position, parent.rotation))
+        },
+        q_parents,
+        q_grids,
+        q_plain,
+        chain,
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn set_mirrored_pose(transform: &mut Mut<Transform>, (translation, rotation): (Vec3, Quat)) {
+    if transform.translation != translation || transform.rotation != rotation {
+        transform.translation = translation;
+        transform.rotation = rotation;
     }
 }
 
@@ -2291,6 +2373,10 @@ impl Plugin for PresentationPlugin {
                 .chain(),
         )
         .add_systems(Startup, bind_world_grid_frame)
+        .add_systems(
+            Update,
+            pose_projected_mirrored_bodies.in_set(ProjectedBodyPoses),
+        )
         // The feed carries the simulation's recording clock state, which this
         // World's clock follows.
         .add_systems(
@@ -3107,14 +3193,19 @@ impl lunco_api::ApiQueryProvider for ReadPresentationAttribute {
     }
 }
 
-/// `ReadPresentationComponent { paths, component }` — a reflected component of
-/// each live prim as the presentation World holds it: `#{ path: value }`, the
-/// component serialized as the API serializes values, or `()` where the prim
-/// has none. `component` is the short type name (`Visibility`, `PbrViewColor`).
+/// `ReadPresentationComponent { paths, component, drawn }` — a reflected
+/// component of each live prim as the presentation World holds it:
+/// `#{ path: value }`, the component serialized as the API serializes values,
+/// or `()` where the prim has none. `component` is the short type name
+/// (`Visibility`, `PbrViewColor`). With `drawn: true` the component is read
+/// from the entity that draws the prim's mesh: the prim's
+/// `UsdVisualMeshTarget` when a visual split mounted the mesh on a child,
+/// otherwise the prim itself. `drawn` defaults to `false`.
 /// A test reads what a visitor sees with this query: the window draws from
 /// its own components, which the simulation's writes reach through the
-/// presentation feed. A path with no single live prim, or a name that
-/// is not a reflected component, fails the query, naming it.
+/// presentation feed. A path with no single live prim, a drawn target that is
+/// not a live entity, or a name that is not a reflected component, fails the
+/// query, naming it.
 struct ReadPresentationComponent;
 
 impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
@@ -3142,21 +3233,33 @@ impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
             lunco_api::ApiQueryError::new(lunco_api_core::ApiErrorCode::CommandRejected, message)
         };
         let ApiValue::Map(fields) = params else {
-            return Err(invalid("expected `{ paths: [...], component: \"Name\" }`".to_owned()));
+            return Err(invalid(
+                "expected `{ paths: [...], component: \"Name\" }`".to_owned(),
+            ));
         };
-        let field = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| value);
+        let field = |name: &str| {
+            fields
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value)
+        };
         let Some(ApiValue::Array(paths)) = field("paths") else {
             return Err(invalid("`paths` must be an array of prim paths".to_owned()));
         };
         let Some(ApiValue::Str(component)) = field("component") else {
-            return Err(invalid("`component` must be a component's short type name".to_owned()));
+            return Err(invalid(
+                "`component` must be a component's short type name".to_owned(),
+            ));
+        };
+        let drawn = match field("drawn") {
+            None => false,
+            Some(ApiValue::Bool(drawn)) => *drawn,
+            Some(_) => return Err(invalid("`drawn` must be a boolean".to_owned())),
         };
         let registry = world.resource::<AppTypeRegistry>().read();
         let reflect = registry
             .get_with_short_type_path(component)
-            .and_then(|registration| {
-                registration.data::<bevy::ecs::reflect::ReflectComponent>()
-            })
+            .and_then(|registration| registration.data::<bevy::ecs::reflect::ReflectComponent>())
             .ok_or_else(|| rejected(format!("`{component}` is not a reflected component")))?;
         let index = world
             .get_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
@@ -3171,7 +3274,9 @@ impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
                 .filter(|entity| !lunco_usd_bevy_scene::is_preview_only_entity(world, *entity));
             let entity = match (live.next(), live.next()) {
                 (Some(entity), None) => entity,
-                (None, _) => return Err(rejected(format!("{path} has no live prim in the window"))),
+                (None, _) => {
+                    return Err(rejected(format!("{path} has no live prim in the window")));
+                }
                 (Some(_), Some(_)) => {
                     return Err(rejected(format!("{path} names more than one live prim")));
                 }
@@ -3179,6 +3284,15 @@ impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
             let entity = world
                 .get_entity(entity)
                 .map_err(|_| rejected(format!("{path} has no entity in the window")))?;
+            let entity = match entity
+                .get::<lunco_usd_bevy_scene::UsdVisualMeshTarget>()
+                .filter(|_| drawn)
+            {
+                None => entity,
+                Some(target) => world.get_entity(target.0).map_err(|_| {
+                    rejected(format!("{path} draws through an entity that is not live"))
+                })?,
+            };
             let value = match reflect.reflect(entity) {
                 None => ApiValue::Unit,
                 Some(value) => {

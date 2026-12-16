@@ -370,16 +370,13 @@ entity retirement and missing active-frame behavior. In authored presentation
 adapters, index immutable scalar snapshots once before reading many vectors.
 Preserve the exact geometry and presentation cadence when measuring that change.
 
-For JSON-scope stalls, distinguish authored source catalogs from completed
-experiment histories. The asset/Twin owner publishes
-`JsonAssetContent::PersistedResult` as identity-only metadata, projecting the
-`persisted_result` Rhai fact without loading or copying result bodies. These
-entries own no Bevy text handle and never delay JSON-scope readiness; loading
-counts cover authored reads only. The existing
-application asset policy skips those records before JSON decoding. Confirm the
-`application_json_catalogs` production gate and measure the same admitted source
-cohort. Do not hide malformed authored catalogs, change
-Rhai limits or classify sources by guessed catalog filenames.
+For JSON-scope stalls, count the scope's declared documents: the asset owner
+reads only the documents `assets/documents.toml` or a Twin's `twin.toml`
+[documents] declares, so other JSON files, result histories included, are never
+loaded and never delay JSON-scope readiness. Confirm the
+`application_json_catalogs` production gate and measure the same declared
+documents. Do not hide malformed authored catalogs, change Rhai limits or
+select documents by guessed filenames.
 
 For coupled startup, distinguish the one-shot solve from participant
 certification. The windowed startup driver's `--loading-progress` option records
@@ -2104,7 +2101,12 @@ are not installed or have not published; do not fabricate zero FPS. The
 `engine.frame_time` telemetry channel is sampled on the simulation clock, so catch-up
 ticks may repeat one render diagnostic. It cannot qualify a render-frame percentile.
 The production `engine_performance.rhai` gate covers rolling paused-frame publication
-and unavailable headless diagnostics.
+and unavailable headless diagnostics. The editor gate
+`scenes/tests/crater_cup_realtime.usda` measures achieved simulation rate against wall
+time in the production window: run it with the machine otherwise idle, since it
+checks real time. A jointed tire's axle balance evaluates its Modelica soil contact
+about six times per step; profile `solve_axle_step_with_roundoff` first if that gate
+regresses.
 
 For whole fixed-step timing, use the `PhysicsPerformance` query's
 `step_time_samples_ms` history in every host that installs the shared USD

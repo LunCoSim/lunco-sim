@@ -1,0 +1,11 @@
+name = "twin_document_declarations"
+version = "0.1.0"
+
+# One fault per declaration rule. `ValidateTwin` must report each one naming
+# its declaration, and must not read the undeclared `ui/runtime_surfaces.json`.
+[documents]
+runtime_ui = "ui/bindings.json"
+tutorial_catalog = "missing.json"
+gravity_model = "gravity.json"
+program_contracts = "contracts.json"
+input_bindings = "../escape.json"

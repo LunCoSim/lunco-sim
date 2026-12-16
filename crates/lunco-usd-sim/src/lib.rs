@@ -3671,7 +3671,12 @@ fn spawn_wheel_visual(
 /// and mounts the generated mesh on a child with that basis. A presentation
 /// World that poses the body from the simulation applies the same split to its
 /// own projected mesh, so the body pose and the mesh basis compose once.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// The mirrored row can arrive before the presentation World has projected the
+/// wheel prim. The component therefore records the owed mount, and
+/// [`mount_presented_wheel_visuals`] performs it once the prim is projected,
+/// as the simulation's own wheel setup waits for projection.
+#[derive(Component, Clone, Debug, PartialEq)]
 pub struct MirroredWheelVisual(Option<Quat>);
 
 impl MirroredWheelVisual {
@@ -3681,81 +3686,159 @@ impl MirroredWheelVisual {
         Self(wheel.generated_visual.then_some(wheel.geometry_basis))
     }
 
-    /// Mount the presentation mesh on its basis child, update that basis, or
-    /// return the mesh to the wheel entity when the split no longer applies.
+    /// Record the mount the simulation names. A removed mount returns the
+    /// mesh to the wheel entity at once; a present one is mounted by
+    /// [`mount_presented_wheel_visuals`].
     pub fn apply(entity: &mut EntityWorldMut, visual: Option<Self>) {
-        let basis = visual.and_then(|visual| visual.0);
-        let target = entity
-            .get::<lunco_usd_bevy_scene::UsdVisualMeshTarget>()
-            .map(|target| target.0);
-        match (basis, target) {
-            (Some(basis), Some(child)) => entity.world_scope(|world| {
-                if let Some(mut transform) = world.get_mut::<Transform>(child) {
-                    transform.rotation = basis;
-                }
-            }),
-            (Some(basis), None) => {
-                let Some(prim_path) = entity.get::<UsdPrimPath>().cloned() else {
-                    error!(
-                        "[usd-sim] physical wheel {} has no USD identity; its visual stays unsplit",
-                        entity.id()
-                    );
-                    return;
-                };
-                let id = entity.id();
-                let mesh = entity.get::<Mesh3d>().cloned();
-                let look = entity.get::<PbrLook>().cloned();
-                let shader = entity.get::<ShaderLook>().cloned();
-                let pending = entity.contains::<UsdSceneGeometryPending>();
-                let shader_bound = entity.contains::<lunco_usd_bevy_scene::UsdVisualShaderBound>();
-                entity.world_scope(|world| {
-                    let mut commands = world.commands();
-                    spawn_wheel_visual(
-                        &mut commands,
-                        id,
-                        &prim_path,
-                        Transform::from_rotation(basis),
-                        mesh.as_ref(),
-                        look.as_ref(),
-                        shader.as_ref(),
-                        pending,
-                        shader_bound,
-                    );
-                    world.flush();
-                });
+        match visual {
+            Some(visual) => {
+                entity.insert(visual);
             }
-            (None, Some(child)) => {
-                let id = entity.id();
-                entity.world_scope(|world| {
-                    let Ok(mut visual) = world.get_entity_mut(child) else {
-                        return;
-                    };
-                    let mesh = visual.take::<Mesh3d>();
-                    let look = visual.take::<PbrLook>();
-                    let shader = visual.take::<ShaderLook>();
-                    let shader_bound = visual.take::<lunco_usd_bevy_scene::UsdVisualShaderBound>();
-                    visual.despawn();
-                    let Ok(mut owner) = world.get_entity_mut(id) else {
-                        return;
-                    };
-                    owner.remove::<lunco_usd_bevy_scene::UsdVisualMeshTarget>();
-                    if let Some(mesh) = mesh {
-                        owner.insert(mesh);
-                    }
-                    if let Some(look) = look {
-                        owner.insert(look);
-                    }
-                    if let Some(shader) = shader {
-                        owner.insert(shader);
-                    }
-                    if let Some(bound) = shader_bound {
-                        owner.insert(bound);
-                    }
-                });
+            None => {
+                entity.remove::<Self>();
+                unsplit_wheel_visual(entity);
             }
-            (None, None) => {}
         }
     }
+}
+
+/// Mount each presented wheel's mesh on its geometry-basis child once its prim
+/// is projected, update the basis of a mounted child, or return the mesh to
+/// the wheel entity when the split no longer applies. A projected prim is
+/// projected again after a stale mesh build, so the mount is re-checked then.
+pub fn mount_presented_wheel_visuals(
+    wheels: Query<
+        Entity,
+        (
+            With<MirroredWheelVisual>,
+            With<lunco_usd_bevy_scene::UsdSceneProjected>,
+            Or<(
+                Added<lunco_usd_bevy_scene::UsdSceneProjected>,
+                Changed<MirroredWheelVisual>,
+            )>,
+        ),
+    >,
+    mut commands: Commands,
+) {
+    for entity in &wheels {
+        commands.queue(move |world: &mut World| {
+            let Ok(mut entity) = world.get_entity_mut(entity) else {
+                return;
+            };
+            mount_wheel_visual(&mut entity);
+        });
+    }
+}
+
+fn mount_wheel_visual(entity: &mut EntityWorldMut) {
+    let Some(MirroredWheelVisual(basis)) = entity.get::<MirroredWheelVisual>().cloned() else {
+        return;
+    };
+    let mut target = entity
+        .get::<lunco_usd_bevy_scene::UsdVisualMeshTarget>()
+        .map(|target| target.0);
+    // Projecting the prim again despawns its children, the mounted visual
+    // included, and requests a new mesh; a target that names no live child is
+    // no mount, so the new mesh is split again.
+    if let Some(child) = target
+        && entity.world_scope(|world| world.get_entity(child).is_err())
+    {
+        entity.remove::<lunco_usd_bevy_scene::UsdVisualMeshTarget>();
+        target = None;
+    }
+    match (basis, target) {
+        (Some(basis), Some(child)) => entity.world_scope(|world| {
+            if let Some(mut transform) = world.get_mut::<Transform>(child) {
+                transform.rotation = basis;
+            }
+        }),
+        (Some(basis), None) => {
+            let Some(prim_path) = entity.get::<UsdPrimPath>().cloned() else {
+                error!(
+                    "[usd-sim] physical wheel {} has no USD identity; its visual stays unsplit",
+                    entity.id()
+                );
+                return;
+            };
+            let id = entity.id();
+            let mesh = entity.get::<Mesh3d>().cloned();
+            let look = entity.get::<PbrLook>().cloned();
+            let shader = entity.get::<ShaderLook>().cloned();
+            let pending = entity.contains::<UsdSceneGeometryPending>();
+            let shader_bound = entity.contains::<lunco_usd_bevy_scene::UsdVisualShaderBound>();
+            let mounted = entity.world_scope(|world| {
+                let mut commands = world.commands();
+                let mounted = spawn_wheel_visual(
+                    &mut commands,
+                    id,
+                    &prim_path,
+                    Transform::from_rotation(basis),
+                    mesh.as_ref(),
+                    look.as_ref(),
+                    shader.as_ref(),
+                    pending,
+                    shader_bound,
+                );
+                world.flush();
+                mounted
+            });
+            if mounted.is_none() {
+                error!(
+                    "[usd-sim] projected wheel {} has no generated mesh to mount on its geometry basis",
+                    prim_path.path
+                );
+                return;
+            }
+            // The simulation's setup took the geometry basis out of the
+            // projected rotation of the wheel it posed. Until its first
+            // simulated pose reaches this World, the wheel holds that
+            // projected rotation, so the mount makes the same change.
+            let posed = entity.contains::<lunco_usd_bevy_scene::UsdPoseExternal>()
+                || entity.contains::<lunco_physics::PhysicsWheelAxle>();
+            if !posed && let Some(mut transform) = entity.get_mut::<Transform>() {
+                transform.rotation *= basis.inverse();
+            }
+        }
+        (None, Some(_)) => unsplit_wheel_visual(entity),
+        (None, None) => {}
+    }
+}
+
+/// Return a split wheel's mesh and look from its basis child to the wheel.
+fn unsplit_wheel_visual(entity: &mut EntityWorldMut) {
+    let Some(child) = entity
+        .get::<lunco_usd_bevy_scene::UsdVisualMeshTarget>()
+        .map(|target| target.0)
+    else {
+        return;
+    };
+    let id = entity.id();
+    entity.world_scope(|world| {
+        let Ok(mut visual) = world.get_entity_mut(child) else {
+            return;
+        };
+        let mesh = visual.take::<Mesh3d>();
+        let look = visual.take::<PbrLook>();
+        let shader = visual.take::<ShaderLook>();
+        let shader_bound = visual.take::<lunco_usd_bevy_scene::UsdVisualShaderBound>();
+        visual.despawn();
+        let Ok(mut owner) = world.get_entity_mut(id) else {
+            return;
+        };
+        owner.remove::<lunco_usd_bevy_scene::UsdVisualMeshTarget>();
+        if let Some(mesh) = mesh {
+            owner.insert(mesh);
+        }
+        if let Some(look) = look {
+            owner.insert(look);
+        }
+        if let Some(shader) = shader {
+            owner.insert(shader);
+        }
+        if let Some(bound) = shader_bound {
+            owner.insert(bound);
+        }
+    });
 }
 
 /// Authored render root of a raycast wheel, by prim path.
@@ -3794,16 +3877,14 @@ impl MirroredRaycastWheelVisual {
     /// moves to a child with the rest basis, an authored render root stays
     /// the prim it is.
     pub fn apply(entity: &mut EntityWorldMut, visual: Option<Self>) {
-        let basis = visual
-            .as_ref()
-            .filter(|visual| visual.render_root.is_none())
-            .map(|visual| visual.base_rotation);
-        MirroredWheelVisual::apply(entity, Some(MirroredWheelVisual(basis)));
         match visual {
             Some(visual) => {
+                let basis = visual.render_root.is_none().then_some(visual.base_rotation);
+                MirroredWheelVisual::apply(entity, Some(MirroredWheelVisual(basis)));
                 entity.insert(visual);
             }
             None => {
+                MirroredWheelVisual::apply(entity, None);
                 entity.remove::<Self>();
             }
         }
@@ -3824,6 +3905,7 @@ pub fn pose_presented_raycast_wheels(
         Or<(
             Changed<lunco_physics::PhysicsWheelAxle>,
             Changed<MirroredRaycastWheelVisual>,
+            Added<lunco_usd_bevy_scene::UsdSceneProjected>,
         )>,
     >,
     mut visuals: Query<(&mut Transform, Option<&UsdPrimPath>), Without<MirroredRaycastWheelVisual>>,

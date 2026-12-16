@@ -1,0 +1,7 @@
+name = "presentation-wrong_kind_input"
+version = "0.1.0"
+
+# Declares a runtime UI manifest for the input_bindings role; the input owner
+# rejects the wrong kind naming this declaration.
+[documents]
+input_bindings = "input.json"

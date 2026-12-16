@@ -220,7 +220,11 @@ private dock layout.
    expand or collapse their complete diagnostics when the row is clicked
    and expose that affordance
    through the row cursor and tooltip, while attention rows retain their typed
-   action control. The performance HUD measures its complete metric line and
+   action control. The performance HUD shows two labelled readouts: graphics
+   (the window's frame rate, frame time and p99) in the body text colour, and
+   simulation (the achieved physics step rate `engine-health.physics_fps`, the
+   physics step time and Modelica cost) in the accent colour, since the
+   simulation runs on its own thread and clock. It measures its complete metric line and
    reserves enough room for it before allocating a sparkline. When space is
    tight, it shortens the metric text and scales it to remain on one row; its
    rolling raw frame-time samples come from the shared
@@ -1477,9 +1481,9 @@ surfaces, and user-global preferences remain in `settings.json`.
   Contrast. Per-user customization is a typed section in `settings.json`.
 - Semantic actions and command shortcuts are owned by `lunco-input-core` as the typed
   `InputBindingsSettings` section in `<OS config dir>/lunco/settings.json`. The
-  application discovers the authored default document by its
-  `lunco.input-bindings.v1` kind through the runtime asset manifest; it is not
-  compiled into the input contract. The same resolved resource feeds the live
+  application reads the authored default document that `assets/documents.toml`
+  declares for the `input_bindings` role; it is not compiled into the input
+  contract. The same resolved resource feeds the live
   input map, help surfaces, input injection, and Rhai tutorial labels. There is
   no separate `keybinds.toml` registry. The settings default is a valid neutral
   override with no key bindings and the schema-defined `Right` look button. An

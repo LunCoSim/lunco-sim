@@ -70,12 +70,15 @@ remote-twin milestone.
 | `verification_registry_errors()` | Rejects unsafe, missing, duplicate, or mismatched Twin verification bindings. |
 | `component_registry_errors()` | Rejects components without unique indexed requirement sources and verification fixtures/scripts. |
 | `component_verification(name)` | Strictly resolves one component to its cloned manifest record and exact verification case, or returns all structural/selection errors. |
+| `document_declarations()` | Admits the `[documents]` table: each declared role's document, plus one problem per declaration that is unknown, engine-only, unsafe, not `.json` or missing ([declared documents](../../docs/architecture/13-twin-and-workflow.md#declared-documents)). |
 | `save_manifest()` / `reload()` | Manifest persistence + folder re-scan. |
 
 Unknown TOML fields do not block a Twin open. The workspace publishes one
 `TWIN_MANIFEST_UNKNOWN_FIELDS` Warning per affected Twin, including nested
 children. Unknown values are ignored and are not retained when the manifest is
 saved; malformed TOML and invalid values for recognized fields still fail.
+Declarations that `document_declarations()` rejects publish one
+`TWIN_MANIFEST_DOCUMENTS_INVALID` Warning per affected Twin.
 
 ## Minimal usage
 

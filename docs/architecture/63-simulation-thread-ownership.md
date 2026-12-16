@@ -541,6 +541,10 @@ the stage that moves it.
       simulation's own registry.
       `SceneLoading` is derived in the simulation from transition, progress,
       readiness and fault state, and the window's loading cover follows it.
+      `ScenePreparation` (the scene load in flight, the USD projection hold
+      and the first simulation-progress hold) is published beside
+      `SceneLoadInFlight` and mirrored, so the window's scene-loading notice
+      reads the same fact the single-World host reads.
       The window's `ActivePhysicsFrame` is the presentation entity of the
       snapshot's physics frame, and, as in the simulation, its `WorldGrid`
       while none is mirrored. The GUI host forwards
@@ -560,7 +564,11 @@ the stage that moves it.
       `PresentationWorldStatus` reports `transport_rate`, `transport_paused`
       and `presented_rate`; the `fast_physics_sync` scene test runs physics
       at 4× and checks that the window keeps up, survives a stall without
-      slowing physics, and holds while paused.
+      slowing physics, and holds while paused. The `crater_cup_realtime`
+      editor scene test checks that Crater Cup keeps real time at its step
+      rate without skipping a tick, that an unreachable transport rate is
+      reported as a shortfall, and that the Scout's mast camera turns at the
+      same rate at a throttled step rate.
       `mirror_modelica_rows_to_presentation` presents each Modelica
       participant to the workbench panels: a `ModelicaModel` replica with
       its facts, clock and inputs, and its `ModelicaVariables`, whose names
@@ -755,7 +763,19 @@ the stage that moves it.
       sampler leaves its pose to the snapshot. A physical wheel body's pose
       excludes its primitive geometry basis: the simulation mounts the
       generated mesh on a basis child, and the window makes the same split
-      from the mirrored `MirroredWheelVisual`. A raycast wheel has no body:
+      from the mirrored `MirroredWheelVisual`. The row can arrive before the
+      window projects the wheel prim, so the window keeps it as a component
+      and `mount_presented_wheel_visuals` splits the mesh once the prim is
+      projected, as the simulation's wheel setup waits for projection. The
+      simulation's setup took the basis out of the wheel's projected
+      rotation; a wheel that has no simulated pose yet (a held or paused
+      simulation publishes no snapshot) takes the same change when the window
+      mounts it. Projecting a prim writes its authored transform, so
+      `pose_projected_mirrored_bodies` poses a mirrored body again in the
+      frame its prim is projected, before the mount (`ProjectedBodyPoses`);
+      it runs every frame because a paused window runs no fixed step. The
+      editor scene test `wheel_visual_orientation` checks the drawn wheels of
+      the Crater Cup mules against their axles. A raycast wheel has no body:
       the window mounts its visual from the mirrored
       `MirroredRaycastWheelVisual` and `pose_presented_raycast_wheels` poses it
       from the snapshot's `PhysicsWheelAxle` rows through the same

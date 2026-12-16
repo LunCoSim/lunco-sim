@@ -194,6 +194,51 @@ pub struct SceneLoadInFlight {
     pub stage_id: bevy::asset::AssetId<UsdStageAsset>,
 }
 
+/// The simulation's preparation of its scene, as a viewer reports it: the
+/// scene being loaded, the USD projection that holds the simulation, and the
+/// first of the operations that hold it. Published by the World that loads the
+/// scene; a presentation World reads its mirror, so the scene-loading notice
+/// has one reader in every host.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub struct ScenePreparation {
+    /// Asset-relative path of the scene load in flight.
+    pub loading_path: Option<String>,
+    /// Reason of the USD document projection (or authoring) hold.
+    pub projection: Option<String>,
+    /// Reason of the first simulation-progress hold.
+    pub first_blocker: Option<String>,
+    /// Number of simulation-progress holds.
+    pub blockers: usize,
+}
+
+fn publish_scene_preparation(
+    in_flight: Option<Res<SceneLoadInFlight>>,
+    progress: Option<Res<lunco_core_runtime::SimulationProgress>>,
+    mut preparation: ResMut<ScenePreparation>,
+) {
+    use lunco_core_runtime::SimulationProgressOwner;
+    let blocker = |owner| {
+        progress
+            .as_deref()?
+            .blockers()
+            .find(|blocker| blocker.key.owner == owner)
+            .map(|blocker| blocker.reason.clone())
+    };
+    let next = ScenePreparation {
+        loading_path: in_flight.as_deref().map(|load| load.path.clone()),
+        projection: blocker(SimulationProgressOwner::UsdDocumentProjection)
+            .or_else(|| blocker(SimulationProgressOwner::UsdDocumentAuthoring)),
+        first_blocker: progress
+            .as_deref()
+            .and_then(|progress| progress.blockers().next())
+            .map(|blocker| blocker.reason.clone()),
+        blockers: progress
+            .as_deref()
+            .map_or(0, |progress| progress.blockers().count()),
+    };
+    preparation.set_if_neq(next);
+}
+
 /// Authoritative terminal asset outcome for a mounted scene stage.
 #[derive(Message, Debug, Clone)]
 pub enum SceneStageAssetOutcome {
@@ -572,7 +617,15 @@ pub(crate) fn install_scene_lifecycle(app: &mut App) {
             )
                 .chain(),
         )
-        .add_systems(Last, record_scene_load_terminal_outcome);
+        .init_resource::<ScenePreparation>()
+        .add_systems(
+            Last,
+            (
+                record_scene_load_terminal_outcome,
+                publish_scene_preparation,
+            )
+                .chain(),
+        );
 }
 
 /// Reload (or load) a USD scene at runtime via the API.

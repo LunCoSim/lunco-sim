@@ -748,6 +748,11 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_readiness::SceneLoading>(
                 app,
             );
+            // The window's scene-loading notice names the load and the
+            // preparation that holds the simulation.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_usd_bevy_runtime_core::scene::ScenePreparation,
+            >(app);
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_core_session::SessionRegistry,
             >(app);
@@ -837,14 +842,12 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             >(
                 app,
                 |command, _| Some(command.clone()),
-                |world, command| {
-                    match world
-                        .run_system_cached_with(lunco_environment::update_environment_light, command)
-                    {
-                        Ok(Ok(_)) => {}
-                        Ok(Err(message)) => warn!("[window] SetEnvironmentLight: {message}"),
-                        Err(error) => warn!("[window] SetEnvironmentLight: {error}"),
-                    }
+                |world, command| match world
+                    .run_system_cached_with(lunco_environment::update_environment_light, command)
+                {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(message)) => warn!("[window] SetEnvironmentLight: {message}"),
+                    Err(error) => warn!("[window] SetEnvironmentLight: {error}"),
                 },
             );
             // The window loads a Twin's theme and scene catalog entries
@@ -1025,8 +1028,18 @@ fn build_split_window_app(
         lunco_usd_bevy_runtime::UsdVisualPlugin,
         lunco_usd_bevy_runtime::UsdAnimationPlugin,
     ));
-    // Raycast wheels roll, steer and travel from the snapshot's axle rows.
-    app.add_systems(Update, lunco_usd_sim::pose_presented_raycast_wheels);
+    // Wheel meshes mount on their geometry-basis child once their prims are
+    // projected here, after a projected body takes its simulated pose again;
+    // raycast wheels then roll, steer and travel from the snapshot's axle rows.
+    app.add_systems(
+        Update,
+        (
+            lunco_usd_sim::mount_presented_wheel_visuals,
+            lunco_usd_sim::pose_presented_raycast_wheels,
+        )
+            .chain()
+            .after(lunco_luncosim_runtime::ProjectedBodyPoses),
+    );
     app.insert_resource(ClearColor(Color::srgb_u8(0x1a, 0x1a, 0x1a)));
     app.insert_resource(bevy::light::GlobalAmbientLight {
         brightness: 0.0,
@@ -1418,12 +1431,11 @@ fn default_plugins_with_profile(
     Ok(group.build().disable::<TransformPlugin>())
 }
 
-
 /// Opt-in stall finder: with `LUNCO_SLOW_SPANS_MS=<ms>` set, every tracing span whose busy time (time between
 /// its enters and exits) exceeds the threshold is printed to stderr with its parents, innermost first. Off, it
 /// adds no layer.
 mod slow_spans {
-    use bevy::log::tracing_subscriber::{layer::Context, registry::LookupSpan, Layer};
+    use bevy::log::tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
     use std::time::{Duration, Instant};
 
     pub(super) fn threshold() -> Option<Duration> {
@@ -1481,7 +1493,11 @@ mod slow_spans {
             self.push(field, value.to_owned());
         }
 
-        fn record_debug(&mut self, field: &bevy::log::tracing::field::Field, value: &dyn std::fmt::Debug) {
+        fn record_debug(
+            &mut self,
+            field: &bevy::log::tracing::field::Field,
+            value: &dyn std::fmt::Debug,
+        ) {
             self.push(field, format!("{value:?}"));
         }
     }
@@ -1499,7 +1515,11 @@ mod slow_spans {
             if let Some(span) = ctx.span(id) {
                 let mut label = NameField(None);
                 attrs.record(&mut label);
-                span.extensions_mut().insert(Busy { entered: None, total: Duration::ZERO, label: label.0 });
+                span.extensions_mut().insert(Busy {
+                    entered: None,
+                    total: Duration::ZERO,
+                    label: label.0,
+                });
             }
         }
 
@@ -1514,29 +1534,47 @@ mod slow_spans {
         fn on_exit(&self, id: &bevy::log::tracing::span::Id, ctx: Context<'_, S>) {
             let Some(span) = ctx.span(id) else { return };
             let mut extensions = span.extensions_mut();
-            let Some(busy) = extensions.get_mut::<Busy>() else { return };
-            let Some(at) = busy.entered.take() else { return };
+            let Some(busy) = extensions.get_mut::<Busy>() else {
+                return;
+            };
+            let Some(at) = busy.entered.take() else {
+                return;
+            };
             let run = at.elapsed();
             busy.total += run;
             // Bevy keeps one span per system and enters it on every run, so it never closes: report each slow run.
             if run >= self.limit
                 && let Some(label) = &busy.label
             {
-                eprintln!("[slow-run] {:.1} ms {}[{label}]", run.as_secs_f64() * 1000.0, span.name());
+                eprintln!(
+                    "[slow-run] {:.1} ms {}[{label}]",
+                    run.as_secs_f64() * 1000.0,
+                    span.name()
+                );
             }
         }
 
         fn on_close(&self, id: bevy::log::tracing::span::Id, ctx: Context<'_, S>) {
             let Some(span) = ctx.span(&id) else { return };
-            let total = span.extensions().get::<Busy>().map(|busy| busy.total).unwrap_or_default();
+            let total = span
+                .extensions()
+                .get::<Busy>()
+                .map(|busy| busy.total)
+                .unwrap_or_default();
             if total < self.limit {
                 return;
             }
             let chain = span
                 .scope()
-                .map(|s| match s.extensions().get::<Busy>().and_then(|busy| busy.label.clone()) {
-                    Some(label) => format!("{}[{label}]", s.name()),
-                    None => s.name().to_owned(),
+                .map(|s| {
+                    match s
+                        .extensions()
+                        .get::<Busy>()
+                        .and_then(|busy| busy.label.clone())
+                    {
+                        Some(label) => format!("{}[{label}]", s.name()),
+                        None => s.name().to_owned(),
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join(" < ");
@@ -1579,7 +1617,10 @@ fn project_scene_views(
 fn apply_scene_views(world: &mut World, views: PresentedSceneViews) {
     let mut batches = Vec::with_capacity(views.batches.len());
     for (id, writes) in views.batches {
-        let Some(target) = world.resource::<lunco_api::ApiEntityRegistry>().resolve(&id) else {
+        let Some(target) = world
+            .resource::<lunco_api::ApiEntityRegistry>()
+            .resolve(&id)
+        else {
             warn!("[window] scene view target {id:?} is not presented in the window");
             continue;
         };

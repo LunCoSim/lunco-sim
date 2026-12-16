@@ -20,7 +20,9 @@ its measured bounds also own pointer input.
 [Manifest examples](runtime_surfaces.json)
 
 Application and Twin manifests use the same `lunco.runtime-ui-manifest.v1`
-format. A Twin can add or replace workspace entries by ID.
+format. `assets/documents.toml` declares this file for the `runtime_ui` role; a
+Twin declares its own manifest in its `twin.toml` [documents] table and can
+add or replace workspace entries by ID.
 Asset paths resolve relative to the manifest's application or Twin root. Use
 `lunco://ui/runtime_fonts.css` to import the shared fonts from a Twin.
 [Ownership and publisher requirements](../../docs/architecture/runtime-authored-ui.md#application-and-workspace-surface-ownership)
