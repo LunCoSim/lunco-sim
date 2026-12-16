@@ -1079,8 +1079,15 @@ fn build_split_window_app(
     // with its own application policy set; scenario scripts stay in the
     // simulation.
     app.add_plugins(lunco_scripting_rhai_world::policy::ApplicationPolicyPlugin);
-    // Window panels read a replica of the simulation's USD documents.
-    app.init_resource::<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>();
+    // Window panels read a replica of the simulation's USD documents. The
+    // replica publishes its own open/change/close events, and the editor
+    // previews shown here project their documents here.
+    app.init_resource::<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>()
+        .add_systems(
+            Update,
+            lunco_doc_bevy::drain_document_events::<lunco_usd_document::document::UsdDocument>,
+        )
+        .add_plugins(lunco_usd_bevy_runtime_core::UsdPreviewProjectionPlugin);
     // Status reporting reads replicas of the simulation's scene transitions
     // and terrain build.
     app.init_resource::<lunco_core::SceneTransitionCoordinator>()
@@ -1182,6 +1189,9 @@ fn build_gui_app_with_profile(
     // lines up with egui's panel fill (no hairline at panel boundaries under
     // non-integer DPRs).
     app.insert_resource(ClearColor(Color::srgb_u8(0x1a, 0x1a, 0x1a)));
+    // The simulation projects its mounted scene; the editor previews live in
+    // the window World, which projects their documents itself.
+    app.insert_resource(lunco_usd_bevy_runtime_core::DocumentProjectionScope::Scenes);
     app.add_plugins(LunCoSimRuntimePlugin {
         headless: false,
         presentation: if offscreen {

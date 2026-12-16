@@ -231,8 +231,12 @@ def main():
     config_root = evidence / "config"
     config_root.mkdir()
     state_path = twin_root / ".lunco/workspace.json"
+    # The run owns a fresh Twin and a fresh config folder, so it is isolated
+    # from the developer's state by construction. It must not set
+    # LUNCOSIM_ISOLATED_RUN: an isolated run never loads or saves the Twin's
+    # .lunco/workspace.json, which is the persistence under test.
     os.environ["LUNCOSIM_CONFIG"] = str(config_root)
-    os.environ["LUNCOSIM_ISOLATED_RUN"] = "1"
+    os.environ.pop("LUNCOSIM_ISOLATED_RUN", None)
     os.environ.pop("LUNCOSIM_EPHEMERAL_SETTINGS", None)
     print(f"Evidence: {evidence}", flush=True)
 
@@ -302,7 +306,8 @@ def main():
         restored = wait_for(
             session,
             lambda: execute(session, "InspectCameraFeeds")["views"],
-            lambda views: any(view["source"] == source for view in views),
+            # A restored window is listed before its feed renders a frame.
+            lambda views: any(view["source"] == source and view["ready"] for view in views),
             "restored camera feed",
         )
         if len(restored) != 1:

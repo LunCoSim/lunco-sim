@@ -1396,6 +1396,33 @@ fn write_twin_overlay(
     true
 }
 
+/// Which tracked documents this World's projection owner commits to their
+/// stages. A document is projected by the World that shows it: the simulation
+/// owns its mounted scene, and the World that hosts the editor previews owns
+/// the documents those previews lease. One World running both keeps the
+/// default.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DocumentProjectionScope {
+    /// The mounted scene's document and every preview-leased document.
+    #[default]
+    ScenesAndPreviews,
+    /// Only the mounted scene's document: previews live in another World.
+    Scenes,
+    /// Only preview-leased documents: this World presents another World's
+    /// scene, whose stage that World keeps current.
+    Previews,
+}
+
+impl DocumentProjectionScope {
+    fn admits_scene(self) -> bool {
+        !matches!(self, Self::Previews)
+    }
+
+    fn admits_previews(self) -> bool {
+        !matches!(self, Self::Scenes)
+    }
+}
+
 pub(crate) fn sync_twin_overlays(world: &mut World) {
     // DocumentChanged, stage-asset lifecycle events, scene mounts, and viewport
     // installs all wake this owner. Consume the wake before inspecting the
@@ -1431,6 +1458,10 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
     // `None` means no scene root exists yet — mid-load, between the old root's
     // despawn and the new one's spawn. Project nothing rather than everything:
     // the incoming scene resumes on the tick its root appears.
+    let scope = world
+        .get_resource::<DocumentProjectionScope>()
+        .copied()
+        .unwrap_or_default();
     let mounted: Option<AssetId<UsdStageAsset>> = {
         let _span = bevy::log::info_span!("usd_twin_projection_find_mounted_scene").entered();
         let mut q = world.query_filtered::<&UsdPrimPath, With<UsdSceneRoot>>();
@@ -1454,13 +1485,15 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
         if preparing_docs.contains(&doc) {
             continue;
         }
-        let preview_owned = world
-            .resource::<DocBackedTwinScenes>()
-            .has_preview_lease(doc);
-        if active_doc != Some(doc) && !preview_owned {
+        let preview_owned = scope.admits_previews()
+            && world
+                .resource::<DocBackedTwinScenes>()
+                .has_preview_lease(doc);
+        let active_twin_document = scope.admits_scene() && active_doc == Some(doc);
+        if !active_twin_document && !preview_owned {
             continue;
         }
-        let active_twin_document = active_doc == Some(doc);
+
         // Restart owns the prepared replacement of the active document. Its
         // refreshed source is already in the resolver overlay; replaying the
         // reset into the outgoing canonical stage would bypass preparation.
@@ -1551,6 +1584,12 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
             .resource::<AssetServer>()
             .load::<UsdStageAsset>(source_path)
             .id();
+        // A preview of the presented scene's own document shows the stage the
+        // World that owns the scene keeps current; this World does not edit it
+        // a second time.
+        if !active_twin_document && mounted == Some(scene_id) && !scope.admits_scene() {
+            continue;
+        }
 
         // The initial scene recipe contains base + runtime, but omits the
         // disposable view layer. Its retained operation suffix was selected
@@ -1742,7 +1781,7 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
         // after its typed ops/rebuild have completed.  Mounted Twin scenes
         // deliberately stay on the live-consume boundary so a query can never
         // observe a generation before ECS projection has finished.
-        if active_doc != Some(doc) {
+        if !active_twin_document {
             world
                 .resource_mut::<DocBackedTwinScenes>()
                 .mark_stage_projected(scene_id);
@@ -3177,6 +3216,12 @@ pub(crate) fn release_document_projection_progress(
     doc: DocumentId,
     generation: u64,
 ) {
+    // Only the World that runs the simulation holds its progress for a
+    // document edit. A World that projects editor previews opens no holds,
+    // so a preview's projection has none to release.
+    if !world.contains_resource::<PendingDocumentProjectionAdmissions>() {
+        return;
+    }
     world.resource_scope(
         |world, mut admissions: Mut<PendingDocumentProjectionAdmissions>| {
             let mut progress = world.resource_mut::<SimulationProgress>();

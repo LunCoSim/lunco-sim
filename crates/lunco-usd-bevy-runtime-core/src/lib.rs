@@ -27,6 +27,7 @@ pub use scene_runtime::SceneSourceRepairReady;
 mod scene_runtime;
 mod stage_replay;
 mod twin_projection;
+pub use twin_projection::DocumentProjectionScope;
 pub use stage_replay::{
     StageEditLog, UsdStageChangeProjectionSet, UsdStageReplayPlugin, replace_stage,
     replay_stage_op, replays_without_document,
@@ -157,5 +158,55 @@ impl Plugin for UsdSceneRuntimePlugin {
         app.add_plugins(lunco_usd_bevy_authored_runtime::UsdAuthoredRuntimePlugin);
         scene::register_all_commands(app);
         scene_runtime::register_all_commands(app);
+    }
+}
+
+/// Commits the USD documents that editor previews lease to the stages those
+/// previews show, in a World that presents another World's simulation.
+///
+/// The preview is shown here, so its document is projected here: each new
+/// generation of the World's document replica reaches the preview's stage
+/// through the same projection owner the simulation runs for its scene, and
+/// that owner records the generation it committed in this World's
+/// [`lunco_usd_bevy_twin::DocBackedTwinScenes`]. The simulation keeps
+/// [`DocumentProjectionScope::Scenes`] and this World
+/// [`DocumentProjectionScope::Previews`], so no document is projected by two
+/// owners. Add [`UsdStageReplayPlugin`] and the USD projection first.
+pub struct UsdPreviewProjectionPlugin;
+
+impl Plugin for UsdPreviewProjectionPlugin {
+    fn build(&self, app: &mut App) {
+        use bevy::ecs::schedule::common_conditions::resource_exists;
+        if !app.is_plugin_added::<lunco_core_runtime::AsyncWorkAdmissionPlugin>() {
+            app.add_plugins(lunco_core_runtime::AsyncWorkAdmissionPlugin);
+        }
+        app.insert_resource(DocumentProjectionScope::Previews)
+            .init_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
+            .init_resource::<lunco_usd_bevy_twin::TwinProjectionWake>()
+            .init_resource::<twin_projection::PendingTwinDocs>()
+            .init_resource::<twin_projection::PendingDependentStageRefreshes>()
+            .init_resource::<twin_projection::ReferenceLayerInputs>()
+            .add_observer(twin_projection::wake_twin_projection_on_document_changed)
+            .add_systems(
+                bevy::prelude::PreUpdate,
+                (
+                    twin_projection::wake_twin_projection_on_stage_event,
+                    twin_projection::sync_twin_overlays
+                        .run_if(twin_projection::twin_projection_ready),
+                    twin_projection::mark_reference_layer_inputs,
+                    native_references::advance
+                        .run_if(twin_projection::native_reference_inputs_ready),
+                )
+                    .chain()
+                    .before(UsdStageChangeProjectionSet)
+                    .in_set(lunco_core::RuntimeCycleSet::Lifecycle)
+                    .run_if(resource_exists::<bevy::asset::AssetServer>)
+                    .run_if(resource_exists::<
+                        bevy::asset::Assets<lunco_usd_bevy_stage::source::UsdSourceBytes>,
+                    >)
+                    .run_if(resource_exists::<
+                        lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>,
+                    >),
+            );
     }
 }
