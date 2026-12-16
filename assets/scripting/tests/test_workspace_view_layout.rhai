@@ -1,17 +1,14 @@
-// Run through scripts/api/run_rhai_test.sh in an owned production session.
+// Verdicts of scripts/api/test_workspace_view_layout.py. The camera windows, graph windows and previews are the
+// window World's: the driver reads them through the API, which waits for the window's answer, and passes them in.
 
-fn workspace_view_layout_empty() {
-    let cameras = cmd_data("InspectCameraFeeds", #{}).views;
-    let graphs = query("InspectGraphHud", #{}).huds;
+fn workspace_view_layout_empty(cameras, graphs) {
     t_report([
         t_eq(cameras.len(), 0, "no camera windows remain"),
         t_eq(graphs.len(), 0, "no graph windows remain")
     ]);
 }
 
-fn workspace_view_layout_restored() {
-    let cameras = cmd_data("InspectCameraFeeds", #{}).views;
-    let graphs = query("InspectGraphHud", #{}).huds;
+fn workspace_view_layout_restored(cameras, graphs) {
     let camera_ready = false;
     for camera in cameras {
         if camera.source != () && camera.ready {
@@ -30,8 +27,8 @@ fn workspace_view_layout_restored() {
     ]);
 }
 
-fn workspace_preview_restored(doc, view, projected) {
-    let previews = query("InspectUsdViewport", #{}).previews.filter(|preview| preview.doc_id == doc);
+fn workspace_preview_restored(previews, doc, view, projected) {
+    previews = previews.filter(|preview| preview.doc_id == doc);
     if previews.len() != 1 {
         t_report([t_true(false, "the saved document has one preview session")]);
         return;
@@ -45,8 +42,10 @@ fn workspace_preview_restored(doc, view, projected) {
     ]);
 }
 
-if cmd_data("InspectCameraFeeds", #{}).views.is_empty() {
-    workspace_view_layout_empty();
-} else {
-    workspace_view_layout_restored();
+fn workspace_view_layout(cameras, graphs) {
+    if cameras.is_empty() {
+        workspace_view_layout_empty(cameras, graphs);
+    } else {
+        workspace_view_layout_restored(cameras, graphs);
+    }
 }

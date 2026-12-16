@@ -513,8 +513,18 @@ impl TwinProjectionWake {
 
 /// Wake the document-backed projection after a presentation mount installs a
 /// new preview root.
-pub fn wake_twin_projection(world: &mut World) {
-    world.resource_mut::<TwinProjectionWake>().wake();
+///
+/// The World that mounts previews owns [`TwinProjectionWake`]. A World without
+/// it is a host wiring error, returned for the caller to report rather than a
+/// panic that closes both Worlds.
+pub fn wake_twin_projection(world: &mut World) -> Result<(), String> {
+    let mut wake = world.get_resource_mut::<TwinProjectionWake>().ok_or_else(|| {
+        "this World mounts USD previews but has no TwinProjectionWake; \
+         add the plugin that owns it"
+            .to_string()
+    })?;
+    wake.wake();
+    Ok(())
 }
 
 #[cfg(test)]

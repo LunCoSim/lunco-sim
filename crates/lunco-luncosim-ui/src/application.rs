@@ -712,6 +712,11 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::forward_event_to_presentation::<lunco_doc_bevy::DocumentSaved>(
                 app,
             );
+            // An opened USD document gets its preview and source tabs in the
+            // window, which draws them.
+            lunco_luncosim_runtime::forward_event_to_presentation::<
+                lunco_usd_core::commands::UsdDocumentReady,
+            >(app);
             // The workbench panels read each Modelica participant's facts,
             // clock and variables from its window replica.
             lunco_luncosim_runtime::mirror_modelica_rows_to_presentation(app);
