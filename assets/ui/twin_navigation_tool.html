@@ -1,0 +1,6 @@
+<template>
+<!-- A tool of the plan view. HUI keeps only static tags on a template root, so the button sits in a plain node. -->
+<node tag:class="tn-tool-root">
+<button tag:class="tn-tool" on_press="runtime_ui_authored_action" tag:action="navigation.tool" tag:tool="{id}"><text>{label}</text></button>
+</node>
+</template>
