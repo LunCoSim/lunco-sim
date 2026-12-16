@@ -994,6 +994,11 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     );
     mirror_resource_to_presentation::<lunco_experiments::ExperimentRegistry>(app);
     mirror_resource_to_presentation::<lunco_experiments::ExperimentOrigins>(app);
+    // The simulation's USD projection generates these network documents; the
+    // window's browser and model view list them from this copy.
+    mirror_resource_to_presentation::<
+        lunco_modelica_runtime::generated_source::GeneratedModelicaSources,
+    >(app);
     forward_message_to_presentation::<lunco_modelica_runtime::ModelicaSessionStarted>(app);
     forward_message_to_presentation::<lunco_modelica_runtime::ModelicaNotice>(app);
     forward_message_to_presentation::<lunco_experiments::RunCompleted>(app);
