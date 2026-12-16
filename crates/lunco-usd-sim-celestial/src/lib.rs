@@ -94,7 +94,50 @@ impl Plugin for CelestialProjectionPlugin {
                     .run_if(lunco_time::scene_time_ready)
                     .after(project_celestial_comms_prims)
                     .in_set(CelestialProjectionSet::Projection),
+            )
+            .add_systems(
+                Update,
+                report_globe_bodies_without_look.after(CelestialProjectionSet::Projection),
             );
+    }
+}
+
+/// Report a drawn globe body (Earth or Moon) whose bound material has been
+/// evaluated and authors no visual look. The celestial hierarchy needs both
+/// looks, so it waits for them; this names the authored defect once, when the
+/// declaration and its evaluated material first meet.
+#[allow(clippy::type_complexity)]
+fn report_globe_bodies_without_look(
+    bodies: Query<
+        (
+            &lunco_usd_bevy_scene::UsdPrimPath,
+            &lunco_celestial_spatial_core::CelestialBodyDecl,
+        ),
+        (
+            With<lunco_usd_sim_shader::UsdShaderResolved>,
+            Without<lunco_materials::ShaderLook>,
+            Or<(
+                Added<lunco_usd_sim_shader::UsdShaderResolved>,
+                Added<lunco_celestial_spatial_core::CelestialBodyDecl>,
+            )>,
+        ),
+    >,
+    mut commands: Commands,
+) {
+    for (path, decl) in &bodies {
+        if decl.naif != lunco_celestial::ephemeris_id::EARTH
+            && decl.naif != lunco_celestial::ephemeris_id::MOON
+        {
+            continue;
+        }
+        lunco_core::trigger_runtime_error(
+            &mut commands,
+            "celestial-look-missing",
+            format!(
+                "{} declares body {}, but its bound material authors no visual look; the celestial hierarchy waits for one",
+                path.path, decl.naif
+            ),
+        );
     }
 }
 
@@ -272,21 +315,26 @@ fn select_scene_time_on_transition_completed(
         sequence: None,
         producer: None,
     };
-    let selection =
-        match lunco_time::select_scene_time(&hooks, &facts, transition_id, context, steps_per_second) {
-            Ok(selection) => selection,
-            Err(error) => {
-                transport.mode = lunco_time::TransportMode::Paused;
-                faults.raise(
-                    "scene-time-policy-invalid",
-                    None,
-                    "scene.time.select",
-                    error.clone(),
-                );
-                error!("[usd-time] {error}");
-                return;
-            }
-        };
+    let selection = match lunco_time::select_scene_time(
+        &hooks,
+        &facts,
+        transition_id,
+        context,
+        steps_per_second,
+    ) {
+        Ok(selection) => selection,
+        Err(error) => {
+            transport.mode = lunco_time::TransportMode::Paused;
+            faults.raise(
+                "scene-time-policy-invalid",
+                None,
+                "scene.time.select",
+                error.clone(),
+            );
+            error!("[usd-time] {error}");
+            return;
+        }
+    };
     if let Some(message) = selection.warning.as_deref().filter(|s| !s.is_empty()) {
         warn!("[usd-time] {message}");
     }
@@ -1167,6 +1215,59 @@ mod tests {
     use super::*;
     use lunco_usd_bevy_stage::canonical::CanonicalStage;
     use lunco_usd_compose::recipe::StageRecipe;
+
+    #[test]
+    fn a_globe_body_without_a_look_is_reported_once_its_material_is_evaluated() {
+        use lunco_celestial::ephemeris_id::{EARTH, MOON, SUN};
+        use lunco_celestial_spatial_core::CelestialBodyDecl;
+        use lunco_usd_bevy_scene::UsdPrimPath;
+        use lunco_usd_sim_shader::UsdShaderResolved;
+
+        #[derive(Resource, Default)]
+        struct Reported(Vec<String>);
+
+        let mut app = App::new();
+        app.init_resource::<Reported>()
+            .add_observer(
+                |error: On<lunco_core::RuntimeError>, mut reported: ResMut<Reported>| {
+                    assert_eq!(error.name, "celestial-look-missing");
+                    reported.0.push(error.message.clone());
+                },
+            )
+            .add_systems(Update, report_globe_bodies_without_look);
+        let prim = |path: &str| UsdPrimPath {
+            stage_handle: Handle::default(),
+            path: path.into(),
+        };
+        // Still pending: the material has not been evaluated.
+        let pending = app
+            .world_mut()
+            .spawn((prim("/Pending"), CelestialBodyDecl { naif: EARTH }))
+            .id();
+        app.world_mut().spawn((
+            prim("/Moon"),
+            CelestialBodyDecl { naif: MOON },
+            UsdShaderResolved,
+            lunco_materials::ShaderLook::default(),
+        ));
+        // The Sun is a light, not a drawn globe.
+        app.world_mut().spawn((
+            prim("/Sun"),
+            CelestialBodyDecl { naif: SUN },
+            UsdShaderResolved,
+        ));
+        app.update();
+        assert!(app.world().resource::<Reported>().0.is_empty());
+
+        app.world_mut()
+            .entity_mut(pending)
+            .insert(UsdShaderResolved);
+        app.update();
+        app.update();
+        let reported = &app.world().resource::<Reported>().0;
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0].starts_with("/Pending declares body 399"));
+    }
 
     #[test]
     fn preview_prims_do_not_enter_celestial_projection() {

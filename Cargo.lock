@@ -12035,12 +12035,14 @@ dependencies = [
  "lunco-core-runtime",
  "lunco-environment",
  "lunco-hooks",
+ "lunco-materials",
  "lunco-time",
  "lunco-usd-avian-reader",
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "lunco-usd-compose",
  "lunco-usd-sim-core",
+ "lunco-usd-sim-shader",
  "openusd",
 ]
 
