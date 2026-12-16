@@ -1,0 +1,18 @@
+<template>
+<!-- Twin navigation (scenarios/twin_navigation.rhai): the camera level, the plan view's tools and the selected vehicle. -->
+<node id="twin-navigation-root">
+<node id="twin-navigation">
+<node tag:class="tn-row tn-handle" tag:ui_drag_handle="true">
+<text tag:class="tn-title">Navigate</text>
+<button tag:class="tn-button" on_press="runtime_ui_authored_action" tag:action="navigation.view"><text tag:ui_form="twin_navigation" tag:ui_value="view">3D view (C)</text></button>
+</node>
+<node id="twin-navigation-tools" tag:class="tn-row"></node>
+<node tag:class="tn-row tn-unit">
+<text tag:class="tn-unit-name" tag:ui_form="twin_navigation" tag:ui_value="unit">No vehicle selected</text>
+<button tag:class="tn-button" on_press="runtime_ui_authored_action" tag:action="navigation.drive"><text>Drive</text></button>
+<button tag:class="tn-button" on_press="runtime_ui_authored_action" tag:action="navigation.stop"><text>Stop</text></button>
+</node>
+<text tag:class="tn-hint" tag:ui_form="twin_navigation" tag:ui_value="hint">Drag to move. Wheel zooms.</text>
+</node>
+</node>
+</template>

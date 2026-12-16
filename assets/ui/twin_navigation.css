@@ -1,0 +1,15 @@
+@import "runtime_fonts.css";
+/* Twin navigation (scenarios/twin_navigation.rhai). Theme variables come from the app theme. */
+#twin-navigation-root { display: flex; flex-direction: column; width: 100%; height: 100%; justify-content: flex-start; align-items: flex-end; font-family: "LunCo UI"; }
+#twin-navigation { display: flex; flex-direction: column; width: 100%; padding: 8px 10px; row-gap: 6px; box-sizing: border-box; background-color: var(--panel-background); border-width: 1px; border-color: var(--button-border); border-radius: var(--radius-window); }
+.tn-row { display: flex; flex-direction: row; align-items: center; column-gap: 6px; }
+.tn-handle { justify-content: space-between; }
+.tn-title { color: var(--text-color); font-size: var(--font-section); }
+.tn-hint { color: var(--text-color); font-size: var(--font-label); }
+.tn-unit { padding-top: 6px; border-top-width: 1px; border-color: var(--button-border); }
+.tn-unit-name { flex-grow: 1; color: var(--text-color); font-size: var(--font-body); -bevy-line-break: no-wrap; }
+.tn-button, .tn-tool { height: 30px; padding: 0px 10px; align-items: center; justify-content: center; background-color: var(--button-background); border-width: 1px; border-color: var(--button-border); border-radius: var(--radius-button); }
+.tn-tool { background-color: var(--ui-fill); }
+.tn-button:hover, .tn-tool:hover { border-color: var(--accent-color); }
+.tn-button text, .tn-tool text { color: var(--text-color); font-size: var(--font-label); -bevy-line-break: no-wrap; }
+.tn-tool-root { display: flex; flex-direction: column; align-items: stretch; flex-grow: 1; flex-basis: 0px; flex-shrink: 1; }

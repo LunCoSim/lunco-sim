@@ -31,6 +31,14 @@ fn on_pointer(context) {
         // The avatar owner supplies the exact eligible control endpoint. The
         // central policy consumes possession before any Twin activation.
         if context.possession_target_unavailable == true { throw "Possession target has no runtime identity"; }
+        // In the plan view (the pivot camera) a click on a vehicle is published
+        // with its control endpoint, so the Twin can select it, send it or
+        // drive it on a double click (scenarios/twin_navigation.rhai). Free
+        // flight keeps possession on a click.
+        if context.possession_target_id != () && pivot_camera() != () {
+            if !emit("scene.activate", context) { throw "Scene activation could not be published"; }
+            return #{ ok: true, handled: true, action: "activate" };
+        }
         if context.possession_target_id != () {
             let result = cmd("AcquireControl", #{target: context.possession_target_id, bind_camera: true});
             if result.ok != true { throw "Possession rejected: " + result.to_string(); }
