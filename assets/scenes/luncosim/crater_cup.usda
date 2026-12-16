@@ -2007,6 +2007,7 @@ def Xform "World" (
     }
     def Scope "Navigation" (
         doc = "Plan view with the mouse, 3D view (C), driving and sending rovers (scenarios/twin_navigation.rhai). Its own owner: /World already runs RaceControl."
+        prepend apiSchemas = ["LunCoNavigationAPI"]
     )
     {
         double3 lunco:navigation:boundsMin = (-170.0, -20.0, -80.0)

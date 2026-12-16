@@ -725,7 +725,13 @@ impl Workspace {
     /// The producer validates any source replacement before passing its owner.
     pub fn add_document(&mut self, entry: DocumentEntry) {
         let has_path = matches!(&entry.origin, DocumentOrigin::File { .. });
-        if has_path {
+        // A document of an authored Twin is reached through that Twin's
+        // recent entry; only files outside one are recent loose files.
+        let in_authored_twin = entry
+            .runtime_context
+            .local_twin()
+            .is_some_and(|twin| self.scope_kind(twin) == Some(WorkspaceScopeKind::AuthoredTwin));
+        if has_path && !in_authored_twin {
             if let Some(p) = entry.origin.canonical_path() {
                 self.recents.push_loose(p.to_path_buf());
             }

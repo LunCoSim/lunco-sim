@@ -236,6 +236,7 @@ pub(crate) fn clear_scene_on_twin_closed(
         commands.trigger(lunco_core::SceneTransitionFailed {
             id,
             transition,
+            kind: lunco_core::SceneTransitionFailureKind::OwnerRetired,
             error: format!("scene owner Twin {} closed", trigger.event().twin.raw()),
         });
     }
@@ -464,6 +465,7 @@ pub(crate) fn execute_admitted_load_scene(
             commands.trigger(lunco_core::SceneTransitionFailed {
                 id: transition_id,
                 transition,
+                kind: lunco_core::SceneTransitionFailureKind::Error,
                 error,
             });
             return;
@@ -485,6 +487,7 @@ pub(crate) fn execute_admitted_load_scene(
         commands.trigger(lunco_core::SceneTransitionFailed {
             id: transition_id,
             transition,
+            kind: lunco_core::SceneTransitionFailureKind::Error,
             error,
         });
         return;

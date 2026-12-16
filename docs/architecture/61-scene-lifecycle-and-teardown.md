@@ -100,14 +100,18 @@ Failed loads leave the viewport in its normal empty-scene presentation. The
 typed transition failure and runtime diagnostics retain the cause; the failure
 text does not replace the empty-state headline.
 
-The workbench loading backdrop covers the main viewport through initial
-simulation preparation, and nothing renders the scene behind it. The selected
-camera stays bound but inactive until loading ends, so frame work does not
-compete with scene preparation for the CPU. Camera-local terrain selection and
-GPU pipeline preparation for that view start on the first frame after the
-backdrop is removed; recorders and pixel checks wait for that view's own
-terrain-cover readiness. Hidden workbench perspectives
-still deactivate the window camera. The main-view interaction contract and
+The workbench loading backdrop covers the main viewport in two phases. While
+the simulation prepares the scene (`SceneLoading`), nothing renders behind it:
+the selected camera stays bound but inactive, so frame work does not compete
+with scene preparation for the CPU. Once the simulation is prepared, the camera
+renders behind the backdrop (`SceneViewport::rendering_behind_cover`) until the
+window World draws the view's first complete frame (`first_frame`
+presentation readiness: meshes loaded, no surface waiting for its textures, no
+visual subsystem busy on the status bus, and the view's mesh items drawn with
+compiled pipelines). Camera-local terrain selection and GPU pipeline
+preparation therefore run behind the backdrop, which lifts once per scene. A
+view with no bound camera has no frame to wait for. Hidden workbench
+perspectives still deactivate the window camera. The main-view interaction contract and
 pointer owner reject picking, placement and gizmo input while the backdrop
 is visible.
 The accepted failure also publishes `scene-load-failed` through `RuntimeFaults`

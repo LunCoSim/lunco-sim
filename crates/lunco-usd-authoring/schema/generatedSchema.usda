@@ -228,6 +228,18 @@ class "LunCoAvatarAPI"
     uniform bool lunco:avatar = false
 }
 
+class "LunCoNavigationAPI"
+{
+    double3 lunco:navigation:boundsMin
+    double3 lunco:navigation:boundsMax
+    double lunco:navigation:startDistance
+    double lunco:navigation:minDistance
+    double lunco:navigation:maxDistance
+    double lunco:navigation:sendThrottle
+    double lunco:navigation:arriveRadius
+    rel lunco:navigation:focus
+}
+
 class "LunCoCameraAPI"
 {
     double3 lunco:cameraLookAt

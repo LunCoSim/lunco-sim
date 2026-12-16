@@ -203,6 +203,21 @@ impl PresentationReadiness {
     }
 }
 
+/// The [`PresentationReadiness`] of one World and its policy re-decision. The
+/// World that simulates installs it with [`crate::ReadinessPlugin`]; a window
+/// World that presents another World's simulation installs it alone, for the
+/// items its own presentation owners report.
+pub struct PresentationReadinessPlugin;
+
+impl Plugin for PresentationReadinessPlugin {
+    fn build(&self, app: &mut App) {
+        use lunco_core::AppSceneExt;
+        app.init_resource::<lunco_hooks::HookRegistry>()
+            .init_scene_resource::<PresentationReadiness>()
+            .add_systems(PreUpdate, redecide_presentation_needs);
+    }
+}
+
 /// Decide every pending item again after a policy is installed or replaced.
 pub fn redecide_presentation_needs(
     hooks: Res<lunco_hooks::HookRegistry>,
@@ -236,7 +251,12 @@ mod tests {
         let hooks = lunco_hooks::HookRegistry::default();
         let mut readiness = PresentationReadiness::default();
         readiness.report(&hooks, kinds::DATASET, "dem", "missing");
-        readiness.report(&hooks, kinds::FIRST_FRAME, "viewport", "pipelines compiling");
+        readiness.report(
+            &hooks,
+            kinds::FIRST_FRAME,
+            "viewport",
+            "pipelines compiling",
+        );
         assert_eq!(readiness.need(kinds::DATASET, "dem"), Some(Need::Required));
         readiness.retain_kind(kinds::DATASET, |_| false);
         assert!(!readiness.is_pending(kinds::DATASET, "dem"));

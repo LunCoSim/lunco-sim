@@ -439,6 +439,7 @@ fn record_scene_load_terminal_outcome(
         commands.trigger(SceneTransitionFailed {
             id: g.transition_id,
             transition,
+            kind: lunco_core::SceneTransitionFailureKind::Error,
             error,
         });
         return;
@@ -490,6 +491,7 @@ fn record_scene_load_terminal_outcome(
         commands.trigger(SceneTransitionFailed {
             id: g.transition_id,
             transition,
+            kind: lunco_core::SceneTransitionFailureKind::Error,
             error,
         });
         return;
@@ -571,6 +573,7 @@ fn record_scene_load_terminal_outcome(
             commands.trigger(SceneTransitionFailed {
                 id: g.transition_id,
                 transition,
+                kind: lunco_core::SceneTransitionFailureKind::Error,
                 error,
             });
             return;
@@ -960,6 +963,14 @@ pub(crate) fn on_scene_transition_failed(
     if coordinator.fail(trigger.event().id) {
         let event = trigger.event();
         let roots = roots.as_deref();
+        if event.kind == lunco_core::SceneTransitionFailureKind::OwnerRetired {
+            info!(
+                "[scene] transition {} withdrawn: {}",
+                event.id.get(),
+                event.error
+            );
+            return;
+        }
         let (subject, detail) =
             stable_scene_transition_failure(&event.transition, &event.error, roots);
         faults.raise("scene-load-failed", None, &subject, &detail);

@@ -1102,12 +1102,13 @@ pub fn reconcile_scene_viewport(
         vp.active_camera = active;
     }
 
-    // Nothing renders the scene while it loads: the workbench backdrop covers
-    // the view, and rendering an unseen scene every frame competes with scene
-    // preparation for the CPU. The selected camera stays bound and becomes
-    // active on the first frame after loading ends; terrain streaming and
-    // pipeline preparation for that view start then.
-    let visible = vp.visible && !vp.is_loading();
+    // Nothing renders the scene while the simulation prepares it: the
+    // workbench backdrop covers the view, and rendering an unseen scene every
+    // frame competes with scene preparation for the CPU. The selected camera
+    // stays bound and renders behind the backdrop once preparation ends, so
+    // terrain streaming, textures and pipelines for that view are complete
+    // before the backdrop lifts.
+    let visible = vp.renders_scene();
     let rect = vp.rect;
 
     // Only presentation pose owners are actuated here, not writing image views.
@@ -3593,7 +3594,23 @@ mod tests {
 
         app.world_mut()
             .resource_mut::<SceneViewport>()
-            .loading_since = None;
+            .rendering_behind_cover = true;
+        app.update();
+        assert!(
+            app.world().get::<Camera>(b).unwrap().is_active,
+            "a prepared scene renders its first frame behind the cover"
+        );
+        assert_eq!(
+            app.world().resource::<SceneViewport>().exposed_camera(),
+            None,
+            "the covered view takes no interaction"
+        );
+
+        {
+            let mut vp = app.world_mut().resource_mut::<SceneViewport>();
+            vp.loading_since = None;
+            vp.rendering_behind_cover = false;
+        }
         app.update();
         assert!(app.world().get::<Camera>(b).unwrap().is_active);
         assert_eq!(

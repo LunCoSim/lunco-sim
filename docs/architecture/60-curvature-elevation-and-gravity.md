@@ -82,9 +82,12 @@ the handoff rather than choosing one by size or load order.
 The update order keeps the simulation input separate from visual handoff work:
 USD terrain projection publishes georeferencing, celestial curvature is
 published before `TerrainSurfaceSet::Build`, and deferred commands are applied
-before the build captures its oracle inputs. The DEM-to-globe handoff,
-appearance adoption, and globe LOD run in
-`RuntimeCycleSet::Visualization`, after terrain builds and UI commands. The
+before the build captures its oracle inputs. `CelestialScenePlugin` composes
+the DEM-to-globe handoff in every World that places the scene, after
+`CelestialEpochSet`: the window World cuts its globe tiles with it and the
+simulation World joins its globe colliders to it. Appearance adoption and globe
+LOD run in `RuntimeCycleSet::Visualization`, after terrain builds and UI
+commands. The
 material continuation hook reacts to handoff, map, look, and source-reflection
 changes; it does no per-frame Rhai polling. It also observes the continuation's
 own deferred look update: rebinding an already-ready cached material can retain

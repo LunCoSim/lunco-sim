@@ -586,6 +586,56 @@ class "LunCoAvatarAPI" (
     )
 }
 
+class "LunCoNavigationAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Settings of the Twin navigation program (lunco://scenarios/twin_navigation.rhai), applied to the scope that owns that program. A Twin states its own scale: every attribute is required."
+)
+{
+    double3 lunco:navigation:boundsMin (
+        doc = "Lower corner of the box the plan view's pivot stays in, metres in the scene frame."
+    )
+    double3 lunco:navigation:boundsMax (
+        doc = "Upper corner of the box the plan view's pivot stays in, metres in the scene frame."
+    )
+    double lunco:navigation:startDistance (
+        customData = {
+    string unit = "m"
+}
+        doc = "Distance from the camera to the pivot when the plan view starts, metres."
+    )
+    double lunco:navigation:minDistance (
+        customData = {
+    string unit = "m"
+}
+        doc = "Closest plan-view distance to the pivot, metres."
+    )
+    double lunco:navigation:maxDistance (
+        customData = {
+    string unit = "m"
+}
+        doc = "Farthest plan-view distance from the pivot, metres."
+    )
+    double lunco:navigation:sendThrottle (
+        customData = {
+    double max = 1.0
+    double min = 0.0
+}
+        doc = "Cruise throttle limit of a vehicle sent to a point, 0 to 1."
+    )
+    double lunco:navigation:arriveRadius (
+        customData = {
+    string unit = "m"
+}
+        doc = "Distance from an ordered point that counts as arrived, metres."
+    )
+    rel lunco:navigation:focus (
+        doc = "Optional. The prim the plan view starts over: the first pivot is the ground below its simulated position. Without a target the plan view turns around the point the starting camera looks at."
+    )
+}
+
 class "LunCoCameraAPI" (
     inherits = </APISchemaBase>
     customData = {
