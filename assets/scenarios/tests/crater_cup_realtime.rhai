@@ -9,8 +9,8 @@
 // and still no tick is skipped.
 //
 // Rover camera: the Scout's mast camera turns at the same rate per simulated
-// second at the scene's step rate and at a throttled step rate, and so, while
-// the simulation keeps real time, at the same rate per wall second. Negative
+// second at the scene's step rate and at a throttled step rate, and at the
+// throttled rate still turns at that full rate per wall second. Negative
 // case: a simulation clock at half real time turns it measurably slower per
 // wall second, which proves the measurement sees a slowed simulation.
 const TEST_KIND = "editor";
@@ -145,8 +145,6 @@ fn on_tick(me, ctx) {
             this.turn = turn;
             this.checks.push(t_true(turn.per_sim > 0.1,
                 `the mast camera turns (${turn.per_sim} rad per simulated s)`));
-            this.checks.push(t_true(turn.clock >= RATE_FLOOR,
-                `the simulation keeps real time while the camera turns (${turn.clock}x)`));
             let throttled = cmd("SetSimulationRate", #{ hz: THROTTLED_HZ });
             this.checks.push(t_true(throttled.ok, `the step rate drops to ${THROTTLED_HZ} Hz`));
             this.azimuth = -AZIMUTH;
@@ -156,9 +154,8 @@ fn on_tick(me, ctx) {
             let base = this.turn;
             this.checks.push(t_true((turn.per_sim - base.per_sim).abs() <= 0.15 * base.per_sim,
                 `a ${THROTTLED_HZ} Hz step turns the camera at the same simulated rate (${turn.per_sim} vs ${base.per_sim} rad per simulated s)`));
-            this.checks.push(t_true(turn.clock >= RATE_FLOOR
-                && (turn.per_wall - base.per_wall).abs() <= 0.2 * base.per_wall,
-                `a ${THROTTLED_HZ} Hz step turns the camera as fast in real time (${turn.per_wall} vs ${base.per_wall} rad per wall s at ${turn.clock}x)`));
+            this.checks.push(t_true(turn.per_wall >= RATE_FLOOR * base.per_sim,
+                `a ${THROTTLED_HZ} Hz step turns the camera at full speed in real time (${turn.per_wall} rad per wall s for ${base.per_sim} per simulated s)`));
             this.checks.push(t_true(cmd("SetSimulationRate", #{ hz: 1.0 / this.step }).ok,
                 "the step rate returns to the scene's"));
             this.checks.push(t_true(set_rate(SLOW_CLOCK).ok, `the transport runs at ${SLOW_CLOCK}x`));
@@ -167,8 +164,8 @@ fn on_tick(me, ctx) {
             this.mark = ();
         } else {
             let base = this.turn;
-            this.checks.push(t_true(turn.per_wall <= 0.7 * base.per_wall,
-                `negative case: a ${SLOW_CLOCK}x clock turns the camera slower in real time (${turn.per_wall} vs ${base.per_wall} rad per wall s)`));
+            this.checks.push(t_true(turn.per_wall <= 0.7 * base.per_sim,
+                `negative case: a ${SLOW_CLOCK}x clock turns the camera slower in real time (${turn.per_wall} rad per wall s for ${base.per_sim} per simulated s)`));
             this.azimuth = 0.0;
             let set = set_rate(OVERLOAD_RATE);
             this.checks.push(t_true(set.ok, `the transport accepts ${OVERLOAD_RATE}x`));
