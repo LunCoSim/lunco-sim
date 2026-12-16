@@ -123,6 +123,9 @@ struct UsdTelemetryProjectionIndex {
     invalidation_pending: bool,
     stale_outputs_cleared: bool,
     dirty: bool,
+    /// Each prim's `lunco:telemetry` opinion, so a pass after an edit rereads only the prims it changed. Only a
+    /// prim that declares telemetry can produce a channel or a diagnostic.
+    declares: lunco_usd_bevy_scene::prim_fact_cache::PrimFactCache<Result<Option<bool>, ()>>,
 }
 
 impl Default for UsdTelemetryProjectionIndex {
@@ -137,7 +140,18 @@ impl Default for UsdTelemetryProjectionIndex {
             invalidation_pending: false,
             stale_outputs_cleared: false,
             dirty: true,
+            declares: Default::default(),
         }
+    }
+}
+
+/// Record what each projected change batch changed, for the next telemetry pass.
+fn collect_telemetry_prim_changes(
+    mut batches: MessageReader<lunco_usd_bevy_scene::UsdSceneChangeBatch>,
+    mut index: ResMut<UsdTelemetryProjectionIndex>,
+) {
+    for batch in batches.read() {
+        index.declares.record(batch);
     }
 }
 
@@ -1004,7 +1018,11 @@ pub(crate) fn process_usd_cosim_prims(
             wiring_dirty.0 = true;
             continue;
         }
-        let members = if let Some(members) = membership.get(id, generation) {
+        // Only a program prim is tested against network membership (see process_usd_cosim_prim_read); any other
+        // prim added by an edit (a zone, a mark) must not pay for a whole-stage membership scan.
+        let members = if !reader.has_api_schema(&sdf_path, "LunCoProgramAPI") {
+            std::sync::Arc::default()
+        } else if let Some(members) = membership.get(id, generation) {
             members
         } else {
             let _span = bevy::log::info_span!("usd_cosim_membership_index_build").entered();
@@ -1191,6 +1209,8 @@ fn project_usd_telemetry(
         index.stale_outputs_cleared = false;
     }
 
+    // After an invalidation nothing is processed and this pass visits every projected prim.
+    let full_pass = index.processed_entities.is_empty();
     for (entity, prim_path, provenance, gid, is_root) in &pending_query {
         if index.processed_entities.contains(&entity) {
             continue;
@@ -1214,7 +1234,10 @@ fn project_usd_telemetry(
             index.processed_entities.insert(entity);
             continue;
         };
-        let authored = match read_authored_bool_strict(&reader, &path, "lunco:telemetry") {
+        let declared = index.declares.fact(entity, id, generation, &prim_path.path, || {
+            read_authored_bool_strict(&reader, &path, "lunco:telemetry").map_err(|_| ())
+        });
+        let authored = match declared {
             Ok(Some(value)) => value,
             Ok(None) => false,
             Err(_) => {
@@ -1467,6 +1490,11 @@ fn project_usd_telemetry(
             }
         }
         index.processed_entities.insert(entity);
+    }
+    if full_pass {
+        index.declares.finish_full_pass();
+    } else {
+        index.declares.finish_partial_pass();
     }
 
     if let Some(mut diagnostics) = diagnostics {
@@ -3384,6 +3412,7 @@ impl Plugin for UsdSimCosimPlugin {
                 // same chain after the domain projection pass has completed.
                 // Component observers and scalar USD revisions admit this work;
                 // the steady state does not query the entity population.
+                collect_telemetry_prim_changes,
                 mark_usd_telemetry_projection_index_dirty
                     .run_if(telemetry_projection_index_invalidation_due),
                 // The wrapper publishes the generic SimComponent surface and the

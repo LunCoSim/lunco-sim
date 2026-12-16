@@ -1554,6 +1554,11 @@ fn scene_tool_context(
             "button".to_string(),
             TelemetryValue::String(button.to_string()),
         ),
+        // Consecutive clicks of this button: 2 is a double-click.
+        (
+            "click_count".to_string(),
+            TelemetryValue::U64(u64::from(click.count)),
+        ),
         (
             "scene_interaction_mode".to_string(),
             TelemetryValue::String(scene_interaction.as_str().to_string()),

@@ -2168,6 +2168,16 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `camera` | `Option < Entity >` |  Source camera. Omitted selects the active viewport camera. |
 
+#### `ReleasePivotCamera`
+
+ Leave the pivot mode for free flight, keeping the current view.
+
+- *defined in:* `crates/lunco-camera-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `camera` | `Option < Entity >` |  The camera rig, when the caller does not use the local presentation rig. |
+
 #### `ReturnFromOrbit`
 
  Return a camera rig from celestial orbit to its saved camera state.
@@ -2226,6 +2236,51 @@ actually call, with the fields the deserializer actually accepts. See the
 | `camera` | `Entity` |  Camera entity to pose. |
 | `eye` | `Vec3` |  Camera position in the active physics frame, metres. |
 | `target` | `Vec3` |  Camera look-at point in the active physics frame, metres. |
+#### `SetPivotCamera`
+
+ Put a camera rig in the pivot mode and set the view it looks at.
+
+ The rig keeps its current pose when it enters the mode: an omitted field
+ keeps the current value, and a missing pivot is the point the camera now
+ looks at, `distance_m` ahead (or the current distance). Positions are metres
+ in the active physics frame. A positive duration flies there with easing;
+ otherwise the view eases at the rig's response rate.
+
+- *defined in:* `crates/lunco-camera-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `camera` | `Option < Entity >` |  The camera rig, when the caller does not use the local presentation rig. |
+| `pivot` | `Option < [f64 ; 3] >` |  Point to look at, metres in the active physics frame. |
+| `yaw_deg` | `Option < f64 >` |  Heading around the vertical axis, degrees. |
+| `pitch_deg` | `Option < f64 >` |  Elevation, degrees; negative looks down. |
+| `distance_m` | `Option < f64 >` |  Distance from the camera to the pivot, metres. |
+| `duration_s` | `Option < f64 >` |  Flight time, seconds. Omitted or zero eases at the response rate. |
+#### `SetPivotCameraLimits`
+
+ Tune the limits and responses of a pivot camera rig.
+
+ Omitted fields keep their value. `clear_bounds` removes the pivot box.
+
+- *defined in:* `crates/lunco-camera-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `camera` | `Option < Entity >` |  The camera rig, when the caller does not use the local presentation rig. |
+| `min_distance_m` | `Option < f64 >` |  Closest distance to the pivot, metres. |
+| `max_distance_m` | `Option < f64 >` |  Farthest distance from the pivot, metres. |
+| `min_pitch_deg` | `Option < f64 >` |  Lowest pitch, degrees. |
+| `max_pitch_deg` | `Option < f64 >` |  Highest pitch, degrees. |
+| `bounds_min` | `Option < [f64 ; 3] >` |  Lower corner of the box the pivot stays in, active physics frame. |
+| `bounds_max` | `Option < [f64 ; 3] >` |  Upper corner of the box the pivot stays in, active physics frame. |
+| `clear_bounds` | `bool` |  Remove the pivot box. |
+| `response_hz` | `Option < f64 >` |  Rate at which the view follows its goal, per second. |
+| `key_pan_speed` | `Option < f64 >` |  Keyboard pan speed, view distances per second. |
+| `key_rotate_deg_s` | `Option < f64 >` |  Keyboard rotation speed, degrees per second. |
+| `zoom_step` | `Option < f64 >` |  Fraction of the distance one wheel line zooms, in (0, 1). |
+| `zoom_to_cursor` | `Option < bool >` |  Whether wheel zoom moves toward the point under the cursor. |
+
+
 
 ### `lunco-capture` <a id="lunco-capture"></a>
 

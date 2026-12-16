@@ -168,7 +168,56 @@ pub(super) fn install(app: &mut App) {
         .add_systems(Update, drain)
         .add_systems(SceneTeardown, retire)
         .add_observer(close_document)
-        .add_observer(close_twin);
+        .add_observer(close_twin)
+        .add_observer(prepare_opened_document)
+        .add_observer(prepare_changed_document);
+}
+
+/// A USD file opened on its own has no loaded stage to compose it with its
+/// sublayers and references: queries then compose its own layer only. On a
+/// split host this is the rule, since the preview that loads a stage for an
+/// opened layer is in the window. Such a document gets its dependency closure
+/// prepared as an edit's is, with no edit, so it composes in this World too.
+fn prepare_opened_document(trigger: On<lunco_doc_bevy::DocumentOpened>, mut commands: Commands) {
+    let doc = trigger.event().doc;
+    commands.queue(move |world: &mut World| prepare_unstaged_document(world, doc));
+}
+
+fn prepare_changed_document(trigger: On<lunco_doc_bevy::DocumentChanged>, mut commands: Commands) {
+    let doc = trigger.event().doc;
+    commands.queue(move |world: &mut World| prepare_unstaged_document(world, doc));
+}
+
+fn prepare_unstaged_document(world: &mut World, doc: DocumentId) {
+    let Some(host) = world
+        .get_resource::<DocumentRegistry<UsdDocument>>()
+        .and_then(|registry| registry.host(doc))
+    else {
+        return;
+    };
+    let document = host.document();
+    if document.authoring_recipe().is_some()
+        || document.parse_error().is_some()
+        || !matches!(document.origin(), DocumentOrigin::File { .. })
+    {
+        return;
+    }
+    // A scene or preview document composes through its own stage.
+    if world
+        .get_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
+        .is_some_and(|backed| backed.entries().any(|(tracked, ..)| tracked == doc))
+    {
+        return;
+    }
+    if world
+        .resource::<PendingAuthoring>()
+        .edits
+        .values()
+        .any(|edit| edit.lease.document() == doc)
+    {
+        return;
+    }
+    run(world, doc, &[], None, None, |_| Ok(Ack::default()));
 }
 
 fn release(world: &mut World, operation: u64) {

@@ -11,6 +11,7 @@
 pub mod billboard;
 pub mod collision;
 mod geometry;
+pub mod prim_fact_cache;
 pub mod prim_index;
 pub mod visibility;
 

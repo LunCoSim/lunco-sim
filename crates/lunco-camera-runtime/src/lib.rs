@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use lunco_camera_core::SetCameraInput;
 use lunco_camera_core::{
     CameraDefaults, CameraFollow, CameraPoseLock, CameraPoseMode, CameraRig, CameraUpdateSet,
-    FollowAttitude, FreeFlightCamera, FreeFlightSettings, OrbitCamera, SpringArmCamera,
-    SurfaceCamera, SurfaceCameraFrame, math::surface_camera_rotation,
+    FollowAttitude, FreeFlightCamera, FreeFlightSettings, OrbitCamera, PivotCamera,
+    PivotCameraLimits, SpringArmCamera, SurfaceCamera, SurfaceCameraFrame,
+    math::surface_camera_rotation,
 };
 use lunco_core::{on_command, register_commands};
 use lunco_settings::{AppSettingsExt, SettingsSection};
@@ -247,7 +248,22 @@ fn freeflight_camera_added(mut world: DeferredWorld, context: HookContext) {
         if world.get::<FreeFlightCamera>(entity).is_some() {
             world
                 .entity_mut(entity)
-                .remove::<(SurfaceCamera, SpringArmCamera, OrbitCamera)>();
+                .remove::<(SurfaceCamera, SpringArmCamera, OrbitCamera, PivotCamera)>();
+        }
+    });
+}
+
+fn pivot_camera_added(mut world: DeferredWorld, context: HookContext) {
+    let entity = context.entity;
+    world.commands().queue(move |world: &mut World| {
+        if world.get::<PivotCamera>(entity).is_some() {
+            world.entity_mut(entity).remove::<(
+                FreeFlightCamera,
+                SurfaceCamera,
+                SpringArmCamera,
+                OrbitCamera,
+                lunco_time::InteractionEased,
+            )>();
         }
     });
 }
@@ -260,6 +276,7 @@ fn surface_camera_added(mut world: DeferredWorld, context: HookContext) {
                 FreeFlightCamera,
                 SpringArmCamera,
                 OrbitCamera,
+                PivotCamera,
                 lunco_time::InteractionEased,
             )>();
         }
@@ -279,7 +296,7 @@ fn spring_arm_camera_added(mut world: DeferredWorld, context: HookContext) {
         if world.get::<SpringArmCamera>(entity).is_some() {
             world
                 .entity_mut(entity)
-                .remove::<(FreeFlightCamera, SurfaceCamera, OrbitCamera)>();
+                .remove::<(FreeFlightCamera, SurfaceCamera, OrbitCamera, PivotCamera)>();
         }
     });
 }
@@ -290,7 +307,7 @@ fn orbit_camera_added(mut world: DeferredWorld, context: HookContext) {
         if world.get::<OrbitCamera>(entity).is_some() {
             world
                 .entity_mut(entity)
-                .remove::<(FreeFlightCamera, SurfaceCamera, SpringArmCamera)>();
+                .remove::<(FreeFlightCamera, SurfaceCamera, SpringArmCamera, PivotCamera)>();
         }
     });
 }
@@ -309,6 +326,9 @@ fn register_camera_mode_hooks(app: &mut App) {
     app.world_mut()
         .register_component_hooks::<OrbitCamera>()
         .on_insert(orbit_camera_added);
+    app.world_mut()
+        .register_component_hooks::<PivotCamera>()
+        .on_insert(pivot_camera_added);
 }
 
 /// Install generic camera mode exclusivity and pose writers.
@@ -333,6 +353,8 @@ impl Plugin for CameraRuntimePlugin {
             .register_type::<OrbitCamera>()
             .register_type::<FreeFlightCamera>()
             .register_type::<SurfaceCamera>()
+            .register_type::<PivotCamera>()
+            .register_type::<PivotCameraLimits>()
             .register_type::<SurfaceCameraFrame>()
             .register_type::<CameraInputSettings>();
         app.register_settings_section::<CameraInputSettings>();
@@ -374,13 +396,14 @@ pub fn sync_camera_easing(
             Has<SpringArmCamera>,
             Has<OrbitCamera>,
             Has<SurfaceCamera>,
+            Has<PivotCamera>,
             Has<lunco_time::InteractionEased>,
             Has<CameraPoseLock>,
         ),
         With<CameraRig>,
     >,
 ) {
-    for (entity, spring_arm, orbit, surface_camera, eased, cinematic_lock) in q.iter() {
+    for (entity, spring_arm, orbit, surface_camera, pivot, eased, cinematic_lock) in q.iter() {
         if cinematic_lock {
             if eased {
                 commands
@@ -389,7 +412,7 @@ pub fn sync_camera_easing(
             }
             continue;
         }
-        if spring_arm || orbit || surface_camera {
+        if spring_arm || orbit || surface_camera || pivot {
             if eased {
                 commands
                     .entity(entity)

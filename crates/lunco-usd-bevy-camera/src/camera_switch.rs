@@ -392,6 +392,109 @@ pub struct SetActiveCamera {
     pub name: String,
 }
 
+/// The window's camera selection, for a simulation World that shows no scene
+/// camera of its own.
+///
+/// A split window sends it whenever its [`CameraSelectionStatus`] changes.
+/// The simulation keeps it as its own status (and stops deriving one from
+/// its cameras), so the `camera-status` exposure its scripts read names the
+/// camera the window shows.
+#[Command(default, simulation)]
+pub struct PresentCameraSelection {
+    /// Window-targeting USD cameras, sorted by display name.
+    pub cameras: Vec<String>,
+    /// `(camera, owner path)` for cameras under a vehicle with controls.
+    pub camera_groups: Vec<(String, String)>,
+    /// Exact path of the active camera.
+    pub active_name: Option<String>,
+    /// `None`, `Director`, `User`, `Policy` or `Generated`.
+    pub owner: String,
+    pub avatar_available: bool,
+    pub director_available: bool,
+    pub last_error: Option<String>,
+}
+
+/// Marks a World whose camera selection the window presents.
+#[derive(Resource)]
+pub struct CameraSelectionPresented;
+
+fn owner_name(owner: CameraSelectionOwner) -> &'static str {
+    match owner {
+        CameraSelectionOwner::None => "None",
+        CameraSelectionOwner::Director => "Director",
+        CameraSelectionOwner::User => "User",
+        CameraSelectionOwner::Policy => "Policy",
+        CameraSelectionOwner::Generated => "Generated",
+    }
+}
+
+fn owner_from_name(name: &str) -> Result<CameraSelectionOwner, String> {
+    Ok(match name {
+        "None" => CameraSelectionOwner::None,
+        "Director" => CameraSelectionOwner::Director,
+        "User" => CameraSelectionOwner::User,
+        "Policy" => CameraSelectionOwner::Policy,
+        "Generated" => CameraSelectionOwner::Generated,
+        other => return Err(format!("unknown camera selection owner {other:?}")),
+    })
+}
+
+/// Keep the window's camera selection in the simulation World.
+#[on_command(PresentCameraSelection)]
+pub(crate) fn on_present_camera_selection(
+    trigger: On<PresentCameraSelection>,
+    mut status: ResMut<CameraSelectionStatus>,
+    mut commands: Commands,
+) {
+    let command = trigger.event();
+    let owner = match owner_from_name(&command.owner) {
+        Ok(owner) => owner,
+        Err(message) => {
+            warn!("PresentCameraSelection: {message}");
+            return;
+        }
+    };
+    let next = CameraSelectionStatus {
+        cameras: command.cameras.clone(),
+        camera_group_paths: command.camera_groups.iter().cloned().collect(),
+        active_name: command.active_name.clone(),
+        owner,
+        avatar_available: command.avatar_available,
+        director_available: command.director_available,
+        last_error: command.last_error.clone(),
+    };
+    commands.insert_resource(CameraSelectionPresented);
+    if *status != next {
+        *status = next;
+        commands.trigger(CameraSelectionStatusChanged);
+    }
+}
+
+/// Install the window side: send [`PresentCameraSelection`] whenever the
+/// window's camera selection changes.
+pub fn present_camera_selection_to_simulation(app: &mut App) {
+    app.add_systems(Last, send_camera_selection);
+}
+
+fn send_camera_selection(status: Res<CameraSelectionStatus>, mut commands: Commands) {
+    if !status.is_changed() {
+        return;
+    }
+    commands.trigger(PresentCameraSelection {
+        cameras: status.cameras.clone(),
+        camera_groups: status
+            .camera_group_paths
+            .iter()
+            .map(|(camera, owner)| (camera.clone(), owner.clone()))
+            .collect(),
+        active_name: status.active_name.clone(),
+        owner: owner_name(status.owner).to_owned(),
+        avatar_available: status.avatar_available,
+        director_available: status.director_available,
+        last_error: status.last_error.clone(),
+    });
+}
+
 /// Explicit operator selection of a named authored camera.
 ///
 /// Unlike [`SetActiveCamera`], this takes ownership from the authored director

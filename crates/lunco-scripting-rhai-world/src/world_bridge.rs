@@ -1678,6 +1678,64 @@ fn build_world_engine_base(
             .unwrap_or(Dynamic::UNIT)
     });
 
+    // viewport_ray([x, y]) -> #{origin:[x,y,z], direction:[x,y,z]} in the
+    // active simulation frame, or () while no scene camera is shown. Uses the
+    // viewport coordinates of viewport_position and the pointer/drag contexts;
+    // the script intersects the ray with its own geometry (a floor plane).
+    engine.register_fn("viewport_ray", |position: rhai::Array| -> Dynamic {
+        let coordinate = |index: usize| {
+            position
+                .get(index)
+                .and_then(|value| value.as_float().ok().or_else(|| value.as_int().ok().map(|v| v as f64)))
+        };
+        let (Some(x), Some(y)) = (coordinate(0), coordinate(1)) else {
+            return Dynamic::UNIT;
+        };
+        let triple = |v: bevy::math::DVec3| {
+            RhaiBuilder.array(vec![
+                Dynamic::from_float(v.x),
+                Dynamic::from_float(v.y),
+                Dynamic::from_float(v.z),
+            ])
+        };
+        match spatial_bridge::viewport_ray(bevy::math::Vec2::new(x as f32, y as f32)) {
+            Some((origin, direction)) => RhaiBuilder.map(vec![
+                ("origin".to_string(), triple(origin)),
+                ("direction".to_string(), triple(direction)),
+            ]),
+            None => Dynamic::UNIT,
+        }
+    });
+
+    // pivot_camera() -> #{pivot, yaw_deg, pitch_deg, distance, goal:#{...},
+    // flying} for the local pivot camera, or () outside the pivot mode.
+    engine.register_fn("pivot_camera", || -> Dynamic {
+        let view = |v: lunco_camera_core::PivotView| {
+            RhaiBuilder.map(vec![
+                (
+                    "pivot".to_string(),
+                    RhaiBuilder.array(vec![
+                        Dynamic::from_float(v.pivot.x),
+                        Dynamic::from_float(v.pivot.y),
+                        Dynamic::from_float(v.pivot.z),
+                    ]),
+                ),
+                ("yaw_deg".to_string(), Dynamic::from_float(v.yaw.to_degrees())),
+                ("pitch_deg".to_string(), Dynamic::from_float(v.pitch.to_degrees())),
+                ("distance".to_string(), Dynamic::from_float(v.distance)),
+            ])
+        };
+        match spatial_bridge::pivot_camera() {
+            Some((current, goal, flying)) => {
+                let mut map = view(current).cast::<rhai::Map>();
+                map.insert("goal".into(), view(goal));
+                map.insert("flying".into(), Dynamic::from_bool(flying));
+                Dynamic::from_map(map)
+            }
+            None => Dynamic::UNIT,
+        }
+    });
+
     // bind_policy(id, entry, src) -> #{ok, status, id, error} — install a Rhai
     // implementation through the caller's application/Twin policy layer. The
     // policy owner validates its route, seam ownership and reflected contract.

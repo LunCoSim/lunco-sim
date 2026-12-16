@@ -85,10 +85,12 @@ impl Plugin for RuntimeExposuresPlugin {
             .init_resource::<lunco_exposure_core::ChartFeeds>()
             .add_systems(Update, chart_feeds::feed_charts)
             .add_observer(chart_feeds::record_chart_markers);
+        app.add_message::<lunco_usd_bevy_scene::UsdSceneChangeBatch>();
         app.add_systems(
             Update,
             (
                 mark_exposure_dirty,
+                collect_surface_id_changes,
                 publish_exposure.run_if(exposure_publish_due),
             )
                 .chain()
@@ -2686,9 +2688,24 @@ pub(crate) struct RuntimeSurfaceRootCache {
     participant_snapshots: HashMap<Entity, (u32, Arc<ParticipantFacts>)>,
     telemetry_inventory: HashMap<Entity, Vec<AuthoredTelemetryChannel>>,
     retired_surface_ids: Vec<String>,
+    surface_ids: SurfaceIdIndex,
 }
 
 impl SceneResource for RuntimeSurfaceRootCache {}
+
+/// Each projected prim's authored `lunco:ui:surfaceId`, kept between refreshes so an edit rereads only the prims
+/// it changed instead of every prim of the scene.
+type SurfaceIdIndex = lunco_usd_bevy_scene::prim_fact_cache::PrimFactCache<Option<String>>;
+
+/// Record what each projected change batch changed, for the next surface refresh.
+fn collect_surface_id_changes(
+    mut batches: MessageReader<lunco_usd_bevy_scene::UsdSceneChangeBatch>,
+    mut cache: ResMut<RuntimeSurfaceRootCache>,
+) {
+    for batch in batches.read() {
+        cache.surface_ids.record(batch);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AuthoredRuntimeSurface {
@@ -2736,6 +2753,7 @@ impl RuntimeSurfaceRootCache {
             .map(|root| root.surface_id.clone())
             .collect::<HashSet<_>>();
         self.roots = authored_runtime_surfaces(
+            &mut self.surface_ids,
             scene_mount,
             prim_index,
             q_paths,
@@ -2975,6 +2993,7 @@ fn queue_runtime_surface(
 /// vehicle paths or a slot convention in Rust. A Twin can bind any model to any
 /// registered runtime surface without an engine change.
 fn authored_runtime_surfaces(
+    index: &mut SurfaceIdIndex,
     scene_mount: &SceneMountState,
     prim_index: &UsdPrimIndex,
     q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
@@ -2988,23 +3007,28 @@ fn authored_runtime_surfaces(
     let mut seen_paths = HashSet::new();
     let mut seen_surface_ids = HashSet::new();
     for (entity, prim_path) in q_paths.iter() {
-        if !is_active_scene_entity(entity, scene_mount, q_parents, q_scene_roots, q_entities) {
-            continue;
-        }
+        let stage = prim_path.stage_handle.id();
         let Some(stage_asset) = stages.get(&prim_path.stage_handle) else {
             continue;
         };
-        let (reader, _generation) = canonical.reader_for(prim_path.stage_handle.id(), stage_asset);
+        let (reader, generation) = canonical.reader_for(stage, stage_asset);
         let reader: &dyn UsdReadObject = &reader;
+        let surface_id = index.fact(entity, stage, generation, &prim_path.path, || {
+            SdfPath::new(&prim_path.path).ok().and_then(|path| {
+                reader
+                    .text(&path, "lunco:ui:surfaceId")
+                    .filter(|surface_id| !surface_id.trim().is_empty())
+            })
+        });
+        let Some(surface_id) = surface_id else {
+            continue;
+        };
         let Ok(path) = SdfPath::new(&prim_path.path) else {
             continue;
         };
-        let Some(surface_id) = reader
-            .text(&path, "lunco:ui:surfaceId")
-            .filter(|surface_id| !surface_id.trim().is_empty())
-        else {
+        if !is_active_scene_entity(entity, scene_mount, q_parents, q_scene_roots, q_entities) {
             continue;
-        };
+        }
         if !accept_runtime_surface_identity(
             &mut seen_paths,
             prim_path.stage_handle.id(),
@@ -3041,6 +3065,7 @@ fn authored_runtime_surfaces(
             ),
         });
     }
+    index.finish_full_pass();
     roots
 }
 
@@ -3248,12 +3273,19 @@ fn publish_runtime_overlay_exposures(
 pub(crate) fn on_camera_selection_status_changed(
     _trigger: On<lunco_usd_bevy_camera::camera_switch::CameraSelectionStatusChanged>,
     delegated: Option<Res<PresentationExposuresDelegated>>,
+    presented: Option<Res<lunco_usd_bevy_camera::camera_switch::CameraSelectionPresented>>,
     time: Res<Time<Real>>,
     status: Res<lunco_usd_bevy_camera::camera_switch::CameraSelectionStatus>,
     mut exposures: ResMut<EngineExposures>,
     mut preparation: ResMut<RuntimeExposurePreparation>,
 ) {
-    if delegated.is_some() {
+    // A delegated World publishes the camera fact only once the presenting
+    // World has sent its selection (PresentCameraSelection): its scripts read
+    // the camera the window shows, never one this World guessed.
+    if delegated.is_some()
+        && presented
+            .is_none()
+    {
         return;
     }
     queue_camera_exposure(

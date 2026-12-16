@@ -1,6 +1,7 @@
 {
   "kind": "lunco.input-bindings.v1",
   "look_button": "Right",
+  "pan_button": "Middle",
   "forward":    ["KeyW"],
   "backward":   ["KeyS"],
   "left":       ["KeyA"],

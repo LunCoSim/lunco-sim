@@ -4,7 +4,8 @@ use bevy::prelude::*;
 use lunco_command_contracts::Ack;
 use lunco_core::{ActiveCommandId, CommandOrigin, GlobalEntityId, SceneMountState, on_command};
 use lunco_render::{PbrLook, PbrViewColor, ViewColorChannel};
-use lunco_scene_command_contracts::{SceneViewBatch, SceneViewValue, SetSceneView};
+pub use lunco_scene_command_contracts::{SceneViewBatch, SceneViewWrite};
+use lunco_scene_command_contracts::{SceneViewValue, SetSceneView};
 use lunco_scripting_bridge_core::ScriptInstanceRetired;
 use lunco_usd_bevy_scene::billboard::{BillboardViewOcclusion, BillboardViewText, UsdBillboard};
 use lunco_usd_bevy_scene::{
@@ -56,6 +57,31 @@ impl SceneViewProperties {
                 .is_none(),
             "duplicate scene view property: {name}"
         );
+    }
+}
+
+/// View writes a command (`SetSceneView`, `SetSceneParticipation`) applied in
+/// the simulation World. A split host forwards it to the World that presents
+/// the scene, which applies the same writes there.
+#[derive(Event, Clone, Debug)]
+pub struct SceneViewsApplied {
+    pub origin: Option<CommandOrigin>,
+    pub batches: Vec<SceneViewBatch>,
+}
+
+/// The scene view property owners, for a World that presents a scene it does
+/// not simulate. Such a World receives [`SceneViewsApplied`] from the
+/// simulation and applies the writes with [`apply_writes`]; the commands that
+/// make them run in the simulation.
+pub struct SceneViewPlugin;
+
+impl Plugin for SceneViewPlugin {
+    fn build(&self, app: &mut App) {
+        lunco_api::add_plugin_once::<lunco_api::registry::ApiEntityRegistryPlugin>(
+            app,
+            lunco_api::registry::ApiEntityRegistryPlugin,
+        );
+        install(app);
     }
 }
 
@@ -128,12 +154,15 @@ pub(crate) fn on_set_scene_view(
     let origin = active.origin();
     let batches = trigger.event().batches.clone();
     reply.queue(&mut commands, move |world| {
-        apply_writes(world, origin, batches)?;
+        apply_writes(world, origin.clone(), batches.clone())?;
+        // The World that presents the scene applies the same writes.
+        world.trigger(SceneViewsApplied { origin, batches });
         Ok(Ack::default())
     })
 }
 
-pub(crate) fn apply_writes(
+/// Validate and apply view writes for a command from `origin`.
+pub fn apply_writes(
     world: &mut World,
     origin: Option<CommandOrigin>,
     batches: Vec<SceneViewBatch>,

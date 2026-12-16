@@ -387,7 +387,9 @@ pub(super) fn install_wiring_invalidation_observers(app: &mut App) {
     .add_observer(mark_wiring_dirty_on_remove::<lunco_port_core::PortSurface>)
     .add_observer(mark_wiring_dirty_on_remove::<lunco_port_core::OutputPorts>)
     .add_observer(mark_wiring_dirty_on_remove::<SimComponent>)
-    .add_observer(mark_wiring_dirty_on_remove::<lunco_usd_sim_core::UsdSimProcessed>)
+    // Every projected prim carries `UsdSimProcessed`; only an endpoint's removal changes the wiring, so a zone
+    // or a mark removed by an edit does not rewire the whole scene.
+    .add_observer(mark_wiring_dirty_for_usd_endpoint_remove::<lunco_usd_sim_core::UsdSimProcessed>)
     .add_observer(mark_wiring_dirty_for_path_remove)
     .add_observer(mark_wiring_dirty_for_usd_endpoint_remove::<lunco_core::GlobalEntityId>);
 }

@@ -12,7 +12,7 @@ mod input;
 
 use input::{
     avatar_behavior_input_system, avatar_global_hotkeys, capture_avatar_intent,
-    collect_camera_zoom, scene_keyboard_active,
+    collect_camera_zoom, pivot_look_input_system, scene_keyboard_active,
 };
 
 /// Installs the avatar-specific semantic input projection.
@@ -33,7 +33,8 @@ impl Plugin for AvatarInputPlugin {
         app.add_systems(Update, capture_avatar_intent);
         app.add_systems(
             lunco_time::InteractionSchedule,
-            avatar_behavior_input_system
+            (pivot_look_input_system, avatar_behavior_input_system)
+                .chain()
                 .after(lunco_control_core::InteractionControlSet)
                 .before(lunco_camera_core::CameraUpdateSet),
         );

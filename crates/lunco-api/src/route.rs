@@ -108,6 +108,9 @@ pub struct CommandRoute {
     /// Commands this World routed, by caller id, with the transport request
     /// waiting for each.
     sent: HashMap<u64, Option<u64>>,
+    /// The name of each command a script of this World routed, by caller id,
+    /// so a failure the other World reports names it.
+    sent_names: HashMap<u64, String>,
     /// Commands this World runs for the other World: local id to caller id.
     running: HashMap<u64, u64>,
     /// Deferred commands this World runs for the other World: the local
@@ -131,6 +134,7 @@ pub fn command_route() -> (CommandRoute, CommandRoute) {
         sender,
         receiver,
         sent: HashMap::new(),
+        sent_names: HashMap::new(),
         running: HashMap::new(),
         answering: HashMap::new(),
         asked: HashMap::new(),
@@ -435,6 +439,23 @@ fn answer_query(world: &mut World, caller: QueryCaller, result: ApiQueryResult) 
 /// answered; its value is the request id from [`request_query`].
 pub const QUERY_ANSWERED_EVENT: &str = "query_answered";
 
+/// Log a failure the other World reported for a command a script of this
+/// World routed: the script got `pending`, and reads the outcome only if it
+/// waits for it.
+fn report_routed_failure(world: &mut World, id: u64) {
+    let name = world.resource_mut::<CommandRoute>().sent_names.remove(&id);
+    let failure = match world.resource::<CommandResults>().get(id) {
+        Some(CommandOutcome::Failed(message)) => Some(message.clone()),
+        Some(CommandOutcome::Rejected(reject)) => Some(format!("{reject:?}")),
+        _ => None,
+    };
+    if let Some(message) = failure {
+        let name = name.unwrap_or_else(|| "a routed command".to_owned());
+        let message = format!("{name} failed in the other World: {message}");
+        warn!("[lunco-api] {message}");
+    }
+}
+
 /// The World that owns a registered command.
 pub fn command_owner(registration: &bevy::reflect::TypeRegistration) -> Option<WorldOwner> {
     match registration.type_info() {
@@ -531,6 +552,9 @@ pub(crate) fn route_command(world: &mut World, event: ApiCommandEvent) {
             .is_ok();
     if sent {
         route.sent.insert(id, correlation_id);
+        if correlation_id.is_none() {
+            route.sent_names.insert(id, event.command.clone());
+        }
         world
             .resource_mut::<CommandResults>()
             .insert(id, CommandOutcome::Pending);
@@ -571,8 +595,14 @@ fn admit_routed_messages(world: &mut World) {
                 else {
                     continue;
                 };
+                let settled = outcome.as_ref().is_some_and(|outcome| {
+                    !matches!(outcome, CommandOutcome::Pending)
+                });
                 if let Some(outcome) = outcome {
                     world.resource_mut::<CommandResults>().insert(id, outcome);
+                }
+                if settled && correlation_id.is_none() {
+                    report_routed_failure(world, id);
                 }
                 emit_command_response(world, correlation_id, id);
             }
@@ -598,6 +628,9 @@ fn admit_routed_messages(world: &mut World) {
                     _ => CommandOutcome::Succeeded(lunco_command_contracts::Ack::default()),
                 };
                 world.resource_mut::<CommandResults>().insert(id, outcome);
+                if correlation_id.is_none() {
+                    report_routed_failure(world, id);
+                }
                 if let Some(correlation_id) = correlation_id {
                     world.commands().trigger(ApiResponseEvent {
                         response,

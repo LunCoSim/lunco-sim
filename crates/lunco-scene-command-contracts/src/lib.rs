@@ -46,7 +46,10 @@ pub struct SceneViewBatch {
 ///
 /// The entire batch is validated before publication. Repeated writes to one
 /// property on one entity use the last value in the batch.
-#[Command(window)]
+///
+/// It runs in the simulation World, where scripts read the values back; a
+/// split host's window applies the same writes to the entities it draws.
+#[Command(simulation)]
 pub struct SetSceneView {
     /// Batches for distinct live entities, in submission order.
     pub batches: Vec<SceneViewBatch>,

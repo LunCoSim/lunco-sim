@@ -30,6 +30,103 @@ struct RuntimeObject {
     size: [f64; 3],
 }
 
+/// What one runtime object group replacement removed and drew, for a World
+/// that presents the scene without simulating it. Entities are named by
+/// their stable identity; physics is the simulation's alone.
+#[derive(Event, Clone, Debug)]
+pub struct RuntimeObjectsReplaced {
+    pub root: Entity,
+    pub removed: Vec<GlobalEntityId>,
+    pub drawn: Vec<DrawnRuntimeObject>,
+}
+
+/// The presentation of one runtime object.
+#[derive(Clone, Debug)]
+pub struct DrawnRuntimeObject {
+    pub gid: GlobalEntityId,
+    pub group: String,
+    pub key: String,
+    pub size: [f64; 3],
+    pub color: [f32; 3],
+    pub visible: bool,
+    pub cell: CellCoord,
+    pub local: Transform,
+}
+
+/// [`RuntimeObjectsReplaced`] with its scene root named by stable identity.
+pub struct PresentedRuntimeObjects {
+    root: GlobalEntityId,
+    removed: Vec<GlobalEntityId>,
+    drawn: Vec<DrawnRuntimeObject>,
+}
+
+/// Name the replaced group's root by its stable identity.
+pub fn project_runtime_objects(
+    replaced: &RuntimeObjectsReplaced,
+    world: &World,
+) -> Option<PresentedRuntimeObjects> {
+    let Some(root) = world.get::<GlobalEntityId>(replaced.root) else {
+        warn!("Runtime objects belong to a scene root without a stable identity");
+        return None;
+    };
+    Some(PresentedRuntimeObjects {
+        root: *root,
+        removed: replaced.removed.clone(),
+        drawn: replaced.drawn.clone(),
+    })
+}
+
+/// Draw a replaced group in the World that presents the scene: remove the
+/// objects the simulation removed and spawn the ones it drew, under the same
+/// scene root and with the same identities, without physics.
+pub fn present_runtime_objects(world: &mut World, presented: PresentedRuntimeObjects) {
+    for gid in &presented.removed {
+        if let Some(entity) = world.resource::<ApiEntityRegistry>().resolve(gid) {
+            world.despawn(entity);
+        }
+    }
+    if presented.drawn.is_empty() {
+        return;
+    }
+    let Some(root) = world.resource::<ApiEntityRegistry>().resolve(&presented.root) else {
+        warn!(
+            "Runtime objects cannot be drawn: their scene root {:?} is not presented",
+            presented.root
+        );
+        return;
+    };
+    for object in presented.drawn {
+        let size = Vec3::from_array(object.size.map(|v| v as f32));
+        let mesh = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Cuboid::from_size(size));
+        world.spawn((
+            Name::new(object.key.clone()),
+            RuntimeObject {
+                group: object.group,
+                key: object.key,
+                size: object.size,
+            },
+            ChildOf(root),
+            object.cell,
+            object.local,
+            object.gid,
+            lunco_core::SelectableRoot,
+            NativeViewVisibility(object.visible),
+            if object.visible {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
+            Mesh3d(mesh),
+            lunco_render::PbrLook {
+                base_color: LinearRgba::rgb(object.color[0], object.color[1], object.color[2]),
+                ..default()
+            },
+        ));
+    }
+}
+
 #[derive(Resource, Default)]
 struct RuntimeObjectSequence(u64);
 impl SceneResource for RuntimeObjectSequence {}
@@ -336,6 +433,11 @@ fn replace(world: &mut World, command: ReplaceRuntimeObjects) -> Result<Ack, Str
     for (entity, _, _) in existing.values() {
         world.despawn(*entity);
     }
+    let mut replaced = RuntimeObjectsReplaced {
+        root,
+        removed: existing.values().map(|(_, gid, _)| *gid).collect(),
+        drawn: Vec::with_capacity(prepared.len()),
+    };
     let mut entities = Vec::with_capacity(prepared.len());
     for object in prepared {
         let PreparedObject {
@@ -348,6 +450,16 @@ fn replace(world: &mut World, command: ReplaceRuntimeObjects) -> Result<Ack, Str
             layers,
             gid,
         } = object;
+        replaced.drawn.push(DrawnRuntimeObject {
+            gid,
+            group: command.group.clone(),
+            key: spec.key.clone(),
+            size: spec.size,
+            color: spec.color,
+            visible: spec.visible,
+            cell,
+            local,
+        });
         let size = Vec3::from_array(spec.size.map(|v| v as f32));
         let mesh = world
             .resource_mut::<Assets<Mesh>>()
@@ -429,6 +541,7 @@ fn replace(world: &mut World, command: ReplaceRuntimeObjects) -> Result<Ack, Str
         }
         entities.push((spec.key, HookValue::UInt(gid.get())));
     }
+    world.trigger(replaced);
     Ok(Ack::with_data(
         OpId::new(),
         HookValue::map([("entities", HookValue::Map(entities))]),

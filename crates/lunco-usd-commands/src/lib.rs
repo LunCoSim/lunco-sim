@@ -331,6 +331,7 @@ impl Plugin for UsdCommandsPlugin {
             .register_deferred_command::<DiscardDocument>();
 
         app.add_systems(Update, lunco_doc_bevy::drain_document_events::<UsdDocument>);
+        app.add_systems(Last, warm_authoring_stages);
         app.add_observer(sync_workspace_on_doc_opened);
         app.add_observer(sync_workspace_on_doc_changed);
         app.add_observer(sync_workspace_on_doc_saved);
@@ -2389,7 +2390,11 @@ fn apply_ops_as_change_set_result(
     if is_root_source_replacement(&ops) {
         validate_root_source_replacement(world, doc, &ops[0])?;
     } else {
-        refresh_authoring_recipe(world, doc)?;
+        {
+            let _span = bevy::log::info_span!("usd_change_set_refresh_recipe").entered();
+            refresh_authoring_recipe(world, doc)?;
+        }
+        let _span = bevy::log::info_span!("usd_change_set_validate_types").entered();
         validate_live_attribute_types(world, doc, &ops)?;
     }
     let total = ops.len();
@@ -2404,6 +2409,7 @@ fn apply_ops_as_change_set_result(
         .get_resource::<lunco_doc_bevy::JournalResource>()
         .cloned();
     let apply_all = |world: &mut World| {
+        let _span = bevy::log::info_span!("usd_change_set_apply_group").entered();
         world
             .resource_mut::<DocumentRegistry<UsdDocument>>()
             .apply_group_against(doc, parent_gen, ops)
@@ -2553,13 +2559,64 @@ fn validate_live_attribute_types(
     else {
         return Ok(());
     };
-    let stage = document.open_composed_stage().map_err(|error| {
-        format!("cannot compose USD document for typed edit preflight: {error}")
-    })?;
-    let stage_id = world
-        .get_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
-        .and_then(|scenes| lunco_usd_bevy_twin::stage_asset_for_document(scenes, doc));
-    validate_attribute_types_in_stage(world, ops, &planned_attributes, &stage, stage_id)
+    let scenes = world.get_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>();
+    let stage_id =
+        scenes.and_then(|scenes| lunco_usd_bevy_twin::stage_asset_for_document(scenes, doc));
+    // The mounted scene's live stage is this document composed, once it has consumed every generation (persistent
+    // and view). Reading it avoids composing the whole document again for each edit, which on a large scene cost
+    // a second or more of the frame. A live stage behind the document (an edit not yet projected) is not used.
+    let generation = document.generation();
+    let live_is_current = scenes.is_some_and(|scenes| {
+        scenes.entries().any(|(entry, _, _, applied, view_applied, _)| {
+            entry == doc && applied == Some(generation) && view_applied == Some(generation)
+        })
+    });
+    if live_is_current
+        && let Some(live) = lunco_usd_bevy_twin::canonical_stage_for_document(world, doc)
+    {
+        return validate_attribute_types_in_stage(
+            world,
+            ops,
+            &planned_attributes,
+            live.stage(),
+            stage_id,
+        );
+    }
+    // Otherwise the document's authoring stage, kept between edits, without the view layer; view declarations are
+    // checked on that layer directly.
+    validate_view_attribute_types(document, ops)?;
+    document
+        .with_authoring_stage(|stage| {
+            validate_attribute_types_in_stage(world, ops, &planned_attributes, stage, stage_id)
+        })
+        .map_err(|error| format!("cannot compose USD document for typed edit preflight: {error}"))?
+}
+
+/// A typed edit must match the type its attribute is declared with in the view layer, as in every other layer.
+fn validate_view_attribute_types(document: &UsdDocument, ops: &[UsdOp]) -> Result<(), String> {
+    for op in ops {
+        let (path, name, requested) = match op {
+            UsdOp::SetAttribute { path, name, type_name, .. }
+            | UsdOp::SetTimeSample { path, name, type_name, .. }
+            | UsdOp::SetConnection { path, name, type_name, .. } => (path, name, type_name),
+            _ => continue,
+        };
+        let Ok(attr) = openusd::sdf::Path::new(&format!("{path}.{name}")) else {
+            continue;
+        };
+        let Some(spec) = document.view_data().spec(&attr) else {
+            continue;
+        };
+        if let Some(openusd::sdf::Value::Token(declared)) = spec.get("typeName")
+            && declared.as_str() != requested
+            && !attribute_type_is_replaced(ops, path, name)
+        {
+            return Err(format!(
+                "typed USD edit `{path}.{name}` requests `{requested}`, but the view layer declares `{declared}`"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -3999,5 +4056,47 @@ mod tests {
                     admission: replicated
                 }
         );
+    }
+}
+
+
+/// Keep each mounted document composed for authoring, so an edit does not pay for composing a large scene (see
+/// `UsdDocument::with_authoring_stage`). Edits keep the stage current themselves; it goes cold only when its inputs
+/// change outside an edit, for instance while dependency layers are still arriving after a scene loads. A cold
+/// document is composed again at most every few seconds, so a source that keeps changing cannot stall every frame.
+fn warm_authoring_stages(
+    world: &mut World,
+    mut attempts: Local<HashMap<DocumentId, std::time::Instant>>,
+) {
+    const RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+    let Some(scenes) = world.get_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>() else {
+        return;
+    };
+    let mounted = scenes
+        .entries()
+        .filter(|(_, _, _, applied, _, _)| applied.is_some())
+        .map(|(doc, ..)| doc)
+        .collect::<Vec<_>>();
+    attempts.retain(|doc, _| mounted.contains(doc));
+    for doc in mounted {
+        if attempts.get(&doc).is_some_and(|at| at.elapsed() < RETRY) {
+            continue;
+        }
+        if let Err(error) = refresh_authoring_recipe(world, doc) {
+            bevy::log::warn!("[usd] document {doc} is not composed ahead of edits: {error}");
+            attempts.insert(doc, std::time::Instant::now());
+            continue;
+        }
+        let Some(host) = world.resource::<DocumentRegistry<UsdDocument>>().host(doc) else {
+            continue;
+        };
+        if host.document().authoring_stage_is_warm() {
+            continue;
+        }
+        attempts.insert(doc, std::time::Instant::now());
+        let _span = bevy::log::info_span!("usd_warm_authoring_stage").entered();
+        if let Err(error) = host.document().with_authoring_stage(|_| ()) {
+            bevy::log::warn!("[usd] document {doc} is not composed ahead of edits: {error}");
+        }
     }
 }

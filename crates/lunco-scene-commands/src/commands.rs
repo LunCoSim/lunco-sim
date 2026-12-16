@@ -9,7 +9,9 @@
 //!   automated tests) drive entity motion exactly the way a human would with
 //!   the gizmo.
 
-use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, RigidBody, Rotation};
+use avian3d::prelude::{
+    AngularVelocity, CustomPositionIntegration, LinearVelocity, Position, RigidBody, Rotation,
+};
 use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
@@ -1271,6 +1273,7 @@ impl RuntimePosePreparation<'_, '_> {
                     || previous_marker.is_some_and(|marker| marker.linear_pulse),
                 angular_pulse: angular_velocity.is_some()
                     || previous_marker.is_some_and(|marker| marker.angular_pulse),
+                held_integration: previous_marker.is_some_and(|marker| marker.held_integration),
             });
         Ok(PreparedRuntimePose {
             target,
@@ -1341,11 +1344,90 @@ impl PreparedRuntimePose {
                 (None, None) => {}
             }
         }
-        if let Some(marker) = self.kinematic {
+        if let Some(mut marker) = self.kinematic {
             if entity.contains::<RigidBody>() {
                 entity.insert(RigidBody::Kinematic);
             }
+            // Position already holds the target, so the pulse step must not move
+            // the body by its velocity again: the pulse is for joints to read.
+            if self.native_pose.is_some() && !entity.contains::<CustomPositionIntegration>() {
+                entity.insert(CustomPositionIntegration);
+                marker.held_integration = true;
+            }
             entity.insert(marker);
+        }
+        if self.translation.is_some() || self.rotation.is_some() {
+            let transform = *entity.get::<Transform>().expect("validated pose target");
+            let cell = entity.get::<CellCoord>().copied();
+            world.trigger(RuntimePoseApplied {
+                target: self.target,
+                transform,
+                cell,
+            });
+        }
+    }
+}
+
+/// A live pose a command wrote to an entity's `Transform` (and grid cell). A
+/// split host forwards it to the World that presents the scene: the physics
+/// snapshot carries rigid bodies only, so a moved prop, person or dragged
+/// machine reaches the window through this.
+#[derive(Event, Clone, Copy, Debug)]
+pub struct RuntimePoseApplied {
+    pub target: Entity,
+    pub transform: Transform,
+    pub cell: Option<CellCoord>,
+}
+
+/// [`RuntimePoseApplied`] with its target named by stable identity.
+pub struct PresentedRuntimePose {
+    target: lunco_core::GlobalEntityId,
+    transform: Transform,
+    cell: Option<CellCoord>,
+}
+
+/// Name a live pose's target by its stable identity.
+pub fn project_runtime_pose(
+    applied: &RuntimePoseApplied,
+    world: &World,
+) -> Option<PresentedRuntimePose> {
+    let Some(target) = world.get::<lunco_core::GlobalEntityId>(applied.target) else {
+        warn!(
+            "Live pose target {:?} has no stable identity; the window cannot show it",
+            applied.target
+        );
+        return None;
+    };
+    Some(PresentedRuntimePose {
+        target: *target,
+        transform: applied.transform,
+        cell: applied.cell,
+    })
+}
+
+/// Set a live pose on the presenting World's copy of the entity.
+pub fn present_runtime_pose(world: &mut World, pose: PresentedRuntimePose) {
+    let Some(entity) = world
+        .resource::<lunco_api::registry::ApiEntityRegistry>()
+        .resolve(&pose.target)
+    else {
+        warn!("Live pose target {:?} is not presented", pose.target);
+        return;
+    };
+    let Ok(mut entity) = world.get_entity_mut(entity) else {
+        return;
+    };
+    if let Some(mut transform) = entity.get_mut::<Transform>() {
+        *transform = pose.transform;
+    } else {
+        entity.insert(pose.transform);
+    }
+    match pose.cell {
+        Some(cell) => {
+            entity.insert(cell);
+        }
+        None => {
+            entity.remove::<CellCoord>();
         }
     }
 }
@@ -1668,6 +1750,10 @@ pub struct JustMovedKinematic {
     pub linear_pulse: bool,
     /// Whether a pending command published a one-tick angular velocity pulse.
     pub angular_pulse: bool,
+    /// Whether the move added `CustomPositionIntegration` for the pulse step:
+    /// the command wrote the target pose itself, so Avian must not advance it
+    /// by the pulse a second time. Cleanup removes it again.
+    pub held_integration: bool,
 }
 
 /// Zeros only the published `LinearVelocity` and `AngularVelocity` channels of bodies
@@ -1715,6 +1801,9 @@ pub fn clear_kinematic_pulse_velocity(
         // wakes the island — a body released in mid-air falls.
         if let Some(kind) = marker.restore {
             commands.entity(e).try_insert(kind);
+        }
+        if marker.held_integration {
+            commands.entity(e).remove::<CustomPositionIntegration>();
         }
         commands.entity(e).remove::<JustMovedKinematic>();
     }
@@ -2366,6 +2455,7 @@ mod tests {
                     restore: Some(RigidBody::Dynamic),
                     linear_pulse: false,
                     angular_pulse: true,
+                    held_integration: false,
                 },
             ))
             .id();

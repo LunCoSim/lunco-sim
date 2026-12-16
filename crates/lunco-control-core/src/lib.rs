@@ -64,6 +64,10 @@ pub enum UserIntent {
     /// Camera focal length or distance adjustment.
     #[actionlike(Axis)]
     Zoom,
+    /// Camera translation across the view plane or the ground (pointer drag
+    /// with the configured pan button).
+    #[actionlike(DualAxis)]
+    Pan,
 
     /// Context-sensitive primary interaction.
     Action,
@@ -118,6 +122,7 @@ impl std::fmt::Display for UserIntent {
             Self::SpeedBoost => "Speed boost",
             Self::Look => "Look",
             Self::Zoom => "Zoom",
+            Self::Pan => "Pan",
             Self::Action => "Primary action",
             Self::SecondaryAction => "Secondary action",
             Self::Thrust => "Vehicle thrust",
@@ -141,7 +146,7 @@ impl UserIntent {
     pub const CONTEXT_ACTIONS: [Self; 2] = [Self::Action, Self::SecondaryAction];
 
     /// Every semantic intent in stable enum vocabulary order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::MoveForward,
         Self::MoveBackward,
         Self::MoveLeft,
@@ -151,6 +156,7 @@ impl UserIntent {
         Self::SpeedBoost,
         Self::Look,
         Self::Zoom,
+        Self::Pan,
         Self::Action,
         Self::Thrust,
         Self::Brake,
@@ -178,6 +184,7 @@ impl UserIntent {
             Self::SpeedBoost => "speed_boost",
             Self::Look => "look",
             Self::Zoom => "zoom",
+            Self::Pan => "pan",
             Self::Action => "action",
             Self::SecondaryAction => "secondary_action",
             Self::Thrust => "thrust",

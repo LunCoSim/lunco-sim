@@ -308,25 +308,36 @@ impl LoadedStage for WorkspaceStage {
     }
 
     fn build_row(&mut self, registry: &DocumentRegistry<UsdDocument>) -> Option<UsdStageRow> {
-        // Snapshot source + generation + name; the host borrow ends
-        // before we mutate `self` (parse cache) below.
-        let (source, generation, name) = {
+        // The document's own parsed base layer is shared as is; only a document whose source did not parse is
+        // shown through its text, to report the error. The host borrow ends before `self` is mutated below.
+        let (base, revision, name) = {
             let host = registry.host(self.doc_id)?;
             let doc = host.document();
-            (
-                match doc.source() {
-                    Ok(source) => source,
-                    Err(error) => {
-                        bevy::log::error!("USD source display failed: {error}");
-                        return None;
-                    }
-                },
-                doc.generation(),
-                doc.origin().display_name(),
-            )
+            (doc.base_layer(), doc.base_revision(), doc.origin().display_name())
         };
-
-        self.ensure_parsed(&source, generation);
+        match base {
+            Some(data) => {
+                if !self.parsed.as_ref().is_some_and(|parsed| Arc::ptr_eq(&parsed.data, &data)) {
+                    self.parsed = Some(ParsedStage { generation: revision, data });
+                }
+                self.parse_error = None;
+            }
+            None => {
+                let (source, generation) = {
+                    let host = registry.host(self.doc_id)?;
+                    let doc = host.document();
+                    match doc.source() {
+                        Ok(source) => (source, doc.generation()),
+                        Err(error) => {
+                            bevy::log::error!("USD source display failed: {error}");
+                            return None;
+                        }
+                    }
+                };
+                self.parsed = None;
+                self.ensure_parsed(&source, generation);
+            }
+        }
 
         Some(UsdStageRow {
             salt: self.cached_id.clone(),
