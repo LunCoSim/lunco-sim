@@ -493,7 +493,9 @@ environment setting disables prebuilt lookup. Build for the
 target OS and architecture with the same Rumoca revision. A Twin cannot select its own trusted root.
 Twin source sets use the stable logical asset identity and declared root index as
 their compiler name. The workspace Twin ID and source-root operation generation
-guard live ownership. The exact compiler context includes source admission order
+guard live ownership. The compiler normalizes source and root path separators
+together before deriving relative content identities, including Windows verbatim
+paths from asset discovery. The exact compiler context includes source admission order
 and diagnostic file URIs. Relocating sources can therefore require a prebuild
 at the deployment paths. The worker checks the local cache first and reads an exact-key match from the
 release directory on a miss. Both sources use the same bounded zstd reader,

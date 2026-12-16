@@ -521,6 +521,9 @@ root-owned class only when its exact source CID is in the admitted content
 closure. Changed or conflicting source text is rejected; update and readmit
 the source root before compiling it. This prevents a second URI from duplicating
 the same root definition while preserving the root's authority.
+For Windows source-identity failures, check the compiler's
+[source-root path contract](../../docs/architecture/20-domain-modelica.md)
+and its `source_root_content_closure` tests before changing model definitions.
 The policy list does not replace composed USD facts for member-class
 discovery. The compiler retains bounded checked DAE artifacts. Cache identity
 uses the admitted source bytes, numeric structural values, Rumoca build identity,

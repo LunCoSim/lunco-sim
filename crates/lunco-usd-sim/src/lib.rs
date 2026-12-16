@@ -1276,7 +1276,7 @@ fn process_usd_sim_prims(
     q_child_of: Query<&ChildOf>,
     scene_projection: (
         Query<(), With<UsdPreviewOnly>>,
-        Query<(), With<lunco_usd_bevy_scene::UsdSceneAwaitingStage>>,
+        Query<&UsdPrimPath, With<lunco_usd_bevy_scene::UsdSceneAwaitingStage>>,
     ),
     primary_roots: Query<&UsdPrimPath, With<UsdSceneRoot>>,
     mount: Option<Res<lunco_core::SceneMountState>>,
@@ -1720,10 +1720,15 @@ fn process_usd_sim_prims(
             processed += 1;
             continue;
         }
-        // A wheel's authored render root is a direct structural child. The
-        // bounded scene projector admits those children after their parent.
+        // Render identities belong to the complete structural stage generation.
+        // A bounded reload can finish a wheel before another queued branch has
+        // admitted its referenced render subtree. Keep admission pending until
+        // the stage's structural work commits; a missing identity after that
+        // fence still faults at the strict wheel owner below.
         if lunco_usd_bevy_stage::UsdRead::has_api_schema(&reader, &sdf_path, VEHICLE_WHEEL_API)
-            && q_structure_pending.contains(entity)
+            && q_structure_pending
+                .iter()
+                .any(|pending_prim| pending_prim.stage_handle.id() == id)
         {
             pending.0.queue(entity);
             continue;

@@ -14,6 +14,10 @@ description: >
 
 # LunCoSim UI Architecture
 
+For the proposed bottom-left conversation/status surface, read
+[`simulator-conversation.md`](../../docs/architecture/simulator-conversation.md).
+It is a design draft only; implementation and authentication are deferred.
+
 ## MANDATORY: Read Architecture First
 
 Before implementing ANY UI, read:

@@ -260,6 +260,16 @@ impl Plugin for LunCoMobilityPlugin {
                 .before(lunco_core_runtime::ControlDacSet),
         );
 
+        // Collider-backed wheels publish the native contact result after the
+        // completed solve. Scenario readers on the following fixed tick see
+        // an explicitly dated sample, just as they do for raycast support.
+        app.add_systems(
+            FixedPostUpdate,
+            publish_collider_wheel_support_state
+                .after(PhysicsSystems::StepSimulation)
+                .run_if(lunco_physics::physics_is_live),
+        );
+
         // Keep raycast wheels' physics `Position`/`Rotation` grid-absolute so their
         // suspension rays originate in avian's frame (not the big_space render
         // frame) — the fix for "rover rests but won't drive at an elevated site".
@@ -661,7 +671,13 @@ fn publish_raycast_support_footprints(
 /// probe as grounded merely because the probe exists.
 fn update_raycast_support_state(
     wheels: Query<(&WheelRaycast, &Suspension, &RayHits, &WheelBodyMount)>,
-    mut roots: Query<&mut lunco_physics::PhysicsSupportState, With<MobilityRoot>>,
+    mut roots: Query<
+        &mut lunco_physics::PhysicsSupportState,
+        (
+            With<MobilityRoot>,
+            With<lunco_physics::PhysicsSupportFootprint>,
+        ),
+    >,
     tick: Res<lunco_core_runtime::SimTick>,
 ) {
     for mut state in &mut roots {
@@ -682,6 +698,65 @@ fn update_raycast_support_state(
                 state.active_contact_count = state.active_contact_count.saturating_add(1);
             }
         }
+    }
+}
+
+/// Publish support for articulated collider-backed wheels through the same
+/// dated contact contract as raycast suspension. The existing physics reader
+/// owns sensor exclusion, collider ownership and native reactions; this
+/// publisher only aggregates loaded wheels into their authored vehicle scope.
+/// Physical wheels keep their real Avian geometry and need no raycast footprint.
+fn publish_collider_wheel_support_state(
+    world: &mut World,
+    wheels: &mut QueryState<Entity, (With<WheelBodyMount>, With<RigidBody>, Without<WheelRaycast>)>,
+    mut counts: Local<Vec<(Entity, u32)>>,
+) {
+    if !world.contains_resource::<ContactGraph>() {
+        return;
+    }
+    let tick = world.resource::<lunco_core_runtime::SimTick>().0;
+    counts.clear();
+    for wheel in wheels.iter(world) {
+        // WheelBodyMount owns the mechanical carrier. MobilityRoot is only
+        // the aggregation scope; it never replaces the body receiving forces.
+        let mut ancestor = world.get::<WheelBodyMount>(wheel).map(|mount| mount.body);
+        let mut root = None;
+        while let Some(entity) = ancestor {
+            if world.get::<MobilityRoot>(entity).is_some() {
+                root = Some(entity);
+                break;
+            }
+            ancestor = world.get::<ChildOf>(entity).map(ChildOf::parent);
+        }
+        let Some(root) = root else { continue };
+        let (touching, force) = lunco_physics::contact_from_world(world, wheel);
+        let loaded = u32::from(touching && force.is_finite() && force > 0.0);
+        if let Some((_, count)) = counts.iter_mut().find(|(entity, _)| *entity == root) {
+            *count = count.saturating_add(loaded);
+        } else {
+            counts.push((root, loaded));
+        }
+    }
+    for &(root, physical_count) in counts.iter() {
+        // A mixed realization may already have this tick's raycast sample.
+        // Only combine current evidence; never freshen a retained old sample.
+        let raycast_count = if world
+            .get::<lunco_physics::PhysicsSupportFootprint>(root)
+            .is_some()
+        {
+            world
+                .get::<lunco_physics::PhysicsSupportState>(root)
+                .filter(|state| state.sample_tick == tick)
+                .map_or(0, |state| state.active_contact_count)
+        } else {
+            0
+        };
+        world
+            .entity_mut(root)
+            .insert(lunco_physics::PhysicsSupportState {
+                active_contact_count: physical_count.saturating_add(raycast_count),
+                sample_tick: tick,
+            });
     }
 }
 

@@ -174,13 +174,15 @@ fn logical_source_file_uri(
             source_uri: source_uri.to_owned(),
         });
     }
-    let path = Path::new(source_uri);
+    let normalized_source = lunco_assets_path::slashed(source_uri);
+    let path = Path::new(&normalized_source);
     let logical_uri = if path.is_absolute() {
-        let relative = path.strip_prefix(Path::new(label)).map_err(|_| {
-            ModelicaSourceRootContentError::NonPortableFileUri {
+        let normalized_root = lunco_assets_path::slashed(label);
+        let relative = path
+            .strip_prefix(Path::new(&normalized_root))
+            .map_err(|_| ModelicaSourceRootContentError::NonPortableFileUri {
                 source_uri: source_uri.to_owned(),
-            }
-        })?;
+            })?;
         relative_path_uri(relative, source_uri)?
     } else if has_windows_drive_prefix(source_uri)
         || source_uri.starts_with("\\\\")
@@ -1788,6 +1790,30 @@ fn diagnostics_from_strict_failure(
 #[cfg(test)]
 mod source_root_smoke {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn source_root_content_closure_accepts_native_and_slashed_verbatim_paths() {
+        let root = std::path::Path::new(r"\\?\F:\source-root");
+        let file = root.join("nested/Example.mo");
+        for label in [root.display().to_string(), lunco_assets_path::slashed(root)] {
+            for uri in [
+                file.display().to_string(),
+                lunco_assets_path::slashed(&file),
+            ] {
+                let prepared = PreparedSourceRoot::prepare(
+                    "Example",
+                    label.clone(),
+                    vec![(uri, "model Example end Example;".into())],
+                    Vec::new(),
+                );
+                let closure = prepared
+                    .content_closure()
+                    .expect("source within native root");
+                assert_eq!(closure.files[0].source_uri, "nested/Example.mo");
+            }
+        }
+    }
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]

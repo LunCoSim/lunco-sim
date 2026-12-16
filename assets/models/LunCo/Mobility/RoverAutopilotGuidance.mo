@@ -162,6 +162,7 @@ equation
     + heading_kd * yaw_rate * travel_direction;
   // The crawl-to-stop band belongs inside the accepted arrival circle.
   // Tapering outside it can balance a slope before the waypoint is reached.
+  // Both skid and wheel steering retain crawl authority until acceptance.
   arrival_gate = max(0.0, min(1.0,
     (distance_safe - max(1.0e-3, radius) + 0.05) / 0.05));
   // Open-loop duty sets cruise speed, so arrival also needs a speed law: the

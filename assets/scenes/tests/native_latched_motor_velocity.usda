@@ -1,0 +1,176 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+    def PhysicsScene "Physics"
+    {
+        float physics:gravityMagnitude = 1.6200000047683716
+        vector3f physics:gravityDirection = (0.0, -1.0, 0.0)
+    }
+    def Xform "Anchor" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:kinematicEnabled = true
+        float physics:mass = 50.0
+        float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+    }
+    def Xform "Base" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:kinematicEnabled = false
+        float physics:mass = 50.0
+        float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        point3f physics:centerOfMass = (0.8999999761581421, 0.0, 0.0)
+    }
+    def Xform "Middle" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (1.8, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:kinematicEnabled = false
+        float physics:mass = 50.0
+        float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        point3f physics:centerOfMass = (0.8999999761581421, 0.0, 0.0)
+    }
+    def Xform "Toe" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (3.6, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:kinematicEnabled = false
+        float physics:mass = 50.0
+        float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        point3f physics:centerOfMass = (0.8999999761581421, 0.0, 0.0)
+    }
+    def PhysicsFixedJoint "BaseLatch"
+    {
+        rel physics:body0 = </World/Anchor>
+        rel physics:body1 = </World/Base>
+        point3f physics:localPos0 = (0.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        bool physics:collisionEnabled = false
+    }
+    def PhysicsRevoluteJoint "BaseMotor" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/Anchor>
+        rel physics:body1 = </World/Base>
+        point3f physics:localPos0 = (0.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        bool physics:collisionEnabled = false
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:targetVelocity = 0.0
+        float drive:angular:physics:stiffness = 5235.98779296875
+        float drive:angular:physics:damping = 837.758056640625
+        float drive:angular:physics:maxForce = 5000.0
+    }
+    def PhysicsRevoluteJoint "MiddleMotor" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/Base>
+        rel physics:body1 = </World/Middle>
+        point3f physics:localPos0 = (1.7999999523162842, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        bool physics:collisionEnabled = false
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:targetVelocity = 0.0
+        float drive:angular:physics:stiffness = 5235.98779296875
+        float drive:angular:physics:damping = 139.6263427734375
+        float drive:angular:physics:maxForce = 5000.0
+    }
+    def PhysicsRevoluteJoint "ToeMotor" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/Middle>
+        rel physics:body1 = </World/Toe>
+        point3f physics:localPos0 = (1.7999999523162842, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        bool physics:collisionEnabled = false
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:targetVelocity = 0.0
+        float drive:angular:physics:stiffness = 5235.98779296875
+        float drive:angular:physics:damping = 139.6263427734375
+        float drive:angular:physics:maxForce = 5000.0
+    }
+    def PhysicsFixedJoint "ToeLatch"
+    {
+        rel physics:body0 = </World/Middle>
+        rel physics:body1 = </World/Toe>
+        point3f physics:localPos0 = (1.7999999523162842, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        bool physics:collisionEnabled = false
+    }
+    def Xform "ControlAnchor" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:kinematicEnabled = true
+        float physics:mass = 50.0
+        float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+    }
+    def Xform "Control" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:kinematicEnabled = false
+        float physics:mass = 50.0
+        float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+        vector3f physics:angularVelocity = (0.0, 0.0, 50.0)
+    }
+    def PhysicsRevoluteJoint "ControlMotor" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/ControlAnchor>
+        rel physics:body1 = </World/Control>
+        point3f physics:localPos0 = (0.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        bool physics:collisionEnabled = false
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:targetVelocity = 0.0
+        float drive:angular:physics:stiffness = 5235.98779296875
+        float drive:angular:physics:damping = 139.6263427734375
+        float drive:angular:physics:maxForce = 5000.0
+    }
+    def Scope "Observer" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/native_latched_motor_velocity.rhai@
+        custom double lunco:param:rate_tolerance = 0.02
+        custom double lunco:param:settle_seconds = 5.0
+        custom double lunco:param:sample_seconds = 2.0
+    }
+}

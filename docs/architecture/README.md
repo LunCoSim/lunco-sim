@@ -103,6 +103,10 @@ the banner pattern). **Draft** = under live review, may be wrong.
 
 ## Cross-cutting
 
+Draft proposal: [Simulator conversation panel](simulator-conversation.md) prepares
+the bottom-left status/chat experience and future AI boundary; implementation
+and authentication are deferred.
+
 | Doc | What it covers |
 |---|---|
 | [**`engineering-backlog-and-standards.md`**](engineering-backlog-and-standards.md) | The engineering backlog: adopted standards (ANISE, FMI 3.0, ROS 2, AOUSD conformance), architecture debt, testing debt, the measure-first list, the watch list, and **validated non-adoptions** — recorded so they don't get re-litigated. The deliberate exception to "describes what IS", and un-numbered because it spans every range rather than sitting in one |

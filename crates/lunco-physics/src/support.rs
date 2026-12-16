@@ -390,17 +390,17 @@ pub fn evaluate_initialization_policy(
 #[reflect(Component)]
 pub struct PhysicsSupportFootprint(pub Vec<PhysicsSupportContact>);
 
-/// Runtime result of evaluating a published support footprint.
+/// Runtime result of evaluating native support contacts.
 ///
-/// [`PhysicsSupportFootprint`] describes where a model may contact the
-/// environment. This component is the per-tick observation of that geometry;
+/// Raycast models publish [`PhysicsSupportFootprint`]; collider-backed wheels
+/// use their native Avian geometry. This component is the per-tick observation;
 /// it is kept separate so a query cannot mistake an authored probe count for a
 /// live contact count. Producers update it after their native contact/raycast
 /// solve, and consumers treat an absent component as unavailable evidence.
 #[derive(Component, Debug, Clone, Copy, Reflect, PartialEq, Eq)]
 #[reflect(Component)]
 pub struct PhysicsSupportState {
-    /// Number of footprint probes with a valid contact this sample.
+    /// Number of support probes or collider-backed wheels with a valid contact.
     pub active_contact_count: u32,
     /// Fixed-step sample at which the contact count was evaluated.
     pub sample_tick: u64,

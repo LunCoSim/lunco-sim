@@ -369,12 +369,13 @@ pub fn joint_damping_snapshot(world: &World, entity: Entity) -> Option<JointDamp
 /// reports the effective manifold coefficient and the impulses Avian retained
 /// for the next warm start; it does not infer a force or mutate the solver.
 /// `pair_count` includes overlapping AABBs, while `touching_pair_count` and the
-/// native impulse fields include only actual touching contacts. Continuous
-/// response also includes impacts within the completed step before discrete preparation.
+/// native impulse fields include only actual touching contacts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContactDebugSnapshot {
-    /// Contact colliders and available compound-part evidence, including continuous impacts.
+    /// Contact colliders and available compound-part evidence, from native manifolds.
     pub parts: Vec<ContactPartDebugSnapshot>,
+    /// Loaded non-sensor contact points, with normals toward the queried body.
+    pub points: Vec<ContactPointDebugSnapshot>,
     pub pair_count: u32,
     pub touching_pair_count: u32,
     pub manifold_count: u32,
@@ -402,6 +403,18 @@ pub struct ContactPartDebugSnapshot {
     pub penetration: f64,
     /// Whether the pair is awake (not in a sleeping island).
     pub active: bool,
+}
+
+/// One actual loaded native contact, converted to the domain precision.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContactPointDebugSnapshot {
+    pub collider1: Entity,
+    pub collider2: Entity,
+    pub point: DVec3,
+    /// Normal directed from the other collider toward the queried body.
+    pub normal: DVec3,
+    /// Native retained normal impulse.
+    pub normal_impulse: f64,
 }
 
 /// Authored source entity whose observations this cooked collider supplies.
@@ -521,6 +534,22 @@ fn contact_debug_snapshot_filtered(
             snapshot.normal_impulse_vector[1] += normal_impulse.y;
             snapshot.normal_impulse_vector[2] += normal_impulse.z;
             for point in &manifold.points {
+                if point.normal_impulse > 0.0
+                    && world.get::<Sensor>(pair.collider1).is_none()
+                    && world.get::<Sensor>(pair.collider2).is_none()
+                {
+                    snapshot.points.push(ContactPointDebugSnapshot {
+                        collider1: pair.collider1,
+                        collider2: pair.collider2,
+                        point: point.point,
+                        normal: if pair.body1 == Some(entity) || pair.collider1 == entity {
+                            -manifold.normal.as_dvec3()
+                        } else {
+                            manifold.normal.as_dvec3()
+                        },
+                        normal_impulse: f64::from(point.normal_impulse),
+                    });
+                }
                 snapshot.total_normal_impulse += f64::from(point.normal_impulse);
                 snapshot.max_normal_speed = snapshot
                     .max_normal_speed

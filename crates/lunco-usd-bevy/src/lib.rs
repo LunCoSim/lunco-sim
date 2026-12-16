@@ -1481,10 +1481,14 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
         // appear along their authored axis without
         // an explicit `xformOp:rotateXYZ` hack. Goes after rotateXYZ so
         // it applies on top of any user-authored rotation.
-        if matches!(
-            prim_type.as_deref(),
-            Some("Cylinder" | "Cone" | "Capsule" | "Plane")
-        ) {
+        // A hidden proxy has no primitive mesh to orient. Preserve its USD
+        // frame so referenced render descendants inherit only authored transforms.
+        if primitive_shape.is_some()
+            && matches!(
+                prim_type.as_deref(),
+                Some("Cylinder" | "Cone" | "Capsule" | "Plane")
+            )
+        {
             if let Some(axis) = prim_type
                 .as_deref()
                 .and_then(|type_name| read_primitive_axis(reader, &sdf_path, type_name))
@@ -2236,13 +2240,12 @@ fn any_pending_usd_meshes(q: Query<(), With<PendingUsdMesh>>) -> bool {
 struct UsdVisualProjectionState<'w, 's> {
     budget: ResMut<'w, UsdProjectionWorkBudget>,
     twin_roots: Option<Res<'w, lunco_assets_core::TwinRoots>>,
-    newly_queued: Query<
+    ready_queued: Query<
         'w,
         's,
         (Entity, &'static UsdPrimPath),
         (
             With<UsdSceneProjectionQueued>,
-            Added<UsdSceneProjectionQueued>,
             Without<UsdSceneProjected>,
             Without<UsdSceneProjectionFailed>,
             Without<PendingUsdMesh>,
@@ -2315,7 +2318,9 @@ fn process_queued_usd_visuals(
         }
         *visual_state.last_active_root = active_root;
     } else {
-        for (entity, prim_path) in &visual_state.newly_queued {
+        // The marker owns pending work across async mesh completion and stage edits.
+        // An Added-only reader can miss a prim while PendingUsdMesh filters it out.
+        for (entity, prim_path) in &visual_state.ready_queued {
             if visual_state.queued_entities.insert(entity) {
                 visual_state.queued.insert((prim_path.path.clone(), entity));
             }
