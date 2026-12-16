@@ -12299,6 +12299,7 @@ dependencies = [
  "lunco-core-session",
  "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-hooks",
  "lunco-render",
  "lunco-settings",
  "lunco-telemetry-core",

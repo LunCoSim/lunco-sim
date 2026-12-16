@@ -45,6 +45,7 @@ lunco-usd-bevy = { path = "../lunco-usd-bevy" }
 lunco-usd-bevy-runtime-core = { path = "../lunco-usd-bevy-runtime-core" }
 lunco-twin = { path = "../lunco-twin" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 tempfile = { workspace = true }
 
 [lints]

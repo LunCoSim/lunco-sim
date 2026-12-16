@@ -227,6 +227,11 @@ const FIRST_PREVIEW_RENDER_LAYER: usize = 1;
 /// observers no-op when those resources are absent so headless tests
 /// still link cleanly. Workbench panels are installed by the separate
 /// `lunco-usd-viewport-ui` package.
+///
+/// Previews show USD documents, so the World must hold a
+/// `DocumentRegistry<UsdDocument>`: the documents' owner
+/// (`lunco_usd_commands::UsdCommandsPlugin`) or a replica of them. This plugin
+/// does not create one.
 pub struct UsdViewportPlugin;
 
 impl Plugin for UsdViewportPlugin {
@@ -3624,12 +3629,25 @@ mod tests {
             .expect("workspace Twin should mount")
             .expect("document path belongs to the workspace Twin");
 
-        assert_eq!(name, expected_name);
+        // A mount's authority is opaque (TwinRoots::register_authority): the
+        // preview loads through the authority the mount returned, which
+        // resolves to the Twin's root and carries the Twin's display name.
         assert_eq!(relative, "vehicles/griffin_1_visual.usda");
         assert_eq!(
             roots.root_for(&name).expect("read mounted root"),
             Some(twin_root.canonicalize().expect("canonical Twin root"))
         );
+        assert_eq!(
+            roots
+                .display_name_for_authority(&name)
+                .expect("mounted authority has a display name"),
+            expected_name
+        );
+        // The same workspace Twin keeps its authority for every document.
+        let (again, _) = workspace_twin_coordinates(&workspace, &roots, &file_path)
+            .expect("workspace Twin stays mounted")
+            .expect("document path still belongs to the workspace Twin");
+        assert_eq!(again, name);
     }
 
     /// Without any rendering plugins (`Assets<Image>` absent), opening a
@@ -3989,6 +4007,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.init_resource::<Assets<Image>>();
+        app.init_resource::<DocumentRegistry<UsdDocument>>();
         app.add_plugins(UsdViewportPlugin);
 
         let preview = UsdPreviewId(3);

@@ -50,11 +50,18 @@ fn boot_app() -> App {
     app.init_asset::<UsdStageAsset>();
     app.init_asset::<Mesh>();
     app.init_asset::<Image>();
+    // Structural projection, then presentation (docs/architecture/63).
+    app.add_plugins(lunco_usd_bevy::UsdProjectionPlugin);
     app.add_plugins(UsdVisualPlugin);
     app.add_plugins(UsdCommandsPlugin);
     app.add_plugins(UsdSceneRuntimePlugin);
+    // The core runtime resources and the policy hook registry the scene
+    // runtime reads, without the core runtime's schedule (an app installs them
+    // with LunCoCoreRuntimePlugin and its API executor).
     app.init_resource::<lunco_core::CommandResults>()
-        .init_resource::<lunco_core::ActiveCommandId>();
+        .init_resource::<lunco_core::ActiveCommandId>()
+        .init_resource::<lunco_core::SceneMountState>()
+        .init_resource::<lunco_hooks::HookRegistry>();
     app.add_plugins(UsdViewportPlugin);
     app.world_mut()
         .resource_mut::<lunco_render::RenderingQualitySettings>()
