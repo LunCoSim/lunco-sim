@@ -3251,7 +3251,10 @@ fn mount_preview_session(world: &mut World, preview: UsdPreviewId) {
             backed.acquire_preview(doc);
         }
     }
-    lunco_usd_bevy_twin::wake_twin_projection(world);
+    if let Err(error) = lunco_usd_bevy_twin::wake_twin_projection(world) {
+        report_preview_error(world, "usd-preview-open-failed", error);
+        return;
+    }
     if let Ok(mut entity) = world.get_entity_mut(scene_root) {
         entity.remove::<UsdSceneProjected>();
         entity.despawn_related::<Children>();

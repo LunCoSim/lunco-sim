@@ -59,11 +59,12 @@ Both assets are resolved through the asset system. Lesson actions send
 start after its requested scene is composed. Other applications can reuse the
 same generic command with their own catalog or no menu at all.
 
-An opened Twin may contribute the same catalog shape in any JSON asset under
-its root, provided it carries `kind = "lunco.tutorial-catalog.v1"`. The shared
-asset layer asynchronously loads indexed JSON assets and sends a complete
-scope snapshot and canonical URI root to the application policy. Rhai uses
-`parse_json`, validates the unique catalog, resolves relative references under
+An opened Twin may contribute the same catalog shape by declaring it as
+`tutorial_catalog = "<file>.json"` in its `twin.toml` [documents] table; the
+file carries `kind = "lunco.tutorial-catalog.v1"`. The shared asset layer
+asynchronously loads the declared documents and sends a complete scope snapshot
+and canonical URI root to the application policy. Rhai selects the
+`tutorial_catalog` record, checks its kind, validates it, resolves relative references under
 that scope root, and contributes the lesson tree under the Twin's name. Closing
 the Twin removes its menu and viewport actions. A Twin lesson that needs a
 world must name its scene explicitly, so selecting it cannot accidentally keep

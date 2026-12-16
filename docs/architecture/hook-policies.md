@@ -233,28 +233,20 @@ scope. Mount-local authorities in script values and diagnostics are translated
 to stable source identities. Only the application-facing API and application
 scripts retain workspace selectors; no script scope receives a mount lease.
 
-The generic asset layer owns asynchronous JSON reads and publishes
-`JsonAssetScopeLoading` and `JsonAssetScopeChanged` events for the engine
-library and each opened Twin. A folder of the engine library that holds a
-`twin.toml` is a Twin: its files belong to that Twin's scope when it is opened
-and never to the engine scope. The application manifest installs the optional,
+The generic asset layer owns asynchronous reads of each scope's declared JSON
+documents ([declared documents](13-twin-and-workflow.md#declared-documents)) and
+publishes `JsonAssetScopeLoading` and `JsonAssetScopeChanged` events for the
+engine library and each opened Twin. The application manifest installs the optional,
 installable `application.asset.lifecycle(event: String, ctx: Map) -> Map` hook
 before those events can fire; the shipped application manifest requires this
 policy to install successfully. Its context carries the stable `provider`, the
 `scope`, optional `twin_id` and `twin_display_name`, and a `payload`: loading events
-provide `has_json_assets`; changed events provide the complete array of
-`{asset_uri, persisted_result, text, error}` records for that scope.
-The asset owner derives `persisted_result` from the canonical scope URI and
-`lunco-twin`'s reserved experiment-result directory. Native
-`JsonAssetContent::PersistedResult` carries identity only; its Rhai `text` and
-`error` fields are unit. Authored `Source` records carry a text/read-error result.
-The text catalog classifies completed histories before requesting a Bevy load;
-they have no text handle and cannot delay scope readiness. Loading counts include
-only authored source reads. Completed-history bodies are not read or copied into
-the hook inputs. The installed Rhai policy skips persisted records before
-parsing or considering source-read errors. The experiment-artifact owner
-interprets completed history.
-Authored catalogs elsewhere retain kind/schema validation. Both contexts include the
+provide `has_documents`; changed events provide the complete array of
+`{role, declared, asset_uri, text, error}` records for that scope, one per
+declared role. `declared` names the declaration (`twin.toml [documents]
+tutorial_catalog = "…"`) for messages; `text` or `error` is the read result.
+The installed Rhai policy selects the `tutorial_catalog` record and checks its
+`kind`. Both contexts include the
 asset owner's canonical `asset_root_uri` for scope-relative references.
 `parse_json(text)` is shared by the world-bound Rhai engine and Rhai policy
 hooks. Rhai returns `#{ menus: [...], dataset_text_artifacts: [...] }`. The

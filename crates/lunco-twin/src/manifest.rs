@@ -172,6 +172,14 @@ pub struct TwinManifest {
     /// Network hosts this Twin may reach (`[network]`). Absent means none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<NetworkManifest>,
+
+    /// Declared JSON documents (`[documents]`): role key to Twin-relative
+    /// path, for example `runtime_ui = "ui/runtime_surfaces.json"`. Each
+    /// engine owner reads only the document declared for its role; see
+    /// [`DocumentRole`](crate::DocumentRole). Admitted by
+    /// [`Twin::document_declarations`](crate::Twin::document_declarations).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub documents: BTreeMap<String, String>,
 }
 
 /// The `[network]` section of `twin.toml`: the hosts the Twin's scripts may
@@ -532,6 +540,7 @@ impl TwinManifest {
             settings: BTreeMap::new(),
             requires: BTreeMap::new(),
             network: None,
+            documents: BTreeMap::new(),
         }
     }
 
@@ -728,6 +737,7 @@ mod tests {
             settings: BTreeMap::new(),
             requires: BTreeMap::new(),
             network: None,
+            documents: BTreeMap::new(),
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         let parsed: TwinManifest = toml::from_str(&text).unwrap();
@@ -795,6 +805,7 @@ mod tests {
                 fetch_hosts: vec!["api.open-meteo.com".into()],
                 page_hosts: vec!["www.openstreetmap.org".into()],
             }),
+            documents: BTreeMap::new(),
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         let parsed: TwinManifest = toml::from_str(&text).unwrap();
@@ -821,6 +832,7 @@ mod tests {
             settings: BTreeMap::new(),
             requires: BTreeMap::new(),
             network: None,
+            documents: BTreeMap::new(),
         };
         let temp = tempfile::tempdir().expect("temporary manifest directory");
         let path = temp.path().join("twin.toml");
@@ -1092,6 +1104,7 @@ uuid = "{id}"
             settings: BTreeMap::new(),
             requires: BTreeMap::new(),
             network: None,
+            documents: BTreeMap::new(),
         };
         let minted = bare.ensure_uuid();
         assert!(bare.uuid == Some(minted));

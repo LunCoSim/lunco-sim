@@ -1,6 +1,9 @@
 name = "Twin settings check"
 version = "0.1.0"
 
+[documents]
+runtime_ui = "ui/runtime_surfaces.json"
+
 [usd]
 default_scene = "runner.usda"
 

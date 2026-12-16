@@ -1,12 +1,12 @@
-//! Input documents are admitted through the shared asynchronous asset scope.
+//! Input documents are admitted through the shared asynchronous asset scope:
+//! the document each scope declares for the `input_bindings` role.
 use bevy::prelude::*;
-use lunco_assets_runtime::{JsonAssetContent, JsonAssetScopeChanged};
+use lunco_assets_runtime::JsonAssetScopeChanged;
 use lunco_core::AppSceneExt;
 use lunco_input_core::{ApplicationInputBindings, InputBindingsSettings, SceneInputBindings};
+use lunco_twin::DocumentRole;
 use lunco_workspace::{TwinClosed, TwinId, WorkspaceResource};
 use std::collections::BTreeMap;
-
-const KIND: &str = "lunco.input-bindings.v1";
 
 /// Sources belong to open Twins. Scene teardown republishes the selected profile;
 /// TwinClosed removes its source before the identity can be reused.
@@ -46,37 +46,25 @@ fn admit_input_profile(
         profiles.0.remove(&id);
     }
     let result = (|| -> Result<Option<InputBindingsSettings>, String> {
-        let mut selected = None;
-        for asset in &scope.assets {
-            let JsonAssetContent::Source(Ok(text)) = &asset.content else {
-                continue;
-            };
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-                continue;
-            };
-            if value.get("kind").and_then(|v| v.as_str()) != Some(KIND) {
-                continue;
-            }
-            if selected.is_some() {
+        let Some(document) = scope.document(DocumentRole::InputBindings) else {
+            if scope.twin_id.is_none() {
                 return Err(format!(
-                    "{} contains multiple {KIND} documents",
-                    scope.asset_root_uri
+                    "{} declares no {} document",
+                    lunco_twin::ENGINE_DOCUMENTS_FILENAME,
+                    DocumentRole::InputBindings
                 ));
             }
-            let mut profile = InputBindingsSettings::from_json(text)
-                .map_err(|e| format!("{}: {e}", asset.asset_uri))?;
-            if value.get("look_button").is_none() {
-                profile.look_button = None;
-            }
-            selected = Some(profile);
+            return Ok(None);
+        };
+        let text = document.checked_text()?;
+        let mut profile = InputBindingsSettings::from_json(text)
+            .map_err(|e| format!("{}: {e}", document.declared))?;
+        let value = serde_json::from_str::<serde_json::Value>(text)
+            .map_err(|e| format!("{}: {e}", document.declared))?;
+        if value.get("look_button").is_none() {
+            profile.look_button = None;
         }
-        if scope.twin_id.is_none() && selected.is_none() {
-            return Err(format!(
-                "{} contains no {KIND} document",
-                scope.asset_root_uri
-            ));
-        }
-        Ok(selected)
+        Ok(Some(profile))
     })();
     if let Some(id) = scope.twin_id {
         profiles.0.insert(id, result);

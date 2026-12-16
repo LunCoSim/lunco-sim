@@ -565,8 +565,9 @@ clean and an unpaired stylesheet of the fixture Twin
 ### Runtime UI manifest rules
 
 The Twin inspector shared by `ValidateTwin` and `RunLint { scope: "twin" }`
-also reads every JSON file of the Twin; each one of kind
-`lunco.runtime-ui-manifest.v1` becomes one `lint.runtime_ui` call with
+also reads the `runtime_ui` document the Twin declares
+([declared documents](13-twin-and-workflow.md#declared-documents)); after its
+`kind` check it becomes one `lint.runtime_ui` call with
 `facts.document == "manifest"`:
 
 ```

@@ -375,7 +375,9 @@ scenes = ["scenes/*.usda", "scenes/tests/*.usda"]
 Unknown TOML fields are ignored and reported as a Warning in Recent Events
 (`TWIN_MANIFEST_UNKNOWN_FIELDS`) when the Twin opens. Their values are not
 applied and are not retained if the manifest is saved. Invalid TOML and invalid
-values for known fields still prevent the Twin from opening.
+values for known fields still prevent the Twin from opening. A `[documents]`
+declaration that cannot be read does not block the open either; it is reported
+as described under [declared documents](#declared-documents).
 
 Opening a scene explicitly selects it for the current Twin session. The
 selection is delivered to the lifecycle policy as `scene_override`; it does
@@ -699,18 +701,58 @@ response reports the completed write or its error. Use `SetTwinSetting` with
 admitted value and runtime scene override. For the global preference, Rhai
 can call `set_setting("SceneLoadingSettings.load_default", false)`.
 
+### Declared documents
+
+The JSON documents that configure the application or a Twin are declared by
+role, never found by scanning files. The engine library declares its documents
+in `assets/documents.toml`; a Twin declares its own in the `[documents]` table
+of `twin.toml`:
+
+```toml
+[documents]
+input_bindings = "config/input-bindings.json"
+runtime_ui = "ui/runtime_surfaces.json"
+tutorial_catalog = "tutorials/catalog.json"
+```
+
+| Role | Owner | `kind` (format version) | Scope |
+|---|---|---|---|
+| `input_bindings` | `lunco-luncosim-simulation` input profiles | `lunco.input-bindings.v1` | engine, Twin |
+| `runtime_ui` | `lunco-workbench-runtime-ui` | `lunco.runtime-ui-manifest.v1` | engine, Twin |
+| `tutorial_catalog` | `application_asset_lifecycle.rhai` | `lunco.tutorial-catalog.v1` | engine, Twin |
+| `program_contracts` | `lunco-luncosim-ui` models palette | `lunco.program-contracts.v1` | engine |
+| `modelica_example_paths` | `lunco-modelica-ui` welcome panel | `lunco.modelica-example-paths.v1` | engine |
+
+`lunco-twin` owns the roles (`DocumentRole`) and admits a declaration only if
+its role is known and allowed in that scope, its path is relative, stays inside
+the folder and names an existing `.json` file. `lunco-assets-runtime` loads
+only admitted documents and publishes each scope's snapshot through
+`JsonAssetScopeChanged`, one record per role with the declaration it came from.
+Each owner selects its role and checks the document's `kind` as its format
+version; a wrong kind or unreadable file is an error naming the declaration,
+for example `twin.toml [documents] runtime_ui = "ui/bindings.json": the file's
+kind is …`. Another JSON file of the same kind, such as a draft or test copy,
+is never read. The engine scope must declare `input_bindings` and
+`runtime_ui`; a Twin declares only what it overrides or adds.
+
+A rejected declaration is reported where it is authored: opening the Twin emits
+one `TWIN_MANIFEST_DOCUMENTS_INVALID` warning listing every problem, and
+`ValidateTwin` reports each one as an error. The production gate is
+`scenes/tests/twin_document_declarations/runner.usda`.
+
 ### Twin input and runtime UI
 
-A Twin may contain one `lunco.input-bindings.v1` JSON document and one
-`lunco.runtime-ui-manifest.v1` JSON document. The shared asset-scope lifecycle
-discovers these on ordinary `OpenTwin`, without a launcher or user-settings copy.
+A Twin may declare an `input_bindings` and a `runtime_ui` document
+([declared documents](#declared-documents)). The shared asset-scope lifecycle
+reads them on ordinary `OpenTwin`, without a launcher or user-settings copy.
 Bindings/chords override matching application/user intents only while that Twin
 is active; omitted entries inherit and explicit empty lists unbind. The
 `ActiveInputBindings` snapshot is the common reader for controllers, input
 injection, help labels and Rhai. Persisted `InputBindingsSettings` stays unchanged.
 Closing a Twin retires its contribution; paused scene replacement republishes
 the effective settings before input processing. Invalid or ambiguous typed
-profiles report an owner fault and stop simulation admission without crashing.
+profiles, including a declared document of the wrong kind, report an owner
+fault and stop simulation admission without crashing.
 
 A Twin runtime UI manifest adds or replaces workspace surfaces. The application
 manifest reserves IDs and namespaces for application-owned surfaces that stay

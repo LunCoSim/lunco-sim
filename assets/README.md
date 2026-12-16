@@ -100,7 +100,8 @@ that owner is not linked and exposes the capability in `policy_status()`.
   controller mount when the controller needs vehicle-frame direction.
 - One prim has one defining spec per layer/variant. Extend it inside that spec;
   do not create a sibling `def` and `over` with competing opinions.
-- A lesson catalog is the unique JSON asset marked
+- A lesson catalog is the JSON document declared for the `tutorial_catalog`
+  role (`assets/documents.toml`, or a Twin's `twin.toml` [documents]), with
   `kind = "lunco.tutorial-catalog.v1"`. Its Rhai source and optional USD scene
   are passed to the generic scenario launcher; the scene is ordinary USD
   composition and does not require a tutorial schema.

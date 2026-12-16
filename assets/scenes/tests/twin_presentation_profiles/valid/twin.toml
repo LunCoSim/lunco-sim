@@ -1,2 +1,5 @@
 name = "presentation-valid"
 version = "0.1.0"
+
+[documents]
+input_bindings = "input.json"

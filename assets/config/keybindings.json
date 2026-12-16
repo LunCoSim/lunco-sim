@@ -45,6 +45,66 @@
     ]
   },
   "command_bindings": {
+    "twin_navigation.move": {
+      "keys": [
+        "KeyM"
+      ],
+      "command": "RunRhai",
+      "arguments": [
+        {
+          "name": "code",
+          "value": {
+            "Text": "emit(\"runtime.ui.action\",#{action:\"navigation.tool\",parameters:#{tool:\"move\"}})"
+          }
+        }
+      ],
+      "allow_in_text": false
+    },
+    "twin_navigation.rotate": {
+      "keys": [
+        "KeyR"
+      ],
+      "command": "RunRhai",
+      "arguments": [
+        {
+          "name": "code",
+          "value": {
+            "Text": "emit(\"runtime.ui.action\",#{action:\"navigation.tool\",parameters:#{tool:\"rotate\"}})"
+          }
+        }
+      ],
+      "allow_in_text": false
+    },
+    "twin_navigation.send": {
+      "keys": [
+        "KeyT"
+      ],
+      "command": "RunRhai",
+      "arguments": [
+        {
+          "name": "code",
+          "value": {
+            "Text": "emit(\"runtime.ui.action\",#{action:\"navigation.tool\",parameters:#{tool:\"send\"}})"
+          }
+        }
+      ],
+      "allow_in_text": false
+    },
+    "twin_navigation.view": {
+      "keys": [
+        "KeyC"
+      ],
+      "command": "RunRhai",
+      "arguments": [
+        {
+          "name": "code",
+          "value": {
+            "Text": "emit(\"runtime.ui.action\",#{action:\"navigation.view\",parameters:#{}})"
+          }
+        }
+      ],
+      "allow_in_text": false
+    },
     "navigation.find": {
       "keys": [
         "ControlLeft",

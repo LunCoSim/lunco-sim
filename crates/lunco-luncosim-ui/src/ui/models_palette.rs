@@ -17,8 +17,6 @@ use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
 use serde::Deserialize;
 use std::sync::Arc;
 
-const PROGRAM_CONTRACTS_KIND: &str = "lunco.program-contracts.v1";
-
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct ProgramContractManifest {
@@ -252,53 +250,35 @@ pub(crate) fn sync_program_contracts(
         return;
     }
 
-    let mut pending = false;
-    let mut manifests = Vec::new();
-    for entry in text_catalog.entries() {
-        if entry.twin_id.is_some() {
-            continue;
-        }
-        let Some(handle) = entry.source_handle() else {
-            continue;
-        };
-        let Some(asset) = text_assets.get(handle) else {
-            if !asset_server
-                .get_load_state(handle.id())
-                .is_some_and(|state| state.is_failed())
+    let role = lunco_twin::DocumentRole::ProgramContracts;
+    let outcome = match text_catalog.engine_document(role) {
+        None => Err(format!(
+            "{} declares no {role} document",
+            lunco_twin::ENGINE_DOCUMENTS_FILENAME
+        )),
+        Some(entry) => match text_assets.get(&entry.handle) {
+            Some(asset) => role
+                .check_kind(&entry.declared, &asset.text)
+                .and_then(|()| {
+                    serde_json::from_str::<ProgramContractManifest>(&asset.text).map_err(|error| {
+                        format!(
+                            "{}: invalid program contract manifest: {error}",
+                            entry.declared
+                        )
+                    })
+                }),
+            None if asset_server
+                .get_load_state(entry.handle.id())
+                .is_some_and(|state| state.is_failed()) =>
             {
-                pending = true;
+                Err(format!("{}: the file cannot be read", entry.declared))
             }
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&asset.text) else {
-            continue;
-        };
-        if value.get("kind").and_then(serde_json::Value::as_str) != Some(PROGRAM_CONTRACTS_KIND) {
-            continue;
-        }
-        match serde_json::from_value::<ProgramContractManifest>(value) {
-            Ok(manifest) => manifests.push(manifest),
-            Err(error) => {
-                catalog.contracts_error = Some(format!(
-                    "invalid program contract manifest `{}`: {error}",
-                    entry.asset_path
-                ));
-            }
-        }
-    }
-    if pending {
-        return;
-    }
-    if manifests.len() > 1 {
-        catalog.contracts_error = Some(format!(
-            "more than one asset is marked {PROGRAM_CONTRACTS_KIND}"
-        ));
-    } else if let Some(manifest) = manifests.pop() {
-        catalog.contracts = manifest.programs;
-    } else {
-        catalog.contracts_error = Some(format!(
-            "runtime asset listing contains no asset marked {PROGRAM_CONTRACTS_KIND}"
-        ));
+            None => return,
+        },
+    };
+    match outcome {
+        Ok(manifest) => catalog.contracts = manifest.programs,
+        Err(error) => catalog.contracts_error = Some(error),
     }
     catalog.contracts_ready = true;
     apply_program_contracts(&mut catalog);

@@ -35,6 +35,6 @@ pub use lunco_assets_core::closure::{
     FileClosureError, FileClosureLimits, transitive_file_closure, transitive_file_closure_with,
 };
 pub use text_asset::{
-    JsonAssetContent, JsonAssetRecord, JsonAssetScopeChanged, JsonAssetScopeLoading, TextAsset,
-    TextAssetCatalog, TextAssetContent, TextAssetEntry, TextAssetLoader, TextAssetPlugin,
+    JsonAssetRecord, JsonAssetScopeChanged, JsonAssetScopeLoading, TextAsset, TextAssetCatalog,
+    TextAssetEntry, TextAssetLoader, TextAssetPlugin,
 };

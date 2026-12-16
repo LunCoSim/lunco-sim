@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import subprocess
 import time
 import uuid
 
@@ -16,7 +15,6 @@ from runtime import BINARY, ROOT, ProductionSession
 SCENE = ROOT / "assets/scenes/tests/sun_disc_occlusion.usda"
 AUTHORED_VIEW_TEST = ROOT / "assets/scripting/tests/test_workspace_view_layout.rhai"
 TEST_ASSERTIONS = ROOT / "assets/scripting/tests/lib/test_assert.rhai"
-RHAI_TEST_RUNNER = ROOT / "scripts/api/run_rhai_test.sh"
 
 
 def execute(session, command, **params):
@@ -26,23 +24,25 @@ def execute(session, command, **params):
     return response.get("data", {})
 
 
+def run_verdict(session, call, failure):
+    """Run one verdict of AUTHORED_VIEW_TEST on the window state read here."""
+    code = TEST_ASSERTIONS.read_text() + "\n" + AUTHORED_VIEW_TEST.read_text() + "\n" + call
+    output = execute(session, "RunRhai", code=code).get("stdout", "")
+    print(output.rstrip(), flush=True)
+    if "TESTS_OK" not in output or "TESTS_FAIL" in output:
+        raise RuntimeError(f"{failure}: {output}")
+
+
+def rhai_value(value):
+    """A JSON value as a Rhai expression."""
+    return f"parse_json({json.dumps(json.dumps(value))})"
+
+
 def authored_verdict(session):
-    environment = os.environ.copy()
-    environment["LUNCOSIM_BIN"] = str(BINARY)
-    result = subprocess.run(
-        [str(RHAI_TEST_RUNNER), str(session.port), str(AUTHORED_VIEW_TEST)],
-        cwd=ROOT,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    if result.stdout.strip():
-        print(result.stdout.strip(), flush=True)
-    if result.returncode:
-        raise RuntimeError(
-            f"authored View layout verdict failed: {result.stdout}\n{result.stderr}"
-        )
+    cameras = execute(session, "InspectCameraFeeds")["views"]
+    graphs = execute(session, "InspectGraphHud")["huds"]
+    run_verdict(session, f"workspace_view_layout({rhai_value(cameras)}, {rhai_value(graphs)});",
+                "authored View layout verdict failed")
 
 
 def scene_preview(session, source):
@@ -56,12 +56,9 @@ def scene_preview(session, source):
 
 def preview_verdict(session, preview, projected):
     view = preview["views"][0]["view"]
-    code = (TEST_ASSERTIONS.read_text() + "\n" + AUTHORED_VIEW_TEST.read_text()
-            + f"\nworkspace_preview_restored({preview['doc_id']}, {view}, {json.dumps(projected)});")
-    output = execute(session, "RunRhai", code=code).get("stdout", "")
-    print(output.rstrip(), flush=True)
-    if "TESTS_OK" not in output or "TESTS_FAIL" in output:
-        raise RuntimeError(f"authored USD preview verdict failed: {output}")
+    previews = execute(session, "InspectUsdViewport")["previews"]
+    run_verdict(session, f"workspace_preview_restored({rhai_value(previews)}, {preview['doc_id']}, {view}, "
+                f"{json.dumps(projected)});", "authored USD preview verdict failed")
 
 
 def assert_owned_session(session, port):

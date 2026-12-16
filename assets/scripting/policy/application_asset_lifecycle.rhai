@@ -1,5 +1,9 @@
 // Application policy for authored JSON menus and scene-selected dataset text.
-// Rust supplies lifecycle facts and validates generic asset actions.
+// Rust supplies lifecycle facts and validates generic asset actions. Each scope
+// declares its tutorial catalog by role (`tutorial_catalog` in the engine
+// `documents.toml` or a Twin's `twin.toml` [documents]); its `kind` is the
+// format version.
+const TUTORIAL_CATALOG_ROLE = "tutorial_catalog";
 const TUTORIAL_CATALOG_KIND = "lunco.tutorial-catalog.v1";
 
 fn empty_menu_contribution() {
@@ -66,12 +70,6 @@ fn is_tutorial_catalog(document) {
     document["kind"] == TUTORIAL_CATALOG_KIND
 }
 
-fn catalog_record(asset_uri, document) {
-    let record = #{};
-    record.asset_uri = asset_uri;
-    record.document = document;
-    record
-}
 
 fn require_lesson_fields(lesson, entry) {
     for field in ["track", "title", "blurb", "difficulty", "source_asset"] {
@@ -233,7 +231,7 @@ fn application_asset_lifecycle(event, ctx) {
         return empty_menu_contribution();
     }
     if event == "json_scope_loading" {
-        if ctx.scope == "twin" && !ctx.payload.has_json_assets {
+        if ctx.scope == "twin" && !ctx.payload.has_documents {
             return empty_menu_contribution();
         }
         return scenario_menu_contribution(loading_menu_items(ctx), ctx);
@@ -242,48 +240,30 @@ fn application_asset_lifecycle(event, ctx) {
         return empty_menu_contribution();
     }
 
-    let catalogs = [];
-    let unreadable_assets = "";
-    for asset in ctx.payload {
-        if asset.persisted_result { continue; }
-        if asset.error != () {
-            if unreadable_assets != "" {
-                unreadable_assets += "; ";
-            }
-            unreadable_assets += asset.asset_uri + ": " + asset.error;
-            continue;
-        }
-        if asset.text == () {
-            throw("JSON asset snapshot omitted text for " + asset.asset_uri);
-        }
-        let document = ();
-        let valid_json = true;
-        try {
-            document = parse_json(asset.text);
-        } catch (error) {
-            valid_json = false;
-        }
-        if valid_json && is_tutorial_catalog(document) {
-            catalogs.push(catalog_record(asset.asset_uri, document));
-        }
+    let declared = ();
+    for document in ctx.payload {
+        if document.role == TUTORIAL_CATALOG_ROLE { declared = document; }
     }
-    if ctx.scope == "twin" && catalogs.len() == 0 && unreadable_assets == "" {
-        return empty_menu_contribution();
+    if declared == () {
+        if ctx.scope == "twin" { return empty_menu_contribution(); }
+        throw("documents.toml declares no " + TUTORIAL_CATALOG_ROLE + " document");
     }
-    if catalogs.len() == 0 {
-        let detail = "no JSON asset is marked " + TUTORIAL_CATALOG_KIND;
-        if unreadable_assets != "" {
-            detail += "; unreadable JSON assets: " + unreadable_assets;
-        }
-        throw(detail);
+    if declared.error != () {
+        throw(declared.declared + ": the file cannot be read: " + declared.error);
     }
-    if catalogs.len() != 1 {
-        throw("expected one asset marked " + TUTORIAL_CATALOG_KIND + ", found " + catalogs.len().to_string());
+    if declared.text == () {
+        throw("the document snapshot omitted the text of " + declared.declared);
     }
-
-    let catalog_record = catalogs[0];
-    let catalog_uri = catalog_record.asset_uri;
-    let catalog = catalog_record.document;
+    let catalog = ();
+    try {
+        catalog = parse_json(declared.text);
+    } catch (error) {
+        throw(declared.declared + ": the file is not valid JSON: " + error);
+    }
+    if !is_tutorial_catalog(catalog) {
+        throw(declared.declared + ": the file's kind is not " + TUTORIAL_CATALOG_KIND);
+    }
+    let catalog_uri = declared.asset_uri;
     if !catalog.contains("tutorials") || catalog["tutorials"].type_of() != "array" {
         throw(catalog_uri + " must contain a tutorials array");
     }

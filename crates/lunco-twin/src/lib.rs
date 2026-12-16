@@ -62,6 +62,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod document_kind_registry;
+mod documents;
 mod error;
 mod file_kind;
 mod manifest;
@@ -71,6 +72,10 @@ mod settings_schema;
 #[cfg(feature = "bevy")]
 pub use document_kind_registry::DocumentKindRegistryPlugin;
 pub use document_kind_registry::{DocumentKindId, DocumentKindMeta, DocumentKindRegistry};
+pub use documents::{
+    DeclaredDocument, DocumentDeclarations, DocumentRole, ENGINE_DOCUMENTS_FILENAME,
+    EngineDocuments,
+};
 pub use error::TwinError;
 pub use file_kind::{FileEntry, FileKind};
 pub use manifest::{
@@ -467,6 +472,33 @@ impl Twin {
     /// Field paths in `twin.toml` that this version does not recognize.
     pub fn manifest_unknown_fields(&self) -> &[String] {
         &self.manifest_unknown_fields
+    }
+
+    /// The Twin's `[documents]` declarations. A declaration whose role,
+    /// path or file is not admissible is a problem naming `twin.toml`, the
+    /// role and the path; only admitted documents are read by their owners.
+    pub fn document_declarations(&self) -> DocumentDeclarations {
+        let Some(manifest) = &self.manifest else {
+            return DocumentDeclarations::default();
+        };
+        let mut admitted =
+            DocumentDeclarations::admit(MANIFEST_FILENAME, &manifest.documents, true);
+        let files = &self.files;
+        let mut missing = Vec::new();
+        admitted.documents.retain(|document| {
+            let present = files
+                .iter()
+                .any(|file| file.relative_path == Path::new(&document.path));
+            if !present {
+                missing.push(format!(
+                    "{MANIFEST_FILENAME} [documents] {} = \"{}\": no such file in the Twin",
+                    document.role, document.path
+                ));
+            }
+            present
+        });
+        admitted.problems.extend(missing);
+        admitted
     }
 
     /// Walk the folder and classify every file by extension.
@@ -1449,6 +1481,7 @@ version = "0.1.0"
             settings: Default::default(),
             requires: Default::default(),
             network: None,
+            documents: Default::default(),
         };
         twin.promote_to_twin(manifest).unwrap();
         assert!(twin.has_manifest());

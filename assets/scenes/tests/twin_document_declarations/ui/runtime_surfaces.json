@@ -1,0 +1,12 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "undeclared-readout",
+      "namespace": "undeclared-readout",
+      "template": "ui/missing.html",
+      "stylesheet": "ui/missing.css",
+      "placement": { "mode": "viewport" }
+    }
+  ]
+}

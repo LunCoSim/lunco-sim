@@ -747,13 +747,13 @@ pub fn handle_application_json_scope_loading(
         scope.twin_id,
         scope.twin_display_name.clone(),
         asset_root_uri,
-        HookValue::map([("has_json_assets", HookValue::Bool(scope.asset_count != 0))]),
+        HookValue::map([("has_documents", HookValue::Bool(scope.document_count != 0))]),
         &mut commands,
     );
 }
 
-/// Deliver a complete generic JSON asset snapshot to the installed application
-/// policy, replacing that scope's complete menu contribution.
+/// Deliver a scope's complete declared-document snapshot to the installed
+/// application policy, replacing that scope's complete menu contribution.
 pub fn handle_application_json_scope_changed(
     trigger: On<lunco_assets_runtime::JsonAssetScopeChanged>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
@@ -776,26 +776,21 @@ pub fn handle_application_json_scope_changed(
         }
     };
     let assets = scope
-        .assets
+        .documents
         .iter()
-        .map(|asset| {
-            let (asset_uri, redaction) = stable_asset_uri(&asset.asset_uri, roots.as_deref())?;
-            let (persisted_result, text, error) = match &asset.content {
-                lunco_assets_runtime::JsonAssetContent::PersistedResult => {
-                    (true, HookValue::Unit, HookValue::Unit)
-                }
-                lunco_assets_runtime::JsonAssetContent::Source(Ok(text)) => {
-                    (false, HookValue::str(text.clone()), HookValue::Unit)
-                }
-                lunco_assets_runtime::JsonAssetContent::Source(Err(error)) => (
-                    false,
+        .map(|document| {
+            let (asset_uri, redaction) = stable_asset_uri(&document.asset_uri, roots.as_deref())?;
+            let (text, error) = match &document.content {
+                Ok(text) => (HookValue::str(text.clone()), HookValue::Unit),
+                Err(error) => (
                     HookValue::Unit,
                     HookValue::str(sanitize_source_error(error, redaction.as_ref())),
                 ),
             };
             Ok(HookValue::map([
+                ("role", HookValue::str(document.role.key())),
+                ("declared", HookValue::str(document.declared.clone())),
                 ("asset_uri", HookValue::str(asset_uri)),
-                ("persisted_result", HookValue::Bool(persisted_result)),
                 ("text", text),
                 ("error", error),
             ]))
