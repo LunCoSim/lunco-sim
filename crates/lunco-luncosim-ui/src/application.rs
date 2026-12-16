@@ -779,6 +779,75 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             >(app);
             // The simulation owns the Twins and documents the window lists.
             lunco_luncosim_runtime::mirror_workspace_to_presentation(app);
+            // Only the simulation indexes an open Twin's JSON assets. Its
+            // scope snapshots give the window's consumers (the runtime UI
+            // manifest, input profiles) the Twin's files, and its closing
+            // retires them there. The engine library is indexed by the window
+            // itself, so its scope is not sent.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_assets_runtime::JsonAssetScopeChanged,
+                lunco_assets_runtime::JsonAssetScopeChanged,
+            >(
+                app,
+                |event, _| event.twin_id.is_some().then(|| event.clone()),
+                |world, event| world.trigger(event),
+            );
+            lunco_luncosim_runtime::forward_event_to_presentation::<lunco_workspace::TwinClosed>(
+                app,
+            );
+            // SetSceneView and SetSceneParticipation run in the simulation,
+            // where scripts read the values back; their view writes are
+            // presentation and land on the window's entities too.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_scene_commands::scene_view::SceneViewsApplied,
+                PresentedSceneViews,
+            >(app, project_scene_views, apply_scene_views);
+            // Runtime object groups (drafts, generated cuboids) are native
+            // simulation entities; the window draws the same cuboids.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_scene_commands::runtime_objects::RuntimeObjectsReplaced,
+                lunco_scene_commands::runtime_objects::PresentedRuntimeObjects,
+            >(
+                app,
+                lunco_scene_commands::runtime_objects::project_runtime_objects,
+                lunco_scene_commands::runtime_objects::present_runtime_objects,
+            );
+            // Live poses of things that are not rigid bodies (people, bins,
+            // a dragged machine) are not in the physics snapshot.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_scene_commands::commands::RuntimePoseApplied,
+                lunco_scene_commands::commands::PresentedRuntimePose,
+            >(
+                app,
+                lunco_scene_commands::commands::project_runtime_pose,
+                lunco_scene_commands::commands::present_runtime_pose,
+            );
+            // SetEnvironmentLight runs in the simulation, which owns the
+            // lighting document its persistent edits change. Its live part
+            // (sun, fill, exposure, ambient, bloom) is presentation: the
+            // window applies the same update to the lights it draws.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_environment::SetEnvironmentLight,
+                lunco_environment::SetEnvironmentLight,
+            >(
+                app,
+                |command, _| Some(command.clone()),
+                |world, command| {
+                    match world
+                        .run_system_cached_with(lunco_environment::update_environment_light, command)
+                    {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(message)) => warn!("[window] SetEnvironmentLight: {message}"),
+                        Err(error) => warn!("[window] SetEnvironmentLight: {error}"),
+                    }
+                },
+            );
+            // The window loads a Twin's theme and scene catalog entries
+            // through the mount's source authority; process-wide TwinRoots
+            // resolve it there too.
+            lunco_luncosim_runtime::forward_event_to_presentation::<
+                lunco_assets_runtime::TwinAssetMounted,
+            >(app);
             // Window surfaces bind authored actions to the simulation's
             // script tools; the handle shares its registry.
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_tools::ToolRegistry>(
@@ -993,6 +1062,14 @@ fn build_split_window_app(
         lunco_controller::LocalIntentPresenterPlugin,
     ));
     crate::camera::install_interactive_camera(&mut app);
+    // Simulation scripts ask for viewport rays and the pivot view of the
+    // scene camera this World shows.
+    lunco_avatar_camera::present_scene_camera_to_simulation(&mut app);
+    // Scripts read the active camera from the simulation's camera status.
+    lunco_usd_bevy_camera::camera_switch::present_camera_selection_to_simulation(&mut app);
+    // This World presents the scene: it applies the scene view writes
+    // (visibility, colours, billboard text) the simulation forwards.
+    app.add_plugins(lunco_scene_commands::scene_view::SceneViewPlugin);
     // Presentation hooks such as `camera.scene_avatar` run in this World
     // with its own application policy set; scenario scripts stay in the
     // simulation.
@@ -1080,6 +1157,10 @@ fn build_gui_app_with_profile(
     lunco_assets_runtime::register_lunco_asset_types(&mut app);
     // Flushes the WARN/ERROR dedup counters the `LogPlugin` filter accumulates.
     app.add_plugins(lunco_luncosim_core::log_dedup::LogDedupPlugin);
+    if let Some(limit) = slow_spans::threshold() {
+        app.insert_resource(slow_spans::FrameClock { limit, last: None });
+        app.add_systems(First, slow_spans::report_slow_frames);
+    }
     {
         if render_profile == LunCoSimRenderProfile::Fast {
             app.insert_resource(lunco_render_bevy::RenderProfile::Fast);
@@ -1280,12 +1361,15 @@ fn default_plugins_with_profile(
                     std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
                 // Collapse repeated WARN/ERROR lines (§6.4): the filter suppresses
                 // and counts, `LogDedupPlugin` flushes the counts as summaries.
-                Some(Box::new(
-                    bevy::log::tracing_subscriber::fmt::Layer::default()
-                        .with_ansi(ansi)
-                        .with_writer(std::io::stderr)
-                        .with_filter(lunco_luncosim_core::log_dedup::DedupFilter),
-                ))
+                let fmt = bevy::log::tracing_subscriber::fmt::Layer::default()
+                    .with_ansi(ansi)
+                    .with_writer(std::io::stderr)
+                    .with_filter(lunco_luncosim_core::log_dedup::DedupFilter);
+                // `LUNCO_SLOW_SPANS_MS=<ms>` reports every span busier than that, to find frame stalls.
+                match slow_spans::threshold() {
+                    Some(limit) => Some(Box::new(fmt.and_then(slow_spans::SlowSpans { limit }))),
+                    None => Some(Box::new(fmt)),
+                }
             },
             ..default()
         });
@@ -1317,4 +1401,178 @@ fn default_plugins_with_profile(
         })
     };
     Ok(group.build().disable::<TransformPlugin>())
+}
+
+
+/// Opt-in stall finder: with `LUNCO_SLOW_SPANS_MS=<ms>` set, every tracing span whose busy time (time between
+/// its enters and exits) exceeds the threshold is printed to stderr with its parents, innermost first. Off, it
+/// adds no layer.
+mod slow_spans {
+    use bevy::log::tracing_subscriber::{layer::Context, registry::LookupSpan, Layer};
+    use std::time::{Duration, Instant};
+
+    pub(super) fn threshold() -> Option<Duration> {
+        let ms: f64 = std::env::var("LUNCO_SLOW_SPANS_MS").ok()?.parse().ok()?;
+        Some(Duration::from_secs_f64(ms / 1000.0))
+    }
+
+    /// Frame-to-frame time, for `[slow-frame]` reports beside the spans.
+    #[derive(bevy::prelude::Resource)]
+    pub(super) struct FrameClock {
+        pub(super) limit: Duration,
+        pub(super) last: Option<Instant>,
+    }
+
+    pub(super) fn report_slow_frames(mut clock: bevy::prelude::ResMut<FrameClock>) {
+        let now = Instant::now();
+        if let Some(last) = clock.last
+            && now - last >= clock.limit
+        {
+            eprintln!("[slow-frame] {:.1} ms", (now - last).as_secs_f64() * 1000.0);
+        }
+        clock.last = Some(now);
+    }
+
+    pub(super) struct SlowSpans {
+        pub(super) limit: Duration,
+    }
+
+    struct Busy {
+        entered: Option<Instant>,
+        total: Duration,
+        /// The span's `name` field, which Bevy's per-system spans (feature `trace`) use for the system.
+        label: Option<String>,
+    }
+
+    /// A span's label: its `name` field when it has one (Bevy's per-system spans), else every field as `k=v`.
+    struct NameField(Option<String>);
+
+    impl NameField {
+        fn push(&mut self, field: &bevy::log::tracing::field::Field, value: String) {
+            if field.name() == "name" {
+                self.0 = Some(value);
+                return;
+            }
+            let pair = format!("{}={value}", field.name());
+            self.0 = Some(match self.0.take() {
+                Some(previous) => format!("{previous} {pair}"),
+                None => pair,
+            });
+        }
+    }
+
+    impl bevy::log::tracing::field::Visit for NameField {
+        fn record_str(&mut self, field: &bevy::log::tracing::field::Field, value: &str) {
+            self.push(field, value.to_owned());
+        }
+
+        fn record_debug(&mut self, field: &bevy::log::tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.push(field, format!("{value:?}"));
+        }
+    }
+
+    impl<S> Layer<S> for SlowSpans
+    where
+        S: bevy::log::tracing::Subscriber + for<'a> LookupSpan<'a>,
+    {
+        fn on_new_span(
+            &self,
+            attrs: &bevy::log::tracing::span::Attributes<'_>,
+            id: &bevy::log::tracing::span::Id,
+            ctx: Context<'_, S>,
+        ) {
+            if let Some(span) = ctx.span(id) {
+                let mut label = NameField(None);
+                attrs.record(&mut label);
+                span.extensions_mut().insert(Busy { entered: None, total: Duration::ZERO, label: label.0 });
+            }
+        }
+
+        fn on_enter(&self, id: &bevy::log::tracing::span::Id, ctx: Context<'_, S>) {
+            if let Some(span) = ctx.span(id)
+                && let Some(busy) = span.extensions_mut().get_mut::<Busy>()
+            {
+                busy.entered = Some(Instant::now());
+            }
+        }
+
+        fn on_exit(&self, id: &bevy::log::tracing::span::Id, ctx: Context<'_, S>) {
+            let Some(span) = ctx.span(id) else { return };
+            let mut extensions = span.extensions_mut();
+            let Some(busy) = extensions.get_mut::<Busy>() else { return };
+            let Some(at) = busy.entered.take() else { return };
+            let run = at.elapsed();
+            busy.total += run;
+            // Bevy keeps one span per system and enters it on every run, so it never closes: report each slow run.
+            if run >= self.limit
+                && let Some(label) = &busy.label
+            {
+                eprintln!("[slow-run] {:.1} ms {}[{label}]", run.as_secs_f64() * 1000.0, span.name());
+            }
+        }
+
+        fn on_close(&self, id: bevy::log::tracing::span::Id, ctx: Context<'_, S>) {
+            let Some(span) = ctx.span(&id) else { return };
+            let total = span.extensions().get::<Busy>().map(|busy| busy.total).unwrap_or_default();
+            if total < self.limit {
+                return;
+            }
+            let chain = span
+                .scope()
+                .map(|s| match s.extensions().get::<Busy>().and_then(|busy| busy.label.clone()) {
+                    Some(label) => format!("{}[{label}]", s.name()),
+                    None => s.name().to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(" < ");
+            eprintln!("[slow-span] {:.1} ms {chain}", total.as_secs_f64() * 1000.0);
+        }
+    }
+}
+
+/// Scene view writes the simulation applied, with targets named by their
+/// stable identity so the window can find its own entities.
+struct PresentedSceneViews {
+    origin: Option<lunco_core::CommandOrigin>,
+    batches: Vec<(
+        lunco_core::GlobalEntityId,
+        Vec<lunco_scene_commands::scene_view::SceneViewWrite>,
+    )>,
+}
+
+fn project_scene_views(
+    applied: &lunco_scene_commands::scene_view::SceneViewsApplied,
+    world: &World,
+) -> Option<PresentedSceneViews> {
+    let mut batches = Vec::with_capacity(applied.batches.len());
+    for batch in &applied.batches {
+        let Some(id) = world.get::<lunco_core::GlobalEntityId>(batch.target) else {
+            warn!(
+                "[window] scene view target {:?} has no stable identity; the window cannot show its writes",
+                batch.target
+            );
+            continue;
+        };
+        batches.push((*id, batch.writes.clone()));
+    }
+    (!batches.is_empty()).then_some(PresentedSceneViews {
+        origin: applied.origin.clone(),
+        batches,
+    })
+}
+
+fn apply_scene_views(world: &mut World, views: PresentedSceneViews) {
+    let mut batches = Vec::with_capacity(views.batches.len());
+    for (id, writes) in views.batches {
+        let Some(target) = world.resource::<lunco_api::ApiEntityRegistry>().resolve(&id) else {
+            warn!("[window] scene view target {id:?} is not presented in the window");
+            continue;
+        };
+        batches.push(lunco_scene_commands::scene_view::SceneViewBatch { target, writes });
+    }
+    if let Err(message) =
+        lunco_scene_commands::scene_view::apply_writes(world, views.origin, batches)
+    {
+        warn!("[window] scene view writes rejected: {message}");
+    }
 }

@@ -41,6 +41,9 @@ mod collision;
 pub(crate) mod handoff;
 mod locomotion;
 mod move_to_camera;
+mod pivot;
+mod presented;
+pub use presented::present_scene_camera_to_simulation;
 mod scroll_transit;
 mod spring_arm;
 mod subject;
@@ -84,6 +87,7 @@ impl Plugin for AvatarCelestialCameraPlugin {
                     locomotion::sync_camera_collision_envelopes,
                     spring_arm::spring_arm_system,
                     orbit_system,
+                    pivot::pivot_camera_system,
                     transactions::orbit_return_transition_system,
                 )
                     .chain()
@@ -337,6 +341,10 @@ register_commands!(
     transactions::on_return_from_orbit,
     transactions::on_focus_command,
     transactions::on_animate_orbit_camera_direction,
+    pivot::on_set_pivot_camera,
+    pivot::on_set_pivot_camera_limits,
+    pivot::on_release_pivot_camera,
+    presented::on_present_scene_camera,
 );
 
 /// Clear cell-local easing at an avatar BigSpace handoff.

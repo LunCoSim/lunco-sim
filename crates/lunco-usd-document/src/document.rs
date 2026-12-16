@@ -1376,6 +1376,13 @@ impl UsdDocument {
         &self.base
     }
 
+    /// The parsed base layer, shared: `None` when the document's source did not parse. Readers that only show
+    /// the authored layer (the stage browser) take this instead of serializing [`source`](Self::source) and
+    /// parsing it again, which on a large scene costs a frame of a few hundred milliseconds.
+    pub fn base_layer(&self) -> Option<std::sync::Arc<sdf::Data>> {
+        self.parse_error.is_none().then(|| std::sync::Arc::clone(&self.base))
+    }
+
     /// The **runtime** layer's overlay data — user-authored edits kept outside
     /// the source file and optionally persisted by the owning Twin's policy.
     pub fn runtime_data(&self) -> &sdf::Data {
@@ -1500,6 +1507,26 @@ impl UsdDocument {
         };
         author::open_doc_stage_with_layers(&self.base, &self.runtime, view, recipe)
             .map_err(author_err)
+    }
+
+    /// Whether an edit would find this document already composed for authoring.
+    pub fn authoring_stage_is_warm(&self) -> bool {
+        authoring_stage_cache::is_warm(self, false)
+    }
+
+    /// Read this document composed without its view layer, through the authoring stage kept between edits
+    /// (see `authoring_stage_cache`): a large scene is composed once, not for every read. `read` must not author.
+    pub fn with_authoring_stage<R>(&self, read: impl FnOnce(&Stage) -> R) -> Result<R, DocumentError> {
+        let stage = match authoring_stage_cache::take(self, false) {
+            Some(stage) => stage,
+            None => {
+                let _span = bevy::log::info_span!("usd_document_compose_authoring_stage").entered();
+                self.open_stage_with_opinions(self.authoring_recipe(), false)?
+            }
+        };
+        let result = read(&stage);
+        authoring_stage_cache::put(self, false, stage);
+        Ok(result)
     }
 
     /// Open this document's current layers over the scene's resolved dependency
@@ -2187,12 +2214,127 @@ impl Document for UsdDocument {
     }
 
     fn apply(&mut self, op: Self::Op) -> Result<Self::Op, DocumentError> {
-        UsdEditSession::new(self).apply(op)
+        let mut editor = UsdEditSession::new(self);
+        let inverse = editor.apply(op)?;
+        editor.keep_stage();
+        Ok(inverse)
     }
 
     fn apply_sequence(&mut self, ops: &[Self::Op]) -> Result<Vec<Self::Op>, DocumentError> {
         let mut editor = UsdEditSession::new(self);
-        ops.iter().cloned().map(|op| editor.apply(op)).collect()
+        let inverses = ops
+            .iter()
+            .cloned()
+            .map(|op| editor.apply(op))
+            .collect::<Result<Vec<_>, _>>()?;
+        editor.keep_stage();
+        Ok(inverses)
+    }
+}
+
+/// The composed authoring stage of a document, kept between edit transactions.
+///
+/// Composing a document copies its whole base layer into a new native stage, which costs a large scene most of
+/// a second. An edit session authors every committed operation through its composed stage and then takes the
+/// edited layer from it, so after a successful transaction that stage is exactly the document composed again.
+/// The cache keeps it for the next transaction on this thread (stages are `!Send`), one per document for edits of
+/// its persistent layers and one for edits of its view layer, which compose that layer too.
+///
+/// An entry matches only the very layer values it was composed from: it holds the base, runtime and view `Arc`s
+/// and the dependency recipe, and compares them by identity. Every layer change installs a new `Arc`, so any
+/// change made outside an edit session, a document clone that diverged, or a reload misses the cache and
+/// composes afresh. A transaction takes the entry out and returns a stage only when all its operations succeeded,
+/// so a failed edit never leaves a half-authored stage behind.
+mod authoring_stage_cache {
+    use super::*;
+    use std::sync::Arc;
+
+    struct Entry {
+        include_view: bool,
+        base: Arc<sdf::Data>,
+        runtime: Arc<sdf::Data>,
+        view: Arc<sdf::Data>,
+        recipe: Option<Arc<StageRecipe>>,
+        stage: Stage,
+    }
+
+    thread_local! {
+        static ENTRIES: std::cell::RefCell<std::collections::HashMap<(DocumentId, bool), Entry>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+
+    fn matches(entry: &Entry, document: &UsdDocument, include_view: bool) -> bool {
+        entry.include_view == include_view
+            && Arc::ptr_eq(&entry.base, &document.base)
+            && Arc::ptr_eq(&entry.runtime, &document.runtime)
+            && (!include_view || Arc::ptr_eq(&entry.view, &document.view))
+            && same_recipe(&entry.recipe, &document.authoring_recipe)
+    }
+
+    /// The live resolver hands the document a new recipe whenever its revision moves, often with the very same
+    /// dependency layers; the composition only depends on what the recipe holds (layer buffers compare by
+    /// identity first).
+    fn same_recipe(a: &Option<Arc<StageRecipe>>, b: &Option<Arc<StageRecipe>>) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || **a == **b,
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether the document's current layers have a kept stage.
+    pub(super) fn is_warm(document: &UsdDocument, include_view: bool) -> bool {
+        ENTRIES.with(|entries| {
+            entries
+                .borrow()
+                .get(&(document.id, include_view))
+                .is_some_and(|entry| matches(entry, document, include_view))
+        })
+    }
+
+    /// The cached stage for the document's current layers, removed from the cache.
+    pub(super) fn take(document: &UsdDocument, include_view: bool) -> Option<Stage> {
+        ENTRIES.with(|entries| {
+            let mut entries = entries.borrow_mut();
+            let entry = entries.remove(&(document.id, include_view))?;
+            if matches(&entry, document, include_view) {
+                return Some(entry.stage);
+            }
+            bevy::log::debug!(
+                "[usd] document {} is composed again for authoring: changed {}",
+                document.id.raw(),
+                [
+                    (entry.include_view != include_view, "view inclusion"),
+                    (!Arc::ptr_eq(&entry.base, &document.base), "base layer"),
+                    (!Arc::ptr_eq(&entry.runtime, &document.runtime), "runtime layer"),
+                    (include_view && !Arc::ptr_eq(&entry.view, &document.view), "view layer"),
+                    (!same_recipe(&entry.recipe, &document.authoring_recipe), "dependency recipe"),
+                ]
+                .iter()
+                .filter(|(changed, _)| *changed)
+                .map(|(_, what)| *what)
+                .collect::<Vec<_>>()
+                .join(", ")
+            );
+            None
+        })
+    }
+
+    /// Keep `stage`, which composes the document's current layers.
+    pub(super) fn put(document: &UsdDocument, include_view: bool, stage: Stage) {
+        ENTRIES.with(|entries| {
+            entries.borrow_mut().insert(
+                (document.id, include_view),
+                Entry {
+                    include_view,
+                    base: Arc::clone(&document.base),
+                    runtime: Arc::clone(&document.runtime),
+                    view: Arc::clone(&document.view),
+                    recipe: document.authoring_recipe.clone(),
+                    stage,
+                },
+            );
+        });
     }
 }
 
@@ -2231,11 +2373,24 @@ impl<'a> UsdEditSession<'a> {
         if let Some(stage) = self.stage.borrow().as_ref() {
             return Ok(stage.clone());
         }
-        let stage = self
-            .document
-            .open_stage_with_opinions(self.authoring_recipe(), self.include_view)?;
+        let stage = match authoring_stage_cache::take(self.document, self.include_view) {
+            Some(stage) => stage,
+            None => {
+                let _span = bevy::log::info_span!("usd_document_compose_authoring_stage").entered();
+                self.document
+                    .open_stage_with_opinions(self.authoring_recipe(), self.include_view)?
+            }
+        };
         *self.stage.borrow_mut() = Some(stage.clone());
         Ok(stage)
+    }
+
+    /// After every operation succeeded: keep the session's stage, which now composes the document's layers, for
+    /// the next transaction. A session whose stage was dropped (a layer replaced wholesale) keeps nothing.
+    fn keep_stage(self) {
+        if let Some(stage) = self.stage.into_inner() {
+            authoring_stage_cache::put(self.document, self.include_view, stage);
+        }
     }
 
     fn commit_stage(
@@ -2616,7 +2771,14 @@ impl<'a> UsdEditSession<'a> {
                         path: prim_path.clone(),
                     }
                 };
-                self.commit_layer(target, new_data, UsdChange::Resync { path: prim_path });
+                let change = UsdChange::Resync { path: prim_path };
+                if reference.is_some() {
+                    // The reference was authored beside the stage, which does not show it.
+                    self.commit_layer(target, new_data, change);
+                } else {
+                    // Everything was authored through the stage: it stays this document composed.
+                    self.document.commit(target, new_data, change);
+                }
                 Ok(inverse)
             }
 

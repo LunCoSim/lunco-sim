@@ -122,3 +122,102 @@ pub struct SetCameraFollow {
     /// Native exponential easing damping, in [0,1).
     pub damping: Option<f64>,
 }
+
+/// Put a camera rig in the pivot mode and set the view it looks at.
+///
+/// The rig keeps its current pose when it enters the mode: an omitted field
+/// keeps the current value, and a missing pivot is the point the camera now
+/// looks at, `distance_m` ahead (or the current distance). Positions are metres
+/// in the active physics frame. A positive duration flies there with easing;
+/// otherwise the view eases at the rig's response rate.
+#[Command(default, window)]
+pub struct SetPivotCamera {
+    /// The camera rig, when the caller does not use the local presentation rig.
+    #[sync_local]
+    #[serde(default)]
+    #[reflect(default)]
+    pub camera: Option<Entity>,
+    /// Point to look at, metres in the active physics frame.
+    pub pivot: Option<[f64; 3]>,
+    /// Heading around the vertical axis, degrees.
+    pub yaw_deg: Option<f64>,
+    /// Elevation, degrees; negative looks down.
+    pub pitch_deg: Option<f64>,
+    /// Distance from the camera to the pivot, metres.
+    pub distance_m: Option<f64>,
+    /// Flight time, seconds. Omitted or zero eases at the response rate.
+    pub duration_s: Option<f64>,
+}
+
+/// Tune the limits and responses of a pivot camera rig.
+///
+/// Omitted fields keep their value. `clear_bounds` removes the pivot box.
+#[Command(default, window)]
+pub struct SetPivotCameraLimits {
+    /// The camera rig, when the caller does not use the local presentation rig.
+    #[sync_local]
+    #[serde(default)]
+    #[reflect(default)]
+    pub camera: Option<Entity>,
+    /// Closest distance to the pivot, metres.
+    pub min_distance_m: Option<f64>,
+    /// Farthest distance from the pivot, metres.
+    pub max_distance_m: Option<f64>,
+    /// Lowest pitch, degrees.
+    pub min_pitch_deg: Option<f64>,
+    /// Highest pitch, degrees.
+    pub max_pitch_deg: Option<f64>,
+    /// Lower corner of the box the pivot stays in, active physics frame.
+    pub bounds_min: Option<[f64; 3]>,
+    /// Upper corner of the box the pivot stays in, active physics frame.
+    pub bounds_max: Option<[f64; 3]>,
+    /// Remove the pivot box.
+    pub clear_bounds: bool,
+    /// Rate at which the view follows its goal, per second.
+    pub response_hz: Option<f64>,
+    /// Keyboard pan speed, view distances per second.
+    pub key_pan_speed: Option<f64>,
+    /// Keyboard rotation speed, degrees per second.
+    pub key_rotate_deg_s: Option<f64>,
+    /// Fraction of the distance one wheel line zooms, in (0, 1).
+    pub zoom_step: Option<f64>,
+    /// Whether wheel zoom moves toward the point under the cursor.
+    pub zoom_to_cursor: Option<bool>,
+}
+
+/// The scene camera the window shows, for a simulation World that has none.
+///
+/// A split window sends it whenever what it shows changes; the simulation
+/// keeps it as [`PresentedSceneCamera`](crate::PresentedSceneCamera), which
+/// its scripts' viewport rays and pivot reads use. Positions are metres and
+/// angles radians in the active physics frame. A pivot view is
+/// `[x, y, z, yaw, pitch, distance]`.
+#[Command(default, simulation)]
+pub struct PresentSceneCamera {
+    /// Whether a scene camera is shown; the view fields are ignored otherwise.
+    pub shown: bool,
+    /// Eye position.
+    pub eye: [f64; 3],
+    /// Camera orientation, quaternion `[x, y, z, w]`.
+    pub rotation: [f64; 4],
+    /// Logical viewport size, pixels.
+    pub viewport_size: [f32; 2],
+    /// Projection matrix, column major.
+    pub clip_from_view: Vec<f32>,
+    /// The pivot rig's shown view, when the camera is in the pivot mode.
+    pub pivot_current: Option<[f64; 6]>,
+    /// The pivot rig's goal view, when the camera is in the pivot mode.
+    pub pivot_goal: Option<[f64; 6]>,
+    /// Whether a timed pivot move runs.
+    pub pivot_flying: bool,
+}
+
+/// Leave the pivot mode for free flight, keeping the current view.
+#[Command(default, window)]
+pub struct ReleasePivotCamera {
+    /// The camera rig, when the caller does not use the local presentation rig.
+    #[sync_local]
+    #[serde(default)]
+    #[reflect(default)]
+    pub camera: Option<Entity>,
+}

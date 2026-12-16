@@ -233,6 +233,9 @@ impl Plugin for UsdViewportPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<UsdViewportState>();
         app.init_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>();
+        // A preview mount wakes the document projection (wake_twin_projection),
+        // also in a World that presents a scene it does not simulate.
+        app.init_resource::<lunco_usd_bevy_twin::TwinProjectionWake>();
         app.init_resource::<UsdPrimDisplayModes>();
         app.register_settings_section::<UsdInspectionSettings>();
         app.init_resource::<PendingUsdPreviewTextReads>();

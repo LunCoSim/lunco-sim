@@ -275,6 +275,64 @@ fn read_viewport_position(
         .ok()
 }
 
+/// A ray through a point of the visible scene viewport, in the active
+/// simulation frame: `(origin, direction)`, or `None` while no scene camera is
+/// shown. `position` uses the coordinates of [`viewport_position`] and of the
+/// pointer and drag contexts. Scripts intersect it with their own geometry,
+/// such as a floor plane.
+pub fn viewport_ray(position: Vec2) -> Option<(DVec3, DVec3)> {
+    with_world(|world| {
+        world
+            .run_system_cached_with(read_viewport_ray, position)
+            .ok()
+            .flatten()
+    })
+    .flatten()
+}
+
+fn read_viewport_ray(
+    In(position): In<Vec2>,
+    presented: Option<Res<lunco_camera_core::PresentedSceneCamera>>,
+    q_cameras: Query<&Camera, (With<Camera3d>, With<lunco_render::SceneCamera>)>,
+    scene_viewport: Option<Res<lunco_viewport_core::SceneViewport>>,
+    poses: lunco_physics::SimulationPoseQuery,
+) -> Option<(DVec3, DVec3)> {
+    // A World that shows no scene reads the camera its window presents.
+    if let Some(presented) = presented {
+        return presented.view?.ray(position);
+    }
+    let camera_entity = scene_viewport?.exposed_camera()?;
+    let camera = q_cameras.get(camera_entity).ok()?;
+    if !camera.is_active {
+        return None;
+    }
+    let (eye, rotation) = poses.pose(camera_entity)?;
+    lunco_camera_core::SceneCameraView {
+        eye: eye.0,
+        rotation: rotation.0.normalize(),
+        viewport_size: camera.logical_viewport_size()?,
+        clip_from_view: camera.clip_from_view(),
+    }
+    .ray(position)
+}
+
+/// The local pivot camera's shown and goal views, or `None` when the local
+/// avatar is not in the pivot mode. Angles are radians.
+pub fn pivot_camera() -> Option<(lunco_camera_core::PivotView, lunco_camera_core::PivotView, bool)> {
+    with_world(|world| {
+        // A World that shows no scene reads the rig its window presents.
+        if let Some(presented) = world.get_resource::<lunco_camera_core::PresentedSceneCamera>() {
+            return presented.pivot.map(|rig| (rig.current, rig.goal, rig.flying));
+        }
+        let avatar = world
+            .get_resource::<lunco_embodiment_core::roles::TheLocalEmbodiment>()?
+            .0?;
+        let rig = world.get::<lunco_camera_core::PivotCamera>(avatar)?;
+        Some((rig.current, rig.goal, rig.flight.is_some()))
+    })
+    .flatten()
+}
+
 /// `list_entities()` — `[{ id, name, type, pos, catalog_id, input_surface,
 /// control_bound, celestial_body }]` for every registered entity. `type` comes
 /// from the projected USD `kind`; it is never inferred from control or physics

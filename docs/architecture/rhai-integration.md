@@ -450,7 +450,7 @@ The pieces that make "manipulate everything from rhai" work, and where each live
 | Entity identity | `find(name)` is a display-name lookup; `find_path(path)` requires a unique exact live USD-path match; use `find_path_in_stage(source_gid, path)` to resolve a unique entity inside the source entity's exact scene mount, excluding preview projections, before document association, or `find_path_in_document(doc_id, path)` for a unique projection in a document-owned live stage; `usd_path(id)` reads stable projected identity metadata |
 | Timer "after N seconds" | `wait(secs)` / `wait_until(cond)` in the native task tree |
 | Telemetry subscribe (events to script) | `on_event` hook and task `wait_for` delivery |
-| Scene pointer | `scene.pointer` is raw observational picking context; `scene.activate` is emitted by the scene-leased interaction policy for an unclaimed plain simulation gesture after route and possession handling. Scenario interaction actions consume only `scene.activate`. |
+| Scene pointer | `scene.pointer` is raw observational picking context; `scene.activate` is emitted by the scene-leased interaction policy for an unclaimed plain simulation gesture after route and possession handling. Scenario interaction actions consume only `scene.activate`, whose context also carries `click_count` (2 for a double click) and `screen_position`. A plain primary drag in the simulation perspective is published as `scene.drag` with `phase` (`start`, `move`, `end`, `cancel`), `start`, `position`, `min` and `max` in viewport coordinates; `viewport_ray([x, y])` turns such a point into `#{origin, direction}` in the active frame, and `pivot_camera()` reads the planner camera (`SetPivotCamera`). Modified drags remain box selection. |
 
 ---
 

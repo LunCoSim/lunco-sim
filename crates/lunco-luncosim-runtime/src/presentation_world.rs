@@ -1374,6 +1374,12 @@ pub fn mirror_exposures_to_presentation(app: &mut App) {
 /// A surface as last sent, and whether it lives across scenes.
 type SentSurface = (lunco_exposure_core::ExposureSurface, bool);
 
+/// Surfaces the presentation World publishes itself (the exposures crate's
+/// `PresentationExposuresPlugin`). The simulation keeps its own copy of the
+/// camera fact for its scripts, made from what the window presented; it is
+/// not sent back over the window's own.
+const PRESENTATION_OWNED_SURFACES: [&str; 1] = ["camera-status"];
+
 fn send_mirrored_exposures(
     exposures: Option<Res<lunco_exposure_core::EngineExposures>>,
     mut sent_revision: Local<Option<u64>>,
@@ -1390,6 +1396,7 @@ fn send_mirrored_exposures(
     let changed: Vec<(String, SentSurface)> = exposures
         .surfaces
         .iter()
+        .filter(|(namespace, _)| !PRESENTATION_OWNED_SURFACES.contains(&namespace.as_str()))
         .map(|(namespace, surface)| {
             (
                 namespace,
@@ -2216,6 +2223,9 @@ impl Plugin for PresentationPlugin {
         app.world_mut()
             .resource_mut::<lunco_api::ApiQueryRegistry>()
             .register(ReadPresentationAttribute);
+        app.world_mut()
+            .resource_mut::<lunco_api::ApiQueryRegistry>()
+            .register(ReadPresentationComponent);
         app.insert_resource(MirroredSignalDemand {
             cell: link.signal_demand,
             last_read: HashMap::new(),
@@ -3094,6 +3104,96 @@ impl lunco_api::ApiQueryProvider for ReadPresentationAttribute {
             ))
         })?;
         Ok(Some(lunco_api_core::ApiValue::Float(value)))
+    }
+}
+
+/// `ReadPresentationComponent { paths, component }` — a reflected component of
+/// each live prim as the presentation World holds it: `#{ path: value }`, the
+/// component serialized as the API serializes values, or `()` where the prim
+/// has none. `component` is the short type name (`Visibility`, `PbrViewColor`).
+/// A test reads what a visitor sees with this query: the window draws from
+/// its own components, which the simulation's writes reach through the
+/// presentation feed. A path with no single live prim, or a name that
+/// is not a reflected component, fails the query, naming it.
+struct ReadPresentationComponent;
+
+impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
+    fn name(&self) -> &'static str {
+        "ReadPresentationComponent"
+    }
+
+    fn owner(&self) -> lunco_core::WorldOwner {
+        lunco_core::WorldOwner::Window
+    }
+
+    fn execute(
+        &self,
+        world: &World,
+        params: &lunco_api_core::ApiValue,
+    ) -> lunco_api::ApiQueryResult {
+        use lunco_api_core::ApiValue;
+        let invalid = |message: String| {
+            lunco_api::ApiQueryError::new(
+                lunco_api_core::ApiErrorCode::DeserializationError,
+                message,
+            )
+        };
+        let rejected = |message: String| {
+            lunco_api::ApiQueryError::new(lunco_api_core::ApiErrorCode::CommandRejected, message)
+        };
+        let ApiValue::Map(fields) = params else {
+            return Err(invalid("expected `{ paths: [...], component: \"Name\" }`".to_owned()));
+        };
+        let field = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| value);
+        let Some(ApiValue::Array(paths)) = field("paths") else {
+            return Err(invalid("`paths` must be an array of prim paths".to_owned()));
+        };
+        let Some(ApiValue::Str(component)) = field("component") else {
+            return Err(invalid("`component` must be a component's short type name".to_owned()));
+        };
+        let registry = world.resource::<AppTypeRegistry>().read();
+        let reflect = registry
+            .get_with_short_type_path(component)
+            .and_then(|registration| {
+                registration.data::<bevy::ecs::reflect::ReflectComponent>()
+            })
+            .ok_or_else(|| rejected(format!("`{component}` is not a reflected component")))?;
+        let index = world
+            .get_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+            .ok_or_else(|| rejected("the presentation World has no prim index".to_owned()))?;
+        let mut values = Vec::with_capacity(paths.len());
+        for path in paths {
+            let ApiValue::Str(path) = path else {
+                return Err(invalid("every path must be a string".to_owned()));
+            };
+            let mut live = index
+                .at_path(path)
+                .filter(|entity| !lunco_usd_bevy_scene::is_preview_only_entity(world, *entity));
+            let entity = match (live.next(), live.next()) {
+                (Some(entity), None) => entity,
+                (None, _) => return Err(rejected(format!("{path} has no live prim in the window"))),
+                (Some(_), Some(_)) => {
+                    return Err(rejected(format!("{path} names more than one live prim")));
+                }
+            };
+            let entity = world
+                .get_entity(entity)
+                .map_err(|_| rejected(format!("{path} has no entity in the window")))?;
+            let value = match reflect.reflect(entity) {
+                None => ApiValue::Unit,
+                Some(value) => {
+                    let serializer = bevy::reflect::serde::TypedReflectSerializer::new(
+                        value.as_partial_reflect(),
+                        &registry,
+                    );
+                    lunco_api_core::api_value_from_serializable(&serializer).map_err(|error| {
+                        rejected(format!("{path}: `{component}` does not serialize: {error}"))
+                    })?
+                }
+            };
+            values.push((path.clone(), value));
+        }
+        Ok(Some(ApiValue::Map(values)))
     }
 }
 

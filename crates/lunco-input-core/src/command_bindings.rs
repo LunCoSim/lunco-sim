@@ -195,6 +195,7 @@ impl InputBindingsSettings {
             .pointer_bindings
             .extend(overrides.pointer_bindings.clone());
         resolved.look_button = overrides.look_button.clone().or(resolved.look_button);
+        resolved.pan_button = overrides.pan_button.clone().or(resolved.pan_button);
         (resolved, collisions)
     }
 }

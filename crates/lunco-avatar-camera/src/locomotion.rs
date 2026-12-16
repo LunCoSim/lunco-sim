@@ -630,6 +630,7 @@ pub(crate) fn apply_fly(
             With<LocalEmbodiment>,
             Without<Grid>,
             Without<lunco_camera_core::CameraPoseLock>,
+            Without<lunco_camera_core::PivotCamera>,
         ),
     >,
     q_grids: Query<&Grid>,

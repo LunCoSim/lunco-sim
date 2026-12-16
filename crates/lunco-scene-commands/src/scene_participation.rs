@@ -96,7 +96,13 @@ fn on_set_scene_participation(
         };
         let physics = lunco_physics::participation::prepare(world, &bodies, &colliders)?;
         if !command.views.is_empty() {
-            crate::scene_view::apply_writes(world, origin, command.views)?;
+            let views = command.views.clone();
+            crate::scene_view::apply_writes(world, origin.clone(), command.views)?;
+            // The World that presents the scene applies the same writes.
+            world.trigger(crate::scene_view::SceneViewsApplied {
+                origin,
+                batches: views,
+            });
         }
         for pose in poses {
             pose.apply(world);

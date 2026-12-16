@@ -7,11 +7,16 @@
 
 pub mod commands;
 pub mod math;
+pub mod pivot;
+pub mod presented;
 
 pub use commands::{
-    AnimateOrbitCameraDirection, FocusTarget, FollowTarget, MoveAvatarToCamera, ReturnFromOrbit,
-    SetCameraFollow, SetCameraInput, SetCameraLookAt,
+    AnimateOrbitCameraDirection, FocusTarget, FollowTarget, MoveAvatarToCamera,
+    PresentSceneCamera, ReleasePivotCamera, ReturnFromOrbit, SetCameraFollow, SetCameraInput,
+    SetCameraLookAt, SetPivotCamera, SetPivotCameraLimits,
 };
+pub use pivot::{CameraPanInput, PivotCamera, PivotCameraLimits, PivotFlight, PivotView};
+pub use presented::{PivotRigState, PresentedSceneCamera, SceneCameraView};
 
 /// Project authored camera identities into concise, deterministic UI labels.
 ///

@@ -72,6 +72,8 @@ struct InputBindingsDocument {
     #[serde(default = "default_look_button")]
     look_button: String,
     #[serde(default)]
+    pan_button: Option<String>,
+    #[serde(default)]
     pointer_bindings: BTreeMap<String, Vec<PointerBinding>>,
     #[serde(default)]
     key_chords: BTreeMap<String, Vec<Vec<KeyCode>>>,
@@ -98,6 +100,11 @@ pub struct InputBindingsSettings {
     /// default is `Right`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_button: Option<String>,
+    /// Pointer button activating the semantic pan intent. Omitted leaves pan
+    /// unbound unless the authored default names one. It must differ from the
+    /// look button.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan_button: Option<String>,
     /// Physical pointer chords mapped to authored semantic intent names.
     #[serde(default)]
     pub pointer_bindings: BTreeMap<String, Vec<PointerBinding>>,
@@ -113,6 +120,7 @@ impl Default for InputBindingsSettings {
             command_bindings: BTreeMap::new(),
             bindings: BTreeMap::new(),
             look_button: None,
+            pan_button: None,
             pointer_bindings: BTreeMap::new(),
             key_chords: BTreeMap::new(),
         }
@@ -169,6 +177,18 @@ impl SettingsSection for InputBindingsSettings {
         {
             return Err(format!("invalid look_button '{button}'"));
         }
+        if let Some(button) = &self.pan_button
+            && parse_look_button(button).is_none()
+        {
+            return Err(format!("invalid pan_button '{button}'"));
+        }
+        if let Some(pan) = self.pan_button()
+            && self.look_button() == Some(pan)
+        {
+            return Err(format!(
+                "pan_button '{pan:?}' must differ from look_button; set both in the same profile"
+            ));
+        }
         for intent in self.bindings.keys().chain(self.key_chords.keys()) {
             if lunco_control_core::parse_user_intent(intent).is_none() {
                 return Err(format!("unknown input intent '{intent}'"));
@@ -210,6 +230,7 @@ impl InputBindingsSettings {
             command_bindings: document.command_bindings,
             bindings: document.bindings,
             look_button: Some(document.look_button),
+            pan_button: document.pan_button,
             pointer_bindings: document.pointer_bindings,
             key_chords: document.key_chords,
         };
@@ -230,7 +251,8 @@ impl InputBindingsSettings {
             return Err(format!("invalid look_button '{}'", self.look_button_name()));
         };
         self.validate_section()?;
-        let mut map = build_input_map(bindings, button);
+        let pan_button = self.pan_button();
+        let mut map = build_input_map(bindings, button, pan_button);
         for (name, chords) in &self.key_chords {
             let intent = lunco_control_core::parse_user_intent(name)
                 .ok_or_else(|| format!("unknown input intent '{name}'"))?;
@@ -307,6 +329,11 @@ impl InputBindingsSettings {
                 self.look_button_name().to_lowercase()
             ));
         }
+        if binding == "pan_button" {
+            let name = self.pan_button.as_deref()?;
+            self.pan_button()?;
+            return Some(format!("{} mouse button", name.to_lowercase()));
+        }
         let mut labels = self
             .bindings
             .get(binding)
@@ -340,6 +367,11 @@ impl InputBindingsSettings {
 
     fn look_button_name(&self) -> &str {
         self.look_button.as_deref().unwrap_or(DEFAULT_LOOK_BUTTON)
+    }
+
+    /// The pointer button that activates semantic `Pan`, if one is bound.
+    pub fn pan_button(&self) -> Option<MouseButton> {
+        self.pan_button.as_deref().and_then(parse_look_button)
     }
 }
 
@@ -382,9 +414,10 @@ pub fn input_map_from_json(json: &str) -> Result<InputMap<UserIntent>, String> {
 fn build_input_map(
     bindings: Vec<(UserIntent, Vec<KeyCode>)>,
     button: MouseButton,
+    pan_button: Option<MouseButton>,
 ) -> InputMap<UserIntent> {
     use leafwing_input_manager::prelude::*;
-    use lunco_control_core::UserIntent::{Look, Zoom};
+    use lunco_control_core::UserIntent::{Look, Pan, Zoom};
 
     let mut input_map = InputMap::default();
     for (intent, keys) in bindings {
@@ -393,6 +426,12 @@ fn build_input_map(
         }
     }
     input_map.insert_dual_axis(Look, DualAxislikeChord::new(button, MouseMove::default()));
+    if let Some(pan_button) = pan_button {
+        input_map.insert_dual_axis(
+            Pan,
+            DualAxislikeChord::new(pan_button, MouseMove::default()),
+        );
+    }
     input_map.insert_axis(Zoom, MouseScrollAxis::Y);
     input_map
 }
@@ -600,6 +639,42 @@ mod tests {
                 .axis_pair(&UserIntent::Look),
             Vec2::new(4.0, -2.0)
         );
+    }
+
+    #[test]
+    fn pan_button_drives_the_pan_axis_and_must_differ_from_look() {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::time::TimePlugin,
+            InputPlugin,
+            InputManagerPlugin::<UserIntent>::default(),
+        ));
+        let entity = app
+            .world_mut()
+            .spawn((
+                ActionState::<UserIntent>::default(),
+                input_map_from_json(r#"{"look_button":"Middle","pan_button":"Right"}"#)
+                    .expect("valid pan binding"),
+            ))
+            .id();
+        MouseButton::Right.press(app.world_mut());
+        MouseMove::default().set_axis_pair(app.world_mut(), Vec2::new(3.0, 5.0));
+        app.update();
+        let state = app
+            .world()
+            .entity(entity)
+            .get::<ActionState<UserIntent>>()
+            .expect("action state");
+        assert_eq!(state.axis_pair(&UserIntent::Pan), Vec2::new(3.0, 5.0));
+        assert_eq!(state.axis_pair(&UserIntent::Look), Vec2::ZERO);
+
+        assert!(input_map_from_json(r#"{"look_button":"Right","pan_button":"Right"}"#).is_err());
+        assert!(input_map_from_json(r#"{"pan_button":"sideways"}"#).is_err());
+        // Without a pan button the pan intent stays unbound.
+        let unbound = InputBindingsSettings::from_json(r#"{"look_button":"Middle"}"#)
+            .expect("look only");
+        assert!(unbound.pan_button().is_none());
+        assert!(unbound.input_map().is_ok());
     }
 
     #[test]

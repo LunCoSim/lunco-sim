@@ -71,7 +71,9 @@ impl Plugin for UsdCameraPlugin {
                         .before(camera_switch::update_camera_origin),
                     camera_switch::update_camera_selection_status
                         .after(camera_switch::reconcile_scene_viewport)
-                        .run_if(camera_switch::camera_selection_status_changed),
+                        .run_if(camera_switch::camera_selection_status_changed)
+                        // A World whose selection the window presents keeps it.
+                        .run_if(bevy::ecs::schedule::common_conditions::not(bevy::ecs::schedule::common_conditions::resource_exists::<camera_switch::CameraSelectionPresented>)),
                 ),
             )
             .add_systems(
@@ -139,5 +141,6 @@ lunco_core::register_commands!(
     camera_switch::on_set_user_camera,
     camera_switch::on_observe_avatar,
     camera_switch::on_resume_camera_director,
+    camera_switch::on_present_camera_selection,
     camera_path::camera_path_transport,
 );

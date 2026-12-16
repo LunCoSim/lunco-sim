@@ -10,7 +10,8 @@
 use crate::program_runtime::{
     apply_program_owner_projection, modelica_network_members_for_stage, resolve_program_owner,
 };
-use bevy::asset::Assets;
+use bevy::asset::{AssetId, Assets};
+use std::sync::Arc;
 use bevy::prelude::{Add, ChildOf, Commands, Component, Entity, On, Query, With, Without, World};
 use lunco_camera_core::{CameraFollow, CameraFollowHeight, parse_camera_follow};
 use lunco_control_core::ControlBinding;
@@ -97,6 +98,25 @@ fn read_control_surface<R: UsdRead>(
     })
 }
 
+/// Whether `owner` or one of its children applies `LunCoProgramAPI`: the candidates
+/// [`resolve_program_owner`] tests against network membership.
+fn owner_declares_program(world: &World, stage_id: AssetId<UsdStageAsset>, owner_path: &str) -> bool {
+    let (Some(stage_asset), Some(stages), Ok(owner)) = (
+        world.get_resource::<Assets<UsdStageAsset>>().and_then(|assets| assets.get(stage_id)),
+        world.get_non_send::<CanonicalStages>(),
+        SdfPath::new(owner_path),
+    ) else {
+        // Unavailable here means unavailable for the projection too; let it report.
+        return true;
+    };
+    let (reader, _) = stages.reader_for(stage_id, stage_asset);
+    reader.has_api_schema(&owner, "LunCoProgramAPI")
+        || reader
+            .children(&owner)
+            .iter()
+            .any(|child| reader.has_api_schema(child, "LunCoProgramAPI"))
+}
+
 /// Project authored runtime behavior for owners queued by the
 /// `UsdSceneProjected` add observer. The pending marker limits this exclusive
 /// pass to new projections, and visual-only preview entities are excluded.
@@ -116,7 +136,13 @@ pub(crate) fn project_authored_runtime_components(world: &mut World) {
         if lunco_usd_bevy_scene::is_preview_only_entity(world, entity) {
             continue;
         }
-        let network_members = modelica_network_members_for_stage(world, stage_id);
+        // Membership is a whole-stage scan, and `resolve_program_owner` consults it only for program
+        // candidates: an owner with none (a zone, a mark added by an edit) resolves the same against no members.
+        let network_members = if owner_declares_program(world, stage_id, &owner_path) {
+            modelica_network_members_for_stage(world, stage_id)
+        } else {
+            Some(Arc::default())
+        };
         let (surface, prepared_program) = {
             let Some(stage_asset) = world
                 .get_resource::<Assets<UsdStageAsset>>()

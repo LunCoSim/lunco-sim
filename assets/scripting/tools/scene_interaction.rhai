@@ -70,7 +70,8 @@ fn on_pointer_move(context) {
     waypoint_editor::on_pointer_move(context)
 }
 
-// A primary drag on the scene is a selection box. The viewport adapter
+// A primary drag on the scene is a selection box, except a plain drag in the
+// simulation perspective, which is published to the Twin as `scene.drag`. The viewport adapter
 // delivers `start`, `move`, `end` and `cancel` past its drag threshold; it
 // owns no box logic. The box uses the same semantic intents as a click:
 // selection.replace, selection.extend or selection.remove. On release, every
@@ -93,6 +94,14 @@ fn inside_box(context, position) {
 fn on_drag(context) {
     if context == () || context.button != "primary" { return #{ ok: true, handled: false }; }
     let intent = box_intent(context);
+    // In the simulation perspective a plain drag is the Twin's, like a plain
+    // click (`scene.activate`): every phase is published as `scene.drag` for
+    // Twin tools such as drawing a zone on the floor. Modified drags still
+    // select by box.
+    if context.scene_interaction_mode == "simulation" && intent == "Replace" {
+        if !emit("scene.drag", context) { throw "Scene drag could not be published"; }
+        return #{ ok: true, handled: true, action: "drag" };
+    }
     if context.phase == "start" || context.phase == "move" {
         if intent == () { return #{ ok: true, handled: false }; }
         let rect = [context.min[0], context.min[1], context.max[0], context.max[1]];

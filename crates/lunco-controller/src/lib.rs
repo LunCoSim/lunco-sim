@@ -252,6 +252,7 @@ fn physical_intent_mask(intent: UserIntent) -> u128 {
         UserIntent::Auxiliary3 => 19,
         UserIntent::Auxiliary4 => 20,
         UserIntent::SecondaryAction => 21,
+        UserIntent::Pan => 22,
     };
     1_u128 << index
 }

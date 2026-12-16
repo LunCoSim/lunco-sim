@@ -899,6 +899,8 @@ pub(crate) fn avatar_init_system(
             // behavior component. Without this guard init would reinsert
             // FreeFlightCamera over it on the next Update tick.
             Without<SurfaceCamera>,
+            // The pivot (planner) camera is a complete mode too.
+            Without<lunco_camera_core::PivotCamera>,
             Without<lunco_camera_core::CameraPoseLock>,
         ),
     >,

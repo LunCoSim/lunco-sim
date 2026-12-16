@@ -500,8 +500,15 @@ pub fn open_doc_stage_with_layers(
     view: &sdf::Data,
     recipe: Option<&lunco_usd_compose::recipe::StageRecipe>,
 ) -> Result<Stage> {
-    let input = document_stage_recipe(&sdf::Data::new(), runtime, view, recipe)?;
-    let (stage, _) = lunco_usd_compose::open_recipe(input, crate::schema::native_registry())?;
+    let input = {
+        let _span = bevy::log::info_span!("usd_doc_stage_recipe").entered();
+        document_stage_recipe(&sdf::Data::new(), runtime, view, recipe)?
+    };
+    let (stage, _) = {
+        let _span = bevy::log::info_span!("usd_doc_stage_open_recipe").entered();
+        lunco_usd_compose::open_recipe(input, crate::schema::native_registry())?
+    };
+    let _span = bevy::log::info_span!("usd_doc_stage_populate_root").entered();
     populate_doc_root(stage, base)
 }
 

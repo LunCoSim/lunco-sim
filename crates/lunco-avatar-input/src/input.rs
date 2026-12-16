@@ -3,8 +3,8 @@ use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_avatar_camera_core::{OrbitCameraTransition, OrbitUserInput};
 use lunco_camera_core::{
-    CameraZoomInput, FreeFlightCamera, OrbitCamera, SpringArmCamera, SurfaceCamera,
-    SurfaceRelativeMode,
+    CameraPanInput, CameraZoomInput, FreeFlightCamera, OrbitCamera, PivotCamera,
+    PivotCameraLimits, SpringArmCamera, SurfaceCamera, SurfaceRelativeMode,
 };
 use lunco_camera_runtime::{CameraInputSettings, body_orbit_look_scale};
 use lunco_celestial::CelestialBody;
@@ -27,7 +27,12 @@ use lunco_time::{SetTimeTransport, TimeTransport, TransportMode, WorldTime};
 /// once alongside movement.
 pub(crate) fn capture_avatar_intent(
     mut q_avatar: Query<
-        (Entity, &IntentState, &mut IntentAnalogState),
+        (
+            Entity,
+            &IntentState,
+            &mut IntentAnalogState,
+            Option<&mut CameraPanInput>,
+        ),
         (With<Embodiment>, With<LocalEmbodiment>),
     >,
     world: Option<Res<WorldTime>>,
@@ -40,14 +45,22 @@ pub(crate) fn capture_avatar_intent(
     // irrelevant to look — that gate guards movement/Cancel elsewhere.)
     let pointer_captured = egui_focus.wants_pointer || drag_mode.is_some_and(|drag| drag.active);
 
-    for (entity, intent_state, mut analog) in q_avatar.iter_mut() {
+    for (entity, intent_state, mut analog, pan) in q_avatar.iter_mut() {
         if pointer_captured {
             // Do not carry a scene gesture across a UI handoff.
             analog.look_delta = Vec2::ZERO;
+            if let Some(mut pan) = pan {
+                pan.delta = Vec2::ZERO;
+            }
         } else {
             let d = intent_state.axis_pair(&UserIntent::Look);
             if d.length_squared() > 0.00001 {
                 analog.look_delta += d * 10.0;
+            }
+            // Pan is pointer travel in logical pixels; the pivot camera turns
+            // it into ground motion at its own depth.
+            if let Some(mut pan) = pan {
+                pan.delta += intent_state.axis_pair(&UserIntent::Pan);
             }
         }
 
@@ -131,6 +144,7 @@ pub(crate) fn avatar_behavior_input_system(
             Without<lunco_camera_core::CameraPoseLock>,
         ),
     >,
+
     mut q_tf: Query<
         (&mut Transform, &CellCoord, &ChildOf),
         (
@@ -224,6 +238,47 @@ pub(crate) fn avatar_behavior_input_system(
     // from replaying the same input.
     analog.look_delta = Vec2::ZERO;
     analog.entity = entity;
+}
+
+/// Orbit a pivot camera with the semantic Look intent.
+///
+/// Runs before [`avatar_behavior_input_system`] and drains the look delta, so
+/// the pivot mode has no free-look overlay and Ctrl stays free for authored
+/// pointer chords.
+pub(crate) fn pivot_look_input_system(
+    mut q_avatar: Query<
+        (&mut IntentAnalogState, &mut PivotCamera, &PivotCameraLimits),
+        (
+            With<Embodiment>,
+            With<LocalEmbodiment>,
+            Without<lunco_camera_core::CameraPoseLock>,
+        ),
+    >,
+    settings: Res<CameraInputSettings>,
+    drag_mode: Option<Res<lunco_interaction_core::DragModeActive>>,
+) {
+    if drag_mode.is_some_and(|drag| drag.active) {
+        return;
+    }
+    for (mut analog, mut pivot, limits) in &mut q_avatar {
+        let look_delta = analog.look_delta;
+        if look_delta.length_squared() < 0.0001 {
+            continue;
+        }
+        pivot.cancel_flight();
+        let (yaw, pitch) = look_angles(
+            pivot.goal.yaw as f32,
+            pivot.goal.pitch as f32,
+            look_delta,
+            &settings,
+            1.0,
+        );
+        let mut goal = pivot.goal;
+        goal.yaw = f64::from(yaw);
+        goal.pitch = f64::from(pitch);
+        pivot.goal = limits.clamp(goal);
+        analog.look_delta = Vec2::ZERO;
+    }
 }
 
 /// Apply one semantic Look intent to a camera's yaw/pitch state.
