@@ -25,7 +25,8 @@
 //! - [`SetUserCamera`] — explicit operator selection;
 //! - [`ObserveAvatar`] / [`ResumeCameraDirector`] — explicit presentation-mode
 //!   transitions;
-//! - the semantic switch-mode intent ([`cycle_active_camera`]) when a host runs with input.
+//! - the semantic vehicle-view and world-camera cycle intents
+//!   ([`cycle_active_camera`]) when a host runs with input.
 
 use bevy::camera::{Exposure, RenderTarget, Viewport, primitives::Aabb};
 use bevy::prelude::*;
@@ -859,8 +860,12 @@ pub fn on_resume_camera_director(
 
 /// Advance the viewport from a semantic operator request. Input bindings and
 /// focus ownership are resolved by the avatar input adapter.
+///
+/// A [`CameraCycleScope::Vehicle`] request steps through the operator's follow
+/// camera and every camera authored under the vehicle's USD prim; a
+/// [`CameraCycleScope::World`] request steps through every window camera.
 pub fn cycle_active_camera(
-    _request: On<lunco_camera_core::CycleCamera>,
+    request: On<lunco_camera_core::CycleCamera>,
     vp: Res<SceneViewport>,
     q_cams: Query<
         (
@@ -869,31 +874,64 @@ pub fn cycle_active_camera(
             &Camera,
             Option<&OffscreenPoseOwner>,
             &Name,
+            Option<&UsdPrimPath>,
         ),
         With<SceneCamera>,
     >,
+    q_paths: Query<&UsdPrimPath>,
+    mut status: ResMut<CameraSelectionStatus>,
     mut commands: Commands,
 ) {
+    use lunco_camera_core::CameraCycleScope;
+    let vehicle = match request.event().scope {
+        CameraCycleScope::World => None,
+        CameraCycleScope::Vehicle { vehicle, follow } => match q_paths.get(vehicle) {
+            Ok(path) => Some((path, follow)),
+            Err(_) => {
+                let message = format!("vehicle {vehicle:?} has no USD prim to scope its cameras");
+                record_camera_error(&mut status, message, "camera-selection", &mut commands);
+                return;
+            }
+        },
+    };
+    let in_scope = |camera: Entity, path: Option<&UsdPrimPath>| match vehicle {
+        None => true,
+        Some((vehicle, follow)) => {
+            camera == follow
+                || path.is_some_and(|path| {
+                    path.stage_handle.id() == vehicle.stage_handle.id()
+                        && path
+                            .path
+                            .strip_prefix(vehicle.path.as_str())
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
+        }
+    };
     let mut cams: Vec<(Entity, &str)> = q_cams
         .iter()
-        .filter(|(_, target, camera, owner, _)| is_viewport_render_target(target, camera, *owner))
-        .map(|(e, _, _, _, name)| (e, name.as_str()))
+        .filter(|(_, target, camera, owner, _, _)| {
+            is_viewport_render_target(target, camera, *owner)
+        })
+        .filter(|(entity, _, _, _, _, path)| in_scope(*entity, *path))
+        .map(|(e, _, _, _, name, _)| (e, name.as_str()))
         .collect();
     if cams.len() < 2 {
         return;
     }
     cams.sort_by(|a, b| a.1.cmp(b.1));
-    let Some(cur) = vp
-        .active_camera
-        .and_then(|active| cams.iter().position(|(e, _)| *e == active))
-    else {
-        // Cycling is an operator action over an existing viewport binding. It
-        // must not turn a missing/stale binding into an implicit first-camera
-        // selection; the authored director or an explicit camera command owns
-        // initial presentation.
+    // Cycling is an operator action over an existing viewport binding. It must
+    // not turn a missing/stale binding into an implicit first-camera
+    // selection; the authored director or an explicit camera command owns
+    // initial presentation. A view outside the requested scope enters the
+    // scope at its first camera.
+    let Some(active) = vp.active_camera else {
         return;
     };
-    let next = cams[(cur + 1) % cams.len()].0;
+    let next = match cams.iter().position(|(e, _)| *e == active) {
+        Some(current) => cams[(current + 1) % cams.len()].0,
+        None if q_cams.contains(active) => cams[0].0,
+        None => return,
+    };
     commands.trigger(ActivateCamera::user(next));
 }
 

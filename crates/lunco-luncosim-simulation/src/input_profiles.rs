@@ -33,7 +33,6 @@ fn admit_input_profile(
     event: On<JsonAssetScopeChanged>,
     workspace: Option<Res<WorkspaceResource>>,
     mut profiles: ResMut<InputProfiles>,
-    mut settings: ResMut<InputBindingsSettings>,
     mut defaults: ResMut<ApplicationInputBindings>,
     mut commands: Commands,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
@@ -72,11 +71,10 @@ fn admit_input_profile(
     }
     match result {
         Ok(Some(profile)) => {
-            // User preferences override application defaults. Twin profiles
-            // are composed separately and never enter the persisted section.
-            let resolved = profile.overridden_by(&settings);
+            // `lunco-input-core` composes user preferences over these
+            // defaults. Twin profiles are composed separately and never enter
+            // the persisted section.
             defaults.set_if_neq(ApplicationInputBindings(Some(profile)));
-            settings.set_if_neq(resolved);
         }
         Ok(None) => {}
         Err(error) => {

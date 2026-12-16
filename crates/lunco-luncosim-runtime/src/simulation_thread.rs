@@ -5,9 +5,9 @@
 //! logger, the panic hook and the task pools, and then spawns the simulation
 //! here on the secondary substrate. The simulation runs the production headless
 //! runner at its own cadence and never waits for the window; the two `App`s
-//! share nothing but the presentation boundary. Dropping the handle stops the
-//! simulation and joins its thread, and the simulation dropping its feed ends
-//! the presentation `App`.
+//! share nothing but the presentation boundary. [`SimulationThread::join`]
+//! (or dropping the handle) stops the simulation and joins its thread, and the
+//! simulation dropping its feed ends the presentation `App`.
 
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, TryRecvError};
@@ -17,7 +17,7 @@ use crate::presentation_world::{SimulationEnd, install_presentation_feed};
 /// The simulation `App` running on its own thread.
 pub struct SimulationThread {
     stop: Option<crossbeam_channel::Sender<()>>,
-    handle: Option<std::thread::JoinHandle<()>>,
+    handle: Option<std::thread::JoinHandle<AppExit>>,
 }
 
 /// Held by the simulation `App`; closes when the window drops its handle.
@@ -47,7 +47,7 @@ impl SimulationThread {
                     Ok(app) => app,
                     Err(error) => {
                         let _ = startup.send(Err(error));
-                        return;
+                        return AppExit::error();
                     }
                 };
                 let _ = startup.send(Ok(()));
@@ -55,6 +55,7 @@ impl SimulationThread {
                 if exit.is_error() {
                     error!("[simulation] the simulation App exited with {exit:?}");
                 }
+                exit
             })?;
         started
             .recv()
@@ -106,13 +107,27 @@ fn stop_when_window_closes(stop: Res<SimulationStop>, mut exit: MessageWriter<Ap
     }
 }
 
+impl SimulationThread {
+    /// Stop the simulation, join its thread and return how its `App`
+    /// exited; a panicked thread is an error exit.
+    pub fn join(mut self) -> AppExit {
+        self.stop_and_join()
+    }
+
+    fn stop_and_join(&mut self) -> AppExit {
+        drop(self.stop.take());
+        let Some(handle) = self.handle.take() else {
+            return AppExit::Success;
+        };
+        handle.join().unwrap_or_else(|_| {
+            error!("[simulation] the simulation thread panicked");
+            AppExit::error()
+        })
+    }
+}
+
 impl Drop for SimulationThread {
     fn drop(&mut self) {
-        drop(self.stop.take());
-        if let Some(handle) = self.handle.take()
-            && handle.join().is_err()
-        {
-            error!("[simulation] the simulation thread panicked");
-        }
+        self.stop_and_join();
     }
 }

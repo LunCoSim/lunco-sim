@@ -510,7 +510,7 @@ impl GuiOptions {
             record_preset: parse_record_preset(args)?,
             recording,
             record_limit,
-            startup_scene: lunco_luncosim_runtime::startup_scene_arg(args),
+            startup_scene: lunco_luncosim_runtime::startup_scene_arg(args)?,
         })
     }
 
@@ -702,6 +702,14 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core::RuntimeFaults>(
                 app,
             );
+            // The simulation admits the application and Twin keymaps; the
+            // window, which reads the keyboard, composes the same profiles.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_input_core::ApplicationInputBindings,
+            >(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_input_core::SceneInputBindings,
+            >(app);
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_terrain_surface::TerrainGenStatus,
             >(app);
@@ -953,9 +961,15 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         eprintln!("luncosim: {error}");
         return AppExit::error();
     }
-    let exit = lunco_assets_runtime::run_asset_app(&mut app);
-    drop(simulation);
-    exit
+    // The process fails when either World fails: a simulation that exits with
+    // an error (such as an unresolvable startup scene) ends the window too.
+    let window = lunco_assets_runtime::run_asset_app(&mut app);
+    let simulation = simulation.join();
+    if window.is_error() {
+        window
+    } else {
+        simulation
+    }
 }
 
 /// Feed the window's Modelica workbench from the simulation's engine: its

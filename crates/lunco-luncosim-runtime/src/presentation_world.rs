@@ -33,20 +33,26 @@
 //!   `Provenance::Content`, such as a celestial body's ephemeris id). The
 //!   presentation World binds it to its own entity with the same prim path or
 //!   content provenance.
-//! - State. Snapshots are latest-wins. A snapshot is accepted only when its
-//!   scene generation is the followed one; every matching entity receives a
-//!   [`MirroredBody`] and its `Transform` is posed from the f64 state.
+//! - State. Received snapshots wait in tick order. A snapshot is accepted
+//!   only when its scene generation is the followed one; every matching
+//!   entity receives a [`MirroredBody`] and its `Transform` is posed from the
+//!   f64 state.
 //! - Easing. `bevy_transform_interpolation` eases presented poses between two
 //!   accepted snapshots. The presentation World's fixed clock steps at the
-//!   simulation's tick interval and takes one snapshot per fixed step; the
-//!   plugin's overstep fraction places each presented pose between them.
-//!   While a recording holds the simulation clock, the World presents the
-//!   latest snapshot exactly on every update instead, at its completed tick.
-//! - Order. Ordered messages are drained before the snapshot ring, so a
-//!   snapshot never refers to a scene the presentation World has not been
-//!   offered.
+//!   simulation's tick interval and takes the next waiting snapshot on each
+//!   fixed step; the plugin's overstep fraction places each presented pose
+//!   between them. The fixed clock follows the measured arrival rate of
+//!   simulated time and keeps a small queue waiting, sized to the longest
+//!   recent stretch without a new tick, so uneven arrival between the two threads neither repeats
+//!   nor skips a tick. While a
+//!   recording holds the simulation clock, the World presents the latest
+//!   snapshot exactly on every update instead, at its completed tick.
+//! - Order. The simulation pushes each tick's snapshot in `FixedLast` and
+//!   sends ordered messages in `Last`; the presentation World drains ordered
+//!   messages before the snapshot ring. A tick of a scene generation not yet
+//!   followed is skipped, never presented on the previous scene.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -59,7 +65,7 @@ use bevy::prelude::*;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInterpolationPlugin};
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::{GlobalEntityId, Provenance, SceneMountState, SceneTransitionCoordinator};
-use lunco_physics::snapshot::{SimSnapshot, SimSnapshots, SnapshotFrame};
+use lunco_physics::snapshot::{SimSnapshot, SimSnapshotSet, SimSnapshots, SnapshotFrame};
 use lunco_render::{RenderingQualityProfiles, RenderingQualitySettings};
 use lunco_spatial::ActivePhysicsFrame;
 use lunco_usd_bevy_runtime_core::StageEditLog;
@@ -136,6 +142,21 @@ pub struct PresentationWorldStatus {
     pub ease_alpha: Option<f64>,
     /// Mirrored bodies with both easing endpoints captured.
     pub eased_bodies: usize,
+    /// Presentation updates and fixed steps that waited for a tick that had
+    /// not arrived, holding the latest presented pose.
+    pub underruns: u64,
+    /// Received ticks discarded unpresented as a backlog.
+    pub dropped_ticks: u64,
+    /// Received ticks waiting to be presented.
+    pub waiting_ticks: usize,
+    /// Measured simulated seconds received per real second.
+    pub arrival_rate: Option<f64>,
+    /// Recent peak real time between updates that received ticks, seconds,
+    /// that sizes the waiting queue.
+    pub arrival_gap_secs: f64,
+    /// Recent peak frame time of this World, seconds, that sizes the waiting
+    /// queue.
+    pub frame_peak_secs: f64,
     /// Simulation edit ops replayed on the presentation stage.
     pub stage_ops_applied: u64,
     /// Simulation stage replacements the presentation stage took.
@@ -1450,8 +1471,10 @@ type SnapshotRing = Arc<ArrayQueue<Arc<SimSnapshot>>>;
 type StatusRing = Arc<ArrayQueue<PresentationWorldStatus>>;
 
 /// Ring capacity: the simulation may publish several ticks between two
-/// presentation updates; only the newest is read.
-const RING_CAPACITY: usize = 4;
+/// presentation updates. The presentation World drains the ring every update
+/// into its tick-ordered queue, so the ring only spans one update; after a
+/// window stall it keeps more ticks than the presentation's backlog limit.
+const RING_CAPACITY: usize = 32;
 
 /// The simulation end of the boundary, before it is installed.
 pub struct SimulationEnd {
@@ -1558,15 +1581,29 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
     mirror_resource_to_presentation::<RenderingQualityProfiles>(app);
     mirror_resource_to_presentation::<RenderingQualitySettings>(app);
     mirror_clocks_to_presentation(app);
-    app.add_systems(
-        Last,
-        (
-            publish_presentation_feed,
-            publish_presentation_identities,
-            publish_presentation_stage_edits,
-        )
-            .chain(),
-    );
+    app.add_systems(FixedLast, publish_tick_snapshot.after(SimSnapshotSet))
+        .add_systems(
+            Last,
+            (
+                publish_presentation_feed,
+                publish_presentation_identities,
+                publish_presentation_stage_edits,
+            )
+                .chain(),
+        );
+}
+
+/// Hand each completed tick's snapshot to the presentation as the tick
+/// completes, so an update that runs several ticks delivers every one of them
+/// and the window presents each in order.
+fn publish_tick_snapshot(snapshots: Res<SimSnapshots>, mut feed: ResMut<PresentationFeed>) {
+    let Some(snapshot) = snapshots.latest() else {
+        return;
+    };
+    if Some(snapshot.tick) != feed.snapshot_tick {
+        feed.snapshot_tick = Some(snapshot.tick);
+        feed.snapshots.force_push(snapshot.clone());
+    }
 }
 
 /// Mirror the simulation's clock mapping: the mission clock, the
@@ -1668,17 +1705,7 @@ fn publish_presentation_feed(world: &mut World) {
         }
     }
 
-    let latest = world
-        .get_resource::<SimSnapshots>()
-        .and_then(SimSnapshots::latest)
-        .cloned();
     let mut feed = world.resource_mut::<PresentationFeed>();
-    if let Some(snapshot) = latest
-        && Some(snapshot.tick) != feed.snapshot_tick
-    {
-        feed.snapshot_tick = Some(snapshot.tick);
-        feed.snapshots.force_push(snapshot);
-    }
     while let Some(status) = feed.status.pop() {
         feed.latest_status = Some(status);
     }
@@ -1842,6 +1869,30 @@ fn stage_identities(
 #[derive(Resource)]
 struct SnapshotMirror {
     ring: SnapshotRing,
+    /// Received snapshots not yet presented, oldest first.
+    waiting: VecDeque<Arc<SimSnapshot>>,
+    /// Simulated seconds received per real second, smoothed.
+    arrival_rate: Option<f64>,
+    /// Recent peak, decaying, of the real time between updates that received
+    /// ticks: how unevenly the simulation thread delivers them.
+    arrival_gap_secs: f64,
+    /// When the latest update that received ticks drained the ring.
+    last_arrival: Option<Instant>,
+    /// Recent peak, decaying, of this World's real frame time: a frame this
+    /// long consumes this much presented time at once.
+    frame_peak_secs: f64,
+    /// Newest tick received, from which the next update measures how many
+    /// ticks arrived, including ones the full ring overwrote.
+    newest_received: Option<u64>,
+    /// When the ring was last drained: arrival is measured over the real time
+    /// between drains, which the drain samples itself because it runs before
+    /// this World's clocks update.
+    last_drain: Option<Instant>,
+    /// Presentation updates and fixed steps that waited for a tick that had
+    /// not arrived.
+    underruns: u64,
+    /// Waiting ticks discarded as a backlog.
+    dropped: u64,
     /// Followed scene generation; snapshots of any other are ignored.
     followed: Option<u64>,
     /// Tick of the latest snapshot taken.
@@ -1854,6 +1905,13 @@ struct SnapshotMirror {
 impl SnapshotMirror {
     fn follow(&mut self, generation: Option<u64>, snapshots: &mut SimSnapshots) {
         self.followed = generation;
+        self.waiting.clear();
+        self.arrival_rate = None;
+        self.arrival_gap_secs = 0.0;
+        self.last_arrival = None;
+        self.frame_peak_secs = 0.0;
+        self.newest_received = None;
+        self.last_drain = None;
         snapshots.clear();
         self.tick = None;
         self.bodies = 0;
@@ -1861,13 +1919,165 @@ impl SnapshotMirror {
         self.unmatched = 0;
     }
 
-    /// Drain the ring into `snapshots` and return the tick interval of the
-    /// newest. The ring keeps only the latest few, so state is latest-wins.
-    fn drain(&mut self, snapshots: &mut SimSnapshots) -> Option<f64> {
+    /// Queue the ring's snapshots in tick order, update the measured arrival
+    /// rate over the real time since the previous drain and return the tick
+    /// interval of the newest.
+    fn drain(&mut self, snapshots: &SimSnapshots, now: Instant) -> Option<f64> {
+        let real_secs = self.last_drain.replace(now).map_or(0.0, |last| {
+            now.saturating_duration_since(last).as_secs_f64()
+        });
+        let mut popped = 0u64;
         while let Some(snapshot) = self.ring.pop() {
-            snapshots.receive(snapshot);
+            popped += 1;
+            self.waiting.push_back(snapshot);
         }
-        snapshots.latest().map(|snapshot| snapshot.step_secs)
+        // Ticks that arrived, counted from tick numbers so ticks the full ring
+        // overwrote during a window stall still count as arrived.
+        let newest = self
+            .waiting
+            .back()
+            .map(|snapshot| (snapshot.tick, snapshot.step_secs));
+        let arrived = match (self.newest_received, newest) {
+            (Some(previous), Some((tick, _))) if popped > 0 => tick.saturating_sub(previous),
+            _ => popped,
+        };
+        if let Some((tick, _)) = newest.filter(|_| popped > 0) {
+            self.newest_received = Some(tick);
+        }
+        let received_secs = newest.map_or(0.0, |(_, step)| arrived as f64 * step);
+        let decay = (-real_secs.max(0.0) / JITTER_PEAK_DECAY_SECS).exp();
+        self.arrival_gap_secs *= decay;
+        if popped > 0 {
+            if let Some(last) = self.last_arrival.replace(now) {
+                let gap = now.saturating_duration_since(last).as_secs_f64();
+                self.arrival_gap_secs = self.arrival_gap_secs.max(gap.min(MAX_BACKLOG_REAL_SECS));
+            }
+        }
+        if real_secs > 0.0 {
+            let sample = received_secs / real_secs;
+            let weight = 1.0 - (-real_secs / ARRIVAL_RATE_SMOOTHING_SECS).exp();
+            self.arrival_rate = Some(match self.arrival_rate {
+                Some(rate) => rate + (sample - rate) * weight,
+                None => sample,
+            });
+        }
+        self.waiting
+            .back()
+            .or(snapshots.latest())
+            .map(|snapshot| snapshot.step_secs)
+    }
+
+    /// The next snapshot to present: the oldest waiting one, after dropping
+    /// a backlog the presentation can no longer ease through.
+    fn next(&mut self) -> Option<Arc<SimSnapshot>> {
+        let next = self.waiting.pop_front();
+        if next.is_none() && self.tick.is_some() {
+            self.underruns += 1;
+        }
+        next
+    }
+
+    /// Drop the oldest waiting ticks beyond the backlog the presentation can
+    /// still ease through: about [`MAX_BACKLOG_REAL_SECS`] of arriving ticks
+    /// plus the jitter margin that sizes the queue.
+    /// The longest recent stretch without a new tick, in ticks: the larger of
+    /// the gap between arrivals and this World's frame time, each capped at
+    /// [`MAX_BACKLOG_REAL_SECS`] (a longer one is a stall, not jitter).
+    fn jitter_ticks(&self, step_secs: f64) -> f64 {
+        let rate = self.arrival_rate.unwrap_or(1.0);
+        self.arrival_gap_secs.max(self.frame_peak_secs) * rate / step_secs
+    }
+
+    fn drop_backlog(&mut self, step_secs: f64) {
+        let rate = self.arrival_rate.unwrap_or(1.0);
+        let backlog = rate * MAX_BACKLOG_REAL_SECS / step_secs;
+        let limit = (backlog.ceil() as usize).max(MIN_BACKLOG_TICKS)
+            + self.jitter_ticks(step_secs).ceil() as usize;
+        while self.waiting.len() > limit {
+            self.waiting.pop_front();
+            self.dropped += 1;
+        }
+    }
+
+    /// The newest snapshot, discarding every older waiting one.
+    fn newest(&mut self) -> Option<Arc<SimSnapshot>> {
+        let newest = self.waiting.pop_back();
+        self.waiting.clear();
+        newest
+    }
+}
+
+/// Time constant of the measured snapshot arrival rate.
+const ARRIVAL_RATE_SMOOTHING_SECS: f64 = 0.5;
+/// Time constant of the decaying peaks of the arrival gap and of this World's
+/// frame time.
+const JITTER_PEAK_DECAY_SECS: f64 = 2.0;
+/// Ticks the presentation keeps waiting beyond the one it eases toward when
+/// ticks arrive evenly. A recent stretch of `n` ticks without a new one adds
+/// `n - 1`: the queue drains by that much before the next arrival, so this
+/// keeps it at the margin, not at zero.
+const TARGET_WAITING_TICKS: f64 = 1.0;
+/// Fraction of the waiting-tick error the fixed clock corrects per update.
+const WAITING_CORRECTION_PER_UPDATE: f64 = 0.05;
+/// A backlog longer than this much real time of arriving ticks, plus the
+/// jitter margin (after a window stall), is dropped instead of eased
+/// through at an accelerated rate.
+const MAX_BACKLOG_REAL_SECS: f64 = 0.1;
+/// The backlog limit never falls below this many ticks.
+const MIN_BACKLOG_TICKS: usize = 4;
+/// Distance kept below the next fixed step when the clock waits for a tick.
+const UNDERRUN_MARGIN_SECS: f64 = 1e-6;
+
+/// Advance the presentation fixed clock by the simulated time that arrived,
+/// not by this World's own wall clock. The feed-forward term is the measured
+/// arrival rate; the correction keeps [`TARGET_WAITING_TICKS`] waiting, so
+/// each fixed step finds the next tick. Bevy adds this World's virtual delta
+/// to the fixed accumulator after this system; the difference is applied
+/// here. A slowdown larger than the accumulated overstep (after a long window
+/// frame) cannot be removed: the extra fixed steps find no tick, hold the
+/// latest pose and count as underruns.
+///
+/// The clock never advances past the ticks that have arrived: each fixed step
+/// takes a waiting tick, and with none left the overstep eases up to the
+/// latest one and waits there. Such an update is an underrun. After a window
+/// stall the backlog beyond [`MAX_BACKLOG_REAL_SECS`] is dropped first.
+fn steer_presentation_clock(
+    mut mirror: ResMut<SnapshotMirror>,
+    real: Res<Time<Real>>,
+    virtual_time: Res<Time<Virtual>>,
+    mut fixed: ResMut<Time<Fixed>>,
+) {
+    let Some(rate) = mirror.arrival_rate else {
+        return;
+    };
+    let step = fixed.timestep().as_secs_f64();
+    if step <= 0.0 {
+        return;
+    }
+    mirror.drop_backlog(step);
+    let frame_secs = real.delta_secs_f64();
+    let decay = (-frame_secs / JITTER_PEAK_DECAY_SECS).exp();
+    mirror.frame_peak_secs =
+        (mirror.frame_peak_secs * decay).max(frame_secs.min(MAX_BACKLOG_REAL_SECS));
+    let overstep_ticks = fixed.overstep_fraction_f64();
+    let waiting = mirror.waiting.len() as f64 - overstep_ticks;
+    // Margin for the longest recent stretch without a new tick, from either
+    // the simulation's delivery or this World's frames.
+    let target = TARGET_WAITING_TICKS + (mirror.jitter_ticks(step) - 1.0).max(0.0);
+    let correction = (waiting - target) * WAITING_CORRECTION_PER_UPDATE * step;
+    let wanted = (rate * frame_secs + correction).max(0.0);
+    // Steps available: one per waiting tick; the overstep may then grow to
+    // just under one more step, easing onto the latest tick.
+    let available = ((waiting + 1.0) * step - UNDERRUN_MARGIN_SECS).max(0.0);
+    if wanted > available && mirror.tick.is_some() {
+        mirror.underruns += 1;
+    }
+    let advance = wanted.min(available);
+    let adjustment = advance - virtual_time.delta_secs_f64();
+    if adjustment >= 0.0 {
+        fixed.accumulate_overstep(Duration::from_secs_f64(adjustment));
+    } else {
+        fixed.discard_overstep(Duration::from_secs_f64(-adjustment));
     }
 }
 
@@ -1944,26 +2154,45 @@ enum MirrorSystems {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProjectedBodyPoses;
 
-/// Mirror the latest snapshot of the followed generation onto the entities
-/// bound to its body identities.
-fn take_latest_snapshot(
+/// Mirror the next waiting snapshot of the followed generation onto the
+/// entities bound to its body identities.
+fn take_next_snapshot(
     world: &mut World,
     grids: &mut QueryState<Entity, With<lunco_spatial::WorldGrid>>,
 ) {
-    let (snapshot, followed, taken) = {
-        let mirror = world.resource::<SnapshotMirror>();
-        (
-            world.resource::<SimSnapshots>().latest().cloned(),
-            mirror.followed,
-            mirror.tick,
-        )
-    };
+    let snapshot = world.resource_mut::<SnapshotMirror>().next();
+    present_snapshot(world, grids, snapshot);
+}
+
+/// Mirror the newest snapshot exactly, for an update that presents the
+/// completed tick.
+fn take_newest_snapshot(
+    world: &mut World,
+    grids: &mut QueryState<Entity, With<lunco_spatial::WorldGrid>>,
+) {
+    let snapshot = world.resource_mut::<SnapshotMirror>().newest();
+    present_snapshot(world, grids, snapshot);
+}
+
+fn present_snapshot(
+    world: &mut World,
+    grids: &mut QueryState<Entity, With<lunco_spatial::WorldGrid>>,
+    snapshot: Option<Arc<SimSnapshot>>,
+) {
     let Some(snapshot) = snapshot else {
         return;
+    };
+    let (followed, taken) = {
+        let mirror = world.resource::<SnapshotMirror>();
+        (mirror.followed, mirror.tick)
     };
     if snapshot.scene_generation != followed || Some(snapshot.tick) == taken {
         return;
     }
+    // Window readers of the replica see the presented tick.
+    world
+        .resource_mut::<SimSnapshots>()
+        .receive(snapshot.clone());
     // The presented tick: this World's time spine derives its clocks from it.
     world.resource_mut::<lunco_core_runtime::SimTick>().0 = snapshot.tick;
     let by_id = |world: &World, id: &GlobalEntityId| {
@@ -2321,6 +2550,15 @@ impl Plugin for PresentationPlugin {
         );
         app.insert_resource(SnapshotMirror {
             ring: link.snapshots,
+            waiting: VecDeque::new(),
+            arrival_rate: None,
+            arrival_gap_secs: 0.0,
+            last_arrival: None,
+            frame_peak_secs: 0.0,
+            newest_received: None,
+            last_drain: None,
+            underruns: 0,
+            dropped: 0,
             followed: None,
             tick: None,
             bodies: 0,
@@ -2386,7 +2624,7 @@ impl Plugin for PresentationPlugin {
         .add_systems(
             FixedUpdate,
             (
-                take_latest_snapshot.in_set(MirrorSystems::Take),
+                take_next_snapshot.in_set(MirrorSystems::Take),
                 pose_mirrored_bodies.in_set(MirrorSystems::Pose),
                 check_mirrored_poses.in_set(MirrorSystems::Check),
             ),
@@ -2397,12 +2635,18 @@ impl Plugin for PresentationPlugin {
         .add_systems(
             PreUpdate,
             (
-                take_latest_snapshot,
+                take_newest_snapshot,
                 pose_mirrored_bodies,
                 check_mirrored_poses,
             )
                 .chain()
                 .run_if(presents_completed_tick),
+        )
+        .add_systems(
+            RunFixedMainLoop,
+            steer_presentation_clock
+                .in_set(bevy::app::RunFixedMainLoopSystems::BeforeFixedMainLoop)
+                .run_if(not(presents_completed_tick)),
         )
         .add_systems(
             Last,
@@ -2618,7 +2862,8 @@ impl FeedFollower {
     /// Step the fixed clock at the simulation's tick interval, so each fixed
     /// step eases over one simulated tick.
     fn follow_tick_interval(&mut self, world: &mut World) {
-        let step = with_snapshot_mirror(world, |mirror, snapshots| mirror.drain(snapshots));
+        let now = Instant::now();
+        let step = with_snapshot_mirror(world, |mirror, snapshots| mirror.drain(snapshots, now));
         let Some(step) = step.filter(|step| step.is_finite() && *step > 0.0) else {
             return;
         };
@@ -2880,6 +3125,12 @@ impl FeedFollower {
             pose_failure: poses.failure.clone(),
             ease_alpha,
             eased_bodies,
+            underruns: mirror.underruns,
+            dropped_ticks: mirror.dropped,
+            waiting_ticks: mirror.waiting.len(),
+            arrival_rate: mirror.arrival_rate,
+            arrival_gap_secs: mirror.arrival_gap_secs,
+            frame_peak_secs: mirror.frame_peak_secs,
             stage_ops_applied: self.stage_ops_applied,
             stage_replacements: self.stage_replacements,
             stage_error: self.stage_error.clone(),
@@ -3088,6 +3339,15 @@ impl lunco_api::ApiQueryProvider for PresentationWorldStatusProvider {
                 status.ease_alpha.map_or(ApiValue::Unit, ApiValue::Float),
             ),
             ("eased_bodies", count(status.eased_bodies)),
+            ("underruns", ApiValue::UInt(status.underruns)),
+            ("dropped_ticks", ApiValue::UInt(status.dropped_ticks)),
+            ("waiting_ticks", count(status.waiting_ticks)),
+            (
+                "arrival_rate",
+                status.arrival_rate.map_or(ApiValue::Unit, ApiValue::Float),
+            ),
+            ("arrival_gap_secs", ApiValue::Float(status.arrival_gap_secs)),
+            ("frame_peak_secs", ApiValue::Float(status.frame_peak_secs)),
             (
                 "stage_ops_applied",
                 ApiValue::UInt(status.stage_ops_applied),

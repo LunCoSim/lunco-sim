@@ -3,8 +3,8 @@ use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_avatar_camera_core::{OrbitCameraTransition, OrbitUserInput};
 use lunco_camera_core::{
-    CameraPanInput, CameraZoomInput, FreeFlightCamera, OrbitCamera, PivotCamera,
-    PivotCameraLimits, SpringArmCamera, SurfaceCamera, SurfaceRelativeMode,
+    CameraPanInput, CameraZoomInput, FreeFlightCamera, OrbitCamera, PivotCamera, PivotCameraLimits,
+    SpringArmCamera, SurfaceCamera, SurfaceRelativeMode,
 };
 use lunco_camera_runtime::{CameraInputSettings, body_orbit_look_scale};
 use lunco_celestial::CelestialBody;
@@ -302,13 +302,34 @@ pub(crate) fn look_angles(
 }
 
 pub(crate) fn avatar_global_hotkeys(
-    q_avatar: Query<&IntentState, (With<Embodiment>, With<LocalEmbodiment>)>,
+    q_avatar: Query<
+        (
+            Entity,
+            &IntentState,
+            Option<&lunco_control_core::ControlLink>,
+        ),
+        (With<Embodiment>, With<LocalEmbodiment>),
+    >,
     transport: Option<Res<TimeTransport>>,
     mut commands: Commands,
 ) {
-    for intent_state in q_avatar.iter() {
-        if intent_state.just_pressed(&UserIntent::SwitchMode) {
-            commands.trigger(lunco_camera_core::CycleCamera);
+    use lunco_camera_core::{CameraCycleScope, CycleCamera};
+    for (avatar, intent_state, link) in q_avatar.iter() {
+        // A controlled vehicle scopes the vehicle cycle to its own views; the
+        // world cycle always spans every camera.
+        if intent_state.just_pressed(&UserIntent::CycleWorldCamera) {
+            commands.trigger(CycleCamera {
+                scope: CameraCycleScope::World,
+            });
+        } else if intent_state.just_pressed(&UserIntent::SwitchMode) {
+            let scope = match link {
+                Some(link) => CameraCycleScope::Vehicle {
+                    vehicle: link.target,
+                    follow: avatar,
+                },
+                None => CameraCycleScope::World,
+            };
+            commands.trigger(CycleCamera { scope });
         }
         if intent_state.just_pressed(&UserIntent::Pause) {
             if let Some(transport) = transport.as_deref() {
@@ -351,9 +372,9 @@ pub(crate) fn avatar_escape_possession(
 /// Run condition for keyboard-owned avatar actions.
 pub(crate) fn scene_keyboard_active(
     focus: Res<lunco_control_core::EguiFocus>,
-    input_focus: Option<Res<bevy::input_focus::InputFocus>>,
+    retained_ui: Option<Res<lunco_control_core::RetainedUiKeyboard>>,
 ) -> bool {
-    !lunco_control_core::keyboard_input_captured(Some(&focus), input_focus.as_deref())
+    !lunco_control_core::keyboard_input_captured(Some(&focus), retained_ui.as_deref())
 }
 
 #[cfg(test)]

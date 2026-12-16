@@ -456,6 +456,23 @@ impl lunco_core::SceneResource for SceneInputBindings {}
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InputBindingsSet;
 
+/// Compose the admitted application keymap under the user's settings: an
+/// intent the user bound keeps the user's keys, and every other intent takes
+/// the application default. Runs in each World that reads the keyboard or
+/// bindings, whichever World admitted the application document.
+fn compose_application_input_bindings(
+    defaults: Res<ApplicationInputBindings>,
+    mut settings: ResMut<InputBindingsSettings>,
+) {
+    if !defaults.is_changed() {
+        return;
+    }
+    if let Some(defaults) = &defaults.0 {
+        let composed = defaults.overridden_by(&settings);
+        settings.set_if_neq(composed);
+    }
+}
+
 fn resolve_active_input_bindings(
     settings: Res<InputBindingsSettings>,
     scene: Res<SceneInputBindings>,
@@ -494,7 +511,11 @@ impl Plugin for InputBindingsPlugin {
             .register_type::<ActiveInputBindings>()
             .add_systems(
                 PreUpdate,
-                (resolve_active_input_bindings, refresh_live_input_maps)
+                (
+                    compose_application_input_bindings,
+                    resolve_active_input_bindings,
+                    refresh_live_input_maps,
+                )
                     .chain()
                     .in_set(InputBindingsSet)
                     .after(bevy::input::InputSystems)
@@ -507,12 +528,12 @@ fn refresh_live_input_maps(
     settings: Res<ActiveInputBindings>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     focus: Option<Res<lunco_control_core::EguiFocus>>,
-    input_focus: Option<Res<bevy::input_focus::InputFocus>>,
+    retained_ui: Option<Res<lunco_control_core::RetainedUiKeyboard>>,
     mut previous_claims: Local<Vec<Vec<KeyCode>>>,
     mut maps: Query<&mut InputMap<UserIntent>>,
 ) {
     let in_text =
-        lunco_control_core::keyboard_input_captured(focus.as_deref(), input_focus.as_deref());
+        lunco_control_core::keyboard_input_captured(focus.as_deref(), retained_ui.as_deref());
     let claims: Vec<_> = keys
         .as_ref()
         .map(|keys| {
@@ -671,8 +692,8 @@ mod tests {
         assert!(input_map_from_json(r#"{"look_button":"Right","pan_button":"Right"}"#).is_err());
         assert!(input_map_from_json(r#"{"pan_button":"sideways"}"#).is_err());
         // Without a pan button the pan intent stays unbound.
-        let unbound = InputBindingsSettings::from_json(r#"{"look_button":"Middle"}"#)
-            .expect("look only");
+        let unbound =
+            InputBindingsSettings::from_json(r#"{"look_button":"Middle"}"#).expect("look only");
         assert!(unbound.pan_button().is_none());
         assert!(unbound.input_map().is_ok());
     }

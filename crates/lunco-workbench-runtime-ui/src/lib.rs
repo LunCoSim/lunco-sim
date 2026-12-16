@@ -1053,6 +1053,22 @@ fn attach_runtime_ui_text_inputs(
     }
 }
 
+/// Publish whether retained UI owns the keyboard. A pointer press focuses any
+/// control with a `TabIndex`, including buttons; only an editable text field or
+/// keyboard-navigated focus (the visible focus indicator) takes the keys away
+/// from the scene and the controlled vehicle.
+fn publish_retained_ui_keyboard(
+    focus: Res<bevy::input_focus::InputFocus>,
+    visible: Res<bevy::input_focus::InputFocusVisible>,
+    text_inputs: Query<(), With<bevy_ui_widgets::TextInput>>,
+    mut keyboard: ResMut<lunco_control_core::RetainedUiKeyboard>,
+) {
+    let captured = focus
+        .get()
+        .is_some_and(|entity| visible.0 || text_inputs.contains(entity));
+    keyboard.set_if_neq(lunco_control_core::RetainedUiKeyboard { captured });
+}
+
 /// HUI 0.8 compiles template properties on custom nodes but leaves dynamic
 /// `tag:*` attributes unresolved. Standard HTML `<input>` is a custom node in
 /// HUI, so collection-backed field names and tab indices would otherwise stay
@@ -2493,6 +2509,11 @@ impl Plugin for RuntimeUiPlugin {
         if !app.is_plugin_added::<bevy::input_focus::pointer_focus::PointerFocusPlugin>() {
             app.add_plugins(bevy::input_focus::pointer_focus::PointerFocusPlugin);
         }
+        app.init_resource::<lunco_control_core::RetainedUiKeyboard>()
+            .add_systems(
+                PreUpdate,
+                publish_retained_ui_keyboard.after(bevy::input::InputSystems),
+            );
         app.add_plugins((
             bevy_hui::HuiPlugin,
             bevy_flair::FlairPlugin,

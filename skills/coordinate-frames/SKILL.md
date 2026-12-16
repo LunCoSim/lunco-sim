@@ -147,7 +147,10 @@ the f64 position with `Grid::translation_to_grid` before writing the local
 between completed physical ticks and holds while transport is paused. The same
 snapshot drives physical easing before camera follow. Compare native motion,
 rendered motion and that sample when diagnosing jitter: readiness transitions
-must not rewind the presentation cursor. Celestial physical providers still
+must not rewind the presentation cursor. In the split window, a view mounted on
+a moving body shows any repeated or skipped tick; read
+`PresentationWorldStatus.underruns` and `dropped_ticks` before suspecting
+the camera rig. Celestial physical providers still
 read their exact tick clock; celestial rendering keeps its separate scaled
 `CelestialTime` sample. Do not
 introduce a mission-specific trajectory component or independent clock for

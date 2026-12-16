@@ -731,6 +731,10 @@ snapshot, without overwriting persisted global preferences.
 `lunco-luncosim-simulation` admits application defaults and active-Twin overrides
 from each scope's declared `input_bindings` document through `JsonAssetScopeChanged` and
 publishes the admitted `ApplicationInputBindings` snapshot for Restore default.
+`lunco-input-core` composes the user's settings over that snapshot in every
+World that installs `InputBindingsPlugin`; the split window mirrors the
+simulation's `ApplicationInputBindings` and `SceneInputBindings`, so the
+keyboard-reading window uses the same keymap as simulation Rhai.
 The contract crate has no compiled-in asset path or product keymap.
 
 **`lunco-input-ui`**

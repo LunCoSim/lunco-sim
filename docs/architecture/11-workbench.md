@@ -1499,7 +1499,8 @@ Rhai `input_hint(...)` read the effective map. `SetCommandKeyBinding` validates
 command names and arguments before persisting through `lunco-settings`;
 `SetInputIntentBinding` edits semantic alternatives through the same owner.
 The admitted application asset also publishes `ApplicationInputBindings` before
-preferences are composed. Keybindings uses that current snapshot for explicit
+preferences are composed; `lunco-input-core` composes them in each World, and
+the split window receives the simulation's admitted snapshots. Keybindings uses that current snapshot for explicit
 Restore default actions; it never reconstructs defaults from a compiled keymap.
 Record captures physical keys or a chord while suppressing command dispatch;
 unbind and conflict previews use the same authoritative settings resolver.

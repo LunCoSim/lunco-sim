@@ -107,6 +107,9 @@ The windowed apps that embed the API bridge (`luncosim`, `lunica`, and anything 
 - `--no-ui` — headless (skip winit/egui, run the shared sim loop).
 - `--scene <path>` — (`luncosim`) load a USD scene on boot; path is relative to the
   `assets/` root (do **not** prefix with `assets/`).
+- `--twin <dir>` — (`luncosim`) open that Twin folder on boot: with `--scene <file>`
+  the scene is a path inside the Twin, otherwise its `[usd] default_scene`. A scene
+  that does not exist, or a Twin without a default scene, exits with an error.
 
 Use production `luncosim` for scene-test and visual evidence. Use
 `luncosim-server` (or `luncosim --no-ui`) for numeric/headless evidence only;

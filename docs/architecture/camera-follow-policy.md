@@ -75,7 +75,15 @@ Omitted fields remain unchanged; invalid batches reject before mutation. Angles
 narrow only at the render-rig boundary. Existing component/resource inspection
 and reflection remain available for native settings.
 
-Camera cycling consumes `UserIntent::SwitchMode` through `lunco-avatar-input`
-and emits `CycleCamera`; USD camera projection observes that request and selects
-the next window camera. The authored keymap owns the physical key (default V).
-No raw C key is reserved by the camera runtime.
+Camera cycling consumes two intents through `lunco-avatar-input`, which emits
+`CycleCamera` with a `CameraCycleScope`:
+
+- `UserIntent::SwitchMode` (default V) cycles the controlled vehicle's views:
+  the operator's follow camera and every camera authored under the vehicle's
+  USD prim. With no vehicle controlled it cycles every window camera.
+- `UserIntent::CycleWorldCamera` (default Shift+V, a `key_chords` entry) cycles
+  every window camera.
+
+USD camera projection observes the request and selects the next camera in the
+scope; a view outside the scope enters it at its first camera. The authored
+keymap owns the physical keys. No raw C key is reserved by the camera runtime.

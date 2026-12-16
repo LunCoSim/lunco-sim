@@ -109,6 +109,15 @@ Run `lunco://scenarios/tests/crater_cup_vehicle_controls.rhai` with the same
 Twin owner to check PadCam handoffs after an upward avatar look, physical
 steering, and return to the saved avatar pose. Its windowed verdict is
 `CRATER CUP VEHICLE CONTROLS`.
+`lunco://scenarios/tests/crater_cup_mast_keys.rhai` checks that the auxiliary
+keys still pan and tilt the possessed Scout's mast after a runtime UI button
+press (`CRATER CUP MAST KEYS`): a pointer press focuses a button, and only
+text-field or keyboard-navigated focus captures vehicle keys.
+`lunco://scenarios/tests/crater_cup_scout_view.rhai` checks V and Shift+V
+camera cycling and that the mast camera view presents every tick once
+(`CRATER CUP SCOUT VIEW`). It judges smoothness only while the simulation
+keeps real time; a simulation that falls behind fails its own check, so run it
+on an otherwise idle machine.
 For a transient pink flash, record continuous desktop frames through quick
 camera turns, translation and camera switches. The Crater Cup haul lanes
 make the color change visible when their tire marks enter the frame.
@@ -380,29 +389,16 @@ to one revision appears only there. For semantic zoom, inspect the nested
 instance path and source there as well. The graph, icons and nested previews
 resolve through the selected document's current syntax.
 
-## Display and workspace handling
+## Display handling
 
-Use the compositor’s window-placement mechanism to start LunCoSim in the
-current agent’s desktop workspace when the target is known and placement can
-happen before the window appears. Keep the user’s active workspace and
-keyboard focus undisturbed. The current `DISPLAY`, `WAYLAND_DISPLAY`, or X11
-`_NET_CURRENT_DESKTOP` value alone does not identify an agent workspace or
-guarantee placement.
-
-When placement cannot be guaranteed, use a private graphical display for the
-windowed test. For native presentation timing on Linux, use the GPU-backed
-Wayland output in the [performance driver](../../scripts/perf/README.md).
-For X11 UI interaction, start `xvfb-run -a` with inherited `DISPLAY`,
-`WAYLAND_DISPLAY`, and `WAYLAND_SOCKET` cleared so the test uses the private
-X11 server. Verify the window rendered there. On a Wayland desktop without
-Xvfb, a non-rootless `Xwayland :<free display> -geometry 2600x1500` is a
-private X server with no window manager, shown as one window on the desktop:
-run the app or `scripts/run_editor_scene_tests.sh` with `DISPLAY` set to it and
-`WAYLAND_DISPLAY`/`WAYLAND_SOCKET` cleared, and stop that Xwayland process
-afterwards. Use it whenever a test sets the window size: a tiling or
-maximizing compositor ignores `SetWindowSize`. Use the headless runner for
-checks that do not require a window. If graphical isolation is unavailable,
-report the limitation before attempting a shared-desktop launch.
+Windowed sessions open as regular windows on the user's desktop. Use the
+headless runner for checks that do not require a window. A tiling or
+maximizing compositor ignores `SetWindowSize`; a test that needs an exact
+window size can run on a non-rootless `Xwayland :<free display> -geometry
+2600x1500` with `DISPLAY` set to it and `WAYLAND_DISPLAY`/`WAYLAND_SOCKET`
+cleared. Stop that Xwayland process afterwards. For native presentation timing
+on Linux, use the GPU-backed Wayland output in the
+[performance driver](../../scripts/perf/README.md).
 
 ## Stop cleanly
 

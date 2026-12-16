@@ -264,7 +264,7 @@ fn demote_former_avatar(trigger: On<Remove<LocalEmbodiment>>, mut commands: Comm
     //
     // `SceneCamera` is what makes an entity a viewport CANDIDATE: every query that
     // can put a camera on screen filters on it — the explicit viewport reconciler,
-    // `cycle_active_camera` (KeyC), and offscreen capture. Deactivating without
+    // `cycle_active_camera`, and offscreen capture. Deactivating without
     // removing it left the retired camera in that pool forever, so the app
     // accumulated one stale candidate per scene load.
     //

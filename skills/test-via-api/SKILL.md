@@ -471,8 +471,8 @@ never by pixel coordinates:
   window, or scrolled out of view).
 - `SetWindowSize { width, height }` sets the logical window size for a layout
   sweep. A tiling or maximizing compositor keeps its own geometry, so read
-  `window` back and run the sweep on a private display (see
-  [`debug-ui-interactions`](../debug-ui-interactions/SKILL.md#display-and-workspace-handling)).
+  `window` back and run the sweep on an exact-size display (see
+  [`debug-ui-interactions`](../debug-ui-interactions/SKILL.md#display-handling)).
 
 `assets/scenarios/tests/runtime_ui_probe.rhai` is the reference editor scene
 test: it types, chooses an option, checks every refusal and sweeps 1280x720,

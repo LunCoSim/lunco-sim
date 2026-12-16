@@ -563,8 +563,33 @@ impl lunco_api::ApiQueryProvider for InspectBindings {
         use lunco_api_core::api_value;
         let global = world.resource::<InputBindingsSettings>();
         let active = world.resource::<ActiveInputBindings>();
+        // One row per intent bound to single keys, multi-key chords or both.
         let intents = |settings: &InputBindingsSettings| {
-            settings.bindings.iter().map(|(name, keys)| api_value!({"name": name.clone(), "keys": keys.iter().map(|key| format!("{key:?}")).collect::<Vec<_>>() })).collect::<Vec<_>>()
+            let names: std::collections::BTreeSet<&String> = settings
+                .bindings
+                .keys()
+                .chain(settings.key_chords.keys())
+                .collect();
+            names
+                .into_iter()
+                .map(|name| {
+                    let keys: Vec<String> = settings
+                        .bindings
+                        .get(name)
+                        .into_iter()
+                        .flatten()
+                        .map(|key| format!("{key:?}"))
+                        .collect();
+                    let chords: Vec<Vec<String>> = settings
+                        .key_chords
+                        .get(name)
+                        .into_iter()
+                        .flatten()
+                        .map(|chord| chord.iter().map(|key| format!("{key:?}")).collect())
+                        .collect();
+                    api_value!({"name": name.clone(), "keys": keys, "chords": chords})
+                })
+                .collect::<Vec<_>>()
         };
         let bindings = |settings: &InputBindingsSettings| {
             settings.command_bindings.iter().map(|(id, binding)| api_value!({"id": id.clone(), "command": binding.command.clone(), "keys": binding.keys.iter().map(|key| format!("{key:?}")).collect::<Vec<_>>(), "parameters": parameters(binding)})).collect::<Vec<_>>()

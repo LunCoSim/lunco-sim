@@ -1040,16 +1040,23 @@ fn load_startup_scene(world: &mut World, scene_path: String) {
 ///    directory (useful when invoking the binary from the repository root);
 /// 4. the normal asset-root-relative spelling used by packaged launches.
 ///
-/// We do not canonicalize here. The Twin opener should receive the user's
-/// path, including a custom Twin's symlink/layout, and report a precise error
-/// if it does not exist.
+/// A spelling that names no existing file is a `NotFound` error, so the
+/// process exits instead of opening a Twin that cannot mount the scene. We do
+/// not canonicalize here: the Twin opener receives the user's path, including
+/// a custom Twin's symlink/layout.
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_scene_cli_path(input: &str) -> std::io::Result<std::path::PathBuf> {
     use std::path::Path;
 
     let path = Path::new(input);
     if path.is_absolute() {
-        return Ok(path.to_path_buf());
+        if path.is_file() {
+            return Ok(path.to_path_buf());
+        }
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("scene `{input}` is not a file"),
+        ));
     }
 
     if let Ok(cwd) = std::env::current_dir() {
@@ -1066,7 +1073,18 @@ fn resolve_scene_cli_path(input: &str) -> std::io::Result<std::path::PathBuf> {
         }
     }
 
-    Ok(lunco_assets_core::assets_dir_abs()?.join(path))
+    let assets = lunco_assets_core::assets_dir_abs()?;
+    let asset_relative = assets.join(path);
+    if asset_relative.is_file() {
+        return Ok(asset_relative);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        format!(
+            "scene `{input}` is not a file relative to the working directory or the asset root `{}`",
+            assets.display()
+        ),
+    ))
 }
 
 /// Fatal-load ownership for the explicitly requested startup Twin and scene.

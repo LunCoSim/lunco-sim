@@ -11,9 +11,9 @@ pub mod pivot;
 pub mod presented;
 
 pub use commands::{
-    AnimateOrbitCameraDirection, FocusTarget, FollowTarget, MoveAvatarToCamera,
-    PresentSceneCamera, ReleasePivotCamera, ReturnFromOrbit, SetCameraFollow, SetCameraInput,
-    SetCameraLookAt, SetPivotCamera, SetPivotCameraLimits,
+    AnimateOrbitCameraDirection, FocusTarget, FollowTarget, MoveAvatarToCamera, PresentSceneCamera,
+    ReleasePivotCamera, ReturnFromOrbit, SetCameraFollow, SetCameraInput, SetCameraLookAt,
+    SetPivotCamera, SetPivotCameraLimits,
 };
 pub use pivot::{CameraPanInput, PivotCamera, PivotCameraLimits, PivotFlight, PivotView};
 pub use presented::{PivotRigState, PresentedSceneCamera, SceneCameraView};
@@ -718,5 +718,17 @@ pub struct SurfaceRelativeMode;
 pub mod follow_policy;
 
 /// Semantic operator request to advance the active viewport camera.
-#[derive(bevy::prelude::Event)]
-pub struct CycleCamera;
+#[derive(bevy::prelude::Event, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CycleCamera {
+    pub scope: CameraCycleScope,
+}
+
+/// Which cameras one [`CycleCamera`] request steps through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraCycleScope {
+    /// Every window-targeting camera in the scene.
+    World,
+    /// The views of one controlled vehicle: the operator's `follow` camera
+    /// and every camera authored under the `vehicle` prim.
+    Vehicle { vehicle: Entity, follow: Entity },
+}

@@ -253,6 +253,7 @@ fn physical_intent_mask(intent: UserIntent) -> u128 {
         UserIntent::Auxiliary4 => 20,
         UserIntent::SecondaryAction => 21,
         UserIntent::Pan => 22,
+        UserIntent::CycleWorldCamera => 23,
     };
     1_u128 << index
 }
@@ -889,12 +890,12 @@ fn present_local_intents(
     // app-level surface; its local avatar has no controller of its own.
     surfaces: Query<&ActionState<UserIntent>, With<lunco_control_core::LocalIntentSurface>>,
     egui_focus: Option<Res<lunco_control_core::EguiFocus>>,
-    input_focus: Option<Res<bevy::input_focus::InputFocus>>,
+    retained_ui: Option<Res<lunco_control_core::RetainedUiKeyboard>>,
     mut sent: Local<u128>,
     mut commands: Commands,
 ) {
     let captured =
-        lunco_control_core::keyboard_input_captured(egui_focus.as_deref(), input_focus.as_deref());
+        lunco_control_core::keyboard_input_captured(egui_focus.as_deref(), retained_ui.as_deref());
     let mut held = 0;
     let mut names = Vec::new();
     if !captured {
@@ -1507,9 +1508,9 @@ fn drive_from_bindings(
     // doesn't also drive the vessel — see `PhysicalIntentFrame` below. `Option` so a
     // controller-only test app without the workbench still runs (no gate).
     egui_focus: Option<Res<lunco_control_core::EguiFocus>>,
-    // Retained HUI text fields use Bevy's shared focus resource. Keep their
-    // keystrokes out of vessel ports just as we do for egui editors.
-    input_focus: Option<Res<bevy::input_focus::InputFocus>>,
+    // A retained UI text field (or keyboard-navigated control) holds the keys.
+    // Keep its keystrokes out of vessel ports just as we do for egui editors.
+    retained_ui: Option<Res<lunco_control_core::RetainedUiKeyboard>>,
     // Intents forced by `SimulateIntent` — the headless/API/rhai stand-in for keys.
     (sim_intents, presented): (
         Option<Res<SimulatedIntents>>,
@@ -1542,7 +1543,7 @@ fn drive_from_bindings(
     // 0 — so the vessel decelerates to a clean stop rather than latching its last
     // command (as it would if we simply skipped the system).
     let egui_keyboard =
-        lunco_control_core::keyboard_input_captured(egui_focus.as_deref(), input_focus.as_deref());
+        lunco_control_core::keyboard_input_captured(egui_focus.as_deref(), retained_ui.as_deref());
     let sim_intents = sim_intents.as_deref();
     // Query iteration follows ECS storage layout, which can change when
     // unrelated components move entities between archetypes. Reuse this local
@@ -1923,7 +1924,7 @@ fn drive_self_drivers(
     holds: Option<Res<lunco_cosim_core::PortHolds>>,
     diagnostics: Option<Res<lunco_cosim_core::CosimDiagnostics>>,
     egui_focus: Option<Res<lunco_control_core::EguiFocus>>,
-    input_focus: Option<Res<bevy::input_focus::InputFocus>>,
+    retained_ui: Option<Res<lunco_control_core::RetainedUiKeyboard>>,
     (sim_intents, presented): (
         Option<Res<SimulatedIntents>>,
         Option<Res<PresentedLocalIntents>>,
@@ -1932,7 +1933,7 @@ fn drive_self_drivers(
     mut commands: Commands,
 ) {
     let egui_keyboard =
-        lunco_control_core::keyboard_input_captured(egui_focus.as_deref(), input_focus.as_deref());
+        lunco_control_core::keyboard_input_captured(egui_focus.as_deref(), retained_ui.as_deref());
     let sim_intents = sim_intents.as_deref();
     for (entity, intents, binding, ports, local, simulated) in q_self.iter() {
         let presented = presented.as_deref().filter(|_| local).map_or(0, |p| p.0);

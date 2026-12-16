@@ -110,13 +110,14 @@ each level from measured tick p99, not from core count.
 ```text
 window World                                   simulation World
   input, panels, tools --- commands ---------->  admission at a tick boundary
-  panels, interpolation <-- latest snapshot ---  published after FixedLast
+  panels, interpolation <-- tick snapshots ----  one per tick in FixedLast
   acks, events, telemetry <-- bounded queue ---  ordered, never blocks the tick
 ```
 
-**Snapshot.** One immutable `Arc` per completed tick. The window keeps the last
-two and interpolates between them, the same one-interval presentation delay as
-today. Contents:
+**Snapshot.** One immutable `Arc` per completed tick, handed over as the tick
+completes. The window queues them in tick order and eases between consecutive
+ticks, one interval plus its small arrival queue behind the simulation.
+Contents:
 
 - `SimTick`, scene generation, clocks, transport, holds, readiness and faults;
 - f64 position, full-precision rotation and velocities for every moving body,
@@ -126,8 +127,20 @@ today. Contents:
   and wheel visuals);
 - port and Modelica values only for rows the window subscribed to.
 
-State is latest-wins. Acknowledgements, lifecycle edges and telemetry are
-ordered and travel separately. A full queue is reported and never stalls a tick.
+The window presents every tick once, in tick order. Its presentation fixed
+clock advances at the measured arrival rate of simulated time and keeps a
+small queue waiting: one tick, plus the ticks of the longest recent stretch
+without a new one beyond the first, whether the simulation thread delivered
+ticks in clumps or the window's own frame was long (stretches over 0.1 s are
+stalls and are capped). Uneven arrival between the
+two threads then neither repeats a pose nor skips a tick. The clock never
+advances past the ticks that have arrived: with none waiting it eases onto
+the latest tick and waits (an underrun). A backlog longer than 0.1 s of
+arriving ticks plus that margin, after a window stall, is dropped.
+`PresentationWorldStatus` reports updates and steps that waited for a tick
+(`underruns`), ticks dropped (`dropped_ticks`), and the queue that sizes it
+(`waiting_ticks`, `arrival_rate`, `arrival_gap_secs`, `frame_peak_secs`). Acknowledgements,
+lifecycle edges and telemetry are ordered and travel separately. A full queue is reported and never stalls a tick.
 The network `SnapshotMsg` is not this type: it runs at 20 Hz by default, packs
 rotation into 32 bits and omits links, ports and co-simulation state.
 
@@ -398,10 +411,10 @@ the stage that moves it.
    - Easing. The presentation World reuses `bevy_transform_interpolation`,
      as the simulation does for its own render easing. Each mirrored body
      carries `TransformInterpolation`. The presentation fixed clock steps at
-     the simulation tick interval (`SimSnapshot::step_secs`); each fixed step
-     takes the newest snapshot and poses it, the plugin captures the easing
-     endpoints around that step, and its overstep fraction places presented
-     poses between them. The status reports that fraction (`ease_alpha`) and
+     the simulation tick interval (`SimSnapshot::step_secs`) and is steered by
+     the arrival rate; each fixed step takes the next waiting snapshot in tick
+     order and poses it, the plugin captures the easing endpoints around that
+     step, and its overstep fraction places presented poses between them. The status reports that fraction (`ease_alpha`) and
      the bodies with both endpoints (`eased_bodies`).
    - Command routing. `lunco_api::command_route` creates one
      `CommandRoute` end per World; `install_command_route` installs it. The

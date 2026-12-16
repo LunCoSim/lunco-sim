@@ -117,6 +117,7 @@ lunco-camera-core = { path = "../lunco-camera-core" }
 lunco-camera-runtime = { path = "../lunco-camera-runtime" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-exposure-core = { path = "../lunco-exposure-core" }
+lunco-input-core = { path = "../lunco-input-core" }
 lunco-input-ui = { path = "../lunco-input-ui" }
 lunco-doc = { path = "../lunco-doc" }
 lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }

@@ -412,11 +412,60 @@ fn parse_twin_globe_lod_mesh_budget(
     }
 }
 
-/// Read the one explicit startup-scene argument, if present.
-pub fn startup_scene_arg(args: &[String]) -> Option<String> {
-    args.windows(2)
-        .find(|pair| pair[0] == "--scene")
-        .map(|pair| pair[1].clone())
+/// Read the explicit startup scene from `--scene <PATH>` and `--twin <DIR>`.
+///
+/// `--scene` alone is resolved by the startup loader (cwd, then the asset
+/// root). `--twin DIR --scene FILE` names a scene inside that Twin folder, and
+/// `--twin DIR` alone opens the Twin's `[usd] default_scene`. A flag without a
+/// value, an absolute or escaping scene under `--twin`, or a Twin without a
+/// default scene is a command-line error.
+pub fn startup_scene_arg(args: &[String]) -> Result<Option<String>, String> {
+    let value = |flag: &str| -> Result<Option<&String>, String> {
+        match args.iter().position(|arg| arg == flag) {
+            None => Ok(None),
+            Some(index) => args
+                .get(index + 1)
+                .filter(|value| !value.starts_with("--"))
+                .map(Some)
+                .ok_or_else(|| format!("`{flag}` needs a value")),
+        }
+    };
+    let scene = value("--scene")?;
+    let Some(twin) = value("--twin")? else {
+        return Ok(scene.cloned());
+    };
+    let twin = std::path::Path::new(twin);
+    let relative = match scene {
+        Some(scene) => scene.clone(),
+        None => {
+            let manifest_path = twin.join(lunco_twin::MANIFEST_FILENAME);
+            let manifest = lunco_twin::TwinManifest::read(&manifest_path)
+                .map_err(|error| format!("`--twin {}`: {error}", twin.display()))?;
+            manifest
+                .usd
+                .and_then(|usd| usd.default_scene)
+                .ok_or_else(|| {
+                    format!(
+                        "`--twin {}` has no `[usd] default_scene`; pass `--scene <FILE>`",
+                        twin.display()
+                    )
+                })?
+        }
+    };
+    let relative_path = std::path::Path::new(&relative);
+    if relative_path.is_absolute()
+        || relative_path
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(format!(
+            "`--scene {relative}` must be a path inside `--twin {}`",
+            twin.display()
+        ));
+    }
+    Ok(Some(
+        twin.join(relative_path).to_string_lossy().into_owned(),
+    ))
 }
 
 /// Build the production headless simulation app with an optional fixed
@@ -462,7 +511,9 @@ pub fn build_headless_app_with_threads(compute_threads: Option<usize>) -> std::i
     let args: Vec<String> = std::env::args().collect();
     let scene_loading_cli = lunco_workspace::scene_settings::parse_scene_loading_cli(&args)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-    let mut app = build_headless_app_with_scene(compute_threads, startup_scene_arg(&args))?;
+    let startup_scene = startup_scene_arg(&args)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    let mut app = build_headless_app_with_scene(compute_threads, startup_scene)?;
     app.insert_resource(scene_loading_cli);
     Ok(app)
 }

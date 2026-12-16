@@ -18,6 +18,9 @@
   "brake":      ["Space"],
   "release":    ["KeyG"],
   "switch_mode": ["KeyV"],
+  "key_chords": {
+    "cycle_world_camera": [["ShiftLeft", "KeyV"], ["ShiftRight", "KeyV"]]
+  },
   "pause":      ["KeyP"],
   "cancel":     ["Backspace", "Escape"],
   "delete_selection": ["Delete"],

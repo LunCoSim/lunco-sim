@@ -94,8 +94,11 @@ pub enum UserIntent {
     Auxiliary3,
     /// Fourth generic auxiliary actuator channel.
     Auxiliary4,
-    /// Toggles between different control or view modes.
+    /// Steps the window through the controlled vehicle's views (every world
+    /// camera when no vehicle is controlled).
     SwitchMode,
+    /// Steps the window through every world camera.
+    CycleWorldCamera,
     /// Pauses or unpauses the simulation state.
     Pause,
     /// Cancel / back out: release an active control relationship or plain follow.
@@ -132,7 +135,8 @@ impl std::fmt::Display for UserIntent {
             Self::Auxiliary2 => "Auxiliary actuator 2",
             Self::Auxiliary3 => "Auxiliary actuator 3",
             Self::Auxiliary4 => "Auxiliary actuator 4",
-            Self::SwitchMode => "Switch camera mode",
+            Self::SwitchMode => "Cycle vehicle cameras",
+            Self::CycleWorldCamera => "Cycle world cameras",
             Self::Pause => "Pause simulation",
             Self::Cancel => "Cancel current tool",
             Self::DeleteSelection => "Delete selection",
@@ -146,7 +150,7 @@ impl UserIntent {
     pub const CONTEXT_ACTIONS: [Self; 2] = [Self::Action, Self::SecondaryAction];
 
     /// Every semantic intent in stable enum vocabulary order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::MoveForward,
         Self::MoveBackward,
         Self::MoveLeft,
@@ -162,6 +166,7 @@ impl UserIntent {
         Self::Brake,
         Self::Release,
         Self::SwitchMode,
+        Self::CycleWorldCamera,
         Self::Pause,
         Self::Cancel,
         Self::DeleteSelection,
@@ -195,6 +200,7 @@ impl UserIntent {
             Self::Auxiliary3 => "auxiliary_3",
             Self::Auxiliary4 => "auxiliary_4",
             Self::SwitchMode => "switch_mode",
+            Self::CycleWorldCamera => "cycle_world_camera",
             Self::Pause => "pause",
             Self::Cancel => "cancel",
             Self::DeleteSelection => "delete_selection",
@@ -505,6 +511,7 @@ pub fn parse_user_intent(name: &str) -> Option<UserIntent> {
         "auxiliary_3" => Some(UserIntent::Auxiliary3),
         "auxiliary_4" => Some(UserIntent::Auxiliary4),
         "switch_mode" => Some(UserIntent::SwitchMode),
+        "cycle_world_camera" => Some(UserIntent::CycleWorldCamera),
         "pause" => Some(UserIntent::Pause),
         "cancel" => Some(UserIntent::Cancel),
         "delete_selection" => Some(UserIntent::DeleteSelection),
@@ -653,15 +660,28 @@ pub struct EguiFocus {
     pub wants_pointer: bool,
 }
 
+/// Whether a retained (Bevy UI) control owns the keyboard.
+///
+/// Bevy's [`bevy::input_focus::InputFocus`] also lands on a button the user
+/// clicked, and a clicked button must not take the vehicle keys. The retained
+/// UI owner (`lunco-workbench-runtime-ui`) publishes `captured` as: an editable
+/// text field holds focus, or the user moved focus with the keyboard (Bevy's
+/// visible focus indicator). On a host without retained UI nothing writes it
+/// and it stays `false`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetainedUiKeyboard {
+    pub captured: bool,
+}
+
 /// Whether physical keyboard input is currently owned by an editor or retained
-/// UI widget. HUI text fields use Bevy's shared [`bevy::input_focus::InputFocus`]
-/// resource; egui panels publish the explicit [`EguiFocus`] snapshot.
+/// UI widget: egui panels publish [`EguiFocus`], retained UI publishes
+/// [`RetainedUiKeyboard`].
 pub fn keyboard_input_captured(
     egui_focus: Option<&EguiFocus>,
-    retained_ui_focus: Option<&bevy::input_focus::InputFocus>,
+    retained_ui: Option<&RetainedUiKeyboard>,
 ) -> bool {
     egui_focus.is_some_and(|focus| focus.wants_keyboard)
-        || retained_ui_focus.is_some_and(|focus| focus.get().is_some())
+        || retained_ui.is_some_and(|retained| retained.captured)
 }
 
 /// Marks the app-level input surface that resolves the local user's semantic
@@ -731,6 +751,7 @@ impl Plugin for LunCoControlPlugin {
                     .before(leafwing_input_manager::plugin::InputManagerSystem::Unify),
             )
             .init_resource::<EguiFocus>()
+            .init_resource::<RetainedUiKeyboard>()
             .init_resource::<CausalTrace>()
             .init_resource::<SimulationInputOrderAllocator>()
             .add_systems(lunco_core::SceneTeardown, reset_simulation_input_order)
@@ -921,6 +942,7 @@ mod tests {
             ("brake", UserIntent::Brake),
             ("release", UserIntent::Release),
             ("switch_mode", UserIntent::SwitchMode),
+            ("cycle_world_camera", UserIntent::CycleWorldCamera),
             ("pause", UserIntent::Pause),
             ("cancel", UserIntent::Cancel),
             ("delete_selection", UserIntent::DeleteSelection),
@@ -1007,10 +1029,15 @@ mod cancel_intent_tests {
         let egui_focus = EguiFocus::default();
         assert!(!super::keyboard_input_captured(Some(&egui_focus), None));
 
-        let retained_focus = bevy::input_focus::InputFocus::from_entity(Entity::PLACEHOLDER);
+        let clicked_button = super::RetainedUiKeyboard { captured: false };
+        assert!(!super::keyboard_input_captured(
+            Some(&egui_focus),
+            Some(&clicked_button)
+        ));
+        let text_field = super::RetainedUiKeyboard { captured: true };
         assert!(super::keyboard_input_captured(
             Some(&egui_focus),
-            Some(&retained_focus)
+            Some(&text_field)
         ));
 
         let egui_focus = EguiFocus {
