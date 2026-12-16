@@ -69,7 +69,7 @@ def main():
             open_fixture('plain')
             time.sleep(.15)
             verdict('restored(' + map_literal(expected) + ')', 'TWIN INPUT RESTORATION', 3)
-        for name, kind, owner in [('invalid_input', 'input-profile-invalid', 'simulation'), ('duplicate_input', 'input-profile-invalid', 'simulation'), ('invalid_ui', 'runtime-ui-manifest-invalid', 'presentation')]:
+        for name, kind, owner in [('invalid_input', 'input-profile-invalid', 'simulation'), ('wrong_kind_input', 'input-profile-invalid', 'simulation'), ('invalid_ui', 'runtime-ui-manifest-invalid', 'presentation')]:
             open_fixture(name, kind)
             tick = rhai('clock_snapshot().sim_tick')
             time.sleep(.2)

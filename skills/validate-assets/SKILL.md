@@ -185,7 +185,11 @@ Workspace Twin opens tolerate unknown `twin.toml` fields and publish a
 values are ignored and are not retained when the manifest is next saved;
 malformed TOML or invalid values for recognized fields still fail the open.
 `ValidateTwin` remains a resolver-namespace check and does not report these
-manifest warnings in its collision report.
+manifest warnings in its collision report. It does report every `[documents]`
+declaration its owners cannot read (unknown or engine-only role, unsafe path,
+missing file, wrong `kind`) as an error naming the declaration; opening the
+Twin publishes the same problems as one `TWIN_MANIFEST_DOCUMENTS_INVALID`
+Warning. See [declared documents](../../docs/architecture/13-twin-and-workflow.md#declared-documents).
 
 For the active Twin in a running scene, use the live command instead:
 

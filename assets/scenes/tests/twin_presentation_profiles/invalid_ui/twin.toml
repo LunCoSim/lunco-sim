@@ -1,2 +1,5 @@
 name = "presentation-invalid_ui"
 version = "0.1.0"
+
+[documents]
+runtime_ui = "ui.json"

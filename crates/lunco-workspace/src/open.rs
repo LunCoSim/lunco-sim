@@ -50,6 +50,12 @@ pub const TWIN_OPEN_FAILED: &str = "TWIN_OPEN_FAILED";
 /// paths so users can correct or remove configuration this version cannot apply.
 pub const TWIN_MANIFEST_UNKNOWN_FIELDS: &str = "TWIN_MANIFEST_UNKNOWN_FIELDS";
 
+/// Telemetry event published after a Twin opens with `[documents]`
+/// declarations that cannot be admitted: an unknown or engine-only role, an
+/// unsafe or non-JSON path, or a file the Twin does not contain. Each message
+/// names `twin.toml`, the role and the path; the declaration is not read.
+pub const TWIN_MANIFEST_DOCUMENTS_INVALID: &str = "TWIN_MANIFEST_DOCUMENTS_INVALID";
+
 /// Scalar wire value accepted by [`SetTwinSetting`]. The command uses a
 /// generic value enum rather than a field for each preference, so adding a new
 /// Twin setting never changes the Rust command surface.
@@ -258,6 +264,22 @@ fn twin_manifest_unknown_fields(path: &std::path::Path, fields: &[String]) -> Te
             "Opened Twin {} with unsupported twin.toml field(s) ignored: {}. They are not applied and will be removed if the manifest is saved.",
             path.display(),
             fields.join(", ")
+        )),
+        timestamp: 0.0,
+        sim_secs: 0.0,
+        sim_tick: 0,
+    }
+}
+
+fn twin_manifest_documents_invalid(path: &std::path::Path, problems: &[String]) -> TelemetryEvent {
+    TelemetryEvent {
+        name: TWIN_MANIFEST_DOCUMENTS_INVALID.into(),
+        source: 0,
+        severity: Severity::Warning,
+        data: TelemetryValue::String(format!(
+            "Opened Twin {} with document declarations that are not read: {}",
+            path.display(),
+            problems.join("; ")
         )),
         timestamp: 0.0,
         sim_secs: 0.0,
@@ -1225,10 +1247,15 @@ pub fn drain_pending_twin_opens(
                     };
                     let manifest_warnings: Vec<_> = twin
                         .walk()
-                        .filter_map(|opened| {
+                        .flat_map(|opened| {
                             let fields = opened.manifest_unknown_fields();
-                            (!fields.is_empty())
-                                .then(|| twin_manifest_unknown_fields(&opened.root, fields))
+                            let documents = opened.document_declarations();
+                            let unknown = (!fields.is_empty())
+                                .then(|| twin_manifest_unknown_fields(&opened.root, fields));
+                            let invalid = (!documents.problems.is_empty()).then(|| {
+                                twin_manifest_documents_invalid(&opened.root, &documents.problems)
+                            });
+                            unknown.into_iter().chain(invalid)
                         })
                         .collect();
                     if entry.mode == TwinOpenMode::Replace {

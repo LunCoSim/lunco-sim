@@ -180,11 +180,11 @@ selection; it has no Twin policy overrides, tools, timelines, or source sets.
 For application UI contributions, reuse the optional
 `application.asset.lifecycle(event, ctx)` hook. The shared asset layer emits
 JSON-scope loading/changed events after asynchronous reads, including the
-canonical `asset_root_uri` and each JSON record's typed `persisted_result` fact.
-Completed-history records carry identity only, with unit `text` and `error`.
-The application menu policy skips those records before parsing;
-keep that selection in Rhai and the storage classification at the asset/Twin
-owner. Eligible authored records use `parse_json(text)` and return a generic
+canonical `asset_root_uri` and one record per declared document with its
+`role` and `declared` declaration
+([declared documents](../../docs/architecture/13-twin-and-workflow.md#declared-documents)).
+The application menu policy selects the `tutorial_catalog` record, checks its
+`kind`, uses `parse_json(text)` and returns a generic
 `menus` tree. Scene completion is also delivered with the canonical loaded `path` and `root_prim`; return selected declared
 dataset ids in `dataset_text_artifacts` when the scene needs their text. The
 Rust host validates the complete action map, while `DatasetArtifactPlugin`

@@ -1477,9 +1477,9 @@ surfaces, and user-global preferences remain in `settings.json`.
   Contrast. Per-user customization is a typed section in `settings.json`.
 - Semantic actions and command shortcuts are owned by `lunco-input-core` as the typed
   `InputBindingsSettings` section in `<OS config dir>/lunco/settings.json`. The
-  application discovers the authored default document by its
-  `lunco.input-bindings.v1` kind through the runtime asset manifest; it is not
-  compiled into the input contract. The same resolved resource feeds the live
+  application reads the authored default document that `assets/documents.toml`
+  declares for the `input_bindings` role; it is not compiled into the input
+  contract. The same resolved resource feeds the live
   input map, help surfaces, input injection, and Rhai tutorial labels. There is
   no separate `keybinds.toml` registry. The settings default is a valid neutral
   override with no key bindings and the schema-defined `Right` look button. An

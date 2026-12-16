@@ -51,7 +51,7 @@ use bevy_hui::prelude::{
     CompileContextEvent, CompileNodeEvent, FunctionBindings, HtmlFunctions, HtmlNode, HtmlStyle,
     HtmlTemplate, OnUiPress, Tags, TemplateProperties, UiId,
 };
-use lunco_assets_runtime::{JsonAssetContent, JsonAssetScopeChanged};
+use lunco_assets_runtime::JsonAssetScopeChanged;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::AppSceneExt;
 use lunco_exposure_core::{EngineExposures, ExposureValue};
@@ -66,8 +66,6 @@ use lunco_workbench_state::{RuntimeSurfaceLayout, RuntimeSurfaceLayouts};
 use lunco_workspace::{TwinClosed, TwinId, WorkspaceResource};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
-
-const RUNTIME_UI_MANIFEST_KIND: &str = "lunco.runtime-ui-manifest.v1";
 
 lunco_hooks::declare_hook! {
     id: "runtime.ui.recording",
@@ -4303,65 +4301,47 @@ fn admit_runtime_ui_manifest(
         }
     }
     let result = (|| -> Result<Option<RuntimeUiManifest>, String> {
-        let mut selected = None;
-        for asset in &scope.assets {
-            let JsonAssetContent::Source(Ok(text)) = &asset.content else {
-                continue;
-            };
-            // Other JSON domains report their own invalid source. Only this
-            // kind belongs to the runtime-surface owner.
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-                continue;
-            };
-            if value.get("kind").and_then(|v| v.as_str()) != Some(RUNTIME_UI_MANIFEST_KIND) {
-                continue;
-            }
-            let Some(mut manifest) = parse_runtime_ui_manifest(&asset.asset_uri, text)? else {
-                continue;
-            };
-            if selected.is_some() {
+        let Some(document) = scope.document(lunco_twin::DocumentRole::RuntimeUi) else {
+            if scope.twin_id.is_none() {
                 return Err(format!(
-                    "{} contains multiple {RUNTIME_UI_MANIFEST_KIND} documents",
-                    scope.asset_root_uri
+                    "{} declares no {} document",
+                    lunco_twin::ENGINE_DOCUMENTS_FILENAME,
+                    lunco_twin::DocumentRole::RuntimeUi
                 ));
             }
-            for surface in &mut manifest.surfaces {
-                for path in [&mut surface.template, &mut surface.stylesheet] {
-                    if !path.contains("://") {
-                        *path = format!("{}{path}", scope.asset_root_uri);
-                    }
+            return Ok(None);
+        };
+        let text = document.checked_text()?;
+        let mut manifest = parse_runtime_ui_manifest(&document.asset_uri, text)?;
+        for surface in &mut manifest.surfaces {
+            for path in [&mut surface.template, &mut surface.stylesheet] {
+                if !path.contains("://") {
+                    *path = format!("{}{path}", scope.asset_root_uri);
                 }
-                for collection in &mut surface.collections {
-                    if !collection.template.contains("://") {
-                        collection.template =
-                            format!("{}{}", scope.asset_root_uri, collection.template);
-                    }
+            }
+            for collection in &mut surface.collections {
+                if !collection.template.contains("://") {
+                    collection.template =
+                        format!("{}{}", scope.asset_root_uri, collection.template);
                 }
-                if let Some(workspace) = &mut surface.workspace {
-                    for page in &mut workspace.pages {
-                        for path in [&mut page.template, &mut page.stylesheet] {
-                            if !path.contains("://") {
-                                *path = format!("{}{path}", scope.asset_root_uri);
-                            }
+            }
+            if let Some(workspace) = &mut surface.workspace {
+                for page in &mut workspace.pages {
+                    for path in [&mut page.template, &mut page.stylesheet] {
+                        if !path.contains("://") {
+                            *path = format!("{}{path}", scope.asset_root_uri);
                         }
-                        for collection in &mut page.collections {
-                            if !collection.template.contains("://") {
-                                collection.template =
-                                    format!("{}{}", scope.asset_root_uri, collection.template);
-                            }
+                    }
+                    for collection in &mut page.collections {
+                        if !collection.template.contains("://") {
+                            collection.template =
+                                format!("{}{}", scope.asset_root_uri, collection.template);
                         }
                     }
                 }
             }
-            selected = Some(manifest);
         }
-        if scope.twin_id.is_none() && selected.is_none() {
-            return Err(format!(
-                "{} contains no {RUNTIME_UI_MANIFEST_KIND} document",
-                scope.asset_root_uri
-            ));
-        }
-        Ok(selected)
+        Ok(Some(manifest))
     })();
     // The Twin settings check needs the keys this manifest names.
     match &result {
@@ -4532,16 +4512,9 @@ fn sync_runtime_ui_manifest(
     }
 }
 
-fn parse_runtime_ui_manifest(
-    path: &str,
-    source: &str,
-) -> Result<Option<RuntimeUiManifest>, String> {
-    let value = serde_json::from_str::<serde_json::Value>(source)
-        .map_err(|error| format!("{path}: invalid JSON: {error}"))?;
-    if value.get("kind").and_then(serde_json::Value::as_str) != Some(RUNTIME_UI_MANIFEST_KIND) {
-        return Ok(None);
-    }
-    let manifest = serde_json::from_value::<RuntimeUiManifest>(value)
+/// Parse a declared `runtime_ui` document whose `kind` its record checked.
+fn parse_runtime_ui_manifest(path: &str, source: &str) -> Result<RuntimeUiManifest, String> {
+    let manifest = serde_json::from_str::<RuntimeUiManifest>(source)
         .map_err(|error| format!("{path}: invalid runtime UI manifest: {error}"))?;
     manifest
         .validate()
@@ -4550,7 +4523,7 @@ fn parse_runtime_ui_manifest(
     for surface in &mut manifest.surfaces {
         surface.source = path.to_owned();
     }
-    Ok(Some(manifest))
+    Ok(manifest)
 }
 
 /// Attach HUI/Flair only to surfaces that can currently be shown. Runtime
@@ -6740,7 +6713,7 @@ mod tests {
         manifest_state.scopes.insert(
             Some(TwinId::new(41)),
             Ok(Some(RuntimeUiManifest {
-                _kind: RUNTIME_UI_MANIFEST_KIND.to_owned(),
+                _kind: lunco_twin::DocumentRole::RuntimeUi.kind().to_owned(),
                 surfaces: vec![definition],
             })),
         );
@@ -7910,9 +7883,7 @@ mod tests {
     #[test]
     fn workspace_layer_preserves_reserved_application_surfaces() {
         let parse = |text: &str| -> super::RuntimeUiManifest {
-            super::parse_runtime_ui_manifest("test manifest", text)
-                .unwrap()
-                .unwrap()
+            super::parse_runtime_ui_manifest("test manifest", text).unwrap()
         };
         let application = parse(
             r#"{

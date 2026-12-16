@@ -7,9 +7,12 @@ fn catalog() {
       "difficulty":"beginner", "source_asset":"tutorials/probe.rhai"
     }] }`
 }
-fn record(path, persisted_result, text, error) {
-    #{asset_uri: "twin://catalog-probe/" + path,
-      persisted_result: persisted_result, text: text, error: error}
+fn declared_record(role, path, text, error) {
+    #{role: role, declared: "twin.toml [documents] " + role + " = \"" + path + "\"",
+      asset_uri: "twin://catalog-probe/" + path, text: text, error: error}
+}
+fn record(path, text, error) {
+    declared_record("tutorial_catalog", path, text, error)
 }
 fn project(records) {
     invoke_hook("application.asset.lifecycle", ["json_scope_changed", #{
@@ -86,7 +89,7 @@ fn linked_catalog(next) {
     }] }`
 }
 fn on_start(me, ctx) {
-    let source = record("arbitrary-catalog.json", false, catalog(), ());
+    let source = record("arbitrary-catalog.json", catalog(), ());
     let checks = [];
     checks.push(t_true(has_lesson(project([source])),
         "an authored catalog retains its qualified lesson command"));
@@ -100,34 +103,42 @@ fn on_start(me, ctx) {
         && twin_action.visibility == "always",
         "a Twin featured action uses its bound owner and qualified lesson without a Twin ID payload"));
     checks.push(t_true(has_lesson(project([
-        source, record("results/snapshot.json", true, catalog(), ())
-    ])), "persisted results cannot add a second tutorial catalog"));
-    let only_result = project([record("results/snapshot.json", true, catalog(), ())]);
-    checks.push(t_true(only_result.ok && only_result.value.menus.len() == 0,
-        "a result with a catalog marker does not create menus"));
-    let unreadable_result = project([record("results/unreadable.json", true, (), "read rejected")]);
-    checks.push(t_true(unreadable_result.ok && unreadable_result.value.menus.len() == 0,
-        "result read failures remain with their artifact owner"));
-    checks.push(t_true(has_lesson(project([record("results-copy/catalog.json", false, catalog(), ())])),
-        "authored sources with similar directory names remain eligible"));
-    let malformed = project([record("catalog.json", false,
+        source, declared_record("runtime_ui", "ui/surfaces.json", catalog(), ())
+    ])), "a document declared for another role is never read as the tutorial catalog"));
+    let other_role = project([declared_record("input_bindings", "copy.json", catalog(), ())]);
+    checks.push(t_true(other_role.ok && other_role.value.menus.len() == 0,
+        "a Twin without a declared tutorial catalog contributes no menus"));
+    let wrong_kind = project([record("catalog.json", `{ "kind":"lunco.input-bindings.v1" }`, ())]);
+    checks.push(t_true(!wrong_kind.ok
+        && wrong_kind.error.contains("twin.toml [documents] tutorial_catalog = \"catalog.json\"")
+        && wrong_kind.error.contains("lunco.tutorial-catalog.v1"),
+        "a declared catalog of the wrong kind is rejected naming its declaration"));
+    let unreadable = project([record("missing.json", (), "read rejected")]);
+    checks.push(t_true(!unreadable.ok
+        && unreadable.error.contains("tutorial_catalog = \"missing.json\": the file cannot be read"),
+        "an unreadable declared catalog is rejected naming its declaration"));
+    let undeclared = application_project([]);
+    checks.push(t_true(!undeclared.ok
+        && undeclared.error.contains("documents.toml declares no tutorial_catalog document"),
+        "the engine library must declare its tutorial catalog"));
+    let malformed = project([record("catalog.json",
         `{ "kind":"lunco.tutorial-catalog.v1", "tutorials":[{}] }`, ())]);
     checks.push(t_true(!malformed.ok && malformed.error.contains("requires string track"),
         "malformed authored catalogs fail visibly"));
-    let linked = project([record("catalog.json", false, linked_catalog("measure.rhai"), ())]);
+    let linked = project([record("catalog.json", linked_catalog("measure.rhai"), ())]);
     let first = linked.value.menus[0].items[0].children[0].children[0].children[0];
     let path = first.args.params.lesson_path;
     checks.push(t_true(linked.ok && first.label.contains("exercise") && first.label.contains("5 min")
         && path.len() == 2 && path[1].source_asset == "twin://catalog-probe/measure.rhai"
         && path[1].scene_asset == "twin://catalog-probe/yard.usda",
         "catalog metadata and the complete next-lesson path reach the generic launcher"));
-    let missing_next = project([record("catalog.json", false, linked_catalog("missing.rhai"), ())]);
+    let missing_next = project([record("catalog.json", linked_catalog("missing.rhai"), ())]);
     checks.push(t_true(!missing_next.ok && missing_next.error.contains("unknown next tutorial"),
         "an unresolved continuation is rejected visibly"));
-    let cycle = project([record("catalog.json", false, linked_catalog("drive.rhai"), ())]);
+    let cycle = project([record("catalog.json", linked_catalog("drive.rhai"), ())]);
     checks.push(t_true(!cycle.ok && cycle.error.contains("cycle"),
         "a cyclic learning path cannot produce an endless continuation"));
-    let featured = application_project([record("featured.json", false, catalog(), ())]);
+    let featured = application_project([record("featured.json", catalog(), ())]);
     let quick_action = ();
     if featured.ok && featured.value.viewport_actions.len() == 1 {
         quick_action = featured.value.viewport_actions[0];
@@ -141,7 +152,7 @@ fn on_start(me, ctx) {
         && featured.value.menus[0].separator_before
         && quick_action.args.source_asset == "twin://catalog-probe/tutorials/probe.rhai",
         "the explicitly featured catalog entry also supplies a generic welcome action"));
-    let multiple_featured = application_project([record("featured.json", false,
+    let multiple_featured = application_project([record("featured.json",
         `{ "kind":"lunco.tutorial-catalog.v1", "tutorials":[{
           "track":"Probe", "title":"One", "featured":true, "blurb":"One",
           "difficulty":"beginner", "source_asset":"one.rhai" }, {

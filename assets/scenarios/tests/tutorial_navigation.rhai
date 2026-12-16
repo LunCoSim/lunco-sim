@@ -14,8 +14,9 @@ fn on_start(me, ctx) {
     this.twin = query("ReadActiveTwinContract", #{}).twin_id;
     let contribution = invoke_hook("application.asset.lifecycle", ["json_scope_changed", #{
         scope: "twin", twin_id: this.twin.to_string(), twin_display_name: "Navigation test",
-        asset_root_uri: "lunco://", payload: [#{asset_uri: "lunco://tutorials/catalog.json",
-            persisted_result: false, text: ctx.catalog, error: ()}]
+        asset_root_uri: "lunco://", payload: [#{role: "tutorial_catalog",
+            declared: "documents.toml [documents] tutorial_catalog = \"tutorials/catalog.json\"",
+            asset_uri: "lunco://tutorials/catalog.json", text: ctx.catalog, error: ()}]
     }]);
     if !contribution.ok { throw contribution.error; }
     for track in contribution.value.menus[0].items[0].children[0].children {

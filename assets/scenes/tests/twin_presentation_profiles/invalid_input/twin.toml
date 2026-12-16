@@ -1,2 +1,5 @@
 name = "presentation-invalid_input"
 version = "0.1.0"
+
+[documents]
+input_bindings = "input.json"

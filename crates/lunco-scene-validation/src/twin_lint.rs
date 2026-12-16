@@ -92,6 +92,8 @@ pub(crate) struct TwinInspectionInput {
     pub files: Vec<PathBuf>,
     /// The Twin's loadable scenes, validated scene by scene by `ValidateTwin`.
     pub scenes: Vec<PathBuf>,
+    /// The document `twin.toml` declares for the `runtime_ui` role.
+    runtime_ui: Option<PathBuf>,
     modelica_roots: Vec<PathBuf>,
     engine_tools: Vec<NamespaceEntry>,
     pub registry_errors: Vec<String>,
@@ -137,6 +139,13 @@ impl TwinInspectionInput {
                 .into_iter()
                 .map(|error| format!("Twin component registry: {error}")),
         );
+        let documents = twin.document_declarations();
+        registry_errors.extend(documents.problems);
+        let runtime_ui = documents
+            .documents
+            .into_iter()
+            .find(|document| document.role == lunco_twin::DocumentRole::RuntimeUi)
+            .map(|document| PathBuf::from(document.path));
         Self {
             source_name: lunco_assets_core::twin_source::logical_twin_source_identity(twin),
             root: twin.root.clone(),
@@ -151,6 +160,7 @@ impl TwinInspectionInput {
                 .into_iter()
                 .map(|file| file.relative_path.clone())
                 .collect(),
+            runtime_ui,
             modelica_roots: modelica_roots(twin),
             engine_tools,
             registry_errors,
@@ -252,18 +262,24 @@ pub(crate) fn inspect_input(
     }
 
     let mut runtime_ui = Vec::new();
-    for rel in &input.files {
-        if !has_extension(rel, "json") {
-            continue;
-        }
+    if let Some(rel) = &input.runtime_ui {
+        let declared = format!(
+            "{} [documents] {} = \"{}\"",
+            lunco_twin::MANIFEST_FILENAME,
+            lunco_twin::DocumentRole::RuntimeUi,
+            slashed(rel)
+        );
         match read_text(rel) {
-            Ok(text) => runtime_ui.extend(crate::runtime_ui_lint::manifest_facts(
-                &slashed(rel),
-                &text,
-                &input.files,
-                &read_text,
-            )),
-            Err(error) => read_errors.push(format!("{}: {error}", slashed(rel))),
+            Ok(text) => match lunco_twin::DocumentRole::RuntimeUi.check_kind(&declared, &text) {
+                Ok(()) => runtime_ui.extend(crate::runtime_ui_lint::manifest_facts(
+                    &slashed(rel),
+                    &text,
+                    &input.files,
+                    &read_text,
+                )),
+                Err(error) => read_errors.push(error),
+            },
+            Err(error) => read_errors.push(format!("{declared}: {error}")),
         }
     }
 
