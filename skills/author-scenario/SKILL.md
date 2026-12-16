@@ -412,7 +412,7 @@ Twin's scene generation changed.
 | `execution_context()` | read-only owner scope, cycle, phase, clock sample, logical sequence, and event producer stamp |
 | `rand()` / `rand_range(lo,hi)` | **deterministic** RNG (seeded by entity, event producer or cycle sequence, and hook; discrete lifecycle hooks use a sequence-free seed) |
 | `despawn(id)` / `add`/`remove`(id,"Comp",…) | structural. **Spawn:** `cmd("SpawnEntity", #{entry_id, position, producer_id?})` — no generic spawn. Twin Rhai uses its actor identity; actorless Rhai supplies a stable producer id. |
-| `notify(msg)` / `notify_kind(msg,kind)` | HUD notification |
+| `notify(msg)` / `notify_kind(msg,kind)` | HUD notification, also kept in Recent Events (`notification` source) |
 
 JSON appears **only** at the `cmd`/`query` params seam. `get`/`set` are native
 reflect — no JSON round-trip.

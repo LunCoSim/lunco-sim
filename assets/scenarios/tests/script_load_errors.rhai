@@ -1,5 +1,6 @@
 // Twin tool hot reload and script load errors, as one windowed editor scene
-// test.
+// test. The window World serves Recent Events, so each read is a
+// `request_query` answered on a later tick.
 //
 // The Twin around this scene ships a valid tool. The test checks that its load
 // raised nothing, writes a syntax error into it through `SaveSourceText`, and
@@ -20,10 +21,20 @@ fn simulation_dependencies(me, ctx) {
        query_reads: ["ReadRecentEvents", "GetReadiness"], required_inputs: [] }
 }
 
-// Recent Events warnings about the probe file failing to load.
+// Recent Events warnings about the probe file failing to load, or () while
+// the window World has not answered the latest read yet. Each answered read
+// starts the next one, so a phase always sees the newest history.
 fn load_failures() {
+    if this.read == () {
+        this.read = request_query("ReadRecentEvents", #{});
+        return ();
+    }
+    let answer = query_answer(this.read);
+    if answer.status == "pending" { return (); }
+    this.read = ();
+    if answer.ok != true { throw "ReadRecentEvents failed: " + answer; }
     let found = [];
-    for event in query("ReadRecentEvents", #{}).events {
+    for event in answer.data.events {
         if event.message.contains("script.load-failed") && event.message.contains("load_error_probe.rhai") {
             found.push(event.message);
         }
@@ -52,6 +63,7 @@ fn on_start(me, ctx) {
     this.phase = "valid";
     this.checks = [];
     this.waited = 0;
+    this.read = ();
 }
 
 fn finish(failure) {
@@ -70,8 +82,10 @@ fn on_tick(me, ctx) {
     }
     if this.phase == "valid" {
         if this.waited < 120 { return; }
-        this.checks.push(t_true(load_failures().len() == 0,
-            "a valid script raises no load failure: " + load_failures()));
+        let failures = this.load_failures();
+        if failures == () { return; }
+        this.checks.push(t_true(failures.len() == 0,
+            "a valid script raises no load failure: " + failures));
         this.tick = sim_tick();
         save(BROKEN_TEXT);
         this.phase = "broken";
@@ -79,7 +93,8 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == "broken" {
-        let failures = load_failures();
+        let failures = this.load_failures();
+        if failures == () { return; }
         let twin_entry = ();
         for message in failures {
             if message.contains("Script load errors / " + FILE) { twin_entry = message; }

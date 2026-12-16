@@ -510,7 +510,7 @@ You'll use these constantly (the complete table is in
 | `world_pos3(id)` / `world_forward3(id)` / `world_rotation_quat(id)` | native glam `Vec3`/`Quat` pose for hot loops; use `vec3_array`/`quat_array` when producing a wire/report value. |
 | `world_point(id)` / `point3(values, frame)` | read or construct an explicit frame-tagged `point3`; use `point_values`, `point_frame`, `point_delta`, `point_distance`, and `point_offset` for frame-safe position work. |
 | `emit(name, value?)` | fire a `TelemetryEvent` (delivered to `on_event` on the next scenario pass); scalar, array, and map payloads keep their typed structure. |
-| `notify(msg)` / `notify_kind(msg, kind)` | HUD notification (`kind`: `"info"`/`"warn"`/`"error"`). |
+| `notify(msg)` / `notify_kind(msg, kind)` | HUD notification (`kind`: `"info"`/`"warn"`/`"error"`), also kept in Recent Events under the `notification` source. |
 | `list_entities()` | every entity (`#{id,name,type,catalog_id,input_surface,control_bound,celestial_body,pos}`) — identity comes from USD/catalog data; filter/select in-script. |
 
 > **`set` vs `cmd`.** Use `set` to tune a reflected value. When `set`
@@ -603,7 +603,7 @@ Superseded or retired preparations cannot replace a newer report.
 | `rand()` / `rand_range(lo,hi)` / `rand_int(lo,hi)` | f64 / f64 / i64 | **deterministic** RNG — seeded by entity, event producer or cycle sequence, and hook; discrete lifecycle hooks use a stable sequence-free seed |
 | `param(id, key, default)` | any | read a `lunco:param:<key>` attribute from a prim (`custom float lunco:param:wmax = 1.05`); returns `default` if it is absent |
 | `detach_joint(id)` | bool | release an admitted physics joint through its solver-safe lifecycle |
-| `notify(msg)` / `notify_kind(msg, kind)` | () | send a HUD notification; `kind` is `"info"` / `"warn"` / `"error"` |
+| `notify(msg)` / `notify_kind(msg, kind)` | () | send a HUD notification; `kind` is `"info"` / `"warn"` / `"error"`; Recent Events keeps it under the `notification` source |
 
 Reflected world state stays native: `get`/`get_setting` build Rhai values
 straight from reflect, and `set`/`set_setting` write Rhai values straight back,

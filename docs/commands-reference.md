@@ -3485,7 +3485,9 @@ actually call, with the fields the deserializer actually accepts. See the
  The application runtime owns the command observer and headless queue lifecycle;
  optional UI adapters render active toasts. Fired from
  rhai via `notify(msg)` / `notify_kind(msg, kind)` (see the prelude) so a
- scenario can announce each phase without touching Rust.
+ scenario can announce each phase without touching Rust. Each notification
+ is also kept in Recent Events under the `notification` source, at the
+ level of its kind (`error`, `warn`, otherwise `info`).
 
 - *defined in:* `crates/lunco-notifications-core/src/notifications.rs`
 

@@ -10346,6 +10346,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "lunco-core",
+ "lunco-status-core",
 ]
 
 [[package]]
