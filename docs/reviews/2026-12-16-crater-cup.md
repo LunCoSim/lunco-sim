@@ -20,7 +20,7 @@ fade locally so the player can read the vehicle names at the start.
 
 ## Verification
 
-The Windows release build at `6483d1e56` passed all 11
+The Windows release build at `6483d1e56` passed all 13
 [driving and production checks](../../assets/scenarios/tests/crater_cup.rhai) in
 1,861 ticks with `luncosim test --scene scenes/tests/crater_cup.usda --verdict-channel CRATER_CUP`.
 With the scene mounted, `RunScenarioAsset` passed all seven
@@ -29,10 +29,14 @@ including guidance on acquisition and release. The clean worktree ran outside
 OneDrive. The same build held on authored source loading in the original checkout
 ([64237034](https://hyperdrive.lunco.space/r/64237034-9211-4074-98ec-1649d008f5bb)).
 
-The document validation passed with a warning about the scaled
-`/World/Works/SealerColumn` body. The driving test logged up to 15.3 mm
-of overlap between the arm and shuttle
-([a6fd01de](https://hyperdrive.lunco.space/r/a6fd01de-a02e-4dcb-b190-8bb03abd37d6)).
+The press uses a 1.9 m tray pitch and matching travel. The cam slows the
+shuttle near each stop while the level platen loads the raised seal strip
+with 1 mm nominal compression. The test counted 12 alternating loads separated
+by clear travel. Peak registration error was 2.23 mm, peak penetration was
+0.46 mm and first load occurred within 0.076 kg of each 2 kg mark.
+The scene, model and test passed preflight. Scout still logged contact
+warnings on the ground and at the goal header.
+
 All four Comet treads and rims aligned with the axle in the running scene.
 The editor preview showed flat wheels
 ([753e714c](https://hyperdrive.lunco.space/r/753e714c-97b9-41d6-be32-d4e4f6c2dac5)).
