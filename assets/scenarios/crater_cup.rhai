@@ -159,7 +159,7 @@ fn dashboard() {
         "works" => if !this.sunward { "Solar works · Aim the array at the Sun and watch the power plot." }
                    else if !this.running { "Solar works · Start the press to pack 2 kg samples." }
                    else { "Solar works · Watch packed mass rise as the hopper empties." },
-        _ => this.phase + if !this.started { " · Select Scout to collect samples or Comet to race." } else { "" }
+        _ => this.phase + if !this.started { " · Double-click Scout to collect samples or Comet to race." } else { "" }
     };
     if this.mode == "overview" {
         if this.inspection!="" {text=readout(this);actions.push(button("clear","Close info"));}

@@ -2143,11 +2143,12 @@ def Xform "World" (
     {
         double3 lunco:navigation:boundsMin = (-170.0, -20.0, -80.0)
         double3 lunco:navigation:boundsMax = (90.0, 40.0, 80.0)
-        double lunco:navigation:startDistance = 70.0
+        double lunco:navigation:startDistance = 60.0
         double lunco:navigation:minDistance = 3.0
         double lunco:navigation:maxDistance = 320.0
         double lunco:navigation:sendThrottle = 0.6
         double lunco:navigation:arriveRadius = 2.0
+        rel lunco:navigation:focus = </World/Court/GoalLane>
         def Scope "Program" (
             prepend apiSchemas = ["LunCoProgramAPI", "LunCoUiSchemaAPI"]
         )

@@ -1,8 +1,8 @@
 # Crater Cup visual and contact review
 
 The [scene](../../assets/scenes/luncosim/crater_cup.usda) uses metres, with Y
-up. The opening view should show both starting positions, the three samples
-and the route from the press to the landing pad. The nine industrial labels
+up. Plan view starts 60 m from the centre of the collection lane. Both
+vehicles, three samples and both gates fit in the opening view. The nine industrial labels
 fade locally so the player can read the vehicle names at the start.
 
 | Assembly | What to check |
@@ -20,19 +20,20 @@ fade locally so the player can read the vehicle names at the start.
 
 ## Verification
 
-Run the [driving and production gate](../../assets/scenarios/tests/crater_cup.rhai)
-through `luncosim test --scene scenes/tests/crater_cup.usda --verdict-channel CRATER_CUP`.
-In a window with the scene mounted, run the
-[selection gate](../../assets/scenarios/tests/crater_cup_plots.rhai) through
-`RunScenarioAsset`. Check the receiver, panel, sample and Scout in order.
-The checks require real plot data and an active mast camera.
+The Windows release build at `6483d1e56` passed all 11
+[driving and production checks](../../assets/scenarios/tests/crater_cup.rhai) in
+1,861 ticks with `luncosim test --scene scenes/tests/crater_cup.usda --verdict-channel CRATER_CUP`.
+With the scene mounted, `RunScenarioAsset` passed all seven
+[mast and guidance checks](../../assets/scenarios/tests/crater_cup_mast_keys.rhai),
+including guidance on acquisition and release. The clean worktree ran outside
+OneDrive. The same build held on authored source loading in the original checkout
+([64237034](https://hyperdrive.lunco.space/r/64237034-9211-4074-98ec-1649d008f5bb)).
 
 The document validation passed with a warning about the scaled
-`/World/Works/SealerColumn` body. The running press showed up to 13.1 mm
+`/World/Works/SealerColumn` body. The driving test logged up to 15.3 mm
 of overlap between the arm and shuttle
 ([a6fd01de](https://hyperdrive.lunco.space/r/a6fd01de-a02e-4dcb-b190-8bb03abd37d6)).
-The editor showed flat Comet wheels
+All four Comet treads and rims aligned with the axle in the running scene.
+The editor preview showed flat wheels
 ([753e714c](https://hyperdrive.lunco.space/r/753e714c-97b9-41d6-be32-d4e4f6c2dac5)).
-The Windows scenario run stopped before its first tick
-([64237034](https://hyperdrive.lunco.space/r/64237034-9211-4074-98ec-1649d008f5bb)).
-Driving, live selection and hop clearance still need runtime confirmation.
+The full object-picking sequence and landing clearance remain unverified.
