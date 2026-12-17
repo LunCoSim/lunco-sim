@@ -5,7 +5,9 @@
 //! workbench, picking, or scenario policy. Those capabilities are layered by
 //! the application/UI packages.
 
+mod frame_schedules;
 mod physics_presentation;
+pub use frame_schedules::install_frame_schedule_executors;
 mod wheel_support;
 
 use avian3d::prelude::PhysicsPlugins;
@@ -302,6 +304,7 @@ impl Plugin for LunCoSimSimulationPlugin {
                 schedule.set_executor(SingleThreadedExecutor::new());
             });
         }
+        frame_schedules::install_frame_schedule_executors(app);
         wheel_support::install(app);
         // Publish the observed Compute width for clock_snapshot diagnostics.
         // This describes the pool profile; it is not a determinism verdict.

@@ -2009,14 +2009,18 @@ waiting time into simulation catch-up ticks.
 
 ## Frame schedule executors
 
-`lunco-luncosim-ui::frame_schedules` selects Bevy's native
-`SingleThreadedExecutor` for the windowed application's `First`, `PreUpdate`,
-`Update`, `PostUpdate` and `Last` schedules, the presentation-clock
-`InteractionSchedule` and the egui primary context pass. Their systems are
-numerous and short, so worker dispatch costs more than it returns. Declared
-system order, parallel queries, fixed-step schedules, the render world and
-Modelica workers are unchanged, and headless hosts keep their own executors. This is a generic
-execution mechanism with no authored decision, so it needs no Rhai hook.
+`lunco_luncosim_simulation::install_frame_schedule_executors` selects Bevy's
+native `SingleThreadedExecutor` for the `First`, `PreUpdate`, `Update`,
+`PostUpdate` and `Last` schedules and the presentation-clock
+`InteractionSchedule` of every simulation host: the windowed simulation World
+and headless hosts alike. `lunco-luncosim-ui::frame_schedules` calls it for the
+window and adds the egui primary context pass. These schedules hold hundreds of
+short systems, so worker dispatch costs more than it returns. In the simulation
+World the frame work runs between bounded fixed-service slices, so it directly
+limits accelerated rates: Crater Cup at a 4x request went from 3.3–3.5x to 3.7x.
+Declared system order, parallel queries, fixed-step schedules, the render world
+and Modelica workers are unchanged. This is a generic execution mechanism with
+no authored decision, so it needs no Rhai hook.
 
 ## GPU application shutdown
 

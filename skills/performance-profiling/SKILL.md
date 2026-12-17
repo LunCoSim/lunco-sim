@@ -786,10 +786,14 @@ single-thread executor for the surrounding physical commit chain. Attribute
 that outer schedule separately from `PhysicsSchedule` and geometry preparation.
 Keep native parallel queries, Modelica worker pools and authored replay checks
 when comparing executor configurations.
-The windowed application runs `First`, `PreUpdate`, `Update`, `PostUpdate`,
-`Last`, `InteractionSchedule` and `EguiPrimaryContextPass` on the native
-single-thread executor (`lunco-luncosim-ui::frame_schedules`).
-Most of their systems are too short to repay worker dispatch. When a change adds
+Every simulation host, windowed or headless, runs `First`, `PreUpdate`,
+`Update`, `PostUpdate`, `Last` and `InteractionSchedule` on the native
+single-thread executor
+(`lunco_luncosim_simulation::install_frame_schedule_executors`); the window
+adds `EguiPrimaryContextPass` (`lunco-luncosim-ui::frame_schedules`).
+Most of their systems are too short to repay worker dispatch. In the
+simulation World this frame work runs between bounded fixed-service slices, so
+it caps accelerated rates directly. When a change adds
 a long system to one of them, measure its frame cost there and keep heavy work
 in parallel queries or the owning async pool.
 
