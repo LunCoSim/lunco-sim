@@ -13,6 +13,7 @@ def Xform "World" (
     over "Sun"
     {
         double3 xformOp:rotateXYZ = (-38.0, 32.0, 0.0)
+        float inputs:shadow:distance = 240.0
     }
     def Camera "Avatar" (
         prepend references = @lunco://components/cameras/lunar_surface_camera.usda@</LunarSurfaceCamera>
@@ -20,9 +21,9 @@ def Xform "World" (
     )
     {
         uniform bool lunco:avatar = true
-        custom double3 xformOp:translate = (8.0, 11.0, 17.0)
+        custom double3 xformOp:translate = (24.0, 17.0, 24.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        double3 lunco:cameraLookAt = (-39.0, 2.0, -4.0)
+        double3 lunco:cameraLookAt = (-25.0, 1.0, -4.0)
         float focalLength = 15.800000190734863
     }
     def Xform "Court"
@@ -795,7 +796,7 @@ def Xform "World" (
             }
         }
         def Cube "Mast" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             double size = 1.0
@@ -804,6 +805,7 @@ def Xform "World" (
             custom double3 xformOp:scale = (0.18, 1.0, 0.2)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Xform "Turret" (
             prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
@@ -820,7 +822,7 @@ def Xform "World" (
                 float physics:mass = 1.399999976158142
                 float3 physics:diagonalInertia = (0.04500000178813934, 0.10000000149011612, 0.10000000149011612)
                 def Cube "StereoHead" (
-                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                    prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
                 )
                 {
                     double size = 1.0
@@ -829,6 +831,7 @@ def Xform "World" (
                     custom double3 xformOp:scale = (0.87, 0.31, 0.46)
                     color3f[] primvars:displayColor = [(0.6499999761581421, 0.6600000262260437, 0.6299999952316284)]
                     bool physics:collisionEnabled = true
+                    custom rel material:binding = </World/RangeFinishes/Ceramic>
                 }
                 def Cube "LensL"
                 {
@@ -837,6 +840,7 @@ def Xform "World" (
                     uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
                     custom double3 xformOp:scale = (0.19, 0.17, 0.07)
                     color3f[] primvars:displayColor = [(0.06499999761581421, 0.0949999988079071, 0.15000000596046448)]
+                    custom bool physics:collisionEnabled = false
                 }
                 def Cube "LensR"
                 {
@@ -845,6 +849,7 @@ def Xform "World" (
                     uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
                     custom double3 xformOp:scale = (0.19, 0.17, 0.07)
                     color3f[] primvars:displayColor = [(0.06499999761581421, 0.0949999988079071, 0.15000000596046448)]
+                    custom bool physics:collisionEnabled = false
                 }
                 def Camera "MastCam" (
                     prepend references = @lunco://components/cameras/rover_front_camera.usda@</FrontCamera>
@@ -855,7 +860,9 @@ def Xform "World" (
                     float exposure:fStop = 16.0
                     float exposure:time = 0.00390625
                 }
-                def Cylinder "Optics0"
+                def Cylinder "Optics0" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
                 {
                     custom double3 xformOp:translate = (-0.24, 0.0, -0.28)
                     uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -863,8 +870,12 @@ def Xform "World" (
                     double height = 0.13
                     uniform token axis = "Z"
                     color3f[] primvars:displayColor = [(0.04699999839067459, 0.052000001072883606, 0.0560000017285347)]
+                    custom bool physics:collisionEnabled = false
+                    custom rel material:binding = </World/RangeFinishes/Graphite>
                 }
-                def Cylinder "Optics2"
+                def Cylinder "Optics2" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
                 {
                     custom double3 xformOp:translate = (0.24, 0.0, -0.28)
                     uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -872,9 +883,13 @@ def Xform "World" (
                     double height = 0.13
                     uniform token axis = "Z"
                     color3f[] primvars:displayColor = [(0.04699999839067459, 0.052000001072883606, 0.0560000017285347)]
+                    custom bool physics:collisionEnabled = false
+                    custom rel material:binding = </World/RangeFinishes/Graphite>
                 }
             }
-            def Cylinder "YawBearing"
+            def Cylinder "YawBearing" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.0, -0.28, 0.0)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -882,16 +897,24 @@ def Xform "World" (
                 double height = 0.34
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Graphite>
             }
-            def Cube "Fork0"
+            def Cube "Fork0" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 double size = 1.0
                 custom double3 xformOp:translate = (-0.48, -0.12, 0.0)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
                 custom double3 xformOp:scale = (0.055, 0.31, 0.16)
                 color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Trunnion0"
+            def Cylinder "Trunnion0" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.46, 0.0, 0.0)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -899,16 +922,24 @@ def Xform "World" (
                 double height = 0.13
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.699999988079071, 0.4099999964237213, 0.10999999940395355)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cube "Fork2"
+            def Cube "Fork2" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 double size = 1.0
                 custom double3 xformOp:translate = (0.48, -0.12, 0.0)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
                 custom double3 xformOp:scale = (0.055, 0.31, 0.16)
                 color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Trunnion2"
+            def Cylinder "Trunnion2" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.46, 0.0, 0.0)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -916,14 +947,20 @@ def Xform "World" (
                 double height = 0.13
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.699999988079071, 0.4099999964237213, 0.10999999940395355)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cube "Bridge"
+            def Cube "Bridge" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 double size = 1.0
                 custom double3 xformOp:translate = (0.0, -0.27, 0.0)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
                 custom double3 xformOp:scale = (0.99, 0.11, 0.18)
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
         }
         def PhysicsRevoluteJoint "PanJoint"
@@ -948,7 +985,9 @@ def Xform "World" (
             color3f[] primvars:displayColor = [(0.02500000037252903, 0.7699999809265137, 0.8700000047683716)]
             bool physics:collisionEnabled = true
         }
-        def Mesh "InstrumentDeck"
+        def Mesh "InstrumentDeck" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             point3f[] points = [(-0.8500000238418579, 0.14000000059604645, -1.5700000524520874), (0.8500000238418579, 0.14000000059604645, -1.5700000524520874), (0.6800000071525574, 0.3199999928474426, -1.5700000524520874), (-0.6800000071525574, 0.3199999928474426, -1.5700000524520874), (-0.9100000262260437, 0.14000000059604645, -0.8799999952316284), (0.9100000262260437, 0.14000000059604645, -0.8799999952316284), (0.6800000071525574, 0.6000000238418579, -0.8799999952316284), (-0.6800000071525574, 0.6000000238418579, -0.8799999952316284), (-0.8799999952316284, 0.14000000059604645, 0.9599999785423279), (0.8799999952316284, 0.14000000059604645, 0.9599999785423279), (0.7200000286102295, 0.6200000047683716, 0.9599999785423279), (-0.7200000286102295, 0.6200000047683716, 0.9599999785423279), (-0.7599999904632568, 0.14000000059604645, 1.4700000286102295), (0.7599999904632568, 0.14000000059604645, 1.4700000286102295), (0.6200000047683716, 0.3400000035762787, 1.4700000286102295), (-0.6200000047683716, 0.3400000035762787, 1.4700000286102295)]
             int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
@@ -956,62 +995,89 @@ def Xform "World" (
             uniform bool doubleSided = true
             uniform token subdivisionScheme = "none"
             color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
-        def Cube "SidePodL"
+        def Cube "SidePodL" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (-0.93, 0.27, 0.17)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.17, 0.22, 2.25)
             color3f[] primvars:displayColor = [(0.02500000037252903, 0.7699999809265137, 0.8700000047683716)]
+            bool physics:collisionEnabled = true
         }
-        def Cube "SidePodR"
+        def Cube "SidePodR" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.93, 0.27, 0.17)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.17, 0.22, 2.25)
             color3f[] primvars:displayColor = [(0.02500000037252903, 0.7699999809265137, 0.8700000047683716)]
+            bool physics:collisionEnabled = true
         }
-        def Cube "RoofPanel"
+        def Cube "RoofPanel" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.0, 0.64, 0.78)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.21, 0.055, 0.73)
             color3f[] primvars:displayColor = [(0.03700000047683716, 0.0949999988079071, 0.20000000298023224)]
+            bool physics:collisionEnabled = true
         }
-        def Cube "CellBus0"
+        def Cube "CellBus0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (-0.42000000000000004, 0.67, 0.78)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.014, 0.008, 0.7)
             color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "CellBus1"
+        def Cube "CellBus1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (-0.14, 0.67, 0.78)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.014, 0.008, 0.7)
             color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "CellBus2"
+        def Cube "CellBus2" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.14, 0.67, 0.78)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.014, 0.008, 0.7)
             color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "CellBus3"
+        def Cube "CellBus3" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.42000000000000004, 0.67, 0.78)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.014, 0.008, 0.7)
             color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Xform "Callsign" (
             prepend apiSchemas = ["LunCoBillboardAPI"]
@@ -1194,6 +1260,30 @@ def Xform "World" (
             custom double3 xformOp:translate = (0.0, -0.4, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.13, 1.16, 0.9)
+            over "Carbon"
+            {
+                custom bool physics:collisionEnabled = false
+            }
+            over "White"
+            {
+                custom bool physics:collisionEnabled = false
+            }
+            over "Glass"
+            {
+                custom bool physics:collisionEnabled = false
+            }
+            over "FasciaWhite"
+            {
+                custom bool physics:collisionEnabled = false
+            }
+            over "FasciaCarbon"
+            {
+                custom bool physics:collisionEnabled = false
+            }
+            over "FasciaLamp"
+            {
+                custom bool physics:collisionEnabled = false
+            }
         }
         def Cube "CabinImpact" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -1217,6 +1307,7 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.54, 0.048, 0.045)
             color3f[] primvars:displayColor = [(1.0, 0.023000000044703484, 0.00800000037997961)]
             bool lunco:surface:unlit = true
+            custom bool physics:collisionEnabled = false
         }
         over "Headlight_L"
         {
@@ -1763,85 +1854,125 @@ def Xform "World" (
                 }
             }
         }
-        def Cube "RearValance"
+        def Cube "RearValance" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.0, -0.33, 2.035)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.62, 0.47, 0.07)
             color3f[] primvars:displayColor = [(0.06499999761581421, 0.0949999988079071, 0.15000000596046448)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
-        def Cube "RearLouvre0"
+        def Cube "RearLouvre0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.0, -0.17, 2.08)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.44, 0.035, 0.045)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "RearLouvre1"
+        def Cube "RearLouvre1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.0, -0.27, 2.08)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.44, 0.035, 0.045)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "RearLouvre2"
+        def Cube "RearLouvre2" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.0, -0.37, 2.08)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.44, 0.035, 0.045)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "RearBlade"
+        def Cube "RearBlade" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.0, -0.49, 2.05)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.81, 0.066, 0.2)
             color3f[] primvars:displayColor = [(0.06499999761581421, 0.0949999988079071, 0.15000000596046448)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
-        def Cube "DiffuserFin0"
+        def Cube "DiffuserFin0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (-0.66, -0.52, 2.02)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.042, 0.12, 0.25)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
-        def Cube "DiffuserFin1"
+        def Cube "DiffuserFin1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (-0.33, -0.52, 2.02)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.042, 0.12, 0.25)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
-        def Cube "DiffuserFin2"
+        def Cube "DiffuserFin2" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.0, -0.52, 2.02)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.042, 0.12, 0.25)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
-        def Cube "DiffuserFin3"
+        def Cube "DiffuserFin3" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.33, -0.52, 2.02)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.042, 0.12, 0.25)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
-        def Cube "DiffuserFin4"
+        def Cube "DiffuserFin4" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (0.66, -0.52, 2.02)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (0.042, 0.12, 0.25)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Camera "QuarterCam" (
             prepend references = @lunco://components/cameras/visual_review_camera.usda@</VisualReviewCamera>
@@ -2149,7 +2280,7 @@ def Xform "World" (
                 rel lunco:telemetry:target = </World/Works/PackingLine>
             }
             def Cylinder "Sieve" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-3.65, 3.2, 0.65)
@@ -2159,9 +2290,10 @@ def Xform "World" (
                 double height = 0.98
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Ceramic>
             }
             def Cylinder "SieveRim" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-3.65, 3.72, 0.65)
@@ -2171,6 +2303,7 @@ def Xform "World" (
                 double height = 0.15
                 color3f[] primvars:displayColor = [(0.05299999937415123, 0.3799999952316284, 0.4099999964237213)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Mesh "WeighHopper" (
                 prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
@@ -2197,7 +2330,7 @@ def Xform "World" (
                 bool physics:collisionEnabled = true
             }
             def Cylinder "Mixer" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-1.04, 1.68, 0.65)
@@ -2207,9 +2340,10 @@ def Xform "World" (
                 double height = 1.82
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cube "MixerFoot" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 double size = 1.0
@@ -2218,9 +2352,10 @@ def Xform "World" (
                 custom double3 xformOp:scale = (1.4, 0.85, 1.47)
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Graphite>
             }
             def Cylinder "DrumBand0" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-1.04, 1.68, -0.20999999999999996)
@@ -2230,9 +2365,10 @@ def Xform "World" (
                 double height = 0.14
                 color3f[] primvars:displayColor = [(0.05299999937415123, 0.3799999952316284, 0.4099999964237213)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cylinder "DrumBand1" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-1.04, 1.68, 1.51)
@@ -2242,6 +2378,7 @@ def Xform "World" (
                 double height = 0.14
                 color3f[] primvars:displayColor = [(0.05299999937415123, 0.3799999952316284, 0.4099999964237213)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cube "Foundation" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -2255,7 +2392,7 @@ def Xform "World" (
                 bool physics:collisionEnabled = true
             }
             def Cube "RollerBed" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 double size = 1.0
@@ -2264,6 +2401,7 @@ def Xform "World" (
                 custom double3 xformOp:scale = (5.2, 0.23, 1.4)
                 color3f[] primvars:displayColor = [(0.06499999761581421, 0.0949999988079071, 0.15000000596046448)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Graphite>
             }
             def Cube "Rail0" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -2287,7 +2425,9 @@ def Xform "World" (
                 color3f[] primvars:displayColor = [(0.05299999937415123, 0.3799999952316284, 0.4099999964237213)]
                 bool physics:collisionEnabled = true
             }
-            def Cylinder "Roller0"
+            def Cylinder "Roller0" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.09, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2295,8 +2435,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.9800000190734863, 0.5199999809265137, 0.054999999701976776)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller1"
+            def Cylinder "Roller1" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.28, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2304,8 +2447,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller2"
+            def Cylinder "Roller2" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.65, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2313,8 +2459,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller3"
+            def Cylinder "Roller3" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (1.0199999999999998, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2322,8 +2471,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.9800000190734863, 0.5199999809265137, 0.054999999701976776)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller4"
+            def Cylinder "Roller4" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (1.39, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2331,8 +2483,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller5"
+            def Cylinder "Roller5" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (1.76, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2340,8 +2495,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller6"
+            def Cylinder "Roller6" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (2.13, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2349,8 +2507,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.9800000190734863, 0.5199999809265137, 0.054999999701976776)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller7"
+            def Cylinder "Roller7" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (2.5, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2358,8 +2519,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller8"
+            def Cylinder "Roller8" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (2.87, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2367,8 +2531,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller9"
+            def Cylinder "Roller9" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (3.24, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2376,8 +2543,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.9800000190734863, 0.5199999809265137, 0.054999999701976776)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller10"
+            def Cylinder "Roller10" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (3.6100000000000003, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2385,8 +2555,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller11"
+            def Cylinder "Roller11" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (3.9800000000000004, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2394,8 +2567,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller12"
+            def Cylinder "Roller12" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (4.35, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2403,8 +2579,11 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.9800000190734863, 0.5199999809265137, 0.054999999701976776)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Roller13"
+            def Cylinder "Roller13" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (4.72, 1.18, 1.08)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -2412,6 +2591,7 @@ def Xform "World" (
                 double radius = 0.105
                 double height = 1.21
                 color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Xform "Callsign" (
                 prepend apiSchemas = ["LunCoBillboardAPI"]
@@ -2973,6 +3153,36 @@ def Xform "World" (
             custom double3 xformOp:rotateXYZ = (0.0, -315.0, 0.0)
             custom double3 xformOp:scale = (0.57, 0.014, 0.11)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
+        }
+        def Cube "AimCross" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1.0
+            custom double3 xformOp:translate = (0.0, 0.071, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            custom double3 xformOp:scale = (1.6, 0.006, 0.1)
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
+        }
+        def Cube "AimNorth" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1.0
+            custom double3 xformOp:translate = (0.0, 0.071, -0.425)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            custom double3 xformOp:scale = (0.1, 0.006, 0.75)
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
+        }
+        def Cube "AimSouth" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1.0
+            custom double3 xformOp:translate = (0.0, 0.071, 0.425)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            custom double3 xformOp:scale = (0.1, 0.006, 0.75)
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
     }
     def Xform "HopperLander" (
@@ -3926,18 +4136,19 @@ def Xform "World" (
         custom double3 xformOp:translate = (-32.65, 0.0, -51.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         def Cube "PumpFoot" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             double size = 1.0
-            custom double3 xformOp:translate = (0.0, 0.12, 0.0)
+            custom double3 xformOp:translate = (0.0, 0.154, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-            custom double3 xformOp:scale = (0.85, 0.24, 1.34)
+            custom double3 xformOp:scale = (0.85, 0.172, 1.34)
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Cube "Manifold" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             double size = 1.0
@@ -3946,8 +4157,11 @@ def Xform "World" (
             custom double3 xformOp:scale = (0.52, 1.05, 0.78)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
-        def Cylinder "DryBreak"
+        def Cylinder "DryBreak" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             custom double3 xformOp:translate = (0.52, 0.93, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -3955,6 +4169,7 @@ def Xform "World" (
             double height = 0.93
             uniform token axis = "X"
             color3f[] primvars:displayColor = [(0.04699999839067459, 0.052000001072883606, 0.0560000017285347)]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Xform "LoadingArm"
         {
@@ -4027,7 +4242,7 @@ def Xform "World" (
             bool physics:collisionEnabled = true
         }
         def Mesh "Feeder" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             point3f[] points = [(0.21870000660419464, 1.3600000143051147, 0.07109999656677246), (0.13519999384880066, 1.3600000143051147, 0.18610000610351563), (0.0, 1.3600000143051147, 0.23000000417232513), (-0.13519999384880066, 1.3600000143051147, 0.18610000610351563), (-0.21870000660419464, 1.3600000143051147, 0.07109999656677246), (-0.21870000660419464, 1.3600000143051147, -0.07109999656677246), (-0.13519999384880066, 1.3600000143051147, -0.18610000610351563), (0.0, 1.3600000143051147, -0.23000000417232513), (0.13519999384880066, 1.3600000143051147, -0.18610000610351563), (0.21870000660419464, 1.3600000143051147, -0.07109999656677246), (0.8560000061988831, 2.1500000953674316, 0.2874000072479248), (0.5289999842643738, 2.1500000953674316, 0.7523999810218811), (0.0, 2.1500000953674316, 0.9300000071525574), (-0.5289999842643738, 2.1500000953674316, 0.7523999810218811), (-0.8560000061988831, 2.1500000953674316, 0.2874000072479248), (-0.8560000061988831, 2.1500000953674316, -0.2874000072479248), (-0.5289999842643738, 2.1500000953674316, -0.7523999810218811), (0.0, 2.1500000953674316, -0.9300000071525574), (0.5289999842643738, 2.1500000953674316, -0.7523999810218811), (0.8560000061988831, 2.1500000953674316, -0.2874000072479248), (0.8845000267028809, 2.75, 0.299699991941452), (0.5465999841690063, 2.75, 0.7846999764442444), (0.0, 2.75, 0.9700000286102295), (-0.5465999841690063, 2.75, 0.7846999764442444), (-0.8845000267028809, 2.75, 0.299699991941452), (-0.8845000267028809, 2.75, -0.299699991941452), (-0.5465999841690063, 2.75, -0.7846999764442444), (0.0, 2.75, -0.9700000286102295), (0.5465999841690063, 2.75, -0.7846999764442444), (0.8845000267028809, 2.75, -0.299699991941452)]
@@ -4037,8 +4252,11 @@ def Xform "World" (
             uniform bool doubleSided = true
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
-        def Cylinder "Auger"
+        def Cylinder "Auger" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             custom double3 xformOp:translate = (1.325, 1.9900000000000002, 0.37)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
@@ -4047,8 +4265,11 @@ def Xform "World" (
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
             custom double3 xformOp:rotateXYZ = (14.843039300705831, 0.0, -71.62993878185483)
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cylinder "Spout"
+        def Cylinder "Spout" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             custom double3 xformOp:translate = (2.65, 2.15, 0.74)
             uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4056,9 +4277,10 @@ def Xform "World" (
             double height = 0.61
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.04699999839067459, 0.052000001072883606, 0.0560000017285347)]
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Cylinder "Reservoir" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 0.68, 1.92)
@@ -4068,6 +4290,7 @@ def Xform "World" (
             uniform token axis = "X"
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
         def Mesh "Stockpile"
         {
@@ -4077,6 +4300,48 @@ def Xform "World" (
             uniform token subdivisionScheme = "none"
             uniform bool doubleSided = true
             color3f[] primvars:displayColor = [(0.25, 0.23600000143051147, 0.2199999988079071)]
+        }
+        def Cube "CradleL" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1.0
+            custom double3 xformOp:translate = (-0.48, 0.09, 1.92)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            custom double3 xformOp:scale = (0.16, 0.18, 0.92)
+            custom rel material:binding = </World/RangeFinishes/Graphite>
+        }
+        def Cube "CradleR" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1.0
+            custom double3 xformOp:translate = (0.48, 0.09, 1.92)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            custom double3 xformOp:scale = (0.16, 0.18, 0.92)
+            custom rel material:binding = </World/RangeFinishes/Graphite>
+        }
+        def Cylinder "BandL" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            double radius = 0.642
+            double height = 0.086
+            custom double3 xformOp:translate = (-0.48, 0.68, 1.92)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
+        }
+        def Cylinder "BandR" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            double radius = 0.642
+            double height = 0.086
+            custom double3 xformOp:translate = (0.48, 0.68, 1.92)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
     }
     def Camera "PadCam" (
@@ -4089,7 +4354,7 @@ def Xform "World" (
     }
     def Xform "Ejecta"
     {
-        custom double3 xformOp:translate = (62.0, 0.0, 24.0)
+        custom double3 xformOp:translate = (56.0, 0.0, -27.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         def Mesh "SecondaryCraters" (
             prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
@@ -4247,7 +4512,7 @@ def Xform "World" (
             bool lunco:billboard = true
             string lunco:billboard:text = "{label}"
             float lunco:billboard:offsetY = 0.0
-            float lunco:billboard:fadeEnd = 110.0
+            float lunco:billboard:fadeEnd = 48.0
             custom string ui:displayName = "Auger · ice miner"
         }
         over "Chassis"
@@ -4270,7 +4535,7 @@ def Xform "World" (
             custom double inputs:mass
             double inputs:mass.connect = </World/RelayPlant.outputs:mine_module_kg>
             def Cube "Floor" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 double size = 1.0
@@ -4279,6 +4544,7 @@ def Xform "World" (
                 custom double3 xformOp:scale = (1.58, 0.12, 1.78)
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cube "Coaming0" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -4293,7 +4559,7 @@ def Xform "World" (
                 bool physics:collisionEnabled = true
             }
             def Cube "Gate0" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 double size = 1.0
@@ -4302,6 +4568,7 @@ def Xform "World" (
                 custom double3 xformOp:scale = (1.65, 0.49, 0.06)
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cube "Coaming2" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -4316,7 +4583,7 @@ def Xform "World" (
                 bool physics:collisionEnabled = true
             }
             def Cube "Gate2" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 double size = 1.0
@@ -4325,6 +4592,7 @@ def Xform "World" (
                 custom double3 xformOp:scale = (1.65, 0.49, 0.06)
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Mesh "Material" (
                 prepend apiSchemas = ["MaterialBindingAPI"]
@@ -4341,8 +4609,11 @@ def Xform "World" (
                 custom rel material:binding = </World/CargoRegolith>
                 custom double inputs:scale_y
                 double inputs:scale_y.connect = </World/RelayPlant.outputs:fill_scale>
+                custom bool physics:collisionEnabled = false
             }
-            def Cylinder "Boom0"
+            def Cylinder "Boom0" (
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.62, 0.36, -1.23)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
@@ -4351,8 +4622,12 @@ def Xform "World" (
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
                 custom double3 xformOp:rotateXYZ = (-67.57413807864822, 0.0, -180.0)
+                bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Boom2"
+            def Cylinder "Boom2" (
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.62, 0.36, -1.23)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
@@ -4361,9 +4636,11 @@ def Xform "World" (
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
                 custom double3 xformOp:rotateXYZ = (-67.57413807864822, 0.0, -180.0)
+                bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cylinder "CuttingDrum" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (0.0, 0.1, -1.86)
@@ -4373,8 +4650,11 @@ def Xform "World" (
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.75, 0.4300000071525574, 0.10499999672174454)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Graphite>
             }
-            def Cylinder "CuttingDisc0"
+            def Cylinder "CuttingDisc0" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.62, 0.1, -1.86)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4382,8 +4662,12 @@ def Xform "World" (
                 double height = 0.055
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "CuttingDisc1"
+            def Cylinder "CuttingDisc1" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.41500000000000004, 0.1, -1.86)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4391,8 +4675,12 @@ def Xform "World" (
                 double height = 0.055
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "CuttingDisc2"
+            def Cylinder "CuttingDisc2" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.21000000000000002, 0.1, -1.86)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4400,8 +4688,12 @@ def Xform "World" (
                 double height = 0.055
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "CuttingDisc3"
+            def Cylinder "CuttingDisc3" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.0050000000000000044, 0.1, -1.86)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4409,8 +4701,12 @@ def Xform "World" (
                 double height = 0.055
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "CuttingDisc4"
+            def Cylinder "CuttingDisc4" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.19999999999999996, 0.1, -1.86)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4418,8 +4714,12 @@ def Xform "World" (
                 double height = 0.055
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "CuttingDisc5"
+            def Cylinder "CuttingDisc5" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.4049999999999999, 0.1, -1.86)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4427,8 +4727,12 @@ def Xform "World" (
                 double height = 0.055
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "CuttingDisc6"
+            def Cylinder "CuttingDisc6" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.61, 0.1, -1.86)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4436,8 +4740,12 @@ def Xform "World" (
                 double height = 0.055
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "ReturnLink0"
+            def Cylinder "ReturnLink0" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.62, 0.53, -1.005)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
@@ -4446,8 +4754,12 @@ def Xform "World" (
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.699999988079071, 0.4099999964237213, 0.10999999940395355)]
                 custom double3 xformOp:rotateXYZ = (-63.61288545433241, 0.0, -180.0)
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "ReturnLink2"
+            def Cylinder "ReturnLink2" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.62, 0.53, -1.005)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
@@ -4456,6 +4768,8 @@ def Xform "World" (
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.699999988079071, 0.4099999964237213, 0.10999999940395355)]
                 custom double3 xformOp:rotateXYZ = (-63.61288545433241, 0.0, -180.0)
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
         }
         def PhysicsFixedJoint "PayloadMount"
@@ -4498,7 +4812,7 @@ def Xform "World" (
             bool lunco:billboard = true
             string lunco:billboard:text = "{label}"
             float lunco:billboard:offsetY = 0.0
-            float lunco:billboard:fadeEnd = 110.0
+            float lunco:billboard:fadeEnd = 48.0
             custom string ui:displayName = "Mule · tailings"
         }
         over "Chassis"
@@ -4521,7 +4835,7 @@ def Xform "World" (
             custom double inputs:mass
             double inputs:mass.connect = </World/RelayPlant.outputs:tail_module_kg>
             def Cube "Floor" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 double size = 1.0
@@ -4530,6 +4844,7 @@ def Xform "World" (
                 custom double3 xformOp:scale = (1.58, 0.12, 1.78)
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cube "Coaming0" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -4544,7 +4859,7 @@ def Xform "World" (
                 bool physics:collisionEnabled = true
             }
             def Cube "Gate0" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 double size = 1.0
@@ -4553,6 +4868,7 @@ def Xform "World" (
                 custom double3 xformOp:scale = (1.65, 0.49, 0.06)
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cube "Coaming2" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -4567,7 +4883,7 @@ def Xform "World" (
                 bool physics:collisionEnabled = true
             }
             def Cube "Gate2" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 double size = 1.0
@@ -4576,6 +4892,7 @@ def Xform "World" (
                 custom double3 xformOp:scale = (1.65, 0.49, 0.06)
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Mesh "Material" (
                 prepend apiSchemas = ["MaterialBindingAPI"]
@@ -4592,8 +4909,11 @@ def Xform "World" (
                 custom rel material:binding = </World/CargoRegolith>
                 custom double inputs:scale_y
                 double inputs:scale_y.connect = </World/RelayPlant.outputs:tail_fill>
+                custom bool physics:collisionEnabled = false
             }
-            def Cylinder "Lift0"
+            def Cylinder "Lift0" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.62, 0.485, -0.05499999999999999)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
@@ -4602,8 +4922,12 @@ def Xform "World" (
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
                 custom double3 xformOp:rotateXYZ = (69.29678391168504, 0.0, 5.572197803963802)
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
-            def Cylinder "Lift2"
+            def Cylinder "Lift2" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.62, 0.485, -0.05499999999999999)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
@@ -4612,6 +4936,8 @@ def Xform "World" (
                 uniform token axis = "Y"
                 color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
                 custom double3 xformOp:rotateXYZ = (69.29678391168504, 0.0, -5.572197803963802)
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
         }
         def PhysicsFixedJoint "PayloadMount"
@@ -4654,7 +4980,7 @@ def Xform "World" (
             bool lunco:billboard = true
             string lunco:billboard:text = "{label}"
             float lunco:billboard:offsetY = 0.0
-            float lunco:billboard:fadeEnd = 110.0
+            float lunco:billboard:fadeEnd = 48.0
             custom string ui:displayName = "Dewar · H₂ / O₂"
         }
         over "Chassis"
@@ -4685,7 +5011,7 @@ def Xform "World" (
             custom double inputs:inertia_zz
             double inputs:inertia_zz.connect = </World/RelayPlant.outputs:module_iz>
             def Cylinder "Vessel0" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-0.46, 0.74, 0.0)
@@ -4695,9 +5021,10 @@ def Xform "World" (
                 uniform token axis = "Z"
                 color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Ceramic>
             }
             def Sphere "Head00" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-0.46, 0.74, -0.96)
@@ -4706,8 +5033,11 @@ def Xform "World" (
                 custom double3 xformOp:scale = (0.41, 0.41, 0.2)
                 color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Ceramic>
             }
-            def Cylinder "Band00"
+            def Cylinder "Band00" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.46, 0.74, -0.62)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4715,9 +5045,11 @@ def Xform "World" (
                 double height = 0.11
                 uniform token axis = "Z"
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Sphere "Head02" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-0.46, 0.74, 0.96)
@@ -4726,8 +5058,11 @@ def Xform "World" (
                 custom double3 xformOp:scale = (0.41, 0.41, 0.2)
                 color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Ceramic>
             }
-            def Cylinder "Band02"
+            def Cylinder "Band02" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (-0.46, 0.74, 0.62)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4735,9 +5070,11 @@ def Xform "World" (
                 double height = 0.11
                 uniform token axis = "Z"
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cylinder "Vessel1" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (0.46, 0.74, 0.0)
@@ -4747,9 +5084,10 @@ def Xform "World" (
                 uniform token axis = "Z"
                 color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Ceramic>
             }
             def Sphere "Head10" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (0.46, 0.74, -0.96)
@@ -4758,8 +5096,11 @@ def Xform "World" (
                 custom double3 xformOp:scale = (0.3, 0.3, 0.2)
                 color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Ceramic>
             }
-            def Cylinder "Band10"
+            def Cylinder "Band10" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.46, 0.74, -0.62)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4767,9 +5108,11 @@ def Xform "World" (
                 double height = 0.11
                 uniform token axis = "Z"
                 color3f[] primvars:displayColor = [(0.20000000298023224, 0.41999998688697815, 0.5899999737739563)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Sphere "Head12" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (0.46, 0.74, 0.96)
@@ -4778,8 +5121,11 @@ def Xform "World" (
                 custom double3 xformOp:scale = (0.3, 0.3, 0.2)
                 color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Ceramic>
             }
-            def Cylinder "Band12"
+            def Cylinder "Band12" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
             {
                 custom double3 xformOp:translate = (0.46, 0.74, 0.62)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4787,9 +5133,11 @@ def Xform "World" (
                 double height = 0.11
                 uniform token axis = "Z"
                 color3f[] primvars:displayColor = [(0.20000000298023224, 0.41999998688697815, 0.5899999737739563)]
+                custom bool physics:collisionEnabled = false
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cylinder "Coupling" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-0.88, 0.56, -0.4)
@@ -4799,9 +5147,10 @@ def Xform "World" (
                 uniform token axis = "X"
                 color3f[] primvars:displayColor = [(0.699999988079071, 0.4099999964237213, 0.10999999940395355)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Cube "Saddle0" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 double size = 1.0
@@ -4810,9 +5159,10 @@ def Xform "World" (
                 custom double3 xformOp:scale = (1.58, 0.19, 0.18)
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Graphite>
             }
             def Cube "Saddle2" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
             )
             {
                 double size = 1.0
@@ -4821,6 +5171,7 @@ def Xform "World" (
                 custom double3 xformOp:scale = (1.58, 0.19, 0.18)
                 color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
                 bool physics:collisionEnabled = true
+                custom rel material:binding = </World/RangeFinishes/Graphite>
             }
             def Cylinder "ValveBlock" (
                 prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -4871,7 +5222,7 @@ def Xform "World" (
             bool lunco:billboard = true
             string lunco:billboard:text = "{label}"
             float lunco:billboard:offsetY = 0.0
-            float lunco:billboard:fadeEnd = 110.0
+            float lunco:billboard:fadeEnd = 48.0
             custom string ui:displayName = "Polar Works · water refinery"
         }
         def Cube "Slab" (
@@ -4886,7 +5237,7 @@ def Xform "World" (
             bool physics:collisionEnabled = true
         }
         def Cylinder "Retort" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 2.25, 0.3)
@@ -4896,8 +5247,11 @@ def Xform "World" (
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cylinder "RetortFlange0"
+        def Cylinder "RetortFlange0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             custom double3 xformOp:translate = (0.0, 0.74, 0.3)
             uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4905,8 +5259,11 @@ def Xform "World" (
             double height = 0.095
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
-        def Cylinder "RetortFlange1"
+        def Cylinder "RetortFlange1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             custom double3 xformOp:translate = (0.0, 1.52, 0.3)
             uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4914,8 +5271,11 @@ def Xform "World" (
             double height = 0.095
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
-        def Cylinder "RetortFlange2"
+        def Cylinder "RetortFlange2" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             custom double3 xformOp:translate = (0.0, 2.3, 0.3)
             uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4923,8 +5283,11 @@ def Xform "World" (
             double height = 0.095
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
-        def Cylinder "RetortFlange3"
+        def Cylinder "RetortFlange3" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             custom double3 xformOp:translate = (0.0, 3.08, 0.3)
             uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4932,8 +5295,11 @@ def Xform "World" (
             double height = 0.095
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
-        def Cylinder "RetortFlange4"
+        def Cylinder "RetortFlange4" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             custom double3 xformOp:translate = (0.0, 3.8600000000000003, 0.3)
             uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -4941,9 +5307,10 @@ def Xform "World" (
             double height = 0.095
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Sphere "RetortDome" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 4.32, 0.3)
@@ -4952,9 +5319,10 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.48, 0.67, 1.48)
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Cylinder "ColdTrap" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (-2.75, 2.0, -1.35)
@@ -4964,9 +5332,10 @@ def Xform "World" (
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Foil>
         }
         def Cylinder "SteamMain" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (-1.375, 4.26, -0.525)
@@ -4977,9 +5346,10 @@ def Xform "World" (
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
             custom double3 xformOp:rotateXYZ = (-29.8981569907092, 0.0, 106.60362386296597)
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Cube "Stack" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             double size = 1.0
@@ -4988,73 +5358,98 @@ def Xform "World" (
             custom double3 xformOp:scale = (2.0, 2.0, 2.1)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
-        def Cube "StackPlate0"
+        def Cube "StackPlate0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (1.93, 0.51, -1.52)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.81, 0.08, 0.1)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "StackPlate1"
+        def Cube "StackPlate1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (1.93, 0.71, -1.52)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.81, 0.08, 0.1)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "StackPlate2"
+        def Cube "StackPlate2" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (1.93, 0.91, -1.52)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.81, 0.08, 0.1)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "StackPlate3"
+        def Cube "StackPlate3" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (1.93, 1.11, -1.52)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.81, 0.08, 0.1)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "StackPlate4"
+        def Cube "StackPlate4" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (1.93, 1.31, -1.52)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.81, 0.08, 0.1)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "StackPlate5"
+        def Cube "StackPlate5" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (1.93, 1.51, -1.52)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.81, 0.08, 0.1)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "StackPlate6"
+        def Cube "StackPlate6" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (1.93, 1.7100000000000002, -1.52)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.81, 0.08, 0.1)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
-        def Cube "StackPlate7"
+        def Cube "StackPlate7" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
         {
             double size = 1.0
             custom double3 xformOp:translate = (1.93, 1.9100000000000001, -1.52)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             custom double3 xformOp:scale = (1.81, 0.08, 0.1)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Cylinder "FeedScrew" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (2.84, 2.04, 1.1400000000000001)
@@ -5065,9 +5460,10 @@ def Xform "World" (
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
             custom double3 xformOp:rotateXYZ = (-10.440881306597312, 0.0, 57.66705992500787)
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Cylinder "ResidueScrew" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (-3.2600000000000002, 1.385, 2.185)
@@ -5078,6 +5474,7 @@ def Xform "World" (
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
             custom double3 xformOp:rotateXYZ = (7.603774541073819, 0.0, 72.25097921907522)
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Xform "Condensate"
         {
@@ -5577,7 +5974,7 @@ def Xform "World" (
         custom double3 xformOp:translate = (-33.9, 0.0, -6.7)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         def Cylinder "Insulation" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 1.7, 0.0)
@@ -5587,9 +5984,10 @@ def Xform "World" (
             uniform token axis = "Z"
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
         def Sphere "Cap0" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 1.7, -1.8)
@@ -5598,6 +5996,7 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.26, 1.26, 0.65)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
         def Cylinder "Strap0"
         {
@@ -5609,7 +6008,7 @@ def Xform "World" (
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
         }
         def Cube "Saddle0" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             double size = 1.0
@@ -5618,9 +6017,10 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.55, 0.84, 0.33)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Sphere "Cap2" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 1.7, 1.8)
@@ -5629,6 +6029,7 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.26, 1.26, 0.65)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
         def Cylinder "Strap2"
         {
@@ -5640,7 +6041,7 @@ def Xform "World" (
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
         }
         def Cube "Saddle2" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             double size = 1.0
@@ -5649,6 +6050,7 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.55, 0.84, 0.33)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Xform "Callsign" (
             prepend apiSchemas = ["LunCoBillboardAPI"]
@@ -5659,11 +6061,11 @@ def Xform "World" (
             bool lunco:billboard = true
             string lunco:billboard:text = "{label}"
             float lunco:billboard:offsetY = 0.0
-            float lunco:billboard:fadeEnd = 110.0
+            float lunco:billboard:fadeEnd = 36.0
             custom string ui:displayName = "H₂"
         }
         def Cylinder "IsolationBonnet" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 2.82, 0.0)
@@ -5673,6 +6075,7 @@ def Xform "World" (
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Cylinder "ValveWheel" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -5692,7 +6095,7 @@ def Xform "World" (
         custom double3 xformOp:translate = (-33.9, 0.0, 0.8)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         def Cylinder "Insulation" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 1.7, 0.0)
@@ -5702,9 +6105,10 @@ def Xform "World" (
             uniform token axis = "Z"
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
         def Sphere "Cap0" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 1.7, -1.8)
@@ -5713,6 +6117,7 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.0, 1.0, 0.65)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
         def Cylinder "Strap0"
         {
@@ -5724,7 +6129,7 @@ def Xform "World" (
             color3f[] primvars:displayColor = [(0.02500000037252903, 0.7699999809265137, 0.8700000047683716)]
         }
         def Cube "Saddle0" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             double size = 1.0
@@ -5733,9 +6138,10 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.55, 0.84, 0.33)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Sphere "Cap2" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 1.7, 1.8)
@@ -5744,6 +6150,7 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.0, 1.0, 0.65)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
         def Cylinder "Strap2"
         {
@@ -5755,7 +6162,7 @@ def Xform "World" (
             color3f[] primvars:displayColor = [(0.02500000037252903, 0.7699999809265137, 0.8700000047683716)]
         }
         def Cube "Saddle2" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             double size = 1.0
@@ -5764,6 +6171,7 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.55, 0.84, 0.33)
             color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Xform "Callsign" (
             prepend apiSchemas = ["LunCoBillboardAPI"]
@@ -5774,11 +6182,11 @@ def Xform "World" (
             bool lunco:billboard = true
             string lunco:billboard:text = "{label}"
             float lunco:billboard:offsetY = 0.0
-            float lunco:billboard:fadeEnd = 110.0
+            float lunco:billboard:fadeEnd = 36.0
             custom string ui:displayName = "O₂"
         }
         def Cylinder "IsolationBonnet" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 2.82, 0.0)
@@ -5788,6 +6196,7 @@ def Xform "World" (
             uniform token axis = "Y"
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
             bool physics:collisionEnabled = true
+            custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Cylinder "ValveWheel" (
             prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -5815,7 +6224,7 @@ def Xform "World" (
             bool lunco:billboard = true
             string lunco:billboard:text = "{label}"
             float lunco:billboard:offsetY = 0.0
-            float lunco:billboard:fadeEnd = 110.0
+            float lunco:billboard:fadeEnd = 48.0
             custom string ui:displayName = "Spent regolith · spoil bank"
         }
         def Cube "Wall0" (
@@ -5857,6 +6266,37 @@ def Xform "World" (
             float physics:mass = 100.0
             custom double inputs:position_y
             double inputs:position_y.connect = </World/RelayPlant.outputs:pile_scale>
+        }
+        def Cube "Backstop" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            double size = 1.0
+            custom double3 xformOp:translate = (0.0, 0.5, -3.66)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            custom double3 xformOp:scale = (7.32, 1.0, 0.32)
+            custom rel material:binding = </World/RangeFinishes/Graphite>
+            bool physics:collisionEnabled = true
+        }
+        def Cube "EndCapL" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1.0
+            custom double3 xformOp:translate = (-3.5, 1.025, 1.56)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            custom double3 xformOp:scale = (0.33, 0.05, 0.68)
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
+        }
+        def Cube "EndCapR" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1.0
+            custom double3 xformOp:translate = (3.5, 1.025, 1.56)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            custom double3 xformOp:scale = (0.33, 0.05, 0.68)
+            custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
     }
     def Xform "MineRoad"
@@ -6506,7 +6946,7 @@ def Xform "World" (
             bool lunco:billboard = true
             string lunco:billboard:text = "Power field · electrolysis"
             float lunco:billboard:offsetY = 0.0
-            float lunco:billboard:fadeEnd = 110.0
+            float lunco:billboard:fadeEnd = 48.0
         }
         def Cube "Wing0_0" (
             prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
@@ -8139,7 +8579,7 @@ def Xform "World" (
             bool lunco:billboard = true
             string lunco:billboard:text = "{label}"
             float lunco:billboard:offsetY = 0.0
-            float lunco:billboard:fadeEnd = 110.0
+            float lunco:billboard:fadeEnd = 48.0
             custom string ui:displayName = "BESS · 800 V"
         }
         def Cube "Cabinet0" (

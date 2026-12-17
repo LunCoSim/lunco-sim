@@ -121,52 +121,66 @@ fn readout(s) {
 }
 fn refresh_inspection(me) {
     if this.mode=="overview" && this.inspection!="" {
-        let value=readout(this);
-        if value!=this.last_hint {hint(value);this.last_hint=value;}
+        this.publish_hint(readout(this));
     }
     true
 }
 fn task(me,ctx) {forever(seq([wait(0.75),once(Fn("refresh_inspection"))]))}
 
-fn dashboard(s) {
+fn publish_hint(text) {
+    if text == this.last_hint { return; }
+    hint(text);
+    this.last_hint = text;
+}
+
+fn dashboard() {
     let actions = [];
-    let text = switch s.mode {
-        "scout" => "Scout · Exploration mast · " + s.scored.len() + "/3 samples",
+    let text = switch this.mode {
+        "scout" => {
+            let count = this.scored.len().to_string() + "/" + this.samples.len();
+            if this.scored.len() == this.samples.len() {
+                "Scout · " + count + " recovered · Return to the avatar to start a new heat."
+            } else if this.alternate {
+                "Scout · " + count + " · Push the balls through the low gate."
+            } else {
+                "Scout · " + count + " · Aim at a ball · Tilt " + input_hint("auxiliary_1") + "/" + input_hint("auxiliary_2")
+                    + " · Pan " + input_hint("auxiliary_3") + "/" + input_hint("auxiliary_4")
+            }
+        },
         "mine" => "Auger · Icy regolith to the retort",
         "tail" => "Mule · Dry tailings to the spoil bank",
         "fuel" => "Dewar · Hydrogen and oxygen to Kestrel",
         "lander" => "Kestrel · Thrust " + input_hint("thrust") + " · Tilt " + input_hint("forward") + "/"
             + input_hint("backward") + "/" + input_hint("left") + "/" + input_hint("right")
             + " · Yaw " + input_hint("yaw_left") + "/" + input_hint("yaw_right"),
-        "comet" => if s.time != () { "Comet · Finish in " + s.time + " s" }
-                   else if s.start_time != () { "Comet · Sprint clock running" }
+        "comet" => if this.time != () { "Comet · Finish in " + this.time + " s" }
+                   else if this.start_time != () { "Comet · Sprint clock running" }
                    else { "Comet · Jump the ramp and cross the amber gate." },
-        "works" => if s.running { "Solar works · Packing 2 kg samples from the hopper." }
-                   else { "Solar works · Aim the array to power the press." },
-        _ => s.phase + if !s.started { "  ·  Select a rover, the car or the lab" } else { "" }
+        "works" => if !this.sunward { "Solar works · Aim the array at the Sun and watch the power plot." }
+                   else if !this.running { "Solar works · Start the press to pack 2 kg samples." }
+                   else { "Solar works · Watch packed mass rise as the hopper empties." },
+        _ => this.phase + if !this.started { " · Select Scout to collect samples or Comet to race." } else { "" }
     };
-    if s.mode == "overview" {
-        if s.inspection!="" {text=readout(s);actions.push(button("clear","Close info"));}
-        actions.push(button("pad", if s.pad_view { "Avatar view" } else { "Pad camera" }));
-        actions.push(button("graph", if s.plots_visible { "Hide plots" } else if !signals_for(s.inspection).is_empty() { "Object plots" } else { "Plant plots" }));
-        if s.started { actions.push(button("reset", "New heat")); }
+    if this.mode == "overview" {
+        if this.inspection!="" {text=readout(this);actions.push(button("clear","Close info"));}
+        actions.push(button("pad", if this.pad_view { "Avatar view" } else { "Pad camera" }));
+        actions.push(button("graph", if this.plots_visible { "Hide plots" } else if !signals_for(this.inspection).is_empty() { "Object plots" } else { "Plant plots" }));
+        if this.started { actions.push(button("reset", "New heat")); }
     } else {
-        if s.mode == "scout" {
-            if !s.alternate { actions.push(button("photo","Take photo")); }
-            text="Scout · Tilt "+input_hint("auxiliary_1")+"/"+input_hint("auxiliary_2")+"   Pan "+input_hint("auxiliary_3")+"/"+input_hint("auxiliary_4");
-        } else if s.mode == "works" {
-            actions.push(button("tilt", if s.sunward { "Lay flat" } else { "Aim at Sun" }));
-            actions.push(button("line", if s.running { "Stop press" } else { "Start press" }));
+        if this.mode == "scout" && !this.alternate { actions.push(button("photo","Take photo")); }
+        if this.mode == "works" {
+            actions.push(button("tilt", if this.sunward { "Lay flat" } else { "Aim at Sun" }));
+            actions.push(button("line", if this.running { "Stop press" } else { "Start press" }));
         }
-        if s.mode == "scout" {
-            actions.push(button("camera", if s.alternate { "Mast cam" } else { "Survey cam" }));
-        } else if s.mode == "works" {
-            actions.push(button("camera", if s.alternate { "Array cam" } else { "Press cam" }));
+        if this.mode == "scout" {
+            actions.push(button("camera", if this.alternate { "Mast cam" } else { "Survey cam" }));
+        } else if this.mode == "works" {
+            actions.push(button("camera", if this.alternate { "Array cam" } else { "Press cam" }));
         }
-        actions += [button("graph", if s.plots_visible { "Hide plots" } else { "Plots" }),
+        actions += [button("graph", if this.plots_visible { "Hide plots" } else { "Plots" }),
                     button("overview","Avatar view")];
     }
-    hint(text);
+    this.publish_hint(text);
     guided_hud_actions("tutorials","action",actions);
 }
 
@@ -215,7 +229,7 @@ fn inspect_station(name) {
     this.inspection = name;
     this.plots_visible = !signals_for(name).is_empty();
     if was_visible || this.plots_visible { show_instruments(this); }
-    dashboard(this);
+    this.dashboard();
 }
 
 // Scene picking and the Controls menu both commit to the local session registry.
@@ -248,7 +262,7 @@ fn sync_subject() {
     // Comet and Kestrel use the avatar's follow rig from normal possession.
     select_camera(mode, false);
     show_instruments(this);
-    dashboard(this);
+    this.dashboard();
 }
 
 fn on_start(me, ctx) {
@@ -281,7 +295,7 @@ fn on_start(me, ctx) {
         select_camera("overview",false);
         show_instruments(this);
     }
-    dashboard(this);
+    this.dashboard();
 }
 
 fn on_event(me, evt, ctx) {
@@ -302,7 +316,7 @@ fn on_event(me, evt, ctx) {
             "Return" => "Kestrel returning to the pad",
             _ => "Kestrel lifting off"
         };
-        if this.mode == "overview" { dashboard(this); }
+        if this.mode == "overview" { this.dashboard(); }
         return;
     }
     if ["cmd:AcquireControl","cmd:ReleaseControlSource","cmd:ReleaseControlClaim"].contains(evt.name) {
@@ -317,19 +331,19 @@ fn on_event(me, evt, ctx) {
                 if (entrant == sample || owner == sample) && !this.scored.contains(sample) {
                     this.scored.push(sample);
                     emit("crater_cup.sample_recovered", sample);
-                    notify_kind("Sample recovered!  " + this.scored.len() + " / 3","success");
-                    dashboard(this);
+                    notify_kind("Sample recovered!  " + this.scored.len() + " / " + this.samples.len(),"success");
+                    this.dashboard();
                 }
             }
         } else if entrant == find_path(COMET) || owner == find_path(COMET) {
             if evt.source == this.start && this.start_time == () {
                 this.start_time = clock_snapshot().world_sim_s;
-                dashboard(this);
+                this.dashboard();
             } else if evt.source == this.finish && this.start_time != () && this.time == () {
                 this.time = ((clock_snapshot().world_sim_s - this.start_time) * 100.0).round() / 100.0;
                 emit("crater_cup.finish_seconds", this.time);
                 notify_kind("Finish!  " + this.time + " seconds", "success");
-                dashboard(this);
+                this.dashboard();
             }
         }
         return;
@@ -393,5 +407,5 @@ fn on_event(me, evt, ctx) {
         },
         _ => { return; }
     }
-    dashboard(this);
+    this.dashboard();
 }

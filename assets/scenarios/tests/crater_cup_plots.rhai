@@ -88,6 +88,10 @@ fn task(me, ctx) {
         }),
         wait(0.25), once(Fn("click")), wait(0.9),
         once(|m| {
+            let hint = cmd_data("InspectGuidedHud", #{}).cards[0].hint;
+            this.checks.push(t_true(hint.contains("0/3") && hint.contains("Tilt")
+                && hint.contains("Pan") && !hint.contains("Push the sample"),
+                "Scout keeps the sample count alongside both camera controls"));
             this.checks.push(t_true(current_camera_name().ends_with("/MastCam")
                 && shows_plots("scout", 2), "clicking Scout opens its mounted camera and live plots"));
             report_verdict(this.checks, "CRATER CUP PLOTS", "CRATER_CUP_PLOTS");
