@@ -54,13 +54,39 @@ fn vector_text(value, scale) {
 
 fn telemetry_text(values) {
     if values.len == 0 { return "TELEMETRY UNAVAILABLE"; }
-    let result = "";
+    // Channels arrive in label order. Keep the engine number beside each
+    // reading and repeat the shared heading only when a new group begins.
+    let prefix = "ENGINE";
+    let suffix = " THRUST";
+    let text = "";
+    let engines = 0;
     for value in values {
-        if result != "" { result += " | "; }
         let unit = if value.unit == () || value.unit == "" { "" } else { " " + value.unit };
-        result += value.label + " " + number_text(value.value, 100.0) + unit;
+        let reading = number_text(value.value, 100.0) + unit;
+        let label = value.label;
+        let id_length = label.len - prefix.len - suffix.len;
+        let number = "";
+        if id_length > 0 && label.starts_with(prefix) && label.ends_with(suffix) {
+            number = label.sub_string(prefix.len, id_length);
+            for ch in number.chars() {
+                if ch < '0' || ch > '9' { number = ""; break; }
+            }
+        }
+        if number != "" {
+            if engines == 0 {
+                if text != "" { text += "\n"; }
+                text += prefix + suffix;
+            }
+            text += if engines % 3 == 0 { "\n" } else { "    " };
+            text += number + "  " + reading;
+            engines += 1;
+        } else {
+            engines = 0;
+            if text != "" { text += "\n"; }
+            text += label + "  " + reading;
+        }
     }
-    result
+    text
 }
 
 fn participant_text(counts) {

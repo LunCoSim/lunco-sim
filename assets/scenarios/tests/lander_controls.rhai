@@ -95,7 +95,22 @@ fn on_start(me, ctx) {
     this.acceleration_valid_in_orbit = ();
     this.headless_without_render_camera = has_no_render_camera(
         query("SceneCameraAudit", #{}));
+    let telemetry = runtime_ui_policy::telemetry_text([
+        #{label:"ENGINE01 THRUST", value:1543.25, unit:"N"},
+        #{label:"ENGINE02 THRUST", value:0.0, unit:"N"},
+        #{label:"ENGINE03 THRUST", value:1512.5, unit:"N"},
+        #{label:"ENGINE04 THRUST", value:1498.75, unit:"N"},
+        #{label:"FUEL LEFT", value:99.25, unit:"kg"},
+        #{label:"GNC DESCENT", value:-2.25, unit:"m/s"},
+    ]);
     this.hud_visibility_checks = [
+        t_true(telemetry.starts_with("ENGINE THRUST\n01  1543.25 N    02  ")
+            && telemetry.contains("03  1512.5 N\n04  1498.75 N\nFUEL LEFT  99.25 kg\nGNC DESCENT  -2.25 m/s"),
+            "numbered thrust readings wrap after three and leave fuel and guidance on separate lines"),
+        t_true(runtime_ui_policy::telemetry_text([]) == "TELEMETRY UNAVAILABLE"
+            && runtime_ui_policy::telemetry_text([#{label:"ENGINE MAX THRUST",value:900.5,unit:"N"}]) == "ENGINE MAX THRUST  900.5 N"
+            && runtime_ui_policy::telemetry_text([#{label:"ENGINE STATE",value:"idle",unit:()}]) == "ENGINE STATE  idle",
+            "missing telemetry and unrelated engine labels never imply a thrust reading"),
         t_true(!runtime_ui_policy::runtime_ui_should_be_visible("vehicle-control-left", true, "possessed", "none"),
             "an unpossessed HUD stays hidden"),
         t_true(!runtime_ui_policy::runtime_ui_should_be_visible("vehicle-control-left", true, "possessed", "remote"),
