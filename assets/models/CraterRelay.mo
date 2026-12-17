@@ -113,7 +113,10 @@ model CraterRelay "Polar ice mine, water electrolysis, three service vehicles an
     peak_power_rating_w=solar_area_m2*1361*0.24,v_mp=800,solar_absorptivity=0.83,
     cell_temperature_k=cell_temp_k);
   LunCo.Electrical.SolarChargeController converter(pv_voltage_v=800,efficiency=0.95,minimum_bus_voltage_v=500);
-  LunCo.Electrical.Battery storage(voltage_nom=800,capacity=1250,R_internal=0,soc_init=0.62);
+  // The cabinet is modelled without series resistance. `final` lets the
+  // compiler fold it, so the bus voltage follows the open-circuit voltage
+  // causally instead of through a coupled bus-current loop.
+  LunCo.Electrical.Battery storage(voltage_nom=800,capacity=1250,final R_internal=0,soc_init=0.62);
   model RefineryLoad
     LunCo.Electrical.Pin p;
     input Real demand;

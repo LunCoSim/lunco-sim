@@ -28,6 +28,9 @@ equation
     (if noEvent(power_a_w >= 0.0) then eta else 1.0 / eta);
   power_b_w = flange_b.tau * der(flange_b.phi);
   heat = power_a_w + power_b_w;
-  assert(abs(flange_b.tau) <= max_output_torque,
+  // The rating is a level check at every evaluated point. Its crossing is not a
+  // physical event, so it is not monitored as a zero crossing; monitoring it
+  // would re-solve the whole drive network at every root-scan sample.
+  assert(noEvent(abs(flange_b.tau) <= max_output_torque),
     "GearRatio output torque exceeds its rating; model overload or slip explicitly");
 end GearRatio;

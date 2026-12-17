@@ -116,6 +116,23 @@ impl SessionHandle {
         self.pending.is_some()
     }
 
+    /// Wait until the pending transaction's receipt can be collected without
+    /// blocking, or until `commands` has a message. Returns `true` when the
+    /// receipt is ready (or there is none to wait for). Nothing is consumed.
+    pub(super) fn wait_receipt_or_command<T>(&self, commands: &Receiver<T>) -> bool {
+        let Some(PendingStep {
+            receipt: Ok(receipt),
+            ..
+        }) = &self.pending
+        else {
+            return true;
+        };
+        let mut select = crossbeam_channel::Select::new();
+        let receipt_index = select.recv(receipt);
+        select.recv(commands);
+        select.ready() == receipt_index
+    }
+
     /// Transfer one complete transaction to its owner before ordered admission.
     pub(super) fn start_step(
         &mut self,

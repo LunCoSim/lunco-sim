@@ -1,8 +1,5 @@
 //! Rolling calibration and quasi-steady lateral soil resistance, evaluated at wheel load.
-use crate::{
-    TireLateralStiffnessGraph,
-    soil_modelica::{SoilModelica, SoilModelicaCache},
-};
+use crate::{TireLateralStiffnessGraph, soil_modelica::SoilModelica};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use lunco_physics::support::{ColliderTileOf, WheelSoil};
@@ -26,14 +23,9 @@ pub struct WheelForceSample {
 pub struct SoilSurfaces<'w, 's> {
     owners: Query<'w, 's, &'static ColliderTileOf>,
     materials: Query<'w, 's, &'static WheelSoil>,
-    model: Option<NonSend<'w, SoilModelicaCache>>,
 }
 
 impl SoilSurfaces<'_, '_> {
-    pub(crate) fn model(&self) -> Option<&SoilModelica> {
-        self.model.as_ref().and_then(|model| model.get())
-    }
-
     pub(crate) fn get(&self, collider: Entity) -> Option<&WheelSoil> {
         let owner = self.owners.get(collider).map_or(collider, |tile| tile.0);
         self.materials.get(owner).ok()

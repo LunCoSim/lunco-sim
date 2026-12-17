@@ -45,8 +45,10 @@ the slowest participant plus fixed-step host work. Then check, in order:
   their own parallel network roots; see
   [compose-multidomain-twin](../compose-multidomain-twin/SKILL.md#keep-presentation-only-programs-out-of-physics-networks).
 - **Worker dispatch.** All Steps of one wave must start before the worker blocks
-  on ordered receipts. The worker starts Steps that arrive during a round as soon
-  as their owner is idle and admits them in arrival order. A regression shows up
+  on ordered receipts. The host sends a wave's Steps one by one, so the worker
+  waits on each receipt and on the command channel together: a Step that arrives
+  during the wait starts at once on its idle owner, and receipts are still
+  admitted in arrival order. A regression shows up
   as a heavy participant whose `wave_to_job` p90 equals another participant's
   solver time.
 
@@ -1437,9 +1439,9 @@ and full-range checks. For USD parent sharing, pair native
 first-read construction, retained memory and scene-edit invalidation. Fixture
 gains alone do not qualify Twin loading.
 Measure construction queue waits separately from compilation. The native host
-captures `ModelicaWorkerLimits` before worker launch; `preparation` and
-`live_execution` each allow up to six workers while reserving two reported CPU
-threads, and `document_execution` defaults to one owner. Confirm the effective
+captures `ModelicaWorkerLimits` before worker launch; `preparation` allows up
+to six workers and scene `live_execution` every host thread, each reserving two
+reported CPU threads, and `document_execution` defaults to one owner. Confirm the effective
 pool counts in the production log and retain sampled UI/API latency and peak
 process memory alongside readiness. Compare fresh isolated cold caches using
 the same exact scene, solver and override identities; concurrent Cargo or

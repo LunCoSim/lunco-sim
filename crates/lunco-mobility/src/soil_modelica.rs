@@ -33,24 +33,11 @@ const OUTPUTS: [&str; 7] = [
     "treadGainBound",
 ];
 
-/// One prepared algebraic kernel per simulation app, initialized only for soil.
-/// State is entirely supplied by the native contact owner.
-#[derive(Default)]
-pub(crate) struct SoilModelicaCache(OnceCell<Result<SoilModelica, String>>);
-
-impl SoilModelicaCache {
-    pub(crate) fn get(&self) -> Option<&SoilModelica> {
-        self.0
-            .get_or_init(|| {
-                let result = SoilModelica::compile();
-                if let Err(error) = &result {
-                    bevy::log::error!("Cannot prepare Modelica soil contact: {error}");
-                }
-                result
-            })
-            .as_ref()
-            .ok()
-    }
+thread_local! {
+    /// This thread's prepared kernel, prepared on first soil contact. The
+    /// solver runtime is single-threaded, so each compute thread that solves
+    /// wheels owns one. Pool threads live for the process, so the kernel does.
+    static PREPARED: OnceCell<Option<&'static SoilModelica>> = const { OnceCell::new() };
 }
 
 pub(crate) struct SoilModelica {
@@ -61,6 +48,24 @@ pub(crate) struct SoilModelica {
 }
 
 impl SoilModelica {
+    /// The calling thread's prepared contact kernel. State is entirely
+    /// supplied by the native contact owner and every evaluation re-seeds its
+    /// algebraic solve, so all threads' kernels give identical results.
+    pub(crate) fn thread_prepared() -> Option<&'static SoilModelica> {
+        PREPARED.with(|prepared| {
+            *prepared.get_or_init(|| {
+                let _span = bevy::log::info_span!("soil_modelica_prepare").entered();
+                match SoilModelica::compile() {
+                    Ok(model) => Some(Box::leak(Box::new(model))),
+                    Err(error) => {
+                        bevy::log::error!("Cannot prepare Modelica soil contact: {error}");
+                        None
+                    }
+                }
+            })
+        })
+    }
+
     pub(crate) fn compile() -> Result<Self, String> {
         let mut compiler = rumoca_compile::Session::new(Default::default());
         for (name, source) in [

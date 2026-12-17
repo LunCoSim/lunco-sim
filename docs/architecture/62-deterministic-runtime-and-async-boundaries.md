@@ -1041,8 +1041,10 @@ completion order chooses neither live-owner assignment nor publication order.
 
 The native execution host captures `lunco_modelica_worker::worker::ModelicaWorkerLimits`
 before launching its worker. `preparation` and scene `live_execution` each use a typed
-`WorkerThreadBudget`: at most six threads, subtracting two reported CPU threads
-before applying the cap, and retaining one worker on small hosts. The defaults
+`WorkerThreadBudget` that subtracts two reported CPU threads and retains one
+worker on small hosts. Preparation is capped at six threads; scene live owners
+use every remaining thread, because a coupled communication point steps all due
+participants while the simulation waits for that wave. The defaults
 include one `document_execution` owner, admitting up to thirteen threads. Hosts can tune
 each budget independently before installing `ModelicaExecutionPlugin`; changes
 after launch do not resize the pools. Zero capacity or unavailable host CPU
