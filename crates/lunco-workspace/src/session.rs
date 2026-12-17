@@ -7,9 +7,9 @@
 //! (`Resource`, `Event`, `Plugin`, observers) — no render/winit/egui — so a
 //! windowed editor and a `--no-ui` server install the exact same binding.
 //!
-//! Recents *persistence* (which needs the on-disk config dir) is NOT here —
-//! it lives in the consumer that owns config-dir resolution (the workbench),
-//! keeping this crate free of asset/config dependencies.
+//! Recents persistence is the separate
+//! [`RecentsPersistencePlugin`](crate::RecentsPersistencePlugin), added only by
+//! the World that owns the workspace.
 
 use bevy::prelude::*;
 use std::ops::{Deref, DerefMut};
@@ -213,8 +213,8 @@ pub(crate) fn close_documents(world: &mut World, docs: Vec<DocumentId>) {
 
 /// Plugin: install the [`WorkspaceResource`] and the register/unregister
 /// command-event observers. Add it once; it's idempotent at the call site
-/// (guard with `is_plugin_added`). Recents persistence is wired separately
-/// by the consumer that owns config-dir resolution.
+/// (guard with `is_plugin_added`). Recents persistence is the separate
+/// [`RecentsPersistencePlugin`](crate::RecentsPersistencePlugin).
 pub struct WorkspacePlugin;
 
 impl Plugin for WorkspacePlugin {

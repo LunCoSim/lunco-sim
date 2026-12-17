@@ -376,9 +376,8 @@ fn send_mirrored_resource<R: Resource + Clone>(
 /// in feed order. The simulation owns the Twins, the documents and their
 /// runtime owners. The window keeps its own `active_document`, which follows
 /// its focused tab, and its own `active_perspective`, which follows its
-/// layout. The window also owns the persisted recents: it loaded them from
-/// earlier sessions, so the simulation's opens of this session are pushed onto
-/// that list instead of replacing it.
+/// layout. Recents are mirrored as they are: the simulation loads and
+/// persists them, and the window only shows them.
 pub fn mirror_workspace_to_presentation(app: &mut App) {
     app.add_systems(
         Last,
@@ -402,13 +401,6 @@ fn send_mirrored_workspace(
             if let Some(window) = world.get_resource::<lunco_workspace::WorkspaceResource>() {
                 replica.active_document = window.active_document;
                 replica.active_perspective = window.active_perspective.clone();
-                let session = std::mem::replace(&mut replica.recents, window.recents.clone());
-                for path in session.twin_paths.into_iter().rev() {
-                    replica.recents.push_twin(path);
-                }
-                for path in session.loose_paths.into_iter().rev() {
-                    replica.recents.push_loose(path);
-                }
             }
             world.insert_resource(lunco_workspace::WorkspaceResource(replica));
         },

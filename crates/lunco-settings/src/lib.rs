@@ -179,6 +179,13 @@ pub fn write_optional_field<T: Serialize>(
 /// recents, identities, layouts, and other per-user state. It is separate
 /// from the regenerable asset cache owned by `lunco-assets-core`. A
 /// process-local test directory takes precedence over `LUNCOSIM_CONFIG`.
+///
+/// Native builds use `lunco` in the platform configuration directory:
+/// `$XDG_CONFIG_HOME/lunco` or `~/.config/lunco` on Linux,
+/// `~/Library/Application Support/lunco` on macOS and `%APPDATA%\lunco` on
+/// Windows. If no platform directory exists, resolution fails visibly; set
+/// `LUNCOSIM_CONFIG` explicitly. On wasm the path is the `localStorage` key
+/// prefix that `lunco-storage` maps it onto.
 pub fn user_config_dir() -> PathBuf {
     if let Some(dir) = TEST_CONFIG_DIR.get() {
         return dir.clone();
@@ -186,13 +193,20 @@ pub fn user_config_dir() -> PathBuf {
     if let Some(val) = std::env::var_os("LUNCOSIM_CONFIG") {
         return PathBuf::from(val);
     }
-    if let Some(cfg) = dirs::config_dir() {
-        return cfg.join("lunco");
+    #[cfg(target_arch = "wasm32")]
+    {
+        PathBuf::from(".lunco")
     }
-    if let Some(home) = dirs::home_dir() {
-        return home.join(".lunco");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        dirs::config_dir()
+            .unwrap_or_else(|| {
+                panic!(
+                    "unable to resolve the user configuration directory; set LUNCOSIM_CONFIG explicitly"
+                )
+            })
+            .join("lunco")
     }
-    PathBuf::from(".lunco")
 }
 
 /// Returns a named user-configuration subdirectory, creating it for callers
@@ -227,7 +241,7 @@ pub fn load_section_from_disk<S: SettingsSection>() -> S {
     // Same guard as `Settings::load_from_disk` — a test binary must not have its behaviour
     // decided by the developer's real config. This path is the sneakier of the two: it
     // reads the file *before the App exists*, to gate plugin registration.
-    if !disk_backed() {
+    if !user_config_persists() {
         return S::default();
     }
     // Same blob the App-built `Settings` resource loads, read before the App
@@ -284,8 +298,8 @@ impl Settings {
     fn load_from_disk() -> Self {
         // A test binary MUST NOT read the developer's real settings — otherwise a value
         // some other test persisted (or that the developer set by hand) decides how this
-        // test behaves. See `disk_backed`.
-        if !disk_backed() {
+        // test behaves. See `user_config_persists`.
+        if !user_config_persists() {
             return Self::default();
         }
         // One path for native and wasm: read the settings blob through the
@@ -333,7 +347,7 @@ impl Settings {
         // THE GUARD. A test binary must never write the developer's real settings file.
         // Clear the dirty bit so we don't re-attempt (and the in-memory value still
         // reflects the change — only persistence is suppressed).
-        if !disk_backed() {
+        if !user_config_persists() {
             self.dirty = false;
             return;
         }
@@ -512,9 +526,12 @@ pub fn use_ephemeral_settings() {
     EPHEMERAL_SETTINGS.store(true, Ordering::Release);
 }
 
-/// Whether the settings plane may touch the filesystem at all.
+/// Whether per-user configuration (settings, recents) may touch the
+/// filesystem at all.
 ///
-/// **This is a safety gate, and it defaults to SAFE in tests.**
+/// **This is a safety gate, and it defaults to SAFE in tests.** Scene-test
+/// harnesses call [`use_ephemeral_settings`], so their runs neither read nor
+/// write the user's settings or recents.
 ///
 /// `register_settings_section` auto-adds [`SettingsPlugin`], which loads `settings.json`
 /// from the user's real config dir and installs a flush system that writes it back on any
@@ -531,7 +548,7 @@ pub fn use_ephemeral_settings() {
 /// test that genuinely wants to exercise persistence opts in, pointing at a temp dir).
 ///
 /// Nine crates register settings sections. Gating here means none of them has to remember.
-fn disk_backed() -> bool {
+pub fn user_config_persists() -> bool {
     let explicit_config =
         TEST_CONFIG_DIR.get().is_some() || std::env::var_os("LUNCOSIM_CONFIG").is_some();
     settings_are_disk_backed(
@@ -548,7 +565,7 @@ fn settings_are_disk_backed(ephemeral: bool, explicit_config: bool, test_binary:
 
 /// Point the settings plane at a throwaway config directory.
 ///
-/// Mostly unnecessary now — [`disk_backed`] already makes a test binary in-memory by
+/// Mostly unnecessary now — [`user_config_persists`] already makes a test binary in-memory by
 /// default. Use this only when a test needs settings to genuinely *round-trip through a
 /// file* (persistence tests), pointing at a temp dir rather than the real config.
 ///
@@ -1083,7 +1100,7 @@ mod disk_guard_tests {
         // `cargo test` runs in.
         if std::env::var_os("LUNCOSIM_CONFIG").is_none() && TEST_CONFIG_DIR.get().is_none() {
             assert!(
-                !disk_backed(),
+                !user_config_persists(),
                 "a test binary must never read or write the real settings"
             );
         }
@@ -1132,7 +1149,7 @@ mod disk_guard_tests {
         // Deliberately not mutating the process env here (it is global and would race with
         // the tests above). Assert the policy directly.
         assert_eq!(
-            disk_backed(),
+            user_config_persists(),
             settings_are_disk_backed(
                 EPHEMERAL_SETTINGS.load(Ordering::Acquire)
                     || std::env::var_os(EPHEMERAL_SETTINGS_VAR).is_some(),
