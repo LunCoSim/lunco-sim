@@ -2018,9 +2018,20 @@ window and adds the egui primary context pass. These schedules hold hundreds of
 short systems, so worker dispatch costs more than it returns. In the simulation
 World the frame work runs between bounded fixed-service slices, so it directly
 limits accelerated rates: Crater Cup at a 4x request went from 3.3–3.5x to 3.7x.
-Declared system order, parallel queries, fixed-step schedules, the render world
-and Modelica workers are unchanged. This is a generic execution mechanism with
-no authored decision, so it needs no Rhai hook.
+The simulation composition likewise runs `FixedFirst`, `FixedPreUpdate`,
+`FixedUpdate`, `FixedPostUpdate`, `FixedLast` and `SimulationCompletions`
+single-threaded; `FixedUpdate` alone moved Crater Cup from 3.5–3.6x to 3.8–4.0x.
+Declared system order, parallel queries, the render world and Modelica workers
+are unchanged. This is a generic execution mechanism with no authored decision,
+so it needs no Rhai hook.
+
+Modelica steps dispatch in `FixedPostUpdate` before Avian integrates the same
+tick (see [22-domain-cosim.md](22-domain-cosim.md)). Jacobi exchange makes the
+step and the native solve independent within a tick, so the worker wave runs
+beside the solver instead of after it, and the coupling barrier at the next
+cycle boundary finds most receipts already complete. Crater Cup at an 8x
+request went from 3.96x to 4.2–4.4x and the Summer Space School traverse from
+3.6x to 5.5x, with identical step inputs and scene-test verdicts.
 
 ## GPU application shutdown
 

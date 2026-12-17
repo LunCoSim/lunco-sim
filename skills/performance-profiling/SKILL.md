@@ -781,9 +781,12 @@ and require exact replay against the maintained reference before changing its
 executor. Main-thread schedule self time includes worker waits; do not label
 the whole self span dispatch overhead. Attribute that child schedule separately
 from the complete fixed cycle and the native solver.
-The shared application also configures `FixedPostUpdate` with the native
-single-thread executor for the surrounding physical commit chain. Attribute
-that outer schedule separately from `PhysicsSchedule` and geometry preparation.
+The shared application also configures every fixed schedule, `FixedUpdate`
+included, and `SimulationCompletions` with the native single-thread executor.
+Attribute `FixedPostUpdate` separately from `PhysicsSchedule` and geometry
+preparation. Modelica steps dispatch before `PhysicsSchedule`, so receipt
+waits at the next cycle boundary measure only solver time that exceeds the
+native solve; read them as Modelica cost, not as barrier overhead.
 Keep native parallel queries, Modelica worker pools and authored replay checks
 when comparing executor configurations.
 Every simulation host, windowed or headless, runs `First`, `PreUpdate`,
