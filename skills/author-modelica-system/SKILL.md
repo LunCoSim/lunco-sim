@@ -273,6 +273,15 @@ Run the checks in this order. Each answers a different question.
 - **One `when` per unit.** Several `when sample` blocks in one unit with
   different periods make the order of effects hard to see. Use one clock and
   count steps (as `SampledSensor` does with `age`).
+- **A range or rating assert is a level check.** Write
+  `assert(noEvent(cond), msg)` when `cond` reads inputs, ratings or other
+  values whose violation is not a physical event (`GearRatio`,
+  `PrecisionBoundary`, `RegulatedLoad`, `MassMemory`, `SolarPanel`). It still
+  fails at the first evaluated point that violates it. Without `noEvent` the
+  relation becomes a monitored zero crossing: every root sample and every
+  input write must solve the equations it reads, which can dominate a live
+  step. Keep event relations for behaviour that switches, such as a
+  `when` latch.
 - **Do not expose state numbers as the interface.** `step` (state − 1) exists
   for cards and scripts only.
 - **A sensor never writes back** into solved state. Compare `reading` with
