@@ -120,7 +120,7 @@ are downloaded and staged by the native and web packaging scripts.
 ## Cache Directory
 
 All worktrees and Twins share the global cache returned by `cache_dir()`:
-`~/.cache/lunco` on Linux (or `$XDG_CACHE_HOME/lunco`), `~/Library/Caches/lunco` on macOS and `%LOCALAPPDATA%\lunco` on Windows. `~/.lunco` holds configuration only.
+`~/.cache/lunco` on Linux (or `$XDG_CACHE_HOME/lunco`), `~/Library/Caches/lunco` on macOS and `%LOCALAPPDATA%\lunco` on Windows. User configuration lives in the platform config directory (`~/.config/lunco` on Linux).
 
 ```
 ~/.cache/lunco/

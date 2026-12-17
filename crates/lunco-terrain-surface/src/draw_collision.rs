@@ -797,9 +797,9 @@ pub(crate) fn admits_stationary_mesh(
     if !overlaps_bounds(local, local, bounds.min, bounds.max, selection_radius) {
         return Ok(true);
     }
-    if render_error > envelope.skin_m {
-        return Ok(false);
-    }
+    // A coarse tile's render error can exceed the skin; its triangles are
+    // tested inflated by that error, so a camera clear of the inflated
+    // surface is admitted and a coarse cover can publish before its detail.
     let positions = mesh
         .try_attribute(Mesh::ATTRIBUTE_POSITION)
         .ok()
@@ -1588,6 +1588,40 @@ mod tests {
             )
             .is_err()
         );
+        // A coarse tile's render error exceeds the skin. Inside its bounds but
+        // clear of its surface inflated by that error, the camera admits it;
+        // within the inflated surface, it does not.
+        let coarse = RenderCoordinateCertificate {
+            error_m: 0.01,
+            ..certificate
+        };
+        let tall = TerrainDrawBounds {
+            max: DVec3::new(bounds.max.x, 2.0, bounds.max.z),
+            ..bounds
+        };
+        for (eye, admitted) in [(DVec3::Y * 1.0, true), (DVec3::Y * 0.026, false)] {
+            assert_eq!(
+                admits_stationary_mesh(
+                    &old,
+                    coord,
+                    3,
+                    4.0,
+                    bevy::math::DMat4::IDENTITY,
+                    eye,
+                    &envelope,
+                    1.0,
+                    2.0,
+                    0.0,
+                    [0.0; 4],
+                    coarse,
+                    &tall,
+                    &mut 64
+                )
+                .unwrap(),
+                admitted,
+                "eye {eye:?}"
+            );
+        }
         let (raised, bounds) = make(0.02, Vec3::ZERO);
         assert!(
             !admits_stationary_mesh(

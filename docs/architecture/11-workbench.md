@@ -1206,13 +1206,15 @@ they are user presentation state, not authored edits or undo entries.
 ### 9a. Recents
 
 Bounded recents lists (10 Twin folders, 20 loose files; most-recent-first,
-dedupe-on-push) persist to the shared config directory's `recents.json` via the same
-`user_config_dir()` helper. Loaded on startup by `WorkspacePlugin`,
-saved when the in-memory list changes (JSON-fingerprint gated to
-avoid disk writes on unrelated `WorkspaceResource` mutations). Atomic
-write via temp-file + rename — a kill mid-write can't corrupt the
-file. A corrupt file silently falls back to empty recents on next
-boot.
+dedupe-on-push) persist to `recents.json` in `lunco_settings::user_config_dir()`.
+`lunco_workspace::RecentsPersistencePlugin` is its one owner: it loads the file
+off-thread at startup, merges it behind any entries opened meanwhile, and saves
+when the typed list differs from the last saved one. Writes are atomic (temp
+file + rename). Only the World that owns the workspace adds it: the single GUI
+World, lunica's window, or the simulation World of the split GUI, whose window
+shows the mirrored list. Headless API servers do not add it. Persistence follows
+`lunco_settings::user_config_persists()`, so ephemeral sessions (scene tests,
+test binaries) never read or overwrite the user's list.
 
 ### 9a.1 Scenario inventory failure
 
@@ -1439,7 +1441,7 @@ An explicit `false` hides it. Rhai reads the same map with
 `set_twin_setting(...)` command; the runtime surface declares its key and
 default in `runtime_surfaces.json`. This is project policy, not a user-global
 diagnostic preference. User-global settings remain in
-`~/.lunco/settings.json` for concerns such as perf HUDs, input visualisation,
+`settings.json` in `lunco_settings::user_config_dir()` (`~/.config/lunco` on Linux) for concerns such as perf HUDs, input visualisation,
 theme, and window geometry.
 
 A product Twin can also trim the shell with two scalar settings: `"ui.status_bar" = false`

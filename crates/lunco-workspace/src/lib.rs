@@ -17,7 +17,8 @@
 //! render/winit/egui), so the same Workspace + its [`session`] binding
 //! ([`WorkspaceResource`], [`WorkspacePlugin`], the add/close events) run
 //! identically in the windowed editor and a `--no-ui` API-only server.
-//! Recents *persistence* (config-dir I/O) is left to the consumer.
+//! [`RecentsPersistencePlugin`] persists the recents list; only the World that
+//! owns the workspace adds it.
 //!
 //! # Folder views and runtime source lifetime
 //!
@@ -47,6 +48,7 @@ pub mod journal_persistence;
 pub mod open;
 pub mod physics_escape_settings;
 pub mod recents;
+mod recents_persistence;
 pub mod rename;
 pub mod requirements_check;
 pub mod scene_settings;
@@ -64,6 +66,7 @@ pub use physics_escape_settings::{
     read_project_physics_escape_settings, twin_physics_escape_guard_setting,
 };
 pub use recents::Recents;
+pub use recents_persistence::RecentsPersistencePlugin;
 pub use scene_settings::{
     ProjectSceneSettings, SceneLoadingCli, SceneLoadingDecision, SceneLoadingSettings,
     SetProjectPhysicsEscapeGuard, SetProjectSceneLoading, SetProjectTelemetryChannelLimit,

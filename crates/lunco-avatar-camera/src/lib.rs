@@ -114,6 +114,9 @@ impl Plugin for AvatarCelestialCameraPlugin {
             )
             .add_systems(Update, surface_mode_transition_system);
         app.add_systems(First, apply_pending_focus);
+        app.init_resource::<pivot::HeldPivotCommands>()
+            .add_systems(Update, pivot::replay_held_pivot_commands)
+            .add_systems(lunco_core::SceneTeardown, pivot::fail_held_pivot_commands);
         app.add_systems(Update, transactions::avatar_init_system);
         transactions::register_orbit_history_hook(app);
         app.add_observer(transactions::clear_camera_return_state_on_twin_closed);
