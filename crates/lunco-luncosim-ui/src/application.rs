@@ -731,6 +731,9 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             // The window's camera and placement casts query the
             // simulation's colliders through Avian's trees it keeps.
             lunco_luncosim_runtime::mirror_query_colliders_to_presentation(app);
+            // The camera follow excludes the followed vessel's joint island
+            // from those casts; the window reads the simulation's joints.
+            lunco_luncosim_runtime::mirror_query_joints_to_presentation(app);
             // A retired script instance releases its HUD card, scene-view
             // leases and runtime markers in the window.
             lunco_luncosim_runtime::forward_event_to_presentation::<

@@ -4689,7 +4689,7 @@ impl TerrainStreamEnvironment<'_, '_> {
                     &mut remaining,
                 )? {
                     return Err(format!(
-                        "candidate terrain tile {:?} would intersect the navigating camera or has unresolved render precision",
+                        "candidate terrain tile {:?} comes within its render precision of the navigating camera",
                         entry.coord
                     ));
                 }
