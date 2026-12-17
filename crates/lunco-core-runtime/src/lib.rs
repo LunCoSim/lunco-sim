@@ -378,6 +378,7 @@ mod tests {
         app.world_mut().trigger(SceneTransitionFailed {
             id: second_id,
             transition: SceneTransition::load("same.usda", "/World"),
+            kind: lunco_core::SceneTransitionFailureKind::Error,
             error: "asset failed".to_owned(),
         });
         assert!(!app.world().resource::<SimulationProgress>().is_held());

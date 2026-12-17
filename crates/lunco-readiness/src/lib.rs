@@ -71,7 +71,6 @@ pub mod presentation;
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use lunco_core::AppSceneExt;
 use lunco_core::{RuntimeClock, RuntimeCycle, RuntimeExecutionContext, RuntimePhase, RuntimeRoute};
 use lunco_hooks::HookValue as H;
 use lunco_settings::{AppSettingsExt, SettingsSection};
@@ -606,7 +605,6 @@ impl Plugin for ReadinessPlugin {
             .init_resource::<ReadinessState>()
             .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<lunco_core::RuntimeFaults>()
-            .init_scene_resource::<presentation::PresentationReadiness>()
             .init_resource::<lunco_core::SceneTransitionCoordinator>()
             .init_resource::<lunco_core::SceneMountState>()
             .init_resource::<lunco_core_runtime::SimulationProgress>()
@@ -618,7 +616,9 @@ impl Plugin for ReadinessPlugin {
                     .in_set(ReadinessSet),
             )
             .add_systems(PostUpdate, scene_loading::publish_scene_loading);
-        app.add_systems(PreUpdate, presentation::redecide_presentation_needs);
+        if !app.is_plugin_added::<presentation::PresentationReadinessPlugin>() {
+            app.add_plugins(presentation::PresentationReadinessPlugin);
+        }
     }
 }
 
@@ -702,11 +702,7 @@ mod tests {
     fn builtin_never_releases_an_unresolved_wait() {
         let e = Entity::from_raw_u32(1).unwrap();
         assert_eq!(
-            Action::builtin(
-                kinds::SCENE_LOAD,
-                Subject::World,
-                Action::DEADLINE_S
-            ),
+            Action::builtin(kinds::SCENE_LOAD, Subject::World, Action::DEADLINE_S),
             Action::HoldWorld
         );
         assert_eq!(
@@ -727,11 +723,9 @@ mod tests {
             kinds::PARTICIPANT_INIT,
             "USD physics admission",
         );
-        app.world_mut().resource_mut::<Time<Fixed>>().advance_by(
-            std::time::Duration::from_secs_f64(
-                Action::DEADLINE_S,
-            ),
-        );
+        app.world_mut()
+            .resource_mut::<Time<Fixed>>()
+            .advance_by(std::time::Duration::from_secs_f64(Action::DEADLINE_S));
 
         app.update();
 

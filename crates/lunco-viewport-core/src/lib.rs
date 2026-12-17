@@ -28,8 +28,12 @@ pub struct SceneViewport {
     /// Whether the host layout requests the main scene view.
     pub visible: bool,
     /// Monotonic start of initial scene preparation while the workbench covers
-    /// the main view. The selected render camera stays inactive until it ends.
+    /// the main view.
     pub loading_since: Option<Instant>,
+    /// The simulation has prepared the scene and the cover stays up until the
+    /// view's first complete frame: the selected camera renders behind it.
+    /// While the simulation prepares, the camera stays inactive.
+    pub rendering_behind_cover: bool,
     /// Physical `(position, size)` sub-rect inside the window, or `None` for
     /// the full window.
     pub rect: Option<(UVec2, UVec2)>,
@@ -41,6 +45,7 @@ impl Default for SceneViewport {
             active_camera: None,
             visible: true,
             loading_since: None,
+            rendering_behind_cover: false,
             rect: None,
         }
     }
@@ -49,6 +54,12 @@ impl Default for SceneViewport {
 impl SceneViewport {
     pub fn is_loading(&self) -> bool {
         self.loading_since.is_some()
+    }
+
+    /// Whether the selected camera renders: the host shows the main view and
+    /// no scene preparation keeps it idle behind the cover.
+    pub fn renders_scene(&self) -> bool {
+        self.visible && (!self.is_loading() || self.rendering_behind_cover)
     }
 
     /// Main-view interaction and screen-space overlays use the exposed view,

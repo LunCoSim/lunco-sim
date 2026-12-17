@@ -8,7 +8,9 @@ use lunco_core::{Command, on_command, register_commands};
 /// The application runtime owns the command observer and headless queue lifecycle;
 /// optional UI adapters render active toasts. Fired from
 /// rhai via `notify(msg)` / `notify_kind(msg, kind)` (see the prelude) so a
-/// scenario can announce each phase without touching Rust.
+/// scenario can announce each phase without touching Rust. Each notification
+/// is also kept in Recent Events under the `notification` source, at the
+/// level of its kind (`error`, `warn`, otherwise `info`).
 #[Command(default, window)]
 pub struct ShowNotification {
     /// The message text.
@@ -61,7 +63,11 @@ impl Plugin for NotificationsPlugin {
 }
 
 #[on_command(ShowNotification)]
-fn on_show_notification(trigger: On<ShowNotification>, mut notes: ResMut<ScreenNotifications>) {
+fn on_show_notification(
+    trigger: On<ShowNotification>,
+    mut notes: ResMut<ScreenNotifications>,
+    bus: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
+) {
     let cmd = trigger.event();
     let secs = if cmd.secs > 0.0 { cmd.secs } else { 4.5 };
     let kind = if cmd.kind.is_empty() {
@@ -71,6 +77,17 @@ fn on_show_notification(trigger: On<ShowNotification>, mut notes: ResMut<ScreenN
     }
     .to_string();
     info!("[notify:{kind}] {}", cmd.text);
+    // A toast fades; the status history keeps what it said, so a missed
+    // notification can still be read in Recent events.
+    if let Some(mut bus) = bus {
+        use lunco_status_core::status_bus::StatusLevel;
+        let level = match kind.as_str() {
+            "error" => StatusLevel::Error,
+            "warn" => StatusLevel::Warn,
+            _ => StatusLevel::Info,
+        };
+        bus.push("notification", level, cmd.text.clone());
+    }
     notes.toasts.push(Toast {
         text: cmd.text.clone(),
         kind,

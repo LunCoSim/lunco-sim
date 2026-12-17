@@ -994,6 +994,11 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     );
     mirror_resource_to_presentation::<lunco_experiments::ExperimentRegistry>(app);
     mirror_resource_to_presentation::<lunco_experiments::ExperimentOrigins>(app);
+    // The simulation's USD projection generates these network documents; the
+    // window's browser and model view list them from this copy.
+    mirror_resource_to_presentation::<
+        lunco_modelica_runtime::generated_source::GeneratedModelicaSources,
+    >(app);
     forward_message_to_presentation::<lunco_modelica_runtime::ModelicaSessionStarted>(app);
     forward_message_to_presentation::<lunco_modelica_runtime::ModelicaNotice>(app);
     forward_message_to_presentation::<lunco_experiments::RunCompleted>(app);
@@ -1153,6 +1158,10 @@ fn build_split_window_app(
     #[cfg(feature = "package-icons")]
     app.insert_resource(crate::WindowIconBytes(crate::window_icon_bytes()));
     crate::render_shutdown::install(&mut app);
+    // This World draws the view, so it owns the view's first complete frame,
+    // which keeps the main view covered until it is drawn.
+    app.add_plugins(lunco_readiness::presentation::PresentationReadinessPlugin);
+    crate::viewport_readiness::install(&mut app);
     // This World renders the frames `EnginePerformance` reports.
     if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
         app.add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default());

@@ -770,12 +770,17 @@ before accepting a reference update. The contract and capture ownership are in
 
 ## Diagnosing common failures
 
-- **Read Recent Events first**: `query("ReadRecentEvents", #{source: "runtime-ui", after: last})`
+- **Read Recent Events first**: `ReadRecentEvents {source: "runtime-ui", after: last}`
   returns the history the status bar shows, oldest first, each with a sequence
   number that only grows; pass the last one seen as `after` to read only newer
   events. Omit `source` for every source. Scripts add an entry with
   `recent_event(text, level)` (`PostRecentEvent`), which shows no on-screen
-  notice; test verdicts from `report_verdict` are recorded under `script`.
+  notice; test verdicts from `report_verdict` are recorded under `script`, and
+  on-screen notifications (`notify`/`notify_kind`) under `notification`. The
+  window World serves this query: a Twin scenario reads it with
+  `request_query("ReadRecentEvents", params)` and polls `query_answer(id)`
+  (see `scenarios/tests/recent_events_notifications.rhai`); plain `query()`
+  is rejected there.
 - **Non-Unicode native CLI arguments**: the process rejects them with exit code
   2 before startup. Use the storage-owned file URI conversion when a native
   filesystem address must cross a Unicode command boundary.

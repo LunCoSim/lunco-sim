@@ -1342,12 +1342,31 @@ pub fn drain_pending_twin_opens(
     pending.tasks = still_running;
 }
 
+/// A replacement Twin open owes the mounted scene its successor from the
+/// request on, so scene loading covers its scan, commit and mount.
+fn publish_scene_replacement_pending(
+    pending: Res<PendingTwinOpens>,
+    mut published: ResMut<lunco_core::SceneReplacementPending>,
+) {
+    published.set_if_neq(lunco_core::SceneReplacementPending(
+        pending.is_replacement_pending(),
+    ));
+}
+
 /// Wire `OpenTwin` + the scan pipeline. Added by
 /// [`WorkspacePlugin`](crate::session::WorkspacePlugin), so every host that has
 /// a workspace can open a Twin — window or no window.
 pub(crate) fn build(app: &mut App) {
     app.init_resource::<PendingTwinOpens>()
-        .add_systems(Update, drain_pending_twin_opens);
+        .init_resource::<lunco_core::SceneReplacementPending>()
+        .add_systems(
+            Update,
+            (
+                drain_pending_twin_opens,
+                publish_scene_replacement_pending.run_if(resource_changed::<PendingTwinOpens>),
+            )
+                .chain(),
+        );
     #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(Startup, list_twin_starters);
     register_all_commands(app);

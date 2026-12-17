@@ -440,8 +440,27 @@ pub struct SceneTransitionCommitted {
 pub struct SceneTransitionFailed {
     pub id: SceneTransitionId,
     pub transition: SceneTransition,
+    /// Whether the transition failed or its owner withdrew it.
+    pub kind: SceneTransitionFailureKind,
     pub error: String,
 }
+
+/// Why a scene transition ended without completing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneTransitionFailureKind {
+    /// The scene could not be loaded: a runtime fault reports it.
+    Error,
+    /// The Twin that owned the transition closed, for example because another
+    /// Twin replaced it. Nothing failed, so no fault is raised.
+    OwnerRetired,
+}
+
+/// A workspace request that will replace the mounted scene has not reached
+/// scene admission yet: its Twin is being scanned, committed and mounted.
+/// The workspace owns it; scene loading reads it, so a viewer is covered from
+/// the request on, not only from the scene transition.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SceneReplacementPending(pub bool);
 
 #[cfg(test)]
 mod tests {

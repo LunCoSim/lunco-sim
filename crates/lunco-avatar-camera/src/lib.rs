@@ -647,6 +647,7 @@ fn surface_mode_transition_system(
             With<Embodiment>,
             With<LocalEmbodiment>,
             Without<OrbitCamera>,
+            Without<lunco_camera_core::PivotCamera>,
             Without<lunco_camera_core::CameraPoseLock>,
         ),
     >,
@@ -661,8 +662,8 @@ fn surface_mode_transition_system(
     q_site: Query<(), With<lunco_celestial::SiteAnchor>>,
     mut commands: Commands,
 ) {
-    // An orbital view owns the complete camera pose. Surface policy must not
-    // mutate a rig while its orbit mode is active.
+    // An orbital view and a pivot (plan) view each own the complete camera
+    // pose. Surface policy must not replace either rig while it is active.
     let Some((avatar_ent, transform, cell, child_of, maybe_gb, maybe_mode, maybe_sc, maybe_spring)) =
         q_avatar.single().ok()
     else {
@@ -1469,5 +1470,60 @@ mod tests {
         assert!(app.world().get::<SpringArmCamera>(avatar).is_some());
         assert!(app.world().get::<SurfaceCamera>(avatar).is_none());
         assert!(app.world().get::<SurfaceRelativeMode>(avatar).is_some());
+    }
+
+    #[test]
+    fn surface_policy_leaves_a_pivot_view_low_over_a_body_alone() {
+        let mut app = App::new();
+        app.init_resource::<CameraInputSettings>()
+            .insert_resource(LocalGravityField {
+                body_entity: None,
+                body_relative_position: bevy::math::DVec3::ZERO,
+                up: bevy::math::DVec3::Y,
+                local_up: bevy::math::DVec3::Y,
+                surface_g: 1.0,
+            })
+            .add_systems(Update, surface_mode_transition_system);
+        let body = app
+            .world_mut()
+            .spawn(CelestialBody {
+                name: "test body".into(),
+                ephemeris_id: lunco_celestial::ephemeris_id::MOON,
+                radius_m: 100.0,
+            })
+            .id();
+        {
+            let mut field = app.world_mut().resource_mut::<LocalGravityField>();
+            field.body_entity = Some(body);
+            field.body_relative_position = bevy::math::DVec3::Y * 101.0;
+        }
+        let grid = app.world_mut().spawn(Grid::new(2_000.0, 0.0)).id();
+        let avatar = app
+            .world_mut()
+            .spawn((
+                Embodiment,
+                LocalEmbodiment,
+                Transform::default(),
+                CellCoord::ZERO,
+                ChildOf(grid),
+                GravityBody { body_entity: body },
+                lunco_camera_core::PivotCamera::at(lunco_camera_core::PivotView {
+                    pivot: bevy::math::DVec3::ZERO,
+                    yaw: 0.0,
+                    pitch: -0.6,
+                    distance: 45.0,
+                }),
+            ))
+            .id();
+
+        app.update();
+
+        assert!(
+            app.world()
+                .get::<lunco_camera_core::PivotCamera>(avatar)
+                .is_some()
+        );
+        assert!(app.world().get::<SurfaceCamera>(avatar).is_none());
+        assert!(app.world().get::<SurfaceRelativeMode>(avatar).is_none());
     }
 }

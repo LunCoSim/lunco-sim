@@ -293,6 +293,17 @@ impl Plugin for CelestialScenePlugin {
                 .after(lunco_time::CelestialTimeSet),
         );
 
+        // The DEM-to-globe handoff is one scene fact with two consumers: the
+        // globe tiles cut their cover under the site terrain, and the globe
+        // colliders (simulation only) join the same boundary. Every World that
+        // places the scene composes it from its own DEM.
+        app.add_systems(
+            PreUpdate,
+            placement::sync_globe_handoffs
+                .after(CelestialEpochSet)
+                .run_if(lunco_time::scene_time_ready),
+        );
+
         app.add_systems(
             Update,
             celestial_visuals_system.run_if(lunco_time::scene_time_ready),

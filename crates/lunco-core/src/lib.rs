@@ -49,8 +49,8 @@ pub use assembly::{
 };
 pub use build_identity::BuildIdentity;
 pub use commands::{
-    ActiveCommandId, ApiCommandMarker, ClientCommandPolicy, CommandOrigin, CommandOutcome,
-    CommandDeclaration, CommandResults, CommandSettled, DeferredCommandAppExt, DeferredCommands,
+    ActiveCommandId, ApiCommandMarker, ClientCommandPolicy, CommandDeclaration, CommandOrigin,
+    CommandOutcome, CommandResults, CommandSettled, DeferredCommandAppExt, DeferredCommands,
     EditIntent, HandledCommands, LocalCommandRoute, MarkClientLocalExt, OwnedCommand,
     PendingApiRequest, SpawnEntity, WorldOwner, route_local_command,
 };
@@ -80,10 +80,11 @@ pub use mobility::Mobility;
 pub use model_state::ModelStateRevision;
 pub use physics_state::*;
 pub use scene::{
-    InteractionLifetime, SceneOwnerRetired, SceneTransition, SceneTransitionAdmission,
-    SceneTransitionAdmitted, SceneTransitionCommitted, SceneTransitionCompleted,
-    SceneTransitionCoordinator, SceneTransitionFailed, SceneTransitionId, SceneTransitionIntent,
-    SceneTransitionRequest, SceneTransitionStarted,
+    InteractionLifetime, SceneOwnerRetired, SceneReplacementPending, SceneTransition,
+    SceneTransitionAdmission, SceneTransitionAdmitted, SceneTransitionCommitted,
+    SceneTransitionCompleted, SceneTransitionCoordinator, SceneTransitionFailed,
+    SceneTransitionFailureKind, SceneTransitionId, SceneTransitionIntent, SceneTransitionRequest,
+    SceneTransitionStarted,
 };
 pub use scene_lifecycle::{
     AppSceneExt, SceneMountState, SceneOwned, SceneParent, SceneResource, SceneTeardown,
@@ -106,9 +107,9 @@ pub use scene_lifecycle::{
 //   → generates pub fn register_all_commands(app) that wires every
 //     listed observer up. Entries may be bare idents or module paths.
 
-pub use lunco_command_macro::{Command, on_command, register_commands};
 #[doc(hidden)]
 pub use inventory as __inventory;
+pub use lunco_command_macro::{Command, on_command, register_commands};
 
 /// Re-exported `serde` so the `#[Command]` proc-macro can reference it
 /// via an absolute path (`::lunco_core::serde::*`). Crates using

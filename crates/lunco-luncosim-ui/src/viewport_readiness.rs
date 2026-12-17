@@ -1,7 +1,8 @@
 //! First complete viewport frame, as a presentation-readiness fact.
 //!
 //! The windowed viewport has drawn a complete frame of the current scene when
-//! no mesh asset is loading, no visual subsystem reports in-flight work (the
+//! no mesh asset is loading, no surface waits for its textures, no visual
+//! subsystem reports in-flight work (the
 //! recorder's own definition, [`lunco_capture::screenshot::scene_visual_work_pending`]),
 //! and the render world has rendered its views with every pipeline compiled,
 //! including mesh phase items whenever a mesh is visible to a view. Until then the `first_frame` item is
@@ -160,13 +161,14 @@ fn copy_window_render_receipt(
 
 /// Whether the current scene's first complete frame has been drawn.
 #[derive(Resource, Default)]
-struct FirstFramePresented(bool);
+pub(crate) struct FirstFramePresented(pub(crate) bool);
 impl lunco_core::SceneResource for FirstFramePresented {}
 
 fn report_first_frame(
     mount: Res<lunco_core::SceneMountState>,
     cameras: Query<&Camera, With<Camera3d>>,
     meshes: Query<&bevy::mesh::Mesh3d>,
+    pending_looks: Query<(), With<lunco_render::PendingPbrLook>>,
     in_view: Query<&ViewVisibility, With<bevy::mesh::Mesh3d>>,
     asset_server: Res<AssetServer>,
     bus: Option<Res<lunco_status_core::status_bus::StatusBus>>,
@@ -187,6 +189,7 @@ fn report_first_frame(
     }
     let blocker = lunco_capture::screenshot::scene_visual_work_pending(
         &meshes,
+        &pending_looks,
         &asset_server,
         bus.as_deref(),
     )

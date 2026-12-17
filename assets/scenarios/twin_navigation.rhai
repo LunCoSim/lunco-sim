@@ -17,9 +17,9 @@
 // autopilot_target_x/z) gets one waypoint and its Modelica law drives it; one without them is driven toward the point
 // by the generic navigation bridge (nav_to) each tick. A vehicle with neither takes no orders and says so.
 //
-// A Twin turns this on with an owner scope that carries the settings and a program child that references this file
-// and sets its surface (a prim owns one program, so navigation has an owner of its own):
-//   def Scope "Navigation" {
+// A Twin turns this on with an owner scope that applies LunCoNavigationAPI, carries its settings and has a program
+// child that references this file and sets its surface (a prim owns one program, so navigation has an owner of its own):
+//   def Scope "Navigation" (prepend apiSchemas = ["LunCoNavigationAPI"]) {
 //       double3 lunco:navigation:boundsMin = (...)      the box the point the view turns around stays in
 //       double3 lunco:navigation:boundsMax = (...)
 //       double lunco:navigation:startDistance = ...      metres from that point when the plan view starts
@@ -27,6 +27,8 @@
 //       double lunco:navigation:maxDistance = ...
 //       double lunco:navigation:sendThrottle = ...       cruise throttle limit of a sent vehicle, 0 to 1
 //       double lunco:navigation:arriveRadius = ...       metres from the point that count as arrived
+//       rel lunco:navigation:focus = </...>              optional: the plan view starts over the ground below this prim;
+//                                                        without it, around the point the starting camera looks at
 //       def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI", "LunCoUiSchemaAPI"]) {
 //           uniform token info:implementationSource = "sourceAsset"
 //           uniform asset info:sourceAsset = @lunco://scenarios/twin_navigation.rhai@
@@ -34,7 +36,7 @@
 //           string lunco:ui:visibilityMode = "always"
 //       }
 //   }
-// Every setting is required: a Twin states its own scale.
+// Every setting but the focus is required: a Twin states its own scale.
 
 fn settings() {[
     ["boundsMin","lunco:navigation:boundsMin"],["boundsMax","lunco:navigation:boundsMax"],
@@ -55,20 +57,35 @@ fn on_start(me,ctx) {
     this.me=me;
     let path=usd_path(me);
     let names=settings().map(|s| s[1]);
-    let r=query("QueryUsdPrim",#{path:path,attrs:names,source_entity_id:me,position:false});
-    if r==() || r.attrs==() {throw "Twin navigation cannot read its settings on "+path;}
+    let r=query("QueryUsdPrim",#{path:path,attrs:names,rels:["lunco:navigation:focus"],source_entity_id:me,position:false});
+    if r==() || r.attrs==() || r.relationships==() {throw "Twin navigation cannot read its settings on "+path;}
     let cfg=#{};
     for s in settings() {
         let v=r.attrs[s[1]];
         if v==() {throw "Twin navigation needs "+s[1]+" on "+path;}
         cfg[s[0]]=v;
     }
+    let focus=r.relationships["lunco:navigation:focus"];
+    if focus.len()>1 {throw "lunco:navigation:focus on "+path+" names more than one prim";}
+    this.focus=if focus.len()==1 {focus[0]} else {()};
     this.cfg=cfg; this.doc=r.doc_id;
     this.tool="move"; this.drag=(); this.unit=(); this.orders=#{}; this.marked=false;
     this.driving=(); this.message=""; this.plan=false;
     // Without a window there is no view to move: orders still work (navigation.send).
-    if !is_unattended() {this.enter_plan();}
+    if !is_unattended() {this.enter_plan(this.start_pivot());}
     this.show();
+}
+
+// The ground below the focus prim, or () when the Twin names no focus. The terrain height field comes first: a ray
+// from above would strike the focus itself.
+fn start_pivot() {
+    if this.focus==() {return ();}
+    let r=query("QueryUsdPrim",#{path:this.focus,attrs:[],source_entity_id:this.me});
+    if r==() || r.world_position==() {throw "Twin navigation cannot place its focus "+this.focus;}
+    let p=r.world_position;
+    let ground=on_ground(p[0],p[2]) ?? this.ground_below(p[0],p[2]);
+    if ground==() {throw "There is no ground below the navigation focus "+this.focus;}
+    ground
 }
 
 // ── Camera levels ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -78,9 +95,12 @@ fn limits() {
         bounds_min:c.boundsMin,bounds_max:c.boundsMax,response_hz:12.0,zoom_step:0.12,zoom_to_cursor:true});
     if r.ok!=true {throw "The plan view limits were rejected: "+r.to_string();}
 }
-fn enter_plan() {
+// pivot: the point to turn around, or () for the point the camera now looks at.
+fn enter_plan(pivot) {
     // Keep the heading, look down on the ground as a plan does.
-    let r=cmd("SetPivotCamera",#{distance_m:this.cfg.start,pitch_deg:-35.0});
+    let view=#{distance_m:this.cfg.start,pitch_deg:-35.0};
+    if pivot!=() {view.pivot=pivot;}
+    let r=cmd("SetPivotCamera",view);
     if r.ok!=true {throw "The plan view could not start: "+r.to_string();}
     this.limits();
     this.plan=true;
@@ -98,7 +118,7 @@ fn toggle_view() {
     if this.plan_active() {
         this.leave_plan();
     } else {
-        this.enter_plan();
+        this.enter_plan(());
     }
     this.show();
 }
@@ -112,9 +132,11 @@ fn ground_at(screen) {
     if hit==() || hit.hit!=true {return ();}
     hit.point
 }
-// The ground under (x, z): what a ray down from above the navigation box strikes, else the terrain height field.
+// The ground under (x, z): the first surface a ray down from above the navigation box enters, else the terrain
+// height field. The ray is not solid: a collider that contains its start is passed through, not struck at once.
 fn ground_below(x,z) {
-    let hit=raycast([x,this.cfg.boundsMax[1]+50.0,z],[0.0,-1.0,0.0],this.cfg.boundsMax[1]-this.cfg.boundsMin[1]+100.0);
+    let hit=query("Raycast",#{origin:[x,this.cfg.boundsMax[1]+50.0,z],dir:[0.0,-1.0,0.0],
+        max:this.cfg.boundsMax[1]-this.cfg.boundsMin[1]+100.0,solid:false});
     if hit!=() && hit.hit==true {return hit.point;}
     on_ground(x,z)
 }
@@ -198,7 +220,7 @@ fn drive(vehicle) {
     if was_plan {this.leave_plan();}
     let r=cmd("AcquireControl",#{target:vehicle,bind_camera:true});
     if r.ok!=true {
-        if was_plan {this.enter_plan();}
+        if was_plan {this.enter_plan(());}
         this.say(this.name_of(vehicle)+" cannot be driven: "+r.to_string());
         return;
     }
@@ -209,7 +231,7 @@ fn drive(vehicle) {
 fn released() {
     if this.driving==() {return;}
     let back=this.driving.plan; this.driving=();
-    if back && !this.plan_active() {this.enter_plan();}
+    if back && !this.plan_active() {this.enter_plan(());}
     this.say("");
 }
 
@@ -311,7 +333,7 @@ fn on_event(me,evt,ctx) {
     let a=evt.value.action;
     let p=evt.value.parameters ?? #{};
     if a=="navigation.tool" {
-        if !this.plan_active() && this.driving==() {this.enter_plan();}
+        if !this.plan_active() && this.driving==() {this.enter_plan(());}
         this.tool=p.tool; this.message=""; this.show(); return;
     }
     if a=="navigation.view" {this.toggle_view(); return;}

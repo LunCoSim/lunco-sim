@@ -1,7 +1,7 @@
 //! Whether the simulation is still preparing the scene a viewer waits for.
 
 use bevy::prelude::*;
-use lunco_core::{RuntimeFaults, SceneMountState, SceneTransitionCoordinator};
+use lunco_core::{RuntimeFaults, SceneTransitionCoordinator};
 use lunco_core_runtime::SimulationProgress;
 
 use crate::{ReadinessRegistry, kinds};
@@ -14,21 +14,26 @@ pub struct SceneLoading {
     pub loading: bool,
 }
 
-/// Loading starts with a scene transition and lasts through the preparation
-/// of the new mount: while the simulation holds its progress or a readiness
+/// Loading starts with a request that replaces the mounted scene (a workspace
+/// Twin open) or with a scene transition, and lasts through the preparation
+/// of the new scene: while the simulation holds its progress or a readiness
 /// wait other than a failed program is pending. Later edits and waits on a
 /// prepared scene do not start it again; a runtime fault ends it.
 pub(crate) fn publish_scene_loading(
+    replacement: Option<Res<lunco_core::SceneReplacementPending>>,
     transition: Res<SceneTransitionCoordinator>,
-    mounts: Res<SceneMountState>,
     progress: Res<SimulationProgress>,
     readiness: Res<ReadinessRegistry>,
     faults: Res<RuntimeFaults>,
     mut scene: ResMut<SceneLoading>,
 ) {
-    let transitioning = transition.active().is_some() || transition.has_admitted();
+    let transitioning = replacement.is_some_and(|replacement| replacement.0)
+        || transition.active().is_some()
+        || transition.has_admitted();
+    // A Twin scene document prepares between its workspace replacement and
+    // its scene transition, before any root is mounted: a hold keeps an
+    // ongoing load covered whether or not a root is mounted yet.
     let preparing = scene.loading
-        && mounts.active_root().is_some()
         && (progress.is_held()
             || readiness
                 .pending()
@@ -54,7 +59,6 @@ mod tests {
     fn loading_survives_preparation_and_retires_with_readiness_or_fault() {
         let mut app = App::new();
         app.init_resource::<SceneTransitionCoordinator>()
-            .init_resource::<SceneMountState>()
             .init_resource::<SimulationProgress>()
             .init_resource::<ReadinessRegistry>()
             .init_resource::<RuntimeFaults>()
@@ -68,10 +72,6 @@ mod tests {
         app.update();
         assert!(loading(&app));
 
-        let root = app.world_mut().spawn_empty().id();
-        app.world_mut()
-            .resource_mut::<SceneMountState>()
-            .register_root(root, true);
         let key = SimulationProgressKey::scene_datasets();
         app.world_mut()
             .resource_mut::<SimulationProgress>()
@@ -114,5 +114,35 @@ mod tests {
             .raise("test-fault", None, "test", "failed");
         app.update();
         assert!(!loading(&app));
+    }
+
+    #[test]
+    fn a_pending_scene_replacement_loads_before_its_transition() {
+        let mut app = App::new();
+        app.init_resource::<lunco_core::SceneReplacementPending>()
+            .init_resource::<SceneTransitionCoordinator>()
+            .init_resource::<SimulationProgress>()
+            .init_resource::<ReadinessRegistry>()
+            .init_resource::<RuntimeFaults>()
+            .init_resource::<SceneLoading>()
+            .add_systems(Update, publish_scene_loading);
+        app.update();
+        assert!(!loading(&app));
+
+        app.world_mut()
+            .resource_mut::<lunco_core::SceneReplacementPending>()
+            .0 = true;
+        app.update();
+        assert!(loading(&app), "the Twin scan covers the view");
+
+        // The replacement reaches scene admission: the transition takes over.
+        app.world_mut()
+            .resource_mut::<SceneTransitionCoordinator>()
+            .start(SceneTransition::load("scene.usda", ""));
+        app.world_mut()
+            .resource_mut::<lunco_core::SceneReplacementPending>()
+            .0 = false;
+        app.update();
+        assert!(loading(&app));
     }
 }

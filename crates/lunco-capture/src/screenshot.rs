@@ -1868,9 +1868,9 @@ const VISUAL_BUSY_SOURCES: &[&str] = &[
 ///    viewport. This mirrors the guard in `start_camera_paths_when_terrain_ready`
 ///    (`crates/lunco-luncosim/src/lib.rs:2264`), which likewise refuses to read an
 ///    empty query as "nothing to wait for".
-/// 2. **Every mesh handle is loaded *with its dependencies*.** This is the direct
-///    read for "meshes and the materials/textures hanging off them have resolved",
-///    and it is what catches the untextured-placeholder opening frame.
+/// 2. **Every mesh handle is loaded *with its dependencies*, and no surface
+///    waits for its textures.** A look whose textures are still loading binds no
+///    material, so its surface is missing from the frame.
 /// 3. **No visual subsystem reports in-flight work on the [`StatusBus`]** (see
 ///    [`VISUAL_BUSY_SOURCES`]). This carries the weight of the condition, and is how
 ///    the gate shares — rather than re-implements — the existing definitions of
@@ -1891,6 +1891,7 @@ const VISUAL_BUSY_SOURCES: &[&str] = &[
 ///    joins by publishing progress and being listed in [`VISUAL_BUSY_SOURCES`].
 fn scene_visuals_ready(
     meshes: &Query<&bevy::mesh::Mesh3d>,
+    pending_looks: &Query<(), With<lunco_render::PendingPbrLook>>,
     asset_server: &AssetServer,
     bus: Option<&lunco_status_core::status_bus::StatusBus>,
     cameras: &Query<(Entity, &Camera, &bevy::camera::RenderTarget)>,
@@ -1904,7 +1905,9 @@ fn scene_visuals_ready(
     }
 
     // (2) Mesh assets and their dependency closure.
-    if let Some(blocker) = unloaded_mesh_blocker(meshes, asset_server) {
+    if let Some(blocker) =
+        unloaded_mesh_blocker(meshes, asset_server).or_else(|| pending_look_blocker(pending_looks))
+    {
         return Some(blocker);
     }
 
@@ -1978,15 +1981,28 @@ fn scene_visuals_ready(
 }
 
 /// Clauses (2) and (3) of [`scene_visuals_ready`]: whether the scene still has
-/// mesh assets loading or a visual subsystem reporting in-flight work. The
+/// mesh assets loading, surfaces waiting for their textures, or a visual
+/// subsystem reporting in-flight work. The
 /// interactive viewport's first-frame readiness shares this definition with
 /// the recorder; an empty scene has nothing outstanding here.
 pub fn scene_visual_work_pending(
     meshes: &Query<&bevy::mesh::Mesh3d>,
+    pending_looks: &Query<(), With<lunco_render::PendingPbrLook>>,
     asset_server: &AssetServer,
     bus: Option<&lunco_status_core::status_bus::StatusBus>,
 ) -> Option<String> {
-    unloaded_mesh_blocker(meshes, asset_server).or_else(|| visual_bus_blocker(bus))
+    unloaded_mesh_blocker(meshes, asset_server)
+        .or_else(|| pending_look_blocker(pending_looks))
+        .or_else(|| visual_bus_blocker(bus))
+}
+
+/// A surface whose look waits for its textures has no material yet, so it is
+/// not drawn at all.
+fn pending_look_blocker(
+    pending_looks: &Query<(), With<lunco_render::PendingPbrLook>>,
+) -> Option<String> {
+    let pending = pending_looks.iter().len();
+    (pending > 0).then(|| format!("{pending} surfaces waiting for their textures"))
 }
 
 fn unloaded_mesh_blocker(
@@ -2047,7 +2063,10 @@ fn start_recording_when_scene_ready(
         Query<&Screenshot, Without<Capturing>>,
         Query<Entity, With<bevy::window::PrimaryWindow>>,
     ),
-    meshes: Query<&bevy::mesh::Mesh3d>,
+    (meshes, pending_looks): (
+        Query<&bevy::mesh::Mesh3d>,
+        Query<(), With<lunco_render::PendingPbrLook>>,
+    ),
     asset_server: Res<AssetServer>,
     cameras: Query<(Entity, &Camera, &bevy::camera::RenderTarget)>,
     viewport: Option<Res<SceneViewport>>,
@@ -2075,6 +2094,7 @@ fn start_recording_when_scene_ready(
     let blocker = blocker.or_else(|| {
         scene_visuals_ready(
             &meshes,
+            &pending_looks,
             &asset_server,
             bus.as_deref(),
             &cameras,

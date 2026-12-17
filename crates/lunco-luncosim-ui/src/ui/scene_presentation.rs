@@ -1,27 +1,62 @@
-//! Cover the main view while its initial simulation state is prepared.
+//! Cover the main view until its scene is prepared and drawn.
+//!
+//! The cover has two phases. While the simulation prepares the scene
+//! ([`SceneLoading`]) nothing renders. Once it is prepared, the selected camera
+//! renders behind the cover until the view has drawn its first complete frame
+//! ([`FirstFramePresented`](crate::viewport_readiness::FirstFramePresented)):
+//! meshes, textures, terrain cover and pipelines. The cover then lifts and does
+//! not return for that scene: the frame is reported once per scene.
 
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
+use lunco_core::SceneMountState;
 use lunco_readiness::SceneLoading;
 use lunco_viewport_core::{SceneViewport, SceneViewportSet};
+
+use crate::viewport_readiness::FirstFramePresented;
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        present_scene_loading
-            .run_if(resource_exists_and_changed::<SceneLoading>)
+        present_scene_cover
+            .run_if(cover_inputs_changed)
             .before(SceneViewportSet::Reconcile)
             .before(bevy_egui::EguiPostUpdateSet::EndPass),
     );
 }
 
-/// The main view's loading cover follows the simulation's [`SceneLoading`].
-fn present_scene_loading(scene: Res<SceneLoading>, mut viewport: ResMut<SceneViewport>) {
-    if viewport.is_loading() != scene.loading {
-        viewport.loading_since = scene.loading.then(Instant::now);
+fn cover_inputs_changed(
+    scene: Res<SceneLoading>,
+    presented: Res<FirstFramePresented>,
+    mount: Res<SceneMountState>,
+    viewport: Res<SceneViewport>,
+) -> bool {
+    scene.is_changed() || presented.is_changed() || mount.is_changed() || viewport.is_changed()
+}
+
+fn present_scene_cover(
+    scene: Res<SceneLoading>,
+    mount: Res<SceneMountState>,
+    presented: Res<FirstFramePresented>,
+    mut viewport: ResMut<SceneViewport>,
+) {
+    // Only the first complete frame ends the cover. A hidden view or one with
+    // no bound camera draws nothing, so it has no frame to wait for yet.
+    let drawing = !scene.loading
+        && mount.active_root().is_some()
+        && !presented.0
+        && viewport.visible
+        && viewport.active_camera.is_some();
+    let covered = scene.loading || drawing;
+    if viewport.is_loading() != covered {
+        viewport.loading_since = covered.then(Instant::now);
         debug!(
-            loading = scene.loading,
-            "[scene-presentation] initial scene loading changed"
+            covered,
+            preparing = scene.loading,
+            "[scene-presentation] main view cover changed"
         );
+    }
+    if viewport.rendering_behind_cover != drawing {
+        viewport.rendering_behind_cover = drawing;
     }
 }

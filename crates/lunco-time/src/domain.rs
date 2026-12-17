@@ -1717,6 +1717,7 @@ mod tests {
                 path: "same.usda".to_owned(),
                 root_prim: "/World".to_owned(),
             },
+            kind: lunco_core::SceneTransitionFailureKind::Error,
             error: "stale failure".to_owned(),
         });
         app.world_mut()

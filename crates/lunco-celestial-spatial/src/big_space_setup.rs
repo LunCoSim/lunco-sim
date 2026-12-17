@@ -297,36 +297,23 @@ pub fn setup_big_space_hierarchy(
     q_world_grid: Query<Entity, (With<lunco_spatial::WorldGrid>, With<Grid>)>,
     body_looks: Query<(Entity, &crate::CelestialBodyDecl, &ShaderLook)>,
     subsystems: Option<ResMut<lunco_core_runtime::subsystems::SubsystemToggles>>,
-    mut missing_look_reported: Local<bool>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
 ) {
-    let Some((earth_source, earth_look)) = body_looks
-        .iter()
-        .find(|(_, decl, _)| decl.naif == lunco_celestial::ephemeris_id::EARTH)
-        .map(|(entity, _, look)| (entity, look.clone()))
-    else {
-        if !*missing_look_reported {
-            error!(
-                "[celestial] Earth declaration has no authored visual look; refusing to build the celestial hierarchy"
-            );
-            *missing_look_reported = true;
-        }
+    // A body's look is projected from its bound material after its
+    // declaration, so a declaration without one is still pending. The USD
+    // projection reports a declaration whose evaluated material has no look.
+    let look_of = |naif| {
+        body_looks
+            .iter()
+            .find(|(_, decl, _)| decl.naif == naif)
+            .map(|(entity, _, look)| (entity, look.clone()))
+    };
+    let (Some((earth_source, earth_look)), Some((moon_source, moon_look))) = (
+        look_of(lunco_celestial::ephemeris_id::EARTH),
+        look_of(lunco_celestial::ephemeris_id::MOON),
+    ) else {
         return;
     };
-    let Some((moon_source, moon_look)) = body_looks
-        .iter()
-        .find(|(_, decl, _)| decl.naif == lunco_celestial::ephemeris_id::MOON)
-        .map(|(entity, _, look)| (entity, look.clone()))
-    else {
-        if !*missing_look_reported {
-            error!(
-                "[celestial] Moon declaration has no authored visual look; refusing to build the celestial hierarchy"
-            );
-            *missing_look_reported = true;
-        }
-        return;
-    };
-    *missing_look_reported = false;
     let mut resolutions = Vec::with_capacity(2);
     for (source, look) in [(earth_source, &earth_look), (moon_source, &moon_look)] {
         match crate::globe_lod::authored_globe_resolution(look) {

@@ -341,7 +341,8 @@ support readiness and lattice parameters independently of rendered tiles.
 `presented_ready` describes the retained drawable cover; `ready` additionally
 requires the latest requested selection to be settled in its current generation.
 `exposed_viewport_camera` distinguishes the exposed, active main viewport from
-the selected camera that stays inactive behind the loading backdrop. Startup pixel
+the selected camera behind the loading backdrop, which is inactive while the
+simulation prepares and renders unexposed until the first complete frame. Startup pixel
 validation observes that exposure independently of the drawn tile count.
 `stream.selection_pending` counts unqueued follow-up work and newly consumed
 outputs as well as unfinished selections, so retained residency cannot authorize

@@ -143,12 +143,8 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(lunco_core::SceneTeardown, clear_admission)
         .add_systems(
             PreUpdate,
-            (
-                crate::placement::sync_globe_handoffs,
-                prepare_globe_collision,
-            )
-                .chain()
-                .after(crate::CelestialEpochSet)
+            prepare_globe_collision
+                .after(crate::placement::sync_globe_handoffs)
                 .run_if(lunco_time::scene_time_ready),
         );
 }
