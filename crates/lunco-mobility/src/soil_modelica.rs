@@ -111,7 +111,11 @@ impl SoilModelica {
                 .ok_or_else(|| format!("Modelica contact output {name} is not a solver slot"))?;
         }
         let params = model.parameters.to_vec();
-        let runtime = SolveRuntime::new(&model).map_err(|e| e.to_string())?;
+        // The axle solver queries this law many times per wheel and tick, so
+        // the runtime executes Rumoca's native compilation of the same rows.
+        let backend = rumoca_sim::native_execution_backend(&model)?;
+        let runtime = SolveRuntime::new_with_execution_backend(&model, Some(backend))
+            .map_err(|e| e.to_string())?;
         Ok(Self {
             runtime,
             inputs,

@@ -387,9 +387,14 @@ that consumer and its negative cases.
 
 ## Ownership review
 
-All Rumoca dependencies pin upstream
-[CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main` at
-`860968aa04fb9952cdf2a476821195f172939dbf` (Rumoca 0.11.0). It includes the
+All Rumoca dependencies pin the
+[LunCoSim/rumoca](https://github.com/LunCoSim/rumoca) branch
+`lunco/native-torn-tangent` at `72c5c8434f601771fec16fc1b5c4bb025f25bef8`:
+upstream Rumoca 0.11.1 (`efcc9a7d`) plus two commits proposed upstream as
+CogniPilot/rumoca#1045 and #1046. They export
+`rumoca_sim::native_execution_backend`, which the wheel soil law uses so the
+axle solver's many contact queries run natively, and compile a torn block's
+tangent schedule natively. Upstream includes the
 input-admission diagnostics, execution-ordered causal refresh, cached
 input-only refresh rows, held-input root-scan skipping, and structural-override
 source mapping that LunCoSim's co-simulation path relies on.
