@@ -279,12 +279,18 @@ pub(super) fn paint(
             (segment[0].y + segment[1].y) * 0.5,
         );
         if let Some(value) = state.activity.ports.get(&row.source) {
-            painter.text(
+            lunco_canvas::CanvasText::role(
+                value.display(),
+                lunco_theme::TypographyRole::DenseData,
+                ui.style(),
+                theme.tokens.text,
+            )
+            .detail()
+            .paint(
+                &painter,
+                state.canvas.viewport.zoom,
                 center,
                 egui::Align2::CENTER_BOTTOM,
-                value.display(),
-                lunco_theme::TypographyRole::DenseData.font_id(ui.style()),
-                theme.tokens.text,
             );
         }
         if state

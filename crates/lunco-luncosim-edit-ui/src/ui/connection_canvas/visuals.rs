@@ -5,9 +5,15 @@
 //! this canvas is about topology (what's wired to what), not iconography.
 
 use bevy_egui::egui;
-use lunco_canvas::{DrawCtx, EdgeVisual, Node, NodeVisual, Pos};
+use lunco_canvas::{CanvasText, DrawCtx, EdgeVisual, Node, NodeVisual, Pos};
 
 use super::projection::{UsdPrimNodeData, UsdWireData, WireKind};
+
+/// Card top to the title, in canvas units.
+const HEADER_TITLE_TOP: f32 = 6.0;
+/// Card top to the row under the title (backend badge, IN/OUT, type), in
+/// canvas units.
+const HEADER_SUBTITLE_TOP: f32 = 29.0;
 
 /// Conservative two-column caption geometry in canvas rendering points.
 pub(super) fn caption_card_width(longest_caption: usize) -> f32 {
@@ -66,15 +72,20 @@ impl NodeVisual for UsdPrimNodeVisual {
         let painter = ctx.ui.painter().clone().with_clip_rect(ctx.ui.clip_rect());
         let theme = lunco_theme::active(ctx.ui.ctx());
         let t = &theme.tokens;
+        // The card's text and header layout are in canvas units, so they
+        // scale with the card (see `lunco_canvas::text`).
+        let zoom = ctx.viewport.zoom;
+        let style = ctx.ui.style().clone();
+        let title_top = rect.min.y + HEADER_TITLE_TOP * zoom;
+        let subtitle_top = rect.min.y + HEADER_SUBTITLE_TOP * zoom;
         let icon_rect = self
             .icon
             .as_ref()
-            .filter(|_| rect.width() > 140.0 && rect.height() > 55.0)
+            .filter(|_| node.rect.width() > 140.0 && node.rect.height() > 55.0)
             .map(|icon| {
-                let size = (36.0 * ctx.viewport.zoom).min(40.0);
                 let icon_rect = egui::Rect::from_min_size(
-                    rect.min + egui::vec2(6.0, 6.0),
-                    egui::vec2(size, size),
+                    rect.min + egui::vec2(6.0, 6.0) * zoom,
+                    egui::vec2(36.0, 36.0) * zoom,
                 );
                 (icon, icon_rect)
             });
@@ -113,55 +124,56 @@ impl NodeVisual for UsdPrimNodeVisual {
                 [rect.left_top(), rect.right_top()],
                 egui::Stroke::new(2.0, program_color),
             );
-            if rect.height() > 28.0 && rect.width() > 46.0 {
-                let mut font =
-                    lunco_theme::TypographyRole::Caption.font_id(ctx.ui.style().as_ref());
-                font.size *= ctx.viewport.zoom.clamp(0.65, 1.0);
-                let galley = painter.layout_no_wrap(self.programs.clone(), font, program_color);
-                let size = egui::vec2(
-                    (galley.size().x + 12.0).min(rect.width() - 12.0),
-                    galley.size().y + 4.0,
-                );
-                let badge = egui::Rect::from_min_size(
+            let badge_text = CanvasText::role(
+                self.programs.as_str(),
+                lunco_theme::TypographyRole::Caption,
+                &style,
+                program_color,
+            )
+            .detail()
+            .max_width(rect.width() - 24.0 * zoom);
+            if let Some(galley) = badge_text.layout(&painter, zoom) {
+                let pad = egui::vec2(6.0, 2.0) * zoom;
+                let badge = egui::Rect::from_center_size(
                     egui::pos2(
-                        rect.center().x - size.x * 0.5,
-                        rect.min.y + 29.0_f32.min((rect.height() - 14.0).max(18.0)),
+                        rect.center().x,
+                        subtitle_top + galley.size().y * 0.5 + pad.y,
                     ),
-                    size,
+                    galley.size() + pad * 2.0,
                 );
-                painter.rect_filled(badge, 3.0, program_color.gamma_multiply(0.18));
-                painter
-                    .clone()
-                    .with_clip_rect(badge.intersect(ctx.ui.clip_rect()))
-                    .galley(
-                        egui::pos2(badge.center().x - galley.size().x * 0.5, badge.min.y + 2.0),
-                        galley,
-                        program_color,
-                    );
+                painter.rect_filled(badge, 3.0 * zoom, program_color.gamma_multiply(0.18));
+                painter.galley(badge.min + pad, galley, program_color);
             }
         }
 
-        // Titles and backend badges share a fixed screen-space header above
-        // the authored port rows, including on tall multi-port cards.
-        if rect.height() > 12.0 {
+        // Titles and backend badges share a header above the authored port
+        // rows, including on tall multi-port cards.
+        {
             let mut header_rect = rect;
             if let Some((_, icon_rect)) = icon_rect {
-                header_rect.min.x = icon_rect.max.x + 6.0;
+                header_rect.min.x = icon_rect.max.x + 6.0 * zoom;
             }
             let card_painter = painter
                 .clone()
                 .with_clip_rect(header_rect.intersect(ctx.ui.clip_rect()));
-            let mut font = lunco_theme::TypographyRole::Label.font_id(ctx.ui.style().as_ref());
-            font.size *= ctx.viewport.zoom.clamp(0.65, 1.0);
-            card_painter.text(
-                egui::pos2(header_rect.center().x, rect.min.y + 6.0),
-                egui::Align2::CENTER_TOP,
-                &node.label,
-                font,
+            CanvasText::role(
+                node.label.as_str(),
+                lunco_theme::TypographyRole::Label,
+                &style,
                 t.text,
+            )
+            .max_width(header_rect.width() - 12.0 * zoom)
+            .paint(
+                &card_painter,
+                zoom,
+                egui::pos2(header_rect.center().x, title_top),
+                egui::Align2::CENTER_TOP,
             );
-            if rect.height() > 40.0 && ctx.viewport.zoom >= 1.0 && icon_rect.is_none() {
-                let caption = lunco_theme::TypographyRole::Caption.font_id(ctx.ui.style().as_ref());
+            if node.rect.height() > 40.0 && icon_rect.is_none() {
+                let caption = |text: &str, color| {
+                    CanvasText::role(text, lunco_theme::TypographyRole::Caption, &style, color)
+                        .detail()
+                };
                 if node.ports.iter().any(|port| port.kind.as_str() == "input") {
                     let side = if self.is_boundary {
                         egui::Align2::RIGHT_TOP
@@ -169,16 +181,15 @@ impl NodeVisual for UsdPrimNodeVisual {
                         egui::Align2::LEFT_TOP
                     };
                     let x = if self.is_boundary {
-                        rect.max.x - 9.0
+                        rect.max.x - 9.0 * zoom
                     } else {
-                        rect.min.x + 9.0
+                        rect.min.x + 9.0 * zoom
                     };
-                    card_painter.text(
-                        egui::pos2(x, rect.min.y + 29.0),
+                    caption("IN", t.port_input).paint(
+                        &card_painter,
+                        zoom,
+                        egui::pos2(x, subtitle_top),
                         side,
-                        "IN",
-                        caption.clone(),
-                        t.port_input,
                     );
                 }
                 if node.ports.iter().any(|port| port.kind.as_str() == "output") {
@@ -188,32 +199,25 @@ impl NodeVisual for UsdPrimNodeVisual {
                         egui::Align2::RIGHT_TOP
                     };
                     let x = if self.is_boundary {
-                        rect.min.x + 9.0
+                        rect.min.x + 9.0 * zoom
                     } else {
-                        rect.max.x - 9.0
+                        rect.max.x - 9.0 * zoom
                     };
-                    card_painter.text(
-                        egui::pos2(x, rect.min.y + 29.0),
+                    caption("OUT", t.port_output).paint(
+                        &card_painter,
+                        zoom,
+                        egui::pos2(x, subtitle_top),
                         side,
-                        "OUT",
-                        caption.clone(),
-                        t.port_output,
                     );
                 }
-                let caption_rect = egui::Rect::from_min_max(
-                    egui::pos2(rect.min.x + 38.0, rect.min.y),
-                    egui::pos2(rect.max.x - 38.0, rect.max.y),
-                );
                 if self.programs.is_empty() {
-                    card_painter
-                        .clone()
-                        .with_clip_rect(caption_rect.intersect(ctx.ui.clip_rect()))
-                        .text(
-                            egui::pos2(rect.center().x, rect.min.y + 29.0),
+                    caption(&self.type_name, t.text_subdued)
+                        .max_width(rect.width() - 76.0 * zoom)
+                        .paint(
+                            &card_painter,
+                            zoom,
+                            egui::pos2(rect.center().x, subtitle_top),
                             egui::Align2::CENTER_TOP,
-                            &self.type_name,
-                            lunco_theme::TypographyRole::Caption.font_id(ctx.ui.style().as_ref()),
-                            t.text_subdued,
                         );
                 }
             }
@@ -222,10 +226,8 @@ impl NodeVisual for UsdPrimNodeVisual {
         if let Some((icon, icon_rect)) = icon_rect {
             paint_modelica_icon(&painter, icon_rect, icon, &node.label);
         }
-        if self.local_binding_count > 0 && rect.height() > 60.0 && ctx.viewport.zoom >= 0.6 {
-            painter.text(
-                rect.left_bottom() + egui::vec2(9.0, -5.0),
-                egui::Align2::LEFT_BOTTOM,
+        if self.local_binding_count > 0 && node.rect.height() > 60.0 {
+            CanvasText::role(
                 format!(
                     "{} local {}",
                     self.local_binding_count,
@@ -235,15 +237,23 @@ impl NodeVisual for UsdPrimNodeVisual {
                         "bindings"
                     }
                 ),
-                lunco_theme::TypographyRole::Caption.font_id(ctx.ui.style()),
+                lunco_theme::TypographyRole::Caption,
+                &style,
                 t.text_subdued,
+            )
+            .detail()
+            .max_width(rect.width() - 18.0 * zoom)
+            .paint(
+                &painter,
+                zoom,
+                rect.left_bottom() + egui::vec2(9.0, -5.0) * zoom,
+                egui::Align2::LEFT_BOTTOM,
             );
         }
 
         // Causal ports use circles; acausal connectors use hollow diamonds.
         // Labels retain the authored USD property leaf and connector kind.
-        let zoom = ctx.viewport.zoom;
-        let mut port_font = lunco_theme::TypographyRole::DenseData.font_id(ctx.ui.style().as_ref());
+        let port_font_size = lunco_theme::TypographyRole::DenseData.font_id(&style).size;
         let row_spacing = if node
             .data
             .downcast_ref::<UsdPrimNodeData>()
@@ -258,9 +268,9 @@ impl NodeVisual for UsdPrimNodeVisual {
         } else {
             super::projection::PORT_ROW_H
         };
-        let readable_rows =
-            row_spacing >= port_font.size * 1.25 && row_spacing * zoom >= port_font.size * 1.25;
-        port_font.size *= zoom;
+        // Labels need their own row; too-small text is dropped by the
+        // canvas text path.
+        let readable_rows = row_spacing >= port_font_size * 1.25;
         let r = (4.0 * zoom).clamp(2.5, 6.0);
         for port in &node.ports {
             if port.id.as_str().starts_with('~') {
@@ -299,9 +309,9 @@ impl NodeVisual for UsdPrimNodeVisual {
             }
             if readable_rows {
                 let (anchor, offset) = if port.local_offset.x < node.rect.width() * 0.5 {
-                    (egui::Align2::LEFT_CENTER, egui::vec2(9.0, 0.0))
+                    (egui::Align2::LEFT_CENTER, egui::vec2(9.0, 0.0) * zoom)
                 } else {
-                    (egui::Align2::RIGHT_CENTER, egui::vec2(-9.0, 0.0))
+                    (egui::Align2::RIGHT_CENTER, egui::vec2(-9.0, 0.0) * zoom)
                 };
                 let mut label_rect = rect.intersect(ctx.ui.clip_rect());
                 if !self.is_boundary {
@@ -311,12 +321,19 @@ impl NodeVisual for UsdPrimNodeVisual {
                         label_rect.max.x = rect.center().x;
                     }
                 }
-                painter.clone().with_clip_rect(label_rect).text(
+                CanvasText::role(
+                    port_caption(node, port),
+                    lunco_theme::TypographyRole::DenseData,
+                    &style,
+                    t.text_subdued,
+                )
+                .detail()
+                .max_width(label_rect.width() - offset.x.abs())
+                .paint(
+                    &painter.clone().with_clip_rect(label_rect),
+                    zoom,
                     egui::pos2(p.x + offset.x, p.y + offset.y),
                     anchor,
-                    port_caption(node, port),
-                    port_font.clone(),
-                    t.text_subdued,
                 );
             }
         }

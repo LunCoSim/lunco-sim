@@ -45,13 +45,29 @@ impl lunco_settings::SettingsSection for DiagramPresentationSettings {
 pub fn diagram_text_galley(
     painter: &egui::Painter,
     text: String,
+    font: egui::FontId,
+    color: egui::Color32,
+) -> std::sync::Arc<egui::Galley> {
+    diagram_text_galley_within(painter, text, font, color, f32::INFINITY)
+}
+
+/// [`diagram_text_galley`] on one line, cut with an ellipsis at `max_width`
+/// screen points. An infinite width keeps the whole line.
+pub fn diagram_text_galley_within(
+    painter: &egui::Painter,
+    text: String,
     mut font: egui::FontId,
     color: egui::Color32,
+    max_width: f32,
 ) -> std::sync::Arc<egui::Galley> {
     let raster_limit = 128.0 / painter.ctx().pixels_per_point().max(1.0);
     let scale = (font.size / raster_limit).max(1.0);
     font.size /= scale;
-    let galley = painter.layout_no_wrap(text, font, color);
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+    if max_width.is_finite() {
+        job.wrap = egui::text::TextWrapping::truncate_at_width((max_width / scale).max(0.0));
+    }
+    let galley = painter.layout_job(job);
     if scale == 1.0 {
         return galley;
     }

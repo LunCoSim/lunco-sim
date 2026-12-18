@@ -230,7 +230,7 @@ pub(super) fn size_summaries(groups: &mut [Group], facts: &HookValue) -> Result<
             rows[side] += 1;
         }
         // Explicit rendering boundary: conservative glyph advance in canvas
-        // points; the font and card scale together with the viewport.
+        // units; canvas text and the card scale together with the viewport.
         group.summary_width = super::visuals::caption_card_width(widths[0].max(widths[1]));
         group.summary_height =
             (70.0 + rows[0].max(rows[1]).min(16) as f32 * projection::PORT_ROW_H).max(96.0);
@@ -659,7 +659,7 @@ register_commands!(
 /// Paint cached group bounds; interactions dispatch the same typed view commands.
 /// World-space height of a group frame's title band above its member nodes.
 const GROUP_HEADER_BAND: f32 = 48.0;
-/// Screen-space gap between a group title and its frame edges.
+/// World-space gap between a group title and its frame edges.
 const GROUP_TITLE_INSET: f32 = 6.0;
 
 pub(super) fn frames(
@@ -693,15 +693,12 @@ pub(super) fn frames(
         if !frame.intersects(graph) {
             continue;
         }
-        // The header is the frame's top band above the member nodes, so it
-        // shrinks with the zoom like the band itself.
+        // The header is the frame's top band above the member nodes; it and
+        // its title scale with the zoom like the frame.
         let zoom = state.canvas.viewport.zoom;
         let header = egui::Rect::from_min_size(
             frame.min,
-            egui::vec2(
-                frame.width(),
-                (GROUP_HEADER_BAND * zoom).min(ui.spacing().interact_size.y),
-            ),
+            egui::vec2(frame.width(), GROUP_HEADER_BAND * zoom),
         );
         let response = ui.interact(
             header.intersect(graph),
@@ -727,26 +724,20 @@ pub(super) fn frames(
             egui::Stroke::new(1.0, theme.tokens.accent),
             egui::StrokeKind::Outside,
         );
-        // Group titles scale like node titles and are cut to the frame width.
+        // Group titles are canvas text, cut to the frame width.
         let header = header.translate(displacement);
-        let mut font = lunco_theme::TypographyRole::Label.font_id(ui.style());
-        font.size *= zoom.clamp(0.65, 1.0);
-        let mut title = egui::text::LayoutJob::simple_singleline(
+        lunco_canvas::CanvasText::role(
             format!("{} · {} members", group.label, group.members.len()),
-            font,
+            lunco_theme::TypographyRole::Label,
+            ui.style(),
             theme.tokens.text,
-        );
-        title.wrap = egui::text::TextWrapping::truncate_at_width(
-            (header.width() - 2.0 * GROUP_TITLE_INSET).max(0.0),
-        );
-        let title = ui.fonts_mut(|fonts| fonts.layout_job(title));
-        painter.with_clip_rect(header.intersect(graph)).galley(
-            egui::pos2(
-                header.left() + GROUP_TITLE_INSET,
-                header.center().y - title.size().y * 0.5,
-            ),
-            title,
-            theme.tokens.text,
+        )
+        .max_width(header.width() - 2.0 * GROUP_TITLE_INSET * zoom)
+        .paint(
+            &painter.with_clip_rect(header.intersect(graph)),
+            zoom,
+            egui::pos2(header.left() + GROUP_TITLE_INSET * zoom, header.center().y),
+            egui::Align2::LEFT_CENTER,
         );
         if response.double_clicked() {
             ctx.trigger(SetConnectionGroupCollapsed {
