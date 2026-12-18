@@ -71,8 +71,10 @@ equation
     "SolarPanel coefficient bounds require nonnegative bounds, a reference inside the authored interval and lower < upper");
   assert(temperature_curve_max_k <= 0.0 or cell_temperature_k <= temperature_curve_max_k,
     "SolarPanel cell temperature exceeds the authored coefficient upper bound");
-  assert(cell_temperature_k > 0.0 and irradiance >= 0.0
-    and sun_visibility >= 0.0 and sun_visibility <= 1.0,
+  // A level check at every evaluated point. Its crossing is not a physical
+  // event, so it is not monitored as a zero crossing.
+  assert(noEvent(cell_temperature_k > 0.0 and irradiance >= 0.0
+    and sun_visibility >= 0.0 and sun_visibility <= 1.0),
     "SolarPanel requires positive absolute cell temperature, nonnegative irradiance and visibility in [0,1]");
   panel_normal_norm = sqrt(max(1.0e-12,
     panel_normal_x^2 + panel_normal_y^2 + panel_normal_z^2));

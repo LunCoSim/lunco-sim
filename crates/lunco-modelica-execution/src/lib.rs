@@ -237,10 +237,9 @@ impl Plugin for ModelicaExecutionPlugin {
                     .in_set(ModelicaSet::AdmitCompileRequests),
             )
             .add_systems(
-                FixedLast,
+                FixedPostUpdate,
                 lunco_modelica_worker::worker::spawn_modelica_requests
                     .in_set(ModelicaSet::SpawnRequests)
-                    .after(lunco_time::FixedCycleVerificationSet)
                     .run_if(lunco_time::fixed_cycle_integrated)
                     .run_if(lunco_time::simulation_is_running),
             );

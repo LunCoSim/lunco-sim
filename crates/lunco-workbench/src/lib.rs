@@ -77,7 +77,6 @@ mod navigation;
 mod recent_events;
 mod render;
 mod resource_preview;
-mod session;
 mod twin_settings;
 mod ui_refresh;
 mod viewport;
@@ -595,8 +594,7 @@ fn drain_pending_panel_focus(
 register_commands!(on_focus_panel, on_open_tab, on_close_tab);
 
 // The session binding (WorkspaceResource, WorkspacePlugin, add/close events)
-// lives in `lunco-workspace` now — consumers import it from there directly.
-// `session` here is just the workbench-side recents persistence.
+// and recents persistence live in `lunco-workspace`.
 pub use frame_pacing::{FRAME_RATE_CHOICES, FRAME_RATE_RANGE, FramePace, FramePacingSettings};
 use lunco_workspace::WorkspaceResource;
 pub use ui_refresh::{
@@ -852,12 +850,12 @@ impl Plugin for WorkbenchPlugin {
         // Workspace (editor session) resource + event observers. Lives in
         // `lunco-workspace` (bevy ECS substrate, no UI) so headless tests /
         // API-only servers that don't want the full dock shell can install
-        // it directly. The workbench adds the recents-persistence sidecar on
-        // top (config-dir I/O, which the headless crate deliberately omits).
+        // it directly. Recents persistence is not part of the shell: the
+        // composition adds `RecentsPersistencePlugin` to the World that owns
+        // the workspace.
         if !app.is_plugin_added::<lunco_workspace::WorkspacePlugin>() {
             app.add_plugins(lunco_workspace::WorkspacePlugin);
         }
-        app.add_plugins(session::RecentsPlugin);
         // Cross-cutting status bus. Subsystems publish events here;
         // renderers (status bar, console fan-out, diagnostics fan-out)
         // are added separately by their owning plugins.

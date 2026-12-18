@@ -14,6 +14,12 @@ and what the mouse means.
 | `pivot_camera_system` | `lunco-avatar-camera/src/pivot.rs` | pan (`Pan` intent on `pan_button`), turn and tilt (`Look` on `look_button`), wheel zoom toward the point under the pointer, W A S D pan, yaw keys turn; writes the avatar pose in the active physics frame |
 | Commands | `SetPivotCamera`, `SetPivotCameraLimits`, `ReleasePivotCamera` | enter or fly (`duration_s`), set limits, return to free flight |
 
+A Twin program that starts with its scene sends these commands before the window has posed the
+scene's avatar camera. The window holds such a `SetPivotCamera` or `SetPivotCameraLimits` as pending
+(`HeldPivotCommands`) and runs the held commands in order once the avatar can be posed, so the caller's
+`command_result` reports their real outcome. `ReleasePivotCamera` cancels held commands; a scene that
+closes first fails them. `pivot_camera_at_scene_start.rhai` is the editor gate.
+
 `PivotCamera` is one of the mutually exclusive camera modes on the local avatar. Adding it removes
 free flight, orbit, spring arm and surface. Adding any of them removes it, and the avatar
 initialiser never gives a pivot avatar free flight.

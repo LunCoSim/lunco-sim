@@ -707,14 +707,16 @@ FixedUpdate:
   3. CosimApplySet::ApplyForces     — apply_pending_forces: drain PendingForces into Avian Forces
   4. sync_inputs_to_modelica        — SimComponent.inputs → ModelicaModel.inputs
 FixedPostUpdate:
-  5. Avian PhysicsSchedule          — integrate_positions, constraint solve, writeback
-  6. raw Avian ray observations     — query after writeback; consumed by the next FixedUpdate
+  5. Modelica dispatch              — submit due steps from the interval-start inputs when
+                                       this cycle integrates (physics clock live)
+  6. Avian PhysicsSchedule          — integrate_positions, constraint solve, writeback
+  7. raw Avian ray observations     — query after writeback; consumed by the next FixedUpdate
                                        (Avian outputs — Position / LinearVelocity — read on demand
                                         via PortRegistry; no separate read_avian_outputs snapshot system)
 
 FixedLast:
-  7. FixedCycleVerificationSet      — settle the native solver outcome and verify exact elapsed time
-  8. Modelica and FMI dispatch      — submit due work for the accepted interval
+  8. FixedCycleVerificationSet      — settle the native solver outcome and verify exact elapsed time
+  9. FMI dispatch                   — submit due work for the accepted interval
      numerical telemetry            — sample only accepted intervals
 ```
 
@@ -769,9 +771,16 @@ the shared world crosses the communication point, so no stale value crosses a
 causal boundary.
 
 **3. Every active participant synchronizes at its communication points.**
-After native verification, the master dispatches the complete due set in stable
-participant order. A rejected native interval leaves all worker requests at
-their last accepted endpoint. Workers
+The master dispatches the complete due Modelica set in stable participant order
+before Avian integrates the same tick. Exchange is Jacobi: a step reads the
+interval-start input sample and physics reads the previous step's committed
+outputs, so the worker wave runs beside the native solver without changing
+either input. Dispatch happens only when the physics clock projected in
+`FixedPreUpdate` is live, which is when the cycle integrates; a held or paused
+interval dispatches nothing. A fault raised during integration stops the
+simulation, and a step already dispatched for that interval may still commit
+its endpoint, as one dispatched before a pause does. FMI dispatch follows native
+verification in `FixedLast`. Workers
 may solve that set concurrently, but the next complete fixed cycle waits until
 every due result is validated and committed. This includes telemetry,
 electrical, and supervisory models: the absence of a native force consumer does

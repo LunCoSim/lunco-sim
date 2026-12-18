@@ -10,16 +10,14 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use big_space::prelude::{CellCoord, Grid};
-use lunco_camera_core::pivot::{
-    metres_per_pixel, pan_by_keys, pan_by_pointer, ray_plane_y, zoom,
-};
+use lunco_camera_core::pivot::{metres_per_pixel, pan_by_keys, pan_by_pointer, ray_plane_y, zoom};
 use lunco_camera_core::{
-    CameraDefaults, CameraPanInput, CameraPoseLock, CameraZoomInput, FreeFlightCamera,
-    PivotCamera, PivotCameraLimits, PivotView, ReleasePivotCamera, RequestLocalEmbodimentView,
-    SetPivotCamera, SetPivotCameraLimits,
+    CameraDefaults, CameraPanInput, CameraPoseLock, CameraZoomInput, FreeFlightCamera, PivotCamera,
+    PivotCameraLimits, PivotView, ReleasePivotCamera, RequestLocalEmbodimentView, SetPivotCamera,
+    SetPivotCameraLimits,
 };
 use lunco_command_contracts::Ack;
-use lunco_core::on_command;
+use lunco_core::{ActiveCommandId, CommandOutcome, CommandResults, on_command};
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment, TheLocalEmbodiment};
 use lunco_interaction_core::DragModeActive;
 use lunco_port_core::InputPorts;
@@ -81,7 +79,7 @@ pub(crate) fn pivot_camera_system(
         mut pan,
         ports,
         camera,
-        ) in q_avatar.iter_mut()
+    ) in q_avatar.iter_mut()
     {
         let mut goal = rig.goal;
         let mut operated = false;
@@ -90,7 +88,11 @@ pub(crate) fn pivot_camera_system(
             let forward = ports.cmd("forward");
             let side = ports.cmd("side");
             let turn = ports.cmd("up");
-            let boost = if ports.cmd("speed_boost") > 0.5 { KEY_BOOST } else { 1.0 };
+            let boost = if ports.cmd("speed_boost") > 0.5 {
+                KEY_BOOST
+            } else {
+                1.0
+            };
             if forward.abs() > KEY_DEADZONE || side.abs() > KEY_DEADZONE {
                 pan_by_keys(&mut goal, forward, side, limits.key_pan_speed * boost, dt);
                 operated = true;
@@ -175,6 +177,110 @@ fn cursor_on_pivot_plane(
     ray_plane_y(view.eye(), Vec3::from(ray.direction).as_dvec3(), height)
 }
 
+/// Pivot commands for the local avatar that arrived before the scene's avatar
+/// could be posed.
+///
+/// A Twin program starts its plan view when the scene starts, while the window
+/// is still provisioning the scene's avatar camera. Such a command stays
+/// `Pending` under its request id; [`replay_held_pivot_commands`] runs it, in
+/// arrival order, once the avatar has a pose in the active frame, and its real
+/// outcome is recorded then. A scene that closes first fails what it held.
+#[derive(Resource, Default)]
+pub(crate) struct HeldPivotCommands(Vec<(HeldPivotCommand, ActiveCommandId)>);
+
+#[derive(Clone)]
+pub(crate) enum HeldPivotCommand {
+    Set(SetPivotCamera),
+    Limits(SetPivotCameraLimits),
+}
+
+/// Whether the local avatar can take a pivot command now.
+fn local_avatar_posable(
+    local: Option<&TheLocalEmbodiment>,
+    active_frame: Option<&ActivePhysicsFrame>,
+    q_parents: &Query<&ChildOf>,
+    q_grids: &Query<&Grid>,
+    q_spatial: &Query<(Option<&CellCoord>, &Transform)>,
+) -> bool {
+    let (Some(avatar), Some(frame)) = (local.and_then(|slot| slot.0), active_frame) else {
+        return false;
+    };
+    avatar_pose_in_frame(avatar, frame.0, q_parents, q_grids, q_spatial).is_some()
+}
+
+/// Hold a command addressed to the local avatar while that avatar cannot be
+/// posed, or while earlier ones wait, so they keep their order.
+fn hold_until_avatar(
+    held: &mut HeldPivotCommands,
+    explicit_camera: bool,
+    posable: bool,
+    command: HeldPivotCommand,
+    active: &ActiveCommandId,
+) -> bool {
+    if explicit_camera || (posable && held.0.is_empty()) {
+        return false;
+    }
+    held.0.push((command, active.clone()));
+    true
+}
+
+/// Run the held pivot commands once the local avatar can be posed.
+pub(crate) fn replay_held_pivot_commands(world: &mut World) {
+    if world.resource::<HeldPivotCommands>().0.is_empty() {
+        return;
+    }
+    let ready = world.run_system_cached(
+        |local: Option<Res<TheLocalEmbodiment>>,
+         active_frame: Option<Res<ActivePhysicsFrame>>,
+         q_parents: Query<&ChildOf>,
+         q_grids: Query<&Grid>,
+         q_spatial: Query<(Option<&CellCoord>, &Transform)>| {
+            local_avatar_posable(
+                local.as_deref(),
+                active_frame.as_deref(),
+                &q_parents,
+                &q_grids,
+                &q_spatial,
+            )
+        },
+    );
+    match ready {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(error) => {
+            error!("[pivot] cannot check the local avatar for held pivot commands: {error}");
+            return;
+        }
+    }
+    let held = std::mem::take(&mut world.resource_mut::<HeldPivotCommands>().0);
+    for (command, active) in held {
+        let previous = std::mem::replace(&mut *world.resource_mut::<ActiveCommandId>(), active);
+        match command {
+            HeldPivotCommand::Set(command) => world.trigger(command),
+            HeldPivotCommand::Limits(command) => world.trigger(command),
+        }
+        world.flush();
+        *world.resource_mut::<ActiveCommandId>() = previous;
+    }
+}
+
+/// Fail the pivot commands a closing scene still held.
+pub(crate) fn fail_held_pivot_commands(
+    mut held: ResMut<HeldPivotCommands>,
+    mut results: ResMut<CommandResults>,
+) {
+    for (_, active) in held.0.drain(..) {
+        if let Some(id) = active.get() {
+            results.insert(
+                id,
+                CommandOutcome::Failed(
+                    "the scene closed before its avatar camera could take the pivot view".into(),
+                ),
+            );
+        }
+    }
+}
+
 /// The local avatar addressed by a camera command.
 fn command_avatar(
     requested: Option<Entity>,
@@ -203,15 +309,37 @@ pub(crate) fn on_set_pivot_camera(
     active_frame: Option<Res<ActivePhysicsFrame>>,
     defaults: Res<CameraDefaults>,
     mut q_rig: Query<
-        (Option<&mut PivotCamera>, Option<&PivotCameraLimits>, Has<CameraPoseLock>),
+        (
+            Option<&mut PivotCamera>,
+            Option<&PivotCameraLimits>,
+            Has<CameraPoseLock>,
+        ),
         (With<Embodiment>, With<LocalEmbodiment>),
     >,
     q_parents: Query<&ChildOf>,
     q_grids: Query<&Grid>,
     q_spatial: Query<(Option<&CellCoord>, &Transform)>,
+    mut held: ResMut<HeldPivotCommands>,
+    active: Res<ActiveCommandId>,
     mut commands: Commands,
-) -> Result<Ack, String> {
+) -> Result<CommandOutcome, String> {
     let command = trigger.event();
+    let posable = local_avatar_posable(
+        local.as_deref(),
+        active_frame.as_deref(),
+        &q_parents,
+        &q_grids,
+        &q_spatial,
+    );
+    if hold_until_avatar(
+        &mut held,
+        command.camera.is_some(),
+        posable,
+        HeldPivotCommand::Set(command.clone()),
+        &active,
+    ) {
+        return Ok(CommandOutcome::Pending);
+    }
     let avatar = command_avatar(command.camera, local.as_deref())?;
     let (rig, limits, locked) = q_rig
         .get_mut(avatar)
@@ -220,6 +348,7 @@ pub(crate) fn on_set_pivot_camera(
         return Err("the avatar pose is owned by another camera behavior".into());
     }
     let frame = active_frame
+        .as_deref()
         .map(|frame| frame.0)
         .ok_or("the scene has no active physics frame")?;
     let limits = limits.copied().unwrap_or_default();
@@ -278,7 +407,7 @@ pub(crate) fn on_set_pivot_camera(
         }
     }
     commands.trigger(RequestLocalEmbodimentView);
-    Ok(Ack::default())
+    Ok(CommandOutcome::Succeeded(Ack::default()))
 }
 
 #[on_command(SetPivotCameraLimits)]
@@ -289,9 +418,31 @@ pub(crate) fn on_set_pivot_camera_limits(
         (Option<&PivotCameraLimits>, Option<&mut PivotCamera>),
         (With<Embodiment>, With<LocalEmbodiment>),
     >,
+    active_frame: Option<Res<ActivePhysicsFrame>>,
+    q_parents: Query<&ChildOf>,
+    q_grids: Query<&Grid>,
+    q_spatial: Query<(Option<&CellCoord>, &Transform)>,
+    mut held: ResMut<HeldPivotCommands>,
+    active: Res<ActiveCommandId>,
     mut commands: Commands,
-) -> Result<Ack, String> {
+) -> Result<CommandOutcome, String> {
     let command = trigger.event();
+    let posable = local_avatar_posable(
+        local.as_deref(),
+        active_frame.as_deref(),
+        &q_parents,
+        &q_grids,
+        &q_spatial,
+    );
+    if hold_until_avatar(
+        &mut held,
+        command.camera.is_some(),
+        posable,
+        HeldPivotCommand::Limits(command.clone()),
+        &active,
+    ) {
+        return Ok(CommandOutcome::Pending);
+    }
     let avatar = command_avatar(command.camera, local.as_deref())?;
     let (current, rig) = q_rig
         .get_mut(avatar)
@@ -343,7 +494,7 @@ pub(crate) fn on_set_pivot_camera_limits(
         rig.goal = goal;
     }
     commands.entity(avatar).try_insert(limits);
-    Ok(Ack::default())
+    Ok(CommandOutcome::Succeeded(Ack::default()))
 }
 
 #[on_command(ReleasePivotCamera)]
@@ -351,8 +502,30 @@ pub(crate) fn on_release_pivot_camera(
     trigger: On<ReleasePivotCamera>,
     local: Option<Res<TheLocalEmbodiment>>,
     q_rig: Query<&PivotCamera, (With<Embodiment>, With<LocalEmbodiment>)>,
+    mut held: ResMut<HeldPivotCommands>,
     mut commands: Commands,
 ) -> Result<Ack, String> {
+    // Leaving the pivot view before the avatar took it cancels what was held.
+    if trigger.event().camera.is_none() && !held.0.is_empty() {
+        let cancelled: Vec<u64> = held
+            .0
+            .drain(..)
+            .filter_map(|(_, active)| active.get())
+            .collect();
+        commands.queue(move |world: &mut World| {
+            let mut results = world.resource_mut::<CommandResults>();
+            for id in cancelled {
+                results.insert(
+                    id,
+                    CommandOutcome::Failed(
+                        "ReleasePivotCamera cancelled it before the avatar camera could take it"
+                            .into(),
+                    ),
+                );
+            }
+        });
+        return Ok(Ack::default());
+    }
     let avatar = command_avatar(trigger.event().camera, local.as_deref())?;
     let rig = q_rig
         .get(avatar)

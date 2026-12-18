@@ -111,6 +111,10 @@ drawn overlap because distance to every column of that heightfield is nondecreas
 Terrain publication is a separate admission boundary. New meshes remain hidden
 and same-coordinate replacements retain their published predecessor until the
 complete candidate cover, morph windows and stitches clear the navigating camera.
+A coarse tile whose render precision exceeds the camera skin is tested with its
+triangles inflated by that precision, so a camera clear of the inflated surface
+admits it and a coarse cover publishes before its detail; navigation then
+requests the finer patch only where its own corridor reaches that tile.
 One commit publishes geometry, material deformation and visibility together.
 An unsafe candidate keeps the admitted cover and camera pose, reports
 `presentation_pending`, and withdraws latest-cover readiness. Physics continues.

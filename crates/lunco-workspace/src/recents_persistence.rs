@@ -1,29 +1,31 @@
-//! Recents persistence for the editor session.
+//! Recents persistence: the one owner of `recents.json`.
 //!
-//! The session **binding** itself — [`WorkspaceResource`](lunco_workspace::WorkspaceResource),
-//! the add/close events, and [`WorkspacePlugin`](lunco_workspace::WorkspacePlugin)
-//! — now lives in `lunco-workspace` (bevy ECS substrate, no UI), so a `--no-ui`
-//! server installs it without the workbench. What stays here is the part that
-//! needs on-disk config-dir resolution (via `lunco_settings`): loading the
-//! recents list at startup and writing it back when it changes. The workbench
-//! owns config-dir I/O, so this is its job, not the headless workspace crate's.
+//! [`RecentsPersistencePlugin`] loads the recents list into
+//! [`WorkspaceResource`] at startup and writes it back when it changes. Add it
+//! to the World that owns the workspace (the one whose commands open Twins and
+//! files) and to no other: in the split GUI that is the simulation World, and
+//! the window shows a read-only mirror. Headless API servers do not add it, so
+//! their opens never reach the user's list.
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 
-use lunco_workspace::{Recents, WorkspaceResource};
+use crate::{Recents, WorkspaceResource};
 
-/// Plugin: load the recents list at startup and persist it on change.
-/// Added by [`WorkbenchPlugin`](crate::WorkbenchPlugin) alongside
-/// `lunco_workspace::WorkspacePlugin` (which installs the resource itself).
-pub(crate) struct RecentsPlugin;
+/// Plugin: load the recents list at startup and persist it on change. Requires
+/// [`WorkspacePlugin`](crate::WorkspacePlugin). Sessions whose per-user
+/// configuration is ephemeral ([`lunco_settings::user_config_persists`]) keep
+/// recents in memory only.
+pub struct RecentsPersistencePlugin;
 
-impl Plugin for RecentsPlugin {
+impl Plugin for RecentsPersistencePlugin {
     fn build(&self, app: &mut App) {
+        if !lunco_settings::user_config_persists() {
+            return;
+        }
         app.init_resource::<RecentsLastSnapshot>()
-            // Load on startup so the first frame's File menu already
-            // requests the recents from previous sessions without waiting
-            // for config-file I/O or path canonicalization.
+            // Load on startup off-thread so the first frame does not wait for
+            // config-file I/O or path canonicalization.
             .add_systems(Startup, load_recents_at_startup);
         // Save reactively when recents change. `is_changed()` on
         // `WorkspaceResource` fires for any mutation, so compare the typed
@@ -66,7 +68,7 @@ fn load_recents_at_startup(mut snapshot: ResMut<RecentsLastSnapshot>) {
 
 fn load_and_normalize_recents() -> Recents {
     let path = recents_path();
-    let mut loaded = lunco_workspace::Recents::load(&path);
+    let mut loaded = Recents::load(&path);
     if loaded.deduplicate() {
         #[cfg(not(target_arch = "wasm32"))]
         if let Err(e) = loaded.save(&path) {
@@ -113,12 +115,12 @@ fn merge_loaded_recents(current: &mut Recents, loaded: Recents) {
     merge_recent_paths(
         &mut current.twin_paths,
         loaded.twin_paths,
-        lunco_workspace::recents::MAX_RECENT_TWINS,
+        crate::recents::MAX_RECENT_TWINS,
     );
     merge_recent_paths(
         &mut current.loose_paths,
         loaded.loose_paths,
-        lunco_workspace::recents::MAX_RECENT_FILES,
+        crate::recents::MAX_RECENT_FILES,
     );
 }
 

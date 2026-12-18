@@ -461,8 +461,10 @@ package checks after changing skill metadata or packaging.
   integration.
 - The shared user asset cache is `lunco` in the platform user cache directory
   (`~/.cache/lunco/` on Linux, `~/Library/Caches/lunco/` on macOS,
-  `%LOCALAPPDATA%\lunco\` on Windows), separate from the app; `~/.lunco`
-  holds configuration only. A real updater test launches the installed app/shortcut or the same
+  `%LOCALAPPDATA%\lunco\` on Windows), separate from the app. User
+  configuration (settings, recents) is `lunco` in the platform config
+  directory (`~/.config/lunco/` on Linux, `~/Library/Application Support/lunco/`
+  on macOS, `%APPDATA%\lunco\` on Windows); `LUNCOSIM_CONFIG` overrides it. A real updater test launches the installed app/shortcut or the same
   writable AppImage;
   source builds and ordinary archives correctly report `NotInstalled`.
 

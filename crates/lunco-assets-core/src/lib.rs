@@ -19,8 +19,8 @@
 //!    or `~/.cache/lunco` on Linux, `~/Library/Caches/lunco` on macOS and
 //!    `%LOCALAPPDATA%\lunco` on Windows.
 //!
-//! Everything here can be downloaded or regenerated again. `~/.lunco` holds
-//! configuration only. If neither an explicit override nor a platform cache
+//! Everything here can be downloaded or regenerated again. User configuration
+//! lives in the platform config directory (`lunco_settings::user_config_dir`). If neither an explicit override nor a platform cache
 //! directory is available, cache resolution fails visibly; it never silently
 //! creates a worktree-local cache.
 //!

@@ -104,7 +104,7 @@ There are two runtime cache owners:
 
 On native platforms, the shared cache defaults to `lunco` in the platform's user
 cache directory: `~/.cache/lunco` on Linux (or `$XDG_CACHE_HOME/lunco`), `~/Library/Caches/lunco` on macOS and `%LOCALAPPDATA%\lunco` on Windows. Everything there can be downloaded or regenerated
-again; `~/.lunco` holds configuration only. Set `LUNCOSIM_CACHE` to select
+again; user configuration lives in `lunco_settings::user_config_dir()`. Set `LUNCOSIM_CACHE` to select
 another location.
 
 `lunco-assets-core` constructs the global and Twin-local cache paths (`cache_dir()` and `twin_cache_dir()`). `lunco-assets-datasets::dataset_cache_root()` selects each declaration's shared or scope-local cache; the engine scope's local base is the global cache. Twin `Assets.toml` declarations also build explicit `twin://` routes from each logical artifact path to exactly one owner. Callers pass the scope's local cache base to `entry_dest_path()` and dataset processing; they do not construct `.cache` paths or choose shared storage independently.
