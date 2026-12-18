@@ -249,7 +249,7 @@ def Xform "RockerBogie" (
             custom double outputs:solar_available_power
             double outputs:solar_available_power.connect = </RockerBogie/SolarPanel.outputs:available_power_w>
             def Xform "SolarPanel" (
-                prepend references = @lunco://components/power/solar_panel.usda@</SolarPanel>
+                prepend references = @lunco://components/power/rover_array.usda@</RoverArray>
             )
             {
                 double3 xformOp:translate = (0.0, 0.3, 0.0)
@@ -494,11 +494,6 @@ def Xform "RockerBogie" (
                 color3f inputs:accent_color = (0.8500000238418579, 0.699999988079071, 0.20000000298023224)
             }
         }
-        def Xform "Trim" (
-            prepend references = @lunco://components/mobility/chassis/box_trim.usda@</ChassisTrim>
-        )
-        {
-        }
     }
     def Cylinder "RockerBearingL"
     {
@@ -579,26 +574,6 @@ def Xform "RockerBogie" (
         color3f[] primvars:displayColor = [(0.30000001192092896, 0.30000001192092896, 0.3199999928474426)]
         bool physics:collisionEnabled = false
         custom rel material:binding = </RockerBogie/Looks/MachinedAlloy>
-    }
-    def Cube "CameraHead" (
-        prepend apiSchemas = ["MaterialBindingAPI"]
-    )
-    {
-        double size = 1.0
-        double3 xformOp:scale = (0.2, 0.15, 0.15)
-        double3 xformOp:translate = (0.0, 1.18, -0.6)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-        color3f[] primvars:displayColor = [(0.15000000596046448, 0.15000000596046448, 0.15000000596046448)]
-        bool physics:collisionEnabled = false
-        custom rel material:binding = </RockerBogie/Looks/CeramicWhite>
-        def Xform "Optics" (
-            prepend references = @lunco://components/cameras/inspection_optics.usda@</InspectionOptics>
-        )
-        {
-            custom double3 xformOp:translate = (0.0, 0.0, -0.5)
-            custom double3 xformOp:scale = (5.0, 6.666666666666667, 6.666666666666667)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-        }
     }
     def Xform "Headlight_L" (
         prepend references = @lunco://components/lights/headlight.usda@</Headlight>
@@ -705,13 +680,9 @@ def Xform "RockerBogie" (
         }
         def Cylinder "Wheel_FL" (
             prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
+            prepend references = [@lunco://components/mobility/rover_wheel.usda@</CompactLeft>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
         )
         {
-            uniform token axis = "X"
-            double radius = 0.2625
-            double height = 0.18
-            float physxVehicleWheel:radius = 0.26249998807907104
             float physxVehicleWheel:maxBrakeTorque = 100.0
             float physxVehicleWheel:mass = 12.0
             double3 xformOp:translate = (-0.3, -0.4, -1.2)
@@ -723,22 +694,6 @@ def Xform "RockerBogie" (
             double inputs:drive.connect = </RockerBogie/RockerL/Shaft_FL.outputs:torque>
             double inputs:heading
             double inputs:heading.connect = </RockerBogie.outputs:heading_fl>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (-0.09, 0.0, 0.0)
-                custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-                custom double3 xformOp:scale = (0.65625, 0.65625, 0.65625)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.18, 0.2625, 0.2625)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
         }
         def Xform "Motor_FL" (
             prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -904,13 +859,9 @@ def Xform "RockerBogie" (
         }
         def Cylinder "Wheel_FR" (
             prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
+            prepend references = [@lunco://components/mobility/rover_wheel.usda@</CompactRight>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
         )
         {
-            uniform token axis = "X"
-            double radius = 0.2625
-            double height = 0.18
-            float physxVehicleWheel:radius = 0.26249998807907104
             float physxVehicleWheel:maxBrakeTorque = 100.0
             float physxVehicleWheel:mass = 12.0
             double3 xformOp:translate = (0.3, -0.4, -1.2)
@@ -922,21 +873,6 @@ def Xform "RockerBogie" (
             double inputs:drive.connect = </RockerBogie/RockerR/Shaft_FR.outputs:torque>
             double inputs:heading
             double inputs:heading.connect = </RockerBogie.outputs:heading_fr>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (0.09, 0.0, 0.0)
-                custom double3 xformOp:scale = (0.65625, 0.65625, 0.65625)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.18, 0.2625, 0.2625)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
         }
         def Xform "Motor_FR" (
             prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -1127,13 +1063,9 @@ def Xform "RockerBogie" (
         }
         def Cylinder "Wheel_ML" (
             prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
+            prepend references = [@lunco://components/mobility/rover_wheel.usda@</CompactLeft>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
         )
         {
-            uniform token axis = "X"
-            double radius = 0.2625
-            double height = 0.18
-            float physxVehicleWheel:radius = 0.26249998807907104
             float physxVehicleWheel:maxBrakeTorque = 100.0
             float physxVehicleWheel:mass = 12.0
             double3 xformOp:translate = (-0.3, -0.2, -0.4)
@@ -1143,32 +1075,12 @@ def Xform "RockerBogie" (
             float physxVehicleWheel:moi = 6.800000190734863
             double inputs:drive
             double inputs:drive.connect = </RockerBogie/BogieL/Shaft_ML.outputs:torque>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (-0.09, 0.0, 0.0)
-                custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-                custom double3 xformOp:scale = (0.65625, 0.65625, 0.65625)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.18, 0.2625, 0.2625)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
         }
         def Cylinder "Wheel_RL" (
             prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
+            prepend references = [@lunco://components/mobility/rover_wheel.usda@</CompactLeft>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
         )
         {
-            uniform token axis = "X"
-            double radius = 0.2625
-            double height = 0.18
-            float physxVehicleWheel:radius = 0.26249998807907104
             float physxVehicleWheel:maxBrakeTorque = 100.0
             float physxVehicleWheel:mass = 12.0
             double3 xformOp:translate = (-0.3, -0.2, 0.6)
@@ -1178,22 +1090,6 @@ def Xform "RockerBogie" (
             float physxVehicleWheel:moi = 6.800000190734863
             double inputs:drive
             double inputs:drive.connect = </RockerBogie/BogieL/Shaft_RL.outputs:torque>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (-0.09, 0.0, 0.0)
-                custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-                custom double3 xformOp:scale = (0.65625, 0.65625, 0.65625)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.18, 0.2625, 0.2625)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
         }
         def Xform "Motor_ML" (
             prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -1430,13 +1326,9 @@ def Xform "RockerBogie" (
         }
         def Cylinder "Wheel_MR" (
             prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
+            prepend references = [@lunco://components/mobility/rover_wheel.usda@</CompactRight>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
         )
         {
-            uniform token axis = "X"
-            double radius = 0.2625
-            double height = 0.18
-            float physxVehicleWheel:radius = 0.26249998807907104
             float physxVehicleWheel:maxBrakeTorque = 100.0
             float physxVehicleWheel:mass = 12.0
             double3 xformOp:translate = (0.3, -0.2, -0.4)
@@ -1446,31 +1338,12 @@ def Xform "RockerBogie" (
             float physxVehicleWheel:moi = 6.800000190734863
             double inputs:drive
             double inputs:drive.connect = </RockerBogie/BogieR/Shaft_MR.outputs:torque>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (0.09, 0.0, 0.0)
-                custom double3 xformOp:scale = (0.65625, 0.65625, 0.65625)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.18, 0.2625, 0.2625)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
         }
         def Cylinder "Wheel_RR" (
             prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
+            prepend references = [@lunco://components/mobility/rover_wheel.usda@</CompactRight>, @lunco://components/mobility/suspensions/rocker.usda@</Suspension>]
         )
         {
-            uniform token axis = "X"
-            double radius = 0.2625
-            double height = 0.18
-            float physxVehicleWheel:radius = 0.26249998807907104
             float physxVehicleWheel:maxBrakeTorque = 100.0
             float physxVehicleWheel:mass = 12.0
             double3 xformOp:translate = (0.3, -0.2, 0.6)
@@ -1480,21 +1353,6 @@ def Xform "RockerBogie" (
             float physxVehicleWheel:moi = 6.800000190734863
             double inputs:drive
             double inputs:drive.connect = </RockerBogie/BogieR/Shaft_RR.outputs:torque>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (0.09, 0.0, 0.0)
-                custom double3 xformOp:scale = (0.65625, 0.65625, 0.65625)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.18, 0.2625, 0.2625)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
         }
         def Xform "Motor_MR" (
             prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -1690,11 +1548,6 @@ def Xform "RockerBogie" (
         )
         {
         }
-        def Material "CeramicWhite" (
-            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/CeramicWhite>
-        )
-        {
-        }
         def Material "MachinedAlloy" (
             prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/MachinedAlloy>
         )
@@ -1755,5 +1608,11 @@ def Xform "RockerBogie" (
         int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 16, 16]
         int[] faceVertexIndices = [0, 1, 17, 16, 1, 2, 18, 17, 2, 3, 19, 18, 3, 4, 20, 19, 4, 5, 21, 20, 5, 6, 22, 21, 6, 7, 23, 22, 7, 8, 24, 23, 8, 9, 25, 24, 9, 10, 26, 25, 10, 11, 27, 26, 11, 12, 28, 27, 12, 13, 29, 28, 13, 14, 30, 29, 14, 15, 31, 30, 15, 0, 16, 31, 16, 17, 33, 32, 17, 18, 34, 33, 18, 19, 35, 34, 19, 20, 36, 35, 20, 21, 37, 36, 21, 22, 38, 37, 22, 23, 39, 38, 23, 24, 40, 39, 24, 25, 41, 40, 25, 26, 42, 41, 26, 27, 43, 42, 27, 28, 44, 43, 28, 29, 45, 44, 29, 30, 46, 45, 30, 31, 47, 46, 31, 16, 32, 47, 32, 33, 49, 48, 33, 34, 50, 49, 34, 35, 51, 50, 35, 36, 52, 51, 36, 37, 53, 52, 37, 38, 54, 53, 38, 39, 55, 54, 39, 40, 56, 55, 40, 41, 57, 56, 41, 42, 58, 57, 42, 43, 59, 58, 43, 44, 60, 59, 44, 45, 61, 60, 45, 46, 62, 61, 46, 47, 63, 62, 47, 32, 48, 63, 48, 49, 65, 64, 49, 50, 66, 65, 50, 51, 67, 66, 51, 52, 68, 67, 52, 53, 69, 68, 53, 54, 70, 69, 54, 55, 71, 70, 55, 56, 72, 71, 56, 57, 73, 72, 57, 58, 74, 73, 58, 59, 75, 74, 59, 60, 76, 75, 60, 61, 77, 76, 61, 62, 78, 77, 62, 63, 79, 78, 63, 48, 64, 79, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79]
         custom rel material:binding = </RockerBogie/Looks/CarbonComposite>
+    }
+    def Cube "CameraHead" (
+        prepend references = @lunco://components/cameras/inspection_head.usda@</InspectionHead>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 1.18, -0.6)
     }
 }

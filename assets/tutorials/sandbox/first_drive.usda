@@ -67,14 +67,6 @@ def Xform "FirstDrive" (
     {
         double3 xformOp:translate = (0.0, 1.02, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        over "SolarPanel"
-        {
-            def Xform "Mount" (
-                prepend references = @lunco://components/power/skid_deck_mount.usda@</DeckMount>
-            )
-            {
-            }
-        }
     }
     def Xform "Flag" (
         prepend references = @lunco://markers/route_point.usda@</RoutePoint>

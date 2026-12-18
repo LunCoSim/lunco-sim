@@ -31,22 +31,6 @@ def Xform "WheelRenderRoot" (
                 }
             }
         }
-        over "Suspension_FR"
-        {
-            over "Wheel_FR" (
-                prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI", "LunCoCatalogAPI", "LunCoWheelAPI", "PhysxVehicleTireAPI", "PhysicsMaterialAPI", "LunCoTireAPI", "MaterialBindingAPI", "PhysxVehicleSuspensionAPI", "LunCoSuspensionAPI", "VisibilityAPI"]
-            )
-            {
-                uniform token purpose = "proxy"
-                custom token proxyVisibility = "invisible"
-                def Xform "OffsetRender"
-                {
-                    uniform token purpose = "render"
-                    custom double3 xformOp:translate = (0.1, 0.0, 0.0)
-                    uniform token[] xformOpOrder = ["xformOp:translate"]
-                }
-            }
-        }
         over "Suspension_RR"
         {
             over "Wheel_RR" (
@@ -54,6 +38,17 @@ def Xform "WheelRenderRoot" (
             )
             {
                 custom bool physics:collisionEnabled = false
+            }
+        }
+        over "Suspension_FR"
+        {
+            over "Wheel_FR"
+            {
+                over "Render"
+                {
+                    custom double3 xformOp:translate = (0.1, 0.0, 0.0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
             }
         }
     }

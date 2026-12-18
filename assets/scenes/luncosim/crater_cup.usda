@@ -1349,124 +1349,19 @@ def Xform "World" (
                 prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI", "PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsFilteredPairsAPI", "LunCoCatalogAPI", "LunCoWheelAPI", "PhysxVehicleTireAPI", "PhysicsMaterialAPI", "LunCoTireAPI", "MaterialBindingAPI", "PhysxVehicleSuspensionAPI", "LunCoSuspensionAPI", "VisibilityAPI"]
             )
             {
-                uniform token purpose = "proxy"
-                custom token proxyVisibility = "invisible"
                 float physics:dynamicFriction = 1.4500000476837158
                 float physics:staticFriction = 1.5
-                def Xform "Alloy" (
-                    prepend apiSchemas = ["VisibilityAPI"]
+                over "Render" (
+                    active = false
                 )
                 {
-                    uniform token purpose = "render"
-                    uniform token renderVisibility = "visible"
-                    def Cylinder "Tread" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.4
-                        double height = 0.29
-                        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.03700000047683716, 0.0430000014603138, 0.054999999701976776)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Rubber>
-                    }
-                    def Cylinder "Rim" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.295
-                        double height = 0.031
-                        custom double3 xformOp:translate = (-0.14, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cylinder "Brake" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.25
-                        double height = 0.014
-                        custom double3 xformOp:translate = (-0.161, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.06499999761581421, 0.0949999988079071, 0.15000000596046448)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Disc>
-                    }
-                    def Cylinder "Cap" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.079
-                        double height = 0.028
-                        custom double3 xformOp:translate = (-0.185, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(1.0, 0.3100000023841858, 0.02500000037252903)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke0" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (-0.173, 0.15, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (12.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke1" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (-0.173, 0.046352549156242116, 0.142658477444273)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (84.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke2" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (-0.173, -0.12135254915624209, 0.08816778784387098)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (156.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke3" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (-0.173, -0.1213525491562421, -0.08816778784387096)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (228.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke4" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (-0.173, 0.04635254915624208, -0.14265847744427304)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (300.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
+                }
+                def Xform "Alloy" (
+                    prepend references = @lunco://components/mobility/sprint_wheel.usda@</SprintWheel>
+                )
+                {
+                    custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+                    uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
                 }
             }
         }
@@ -1477,124 +1372,17 @@ def Xform "World" (
                 prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI", "PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsFilteredPairsAPI", "LunCoCatalogAPI", "LunCoWheelAPI", "PhysxVehicleTireAPI", "PhysicsMaterialAPI", "LunCoTireAPI", "MaterialBindingAPI", "PhysxVehicleSuspensionAPI", "LunCoSuspensionAPI", "VisibilityAPI"]
             )
             {
-                uniform token purpose = "proxy"
-                custom token proxyVisibility = "invisible"
                 float physics:dynamicFriction = 1.4500000476837158
                 float physics:staticFriction = 1.5
-                def Xform "Alloy" (
-                    prepend apiSchemas = ["VisibilityAPI"]
+                over "Render" (
+                    active = false
                 )
                 {
-                    uniform token purpose = "render"
-                    uniform token renderVisibility = "visible"
-                    def Cylinder "Tread" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.4
-                        double height = 0.29
-                        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.03700000047683716, 0.0430000014603138, 0.054999999701976776)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Rubber>
-                    }
-                    def Cylinder "Rim" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.295
-                        double height = 0.031
-                        custom double3 xformOp:translate = (0.14, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cylinder "Brake" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.25
-                        double height = 0.014
-                        custom double3 xformOp:translate = (0.161, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.06499999761581421, 0.0949999988079071, 0.15000000596046448)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Disc>
-                    }
-                    def Cylinder "Cap" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.079
-                        double height = 0.028
-                        custom double3 xformOp:translate = (0.185, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(1.0, 0.3100000023841858, 0.02500000037252903)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke0" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (0.173, 0.15, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (12.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke1" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (0.173, 0.046352549156242116, 0.142658477444273)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (84.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke2" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (0.173, -0.12135254915624209, 0.08816778784387098)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (156.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke3" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (0.173, -0.1213525491562421, -0.08816778784387096)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (228.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke4" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (0.173, 0.04635254915624208, -0.14265847744427304)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (300.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
+                }
+                def Xform "Alloy" (
+                    prepend references = @lunco://components/mobility/sprint_wheel.usda@</SprintWheel>
+                )
+                {
                 }
             }
         }
@@ -1605,124 +1393,19 @@ def Xform "World" (
                 prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI", "PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsFilteredPairsAPI", "LunCoCatalogAPI", "LunCoWheelAPI", "PhysxVehicleTireAPI", "PhysicsMaterialAPI", "LunCoTireAPI", "MaterialBindingAPI", "PhysxVehicleSuspensionAPI", "LunCoSuspensionAPI", "VisibilityAPI"]
             )
             {
-                uniform token purpose = "proxy"
-                custom token proxyVisibility = "invisible"
                 float physics:dynamicFriction = 1.4500000476837158
                 float physics:staticFriction = 1.5
-                def Xform "Alloy" (
-                    prepend apiSchemas = ["VisibilityAPI"]
+                over "Render" (
+                    active = false
                 )
                 {
-                    uniform token purpose = "render"
-                    uniform token renderVisibility = "visible"
-                    def Cylinder "Tread" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.4
-                        double height = 0.29
-                        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.03700000047683716, 0.0430000014603138, 0.054999999701976776)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Rubber>
-                    }
-                    def Cylinder "Rim" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.295
-                        double height = 0.031
-                        custom double3 xformOp:translate = (-0.14, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cylinder "Brake" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.25
-                        double height = 0.014
-                        custom double3 xformOp:translate = (-0.161, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.06499999761581421, 0.0949999988079071, 0.15000000596046448)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Disc>
-                    }
-                    def Cylinder "Cap" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.079
-                        double height = 0.028
-                        custom double3 xformOp:translate = (-0.185, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(1.0, 0.3100000023841858, 0.02500000037252903)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke0" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (-0.173, 0.15, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (12.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke1" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (-0.173, 0.046352549156242116, 0.142658477444273)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (84.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke2" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (-0.173, -0.12135254915624209, 0.08816778784387098)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (156.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke3" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (-0.173, -0.1213525491562421, -0.08816778784387096)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (228.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke4" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (-0.173, 0.04635254915624208, -0.14265847744427304)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (300.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
+                }
+                def Xform "Alloy" (
+                    prepend references = @lunco://components/mobility/sprint_wheel.usda@</SprintWheel>
+                )
+                {
+                    custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+                    uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
                 }
             }
         }
@@ -1733,124 +1416,17 @@ def Xform "World" (
                 prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI", "PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsFilteredPairsAPI", "LunCoCatalogAPI", "LunCoWheelAPI", "PhysxVehicleTireAPI", "PhysicsMaterialAPI", "LunCoTireAPI", "MaterialBindingAPI", "PhysxVehicleSuspensionAPI", "LunCoSuspensionAPI", "VisibilityAPI"]
             )
             {
-                uniform token purpose = "proxy"
-                custom token proxyVisibility = "invisible"
                 float physics:dynamicFriction = 1.4500000476837158
                 float physics:staticFriction = 1.5
-                def Xform "Alloy" (
-                    prepend apiSchemas = ["VisibilityAPI"]
+                over "Render" (
+                    active = false
                 )
                 {
-                    uniform token purpose = "render"
-                    uniform token renderVisibility = "visible"
-                    def Cylinder "Tread" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.4
-                        double height = 0.29
-                        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.03700000047683716, 0.0430000014603138, 0.054999999701976776)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Rubber>
-                    }
-                    def Cylinder "Rim" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.295
-                        double height = 0.031
-                        custom double3 xformOp:translate = (0.14, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cylinder "Brake" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.25
-                        double height = 0.014
-                        custom double3 xformOp:translate = (0.161, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(0.06499999761581421, 0.0949999988079071, 0.15000000596046448)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Disc>
-                    }
-                    def Cylinder "Cap" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        uniform token axis = "X"
-                        double radius = 0.079
-                        double height = 0.028
-                        custom double3 xformOp:translate = (0.185, 0.0, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate"]
-                        color3f[] primvars:displayColor = [(1.0, 0.3100000023841858, 0.02500000037252903)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke0" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (0.173, 0.15, 0.0)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (12.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke1" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (0.173, 0.046352549156242116, 0.142658477444273)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (84.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke2" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (0.173, -0.12135254915624209, 0.08816778784387098)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (156.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke3" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (0.173, -0.1213525491562421, -0.08816778784387096)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (228.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
-                    def Cube "Spoke4" (
-                        prepend apiSchemas = ["MaterialBindingAPI"]
-                    )
-                    {
-                        double size = 1.0
-                        custom double3 xformOp:translate = (0.173, 0.04635254915624208, -0.14265847744427304)
-                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-                        custom double3 xformOp:rotateXYZ = (300.0, 0.0, 0.0)
-                        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
-                        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
-                        custom rel material:binding = </World/Comet/WheelLooks/Alloy>
-                    }
+                }
+                def Xform "Alloy" (
+                    prepend references = @lunco://components/mobility/sprint_wheel.usda@</SprintWheel>
+                )
+                {
                 }
             }
         }
@@ -1983,48 +1559,6 @@ def Xform "World" (
             float focalLength = 21.0
             uniform token lunco:cameraRole = "viewport"
             uniform token lunco:cameraPose = "authored"
-        }
-        def Scope "WheelLooks"
-        {
-            def Material "Rubber"
-            {
-                token outputs:surface
-                token outputs:surface.connect = </World/Comet/WheelLooks/Rubber/Surface.outputs:surface>
-                def Shader "Surface"
-                {
-                    uniform token info:id = "UsdPreviewSurface"
-                    custom color3f inputs:diffuseColor = (0.027000000700354576, 0.03099999949336052, 0.03799999877810478)
-                    custom float inputs:roughness = 0.8600000143051147
-                    custom float inputs:metallic = 0.0
-                    custom token outputs:surface = ""
-                }
-            }
-            def Material "Alloy"
-            {
-                token outputs:surface
-                token outputs:surface.connect = </World/Comet/WheelLooks/Alloy/Surface.outputs:surface>
-                def Shader "Surface"
-                {
-                    uniform token info:id = "UsdPreviewSurface"
-                    custom color3f inputs:diffuseColor = (0.699999988079071, 0.75, 0.8100000023841858)
-                    custom float inputs:roughness = 0.25999999046325684
-                    custom float inputs:metallic = 0.75
-                    custom token outputs:surface = ""
-                }
-            }
-            def Material "Disc"
-            {
-                token outputs:surface
-                token outputs:surface.connect = </World/Comet/WheelLooks/Disc/Surface.outputs:surface>
-                def Shader "Surface"
-                {
-                    uniform token info:id = "UsdPreviewSurface"
-                    custom color3f inputs:diffuseColor = (0.12999999523162842, 0.17000000178813934, 0.20000000298023224)
-                    custom float inputs:roughness = 0.6399999856948853
-                    custom float inputs:metallic = 0.44999998807907104
-                    custom token outputs:surface = ""
-                }
-            }
         }
         def Xform "Callsign" (
             prepend apiSchemas = ["LunCoBillboardAPI"]

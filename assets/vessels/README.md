@@ -22,7 +22,7 @@ the rails and backsheet and `SolarCellsPX` for the active surface. The
 a separate skid rover with a fixed joint.
 
 **Rover.** Select `power=battery` and `generation=solar` on the rocker-bogie
-reference. Look under `RockerL/Wheel_FL`. The 0.18 m wide wheel takes a hub
+reference. Look under `RockerL/Wheel_FL/Render`. The 0.18 m wide wheel takes a hub
 at X = −0.09 m, rotated 180° around Y. Its radius of 0.2625 m gives a hub
 scale of 0.65625. The right wheel uses +0.09 m and no rotation. The tread
 stays centred. Compare [skid steering](rovers/skid_rover.usda) for the same

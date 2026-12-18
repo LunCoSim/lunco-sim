@@ -1,0 +1,108 @@
+#usda 1.0
+(
+    defaultPrim = "Right"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Cylinder "Right" (
+    prepend references = @lunco://components/mobility/wheel.usda@</Wheel>
+    doc = "Right-hand rover wheel. The tire variant supplies the rolling surface and contact model. Hub and tread are non-colliding detail in the axle frame."
+    prepend apiSchemas = ["VisibilityAPI"]
+)
+{
+    uniform token purpose = "proxy"
+    uniform token proxyVisibility = "invisible"
+    def Xform "Render" (
+        prepend apiSchemas = ["VisibilityAPI"]
+    )
+    {
+        uniform token purpose = "render"
+        uniform token renderVisibility = "visible"
+        def Xform "Hub" (
+            prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
+        )
+        {
+            custom double3 xformOp:translate = (0.15, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def Xform "Tread" (
+            prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
+        )
+        {
+            custom double3 xformOp:scale = (0.3, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
+        def Cylinder "Drum" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            custom bool physics:collisionEnabled = false
+            custom rel material:binding = </Right/TireLook>
+            double radius = 0.4
+            double height = 0.3
+        }
+    }
+}
+
+def Cylinder "Left" (
+    prepend references = </Right>
+    doc = "Left-hand rover wheel. The hub faces outboard along negative X."
+)
+{
+    over "Render"
+    {
+        over "Hub"
+        {
+            custom double3 xformOp:translate = (-0.15, 0.0, 0.0)
+            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+    }
+}
+
+def Cylinder "CompactRight" (
+    prepend references = </Right>
+    doc = "Compact right wheel, 0.525 m diameter with a 0.18 m drum for rocker-bogie mounts."
+)
+{
+    double radius = 0.2625
+    double height = 0.18
+    float physxVehicleWheel:radius = 0.26249998807907104
+    float physxVehicleWheel:width = 0.18000000715255737
+    over "Render"
+    {
+        over "Drum"
+        {
+            double radius = 0.2625
+            double height = 0.18
+        }
+        over "Hub"
+        {
+            custom double3 xformOp:translate = (0.09, 0.0, 0.0)
+            custom double3 xformOp:scale = (0.65625, 0.65625, 0.65625)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+        over "Tread"
+        {
+            custom double3 xformOp:scale = (0.18, 0.2625, 0.2625)
+        }
+    }
+}
+
+def Cylinder "CompactLeft" (
+    prepend references = </CompactRight>
+    doc = "Left-hand rover wheel. The hub faces outboard along negative X."
+)
+{
+    over "Render"
+    {
+        over "Hub"
+        {
+            custom double3 xformOp:translate = (-0.09, 0.0, 0.0)
+            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        }
+    }
+}

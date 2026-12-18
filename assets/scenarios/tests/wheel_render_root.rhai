@@ -11,13 +11,6 @@ fn simulation_dependencies(me,ctx) {
       entity_reads:reads,entity_writes:[find_path(ROOT+"/RoverPhysical"),find_path(ROOT+"/RoverRaycast")],
       query_reads:["ValidateAsset"],required_inputs:[]}
 }
-fn relative(a,b) {
-    // conjugate(a) * b; both public world rotations use x,y,z,w.
-    [-a[0]*b[3]+a[3]*b[0]-a[1]*b[2]+a[2]*b[1],
-     -a[1]*b[3]+a[3]*b[1]-a[2]*b[0]+a[0]*b[2],
-     -a[2]*b[3]+a[3]*b[2]-a[0]*b[1]+a[1]*b[0],
-      a[3]*b[3]+a[0]*b[0]+a[1]*b[1]+a[2]*b[2]]
-}
 fn on_start(me,ctx) {
     this.time=0.0;this.done=false;this.phase="motion";this.checks=[];
     this.preflight=preflight::create([INVALID]);
@@ -57,6 +50,14 @@ fn on_tick(me,ctx) {
         report_verdict(this.checks,"WHEEL RENDER ROOT","WHEEL_RENDER_ROOT");return;
     }
     if this.time<1.0 {return;}
+    // on_tick observes the new shaft angle before FixedPostUpdate publishes
+    // the matching local visual pose. Compare that pair on the following tick.
+    if this.phase=="motion" {
+        let probe=find_path(ROOT+"/RoverRaycast/Suspension_FL/Wheel_FL");
+        this.roll=get(probe,"WheelRaycast.spin_angle");
+        this.phase="pose";
+        return;
+    }
     let checks=[];
     for kind in ["RoverPhysical","RoverRaycast"] {
         let wheel=find_path(ROOT+"/"+kind+"/Suspension_FL/Wheel_FL");
@@ -67,13 +68,14 @@ fn on_tick(me,ctx) {
         checks.push(t_true(get(wheel,"Visibility").to_string().contains("Hidden"),
             kind+": analytic proxy stays hidden"));
         if kind=="RoverRaycast" {
-            let spin=get(wheel,"WheelRaycast.spin_angle");
-            let q=relative(world_rotation(wheel),world_rotation(visual));
+            let spin=this.roll;
+            let q=["x","y","z","w"].map(|axis| get(visual,"Transform.rotation."+axis));
             checks.push(t_true(abs(get(wheel,"WheelRaycast.spin_velocity"))>0.1,
                 "raycast drivetrain produces measured shaft motion"));
-            checks.push(t_true(abs(abs(q[3])-abs(cos(spin/2.0)))<0.0001
+            checks.push(t_true(abs(q[3]-cos(spin/2.0))<0.0001
+                && abs(q[0]+sin(spin/2.0))<0.0001
                 && abs(q[1])<0.0001 && abs(q[2])<0.0001 && abs(q[0])>0.01,
-                "X-axis visual mesh rolls about the authored axle with its measured spin"));
+                "X-axis wheel must follow measured spin " + spin + ", relative orientation " + q));
         }
         drive(find_path(ROOT+"/"+kind),0.0,0.0);
     }

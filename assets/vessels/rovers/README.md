@@ -1,8 +1,28 @@
-# Rover Dynamic Parameter Tuning Guide
+# Rover assemblies and tuning
 
-This directory contains the USD definitions for all surface rovers in LunCoSim. Since LunCoSim follows **Article X of the Project Constitution (The Tunability Mandate)**, all vehicle masses, joints, motor torques, and suspension settings are driven directly by attributes authored in these USD files rather than being hardcoded in Rust.
+Reference a [catalog rover](../README.md#rovers) in a scene. Select its variants
+and author local overrides for the mission. Keep the motor wiring, steering
+law, power system and joint topology in the vehicle.
 
-**One parameter set, two wheel kinds.** Raycast and physical (joint) wheels read the SAME attributes through one strict reader (`lunco-usd-sim-authoring`); only force generation differs. Every drivetrain/tire attribute is **required** — a wheel missing any refuses to spawn and the error names all of them. The defaults live in `components/mobility/wheel.usda` (+ tires/suspensions), which every vehicle wheel composes; the vehicle wheel instance also applies the standard wheel/attachment APIs and authors its `physxVehicleWheelAttachment:index`, explicit drive/steer connections, and variants. Composed completeness is pinned by the production `battery_mounts`, `drivetrain_parity`, and `wheel_attachment_contract` Rhai scenarios.
+## Choosing a running gear layout
+
+| Vehicle | Reference | What the vehicle supplies |
+|---|---|---|
+| Skid and Ackermann | [Running gear](../../components/mobility/running_gear.usda) `/FourWheel` | Connect `Suspension_FL/Wheel_FL.inputs:drive` and the other three stations. Ackermann also connects both front headings. |
+| Six-wheel skid and independent | [Running gear](../../components/mobility/running_gear.usda) `/SixWheel` | Connect `Wheel_L0.inputs:drive` through `Wheel_R2.inputs:drive` to the corresponding shafts. |
+| Rocker-bogie | [Wheel](../../components/mobility/rover_wheel.usda) `/CompactLeft` and `/CompactRight` | Place wheels on the moving rockers and bogies with the rocker suspension. |
+| Rucheyok | [Wheel](../../components/mobility/rover_wheel.usda) `/Left` and `/Right` | Place the rigid mounts at the gearbox stations and connect the inboard spindles. |
+
+Compose the shared layout on the same root as the drive law. It owns the
+station locations, attachment indices, supports and aft pack. A vehicle
+connects inputs with USD overrides at the composed paths. Each wheel has one
+centred `Render` frame. Its `Drum`, `Hub` and `Tread` follow the same axle
+travel and spin. Put wheel detail under that frame so it moves with the tire.
+Crater Cup's Comet deactivates that frame and mounts the five-spoke
+[sprint wheel](../../components/mobility/sprint_wheel.usda) in its place.
+The underlying
+[wheel component](../../components/mobility/wheel.usda) supplies the tire
+variant and drive ports for both raycast and physical wheels.
 
 Raycast wheels are query-only: they use an authored support footprint and do not
 enter Avian's collision world. Physical wheels must author `PhysicsRigidBodyAPI` and
@@ -10,13 +30,11 @@ enter Avian's collision world. Physical wheels must author `PhysicsRigidBodyAPI`
 does not synthesize a collider from the wheel radius or width. Missing or disabled
 physical collision authoring is an asset error, not a fallback to a generated shape.
 
-**Live tuning.** All wheel params carry schema-level slider hints: select a rover, Alt+Shift+click a wheel to drill into it, and edit in the Inspector's 🎚 Parameters section. Edits flow `ApplyUsdOp → document → in-place resync` (entities and joints survive). See `skills/build-vehicle/SKILL.md` for the full assembly recipe.
+## Editing vehicle parameters
 
----
-
-## 🛠️ Editing Vehicle Parameters
-
-To tune a rover, edit its corresponding `.usda` file (e.g., [rocker_bogie.usda](file:///home/rod/Documents/luncosim-workspace/main/assets/vessels/rovers/rocker_bogie.usda)). The primary parameters are grouped below:
+Open the owning document in the editor, inspect its root edit target, change
+the parameters and save. Reload the scene for topology changes. See the
+[vehicle assembly guide](../../../skills/build-vehicle/SKILL.md).
 
 ### 1. Mass & Inertia Properties
 These live on the root vehicle or link `Xform` prims:
@@ -51,7 +69,7 @@ critical damping. `rocker.usda` and `rigid.usda` carry their own values.
 Rover bodies author no artificial linear damping and only 0.05 angular damping;
 the suspension and tyres, not body drag, settle the vehicle.
 
-### 5. Mounted Battery Geometry
+### 4. Mounted Battery Geometry
 
 The reusable battery owns the nominal 1.2 m × 0.2 m × 2.0 m case on its `Body`
 child, the collision facet, the dark anodised `BatteryCase` material and the
@@ -69,9 +87,12 @@ in their chassis. Rocker-bogie uses a `0.8 × 0.3 × 1.2 m` case in its
 `1.9 × 0.5 × 1.5 m` body, and the compact Rucheyok (2 × 0.6 × 3 m body on
 0.4 m wheels) mounts the nominal pack at `(0, 0.15, 0)`.
 
-A solar rover sizes the shared `solar_panel.usda` to its deck: it overrides
-`PanelFrame`/`PanelSurface` scale, the `Environment` probe points and
-`parameters:area`, and keeps the panel a few centimetres above the chassis top.
+A solar rover references the [deck array](../../components/power/rover_array.usda).
+The skid rover uses `/SkidArray`, which owns the transverse rack, mast collars,
+frame, cell area and probe locations. The other solar rovers use `/RoverArray`
+with longitudinal rails spanning the 35 mm gap below the 20 mm backing frame.
+Set their footprint on `PanelFrame` and `PanelSurface` together with the
+`Environment` probe points and `parameters:area`.
 The arrays are strung for direct energy transfer onto the 28 V bus
 (`parameters:v_mp = 32`). `scenes/tests/battery_mounts.usda` checks, from
 composed collision bounds, the case size, chassis containment, solar clearance
@@ -79,7 +100,7 @@ and that the array area matches its cell surface for all four battery-bearing
 rovers; `battery_mounts_negative.usda` proves a moved pack and a dropped case
 scale are rejected.
 
-### 6. Drivetrain & Motor Network (Authored in USD)
+### 5. Drivetrain and motor network
 Controlling traction and speed:
 *   `inputs:stall_torque`, `inputs:no_load_speed`, `inputs:rated_power`, and
     `inputs:v_rated` are authored on the Modelica motor.
