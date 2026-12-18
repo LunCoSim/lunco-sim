@@ -180,7 +180,7 @@ mod tests {
     fn virtualized_disclosure_has_one_row_stride() {
         let context = egui::Context::default();
         let mut strides = Vec::new();
-        let _ = context.run_ui(egui::RawInput::default(), |ui| {
+        let mut output = context.run_ui(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 lunco_theme::Theme::default()
                     .typography
@@ -202,6 +202,8 @@ mod tests {
                 }
             });
         });
+        // No renderer consumes the font atlas upload in this test.
+        output.textures_delta.clear();
         for (expected, actual) in strides {
             assert!(
                 (expected - actual).abs() < 0.01,

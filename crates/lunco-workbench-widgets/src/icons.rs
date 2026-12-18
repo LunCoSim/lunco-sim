@@ -47,6 +47,22 @@ pub enum UiIcon {
     Refresh,
     /// Keyboard help.
     Keyboard,
+    /// Source text view.
+    Text,
+    /// Connection diagram view.
+    Diagram,
+    /// Graphical symbol view.
+    Symbol,
+    /// Documentation page.
+    Document,
+    /// Build or compile action.
+    Build,
+    /// Plot or chart.
+    Chart,
+    /// Duplicate or copy action.
+    Copy,
+    /// Arrange items on a grid.
+    Arrange,
 }
 
 /// Paint an icon into an already allocated rectangle.
@@ -292,6 +308,154 @@ pub fn paint_icon(painter: &egui::Painter, icon: UiIcon, rect: egui::Rect, color
                 }
             }
         }
+        UiIcon::Text => {
+            for (row, width) in [1.0, 0.75, 1.0, 0.55].into_iter().enumerate() {
+                let y = top + (bottom - top) * row as f32 / 3.0;
+                painter.line_segment(
+                    [
+                        egui::pos2(left, y),
+                        egui::pos2(left + (right - left) * width, y),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        UiIcon::Diagram => {
+            let box_size = egui::vec2((right - left) * 0.42, (bottom - top) * 0.36);
+            let source = egui::Rect::from_min_size(egui::pos2(left, top), box_size);
+            let target = egui::Rect::from_min_size(
+                egui::pos2(right - box_size.x, bottom - box_size.y),
+                box_size,
+            );
+            painter.rect_stroke(source, 1.0, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(target, 1.0, stroke, egui::StrokeKind::Inside);
+            painter.line_segment(
+                [
+                    egui::pos2(source.right(), source.center().y),
+                    egui::pos2(target.center().x, source.center().y),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(target.center().x, source.center().y),
+                    egui::pos2(target.center().x, target.top()),
+                ],
+                stroke,
+            );
+        }
+        UiIcon::Symbol => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(left, bottom),
+                    egui::pos2(left + (right - left) * 0.3, top),
+                    egui::pos2(center.x + rect.width() * 0.05, bottom),
+                ],
+                egui::Color32::TRANSPARENT,
+                stroke,
+            ));
+            painter.circle_stroke(
+                egui::pos2(right - rect.width() * 0.13, bottom - rect.height() * 0.13),
+                rect.width() * 0.13,
+                stroke,
+            );
+        }
+        UiIcon::Document => {
+            let fold = rect.width() * 0.16;
+            let page_left = left + rect.width() * 0.06;
+            let page_right = right - rect.width() * 0.06;
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    egui::pos2(page_left, top),
+                    egui::pos2(page_right - fold, top),
+                    egui::pos2(page_right, top + fold),
+                    egui::pos2(page_right, bottom),
+                    egui::pos2(page_left, bottom),
+                ],
+                stroke,
+            ));
+            for row in 1..=3 {
+                let y = top + (bottom - top) * (0.25 + row as f32 * 0.17);
+                painter.line_segment(
+                    [
+                        egui::pos2(page_left + rect.width() * 0.1, y),
+                        egui::pos2(page_right - rect.width() * 0.1, y),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        UiIcon::Build => {
+            // A hammer: a square head on a diagonal handle.
+            let head = egui::Rect::from_min_max(
+                egui::pos2(center.x - rect.width() * 0.05, top),
+                egui::pos2(right, top + rect.height() * 0.24),
+            );
+            painter.rect_filled(head, 1.0, color);
+            painter.line_segment(
+                [
+                    egui::pos2(head.center().x, head.bottom()),
+                    egui::pos2(left, bottom),
+                ],
+                egui::Stroke::new(stroke.width * 1.3, color),
+            );
+        }
+        UiIcon::Chart => {
+            painter.line_segment([egui::pos2(left, top), egui::pos2(left, bottom)], stroke);
+            painter.line_segment(
+                [egui::pos2(left, bottom), egui::pos2(right, bottom)],
+                stroke,
+            );
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(left + rect.width() * 0.08, bottom - rect.height() * 0.18),
+                    egui::pos2(left + rect.width() * 0.25, center.y),
+                    egui::pos2(
+                        center.x + rect.width() * 0.04,
+                        center.y + rect.height() * 0.1,
+                    ),
+                    egui::pos2(right, top + rect.height() * 0.05),
+                ],
+                stroke,
+            ));
+        }
+        UiIcon::Copy => {
+            let offset = rect.width() * 0.18;
+            let front = egui::Rect::from_min_max(
+                egui::pos2(left, top + offset),
+                egui::pos2(right - offset, bottom),
+            );
+            // Only the part of the back sheet that the front sheet leaves visible.
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(left + offset, front.top()),
+                    egui::pos2(left + offset, top),
+                    egui::pos2(right, top),
+                    egui::pos2(right, bottom - offset),
+                    egui::pos2(front.right(), bottom - offset),
+                ],
+                stroke,
+            ));
+            painter.rect_stroke(front, 1.0, stroke, egui::StrokeKind::Inside);
+        }
+        UiIcon::Arrange => {
+            let gap = rect.width() * 0.08;
+            let cell = egui::vec2((right - left - gap) * 0.5, (bottom - top - gap) * 0.5);
+            for column in 0..2 {
+                for row in 0..2 {
+                    let min = egui::pos2(
+                        left + column as f32 * (cell.x + gap),
+                        top + row as f32 * (cell.y + gap),
+                    );
+                    painter.rect_stroke(
+                        egui::Rect::from_min_size(min, cell),
+                        1.0,
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -317,10 +481,7 @@ pub fn icon_button_sized(
     size: egui::Vec2,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, 4.0, ui.visuals().widgets.hovered.bg_fill);
-    }
+    paint_button_background(ui, rect, &response, false);
     paint_icon(
         ui.painter(),
         icon,
@@ -330,9 +491,75 @@ pub fn icon_button_sized(
     icon_button_help(ui, response, tooltip, tooltip)
 }
 
+/// Allocate a compact icon-only toggle that shows whether it is selected.
+pub fn selectable_icon_button(
+    ui: &mut egui::Ui,
+    selected: bool,
+    icon: UiIcon,
+    tooltip: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 24.0), egui::Sense::click());
+    paint_button_background(ui, rect, &response, selected);
+    let color = button_foreground(ui, &response, selected);
+    paint_icon(ui.painter(), icon, rect.shrink(2.0), color);
+    icon_button_help(ui, response, tooltip, tooltip)
+}
+
 /// Allocate a normal text button with a painted semantic icon on its left.
 pub fn icon_text_button(
     ui: &mut egui::Ui,
+    icon: UiIcon,
+    label: &str,
+    tooltip: &str,
+) -> egui::Response {
+    paint_icon_text_button(ui, false, icon, label, tooltip)
+}
+
+/// Allocate a text toggle with a painted semantic icon that shows whether it
+/// is selected.
+pub fn selectable_icon_text_button(
+    ui: &mut egui::Ui,
+    selected: bool,
+    icon: UiIcon,
+    label: &str,
+    tooltip: &str,
+) -> egui::Response {
+    paint_icon_text_button(ui, selected, icon, label, tooltip)
+}
+
+/// Show a non-interactive status label with a painted icon in the label's color.
+pub fn icon_label(
+    ui: &mut egui::Ui,
+    icon: UiIcon,
+    label: &str,
+    color: egui::Color32,
+) -> egui::Response {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+    let icon_side = galley.size().y.max(14.0);
+    let size = egui::vec2(icon_side + 4.0 + galley.size().x, icon_side);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    paint_icon(
+        ui.painter(),
+        icon,
+        egui::Rect::from_min_size(rect.left_top(), egui::vec2(icon_side, icon_side)),
+        color,
+    );
+    ui.painter().galley(
+        egui::pos2(
+            rect.left() + icon_side + 4.0,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        color,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+    response
+}
+
+fn paint_icon_text_button(
+    ui: &mut egui::Ui,
+    selected: bool,
     icon: UiIcon,
     label: &str,
     tooltip: &str,
@@ -345,16 +572,8 @@ pub fn icon_text_button(
     );
     let size = egui::vec2(galley.size().x + 36.0, galley.size().y + 8.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let visuals = ui.visuals();
-    if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, 4.0, visuals.widgets.hovered.bg_fill);
-    }
-    let color = if response.hovered() {
-        visuals.widgets.hovered.fg_stroke.color
-    } else {
-        visuals.widgets.inactive.fg_stroke.color
-    };
+    paint_button_background(ui, rect, &response, selected);
+    let color = button_foreground(ui, &response, selected);
     paint_icon(
         ui.painter(),
         icon,
@@ -370,6 +589,33 @@ pub fn icon_text_button(
         color,
     );
     icon_button_help(ui, response, label, tooltip)
+}
+
+fn paint_button_background(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    response: &egui::Response,
+    selected: bool,
+) {
+    let visuals = ui.visuals();
+    if selected {
+        ui.painter()
+            .rect_filled(rect, 4.0, visuals.selection.bg_fill);
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 4.0, visuals.widgets.hovered.bg_fill);
+    }
+}
+
+fn button_foreground(ui: &egui::Ui, response: &egui::Response, selected: bool) -> egui::Color32 {
+    let visuals = ui.visuals();
+    if selected {
+        visuals.selection.stroke.color
+    } else if response.hovered() {
+        visuals.widgets.hovered.fg_stroke.color
+    } else {
+        visuals.widgets.inactive.fg_stroke.color
+    }
 }
 
 /// Give painted buttons the same accessible role as native buttons, and show help on focus.
