@@ -60,6 +60,53 @@ pub enum PointerInteraction {
     Context,
 }
 
+impl PointerInteraction {
+    /// The stable name queries report.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::PassThrough => "pass_through",
+            Self::Context => "context",
+        }
+    }
+}
+
+/// One keyed presentation child of a mounted USD prim.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneViewRecord {
+    /// Stable identity of the prim that owns the child.
+    pub owner_id: u64,
+    /// Key within the owner.
+    pub key: String,
+    /// Stable identity of the child.
+    pub entity_id: Option<u64>,
+    /// Stable identity of a preview's source prim.
+    pub subject_id: Option<u64>,
+    /// USD path of a preview's source prim.
+    pub subject_path: Option<String>,
+    /// The child's pointer behavior.
+    pub pointer: Option<ScenePointerPolicy>,
+}
+
+impl SceneViewRecord {
+    /// The `InspectSceneViewObject` response for a slot holding `record`.
+    pub fn response(record: Option<&Self>) -> lunco_api_core::ApiValue {
+        lunco_api_core::api_value!({
+            "exists": record.is_some(),
+            "entity_id": record.and_then(|r| r.entity_id),
+            "subject_id": record.and_then(|r| r.subject_id),
+            "subject_path": record.and_then(|r| r.subject_path.clone()),
+            "left": record.and_then(|r| r.pointer).map(|p| p.left.name()),
+            "right": record.and_then(|r| r.pointer).map(|p| p.right.name()),
+        })
+    }
+}
+
+/// The scene view objects of the World that draws them. A World that runs
+/// scripts without drawing holds the drawing World's report.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct SceneViewRecords(pub Vec<SceneViewRecord>);
+
 /// USD-authored pointer behavior for a scene prim or its visual mesh.
 #[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ScenePointerPolicy {

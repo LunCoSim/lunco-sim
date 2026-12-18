@@ -78,8 +78,10 @@ use lunco_usd_document::document::UsdOp;
 
 mod modelica_rows;
 mod ports;
+mod scene_views;
 pub use modelica_rows::mirror_modelica_rows_to_presentation;
 pub use ports::mirror_ports_to_presentation;
+pub use scene_views::receive_presentation_scene_views;
 mod query_colliders;
 pub use query_colliders::mirror_query_colliders_to_presentation;
 mod query_joints;
@@ -1496,6 +1498,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
     let status: StatusRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     let signal_demand = signal_demand_cell();
     let port_demand = ports::port_demand_cell();
+    let scene_views = scene_views::scene_view_cell();
     (
         SimulationEnd {
             feed: PresentationFeed {
@@ -1504,6 +1507,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
                 status: Arc::clone(&status),
                 signal_demand: Arc::clone(&signal_demand),
                 port_demand: Arc::clone(&port_demand),
+                scene_views: Arc::clone(&scene_views),
                 latest_status: None,
                 followed: None,
                 snapshot_tick: None,
@@ -1520,6 +1524,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
             status,
             signal_demand,
             port_demand,
+            scene_views,
             ready: SimulationReady(ready),
             route: Some(window_route),
         },
@@ -1536,6 +1541,8 @@ pub struct PresentationFeed {
     signal_demand: SignalDemandCell,
     /// The window's newest port demand, read by the port mirror.
     port_demand: ports::PortDemandCell,
+    /// The window's newest scene view report.
+    scene_views: scene_views::SceneViewCell,
     /// Newest status drained from the status ring.
     latest_status: Option<PresentationWorldStatus>,
     /// Offered generation and the simulation stage it mounted.
@@ -2502,6 +2509,7 @@ pub struct PresentationLink {
     snapshots: SnapshotRing,
     status: StatusRing,
     signal_demand: SignalDemandCell,
+    scene_views: scene_views::SceneViewCell,
     port_demand: ports::PortDemandCell,
     ready: SimulationReady,
     route: Option<lunco_api::CommandRoute>,
@@ -2581,6 +2589,7 @@ impl Plugin for PresentationPlugin {
             .resource_mut::<lunco_api::ApiQueryRegistry>()
             .register(ReadPresentationComponent);
         ports::install_port_replicas(app, link.port_demand);
+        scene_views::install_scene_view_report(app, link.scene_views);
         app.insert_resource(MirroredSignalDemand {
             cell: link.signal_demand,
             last_read: HashMap::new(),

@@ -9041,6 +9041,7 @@ name = "lunco-interaction-core"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "lunco-api-core",
  "lunco-core",
 ]
 
@@ -9404,6 +9405,7 @@ dependencies = [
  "lunco-doc",
  "lunco-doc-bevy",
  "lunco-exposure-core",
+ "lunco-interaction-core",
  "lunco-luncosim-core",
  "lunco-luncosim-services",
  "lunco-luncosim-simulation",

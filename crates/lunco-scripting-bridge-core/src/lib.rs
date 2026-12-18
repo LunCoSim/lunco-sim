@@ -1120,12 +1120,16 @@ pub fn command_available(name: &str) -> Result<bool, String> {
             .get_resource::<AppTypeRegistry>()
             .ok_or("Command discovery requires the host type registry")?
             .read();
+        // A window-owned command this World forwards is available here.
+        let routed = world
+            .get_resource::<lunco_api::route::CommandRoute>()
+            .is_some_and(|route| route.routes_window_command(name));
         match find_api_command(&registry, name, world.get_resource::<ApiVisibility>()) {
             Ok(_) => Ok(true),
             Err(error @ lunco_api::discovery::ApiCommandLookupError::Ambiguous) => {
                 Err(error.message(name))
             }
-            Err(_) => Ok(false),
+            Err(_) => Ok(routed),
         }
     })
     .ok_or("Command discovery requires a script world")?

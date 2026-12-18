@@ -3,7 +3,9 @@ use super::*;
 use lunco_api::executor::CommandReply;
 use lunco_api::queries::api_param_str;
 use lunco_core::DeferredCommandAppExt;
-use lunco_interaction_core::{PointerInteraction, ScenePointerPolicy};
+use lunco_interaction_core::{
+    PointerInteraction, ScenePointerPolicy, SceneViewRecord, SceneViewRecords,
+};
 use lunco_render::{PbrLook, SurfaceAlpha};
 use lunco_usd_bevy_scene::UsdPrimPath;
 
@@ -165,8 +167,17 @@ fn on_set_scene_view_object(
             }
             SceneViewShape::Clear => unreachable!(),
         };
+        // The identity derives from the owner and key, so every World names
+        // this view object alike, including one that mints no identities.
+        let provenance = lunco_core::Provenance::Derived {
+            parent: command.owner_id,
+            role: format!("scene-view/{}", command.key),
+        };
+        let identity = lunco_core::identity::derive_id(&provenance)
+            .ok_or("Cannot derive the scene view identity")?;
         let entity = world.spawn((ChildOf(parent), root_transform,
-            lunco_core::Provenance::Derived { parent: command.owner_id, role: format!("scene-view/{}", command.key) },
+            provenance,
+            lunco_core::GlobalEntityId::from_raw(identity),
             SceneViewObject { owner: parent, key: command.key.clone() },
         )).id();
         if let Some((child, subject)) = child_transform.zip(subject) {
@@ -237,27 +248,66 @@ impl ApiQueryProvider for InspectSceneViewObject {
         let key = api_param_str(params, "key").ok_or_else(|| invalid("Expected key"))?;
         let owner = owner(world, doc, id).map_err(|msg| invalid(&msg))?;
         let entity = slot(world, owner, key);
-        let admitted_id = |entity: Entity| {
-            let gid = world.get::<lunco_core::GlobalEntityId>(entity)?;
-            (resolve(world, gid.get()).ok() == Some(entity)).then_some(gid.get())
-        };
-        let subject = entity
-            .and_then(|entity| world.get::<PreviewOf>(entity))
-            .map(|subject| subject.0);
-        let subject_path = subject.and_then(|entity| world.get::<UsdPrimPath>(entity));
-        let pointer = entity.and_then(|e| world.get::<ScenePointerPolicy>(e));
-        Ok(Some(
-            api_value!({"exists":entity.is_some(),"entity_id":entity.and_then(admitted_id),
-            "subject_id":subject.and_then(admitted_id), "subject_path":subject_path.map(|prim|prim.path.clone()),
-            "left":pointer.map(|p|pointer_interaction_name(p.left)), "right":pointer.map(|p|pointer_interaction_name(p.right))}),
-        ))
+        let record = entity.and_then(|entity| record(world, entity));
+        Ok(Some(SceneViewRecord::response(record.as_ref())))
     }
+}
+
+fn record(world: &World, entity: Entity) -> Option<SceneViewRecord> {
+    let view = world.get::<SceneViewObject>(entity)?;
+    let admitted_id = |entity: Entity| {
+        let gid = world.get::<lunco_core::GlobalEntityId>(entity)?;
+        (resolve(world, gid.get()).ok() == Some(entity)).then_some(gid.get())
+    };
+    let subject = world.get::<PreviewOf>(entity).map(|subject| subject.0);
+    Some(SceneViewRecord {
+        owner_id: world.get::<lunco_core::GlobalEntityId>(view.owner)?.get(),
+        key: view.key.clone(),
+        entity_id: admitted_id(entity),
+        subject_id: subject.and_then(admitted_id),
+        subject_path: subject
+            .and_then(|subject| world.get::<UsdPrimPath>(subject))
+            .map(|prim| prim.path.clone()),
+        pointer: world.get::<ScenePointerPolicy>(entity).copied(),
+    })
+}
+
+fn scene_views_changed(
+    changed: Query<
+        (),
+        (
+            With<SceneViewObject>,
+            Or<(
+                Changed<SceneViewObject>,
+                Changed<ScenePointerPolicy>,
+                Changed<lunco_core::GlobalEntityId>,
+            )>,
+        ),
+    >,
+    mut removed: RemovedComponents<SceneViewObject>,
+) -> bool {
+    let removed = removed.read().count() > 0;
+    removed || !changed.is_empty()
+}
+
+fn record_scene_views(world: &mut World, views: &mut QueryState<Entity, With<SceneViewObject>>) {
+    let entities: Vec<Entity> = views.iter(world).collect();
+    let mut records: Vec<SceneViewRecord> = entities
+        .into_iter()
+        .filter_map(|entity| record(world, entity))
+        .collect();
+    records.sort_by(|a, b| (a.owner_id, &a.key).cmp(&(b.owner_id, &b.key)));
+    world
+        .resource_mut::<SceneViewRecords>()
+        .set_if_neq(SceneViewRecords(records));
 }
 
 pub(super) fn install(app: &mut App) {
     app.register_type::<SceneViewShape>();
     __register_on_set_scene_view_object(app);
     app.register_deferred_command::<SetSceneViewObject>();
+    app.init_resource::<SceneViewRecords>()
+        .add_systems(PostUpdate, record_scene_views.run_if(scene_views_changed));
     app.world_mut()
         .resource_mut::<lunco_api::queries::ApiQueryRegistry>()
         .register(InspectSceneViewObject);

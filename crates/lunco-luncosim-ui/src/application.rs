@@ -747,6 +747,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
                 lunco_interaction_core::ScenePointerPolicy,
             >(app);
+            // Scripts read the view objects the window draws.
+            lunco_luncosim_runtime::receive_presentation_scene_views(app);
             // The window's Recent events lists the simulation's runtime errors.
             lunco_luncosim_runtime::forward_event_projection_to_presentation::<
                 lunco_core::RuntimeError,
@@ -854,6 +856,16 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 app,
                 lunco_scene_commands::runtime_objects::project_runtime_objects,
                 lunco_scene_commands::runtime_objects::present_runtime_objects,
+            );
+            // Runtime markers (live route points) are native simulation
+            // entities too.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_scene_commands::runtime_markers::RuntimeMarkerChanged,
+                lunco_scene_commands::runtime_markers::RuntimeMarkerChanged,
+            >(
+                app,
+                |change, _| Some(change.clone()),
+                lunco_scene_commands::runtime_markers::present_runtime_marker,
             );
             // Live poses of things that are not rigid bodies (people, bins,
             // a dragged machine) are not in the physics snapshot.

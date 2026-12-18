@@ -32,6 +32,7 @@ pub use presentation_world::{
     mirror_query_colliders_to_presentation, mirror_query_joints_to_presentation,
     mirror_resource_to_presentation, mirror_scripts_to_presentation,
     mirror_signals_to_presentation, mirror_workspace_to_presentation, presentation_channel,
+    receive_presentation_scene_views,
 };
 pub use save_scenario::SaveScenario;
 

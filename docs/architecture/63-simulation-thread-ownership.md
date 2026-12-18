@@ -560,6 +560,12 @@ the stage that moves it.
       window's Recent events, and names the document behind the followed
       scene (`DocBackedTwinScenes::set_followed_scene`), which scene clicks
       need for document edits.
+      Runtime markers and runtime objects are native simulation entities that
+      the window draws under the same identities. Scene view objects go the
+      other way: the window draws them, derives their identity from owner and
+      key, and reports `SceneViewRecords` so a script's
+      `query("InspectSceneViewObject")` answers in the simulation.
+      `command_available` counts the window commands a script can forward.
       `SceneLoading` is derived in the simulation from transition, progress,
       readiness and fault state. The window's loading cover follows it, then
       stays up while the window draws the view's first complete frame, which

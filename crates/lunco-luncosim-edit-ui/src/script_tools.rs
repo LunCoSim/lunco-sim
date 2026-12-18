@@ -1596,11 +1596,11 @@ fn scene_tool_context(
             tool_map(vec![
                 (
                     "left".to_string(),
-                    TelemetryValue::String(pointer_interaction_name(policy.left).to_string()),
+                    TelemetryValue::String(policy.left.name().to_string()),
                 ),
                 (
                     "right".to_string(),
-                    TelemetryValue::String(pointer_interaction_name(policy.right).to_string()),
+                    TelemetryValue::String(policy.right.name().to_string()),
                 ),
             ]),
         ));
@@ -1786,11 +1786,11 @@ fn scene_tool_context(
                     tool_map(vec![
                         (
                             "left".into(),
-                            TelemetryValue::String(pointer_interaction_name(policy.left).into()),
+                            TelemetryValue::String(policy.left.name().into()),
                         ),
                         (
                             "right".into(),
-                            TelemetryValue::String(pointer_interaction_name(policy.right).into()),
+                            TelemetryValue::String(policy.right.name().into()),
                         ),
                     ]),
                 ));
@@ -1798,16 +1798,6 @@ fn scene_tool_context(
         }
     }
     tool_map(context)
-}
-
-fn pointer_interaction_name(
-    interaction: lunco_interaction_core::PointerInteraction,
-) -> &'static str {
-    match interaction {
-        lunco_interaction_core::PointerInteraction::Block => "block",
-        lunco_interaction_core::PointerInteraction::PassThrough => "pass_through",
-        lunco_interaction_core::PointerInteraction::Context => "context",
-    }
 }
 
 fn inherited_pointer_interaction(
