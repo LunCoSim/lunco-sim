@@ -3381,6 +3381,8 @@ struct ResolvedRuntimeUiPlacement {
 #[derive(Component, Debug)]
 pub struct RuntimeUiSurface {
     layout_id: String,
+    /// Authored surface title, shown where the surface is named to users.
+    title: Option<String>,
     /// Manifest file that declared the surface, named by diagnostics.
     source: String,
     namespace: String,
@@ -3528,6 +3530,7 @@ impl RuntimeUiSurface {
         collections.extend(base_collections.iter().cloned());
         Ok(Self {
             layout_id: definition.id.clone(),
+            title: definition.title.clone(),
             source: definition.source.clone(),
             namespace: initial_namespace.unwrap_or_else(|| definition.namespace.clone()),
             active_workspace_page: initial_page_id,
@@ -8575,6 +8578,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "view-switcher".to_owned(),
+                    title: None,
                     source: String::new(),
                     namespace: "view-switcher".to_owned(),
                     workspace: None,
@@ -8685,6 +8689,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "resizable-window".to_owned(),
+                    title: None,
                     source: String::new(),
                     namespace: "resizable-window".to_owned(),
                     workspace: None,
@@ -8897,6 +8902,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "hud".to_owned(),
+                    title: None,
                     source: String::new(),
                     namespace: "hud".to_owned(),
                     workspace: None,
@@ -9014,6 +9020,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "control-hud".to_owned(),
+                    title: None,
                     source: String::new(),
                     namespace: "control-hud".to_owned(),
                     workspace: None,
@@ -9108,6 +9115,7 @@ mod tests {
             owner: RuntimeUiSurfaceOwner::Workspace,
             overlay: false,
             layout_id: "recorded".to_owned(),
+            title: None,
             source: String::new(),
             namespace: "recorded".to_owned(),
             workspace: None,
@@ -9190,6 +9198,7 @@ mod tests {
                         owner: RuntimeUiSurfaceOwner::Workspace,
                         overlay: false,
                         layout_id: "terrain-progress".to_owned(),
+                        title: None,
                         source: String::new(),
                         namespace: "terrain-progress".to_owned(),
                         workspace: None,
@@ -9267,6 +9276,7 @@ mod tests {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "terrain-progress".to_owned(),
+                    title: None,
                     source: String::new(),
                     namespace: "terrain-progress".to_owned(),
                     workspace: None,

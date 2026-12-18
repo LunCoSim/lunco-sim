@@ -337,6 +337,8 @@ pub struct WorkbenchMenuRegistry {
     pub settings_submenus: Vec<SettingsSubmenu>,
     /// HUD visibility rows under View → HUDs.
     pub hud_menu: Vec<(HudMenuGroup, MenuCallback)>,
+    /// Rows under View → HUD controls that press buttons of visible HUDs.
+    pub hud_controls_menu: Vec<MenuCallback>,
     /// Edit-menu callbacks.
     pub edit_menu: Vec<MenuCallback>,
     /// Undo/redo availability probes.
@@ -499,6 +501,15 @@ impl WorkbenchMenuRegistry {
     {
         self.hud_menu.push((group, Arc::new(callback)));
         self.hud_menu.sort_by_key(|(group, _)| *group);
+    }
+
+    /// Register a View → HUD controls contribution: an alternate way to press
+    /// the buttons of the HUDs currently on screen.
+    pub fn register_hud_controls_menu<F>(&mut self, callback: F)
+    where
+        F: Fn(&mut Ui, &mut MenuCtx) + Send + Sync + 'static,
+    {
+        self.hud_controls_menu.push(Arc::new(callback));
     }
 
     /// Register an Edit-menu contribution.
