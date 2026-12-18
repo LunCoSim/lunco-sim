@@ -306,12 +306,18 @@ pub(super) fn paint(ui: &mut egui::Ui, state: &UsdCanvasSessionState, rect: egui
             egui::Stroke::new(stroke_width, color),
         );
         if !link.label.is_empty() {
-            painter.text(
+            lunco_canvas::CanvasText::role(
+                link.label.as_str(),
+                lunco_theme::TypographyRole::Caption,
+                ui.style(),
+                color,
+            )
+            .detail()
+            .paint(
+                &painter,
+                state.canvas.viewport.zoom,
                 visible_start + (visible_end - visible_start) * 0.5 + normal * dash,
                 egui::Align2::CENTER_CENTER,
-                &link.label,
-                egui::FontId::proportional(theme.typography.caption),
-                color,
             );
         }
     }

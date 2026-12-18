@@ -232,7 +232,7 @@ fn inspect_station(name) {
     this.dashboard();
 }
 
-// Scene picking and the Controls menu both commit to the local session registry.
+// Scene picking and the View → HUD controls menu both commit to the local session registry.
 fn sync_subject() {
     let local = local_session_id();
     let mode = "overview";

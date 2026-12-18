@@ -5052,6 +5052,64 @@ GPU memory: 0.50 GiB reserved by the renderer"
         );
     }
 
+    /// Perspective guidance may only use a laid-out leaf that holds no tab,
+    /// so it can never paint over a docked panel.
+    #[test]
+    fn vacant_leaf_rect_picks_the_largest_empty_leaf() {
+        let rect = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1))
+        };
+        let lay_out = |dock: &mut DockState<TabId>, node: egui_dock::NodeIndex, rect| {
+            if let egui_dock::Node::Leaf(leaf) = &mut dock.main_surface_mut()[node] {
+                leaf.rect = rect;
+            }
+        };
+        // egui_dock only splits off leaves that hold a tab; a leaf becomes
+        // vacant when its last tab is closed.
+        let vacate = |dock: &mut DockState<TabId>, node: egui_dock::NodeIndex| {
+            if let egui_dock::Node::Leaf(leaf) = &mut dock.main_surface_mut()[node] {
+                leaf.tabs.clear();
+            }
+        };
+
+        // Panel "a" on the left with an empty leaf below it, and a wide
+        // empty leaf on the right.
+        let mut dock: DockState<TabId> = DockState::new(vec![TabId::Singleton(PanelId("a"))]);
+        let [left, right] = dock.main_surface_mut().split_right(
+            egui_dock::NodeIndex::root(),
+            0.3,
+            vec![TabId::Singleton(PanelId("closed-right"))],
+        );
+        let [panel, below] = dock.main_surface_mut().split_below(
+            left,
+            0.5,
+            vec![TabId::Singleton(PanelId("closed-below"))],
+        );
+        vacate(&mut dock, right);
+        vacate(&mut dock, below);
+        let narrow = rect(0.0, 400.0, 300.0, 800.0);
+        let wide = rect(300.0, 0.0, 1000.0, 800.0);
+        lay_out(&mut dock, panel, rect(0.0, 0.0, 300.0, 400.0));
+        lay_out(&mut dock, below, narrow);
+        lay_out(&mut dock, right, wide);
+        assert_eq!(vacant_leaf_rect(&dock), Some(wide));
+
+        // A leaf that has not been laid out is never a work area.
+        lay_out(&mut dock, right, egui::Rect::NOTHING);
+        assert_eq!(vacant_leaf_rect(&dock), Some(narrow));
+
+        // When every leaf holds a tab there is no vacant area at all.
+        let mut full: DockState<TabId> = DockState::new(vec![TabId::Singleton(PanelId("a"))]);
+        let [a, b] = full.main_surface_mut().split_right(
+            egui_dock::NodeIndex::root(),
+            0.5,
+            vec![TabId::Singleton(PanelId("b"))],
+        );
+        lay_out(&mut full, a, rect(0.0, 0.0, 500.0, 800.0));
+        lay_out(&mut full, b, wide);
+        assert_eq!(vacant_leaf_rect(&full), None);
+    }
+
     /// A NaN split fraction (egui_dock poisons the tree from inside `show`)
     /// serializes to JSON `null`, which used to fail `from_value` outright —
     /// so the user's whole dock silently reset on every launch. Build a real

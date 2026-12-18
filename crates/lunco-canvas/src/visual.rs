@@ -280,12 +280,18 @@ impl NodeVisual for PlaceholderNodeVisual {
             egui::StrokeKind::Outside,
         );
         if !node.label.is_empty() {
-            painter.text(
+            crate::text::CanvasText::role(
+                node.label.as_str(),
+                lunco_theme::TypographyRole::Label,
+                painter.ctx().global_style().as_ref(),
+                egui::Color32::from_rgb(220, 220, 225),
+            )
+            .max_width(rect.width())
+            .paint(
+                painter,
+                ctx.viewport.zoom,
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                &node.label,
-                lunco_theme::TypographyRole::Label.font_id(painter.ctx().global_style().as_ref()),
-                egui::Color32::from_rgb(220, 220, 225),
             );
         }
     }

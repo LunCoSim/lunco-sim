@@ -7,29 +7,46 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::{FocusCause, FocusedInput, InputFocus, InputFocusVisible};
 
+/// One View → HUD controls row: the HUD it belongs to, its label and whether
+/// it can be pressed now.
+#[derive(Clone, PartialEq)]
+struct AccessibleControl {
+    hud: String,
+    label: String,
+    enabled: bool,
+}
+
 /// Accessible command-menu entries retain the exact widget entity generation.
 #[derive(Resource, Default)]
-struct AccessibleControls(std::collections::HashMap<Entity, (String, bool)>);
+struct AccessibleControls(std::collections::HashMap<Entity, AccessibleControl>);
 impl lunco_core::SceneResource for AccessibleControls {}
 
 #[derive(Event)]
 pub(super) struct ActivateControl(pub(super) Entity);
+
+/// The surface that owns `entity`, walking up the UI hierarchy.
+fn owning_surface<'a>(
+    entity: Entity,
+    roots: &'a Query<(&RuntimeUiSurface, &Visibility)>,
+    parents: &Query<&ChildOf>,
+) -> Option<(&'a RuntimeUiSurface, &'a Visibility)> {
+    let mut current = entity;
+    loop {
+        if let Ok(root) = roots.get(current) {
+            return Some(root);
+        }
+        current = parents.get(current).ok()?.parent();
+    }
+}
 
 fn surface_active(
     entity: Entity,
     roots: &Query<(&RuntimeUiSurface, &Visibility)>,
     parents: &Query<&ChildOf>,
 ) -> bool {
-    let mut current = entity;
-    loop {
-        if let Ok((surface, visibility)) = roots.get(current) {
-            return surface.interactive && *visibility == Visibility::Visible;
-        }
-        let Ok(parent) = parents.get(current) else {
-            return false;
-        };
-        current = parent.parent();
-    }
+    owning_surface(entity, roots, parents).is_some_and(|(surface, visibility)| {
+        surface.interactive && *visibility == Visibility::Visible
+    })
 }
 
 /// A control's accessible label: its `aria_label`, else its own and its
@@ -208,7 +225,7 @@ fn sync_nodes(
             && catalogue
                 .0
                 .get(&entity)
-                .is_some_and(|(_, enabled)| *enabled == !disabled)
+                .is_some_and(|control| control.enabled == !disabled)
             && !callbacks.is_changed()
             && !visible.is_changed()
             && !content_changed
@@ -234,7 +251,20 @@ fn sync_nodes(
             |description| format!("{label} · {description}"),
         );
         let enabled = active && !disabled;
-        let entry = (menu_label, enabled);
+        // An active control always has an owning surface; a HUD without an
+        // authored title is named by its id, as in View → HUDs.
+        let Some((surface, _)) = owning_surface(entity, &roots, &parents) else {
+            continue;
+        };
+        let hud = surface
+            .title
+            .clone()
+            .unwrap_or_else(|| surface.layout_id.clone());
+        let entry = AccessibleControl {
+            hud,
+            label: menu_label,
+            enabled,
+        };
         if !active {
             catalogue.0.remove(&entity);
         } else if catalogue.0.get(&entity) != Some(&entry) {
@@ -322,32 +352,53 @@ pub(super) fn install(app: &mut App) {
         .init_resource::<lunco_workbench_core::WorkbenchMenuRegistry>();
     app.world_mut()
         .resource_mut::<lunco_workbench_core::WorkbenchMenuRegistry>()
-        .register_custom_menu("Controls", |ui, ctx| {
+        .register_hud_controls_menu(|ui, ctx| {
             let mut controls: Vec<_> = ctx
                 .resource::<AccessibleControls>()
                 .map(|catalogue| {
                     catalogue
                         .0
                         .iter()
-                        .filter(|(_, (label, _))| !label.trim().is_empty())
-                        .map(|(entity, (label, enabled))| (*entity, label.clone(), *enabled))
+                        .filter(|(_, control)| !control.label.trim().is_empty())
+                        .map(|(entity, control)| (*entity, control.clone()))
                         .collect()
                 })
                 .unwrap_or_default();
-            controls.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-            if controls.is_empty() {
-                ui.weak("No authored controls are visible.");
-            }
-            for (entity, label, enabled) in controls {
-                if ui
-                    .add_enabled(enabled, egui::Button::new(label))
-                    .on_disabled_hover_text("This control is disabled in the current state")
-                    .clicked()
-                {
-                    ctx.trigger(ActivateControl(entity));
-                    ui.close();
+            controls.sort_by(|(a_entity, a), (b_entity, b)| {
+                a.hud
+                    .cmp(&b.hud)
+                    .then_with(|| a.label.cmp(&b.label))
+                    .then_with(|| a_entity.cmp(b_entity))
+            });
+            // Rows share the width of the widest entry and keep their text left-aligned.
+            ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                if controls.is_empty() {
+                    ui.weak("No HUD buttons are on screen.");
+                } else {
+                    ui.weak("Press a button of a HUD on screen.");
                 }
-            }
+                let mut hud = None;
+                for (entity, control) in controls {
+                    if hud.as_ref() != Some(&control.hud) {
+                        ui.separator();
+                        ui.label(egui::RichText::new(&control.hud).strong());
+                        hud = Some(control.hud.clone());
+                    }
+                    let row = egui::Button::new(&control.label)
+                        .right_text(egui::Atom::grow())
+                        .min_size(egui::vec2(0.0, ui.spacing().interact_size.y));
+                    if ui
+                        .add_enabled(control.enabled, row)
+                        .on_disabled_hover_text("Not available right now")
+                        .clicked()
+                    {
+                        ctx.trigger(ActivateControl(entity));
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                ui.weak("Tab moves between HUD buttons; Enter or Space presses.");
+            });
         });
     app.init_resource::<bevy::a11y::ManageAccessibilityUpdates>()
         .add_message::<ActionRequest>()
@@ -468,13 +519,18 @@ mod tests {
             7
         );
         assert_eq!(
-            app.world().resource::<AccessibleControls>().0[&control].0,
+            app.world().resource::<AccessibleControls>().0[&control].label,
             "Action"
+        );
+        // An untitled HUD is named by its surface id, as in View → HUDs.
+        assert_eq!(
+            app.world().resource::<AccessibleControls>().0[&control].hud,
+            "control"
         );
         app.world_mut().entity_mut(control).remove::<Tags>();
         app.update();
         assert_eq!(
-            app.world().resource::<AccessibleControls>().0[&control].0,
+            app.world().resource::<AccessibleControls>().0[&control].label,
             ""
         );
         let label = app
@@ -483,13 +539,13 @@ mod tests {
             .id();
         app.update();
         assert_eq!(
-            app.world().resource::<AccessibleControls>().0[&control].0,
+            app.world().resource::<AccessibleControls>().0[&control].label,
             "Child label"
         );
         app.world_mut().entity_mut(label).remove::<ChildOf>();
         app.update();
         assert_eq!(
-            app.world().resource::<AccessibleControls>().0[&control].0,
+            app.world().resource::<AccessibleControls>().0[&control].label,
             ""
         );
         app.world_mut().entity_mut(control).remove::<ChildOf>();

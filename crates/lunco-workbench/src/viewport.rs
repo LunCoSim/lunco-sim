@@ -942,6 +942,9 @@ impl Plugin for WorkbenchViewportPlugin {
             .init_resource::<ViewportPlaceholder>()
             .init_resource::<InputBindingsStatus>()
             .add_observer(apply_viewport_panel_measurement)
+            // The host spawns the scene-overlay context with this pass, so the
+            // pass exists even in a workbench whose plugins draw no overlay.
+            .init_schedule(SceneOverlayContextPass)
             .add_systems(Startup, ensure_egui_host)
             .add_systems(
                 PreUpdate,
