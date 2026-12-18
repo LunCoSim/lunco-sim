@@ -928,15 +928,34 @@ pub fn is_library_document(document: &lunco_modelica_document::ModelicaDocument)
     }
 }
 
-/// Source text to overlay for a document compile. Library documents are
-/// already installed in the compiler session; ordinary documents need their
-/// exact source snapshot overlaid.
+/// Source text to overlay for a document compile. A library document compiles
+/// from its own source root, which [`compile_dependency_roots`] admits; an
+/// ordinary document needs its exact source snapshot overlaid.
 pub fn compile_overlay_source(document: &lunco_modelica_document::ModelicaDocument) -> String {
     if is_library_document(document) {
         String::new()
     } else {
         document.source().to_string()
     }
+}
+
+/// Source roots a compile of `document` admits before dispatch: the external
+/// roots its AST references and, for a library document, the roots of its own
+/// classes, which the compiler reads from the session instead of an overlay.
+pub fn compile_dependency_roots(
+    document: &lunco_modelica_document::ModelicaDocument,
+    ast: &StoredDefinition,
+) -> std::collections::BTreeSet<String> {
+    use lunco_modelica_ast::ModelicaDefinitionExt;
+    let mut roots = lunco_modelica_ast::source_dependencies::required_source_roots(ast);
+    if is_library_document(document) {
+        roots.extend(ast.class_paths().iter().filter_map(|path| {
+            lunco_modelica_ast::modelica_path_parts(path)
+                .into_iter()
+                .next()
+        }));
+    }
+    roots
 }
 
 /// Register top-level source roots contributed by an opened Modelica document.

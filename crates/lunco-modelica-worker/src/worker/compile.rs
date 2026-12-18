@@ -728,7 +728,8 @@ fn dispatch_one(
         .into_iter()
         .map(|name| (name, doc))
         .collect();
-    let mut dependency_roots = lunco_modelica_ast::source_dependencies::required_source_roots(&ast);
+    let mut dependency_roots =
+        lunco_modelica_source_roots::compile_dependency_roots(document, &ast);
     let mut extra_sources = Vec::new();
     for other_doc in sibling_documents {
         let host = documents
