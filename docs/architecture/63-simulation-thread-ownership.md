@@ -552,7 +552,14 @@ the stage that moves it.
       both there. `ReadExposures` is window-owned: the GUI window serves it
       with the whole registry, and a simulation script reads the window's
       surfaces with `request_query`; its synchronous `query` reads the
-      simulation's own registry.
+      simulation's own registry
+      (`ApiQueryProvider::scripts_read_own_world`). Any other window-owned
+      query is answered only through `request_query`.
+      The window picks the scene, so the simulation mirrors each prim's
+      authored `ScenePointerPolicy`, forwards its `RuntimeError`s into the
+      window's Recent events, and names the document behind the followed
+      scene (`DocBackedTwinScenes::set_followed_scene`), which scene clicks
+      need for document edits.
       `SceneLoading` is derived in the simulation from transition, progress,
       readiness and fault state. The window's loading cover follows it, then
       stays up while the window draws the view's first complete frame, which
@@ -595,10 +602,21 @@ the stage that moves it.
       replica is inert: the window installs no Modelica stepping, and a class
       rename reaches the simulation's participants and experiments through
       `follow_class_renames` in the simulation.
+      `mirror_ports_to_presentation` gives the window the ports the
+      Inspector, Ports panel and connection canvas read. The window's
+      `PortRegistry` holds one replica backend, so those consumers use the
+      registry API unchanged. Declarations of identified entities cross when
+      port topology changes; values and holds cross only for entities the
+      window demands by reading them, released after
+      `SignalDemandSettings::release_after`. A value not yet sampled is
+      absent. `SimConnection`s cross as inert copies with their binding,
+      authored endpoints and terminal failure. Writes stay `SetPorts` and
+      `ReleasePort` commands.
       `mirror_query_joints_to_presentation` gives the window the joint
       topology its camera follow walks: each simulation Avian joint whose
       bodies carry a `GlobalEntityId` is copied between the window's
-      bodies, as a child of the first. Without Avian's joint plugin the copy
+      bodies, on the joint's prim entity (a child of the first body when the
+      joint has no identity). Without Avian's joint plugin the copy
       is never solved; a removed joint is removed in the window.
       `mirror_query_colliders_to_presentation` serves the window's camera
       and placement casts. The window runs no physics: the simulation sends

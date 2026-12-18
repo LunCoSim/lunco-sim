@@ -58,6 +58,7 @@ lunco-controller = { path = "../lunco-controller" }
 lunco-readiness = { path = "../lunco-readiness" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
+lunco-interaction-core = { path = "../lunco-interaction-core" }
 lunco-luncosim-exposures = { path = "../lunco-luncosim-exposures" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 lunco-viz = { path = "../lunco-viz", features = ["ui"] }

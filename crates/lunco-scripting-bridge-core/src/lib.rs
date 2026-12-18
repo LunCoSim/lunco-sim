@@ -1358,7 +1358,11 @@ pub struct ScriptQueryError {
 /// A query the other World serves is rejected here: its answer arrives on a
 /// later update, so it is requested with [`request_query_id`] instead.
 pub fn query_value(name: &str, params: ApiValue) -> Result<Option<ApiValue>, ScriptQueryError> {
-    match with_world(|world| lunco_api::query_routed(world, name)) {
+    let routed = with_world(|world| {
+        lunco_api::query_routed(world, name)
+            .map(|routed| routed && !lunco_api::scripts_read_own_world(world, name))
+    });
+    match routed {
         Some(Ok(true)) => {
             return Err(ScriptQueryError {
                 code: ApiErrorCode::CommandRejected,

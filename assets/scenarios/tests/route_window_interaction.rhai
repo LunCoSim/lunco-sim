@@ -306,6 +306,7 @@ fn sample_pre_release_motion(me) {
 }
 
 fn pre_release_motion_ready(me) {
+    this.waiting_for = "pre release motion ready";
     this.done || this.pre_release_snapshot_ready
 }
 
@@ -364,7 +365,10 @@ fn observe_possession_release(me) {
     this.release_verified = true;
 }
 
-fn release_observation_complete(me) { this.done || this.release_verified }
+fn release_observation_complete(me) {
+    this.waiting_for = "release observation complete";
+    this.done || this.release_verified
+}
 
 fn press_forward_unpossessed(me) {
     if this.done { return; }
@@ -379,6 +383,7 @@ fn press_forward_unpossessed(me) {
 }
 
 fn unpossessed_forward_is_harmless(me) {
+    this.waiting_for = "unpossessed forward is harmless";
     if this.done { return true; }
     if is_controlled(this.subject) {
         this = fail(this, "the rover regained possession while processing an unpossessed forward input");
@@ -409,6 +414,7 @@ fn send_unpossessed_intent(me) {
 }
 
 fn unpossessed_intent_is_harmless(me) {
+    this.waiting_for = "unpossessed intent is harmless";
     if this.done { return true; }
     if is_controlled(this.subject) {
         this = fail(this, "the rover regained possession while processing an unrelated intent edge");
@@ -429,6 +435,7 @@ fn move_pointer_to_rover_for_repossession(me) {
 }
 
 fn rover_is_repossessed(me) {
+    this.waiting_for = "rover is repossessed";
     !this.done && is_controlled(this.subject) && port_active(this.subject)
         && guidance_is_live(this.subject) && vessel_hud_visible() == true
         && get_exposure("vessel-hud", "program_label") == "AUTOPILOT ON"
@@ -441,6 +448,7 @@ fn record_repossession(me) {
 }
 
 fn route_is_stopped_with_hud(me) {
+    this.waiting_for = "route is stopped with hud";
     if this.done || port_active(this.subject) || vessel_hud_visible() != true { return false; }
     get_exposure("vessel-hud", "program_label") == "AUTOPILOT OFF"
 }
@@ -465,6 +473,7 @@ fn release_sky(me) {
 }
 
 fn sky_click_is_ignored(me) {
+    this.waiting_for = "sky click is ignored";
     if this.done { return true; }
     let points = route_points(this.doc);
     if points == () { return false; }
@@ -551,7 +560,8 @@ fn inspect_added_point(state, me, previous_paths, expected_count, click_x, click
     }
     let curve = waypoint_editor::ribbon_entity(state.doc, ROUTE);
     if curve < 0 { return #{state:state, ready:false}; }
-    let view = query("InspectUsdCurveView", #{doc_id:state.doc, entity_id:curve});
+    let view = state.window_query("added_curve", "InspectUsdCurveView",
+        #{doc_id:state.doc, entity_id:curve});
     if view == () || view.state != "ready" || to_int(view.result_segment_count) != paths.len() - 1 {
         return #{state:state, ready:false};
     }
@@ -584,6 +594,7 @@ fn inspect_added_point(state, me, previous_paths, expected_count, click_x, click
 }
 
 fn first_terrain_point_ready(me) {
+    this.waiting_for = "first terrain point ready";
     let result = inspect_added_point(this, me, this.before, this.before.len() + 1,
         this.add_x, this.add_y, this.before_add_pose, "first terrain add");
     this = result.state;
@@ -606,6 +617,7 @@ fn release_second_add(me) {
     if !this.done { input_pointer_release("primary", this.second_add_x, this.second_add_y); }
 }
 fn second_terrain_point_ready(me) {
+    this.waiting_for = "second terrain point ready";
     let result = inspect_added_point(this, me, this.after_add, this.before.len() + 2,
         this.second_add_x, this.second_add_y, this.before_second_add_pose,
         "second terrain add");
@@ -639,7 +651,10 @@ fn sample_point_projection(me) {
     this.point_x = screen[0];
     this.point_y = screen[1];
 }
-fn point_projection_stable(me) { this.done || this.stable_point_samples >= 3 }
+fn point_projection_stable(me) {
+    this.waiting_for = "point projection stable";
+    this.done || this.stable_point_samples >= 3
+}
 
 fn move_pointer_to_route_point(me) {
     if !this.done { input_pointer_move(this.point_x, this.point_y); }
@@ -651,25 +666,21 @@ fn release_route_context(me) {
     if !this.done { input_pointer_release("secondary", this.point_x, this.point_y); }
 }
 fn delete_menu_is_painted(me) {
-    let menu=query("InspectSceneContextMenu",#{});
-    if menu!=() && menu.open==true {
-        for item in menu.items { if item.label=="Delete live point" && item.center!=() {return true;} }
-    }
-    false
-}
-fn prepare_delete_menu_row(me) {
-    if this.done { return; }
-    let menu = query("InspectSceneContextMenu",#{});
+    this.waiting_for = "delete menu is painted";
+    let menu = this.window_query("context_menu", "InspectSceneContextMenu", #{});
     if menu != () && menu.open == true {
         for item in menu.items {
             if item.label == "Delete live point" && item.center != () {
-                this.delete_x = item.center[0]; this.delete_y = item.center[1];
-                input_pointer_move(this.delete_x,this.delete_y);
-                return;
+                this.delete_x = item.center[0];
+                this.delete_y = item.center[1];
+                return true;
             }
         }
     }
-    this = fail(this,"live Delete menu item is not rendered");
+    false
+}
+fn move_pointer_to_delete_menu_row(me) {
+    if !this.done { input_pointer_move(this.delete_x, this.delete_y); }
 }
 fn press_delete_menu_row(me) {
     if !this.done { input_pointer_press("primary", this.delete_x, this.delete_y); }
@@ -678,6 +689,7 @@ fn release_delete_menu_row(me) {
     if !this.done { input_pointer_release("primary", this.delete_x, this.delete_y); }
 }
 fn deleted_route_point_is_visible(me) {
+    this.waiting_for = "deleted route point is visible";
     if this.done { return true; }
     let paths = route_points(this.doc);
     if paths == () { return false; }
@@ -688,7 +700,8 @@ fn deleted_route_point_is_visible(me) {
     }
     let curve=waypoint_editor::ribbon_entity(this.doc,ROUTE);
     if curve<0 {return false;}
-    let view=query("InspectUsdCurveView",#{doc_id:this.doc,entity_id:curve});
+    let view=this.window_query("remaining_curve", "InspectUsdCurveView",
+        #{doc_id:this.doc,entity_id:curve});
     if view==() || view.state!="ready" || to_int(view.result_segment_count)!=paths.len()-1 {return false;}
     this.checks.push(t_true(usd_document_generation(this.doc) == this.generation,
         "the injected context-menu Delete removes the first live point and retains the second without USD writes"));
@@ -822,7 +835,7 @@ fn delete_route_point_tree() {
         once(Fn("release_route_context")),
         next_input_frame(),
         wait_until(Fn("delete_menu_is_painted")),
-        once(Fn("prepare_delete_menu_row")),
+        once(Fn("move_pointer_to_delete_menu_row")),
         next_input_frame(),
         once(Fn("press_delete_menu_row")),
         next_input_frame(),

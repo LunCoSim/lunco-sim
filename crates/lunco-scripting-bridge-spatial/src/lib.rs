@@ -235,15 +235,23 @@ pub fn world_rotation_quat(gid: u64) -> Option<DQuat> {
 /// scene viewport's logical pixel coordinates, or `None` when the entity,
 /// its render visibility, viewport, camera, or projection is unavailable.
 ///
-/// This is a presentation query, not a simulation-frame conversion. It uses
-/// the entity's propagated `GlobalTransform` and the explicitly active
-/// `SceneCamera`, so a script that drives typed pointer events can address the
+/// This is a presentation query, not a simulation-frame conversion. A World
+/// that shows the scene uses the entity's propagated `GlobalTransform`, its
+/// render visibility and the active `SceneCamera`. A World that shows none
+/// projects the entity's physics-frame position through the camera its window
+/// presents. So a script that drives typed pointer events can address the
 /// same visual object the operator sees after camera motion or floating-origin
 /// rebasing. The caller owns the interaction policy; this function only
 /// exposes Bevy's canonical world-to-viewport projection.
 pub fn viewport_position(gid: u64) -> Option<Vec2> {
     with_world(|world| {
         let entity = resolve_entity(world, gid)?;
+        if world.contains_resource::<lunco_camera_core::PresentedSceneCamera>() {
+            return world
+                .run_system_cached_with(read_presented_position, entity)
+                .ok()
+                .flatten();
+        }
         world
             .run_system_cached_with(read_viewport_position, entity)
             .ok()
@@ -273,6 +281,15 @@ fn read_viewport_position(
     camera
         .world_to_viewport(camera_transform, transform.translation())
         .ok()
+}
+
+fn read_presented_position(
+    In(entity): In<Entity>,
+    presented: Res<lunco_camera_core::PresentedSceneCamera>,
+    poses: lunco_physics::SimulationPoseQuery,
+) -> Option<Vec2> {
+    let (position, _) = poses.pose(entity)?;
+    presented.view?.project(position.0)
 }
 
 /// A ray through a point of the visible scene viewport, in the active
@@ -318,11 +335,17 @@ fn read_viewport_ray(
 
 /// The local pivot camera's shown and goal views, or `None` when the local
 /// avatar is not in the pivot mode. Angles are radians.
-pub fn pivot_camera() -> Option<(lunco_camera_core::PivotView, lunco_camera_core::PivotView, bool)> {
+pub fn pivot_camera() -> Option<(
+    lunco_camera_core::PivotView,
+    lunco_camera_core::PivotView,
+    bool,
+)> {
     with_world(|world| {
         // A World that shows no scene reads the rig its window presents.
         if let Some(presented) = world.get_resource::<lunco_camera_core::PresentedSceneCamera>() {
-            return presented.pivot.map(|rig| (rig.current, rig.goal, rig.flying));
+            return presented
+                .pivot
+                .map(|rig| (rig.current, rig.goal, rig.flying));
         }
         let avatar = world
             .get_resource::<lunco_embodiment_core::roles::TheLocalEmbodiment>()?

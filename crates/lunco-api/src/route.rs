@@ -38,9 +38,7 @@ use lunco_api_core::{ApiErrorCode, ApiResponse, ApiValue};
 use lunco_core::{CommandOrigin, CommandOutcome, CommandResults, DeferredCommands, WorldOwner};
 
 use crate::discovery::find_api_command;
-use crate::executor::{
-    ApiCommandEvent, ApiIdCounter, ApiResponseEvent, emit_command_response,
-};
+use crate::executor::{ApiCommandEvent, ApiIdCounter, ApiResponseEvent, emit_command_response};
 use crate::queries::{ApiQueryError, ApiQueryRegistry, ApiQueryResult, execute_query_value};
 
 enum RouteMessage {
@@ -311,6 +309,15 @@ pub fn query_routed(world: &World, name: &str) -> Result<bool, String> {
         .and_then(|registry| registry.get(name))
         .map(|provider| provider.owner());
     route.routes_query(name, provider)
+}
+
+/// Whether a script's synchronous read of `name` is answered by this World
+/// even though the other World serves the query to transports.
+pub fn scripts_read_own_world(world: &World, name: &str) -> bool {
+    world
+        .get_resource::<ApiQueryRegistry>()
+        .and_then(|registry| registry.get(name))
+        .is_some_and(|provider| provider.scripts_read_own_world())
 }
 
 /// The most answers [`QueryAnswers`] keeps; older ones are evicted.
@@ -595,9 +602,9 @@ fn admit_routed_messages(world: &mut World) {
                 else {
                     continue;
                 };
-                let settled = outcome.as_ref().is_some_and(|outcome| {
-                    !matches!(outcome, CommandOutcome::Pending)
-                });
+                let settled = outcome
+                    .as_ref()
+                    .is_some_and(|outcome| !matches!(outcome, CommandOutcome::Pending));
                 if let Some(outcome) = outcome {
                     world.resource_mut::<CommandResults>().insert(id, outcome);
                 }

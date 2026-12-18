@@ -20,30 +20,40 @@ fn pointer_intent(context, name) {
 // express a gesture or workflow (for example: press Alt, click terrain,
 // release Alt). The event maps use the reflected enum's externally tagged
 // shape, so Rhai and API callers share exactly the same typed contract.
-// Injected input reaches egui and picking only when a frame is rendered, and
-// rendered frames are not simulation ticks. `next_input_frame()` is a task
-// node that completes after two engine-health revisions, so consecutive
-// injected events land in distinct rendered frames on any display or GPU.
-// Callers declare `ReadExposures` in their query reads.
-fn input_frame_revision() {
-    let result = query("ReadExposures", #{ surface: "engine-health" });
-    if result == () || result.surfaces == () { return (); }
-    let surface = result.surfaces["engine-health"];
-    if surface == () || surface.properties == () { return (); }
-    surface.properties.engine_revision
+// A window-owned query answers on a later update. Returns the answer's data,
+// or () while it is pending; the call after an answer asks again. `key` names
+// one outstanding read.
+fn window_query(key, name, params) {
+    if !("window_reads" in this) { this.window_reads = #{}; }
+    if !(key in this.window_reads) { this.window_reads[key] = request_query(name, params); }
+    let answer = query_answer(this.window_reads[key]);
+    if answer.status == "pending" { return (); }
+    this.window_reads.remove(key);
+    if answer.ok != true { throw name + " failed: " + answer.to_string(); }
+    answer.data
 }
 
+// Injected input reaches egui and picking only when a frame is rendered, and
+// rendered frames are not simulation ticks. `next_input_frame()` is a task
+// node that completes after two engine-health revisions of the World that
+// draws, so consecutive injected events land in distinct rendered frames on
+// any display or GPU. Callers declare `ReadExposures` in their query reads.
 fn begin_input_frame_boundary(me) {
     this.input_frame_samples = 0;
-    this.input_frame_revision = input_frame_revision();
+    this.input_frame_revision = ();
+    if "window_reads" in this { this.window_reads.remove("input_frame"); }
 }
 
 fn advance_input_frame_boundary(me) {
-    let revision = input_frame_revision();
-    if revision != () && revision != this.input_frame_revision {
-        this.input_frame_revision = revision;
-        this.input_frame_samples += 1;
-    }
+    let data = this.window_query("input_frame", "ReadExposures", #{ surface: "engine-health" });
+    if data == () || data.surfaces == () { return; }
+    let surface = data.surfaces["engine-health"];
+    if surface == () || surface.properties == () { return; }
+    let revision = surface.properties.engine_revision;
+    if revision == () || revision == this.input_frame_revision { return; }
+    // The first revision read after the gesture is the baseline.
+    if this.input_frame_revision != () { this.input_frame_samples += 1; }
+    this.input_frame_revision = revision;
 }
 fn input_frame_boundary_reached(me) { this.input_frame_samples > 1 }
 

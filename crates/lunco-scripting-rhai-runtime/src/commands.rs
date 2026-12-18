@@ -583,7 +583,9 @@ fn on_run_scenario_asset(
     };
     let source_preparation = admissions.acquire_source_preparation(&path, &mut progress);
     let handle = asset_server.load::<lunco_scripting_rhai_world::source_asset::RhaiSource>(path);
+    let command_id = active_command.get();
     let request = PendingScenarioAsset {
+        command_id,
         source_preparation,
         handle,
         params: cmd.params.clone(),
@@ -591,9 +593,8 @@ fn on_run_scenario_asset(
         authority: guard.and_then(|g| g.0),
         owner_twin,
     };
-    let command_id = active_command.get();
     commands.queue(move |world: &mut World| {
-        admit_requested_source(world, target, request, command_id);
+        admit_requested_source(world, target, request);
     });
     if let Some(scene) = scene {
         // This is an intent, not a direct USD load. The USD scene owner still
@@ -881,16 +882,14 @@ pub struct PendingScenarioAsset {
     pub authority: Option<lunco_command_contracts::SessionId>,
     /// Twin owner captured when the request was admitted.
     pub owner_twin: Option<lunco_scripting::TwinOwnedScript>,
+    /// The requesting command, which records a source that cannot be run.
+    pub command_id: Option<u64>,
 }
 
 #[cfg(feature = "rhai")]
-fn admit_requested_source(
-    world: &mut World,
-    target: Entity,
-    request: PendingScenarioAsset,
-    command_id: Option<u64>,
-) {
+fn admit_requested_source(world: &mut World, target: Entity, request: PendingScenarioAsset) {
     let key = request.source_preparation;
+    let command_id = request.command_id;
     match world.get_entity_mut(target) {
         Ok(mut entity) => {
             entity.insert(request);
@@ -994,7 +993,7 @@ pub fn attach_requested_scenarios(
     datasets: Option<Res<lunco_assets_datasets::DatasetRegistry>>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
     mount: Option<Res<lunco_core::SceneMountState>>,
-    mut faults: ResMut<lunco_core::RuntimeFaults>,
+    mut results: ResMut<lunco_core::CommandResults>,
     mut commands: Commands,
 ) {
     for (entity, request, twin_host) in q.iter() {
@@ -1029,13 +1028,7 @@ pub fn attach_requested_scenarios(
             Ok(true) => {}
             Ok(false) => continue,
             Err(error) => {
-                faults.raise(
-                    "scenario-source-failed",
-                    Some(entity),
-                    "requested scenario source",
-                    error.clone(),
-                );
-                error!("[rhai] requested scenario source for {entity:?} failed: {error}");
+                reject_requested_scenario(&mut commands, &mut results, request, error);
                 discard_pending_scenario_asset(&mut commands, entity, dedicated_host);
                 continue;
             }
@@ -1049,10 +1042,12 @@ pub fn attach_requested_scenarios(
             .get_path(&request.handle)
             .map(|path| lunco_scripting_rhai_world::source_asset::canonical_asset_id(&path))
         else {
-            error!("[rhai] requested scenario asset for {entity:?} has no resolved identity");
+            let error = "the loaded source has no resolved asset identity".to_string();
+            reject_requested_scenario(&mut commands, &mut results, request, error);
             discard_pending_scenario_asset(&mut commands, entity, dedicated_host);
             continue;
         };
+        let pending = request;
         let request = request.clone();
         match attach_rhai_scenario(
             entity,
@@ -1075,11 +1070,36 @@ pub fn attach_requested_scenarios(
                     .remove::<PendingScenarioAsset>();
             }
             Err(error) => {
-                error!("[rhai] scenario asset attach rejected for {entity:?}: {error}");
+                reject_requested_scenario(&mut commands, &mut results, pending, error);
                 discard_pending_scenario_asset(&mut commands, entity, dedicated_host);
             }
         }
     }
+}
+
+/// End one `RunScenarioAsset` request whose program cannot run. The request
+/// is the caller's, so the simulation keeps running: the command records the
+/// failure and the runtime error reaches Recent events.
+#[cfg(feature = "rhai")]
+fn reject_requested_scenario(
+    commands: &mut Commands,
+    results: &mut lunco_core::CommandResults,
+    request: &PendingScenarioAsset,
+    error: String,
+) {
+    let source = request
+        .handle
+        .path()
+        .map_or_else(|| "<unknown source>".to_string(), ToString::to_string);
+    let message = format!("RunScenarioAsset: cannot run `{source}`: {error}");
+    warn!("{message}");
+    if let Some(command_id) = request.command_id {
+        results.record(command_id, Err(message.clone()));
+    }
+    commands.trigger(lunco_core::RuntimeError {
+        name: "scenario-request-rejected".into(),
+        message,
+    });
 }
 
 #[cfg(feature = "rhai")]
@@ -2183,6 +2203,7 @@ mod tests {
                 reload_policy: Default::default(),
                 authority: None,
                 owner_twin: None,
+                command_id: None,
             })
             .id();
         app.world_mut().entity_mut(request).despawn();
@@ -2207,8 +2228,8 @@ mod tests {
                 reload_policy: Default::default(),
                 authority: None,
                 owner_twin: None,
+                command_id: Some(17),
             },
-            Some(17),
         );
         assert!(!app.world().resource::<SimulationProgress>().is_held());
         assert!(

@@ -2076,7 +2076,16 @@ impl PortRegistry {
         id
     }
 
-    /// The generic authored-input storage installed with every registry.
+    /// A registry over `backend` alone, for a World that presents another
+    /// World's ports and stores none of its own.
+    pub fn replica(backend: PortBackend) -> Self {
+        Self {
+            backends: Arc::new(vec![backend]),
+        }
+    }
+
+    /// The generic authored-input storage installed with every registry that
+    /// owns ports.
     pub const fn input_storage_backend(&self) -> PortBackendId {
         PortBackendId(0)
     }

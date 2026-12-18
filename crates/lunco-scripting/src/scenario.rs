@@ -2960,7 +2960,22 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
                     // Severity-derived: an error-carrying set marks Error, a
                     // warning-only set (e.g. a dropped client-peer command)
                     // stays Ready while still surfacing the notice.
-                    Some(diags) => store.set_diagnostics(DocumentId::new(raw), diags),
+                    Some(diags) => {
+                        // A failed lifecycle step stops the scenario, so it
+                        // reaches the log once per distinct report.
+                        if store.diagnostics(DocumentId::new(raw)) != diags.as_slice() {
+                            for diagnostic in diags
+                                .iter()
+                                .filter(|d| d.severity == lunco_doc::DiagnosticSeverity::Error)
+                            {
+                                bevy::log::error!(
+                                    "[scenario] document {raw}: {}",
+                                    diagnostic.message
+                                );
+                            }
+                        }
+                        store.set_diagnostics(DocumentId::new(raw), diags);
+                    }
                     None => store.set_ok(DocumentId::new(raw)),
                 }
             }

@@ -44,6 +44,9 @@ lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-luncosim-services = { path = "../lunco-luncosim-services", default-features = false, features = ["session-input-archive-export"] }
 lunco-celestial-spatial = { path = "../lunco-celestial-spatial", default-features = false }
 lunco-physics = { workspace = true }
+lunco-port-core = { path = "../lunco-port-core" }
+lunco-cosim-core = { path = "../lunco-cosim-core" }
+lunco-usd-sim-core = { path = "../lunco-usd-sim-core" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-telemetry = { path = "../lunco-telemetry" }
 lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }

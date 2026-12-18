@@ -2755,23 +2755,26 @@ fn send_port_write(ctx: &mut PanelCtx, target: Entity, port: &str, value: f64) {
 }
 
 fn joint_control_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, j: JointReadout) {
-    let measured = j.measured;
-    let mut commanded = j.commanded;
     let holder = j.holder;
 
-    ui.label(format!(
-        "measured: {:.3} rad  ({:.1}°)",
-        measured,
-        measured.to_degrees()
-    ));
+    match j.measured {
+        Some(measured) => ui.label(format!(
+            "measured: {:.3} rad  ({:.1}°)",
+            measured,
+            measured.to_degrees()
+        )),
+        None => ui.weak("measured: waiting for a sample"),
+    };
 
-    let r = ui.add(
-        egui::Slider::new(&mut commanded, -std::f64::consts::PI..=std::f64::consts::PI)
-            .text("setpoint (rad)"),
-    );
-    ui.label(format!("{:.1}°", commanded.to_degrees()));
-    if r.changed() {
-        send_port_write(ctx, holder, JOINT_ANGLE_PORT, commanded);
+    if let Some(mut commanded) = j.commanded {
+        let r = ui.add(
+            egui::Slider::new(&mut commanded, -std::f64::consts::PI..=std::f64::consts::PI)
+                .text("setpoint (rad)"),
+        );
+        ui.label(format!("{:.1}°", commanded.to_degrees()));
+        if r.changed() {
+            send_port_write(ctx, holder, JOINT_ANGLE_PORT, commanded);
+        }
     }
     if j.wired {
         ui.label(egui::RichText::new("Driven by a wire — setpoint is transient").weak());

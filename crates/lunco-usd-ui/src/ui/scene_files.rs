@@ -313,6 +313,7 @@ fn prepare_scene_file_view(
     inputs: &SceneFileInputs,
     twins: Option<&TwinRootsSnapshot>,
 ) -> Result<SceneFileView, String> {
+    use lunco_storage::Storage;
     let roots = inputs.roots();
     let assets_root = assets_root_for(&roots);
     let unresolved = std::sync::atomic::AtomicUsize::new(0);
@@ -337,12 +338,19 @@ fn prepare_scene_file_view(
             }
             resolved
         },
-        lunco_usd_compose::is_usd_layer,
+        // An absent layer has no arcs to follow; its row reports it missing.
+        |path| {
+            lunco_usd_compose::is_usd_layer(path)
+                && !matches!(
+                    lunco_storage::FileStorage::new()
+                        .entry_kind_sync(&lunco_storage::StorageHandle::File(path.to_path_buf())),
+                    Err(lunco_storage::StorageError::NotFound)
+                )
+        },
         |bytes| lunco_usd_compose::layer_dependency_arcs(bytes).map_err(|error| error.to_string()),
     )
     .map_err(|error| error.to_string())?;
 
-    use lunco_storage::Storage;
     let storage = lunco_storage::FileStorage::new();
     let mut rows: Vec<SceneFileRow> = files
         .into_iter()

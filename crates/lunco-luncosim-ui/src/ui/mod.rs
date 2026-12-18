@@ -589,7 +589,7 @@ impl Plugin for LunCoSimUiPlugin {
                 app.add_observer(on_runtime_ui_action)
                     .add_observer(on_guided_hud_action)
                     .add_observer(on_guided_stop_requested)
-                    .add_observer(on_runtime_error_warning)
+                    .add_observer(record_runtime_error)
                     .add_observer(on_dismiss_terrain_overlay)
                     .add_observer(scripted_menus::on_script_ui_request)
                     .add_observer(scripted_menus::invoke_scripted_menu)
@@ -993,18 +993,26 @@ fn on_guided_stop_requested(
     overlay.clear();
 }
 
-/// Present recoverable runtime faults through the shared notification surface.
-/// Domain menus keep their controls and selection state; the warning is owned
-/// by the application-wide notification layer.
-fn on_runtime_error_warning(trigger: On<lunco_core::RuntimeError>, mut commands: Commands) {
-    if trigger.event().name == "scene-load-failed" {
+/// Keep recoverable runtime faults in Recent events. They arrive from
+/// background work such as scene projection and file listing, so they raise no
+/// popup over the scene.
+fn record_runtime_error(trigger: On<lunco_core::RuntimeError>, mut commands: Commands) {
+    let error = trigger.event().clone();
+    commands.queue(move |world: &mut World| record_runtime_error_event(world, error));
+}
+
+/// Record one runtime error, raised in this World or in the simulation.
+pub(crate) fn record_runtime_error_event(world: &mut World, error: lunco_core::RuntimeError) {
+    if error.name == "scene-load-failed" {
         return;
     }
-    commands.trigger(lunco_notifications_core::ShowNotification {
-        text: trigger.event().message.clone(),
-        kind: "warn".to_owned(),
-        secs: 0.0,
-    });
+    if let Some(mut status) = world.get_resource_mut::<lunco_status_core::status_bus::StatusBus>() {
+        status.push(
+            "runtime",
+            lunco_status_core::status_bus::StatusLevel::Warn,
+            error.message,
+        );
+    }
 }
 
 const USD_SCENE_STATUS_ACTION: &str = "USD scene";

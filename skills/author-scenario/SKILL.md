@@ -52,6 +52,9 @@ USD source actors retain one `ScenarioPreparationAdmissions` key through
 loading, document admission and startup. Independent asset requests own separate
 keys. A rejected source keeps its authored path and terminal loader state until
 replacement or removal; it must not reopen admission by deleting the bad input.
+A `RunScenarioAsset` whose program cannot load is a rejected request: it warns,
+fails the command, reaches Recent events, and leaves the simulation running. A
+missing program that the scene authors stops the simulation.
 
 For mission operations, read the generic
 [mission and engineering quality gates](../interactive-component-authoring/references/mission-engineering-quality.md)

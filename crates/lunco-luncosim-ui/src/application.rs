@@ -739,6 +739,23 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             // The camera follow excludes the followed vessel's joint island
             // from those casts; the window reads the simulation's joints.
             lunco_luncosim_runtime::mirror_query_joints_to_presentation(app);
+            // The Inspector, Ports panel and connection canvas read the
+            // simulation's ports and wiring from replicas.
+            lunco_luncosim_runtime::mirror_ports_to_presentation(app);
+            // The window picks the scene, so it needs the authored pointer
+            // policy that lets clicks pass through annotations.
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_interaction_core::ScenePointerPolicy,
+            >(app);
+            // The window's Recent events lists the simulation's runtime errors.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_core::RuntimeError,
+                lunco_core::RuntimeError,
+            >(
+                app,
+                |error, _| Some(error.clone()),
+                crate::ui::record_runtime_error_event,
+            );
             // A retired script instance releases its HUD card, scene-view
             // leases and runtime markers in the window.
             lunco_luncosim_runtime::forward_event_to_presentation::<

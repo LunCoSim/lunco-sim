@@ -77,7 +77,9 @@ use lunco_usd_bevy_stage::canonical::{
 use lunco_usd_document::document::UsdOp;
 
 mod modelica_rows;
+mod ports;
 pub use modelica_rows::mirror_modelica_rows_to_presentation;
+pub use ports::mirror_ports_to_presentation;
 mod query_colliders;
 pub use query_colliders::mirror_query_colliders_to_presentation;
 mod query_joints;
@@ -1493,6 +1495,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
     let snapshots: SnapshotRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     let status: StatusRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     let signal_demand = signal_demand_cell();
+    let port_demand = ports::port_demand_cell();
     (
         SimulationEnd {
             feed: PresentationFeed {
@@ -1500,6 +1503,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
                 snapshots: Arc::clone(&snapshots),
                 status: Arc::clone(&status),
                 signal_demand: Arc::clone(&signal_demand),
+                port_demand: Arc::clone(&port_demand),
                 latest_status: None,
                 followed: None,
                 snapshot_tick: None,
@@ -1515,6 +1519,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
             snapshots,
             status,
             signal_demand,
+            port_demand,
             ready: SimulationReady(ready),
             route: Some(window_route),
         },
@@ -1529,6 +1534,8 @@ pub struct PresentationFeed {
     status: StatusRing,
     /// The window's newest signal demand, read by the signal mirror.
     signal_demand: SignalDemandCell,
+    /// The window's newest port demand, read by the port mirror.
+    port_demand: ports::PortDemandCell,
     /// Newest status drained from the status ring.
     latest_status: Option<PresentationWorldStatus>,
     /// Offered generation and the simulation stage it mounted.
@@ -1591,6 +1598,7 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
                 publish_presentation_feed,
                 publish_presentation_identities,
                 publish_presentation_stage_edits,
+                publish_presentation_scene_document,
             )
                 .chain(),
         );
@@ -1804,6 +1812,37 @@ fn publish_presentation_stage_edits(world: &mut World) {
             .resource_mut::<PresentationFeed>()
             .send(FeedMessage::StageOps { generation, ops });
     }
+}
+
+/// Name the document behind the followed scene, so the presentation World's
+/// picking and inspection resolve their document edits against it. The
+/// document can be registered after the scene mounts, so it is sent whenever
+/// it changes.
+fn publish_presentation_scene_document(
+    backed: Option<Res<lunco_usd_bevy_twin::DocBackedTwinScenes>>,
+    mut sent: Local<Option<(u64, Option<lunco_doc::DocumentId>)>>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let Some((generation, Some(stage))) = feed.followed else {
+        return;
+    };
+    let document = backed
+        .as_deref()
+        .and_then(|backed| lunco_usd_bevy_twin::scene_document_for(backed, stage));
+    if *sent == Some((generation, document)) {
+        return;
+    }
+    *sent = Some((generation, document));
+    feed.send(FeedMessage::Apply(FeedApply(Box::new(
+        move |world: &mut World| {
+            let stage = world.resource::<FollowedStage>().0;
+            if let Some(mut backed) =
+                world.get_resource_mut::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
+            {
+                backed.set_followed_scene(document.zip(stage));
+            }
+        },
+    ))));
 }
 
 /// The simulation's primary scene, or none when the committed generation
@@ -2463,6 +2502,7 @@ pub struct PresentationLink {
     snapshots: SnapshotRing,
     status: StatusRing,
     signal_demand: SignalDemandCell,
+    port_demand: ports::PortDemandCell,
     ready: SimulationReady,
     route: Option<lunco_api::CommandRoute>,
 }
@@ -2540,6 +2580,7 @@ impl Plugin for PresentationPlugin {
         app.world_mut()
             .resource_mut::<lunco_api::ApiQueryRegistry>()
             .register(ReadPresentationComponent);
+        ports::install_port_replicas(app, link.port_demand);
         app.insert_resource(MirroredSignalDemand {
             cell: link.signal_demand,
             last_read: HashMap::new(),
@@ -2897,6 +2938,11 @@ impl FeedFollower {
         self.follow_error = None;
         self.stage_error = None;
         world.resource_mut::<FollowedStage>().0 = None;
+        if let Some(mut backed) =
+            world.get_resource_mut::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
+        {
+            backed.set_followed_scene(None);
+        }
     }
 
     fn mount_scene(
