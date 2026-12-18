@@ -990,6 +990,19 @@ At deep zoom, `lunco-theme::presentation::diagram_text_galley` bounds physical
 glyph rasterization and scales meshes to preserve authored text dimensions; use
 that owner for diagram/icon text instead of requesting enormous atlas glyphs.
 
+Canvas text lives in world space. Labels drawn on a `lunco-canvas` scene (node
+titles, badges, port and wire labels, group titles, card headers) use
+`lunco_canvas::CanvasText`: the caller gives a size in canvas units (usually a
+`TypographyRole`, whose size is its on-screen size at zoom 1), offsets in
+canvas units, and the view scale; the shared path scales the text with the
+geometry, applies the zoomed-out level of detail (`TextLod::Label` titles
+stay at `MIN_LEGIBLE_TEXT_PX` until far too small, then hide; `.detail()` text
+such as ports, badges and values hides instead of outgrowing its layout), cuts
+it with an ellipsis at a width, and bounds glyph rasterization. Callers never pick a
+screen font size or clamp text to a zoom range. Modelica `Text` primitives
+follow the same rule through their authored extent and `fontSize`. Hover
+cards, tooltips and other pointer-anchored overlays are screen UI.
+
 Canvas-owned diagram overlays must stay inside the owning leaf: direct painting
 uses the canvas clip rectangle, while an `egui::Area` uses `constrain_to` with
 the measured leaf rectangle. Non-interactive overlays do not claim pointer

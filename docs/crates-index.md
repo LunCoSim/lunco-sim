@@ -1410,7 +1410,7 @@ Reusable UI infrastructure. Provides the `WidgetSystem` for cached ECS widgets, 
 Domain-agnostic visualization framework. Collects simulation data into a `SignalRegistry` and renders it via `Visualization` kinds into view targets. Scene-scoped independent telemetry HUDs reuse native grids, plot controls, scene-area anchors and native window resizing without opening a document.
 
 **`lunco-canvas`**
-2D scene editor substrate. Provides the stateful viewport and tool foundation for diagramming and node-based editing, powering the Modelica diagram editor and other schematic-based tools. Owns finite segment clipping shared by wire selection and bounded diagram overlays.
+2D scene editor substrate. Provides the stateful viewport and tool foundation for diagramming and node-based editing, powering the Modelica diagram editor and other schematic-based tools. Owns finite segment clipping shared by wire selection and bounded diagram overlays, and the world-space canvas text path (`CanvasText`) that scales labels with the view, hides unreadable text and truncates it.
 
 **`lunco-luncosim-edit-core`**
 Headless-safe scene-editing mechanisms. Implements spawn and terrain-tool state,

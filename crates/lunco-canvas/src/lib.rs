@@ -65,6 +65,7 @@ pub mod layer;
 pub mod overlay;
 pub mod scene;
 pub mod selection;
+pub mod text;
 pub mod tool;
 pub mod viewport;
 #[cfg(feature = "ui")]
@@ -82,6 +83,9 @@ pub use scene::{
     Rect, Scene, empty_node_data,
 };
 pub use selection::{SelectItem, Selection};
+#[cfg(feature = "ui")]
+pub use text::CanvasText;
+pub use text::{HIDE_LABEL_BELOW_PX, MIN_LEGIBLE_TEXT_PX, TextLod, screen_text_px};
 pub use tool::{CanvasOps, DefaultTool, SnapSettings, Tool, ToolOutcome};
 pub use viewport::{Viewport, ViewportConfig};
 #[cfg(feature = "ui")]
