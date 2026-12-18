@@ -657,6 +657,11 @@ register_commands!(
 );
 
 /// Paint cached group bounds; interactions dispatch the same typed view commands.
+/// World-space height of a group frame's title band above its member nodes.
+const GROUP_HEADER_BAND: f32 = 48.0;
+/// Screen-space gap between a group title and its frame edges.
+const GROUP_TITLE_INSET: f32 = 6.0;
+
 pub(super) fn frames(
     ui: &mut egui::Ui,
     ctx: &mut PanelCtx,
@@ -677,7 +682,7 @@ pub(super) fn frames(
             continue;
         };
         let a = state.canvas.viewport.world_to_screen(
-            Pos::new(bounds.min.x - 24.0, bounds.min.y - 48.0),
+            Pos::new(bounds.min.x - 24.0, bounds.min.y - GROUP_HEADER_BAND),
             viewport_rect,
         );
         let b = state.canvas.viewport.world_to_screen(
@@ -688,9 +693,15 @@ pub(super) fn frames(
         if !frame.intersects(graph) {
             continue;
         }
+        // The header is the frame's top band above the member nodes, so it
+        // shrinks with the zoom like the band itself.
+        let zoom = state.canvas.viewport.zoom;
         let header = egui::Rect::from_min_size(
             frame.min,
-            egui::vec2(frame.width(), ui.spacing().interact_size.y),
+            egui::vec2(
+                frame.width(),
+                (GROUP_HEADER_BAND * zoom).min(ui.spacing().interact_size.y),
+            ),
         );
         let response = ui.interact(
             header.intersect(graph),
@@ -716,11 +727,25 @@ pub(super) fn frames(
             egui::Stroke::new(1.0, theme.tokens.accent),
             egui::StrokeKind::Outside,
         );
-        painter.text(
-            header.left_center(),
-            egui::Align2::LEFT_CENTER,
+        // Group titles scale like node titles and are cut to the frame width.
+        let header = header.translate(displacement);
+        let mut font = lunco_theme::TypographyRole::Label.font_id(ui.style());
+        font.size *= zoom.clamp(0.65, 1.0);
+        let mut title = egui::text::LayoutJob::simple_singleline(
             format!("{} · {} members", group.label, group.members.len()),
-            egui::TextStyle::Body.resolve(ui.style()),
+            font,
+            theme.tokens.text,
+        );
+        title.wrap = egui::text::TextWrapping::truncate_at_width(
+            (header.width() - 2.0 * GROUP_TITLE_INSET).max(0.0),
+        );
+        let title = ui.fonts_mut(|fonts| fonts.layout_job(title));
+        painter.with_clip_rect(header.intersect(graph)).galley(
+            egui::pos2(
+                header.left() + GROUP_TITLE_INSET,
+                header.center().y - title.size().y * 0.5,
+            ),
+            title,
             theme.tokens.text,
         );
         if response.double_clicked() {
