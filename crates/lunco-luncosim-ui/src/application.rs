@@ -982,8 +982,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
 
 /// Feed the window's Modelica workbench from the simulation's engine: its
 /// document replica, source-library and resource state, the experiment
-/// registry run results are read from, and the engine's session, run and
-/// notice messages.
+/// registry run results are read from, the engine's session, run and notice
+/// messages, and the source-root events diagram projections wait on.
 #[cfg(not(target_family = "wasm"))]
 fn mirror_modelica_engine_to_presentation(app: &mut App) {
     use lunco_luncosim_runtime::{
@@ -1021,6 +1021,14 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     >(app);
     lunco_luncosim_runtime::forward_event_to_presentation::<
         lunco_modelica_api::load::ModelicaDocumentLoadFailed,
+    >(app);
+    // Diagram projections the window starts wait on source roots that the
+    // simulation admits and its engine sync loads.
+    lunco_luncosim_runtime::forward_event_to_presentation::<
+        lunco_modelica_core::engine_resource::SourceRootChanged,
+    >(app);
+    lunco_luncosim_runtime::forward_event_to_presentation::<
+        lunco_modelica_api::source_roots::ModelicaSourceRootsRejected,
     >(app);
 }
 

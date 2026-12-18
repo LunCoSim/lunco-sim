@@ -1378,7 +1378,11 @@ current default.
   `Duplicate to edit` instead of accepting a non-persistent drag.
 - Keep projection responsive: resolve missing Modelica namespaces through
   `SourceRootRegistry` and `admit_compile_roots`, which dispatches the registered
-  source set through the ordered Modelica worker. The authoring engine mirrors
+  source set through the ordered Modelica worker. The diagram panel asks for
+  them with the simulation-owned `AdmitModelicaSourceRoots` command, because
+  the registry lives in the World that owns the engine sync; a split window
+  receives `SourceRootChanged` and `ModelicaSourceRootsRejected` from the
+  simulation through the presentation feed. The authoring engine mirrors
   the worker-accepted parsed documents under a source-operation lease and
   reports terminal mirror failures. Do not add direct package reads or a
   second parser to the canvas path. UI readers use completed caches or a
