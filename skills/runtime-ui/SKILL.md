@@ -713,7 +713,7 @@ only in an isolated test Twin when exercising real pointer callbacks and Twin
 replacement; never persist test tools into a user's Twin.
 
 Press activation uses one exact-entity admission owner for pointer, keyboard,
-Controls menu and native assistive actions. Reparenting outside a live interactive
+View → HUD controls menu and native assistive actions. Reparenting outside a live interactive
 surface or removing callbacks retires accessibility/menu/tab membership. Labels
 track current hierarchy/text/tags, and `tag:ui_tab_index` survives disable/enable.
 Use the generic callback-lease test and the Linux native accessibility driver

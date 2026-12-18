@@ -565,6 +565,19 @@ pub(super) fn render_layout(
                     });
                     anchor_rects.push((Cow::Borrowed("menu.huds"), huds.response.rect));
                 }
+                if !menus.hud_controls_menu.is_empty() {
+                    let controls = ui.menu_button("HUD controls", |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("menu.hud_controls")
+                            .max_height((ui.ctx().viewport_rect().height() * 0.65).max(100.0))
+                            .show(ui, |ui| {
+                                for callback in &menus.hud_controls_menu {
+                                    run_menu_callback(ui, world, callback.as_ref());
+                                }
+                            });
+                    });
+                    anchor_rects.push((Cow::Borrowed("menu.hud_controls"), controls.response.rect));
+                }
                 crate::navigation::render_menu(ui, world);
                 ui.separator();
                 let shortcut =

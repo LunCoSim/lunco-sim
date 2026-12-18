@@ -112,13 +112,14 @@ def main():
                     return True
                 wait_for(session, activate, "accessible action " + label)
 
-            press_named("Controls")
+            press_named("View")
+            press_named("HUD controls")
             camera = wait_for(session, lambda: next((name for _, name in tree() if name.startswith("CAMERA")), None), "labelled authored control")
             press_named(camera)
             wait_for(session, lambda: any(name == "Image controls…" for _, name in tree()), "authored camera callback")
             session.capture_screenshot(area / "accessible-camera.png")
             (area / "camera-tree.json").write_text(json.dumps(tree(), indent=2))
-            print("PASS: AT-SPI Controls menu invokes the exact authored camera callback", flush=True)
+            print("PASS: AT-SPI View → HUD controls menu invokes the exact authored camera callback", flush=True)
             # The main image-controls window is independent of feed windows.
             # In particular an empty feed inventory must not suppress it.
             assert not execute(session, "InspectCameraFeeds")["views"]
@@ -153,8 +154,9 @@ def main():
             close_menus()
             execute(session, "ActivatePerspective", id="editor")
             wait_for(session, lambda: execute(session, "InspectWorkbench")["active_perspective"] == "editor", "Editor perspective")
-            press_named("Controls")
-            wait_for(session, lambda: any(name == "No authored controls are visible." for _, name in tree()), "hidden-control withdrawal")
+            press_named("View")
+            press_named("HUD controls")
+            wait_for(session, lambda: any(name == "No HUD buttons are on screen." for _, name in tree()), "hidden-control withdrawal")
             session.capture_screenshot(area / "hidden-controls.png")
             print("PASS: hidden authored controls are withdrawn from the accessible menu", flush=True)
             for state in ("Pressed", "Released"):
