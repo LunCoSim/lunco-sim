@@ -387,17 +387,15 @@ that consumer and its negative cases.
 
 ## Ownership review
 
-All Rumoca dependencies pin the
-[LunCoSim/rumoca](https://github.com/LunCoSim/rumoca) branch
-`lunco/native-torn-tangent` at `72c5c8434f601771fec16fc1b5c4bb025f25bef8`:
-upstream Rumoca 0.11.1 (`efcc9a7d`) plus two commits proposed upstream as
-CogniPilot/rumoca#1045 and #1046. They export
+All Rumoca dependencies pin
+[CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main` at
+`e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c`. That revision includes
 `rumoca_sim::native_execution_backend`, which the wheel soil law uses so the
-axle solver's many contact queries run natively, and compile a torn block's
-tangent schedule natively. Upstream includes the
-input-admission diagnostics, execution-ordered causal refresh, cached
-input-only refresh rows, held-input root-scan skipping, and structural-override
-source mapping that LunCoSim's co-simulation path relies on.
+axle solver's many contact queries run natively, and the native compilation of a
+torn block's tangent schedule (CogniPilot/rumoca#1045 and #1046). It also
+includes the input-admission diagnostics, execution-ordered causal refresh,
+cached input-only refresh rows, held-input root-scan skipping, and
+structural-override source mapping that LunCoSim's co-simulation path relies on.
 See docs/reviews/2026-12-02-griffin-frame-gpu-and-cosim-profile.md.
 Rumoca orders algebraic projection stages by the values each output reads
 and the checks its program executes. A compact declaration moves as one stage. An ambiguous owner
