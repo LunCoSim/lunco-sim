@@ -66,6 +66,15 @@ impl NodeVisual for UsdPrimNodeVisual {
         let painter = ctx.ui.painter().clone().with_clip_rect(ctx.ui.clip_rect());
         let theme = lunco_theme::active(ctx.ui.ctx());
         let t = &theme.tokens;
+        // The title and the row under it share one header scale, so the gap
+        // between them shrinks together with the text when zoomed out.
+        let header_scale = ctx.viewport.zoom.clamp(0.65, 1.0);
+        let mut title_font = lunco_theme::TypographyRole::Label.font_id(ctx.ui.style().as_ref());
+        title_font.size *= header_scale;
+        let title_top = rect.min.y + 6.0 * header_scale;
+        let subtitle_top = title_top
+            + ctx.ui.fonts_mut(|fonts| fonts.row_height(&title_font))
+            + 5.0 * header_scale;
         let icon_rect = self
             .icon
             .as_ref()
@@ -116,7 +125,7 @@ impl NodeVisual for UsdPrimNodeVisual {
             if rect.height() > 28.0 && rect.width() > 46.0 {
                 let mut font =
                     lunco_theme::TypographyRole::Caption.font_id(ctx.ui.style().as_ref());
-                font.size *= ctx.viewport.zoom.clamp(0.65, 1.0);
+                font.size *= header_scale;
                 let galley = painter.layout_no_wrap(self.programs.clone(), font, program_color);
                 let size = egui::vec2(
                     (galley.size().x + 12.0).min(rect.width() - 12.0),
@@ -125,7 +134,8 @@ impl NodeVisual for UsdPrimNodeVisual {
                 let badge = egui::Rect::from_min_size(
                     egui::pos2(
                         rect.center().x - size.x * 0.5,
-                        rect.min.y + 29.0_f32.min((rect.height() - 14.0).max(18.0)),
+                        rect.min.y
+                            + (subtitle_top - rect.min.y).min((rect.height() - 14.0).max(18.0)),
                     ),
                     size,
                 );
@@ -141,7 +151,7 @@ impl NodeVisual for UsdPrimNodeVisual {
             }
         }
 
-        // Titles and backend badges share a fixed screen-space header above
+        // Titles and backend badges share a screen-space header above
         // the authored port rows, including on tall multi-port cards.
         if rect.height() > 12.0 {
             let mut header_rect = rect;
@@ -151,13 +161,11 @@ impl NodeVisual for UsdPrimNodeVisual {
             let card_painter = painter
                 .clone()
                 .with_clip_rect(header_rect.intersect(ctx.ui.clip_rect()));
-            let mut font = lunco_theme::TypographyRole::Label.font_id(ctx.ui.style().as_ref());
-            font.size *= ctx.viewport.zoom.clamp(0.65, 1.0);
             card_painter.text(
-                egui::pos2(header_rect.center().x, rect.min.y + 6.0),
+                egui::pos2(header_rect.center().x, title_top),
                 egui::Align2::CENTER_TOP,
                 &node.label,
-                font,
+                title_font,
                 t.text,
             );
             if rect.height() > 40.0 && ctx.viewport.zoom >= 1.0 && icon_rect.is_none() {
@@ -174,7 +182,7 @@ impl NodeVisual for UsdPrimNodeVisual {
                         rect.min.x + 9.0
                     };
                     card_painter.text(
-                        egui::pos2(x, rect.min.y + 29.0),
+                        egui::pos2(x, subtitle_top),
                         side,
                         "IN",
                         caption.clone(),
@@ -193,7 +201,7 @@ impl NodeVisual for UsdPrimNodeVisual {
                         rect.max.x - 9.0
                     };
                     card_painter.text(
-                        egui::pos2(x, rect.min.y + 29.0),
+                        egui::pos2(x, subtitle_top),
                         side,
                         "OUT",
                         caption.clone(),
@@ -209,7 +217,7 @@ impl NodeVisual for UsdPrimNodeVisual {
                         .clone()
                         .with_clip_rect(caption_rect.intersect(ctx.ui.clip_rect()))
                         .text(
-                            egui::pos2(rect.center().x, rect.min.y + 29.0),
+                            egui::pos2(rect.center().x, subtitle_top),
                             egui::Align2::CENTER_TOP,
                             &self.type_name,
                             lunco_theme::TypographyRole::Caption.font_id(ctx.ui.style().as_ref()),
