@@ -377,7 +377,8 @@ the stage that moves it.
      descendants. A cleared scene mounts nothing.
    - Identity. The presentation World never mints a `GlobalEntityId`. It
      binds each simulation id to its own entity with the same prim path or
-     content provenance.
+     content provenance. It keeps the followed stage's ids, so a prim it
+     rebuilds takes the same identity again.
    - State. `SimSnapshot::scene_generation` names the scene that owns the
      rows. A snapshot of another generation is ignored; each matching row
      becomes a `MirroredBody` with f64 pose and velocities.
@@ -564,8 +565,16 @@ the stage that moves it.
       the window draws under the same identities. Scene view objects go the
       other way: the window draws them, derives their identity from owner and
       key, and reports `SceneViewRecords` so a script's
-      `query("InspectSceneViewObject")` answers in the simulation.
+      `query("InspectSceneViewObject")` answers in the simulation. A window
+      that rebuilds an owner drops its view objects; the simulation raises
+      `scene_view.removed` for each, and the script that declared one declares
+      it again.
       `command_available` counts the window commands a script can forward.
+      The selection is the window's: it reports `SelectedEntities` by stable
+      identity (`receive_window_reports`), so the simulation's exposures,
+      `selection.changed` and `query("InspectSelection")` follow it. A tool
+      hook gets the focused USD preview in its click context
+      (`editor_preview`, `editor_preview_doc`).
       `SceneLoading` is derived in the simulation from transition, progress,
       readiness and fault state. The window's loading cover follows it, then
       stays up while the window draws the view's first complete frame, which

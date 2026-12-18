@@ -84,6 +84,8 @@ pub struct SceneViewRecord {
     pub subject_id: Option<u64>,
     /// USD path of a preview's source prim.
     pub subject_path: Option<String>,
+    /// The child's translation in its owner's frame.
+    pub translation: Option<[f64; 3]>,
     /// The child's pointer behavior.
     pub pointer: Option<ScenePointerPolicy>,
 }
@@ -96,6 +98,7 @@ impl SceneViewRecord {
             "entity_id": record.and_then(|r| r.entity_id),
             "subject_id": record.and_then(|r| r.subject_id),
             "subject_path": record.and_then(|r| r.subject_path.clone()),
+            "translation": record.and_then(|r| r.translation).map(|t| t.to_vec()),
             "left": record.and_then(|r| r.pointer).map(|p| p.left.name()),
             "right": record.and_then(|r| r.pointer).map(|p| p.right.name()),
         })
@@ -224,6 +227,7 @@ mod tests {
     fn primary_mouse_pointer_reads_bevy_pointer_location_for_primary_window() {
         let mut app = bevy::prelude::App::new();
         app.init_resource::<MousePositionSample>()
+            .init_resource::<bevy::picking::pointer::PointerMap>()
             .add_systems(bevy::prelude::Update, sample_primary_mouse_pointer);
 
         let window = app

@@ -747,8 +747,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
                 lunco_interaction_core::ScenePointerPolicy,
             >(app);
-            // Scripts read the view objects the window draws.
-            lunco_luncosim_runtime::receive_presentation_scene_views(app);
+            // Scripts read the view objects and the selection the window holds.
+            lunco_luncosim_runtime::receive_window_reports(app);
             // The window's Recent events lists the simulation's runtime errors.
             lunco_luncosim_runtime::forward_event_projection_to_presentation::<
                 lunco_core::RuntimeError,

@@ -284,6 +284,7 @@ mod tests {
             .init_scene_resource::<DragModeActive>()
             .init_scene_resource::<SpawnToolActive>()
             .init_scene_resource::<TerrainToolActive>()
+            .init_resource::<lunco_tools::ToolRegistry>()
             .add_observer(on_script_ui_request);
         for _ in 0..3 {
             app.world_mut().trigger(ScriptUiRequest::ContextMenu {

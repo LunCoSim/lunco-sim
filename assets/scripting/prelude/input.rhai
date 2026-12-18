@@ -20,16 +20,17 @@ fn pointer_intent(context, name) {
 // express a gesture or workflow (for example: press Alt, click terrain,
 // release Alt). The event maps use the reflected enum's externally tagged
 // shape, so Rhai and API callers share exactly the same typed contract.
-// A window-owned query answers on a later update. Returns the answer's data,
-// or () while it is pending; the call after an answer asks again. `key` names
-// one outstanding read.
+// A window-owned query answers on a later update. Returns () while it is
+// pending, then what `query` would have returned: the data, or the rejection
+// with `ok == false`. The call after an answer asks again. `key` names one
+// outstanding read.
 fn window_query(key, name, params) {
     if !("window_reads" in this) { this.window_reads = #{}; }
     if !(key in this.window_reads) { this.window_reads[key] = request_query(name, params); }
     let answer = query_answer(this.window_reads[key]);
     if answer.status == "pending" { return (); }
     this.window_reads.remove(key);
-    if answer.ok != true { throw name + " failed: " + answer.to_string(); }
+    if answer.ok != true { return answer; }
     answer.data
 }
 
@@ -46,7 +47,9 @@ fn begin_input_frame_boundary(me) {
 
 fn advance_input_frame_boundary(me) {
     let data = this.window_query("input_frame", "ReadExposures", #{ surface: "engine-health" });
-    if data == () || data.surfaces == () { return; }
+    if data == () { return; }
+    if data.ok == false { throw "ReadExposures failed: " + data.to_string(); }
+    if data.surfaces == () { return; }
     let surface = data.surfaces["engine-health"];
     if surface == () || surface.properties == () { return; }
     let revision = surface.properties.engine_revision;

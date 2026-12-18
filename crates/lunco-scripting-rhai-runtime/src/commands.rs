@@ -2246,12 +2246,15 @@ mod tests {
         let mut app = App::new();
         super::__register_on_run_timeline(&mut app);
         let target = app.world_mut().spawn_empty().id();
+        let identity = lunco_core::GlobalEntityId::from_raw(42);
+        let mut entities = lunco_api::ApiEntityRegistry::default();
+        entities.assign(target, identity);
         let registry = app.world().resource::<AppTypeRegistry>().read();
         let registration = registry
             .get_with_short_type_path("RunTimeline")
             .expect("RunTimeline is reflected");
         let params = ApiValue::map([
-            ("target", ApiValue::Int(target.to_bits() as i64)),
+            ("target", ApiValue::Int(identity.get() as i64)),
             (
                 "timeline",
                 ApiValue::map([(
@@ -2266,7 +2269,7 @@ mod tests {
             &params,
             registration,
             &registry,
-            &lunco_api::ApiEntityRegistry::default(),
+            &entities,
         )
         .expect("typed structured timeline parameters deserialize");
     }

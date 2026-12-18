@@ -2526,6 +2526,7 @@ mod tests {
             None
         );
         assert_eq!(value.get("label"), Some(&HookValue::Str("visible".into())));
+        #[cfg(feature = "workspace")]
         assert!(get_twin_setting(&ApiValueBuilder, "workspace_twin.id").is_none());
 
         let _app =
@@ -2725,6 +2726,7 @@ mod tests {
         type_registry.write().register::<ScriptOwnedCommand>();
         world.insert_resource(type_registry);
         world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<lunco_hooks::HookRegistry>();
         world.init_resource::<SessionRegistry>();
         world.init_resource::<SessionRbac>();
         world.init_resource::<CommandPolicyRegistry>();
@@ -2843,6 +2845,7 @@ mod tests {
     #[test]
     fn structural_verbs_share_the_authority_gate() {
         let mut world = World::new();
+        world.init_resource::<lunco_hooks::HookRegistry>();
         world.init_resource::<SessionRegistry>();
         world.init_resource::<SessionRbac>();
         // OWNED_CONTROL for the structural capability, as the plugin registers it.

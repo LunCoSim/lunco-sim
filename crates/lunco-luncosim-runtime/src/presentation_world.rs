@@ -78,10 +78,10 @@ use lunco_usd_document::document::UsdOp;
 
 mod modelica_rows;
 mod ports;
-mod scene_views;
+mod window_reports;
 pub use modelica_rows::mirror_modelica_rows_to_presentation;
 pub use ports::mirror_ports_to_presentation;
-pub use scene_views::receive_presentation_scene_views;
+pub use window_reports::receive_window_reports;
 mod query_colliders;
 pub use query_colliders::mirror_query_colliders_to_presentation;
 mod query_joints;
@@ -1498,7 +1498,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
     let status: StatusRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     let signal_demand = signal_demand_cell();
     let port_demand = ports::port_demand_cell();
-    let scene_views = scene_views::scene_view_cell();
+    let (report_sender, report_receiver) = crossbeam_channel::unbounded();
     (
         SimulationEnd {
             feed: PresentationFeed {
@@ -1507,7 +1507,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
                 status: Arc::clone(&status),
                 signal_demand: Arc::clone(&signal_demand),
                 port_demand: Arc::clone(&port_demand),
-                scene_views: Arc::clone(&scene_views),
+                window_reports: report_receiver,
                 latest_status: None,
                 followed: None,
                 snapshot_tick: None,
@@ -1524,7 +1524,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
             status,
             signal_demand,
             port_demand,
-            scene_views,
+            window_reports: report_sender,
             ready: SimulationReady(ready),
             route: Some(window_route),
         },
@@ -1541,8 +1541,8 @@ pub struct PresentationFeed {
     signal_demand: SignalDemandCell,
     /// The window's newest port demand, read by the port mirror.
     port_demand: ports::PortDemandCell,
-    /// The window's newest scene view report.
-    scene_views: scene_views::SceneViewCell,
+    /// Facts the window reports, applied to the simulation World.
+    window_reports: Receiver<FeedApply>,
     /// Newest status drained from the status ring.
     latest_status: Option<PresentationWorldStatus>,
     /// Offered generation and the simulation stage it mounted.
@@ -2509,7 +2509,7 @@ pub struct PresentationLink {
     snapshots: SnapshotRing,
     status: StatusRing,
     signal_demand: SignalDemandCell,
-    scene_views: scene_views::SceneViewCell,
+    window_reports: Sender<FeedApply>,
     port_demand: ports::PortDemandCell,
     ready: SimulationReady,
     route: Option<lunco_api::CommandRoute>,
@@ -2589,7 +2589,7 @@ impl Plugin for PresentationPlugin {
             .resource_mut::<lunco_api::ApiQueryRegistry>()
             .register(ReadPresentationComponent);
         ports::install_port_replicas(app, link.port_demand);
-        scene_views::install_scene_view_report(app, link.scene_views);
+        window_reports::install_window_reports(app, link.window_reports);
         app.insert_resource(MirroredSignalDemand {
             cell: link.signal_demand,
             last_read: HashMap::new(),
@@ -2628,6 +2628,7 @@ impl Plugin for PresentationPlugin {
             followed: None,
             follow_error: None,
             pending: HashMap::new(),
+            identities: HashMap::default(),
             pending_content: HashMap::new(),
             updates: 0,
             stalls_completed: 0,
@@ -2643,6 +2644,8 @@ impl Plugin for PresentationPlugin {
         .init_resource::<SceneMountState>()
         .init_resource::<RequestedStall>()
         .init_resource::<FollowedStage>()
+        .init_resource::<ProjectedPrims>()
+        .add_observer(collect_projected_prim)
         .init_resource::<SimulationEdges>()
         // Presentation faults belong to this World's scene and retire with it.
         .init_resource::<lunco_core::PresentationFaults>()
@@ -2823,6 +2826,14 @@ impl PresentationWorld {
     }
 }
 
+/// Prims this World projected since the follower last bound identities.
+#[derive(Resource, Default)]
+struct ProjectedPrims(Vec<Entity>);
+
+fn collect_projected_prim(added: On<Add<UsdPrimPath>>, mut projected: ResMut<ProjectedPrims>) {
+    projected.0.push(added.event().entity);
+}
+
 /// What the presentation World has taken from the feed.
 #[derive(Resource)]
 struct FeedFollower {
@@ -2836,6 +2847,10 @@ struct FeedFollower {
     /// Simulation identity of each prim path of the followed stage that is not
     /// bound to a presentation entity yet.
     pending: HashMap<String, GlobalEntityId>,
+    /// Every identity received for the followed stage, by prim path. A prim
+    /// this World rebuilds takes its identity from here, because the
+    /// simulation sends an identity only when its own entity changes.
+    identities: HashMap<String, GlobalEntityId>,
     /// Simulation identity of each content entity of the followed scene that
     /// is not bound to a presentation entity yet.
     pending_content: HashMap<Provenance, GlobalEntityId>,
@@ -2878,6 +2893,7 @@ impl FeedFollower {
                     for (key, id) in rows {
                         match key {
                             IdentityKey::Prim(path) => {
+                                self.identities.insert(path.clone(), id);
                                 self.pending.insert(path, id);
                             }
                             IdentityKey::Content(provenance) => {
@@ -2943,6 +2959,7 @@ impl FeedFollower {
         bind_world_grid_frame(world);
         *world.resource_mut::<MirroredPoses>() = MirroredPoses::default();
         self.pending.clear();
+        self.identities.clear();
         self.pending_content.clear();
         self.follow_error = None;
         self.stage_error = None;
@@ -3087,6 +3104,17 @@ impl FeedFollower {
             return;
         };
         let mut bound: Vec<(Entity, GlobalEntityId)> = Vec::new();
+        for entity in std::mem::take(&mut world.resource_mut::<ProjectedPrims>().0) {
+            if let Some(prim) = world.get::<UsdPrimPath>(entity)
+                && prim.stage_handle.id() == stage
+                // A first projection binds from `pending` below.
+                && !self.pending.contains_key(&prim.path)
+                && let Some(id) = self.identities.get(&prim.path)
+                && world.get::<GlobalEntityId>(entity).is_none()
+            {
+                bound.push((entity, *id));
+            }
+        }
         if !self.pending.is_empty() {
             let mut prims = world.query::<(Entity, &UsdPrimPath)>();
             bound.extend(

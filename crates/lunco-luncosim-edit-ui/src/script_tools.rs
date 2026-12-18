@@ -1347,6 +1347,7 @@ pub(crate) struct SceneToolWorld<'w, 's> {
     input_bindings: Res<'w, lunco_input_core::ActiveInputBindings>,
     scene_interaction: Res<'w, lunco_interaction_core::SceneInteractionMode>,
     backed: Res<'w, lunco_usd_bevy_twin::DocBackedTwinScenes>,
+    usd_viewport: Option<Res<'w, lunco_usd_viewport_core::UsdViewportState>>,
     coordinates: ActiveFrameCoordinates<'w, 's>,
     q_annotations: Query<'w, 's, (Entity, &'static SurfaceCurveAnnotation)>,
     annotation_images: Option<Res<'w, SurfaceAnnotationImages>>,
@@ -1431,6 +1432,7 @@ pub(crate) fn on_scene_click_script_tool(
         &world.surface,
         &world.q_annotations,
         world.annotation_images.as_deref(),
+        world.usd_viewport.as_deref(),
     );
     commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiTool {
         tool,
@@ -1472,6 +1474,7 @@ fn scene_tool_context(
     surface: &lunco_terrain_surface::GridSurfaceQuery<'_, '_>,
     annotations: &Query<(Entity, &SurfaceCurveAnnotation)>,
     annotation_images: Option<&SurfaceAnnotationImages>,
+    usd_viewport: Option<&lunco_usd_viewport_core::UsdViewportState>,
 ) -> TelemetryValue {
     let root = crate::selection::find_selectable(click.entity, q_selectable, q_mobility, q_parents);
 
@@ -1662,6 +1665,22 @@ fn scene_tool_context(
                 TelemetryValue::String(path.path.clone()),
             ));
         }
+    }
+    // The focused USD Editor preview travels with the gesture, so a tool
+    // hook can address its selection.
+    if let Some(session) = usd_viewport.and_then(|viewport| {
+        viewport
+            .focused_projected_preview()
+            .and_then(|preview| viewport.session(preview))
+    }) {
+        context.push((
+            "editor_preview".to_string(),
+            TelemetryValue::U64(session.id().0),
+        ));
+        context.push((
+            "editor_preview_doc".to_string(),
+            TelemetryValue::U64(session.doc().raw()),
+        ));
     }
     if let Some(path) = context_prim {
         if let Some(doc) = lunco_usd_bevy_twin::scene_document_for(backed, path.stage_handle.id()) {
@@ -2015,6 +2034,7 @@ pub(crate) fn on_scene_pointer_event(
         &world.surface,
         &world.q_annotations,
         world.annotation_images.as_deref(),
+        world.usd_viewport.as_deref(),
     );
     if let TelemetryValue::Map(fields) = &mut context {
         if let Some(target) = world.possession.resolve(click.entity) {

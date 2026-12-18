@@ -149,7 +149,11 @@ fn on_tick(me, ctx) {
     this.interaction_frames += 1;
     // Injected input reaches the gizmo only on a rendered frame; ticks are
     // not frames, so gesture phases count engine-health revisions.
-    let revision = input_frame_revision();
+    let health = this.window_query("frame", "ReadExposures", #{ surface: "engine-health" });
+    let surface = if health == () || health.surfaces == () { () }
+        else { health.surfaces["engine-health"] };
+    let revision = if surface == () || surface.properties == () { () }
+        else { surface.properties.engine_revision };
     if revision != () && revision != this.render_revision {
         this.render_revision = revision;
         this.rendered_frames += 1;

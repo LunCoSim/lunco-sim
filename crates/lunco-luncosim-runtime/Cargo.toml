@@ -24,6 +24,8 @@ lunco-core-runtime = { path = "../lunco-core-runtime" }
 bevy = { workspace = true, features = ["bevy_asset", "bevy_image", "bevy_shader"] }
 lunco-api-transport = { path = "../lunco-api-transport", default-features = false, optional = true }
 lunco-core = { path = "../lunco-core" }
+lunco-scene-selection = { path = "../lunco-scene-selection" }
+lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 lunco-interaction-core = { path = "../lunco-interaction-core" }
 lunco-time = { path = "../lunco-time" }
 lunco-spatial = { path = "../lunco-spatial" }

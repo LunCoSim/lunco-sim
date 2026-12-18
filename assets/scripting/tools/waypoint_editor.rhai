@@ -1289,13 +1289,11 @@ fn on_select(context) {
     if is_unattended() { return #{ ok: true, path: point, selected: false }; }
     // Selection belongs to the currently focused editor surface. The hit path
     // identifies the route target; it does not transfer selection ownership.
-    let editor = query("InspectUsdSelection", #{});
-    if editor == () || editor.ok == false {
-        return failure("the editor selection owner is unavailable");
-    }
-    let result = if authoring(context) && editor.focused == true && editor.doc_id == context.doc_id {
+    let preview = context["editor_preview"];
+    let result = if authoring(context) && preview != ()
+        && context["editor_preview_doc"] == context.doc_id {
         cmd("SelectUsdPrim", #{
-            preview: editor.preview,
+            preview: preview,
             path: point,
             extend: false,
             toggle: false,
@@ -1461,7 +1459,8 @@ fn on_context(context) {
         return #{ok:true,path:route,menu:true,selected:false};
     }
     let action_context = #{doc_id:context["doc_id"],route_path:route,route_point_key:point,
-        edit_intent:intent,selected_path:point,target_path:point,hit_path:point,prim_paths:[point]};
+        edit_intent:intent,selected_path:point,target_path:point,hit_path:point,prim_paths:[point],
+        editor_preview:context["editor_preview"],editor_preview_doc:context["editor_preview_doc"]};
     let items = [#{label:"Select route point",tool:"waypoint_editor",hook:"on_select",args:action_context},
         #{label:if authored {"Author move point (click destination)"} else {"Move live point (click destination)"},
             tool:"waypoint_editor",hook:"on_move_begin",args:action_context}];

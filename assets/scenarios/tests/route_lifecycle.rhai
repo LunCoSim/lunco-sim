@@ -45,37 +45,32 @@ fn route_revision(doc) {
 
 fn ribbon_present(doc) { waypoint_editor::ribbon_entity(doc, ROUTE) >= 0 }
 
-fn ribbon_is_open(doc) { ribbon_view_ready(doc, point_count(doc)) }
-
-fn ribbon_width_matches(doc, expected) {
-    let id = waypoint_editor::ribbon_entity(doc, ROUTE);
-    if id < 0 { return false; }
-    let view = query("InspectUsdCurveView", #{doc_id:doc, entity_id:id});
-    view != () && view.width_m != () && (view.width_m - expected).abs() < 0.001
-}
-
+// The window draws the ribbon, so its view answers on a later update. A method:
+// `this.ribbon_view_ready(...)` keeps the answer in `this.curve_view`.
 fn ribbon_view_ready(doc, point_count) {
     let entity = waypoint_editor::ribbon_entity(doc, ROUTE);
     if entity < 0 { return false; }
-    let result = query("InspectUsdCurveView", #{ doc_id: doc, entity_id: entity });
-    result != () && result.ok != false && result.state == "ready"
-        && result.applied_revision == result.requested_revision
-        && to_int(result.result_segment_count) == point_count - 1
+    let view = this.window_query("curve", "InspectUsdCurveView", #{ doc_id: doc, entity_id: entity });
+    if view == () { return false; }
+    this.curve_view = view;
+    curve_ready(view, point_count)
 }
 
+fn curve_ready(view, point_count) {
+    view != () && view.state == "ready"
+        && view.applied_revision == view.requested_revision
+        && to_int(view.result_segment_count) == point_count - 1
+}
+
+// The ribbon hangs off the route scope, anchored at its first point.
 fn ribbon_anchor_matches_point(doc, point_path) {
-    let point = query("QueryUsdPrim", #{
-        doc_id: doc,
-        path: point_path,
-    });
-    let id = waypoint_editor::ribbon_entity(doc, ROUTE);
-    if point == () || point.world_position == () || id < 0 || !track_entity_read(id) { return false; }
-    let a = point.world_position;
-    let b = world_pos(id);
-    if b == () { return false; }
-    (a[0] - b[0]).abs() < 0.001
-        && (a[1] - b[1]).abs() < 0.001
-        && (a[2] - b[2]).abs() < 0.001
+    let view = waypoint_editor::route_view(doc, ROUTE, "route.ribbon");
+    let point = point_position(doc, point_path);
+    if view.ok != true || view.translation == () || point == () { return false; }
+    let anchor = view.translation;
+    (anchor[0] - point[0]).abs() < 0.001
+        && (anchor[1] - point[1]).abs() < 0.001
+        && (anchor[2] - point[2]).abs() < 0.001
 }
 
 fn has_path(doc, path) {
@@ -394,8 +389,7 @@ fn route_lifecycle_timeout(me) {
             + ", ribbon=" + ribbon_present(this.doc).to_string()
             + ", composed_route=" + composed_route.to_string()
             + ", active_route=" + active_route.to_string()
-            + ", selection=" + query("InspectSelection", #{}).to_string()
-            + ", viewport_selection=" + query("InspectUsdSelection", #{}).to_string();
+            + ", selection=" + query("InspectSelection", #{}).to_string();
         if this.waiting_for == "the live route edit and sensor transition" {
             detail += ", route_events=#{started:" + this.started.to_string()
                 + ", stopped:" + this.stopped.to_string()
@@ -427,7 +421,7 @@ fn route_step_route_fixture_action(me) {
     this.doc = route.doc_id;
     this.subject = find_path_in_document(this.doc, SUBJECT_PATH);
     if this.subject < 0 || point_count(this.doc) != 3 || !ribbon_present(this.doc)
-        || !ribbon_view_ready(this.doc, 3)
+        || !this.ribbon_view_ready(this.doc, 3)
         || !ribbon_anchor_matches_point(this.doc, ROUTE + "/P0") {
         return;
     }
@@ -449,9 +443,9 @@ fn route_step_route_fixture_action(me) {
         "route program uses the sourceAsset-only USD contract"));
     this.checks.push(t_true(true,
         "route program materializes an oriented ribbon from authored points"));
-    this.checks.push(t_true(ribbon_width_matches(this.doc, 0.12),
+    this.checks.push(t_true((this.curve_view.width_m - 0.12).abs() < 0.001,
         "route ribbon keeps a narrow terrain annotation width"));
-    this.checks.push(t_true(ribbon_is_open(this.doc),
+    this.checks.push(t_true(curve_ready(this.curve_view, point_count(this.doc)),
         "route ribbon is open and never connects the last point to the first"));
     this.checks.push(t_true(ribbon_present(this.doc),
         "route ribbon keeps one live identity for its mesh"));
@@ -1134,8 +1128,9 @@ fn empty_route_program_is_selected_and_current(me) {
     });
     if route_projection == () || route_projection.ok == false
         || route_projection.children == () { return false; }
-    let editor_selection = query("InspectUsdSelection", #{});
-    if editor_selection != () && editor_selection.ok != false
+    let editor_selection = this.window_query("editor_selection", "InspectUsdSelection", #{});
+    if editor_selection == () { return false; }
+    if editor_selection.ok != false
         && editor_selection.focused == true && editor_selection.doc_id == this.doc {
         return editor_selection.primary != ()
             && editor_selection.primary.path == this.program_path;
@@ -1793,11 +1788,15 @@ fn route_color_phase(me) {
         return;
     }
     let curve = waypoint_editor::ribbon_entity(this.doc, ROUTE);
-    let view = if curve >= 0 { query("InspectUsdCurveView", #{doc_id:this.doc, entity_id:curve}) } else { () };
+    let view = if curve >= 0 {
+        this.window_query("color_curve", "InspectUsdCurveView", #{doc_id:this.doc, entity_id:curve})
+    } else { () };
+    // A drawn ribbon answers later; wait for it before reading the line color.
+    if curve >= 0 && view == () { return; }
     let line = if view == () || view.state != "ready" { () } else { view.requested_surface_rgb };
     if this.color_phase == 1 {
         if !color_matches(marker_color_for(this.doc, point), blue) || !color_matches(line, blue)
-            || !ribbon_view_ready(this.doc, 3) { return; }
+            || !curve_ready(view, 3) { return; }
         this.checks.push(t_true(true, "route color updates projected markers and ribbon"));
         this.ribbon_color_revision = view.requested_revision;
         let result = waypoint_editor::on_set_color(#{doc_id:this.doc, route_path:ROUTE,edit_intent:"Persistent",
@@ -1847,7 +1846,7 @@ fn route_color_phase(me) {
         return;
     }
     if !color_matches(marker_color_for(this.doc, point), [0.10,0.95,0.22])
-        || !color_matches(line, [0.2,1.4,0.55]) || !ribbon_view_ready(this.doc, 3) { return; }
+        || !color_matches(line, [0.2,1.4,0.55]) || !curve_ready(view, 3) { return; }
     this.checks.push(t_true(true, "clearing colors restores authored marker and ribbon appearance"));
     this.color_phase = 7;
 }

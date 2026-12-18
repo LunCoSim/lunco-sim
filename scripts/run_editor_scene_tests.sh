@@ -99,7 +99,10 @@ overall=0
 passed=0
 index=0
 for scene in "${SCENES[@]}"; do
-    name="$(basename "$scene" .usda)"
+    # Many scenes share a file name, so the log is named by the scene path.
+    name="${scene#scenes/tests/}"
+    name="${name%.usda}"
+    name="${name//\//_}"
     log="$LOG_DIR/$name.editor.log"
     port=$((EDITOR_API_PORT + index))
     index=$((index + 1))

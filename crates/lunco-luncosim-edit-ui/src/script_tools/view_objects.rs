@@ -228,7 +228,9 @@ impl ApiQueryProvider for InspectSceneViewObject {
                 .to_vec(),
             ),
             exactly_one_of: vec![],
-            response: Some("{ exists, entity_id, subject_id, subject_path, left, right }".into()),
+            response: Some(
+                "{ exists, entity_id, subject_id, subject_path, translation, left, right }".into(),
+            ),
         }
     }
     fn simulation_read_scope(&self, _: &ApiValue) -> SimulationQueryReadScope {
@@ -268,6 +270,9 @@ fn record(world: &World, entity: Entity) -> Option<SceneViewRecord> {
         subject_path: subject
             .and_then(|subject| world.get::<UsdPrimPath>(subject))
             .map(|prim| prim.path.clone()),
+        translation: world
+            .get::<Transform>(entity)
+            .map(|transform| transform.translation.as_dvec3().to_array()),
         pointer: world.get::<ScenePointerPolicy>(entity).copied(),
     })
 }
@@ -280,14 +285,17 @@ fn scene_views_changed(
             Or<(
                 Changed<SceneViewObject>,
                 Changed<ScenePointerPolicy>,
-                Changed<lunco_core::GlobalEntityId>,
+                Changed<Transform>,
             )>,
         ),
     >,
+    // A record names its owner and subject by identity, which a rebuilt prim
+    // receives after its view object exists.
+    identified: Query<(), Changed<lunco_core::GlobalEntityId>>,
     mut removed: RemovedComponents<SceneViewObject>,
 ) -> bool {
     let removed = removed.read().count() > 0;
-    removed || !changed.is_empty()
+    removed || !changed.is_empty() || !identified.is_empty()
 }
 
 fn record_scene_views(world: &mut World, views: &mut QueryState<Entity, With<SceneViewObject>>) {
