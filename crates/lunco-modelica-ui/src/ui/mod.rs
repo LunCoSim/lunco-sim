@@ -605,6 +605,7 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::package_browser::on_source_bundle_became_ready)
             .add_observer(panels::package_browser::on_library_editor_index_became_ready)
             .add_observer(panels::package_browser::on_source_root_changed)
+            .add_observer(panels::package_browser::on_source_roots_rejected)
             .add_systems(Update, cleanup_removed_simulators)
             .add_systems(Update, link_added_simulators)
             // Coarse cache invalidation: any doc edit can shift

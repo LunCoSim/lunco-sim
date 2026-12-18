@@ -151,72 +151,22 @@ pub(crate) fn poll_and_swap_projection(
                 } else {
                     roots
                 };
-                let admission_result = ctx
-                    .resource_scope::<lunco_modelica_source_roots::SourceRootRegistry, _>(
-                        |ctx, registry| {
-                            let Some(channels) =
-                                ctx.resource::<lunco_modelica_runtime::ModelicaChannels>()
-                            else {
-                                return Err("Modelica worker channel is unavailable".to_owned());
-                            };
-                            lunco_modelica_source_roots::admit_compile_roots(
-                                registry,
-                                unresolved_roots.iter().cloned(),
-                                channels,
-                            )
-                        },
-                    );
-                let Some(admission_result) = admission_result else {
-                    docstate.projection_task = None;
-                    docstate.projection_wait = None;
-                    docstate.projection_error =
-                        Some("Modelica source-root registry is unavailable".to_owned());
-                    ui.ctx().request_repaint();
-                    return;
-                };
-                let admitted_roots = match admission_result {
-                    Ok(roots) => roots,
-                    Err(error) => {
-                        bevy::log::error!(
-                            "[CanvasDiagram] source dependencies rejected for target {target:?}: {error}"
-                        );
-                        docstate.projection_task = None;
-                        docstate.projection_wait = None;
-                        docstate.projection_error = Some(format!(
-                            "Modelica source dependencies could not be admitted: {error}"
-                        ));
-                        ui.ctx().request_repaint();
-                        return;
-                    }
-                };
-                let mirror_failures = handle.try_lock().map(|engine| {
-                    admitted_roots
-                        .iter()
-                        .filter_map(|root| {
-                            engine
-                                .admitted_source_set_failure(root)
-                                .map(|error| format!("{root}: {error}"))
-                        })
-                        .collect::<Vec<_>>()
-                });
-                if let Some(failures) = mirror_failures.filter(|failures| !failures.is_empty()) {
-                    docstate.projection_task = None;
-                    docstate.projection_wait = None;
-                    docstate.projection_error = Some(format!(
-                        "Modelica authoring source mirrors failed: {}",
-                        failures.join("; ")
-                    ));
-                    ui.ctx().request_repaint();
-                    return;
-                }
-                let pending_roots = unresolved_roots;
-                if pending_roots.is_empty() {
+                if unresolved_roots.is_empty() {
                     docstate.projection_task = None;
                     docstate.projection_wait = None;
                     docstate.force_reproject = true;
                     ui.ctx().request_repaint();
                     return;
                 }
+                // The simulation World owns the source-root registry. A refusal
+                // arrives as `ModelicaSourceRootsRejected`; each admitted root
+                // that loads or fails arrives as `SourceRootChanged`.
+                ctx.trigger(lunco_modelica_api::source_roots::AdmitModelicaSourceRoots {
+                    doc: task_doc,
+                    generation: r#gen,
+                    roots: unresolved_roots.clone(),
+                });
+                let pending_roots = unresolved_roots;
                 let deadline = ctx
                     .resource::<DiagramProjectionLimits>()
                     .map(|limits| limits.max_duration)
