@@ -30,9 +30,11 @@
 // `emit("COMMS_WALL", "PASS"|"FAIL")` — the telemetry verdict `scene_test` reads
 // for its exit code. Link queries come from `prelude/links.rhai`.
 
+import "lunco://scripting/tests/lib/comms_mast.rhai" as comms_mast;
+
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["Links"], required_inputs: [] }
+       query_reads: ["Links", "QueryUsdPrims"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
@@ -88,6 +90,10 @@ fn on_tick(me, ctx) {
 //                   CLOSER, and the only difference is a wall on the segment.
 fn verdict(s) {
     let f = [];
+    for mast in ["Mast", "MastClear"] {
+        let gaps = comms_mast::check("/CommsWallTest/" + mast);
+        f.push(t_true(gaps.is_empty(), mast + " passive dish seated on tower, mount errors " + gaps));
+    }
     f.push(t_true(s.graph != (),
         "query(\"Links\") answered nothing — the connectivity provider is absent, " +
         "so every reachability question below answers 'no' for a reason that has " +
