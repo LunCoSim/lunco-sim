@@ -1301,6 +1301,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
                 asset_server,
                 prim_path.stage_handle.id(),
                 twin_roots,
+                presents_geometry,
             )
         } else if mesh_pending
             || appearance_without_mesh
@@ -1317,6 +1318,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
                 asset_server,
                 prim_path.stage_handle.id(),
                 twin_roots,
+                presents_geometry,
             )
         } else {
             Ok(())
@@ -1426,6 +1428,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
                         asset_server,
                         prim_path.stage_handle.id(),
                         twin_roots,
+                        presents_geometry,
                     ) {
                         error!(
                             "[usd-bevy] {} has malformed authored material attribute `{}`; no PbrLook was created",
@@ -3171,6 +3174,29 @@ fn withhold_live_surface(commands: &mut Commands, entity: Entity, message: Strin
     });
 }
 
+/// How a shader input's `UsdUVTexture` connection resolved in this host.
+enum TextureInput {
+    /// Nothing is connected: the authored value (or baseline) applies.
+    Unconnected,
+    /// A valid texture is connected but this host cannot decode images. The
+    /// channel stays texture-driven, so its constant value is not read.
+    Withheld,
+    /// The requested image.
+    Image(Handle<Image>),
+}
+
+impl TextureInput {
+    fn is_unconnected(&self) -> bool {
+        matches!(self, Self::Unconnected)
+    }
+    fn handle(&self) -> Option<Handle<Image>> {
+        match self {
+            Self::Image(handle) => Some(handle.clone()),
+            Self::Unconnected | Self::Withheld => None,
+        }
+    }
+}
+
 /// Authors the PBR appearance **intent** ([`lunco_render::PbrLook`]) for an
 /// entity, resolving material bindings and shader networks if present, or
 /// falling back to direct prim attributes.
@@ -3180,6 +3206,15 @@ fn withhold_live_surface(commands: &mut Commands, entity: Entity, message: Strin
 /// `docs/architecture/render-decoupling.md`). Texture *loading* stays here: it
 /// is `AssetServer` + `bevy_image` (sRGB per channel, `wrapS`/`wrapT` sampler
 /// address modes), all render-free.
+///
+/// **Textures load only where images can be decoded** (`loads_textures`, the
+/// presentation-host capability). A headless or server host installs no image
+/// loader, so asking its `AssetServer` for an `Image` can only fail with a
+/// missing-loader error per texture. Such a host still validates every authored
+/// texture connection, colour space and wrap mode, and keeps the authored
+/// colour and scalar channels of untextured inputs; a textured input holds no
+/// handle (and no constant) there, because the host has nothing that could
+/// ever decode or render it.
 ///
 /// **Animated prims get an `unshared` look**: the material sampler
 /// (`lunco-usd-bevy-animation::sample_usd_material_animation`) mutates the `PbrLook` every frame, and a
@@ -3191,6 +3226,7 @@ fn read_standard_material(
     asset_server: &AssetServer,
     stage_id: bevy::asset::AssetId<UsdStageAsset>,
     twin_roots: Option<&lunco_assets_core::TwinRoots>,
+    loads_textures: bool,
     dependencies: &mut UsdSurfaceDependencies,
 ) -> Result<PbrLook, MaterialReadError> {
     let mut base_color_texture = None;
@@ -3281,10 +3317,12 @@ fn read_standard_material(
         // a `UsdUVTexture inputs:sourceColorSpace` of `raw`/`sRGB` overrides it.
         // `inputs:wrapS`/`wrapT` drive the sampler address modes at load time.
         let mut load_tex =
-            |input: &str, is_color: bool| -> Result<Option<Handle<Image>>, MaterialReadError> {
+            |input: &str, is_color: bool| -> Result<TextureInput, MaterialReadError> {
                 let conn = match reader.connection_source(&shader_path, input) {
                     Some(conn) => conn,
-                    None if reader.connections(&shader_path, input).is_empty() => return Ok(None),
+                    None if reader.connections(&shader_path, input).is_empty() => {
+                        return Ok(TextureInput::Unconnected);
+                    }
                     None => return Err(MaterialReadError::new(input)),
                 };
                 let texture_path =
@@ -3335,7 +3373,11 @@ fn read_standard_material(
                     "inputs:wrapT",
                 )?;
 
-                Ok(Some(
+                if !loads_textures {
+                    return Ok(TextureInput::Withheld);
+                }
+
+                Ok(TextureInput::Image(
                     asset_server
                         .load_builder()
                         .with_settings(move |s: &mut ImageLoaderSettings| {
@@ -3350,24 +3392,27 @@ fn read_standard_material(
             };
 
         // diffuseColor: texture, else authored value, else geometry baseline.
-        base_color_texture = load_tex("inputs:diffuseColor", true)?;
-        if base_color_texture.is_none() {
+        let base_color_input = load_tex("inputs:diffuseColor", true)?;
+        base_color_texture = base_color_input.handle();
+        if base_color_input.is_unconnected() {
             if let Some(c) = read_material_vec3(reader, &shader_path, "inputs:diffuseColor")? {
                 base_color = Color::linear_rgb(c.x, c.y, c.z);
             }
         }
 
         // emissiveColor
-        emissive_texture = load_tex("inputs:emissiveColor", true)?;
-        if emissive_texture.is_none() {
+        let emissive_input = load_tex("inputs:emissiveColor", true)?;
+        emissive_texture = emissive_input.handle();
+        if emissive_input.is_unconnected() {
             if let Some(c) = read_material_vec3(reader, &shader_path, "inputs:emissiveColor")? {
                 emissive = LinearRgba::new(c.x, c.y, c.z, 1.0);
             }
         }
 
         // metallic
-        let metallic_texture = load_tex("inputs:metallic", false)?;
-        if metallic_texture.is_none() {
+        let metallic_input = load_tex("inputs:metallic", false)?;
+        let metallic_texture = metallic_input.handle();
+        if metallic_input.is_unconnected() {
             if let Some(m) = material_unit_interval(
                 read_material_real(reader, &shader_path, "inputs:metallic")?,
                 "inputs:metallic",
@@ -3379,8 +3424,9 @@ fn read_standard_material(
         // roughness. `inputs:roughness` ONLY — `inputs:perceptual_roughness` is
         // Bevy's field name, not a UsdPreviewSurface input, and accepting it here
         // just taught callers to author a value usdview will never read.
-        let roughness_texture = load_tex("inputs:roughness", false)?;
-        if roughness_texture.is_none() {
+        let roughness_input = load_tex("inputs:roughness", false)?;
+        let roughness_texture = roughness_input.handle();
+        if roughness_input.is_unconnected() {
             if let Some(r) = material_unit_interval(
                 read_material_real(reader, &shader_path, "inputs:roughness")?,
                 "inputs:roughness",
@@ -3391,8 +3437,8 @@ fn read_standard_material(
 
         metallic_roughness_texture = roughness_texture.or(metallic_texture);
 
-        normal_map_texture = load_tex("inputs:normal", false)?;
-        occlusion_texture = load_tex("inputs:occlusion", false)?;
+        normal_map_texture = load_tex("inputs:normal", false)?.handle();
+        occlusion_texture = load_tex("inputs:occlusion", false)?.handle();
 
         // NOTE: there is no `inputs:reflectance`. `UsdPreviewSurface` has no such
         // input — its specular strength is `inputs:ior` (read below), and Bevy's
@@ -3687,6 +3733,7 @@ fn apply_standard_material(
     asset_server: &AssetServer,
     stage_id: bevy::asset::AssetId<UsdStageAsset>,
     twin_roots: Option<&lunco_assets_core::TwinRoots>,
+    loads_textures: bool,
 ) -> Result<(), MaterialReadError> {
     apply_standard_material_intent(
         reader,
@@ -3695,6 +3742,7 @@ fn apply_standard_material(
         asset_server,
         stage_id,
         twin_roots,
+        loads_textures,
     )?;
     entity_cmd.try_insert(Mesh3d(mesh_handle.clone()));
     Ok(())
@@ -3712,6 +3760,7 @@ fn apply_standard_material_intent(
     asset_server: &AssetServer,
     stage_id: bevy::asset::AssetId<UsdStageAsset>,
     twin_roots: Option<&lunco_assets_core::TwinRoots>,
+    loads_textures: bool,
 ) -> Result<(), MaterialReadError> {
     let mut dependencies = surface_dependencies(reader, sdf_path)?;
     let look = read_standard_material(
@@ -3720,6 +3769,7 @@ fn apply_standard_material_intent(
         asset_server,
         stage_id,
         twin_roots,
+        loads_textures,
         &mut dependencies,
     );
     entity_cmd.try_insert(dependencies);
@@ -3746,8 +3796,10 @@ fn refresh_standard_surface_material_intents(
     )>,
     looks: Query<&PbrLook>,
     custom_shaders: Query<(), With<lunco_usd_bevy_scene::UsdVisualShaderBound>>,
+    presentation: Option<Res<UsdGeometryPresentation>>,
     mut commands: Commands,
 ) {
+    let loads_textures = presentation.is_some();
     let mut edited_prims = std::collections::HashMap::new();
     let mut changed_bindings = std::collections::HashMap::new();
     let mut resynced = std::collections::HashMap::new();
@@ -3887,6 +3939,7 @@ fn refresh_standard_surface_material_intents(
                 &asset_server,
                 stage_id,
                 twin_roots.as_deref(),
+                loads_textures,
                 &mut next_dependencies,
             )
             .map(Some)

@@ -589,6 +589,8 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         // the Modelica engine, which only the World that simulates installs.
         // Rhai composes task layouts from these registered capabilities.
         app.add_plugins(lunco_modelica_ui::ModelicaWorkbenchPlugin);
+        // The single World owns the workspace, so it owns the user's recents.
+        app.add_plugins(lunco_workspace::RecentsPersistencePlugin);
     }
 
     #[cfg(feature = "api-transport")]
@@ -687,6 +689,9 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             // The workspace and document verbs run where the workspace and
             // document registries live; the window keeps their pickers.
             app.add_plugins(lunco_workbench_file_ops::document_commands::DocumentCommandsPlugin);
+            // The simulation owns the workspace, so it alone loads and saves
+            // the user's recents; the window shows the mirrored list.
+            app.add_plugins(lunco_workspace::RecentsPersistencePlugin);
             #[cfg(all(feature = "networking", not(target_family = "wasm")))]
             app.insert_resource(deeplink_inbox);
             #[cfg(not(all(feature = "networking", not(target_family = "wasm"))))]
@@ -731,6 +736,9 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             // The window's camera and placement casts query the
             // simulation's colliders through Avian's trees it keeps.
             lunco_luncosim_runtime::mirror_query_colliders_to_presentation(app);
+            // The camera follow excludes the followed vessel's joint island
+            // from those casts; the window reads the simulation's joints.
+            lunco_luncosim_runtime::mirror_query_joints_to_presentation(app);
             // A retired script instance releases its HUD card, scene-view
             // leases and runtime markers in the window.
             lunco_luncosim_runtime::forward_event_to_presentation::<

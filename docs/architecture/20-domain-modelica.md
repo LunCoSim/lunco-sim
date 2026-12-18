@@ -553,9 +553,11 @@ FixedUpdate:
   CosimSet::Propagate             — propagate_connections
   CosimApplySet::ApplyForces       — apply_sim_forces
   (sync_inputs_to_modelica)       — SimComponent.inputs → ModelicaModel.inputs
+FixedPostUpdate:
+  ModelicaSet::SpawnRequests      — dispatch due Step commands while physics is live,
+                                    before Avian integrates the same interval
 FixedLast:
   FixedCycleVerificationSet       — settle the native step and verify its endpoint
-  ModelicaSet::SpawnRequests      — dispatch due Step commands for the accepted interval
 ```
 
 The worker command stream is submitted in stable `GlobalEntityId` order, with
@@ -708,9 +710,9 @@ simulation tick advances in this schedule. An off-thread compile or step can set
 the fixed clock is held, and a completed causal step releases its hold before
 the virtual clock samples this update. Remaining participants and runtime faults
 retain the hold. Compile-intent admission stays in the `Update` lifecycle cycle.
-The plugin registers `spawn_modelica_requests` in `FixedUpdate`, where the
-master clock advances and the next deterministic communication request is
-issued. `ModelicaExecutionPlugin` consumes `CompileRequested` intent and the
+The plugin registers `spawn_modelica_requests` in `FixedPostUpdate`, after the
+master clock advances in `FixedUpdate`; it issues the next deterministic
+communication request before Avian integrates the same interval. `ModelicaExecutionPlugin` consumes `CompileRequested` intent and the
 worker validates the pinned document runtime owner before gathering the current
 snapshot; sibling documents must share that exact admitted runtime. The UI
 command resolves class selection; `admit_document_compile` records its ordered

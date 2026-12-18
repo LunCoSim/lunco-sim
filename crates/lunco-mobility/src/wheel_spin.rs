@@ -258,7 +258,7 @@ pub(crate) fn update_wheel_spin(
             wheel.min_validated_speed,
             friction_mu,
             if !wheel.soil_side_force_curve.knots.is_empty() {
-                soils.model()
+                crate::soil_modelica::SoilModelica::thread_prepared()
             } else {
                 None
             },

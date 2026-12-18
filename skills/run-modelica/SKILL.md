@@ -571,9 +571,11 @@ the same compiler/execution pair before choosing its host presentation.
 
 Native worker budgets come from the startup-captured
 `lunco_modelica_worker::worker::ModelicaWorkerLimits` resource. The independent
-`preparation` and `live_execution` pools default to six maximum workers and two
-reserved reported CPU threads, retaining one worker on small hosts. The
-`document_execution` pool defaults to one owner. Insert the resource before
+`preparation` pool defaults to six maximum workers and the scene
+`live_execution` pool to every host thread; both reserve two reported CPU
+threads and retain one worker on small hosts. One coupled communication point
+steps every due participant while the simulation waits, so live owners use all
+spare threads. The `document_execution` pool defaults to one owner. Insert the resource before
 `ModelicaExecutionPlugin` to configure capacity. Invalid zero capacity fails
 visibly; changing the resource after launch does not resize pools or alter
 solver clocks.

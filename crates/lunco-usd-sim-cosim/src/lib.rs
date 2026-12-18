@@ -3040,7 +3040,7 @@ fn tag_cosim_opaque(
 /// Per-tick ordering inside `FixedUpdate` then follows the cosim master:
 ///   script/native output sampling →
 ///    PropagateCosimSet::Propagate → ApplyForcesCosimSet::ApplyForces →
-///    sync_*_inputs. Modelica dispatch follows native verification in `FixedLast`.
+///    sync_*_inputs. Modelica dispatch follows in `FixedPostUpdate`, before Avian.
 impl Plugin for UsdSimCosimPlugin {
     fn build(&self, app: &mut App) {
         use lunco_core::AppSceneExt;

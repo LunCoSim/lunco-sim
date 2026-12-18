@@ -78,6 +78,12 @@ impl BodyState {
 struct TireContact {
     /// Native rigid-body support; absent for a fixed world collider.
     support: Option<Entity>,
+    /// The support is an enabled dynamic body that receives the reaction.
+    support_dynamic: bool,
+    /// The support is fixed world geometry or an enabled static body.
+    fixed_support: bool,
+    /// The support belongs to the wheel's own joint island.
+    internal_support: bool,
     point: DVec3,
     normal: DVec3,
     normal_force: f64,
@@ -336,6 +342,11 @@ pub fn apply_jointed_tire_forces(
         })
         .collect();
 
+    // Gather every wheel's World inputs in deterministic wheel order. The
+    // axle solves below read only these captures, so they can run on the
+    // compute pool; their results are committed in the same order.
+    let gather_span = bevy::log::info_span!("tire_gather").entered();
+    let mut entries = Vec::with_capacity(wheel_order.len());
     {
         let q_state = bodies.p1();
         for wheel in wheel_order {
@@ -345,38 +356,38 @@ pub fn apply_jointed_tire_forces(
             {
                 continue;
             }
-            let Ok((_, _, tire, heat_ports, wheel_mass, mut sample)) = q_tires.get_mut(wheel)
-            else {
+            let Ok((_, _, tire, heat_ports, wheel_mass, _)) = q_tires.get(wheel) else {
                 continue;
             };
-            *sample = Default::default();
-            let Some(wheel_mass) = admitted_wheel_mass(
-                wheel_mass,
-                wheel,
-                holds.as_deref_mut(),
-                faults.as_deref_mut(),
-            ) else {
-                return;
-            };
+            if wheel_mass
+                .map(|mass| f64::from(mass.value()))
+                .is_none_or(|value| !value.is_finite() || value <= 0.0)
+            {
+                entries.push(WheelEntry::InvalidMass(wheel));
+                break;
+            }
+            let wheel_mass = wheel_mass.map_or(0.0, |mass| f64::from(mass.value()));
             let Ok((motor, joint)) = q_joints.get(tire.drive_joint) else {
+                entries.push(WheelEntry::Skipped(wheel));
                 continue;
             };
             if joint.body2 != wheel {
                 // The USD projection's wheel joint contract is chassis=body1,
                 // wheel=body2. A malformed or unrelated joint must not receive a
                 // guessed force direction.
+                entries.push(WheelEntry::Skipped(wheel));
                 continue;
             }
-            let Some(wheel_state) = body_state(&q_state, wheel) else {
-                continue;
-            };
-            let Some(chassis_state) = body_state(&q_state, joint.body1) else {
-                continue;
-            };
-            let Some(frame1) = joint.local_basis1() else {
+            let (Some(wheel_state), Some(chassis_state), Some(frame1)) = (
+                body_state(&q_state, wheel),
+                body_state(&q_state, joint.body1),
+                joint.local_basis1(),
+            ) else {
+                entries.push(WheelEntry::Skipped(wheel));
                 continue;
             };
             let Some(axle_world) = revolute_hinge_axis_world(joint, chassis_state.rotation) else {
+                entries.push(WheelEntry::Skipped(wheel));
                 continue;
             };
             let heading_world = chassis_state.rotation * frame1.as_dquat() * tire.heading_local;
@@ -390,9 +401,13 @@ pub fn apply_jointed_tire_forces(
                 chassis_state.angular_velocity.dot(axle_world) * motor.coordinate_sign();
             let drive_torque = match q_ports.p0().get(motor.torque_endpoint()) {
                 Ok(port) => port.value,
-                Err(_) => continue,
+                Err(_) => {
+                    entries.push(WheelEntry::Skipped(wheel));
+                    continue;
+                }
             };
             let braking = brake_states[&tire.drive_joint];
+            let island = islands.get(wheel);
             let other_velocity_at = |other: Option<Entity>, point: DVec3| {
                 other
                     .and_then(|entity| body_state(&q_state, entity))
@@ -418,6 +433,21 @@ pub fn apply_jointed_tire_forces(
                 if other.is_some_and(|body| !q_body_modes.contains(body)) {
                     continue;
                 }
+                let support_mode = other.map(|body| {
+                    q_body_modes
+                        .get(body)
+                        .map(|(_, mode, disabled)| (*mode, disabled))
+                });
+                let support_dynamic = matches!(support_mode, Some(Ok((RigidBody::Dynamic, false))));
+                let fixed_support =
+                    support_mode.is_none_or(|mode| matches!(mode, Ok((RigidBody::Static, false))));
+                let internal_support = other.is_some_and(|body| {
+                    island.is_some_and(|island| {
+                        islands
+                            .get(body)
+                            .is_some_and(|other| other.island == island.island)
+                    })
+                });
                 for manifold in &pair.manifolds {
                     // The contact normal points from collider1 to collider2. Flip
                     // it when the wheel is collider/body1 so the tire sees the
@@ -455,6 +485,9 @@ pub fn apply_jointed_tire_forces(
                             - other_velocity_at(other, point.point);
                         contacts.push(TireContact {
                             support: other,
+                            support_dynamic,
+                            fixed_support,
+                            internal_support,
                             point: point.point,
                             normal,
                             normal_force,
@@ -502,30 +535,118 @@ pub fn apply_jointed_tire_forces(
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             let total_normal_force = contacts.iter().map(|c| c.normal_force).sum::<f64>();
+            // A static hold needs the island's measured support and gravity.
+            let hold_support = if braking && motor.brake_torque > drive_torque.abs() {
+                island.and_then(|island| {
+                    let gravity = q_gravity.get(wheel).ok()?.acceleration();
+                    let mass = island.mass_kg?;
+                    let total_load = *total_loads.get(&island.island)?;
+                    (total_load > 0.0).then_some(HoldSupport {
+                        gravity,
+                        island_mass: mass,
+                        total_load,
+                    })
+                })
+            } else {
+                None
+            };
+            entries.push(WheelEntry::Loaded(WheelJob {
+                wheel,
+                tire: tire.clone(),
+                brake_torque: motor.brake_torque,
+                coordinate_sign: motor.coordinate_sign(),
+                heat_ports: heat_ports.copied(),
+                wheel_mass,
+                braking,
+                drive_torque,
+                omega,
+                housing_speed,
+                axle_world,
+                total_normal_force,
+                contacts,
+                hold_support,
+            }));
+        }
+    }
 
-            if let Some(endpoint) = heat_ports.and_then(|ports| ports.contact) {
-                if let Ok(mut port) = q_ports.p1().get_mut(endpoint) {
-                    port.value = if total_normal_force > 0.0 && !contacts.is_empty() {
-                        1.0
-                    } else {
-                        0.0
-                    };
-                }
+    // Each wheel's implicit axle balance is independent of every other
+    // wheel's. Solve them on the compute pool; `scope` returns results in
+    // spawn order, and each result returns to its own entry, so the commit
+    // below stays in deterministic wheel order.
+    drop(gather_span);
+    let solve_span = bevy::log::info_span!("tire_solve_wave").entered();
+    let loaded: Vec<(usize, &WheelJob)> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| match entry {
+            WheelEntry::Loaded(job) if job.is_loaded() => Some((index, job)),
+            _ => None,
+        })
+        .collect();
+    let solved = match bevy::tasks::ComputeTaskPool::try_get() {
+        Some(pool) if loaded.len() > 1 => pool.scope(|scope| {
+            for (_, job) in &loaded {
+                scope.spawn(async move { solve_wheel(job, full_dt) });
             }
-            if let Some(endpoint) = heat_ports.and_then(|ports| ports.fixed_contact) {
-                let fixed = contacts.iter().any(|contact| {
-                    contact.normal_force > 0.0
-                        && contact.support.is_none_or(|body| {
-                            q_body_modes.get(body).is_ok_and(|(_, mode, disabled)| {
-                                *mode == RigidBody::Static && !disabled
-                            })
-                        })
-                });
-                if let Ok(mut port) = q_ports.p1().get_mut(endpoint) {
-                    port.value = if fixed { 1.0 } else { 0.0 };
+        }),
+        _ => loaded
+            .iter()
+            .map(|(_, job)| solve_wheel(job, full_dt))
+            .collect(),
+    };
+    let mut solves: Vec<Option<Result<WheelSolve, String>>> = std::iter::repeat_with(|| None)
+        .take(entries.len())
+        .collect();
+    for ((index, _), solve) in loaded.into_iter().zip(solved) {
+        solves[index] = Some(solve);
+    }
+
+    drop(solve_span);
+    let _commit_span = bevy::log::info_span!("tire_commit").entered();
+    for (entry, solve) in entries.into_iter().zip(solves) {
+        let job = match entry {
+            WheelEntry::Skipped(wheel) => {
+                if let Ok((_, _, _, _, _, mut sample)) = q_tires.get_mut(wheel) {
+                    *sample = Default::default();
                 }
+                continue;
             }
-            if total_normal_force <= 0.0 || contacts.is_empty() {
+            WheelEntry::InvalidMass(wheel) => {
+                if let Ok((_, _, _, _, wheel_mass, mut sample)) = q_tires.get_mut(wheel) {
+                    *sample = Default::default();
+                    admitted_wheel_mass(
+                        wheel_mass,
+                        wheel,
+                        holds.as_deref_mut(),
+                        faults.as_deref_mut(),
+                    );
+                }
+                return;
+            }
+            WheelEntry::Loaded(job) => job,
+        };
+        let wheel = job.wheel;
+        let heat_ports = job.heat_ports;
+        if let Some(endpoint) = heat_ports.and_then(|ports| ports.contact) {
+            if let Ok(mut port) = q_ports.p1().get_mut(endpoint) {
+                port.value = if job.is_loaded() { 1.0 } else { 0.0 };
+            }
+        }
+        if let Some(endpoint) = heat_ports.and_then(|ports| ports.fixed_contact) {
+            let fixed = job
+                .contacts
+                .iter()
+                .any(|contact| contact.normal_force > 0.0 && contact.fixed_support);
+            if let Ok(mut port) = q_ports.p1().get_mut(endpoint) {
+                port.value = if fixed { 1.0 } else { 0.0 };
+            }
+        }
+        let solved = match solve {
+            // An unloaded wheel publishes no tire work.
+            None => {
+                if let Ok((_, _, _, _, _, mut sample)) = q_tires.get_mut(wheel) {
+                    *sample = Default::default();
+                }
                 if let Some(endpoint) = heat_ports.and_then(|ports| ports.tire) {
                     if let Ok(mut port) = q_ports.p1().get_mut(endpoint) {
                         port.value = 0.0;
@@ -533,241 +654,33 @@ pub fn apply_jointed_tire_forces(
                 }
                 continue;
             }
-
-            let responses: Vec<_> = contacts
-                .iter()
-                .map(|contact| {
-                    crate::soil_tire::PatchResponse::new(
-                        tire.lateral_stiffness_graph,
-                        &tire.soil_side_force_curve,
-                        contact.soil.as_ref(),
-                        contact.normal_force,
-                        total_normal_force,
-                        tire.radius,
-                        tire.width,
-                        contact.v_long,
-                        contact.v_lat,
-                        tire.min_validated_speed,
-                        tire.friction_mu,
-                        if contact.soil.is_some() && !tire.soil_side_force_curve.knots.is_empty() {
-                            soils.model()
-                        } else {
-                            None
-                        },
-                    )
-                })
-                .collect();
-            let angle = |contact: &TireContact, tread: f64| {
-                (-contact.v_lat).atan2(
-                    contact
-                        .v_long
-                        .abs()
-                        .max(tread.abs())
-                        .max(tire.slip_denominators.lateral_mps),
-                )
-            };
-            let brake_limit = if braking { motor.brake_torque } else { 0.0 };
-            let minimum_slip_speed = tire
-                .slip_denominators
-                .minimum(drive_torque != 0.0 || brake_limit > 0.0);
-            let patch = |i: usize, w: f64| {
-                let contact = &contacts[i];
-                let tread = (w + housing_speed) * tire.radius;
-                let denom = contact
-                    .v_long
-                    .abs()
-                    .max(tread.abs())
-                    .max(minimum_slip_speed);
-                let long = tire.slip_stiffness
-                    * (contact.normal_force / total_normal_force)
-                    * ((tread - contact.v_long) / denom);
-                responses[i].wrench(tread, long, angle(contact, tread), tire.friction_mu)
-            };
-            let traction_bound = tire.radius * tire.friction_mu * total_normal_force
-                + responses
-                    .iter()
-                    .map(|p| p.rolling_moment_limit)
-                    .sum::<f64>();
-            let step = match solve_axle_step_with_roundoff(
-                omega,
-                tire.axle_inertia,
-                tire.bearing_damping,
-                drive_torque,
-                brake_limit,
-                traction_bound,
-                full_dt,
-                |w| {
-                    contacts
-                        .iter()
-                        .enumerate()
-                        .map(|(i, _)| {
-                            let (fx, _, moment) = patch(i, w);
-                            fx * tire.radius + moment
-                        })
-                        .sum()
-                },
-                |w| {
-                    contacts
-                        .iter()
-                        .enumerate()
-                        .map(|(i, contact)| {
-                            responses[i].axle_roundoff(
-                                w,
-                                housing_speed,
-                                tire.radius,
-                                contact.v_long,
-                                contact.v_lat,
-                                minimum_slip_speed,
-                                tire.slip_denominators.lateral_mps,
-                                tire.slip_stiffness * (contact.normal_force / total_normal_force),
-                                tire.friction_mu,
-                            )
-                        })
-                        .sum()
-                },
-            ) {
-                Ok(step) => step,
-                Err(detail) => {
-                    if let Some(holds) = holds.as_deref_mut() {
-                        holds.set(lunco_physics::PhysicsHolds::SAFETY_FAILURE, true);
-                    }
-                    if let Some(faults) = faults.as_deref_mut() {
-                        let contact_inputs = contacts
-                            .iter()
-                            .zip(&responses)
-                            .map(|(contact, response)| {
-                                (
-                                    contact.normal_force,
-                                    contact.v_long,
-                                    contact.v_lat,
-                                    response.is_soil(),
-                                )
-                            })
-                            .collect::<Vec<_>>();
-                        faults.raise(
-                            "physics-wheel-step-invalid",
-                            Some(wheel),
-                            "wheel mechanical step",
-                            format!(
-                                "{detail}; speed={omega:e} rad/s, inertia={:e} kg m², bearing={:e}, drive={drive_torque:e} N m, brake_limit={brake_limit:e} N m, traction_bound={traction_bound:e} N m, load={total_normal_force:e} N, radius={:e} m, mu={:e}, slip_stiffness={:e}, min_slip_speed={minimum_slip_speed:e} m/s, min_validated_speed={:e} m/s, lateral_graph={:?}, contacts(load_N,v_long_mps,v_lat_mps,soil)={contact_inputs:?}, housing_speed={housing_speed:e} rad/s, dt={full_dt:e} s",
-                                tire.axle_inertia, tire.bearing_damping, tire.radius, tire.friction_mu, tire.slip_stiffness, tire.min_validated_speed, tire.lateral_stiffness_graph,
-                            ),
-                        );
-                    }
-                    return;
+            Some(Ok(solved)) => solved,
+            Some(Err(detail)) => {
+                if let Ok((_, _, _, _, _, mut sample)) = q_tires.get_mut(wheel) {
+                    *sample = Default::default();
                 }
-            };
-            let island = islands.get(wheel);
-            sample.normal_n = total_normal_force;
-            sample.drive_torque_nm = drive_torque;
-            let mut tire_heat = 0.0;
-            for (i, contact) in contacts.iter().enumerate() {
-                let static_hold = if braking
-                    && motor.brake_torque > drive_torque.abs()
-                    && let (Some(island), Ok(gravity)) = (island, q_gravity.get(wheel))
-                    && let (Some(mass), Some(total_load)) =
-                        (island.mass_kg, total_loads.get(&island.island))
-                    && *total_load > 0.0
-                    && !contact.support.is_some_and(|body| {
-                        islands
-                            .get(body)
-                            .is_some_and(|other| other.island == island.island)
-                    }) {
-                    let supported_mass = mass * contact.normal_force / total_load;
-                    // The normal-load share carries island gravity. The
-                    // correction impulse lands on this wheel, so use its
-                    // measured mass instead of the full articulation mass.
-                    Some(
-                        crate::parking_brake_force_with_velocity(
-                            gravity.acceleration(),
-                            contact.normal,
-                            contact.normal_force,
-                            supported_mass,
-                            wheel_mass,
-                            tire.friction_mu,
-                            contact.relative_velocity,
-                            full_dt,
-                        )
-                        .clamp_length_max(
-                            (motor.brake_torque - drive_torque.abs()) / tire.radius
-                                * contact.normal_force
-                                / total_normal_force,
-                        ),
-                    )
-                } else {
-                    None
-                };
-                let share = contact.normal_force / total_normal_force;
-                sample.sinkage_m += share * responses[i].sinkage_m;
-                sample.lateral_speed_mps += share * contact.v_lat;
-                let mut force = DVec3::ZERO;
-                let mut rolling_moment = 0.0;
-                for interval in step.intervals.iter().filter(|s| s.duration > 0.0) {
-                    let fraction = interval.duration / full_dt;
-                    sample.slip_angle_rad += share
-                        * fraction
-                        * if responses[i].is_soil() {
-                            (-contact.v_lat).atan2(contact.v_long.abs())
-                        } else {
-                            angle(contact, (interval.speed + housing_speed) * tire.radius)
-                        };
-                    if let Some(hold) = static_hold
-                        && interval.start_speed == 0.0
-                        && interval.speed == 0.0
-                    {
-                        force += hold * fraction;
-                        tire_heat -= hold.dot(contact.relative_velocity) * fraction;
-                    } else {
-                        let (long, lat, moment) = patch(i, interval.speed);
-                        rolling_moment += fraction * moment;
-                        force += (contact.forward * long + contact.right * lat) * fraction;
-                        tire_heat += fraction
-                            * (long
-                                * ((interval.speed + housing_speed) * tire.radius
-                                    - contact.v_long)
-                                - lat * contact.v_lat
-                                + moment * (interval.speed + housing_speed));
-                    }
+                if let Some(holds) = holds.as_deref_mut() {
+                    holds.set(lunco_physics::PhysicsHolds::SAFETY_FAILURE, true);
                 }
-                // The axle owner wakes the island for drive effort and brake
-                // changes. The patch is a contact reaction on both bodies.
-                sample.rolling_moment_nm += rolling_moment;
-                sample.longitudinal_n += force.dot(contact.forward);
-                sample.lateral_n += force.dot(contact.right);
-                sample.lateral_dissipation_w -= force.dot(contact.right) * contact.v_lat;
-                let rolling_torque = -axle_world * motor.coordinate_sign() * rolling_moment;
-                pending.push(lunco_physics::BodyForce {
-                    local_force: DVec3::ZERO,
-                    body: wheel,
-                    force,
-                    point: Some(lunco_spatial::coords::GridPos(contact.point)),
-                    torque: rolling_torque,
-                    wake: false,
-                });
-                // A dynamic support receives the opposite tangential force at
-                // the identical world point. Static, kinematic and disabled
-                // supports prescribe their motion and exchange momentum with
-                // that external constraint rather than a native accumulator.
-                if let Some(support) = contact.support
-                    && q_body_modes
-                        .get(support)
-                        .is_ok_and(|(_, body, disabled)| *body == RigidBody::Dynamic && !disabled)
-                {
-                    pending.push(lunco_physics::BodyForce {
-                        local_force: DVec3::ZERO,
-                        body: support,
-                        force: -force,
-                        point: Some(lunco_spatial::coords::GridPos(contact.point)),
-                        torque: -rolling_torque,
-                        wake: false,
-                    });
+                if let Some(faults) = faults.as_deref_mut() {
+                    faults.raise(
+                        "physics-wheel-step-invalid",
+                        Some(wheel),
+                        "wheel mechanical step",
+                        detail,
+                    );
                 }
+                return;
             }
-            if let Some(endpoint) = heat_ports.and_then(|heat| heat.tire)
-                && let Ok(mut port) = q_ports.p1().get_mut(endpoint)
-            {
-                port.value = tire_heat;
-            }
+        };
+        if let Ok((_, _, _, _, _, mut sample)) = q_tires.get_mut(wheel) {
+            *sample = solved.sample;
+        }
+        pending.extend(solved.forces);
+        if let Some(endpoint) = heat_ports.and_then(|heat| heat.tire)
+            && let Ok(mut port) = q_ports.p1().get_mut(endpoint)
+        {
+            port.value = solved.tire_heat;
         }
     }
 
@@ -790,6 +703,299 @@ pub fn apply_jointed_tire_forces(
             physics_time.as_deref_mut(),
         );
     }
+}
+
+/// One wheel visited by the tire owner, in deterministic wheel order.
+enum WheelEntry {
+    /// Visited, but its topology or state does not admit a tire force.
+    Skipped(Entity),
+    /// Its mass is not admissible; the tire owner holds physics here.
+    InvalidMass(Entity),
+    Loaded(WheelJob),
+}
+
+/// Island support for a braked wheel's static hold.
+#[derive(Clone, Copy)]
+struct HoldSupport {
+    gravity: DVec3,
+    island_mass: f64,
+    total_load: f64,
+}
+
+/// Everything one wheel's axle solve reads, captured from the World.
+struct WheelJob {
+    wheel: Entity,
+    tire: JointedWheelTire,
+    brake_torque: f64,
+    coordinate_sign: f64,
+    heat_ports: Option<crate::WheelHeatPorts>,
+    wheel_mass: f64,
+    braking: bool,
+    drive_torque: f64,
+    omega: f64,
+    housing_speed: f64,
+    axle_world: DVec3,
+    total_normal_force: f64,
+    contacts: Vec<TireContact>,
+    hold_support: Option<HoldSupport>,
+}
+
+impl WheelJob {
+    fn is_loaded(&self) -> bool {
+        self.total_normal_force > 0.0 && !self.contacts.is_empty()
+    }
+}
+
+/// A solved wheel's published sample, tire work and contact reactions.
+struct WheelSolve {
+    sample: crate::WheelForceSample,
+    tire_heat: f64,
+    forces: Vec<lunco_physics::BodyForce>,
+}
+
+/// Solve one loaded wheel's implicit axle step and distribute its contact
+/// reactions. Reads only the captured job, so wheels solve independently.
+fn solve_wheel(job: &WheelJob, full_dt: f64) -> Result<WheelSolve, String> {
+    let _span = bevy::log::info_span!("tire_solve_wheel").entered();
+    let WheelJob {
+        wheel,
+        ref tire,
+        brake_torque,
+        coordinate_sign,
+        wheel_mass,
+        braking,
+        drive_torque,
+        omega,
+        housing_speed,
+        axle_world,
+        total_normal_force,
+        ref contacts,
+        hold_support,
+        ..
+    } = *job;
+    // Each compute thread evaluates the contact law on its own prepared
+    // kernel; every evaluation re-seeds its algebraic solve.
+    let soil_model = (contacts.iter().any(|contact| contact.soil.is_some())
+        && !tire.soil_side_force_curve.knots.is_empty())
+    .then(crate::soil_modelica::SoilModelica::thread_prepared)
+    .flatten();
+    let responses: Vec<_> = contacts
+        .iter()
+        .map(|contact| {
+            crate::soil_tire::PatchResponse::new(
+                tire.lateral_stiffness_graph,
+                &tire.soil_side_force_curve,
+                contact.soil.as_ref(),
+                contact.normal_force,
+                total_normal_force,
+                tire.radius,
+                tire.width,
+                contact.v_long,
+                contact.v_lat,
+                tire.min_validated_speed,
+                tire.friction_mu,
+                if contact.soil.is_some() {
+                    soil_model
+                } else {
+                    None
+                },
+            )
+        })
+        .collect();
+    let angle = |contact: &TireContact, tread: f64| {
+        (-contact.v_lat).atan2(
+            contact
+                .v_long
+                .abs()
+                .max(tread.abs())
+                .max(tire.slip_denominators.lateral_mps),
+        )
+    };
+    let brake_limit = if braking { brake_torque } else { 0.0 };
+    let minimum_slip_speed = tire
+        .slip_denominators
+        .minimum(drive_torque != 0.0 || brake_limit > 0.0);
+    let patch = |i: usize, w: f64| {
+        let contact = &contacts[i];
+        let tread = (w + housing_speed) * tire.radius;
+        let denom = contact
+            .v_long
+            .abs()
+            .max(tread.abs())
+            .max(minimum_slip_speed);
+        let long = tire.slip_stiffness
+            * (contact.normal_force / total_normal_force)
+            * ((tread - contact.v_long) / denom);
+        responses[i].wrench(tread, long, angle(contact, tread), tire.friction_mu)
+    };
+    let traction_bound = tire.radius * tire.friction_mu * total_normal_force
+        + responses
+            .iter()
+            .map(|p| p.rolling_moment_limit)
+            .sum::<f64>();
+    let step = solve_axle_step_with_roundoff(
+        omega,
+        tire.axle_inertia,
+        tire.bearing_damping,
+        drive_torque,
+        brake_limit,
+        traction_bound,
+        full_dt,
+        |w| {
+            contacts
+                .iter()
+                .enumerate()
+                .map(|(i, _)| {
+                    let (fx, _, moment) = patch(i, w);
+                    fx * tire.radius + moment
+                })
+                .sum()
+        },
+        |w| {
+            contacts
+                .iter()
+                .enumerate()
+                .map(|(i, contact)| {
+                    responses[i].axle_roundoff(
+                        w,
+                        housing_speed,
+                        tire.radius,
+                        contact.v_long,
+                        contact.v_lat,
+                        minimum_slip_speed,
+                        tire.slip_denominators.lateral_mps,
+                        tire.slip_stiffness * (contact.normal_force / total_normal_force),
+                        tire.friction_mu,
+                    )
+                })
+                .sum()
+        },
+    )
+    .map_err(|detail| {
+        let contact_inputs = contacts
+            .iter()
+            .zip(&responses)
+            .map(|(contact, response)| {
+                (
+                    contact.normal_force,
+                    contact.v_long,
+                    contact.v_lat,
+                    response.is_soil(),
+                )
+            })
+            .collect::<Vec<_>>();
+        format!(
+            "{detail}; speed={omega:e} rad/s, inertia={:e} kg m², bearing={:e}, drive={drive_torque:e} N m, brake_limit={brake_limit:e} N m, traction_bound={traction_bound:e} N m, load={total_normal_force:e} N, radius={:e} m, mu={:e}, slip_stiffness={:e}, min_slip_speed={minimum_slip_speed:e} m/s, min_validated_speed={:e} m/s, lateral_graph={:?}, contacts(load_N,v_long_mps,v_lat_mps,soil)={contact_inputs:?}, housing_speed={housing_speed:e} rad/s, dt={full_dt:e} s",
+            tire.axle_inertia,
+            tire.bearing_damping,
+            tire.radius,
+            tire.friction_mu,
+            tire.slip_stiffness,
+            tire.min_validated_speed,
+            tire.lateral_stiffness_graph,
+        )
+    })?;
+    let mut sample = crate::WheelForceSample {
+        normal_n: total_normal_force,
+        drive_torque_nm: drive_torque,
+        ..Default::default()
+    };
+    let mut forces = Vec::with_capacity(contacts.len() * 2);
+    let mut tire_heat = 0.0;
+    for (i, contact) in contacts.iter().enumerate() {
+        let static_hold = if let Some(hold) = hold_support
+            && !contact.internal_support
+        {
+            let supported_mass = hold.island_mass * contact.normal_force / hold.total_load;
+            // The normal-load share carries island gravity. The correction
+            // impulse lands on this wheel, so use its measured mass instead of
+            // the full articulation mass.
+            Some(
+                crate::parking_brake_force_with_velocity(
+                    hold.gravity,
+                    contact.normal,
+                    contact.normal_force,
+                    supported_mass,
+                    wheel_mass,
+                    tire.friction_mu,
+                    contact.relative_velocity,
+                    full_dt,
+                )
+                .clamp_length_max(
+                    (brake_torque - drive_torque.abs()) / tire.radius * contact.normal_force
+                        / total_normal_force,
+                ),
+            )
+        } else {
+            None
+        };
+        let share = contact.normal_force / total_normal_force;
+        sample.sinkage_m += share * responses[i].sinkage_m;
+        sample.lateral_speed_mps += share * contact.v_lat;
+        let mut force = DVec3::ZERO;
+        let mut rolling_moment = 0.0;
+        for interval in step.intervals.iter().filter(|s| s.duration > 0.0) {
+            let fraction = interval.duration / full_dt;
+            sample.slip_angle_rad += share
+                * fraction
+                * if responses[i].is_soil() {
+                    (-contact.v_lat).atan2(contact.v_long.abs())
+                } else {
+                    angle(contact, (interval.speed + housing_speed) * tire.radius)
+                };
+            if let Some(hold) = static_hold
+                && interval.start_speed == 0.0
+                && interval.speed == 0.0
+            {
+                force += hold * fraction;
+                tire_heat -= hold.dot(contact.relative_velocity) * fraction;
+            } else {
+                let (long, lat, moment) = patch(i, interval.speed);
+                rolling_moment += fraction * moment;
+                force += (contact.forward * long + contact.right * lat) * fraction;
+                tire_heat += fraction
+                    * (long * ((interval.speed + housing_speed) * tire.radius - contact.v_long)
+                        - lat * contact.v_lat
+                        + moment * (interval.speed + housing_speed));
+            }
+        }
+        // The axle owner wakes the island for drive effort and brake
+        // changes. The patch is a contact reaction on both bodies.
+        sample.rolling_moment_nm += rolling_moment;
+        sample.longitudinal_n += force.dot(contact.forward);
+        sample.lateral_n += force.dot(contact.right);
+        sample.lateral_dissipation_w -= force.dot(contact.right) * contact.v_lat;
+        let rolling_torque = -axle_world * coordinate_sign * rolling_moment;
+        forces.push(lunco_physics::BodyForce {
+            local_force: DVec3::ZERO,
+            body: wheel,
+            force,
+            point: Some(lunco_spatial::coords::GridPos(contact.point)),
+            torque: rolling_torque,
+            wake: false,
+        });
+        // A dynamic support receives the opposite tangential force at
+        // the identical world point. Static, kinematic and disabled
+        // supports prescribe their motion and exchange momentum with
+        // that external constraint rather than a native accumulator.
+        if let Some(support) = contact.support
+            && contact.support_dynamic
+        {
+            forces.push(lunco_physics::BodyForce {
+                local_force: DVec3::ZERO,
+                body: support,
+                force: -force,
+                point: Some(lunco_spatial::coords::GridPos(contact.point)),
+                torque: -rolling_torque,
+                wake: false,
+            });
+        }
+    }
+    Ok(WheelSolve {
+        sample,
+        tire_heat,
+        forces,
+    })
 }
 
 #[cfg(test)]

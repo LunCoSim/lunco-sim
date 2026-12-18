@@ -130,6 +130,11 @@ pub struct SetCameraFollow {
 /// looks at, `distance_m` ahead (or the current distance). Positions are metres
 /// in the active physics frame. A positive duration flies there with easing;
 /// otherwise the view eases at the rig's response rate.
+///
+/// A command for the local rig that arrives before the scene's avatar camera
+/// can be posed (a Twin program starting with its scene) stays pending and runs,
+/// in order with the other held pivot commands, once the avatar can be posed; a
+/// scene that closes first fails it.
 #[Command(default, window)]
 pub struct SetPivotCamera {
     /// The camera rig, when the caller does not use the local presentation rig.
@@ -152,6 +157,11 @@ pub struct SetPivotCamera {
 /// Tune the limits and responses of a pivot camera rig.
 ///
 /// Omitted fields keep their value. `clear_bounds` removes the pivot box.
+///
+/// A command for the local rig that arrives before the scene's avatar camera
+/// can be posed (a Twin program starting with its scene) stays pending and runs,
+/// in order with the other held pivot commands, once the avatar can be posed; a
+/// scene that closes first fails it.
 #[Command(default, window)]
 pub struct SetPivotCameraLimits {
     /// The camera rig, when the caller does not use the local presentation rig.

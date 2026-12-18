@@ -105,8 +105,8 @@ The application-wide recent Twin/file list follows the same boundary. Read the
 config record, decode it, canonicalize its paths, and perform cleanup or later
 saves on a worker; commit the typed list during `Update`. If a Twin or loose
 file opens while the read is pending, keep those new entries ahead of the
-loaded entries. Hold recents persistence until the load commits so startup
-auto-open cannot overwrite the previous session's list. Allow one recents write
+loaded entries. Hold recents persistence until the load commits so a Twin
+opened at startup cannot overwrite the previous session's list. Allow one recents write
 at a time, then save the newest list after any pending write finishes. On exit,
 wait for a pending load and the final recents write.
 

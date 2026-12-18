@@ -66,15 +66,16 @@ takes about 1.46 ms.
 Rules:
 
 - Build, run and drop the sim `App` on its own thread. `CanonicalStages` holds an
-  `Rc`-backed OpenUSD stage and `SoilModelicaCache` is also `NonSend`, so the
-  `App` cannot be built elsewhere and moved.
+  `Rc`-backed OpenUSD stage, so the `App` cannot be built elsewhere and moved.
+  The Modelica soil contact kernel is per thread: each Compute thread that
+  solves wheels prepares its own on first use.
 - Bevy's task pools are process-global and the first initializer fixes their
   size. Two Apps share Compute. A thread waiting in a pool scope can be given
   unrelated pool tasks, which would put render work inside a tick. Measure tick
   p99 with and without render load before choosing the sim thread's width.
 - On six cores the main, render and sim threads take three. Modelica sizes its
-  preparation and live lanes from `cores - 2` (maximum six each), so budget
-  lanes and pools together.
+  preparation lanes from `cores - 2` (maximum six) and its live lanes from
+  every thread past those two, so budget lanes and pools together.
 - Only the sim `App` installs Modelica execution and FMI. A second installation
   duplicates their threads.
 
@@ -594,6 +595,11 @@ the stage that moves it.
       replica is inert: the window installs no Modelica stepping, and a class
       rename reaches the simulation's participants and experiments through
       `follow_class_renames` in the simulation.
+      `mirror_query_joints_to_presentation` gives the window the joint
+      topology its camera follow walks: each simulation Avian joint whose
+      bodies carry a `GlobalEntityId` is copied between the window's
+      bodies, as a child of the first. Without Avian's joint plugin the copy
+      is never solved; a removed joint is removed in the window.
       `mirror_query_colliders_to_presentation` serves the window's camera
       and placement casts. The window runs no physics: the simulation sends
       each queryable collider's shape (a shared `Collider`), layers, tree and

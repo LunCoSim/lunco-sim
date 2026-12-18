@@ -591,7 +591,10 @@ reads (`scalar_history` demands a replica; `has_scalar_history` does not).
 and `ModelicaVariables` replica per participant (names once per layout, then
 values in order).
 `mirror_query_colliders_to_presentation` keeps Avian `ColliderTrees` in the window from
-the simulation's collider shapes and poses, so window casts use `SpatialQuery` unchanged. A plugin whose systems read no
+the simulation's collider shapes and poses, so window casts use `SpatialQuery` unchanged.
+`mirror_query_joints_to_presentation` places an inert copy of each simulation Avian joint
+between the window's bodies, so the camera follow excludes the followed vessel's joint
+island (a payload on a lander) from those casts. A plugin whose systems read no
 simulation input (`CelestialScenePlugin`, `EnvironmentLightingPlugin`,
 `UsdShaderPlugin`) runs in the window from those replicas; its simulation
 half (`CelestialPlugin`, `EnvironmentPlugin`, `ShaderPortsPlugin`) stays in

@@ -5,7 +5,9 @@
 //! workbench, picking, or scenario policy. Those capabilities are layered by
 //! the application/UI packages.
 
+mod frame_schedules;
 mod physics_presentation;
+pub use frame_schedules::install_frame_schedule_executors;
 mod wheel_support;
 
 use avian3d::prelude::PhysicsPlugins;
@@ -289,11 +291,13 @@ impl Plugin for LunCoSimSimulationPlugin {
         app.add_plugins(lunco_scene_commands::commands::SpawnCommandPlugin);
         app.add_plugins(lunco_scene_camera::SceneCameraCommandPlugin);
         app.add_plugins(lunco_scene_selection::SceneSelectionPlugin);
-        // Admission and physical commit are short, ordered World transactions.
-        // FixedUpdate retains its native parallel input/dispatch scheduling.
+        // Admission, input propagation and physical commit are short, ordered
+        // World transactions; their systems are too small to repay worker
+        // dispatch. Native parallel queries and the solver pools are unchanged.
         for label in [
             FixedFirst.intern(),
             FixedPreUpdate.intern(),
+            FixedUpdate.intern(),
             FixedPostUpdate.intern(),
             FixedLast.intern(),
             lunco_core_runtime::SimulationCompletions.intern(),
@@ -302,6 +306,7 @@ impl Plugin for LunCoSimSimulationPlugin {
                 schedule.set_executor(SingleThreadedExecutor::new());
             });
         }
+        frame_schedules::install_frame_schedule_executors(app);
         wheel_support::install(app);
         // Publish the observed Compute width for clock_snapshot diagnostics.
         // This describes the pool profile; it is not a determinism verdict.
@@ -504,9 +509,17 @@ impl Plugin for LunCoSimSimulationPlugin {
             lunco_core_runtime::SimulationCompletions,
             lunco_fmi::FmiCompletionSet.after(lunco_modelica_runtime::ModelicaSet::HandleResponses),
         )
+        // A Modelica step reads the interval-start input sample and the
+        // previous step's outputs feed this tick's physics, so the two are
+        // independent within a tick (Jacobi exchange). Dispatch before Avian
+        // integrates lets the worker wave run beside the solver. It dispatches
+        // exactly when this cycle integrates: the physics clock projected in
+        // FixedPreUpdate is live. FMI dispatch stays in FixedLast, after it.
         .configure_sets(
-            FixedLast,
-            lunco_fmi::FmiDispatchSet.after(lunco_modelica_runtime::ModelicaSet::SpawnRequests),
+            FixedPostUpdate,
+            lunco_modelica_runtime::ModelicaSet::SpawnRequests
+                .run_if(lunco_physics::physics_is_live)
+                .before(avian3d::schedule::PhysicsSystems::First),
         );
         // Dynamic USD bodies are first promoted in `ActivateDynamicBodies`.
         // The terrain support projection must observe that promotion before it

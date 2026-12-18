@@ -21,10 +21,13 @@ model PrecisionBoundary
   output Real y3 "Channel 3 value on the output side";
   output Real y4 "Channel 4 value on the output side";
 equation
-  assert(abs(u1) <= single_max, "PrecisionBoundary channel 1 exceeds the single-precision range");
-  assert(abs(u2) <= single_max, "PrecisionBoundary channel 2 exceeds the single-precision range");
-  assert(abs(u3) <= single_max, "PrecisionBoundary channel 3 exceeds the single-precision range");
-  assert(abs(u4) <= single_max, "PrecisionBoundary channel 4 exceeds the single-precision range");
+  // Each check is a level test at every evaluated point. The inputs change only
+  // at communication points, so monitoring them as zero crossings would locate
+  // nothing new and would re-correlate events on every input write.
+  assert(noEvent(abs(u1) <= single_max), "PrecisionBoundary channel 1 exceeds the single-precision range");
+  assert(noEvent(abs(u2) <= single_max), "PrecisionBoundary channel 2 exceeds the single-precision range");
+  assert(noEvent(abs(u3) <= single_max), "PrecisionBoundary channel 3 exceeds the single-precision range");
+  assert(noEvent(abs(u4) <= single_max), "PrecisionBoundary channel 4 exceeds the single-precision range");
   y1 = u1;
   y2 = u2;
   y3 = u3;

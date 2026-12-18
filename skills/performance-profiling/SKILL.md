@@ -45,8 +45,10 @@ the slowest participant plus fixed-step host work. Then check, in order:
   their own parallel network roots; see
   [compose-multidomain-twin](../compose-multidomain-twin/SKILL.md#keep-presentation-only-programs-out-of-physics-networks).
 - **Worker dispatch.** All Steps of one wave must start before the worker blocks
-  on ordered receipts. The worker starts Steps that arrive during a round as soon
-  as their owner is idle and admits them in arrival order. A regression shows up
+  on ordered receipts. The host sends a wave's Steps one by one, so the worker
+  waits on each receipt and on the command channel together: a Step that arrives
+  during the wait starts at once on its idle owner, and receipts are still
+  admitted in arrival order. A regression shows up
   as a heavy participant whose `wave_to_job` p90 equals another participant's
   solver time.
 
@@ -779,15 +781,22 @@ and require exact replay against the maintained reference before changing its
 executor. Main-thread schedule self time includes worker waits; do not label
 the whole self span dispatch overhead. Attribute that child schedule separately
 from the complete fixed cycle and the native solver.
-The shared application also configures `FixedPostUpdate` with the native
-single-thread executor for the surrounding physical commit chain. Attribute
-that outer schedule separately from `PhysicsSchedule` and geometry preparation.
+The shared application also configures every fixed schedule, `FixedUpdate`
+included, and `SimulationCompletions` with the native single-thread executor.
+Attribute `FixedPostUpdate` separately from `PhysicsSchedule` and geometry
+preparation. Modelica steps dispatch before `PhysicsSchedule`, so receipt
+waits at the next cycle boundary measure only solver time that exceeds the
+native solve; read them as Modelica cost, not as barrier overhead.
 Keep native parallel queries, Modelica worker pools and authored replay checks
 when comparing executor configurations.
-The windowed application runs `First`, `PreUpdate`, `Update`, `PostUpdate`,
-`Last`, `InteractionSchedule` and `EguiPrimaryContextPass` on the native
-single-thread executor (`lunco-luncosim-ui::frame_schedules`).
-Most of their systems are too short to repay worker dispatch. When a change adds
+Every simulation host, windowed or headless, runs `First`, `PreUpdate`,
+`Update`, `PostUpdate`, `Last` and `InteractionSchedule` on the native
+single-thread executor
+(`lunco_luncosim_simulation::install_frame_schedule_executors`); the window
+adds `EguiPrimaryContextPass` (`lunco-luncosim-ui::frame_schedules`).
+Most of their systems are too short to repay worker dispatch. In the
+simulation World this frame work runs between bounded fixed-service slices, so
+it caps accelerated rates directly. When a change adds
 a long system to one of them, measure its frame cost there and keep heavy work
 in parallel queries or the owning async pool.
 
@@ -1437,9 +1446,9 @@ and full-range checks. For USD parent sharing, pair native
 first-read construction, retained memory and scene-edit invalidation. Fixture
 gains alone do not qualify Twin loading.
 Measure construction queue waits separately from compilation. The native host
-captures `ModelicaWorkerLimits` before worker launch; `preparation` and
-`live_execution` each allow up to six workers while reserving two reported CPU
-threads, and `document_execution` defaults to one owner. Confirm the effective
+captures `ModelicaWorkerLimits` before worker launch; `preparation` allows up
+to six workers and scene `live_execution` every host thread, each reserving two
+reported CPU threads, and `document_execution` defaults to one owner. Confirm the effective
 pool counts in the production log and retain sampled UI/API latency and peak
 process memory alongside readiness. Compare fresh isolated cold caches using
 the same exact scene, solver and override identities; concurrent Cargo or

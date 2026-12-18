@@ -1768,6 +1768,7 @@ pub(crate) fn render_status_bar_inner(
                                             .strong()
                                             .color(theme.tokens.error),
                                     )
+                                    .right_text(egui::Atom::grow())
                                     .truncate(),
                                 )
                                 .on_hover_text(&l.message)
@@ -1795,7 +1796,10 @@ pub(crate) fn render_status_bar_inner(
                             history_clicked = ui
                                 .add_sized(
                                     [notification_width, 18.0],
-                                    egui::Button::new(notification).frame(false).truncate(),
+                                    egui::Button::new(notification)
+                                        .right_text(egui::Atom::grow())
+                                        .frame(false)
+                                        .truncate(),
                                 )
                                 .on_hover_text(&l.message)
                                 .clicked();
@@ -1828,6 +1832,7 @@ pub(crate) fn render_status_bar_inner(
                                         )
                                         .weak(),
                                 )
+                                .right_text(egui::Atom::grow())
                                 .frame(false),
                             )
                             .clicked();

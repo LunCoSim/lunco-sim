@@ -142,7 +142,6 @@ impl Plugin for LunCoMobilityPlugin {
         // so scripts can react via `on_event` instead of polling distance().
         sensing::register_collision_event_bridge(app);
 
-        app.init_non_send::<soil_modelica::SoilModelicaCache>();
         app.init_scene_resource::<DynamicFixedBodies>()
             .init_scene_resource::<DifferentialSolverOrder>()
             .add_systems(

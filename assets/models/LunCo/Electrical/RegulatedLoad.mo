@@ -14,7 +14,9 @@ protected
 equation
   assert(voltage_off_v > 0.0 and voltage_on_v > voltage_off_v,
     "RegulatedLoad requires 0 < voltage_off_v < voltage_on_v");
-  assert(requested_power_w >= 0.0, "RegulatedLoad requires nonnegative input demand");
+  // A level check at every evaluated point. Its crossing is not a physical
+  // event, so it is not monitored as a zero crossing.
+  assert(noEvent(requested_power_w >= 0.0), "RegulatedLoad requires nonnegative input demand");
   // Latch at voltage crossings: disconnecting a load can rebound the bus
   // above the off threshold without reaching the distinct restart threshold.
   when {initial(), p.v <= voltage_off_v, p.v >= voltage_on_v} then

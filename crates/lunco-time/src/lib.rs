@@ -1181,8 +1181,8 @@ pub struct ClockProjectionSet;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SimulationAdmissionSet;
 
-/// Native owners settle their integration outcome here before participant
-/// dispatch and completed-interval sampling in `FixedLast`.
+/// Native owners settle their integration outcome here before verified-interval
+/// work in `FixedLast`: FMI dispatch and completed-interval sampling.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FixedCycleVerificationSet;
 

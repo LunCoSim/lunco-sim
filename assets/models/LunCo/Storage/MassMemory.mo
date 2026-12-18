@@ -24,7 +24,9 @@ model MassMemory
     offered_rate_bps=powered*write_rate_gbps*1.0e9,
     requested_rate_bps=powered*read_rate_gbps*1.0e9);
 equation
-  assert(write_rate_gbps >= 0.0 and read_rate_gbps >= 0.0,
+  // A level check at every evaluated point. Its crossing is not a physical
+  // event, so it is not monitored as a zero crossing.
+  assert(noEvent(write_rate_gbps >= 0.0 and read_rate_gbps >= 0.0),
     "MassMemory traffic requests must be nonnegative");
   assert(p_standby_w >= 0.0 and p_write_per_gbps >= 0.0 and p_read_per_gbps >= 0.0,
     "MassMemory power coefficients must be nonnegative");

@@ -434,7 +434,14 @@ impl Default for ModelicaWorkerLimits {
     fn default() -> Self {
         Self {
             preparation: WorkerThreadBudget::default(),
-            live_execution: WorkerThreadBudget::default(),
+            // Every due scene participant steps at one communication point
+            // while the simulation waits for the wave, so live owners use all
+            // spare host threads; affinity placement then rarely queues a
+            // costly session behind others on one lane.
+            live_execution: WorkerThreadBudget {
+                max_worker_threads: usize::MAX,
+                reserved_cpu_threads: 2,
+            },
             document_execution: WorkerThreadBudget {
                 max_worker_threads: 1,
                 reserved_cpu_threads: 2,
@@ -3241,22 +3248,38 @@ pub fn modelica_worker(
         let round_size = to_process.len();
         for (round_index, cmd) in to_process.into_iter().enumerate() {
             let is_step = matches!(&cmd, ModelicaCommand::Step { .. });
-            if is_step && early_start_admitted && round_index > 0 {
-                for _ in 0..MAX_COMMANDS_PER_ROUND {
-                    let Ok(arrived) = rx.try_recv() else { break };
-                    admit_worker_command(
-                        arrived,
-                        &mut compile_lane,
-                        &mut step_lane,
-                        &mut compiler,
-                        &mut compiler_order,
-                        &mut pending_source_root_installs,
-                        &mut latest_source_root_operations,
-                        &tx,
-                        &mut preparation_requests,
-                    );
-                }
-                if compile_lane.is_empty() && compiler_order.is_empty() {
+            // The host sends one wave's Steps one by one, so a round can begin
+            // before the wave has fully arrived. Until this command's receipt
+            // is ready, admit and start every Step that arrives, so no owner
+            // idles while another's ordered receipt is pending.
+            if is_step && early_start_admitted {
+                let entity = step_command_entity(&cmd);
+                loop {
+                    let mut disconnected = false;
+                    for _ in 0..MAX_COMMANDS_PER_ROUND {
+                        let arrived = match rx.try_recv() {
+                            Ok(arrived) => arrived,
+                            Err(crossbeam_channel::TryRecvError::Empty) => break,
+                            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                                disconnected = true;
+                                break;
+                            }
+                        };
+                        admit_worker_command(
+                            arrived,
+                            &mut compile_lane,
+                            &mut step_lane,
+                            &mut compiler,
+                            &mut compiler_order,
+                            &mut pending_source_root_installs,
+                            &mut latest_source_root_operations,
+                            &tx,
+                            &mut preparation_requests,
+                        );
+                    }
+                    if !compile_lane.is_empty() || !compiler_order.is_empty() {
+                        break;
+                    }
                     for command in &mut step_lane {
                         if step_command_entity(command)
                             .is_none_or(|entity| pending_entities.contains(&entity))
@@ -3269,6 +3292,13 @@ pub fn modelica_worker(
                             let _ = tx.send(ModelicaResult::worker_failure(error));
                             return;
                         }
+                    }
+                    if disconnected
+                        || entity
+                            .and_then(|entity| steppers.get(&entity))
+                            .is_none_or(|(_, _, stepper)| stepper.wait_receipt_or_command(&rx))
+                    {
+                        break;
                     }
                 }
             }
