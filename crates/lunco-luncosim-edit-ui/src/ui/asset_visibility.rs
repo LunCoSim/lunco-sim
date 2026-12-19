@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 /// Persisted browser-visibility prefs.
 #[derive(Resource, Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 pub struct AssetVisibilitySettings {
-    /// List scenes and scenarios under `tests/` in the asset browsers.
+    /// List scenes, scenarios and spawnables under `tests/` in the asset
+    /// browsers and the Spawn palette.
     pub show_test_assets: bool,
 }
 

@@ -90,6 +90,7 @@ impl ApiQueryProvider for SpawnCatalogProvider {
                     "entry_id": entry.id.clone(),
                     "name": entry.display_name.clone(),
                     "category": entry.category.clone(),
+                    "is_test": entry.is_test,
                     "origin": entry.origin.as_api_value(),
                     "description": match &entry.source {
                         SpawnSource::UsdFile { load_address: path, .. } => metadata
@@ -395,6 +396,10 @@ pub struct SpawnableEntry {
     pub origin: SpawnOrigin,
     /// Default transform applied at spawn (overridden by click position).
     pub default_transform: Transform,
+    /// The asset lives under a `tests/` folder
+    /// ([`lunco_assets_runtime::discovery::is_test_asset`]). It stays
+    /// spawnable by id; user palettes hide it unless test assets are shown.
+    pub is_test: bool,
 }
 
 /// How a spawnable entry is created.
@@ -1177,14 +1182,20 @@ pub fn entry_for(asset: &AssetFile, _meta: &SpawnMeta) -> SpawnableEntry {
             .map(|name| SpawnOrigin::Twin(name.to_string()))
             .unwrap_or(SpawnOrigin::BuiltIn),
         default_transform: Transform::default(),
+        is_test: lunco_assets_runtime::discovery::is_test_asset(&asset.rel),
     }
 }
 
-/// `habitat_fsh` → `Habitat Fsh`. Cheap presentable name from a file stem.
+/// `habitat_fsh` → `Habitat FSH`, `gnc` → `GNC`. Presentable name from a file
+/// stem or folder: each word is capitalized, and a word with no vowel is read
+/// as an acronym and upper-cased whole.
 fn title_case(stem: &str) -> String {
     stem.split(['_', '-'])
         .filter(|s| !s.is_empty())
         .map(|w| {
+            if !w.chars().any(|c| "aeiouyAEIOUY".contains(c)) {
+                return w.to_uppercase();
+            }
             let mut c = w.chars();
             match c.next() {
                 None => String::new(),
@@ -1283,6 +1294,7 @@ mod spawn_anchor_tests {
                 },
                 origin: SpawnOrigin::BuiltIn,
                 default_transform: Transform::default(),
+                is_test: false,
             },
             scene_root,
         });
@@ -1455,8 +1467,10 @@ mod tests {
 
     #[test]
     fn test_title_case() {
-        assert_eq!(title_case("habitat_fsh"), "Habitat Fsh");
+        assert_eq!(title_case("habitat_fsh"), "Habitat FSH");
         assert_eq!(title_case("solar_tower"), "Solar Tower");
+        assert_eq!(title_case("gnc"), "GNC");
+        assert_eq!(title_case("fly_by"), "Fly By");
     }
 
     #[test]
@@ -1513,6 +1527,7 @@ mod tests {
             },
             origin: SpawnOrigin::BuiltIn,
             default_transform: Transform::default(),
+            is_test: false,
         };
         assert!(c.add_unique(mk("a")));
         assert!(!c.add_unique(mk("a")));
@@ -1536,6 +1551,7 @@ mod tests {
                 SpawnOrigin::BuiltIn
             },
             default_transform: Transform::default(),
+            is_test: false,
         };
 
         assert!(c.add_unique(entry("vessels/rovers/rover.usda")));
@@ -1632,6 +1648,7 @@ mod tests {
                 },
                 origin: SpawnOrigin::Twin("summer-space-school".into()),
                 default_transform: Transform::from_xyz(1.0, 2.0, 3.0),
+                is_test: false,
             },
             SpawnableEntry {
                 id: "a-first".into(),
@@ -1643,6 +1660,7 @@ mod tests {
                 },
                 origin: SpawnOrigin::BuiltIn,
                 default_transform: Transform::default(),
+                is_test: false,
             },
         ] {
             catalog.add_unique(entry);
@@ -1770,6 +1788,7 @@ mod tests {
             },
             origin: SpawnOrigin::BuiltIn,
             default_transform: Transform::default(),
+            is_test: false,
         };
         c.add_unique(mk("a", "Rovers"));
         c.add_unique(mk("b", "Structures"));
