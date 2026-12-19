@@ -1,0 +1,266 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2451545.0
+    def PhysicsScene "Physics"
+    {
+        float physics:gravityMagnitude = 1.6200000047683716
+        vector3f physics:gravityDirection = (0.0, -1.0, 0.0)
+    }
+    def DistantLight "Sun"
+    {
+    }
+    def Sphere "Chain1Link0" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.125, 0.0, 1.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.08
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+    }
+    def PhysicsRevoluteJoint "Chain1Joint0" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body1 = </World/Chain1Link0>
+        point3f physics:localPos0 = (0.0, 0.0, 1.0)
+        point3f physics:localPos1 = (-0.125, 0.0, 0.0)
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 0.125
+        float drive:angular:physics:damping = 0.019999999552965164
+    }
+    def Sphere "Chain2Link0" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.125, 0.0, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.08
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+    }
+    def PhysicsRevoluteJoint "Chain2Joint0" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body1 = </World/Chain2Link0>
+        point3f physics:localPos0 = (0.0, 0.0, 2.0)
+        point3f physics:localPos1 = (-0.125, 0.0, 0.0)
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 0.5
+        float drive:angular:physics:damping = 0.07999999821186066
+    }
+    def Sphere "Chain2Link1" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.375, 0.0, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.08
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+    }
+    def PhysicsRevoluteJoint "Chain2Joint1" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/Chain2Link0>
+        rel physics:body1 = </World/Chain2Link1>
+        point3f physics:localPos0 = (0.125, 0.0, 0.0)
+        point3f physics:localPos1 = (-0.125, 0.0, 0.0)
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 0.125
+        float drive:angular:physics:damping = 0.019999999552965164
+    }
+    def Sphere "Chain7Link0" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.125, 0.0, 7.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.08
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+    }
+    def PhysicsRevoluteJoint "Chain7Joint0" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body1 = </World/Chain7Link0>
+        point3f physics:localPos0 = (0.0, 0.0, 7.0)
+        point3f physics:localPos1 = (-0.125, 0.0, 0.0)
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 6.125
+        float drive:angular:physics:damping = 0.9800000190734863
+    }
+    def Sphere "Chain7Link1" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.375, 0.0, 7.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.08
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+    }
+    def PhysicsRevoluteJoint "Chain7Joint1" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/Chain7Link0>
+        rel physics:body1 = </World/Chain7Link1>
+        point3f physics:localPos0 = (0.125, 0.0, 0.0)
+        point3f physics:localPos1 = (-0.125, 0.0, 0.0)
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 4.5
+        float drive:angular:physics:damping = 0.7200000286102295
+    }
+    def Sphere "Chain7Link2" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.625, 0.0, 7.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.08
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+    }
+    def PhysicsRevoluteJoint "Chain7Joint2" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/Chain7Link1>
+        rel physics:body1 = </World/Chain7Link2>
+        point3f physics:localPos0 = (0.125, 0.0, 0.0)
+        point3f physics:localPos1 = (-0.125, 0.0, 0.0)
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 3.125
+        float drive:angular:physics:damping = 0.5
+    }
+    def Sphere "Chain7Link3" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.875, 0.0, 7.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.08
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+    }
+    def PhysicsRevoluteJoint "Chain7Joint3" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/Chain7Link2>
+        rel physics:body1 = </World/Chain7Link3>
+        point3f physics:localPos0 = (0.125, 0.0, 0.0)
+        point3f physics:localPos1 = (-0.125, 0.0, 0.0)
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 2.0
+        float drive:angular:physics:damping = 0.3199999928474426
+    }
+    def Sphere "Chain7Link4" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (1.125, 0.0, 7.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.08
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+    }
+    def PhysicsRevoluteJoint "Chain7Joint4" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/Chain7Link3>
+        rel physics:body1 = </World/Chain7Link4>
+        point3f physics:localPos0 = (0.125, 0.0, 0.0)
+        point3f physics:localPos1 = (-0.125, 0.0, 0.0)
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 1.125
+        float drive:angular:physics:damping = 0.18000000715255737
+    }
+    def Sphere "Chain7Link5" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (1.375, 0.0, 7.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.08
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+    }
+    def PhysicsRevoluteJoint "Chain7Joint5" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/Chain7Link4>
+        rel physics:body1 = </World/Chain7Link5>
+        point3f physics:localPos0 = (0.125, 0.0, 0.0)
+        point3f physics:localPos1 = (-0.125, 0.0, 0.0)
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 0.5
+        float drive:angular:physics:damping = 0.07999999821186066
+    }
+    def Sphere "Chain7Link6" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (1.625, 0.0, 7.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double radius = 0.08
+        float physics:mass = 1.0
+        float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+    }
+    def PhysicsRevoluteJoint "Chain7Joint6" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        rel physics:body0 = </World/Chain7Link5>
+        rel physics:body1 = </World/Chain7Link6>
+        point3f physics:localPos0 = (0.125, 0.0, 0.0)
+        point3f physics:localPos1 = (-0.125, 0.0, 0.0)
+        uniform token physics:axis = "Z"
+        uniform token drive:angular:physics:type = "force"
+        float drive:angular:physics:targetPosition = 0.0
+        float drive:angular:physics:stiffness = 0.125
+        float drive:angular:physics:damping = 0.019999999552965164
+    }
+    def Scope "Observer" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/pendulum_reference.rhai@
+        custom double lunco:param:substeps = 8.0
+    }
+}
