@@ -1382,7 +1382,8 @@ current default.
   them with the simulation-owned `AdmitModelicaSourceRoots` command, because
   the registry lives in the World that owns the engine sync; a split window
   receives `SourceRootChanged` and `ModelicaSourceRootsRejected` from the
-  simulation through the presentation feed. The authoring engine mirrors
+  simulation through the presentation feed, and the status bar presents the
+  mirrored `SourceRootLoadStatus` the source-root host publishes. The authoring engine mirrors
   the worker-accepted parsed documents under a source-operation lease and
   reports terminal mirror failures. Do not add direct package reads or a
   second parser to the canvas path. UI readers use completed caches or a
