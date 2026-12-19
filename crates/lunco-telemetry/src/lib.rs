@@ -54,6 +54,9 @@
 //! See `docs/architecture/telemetry-subsystem.md`.
 
 mod api;
+mod jsonl;
+
+pub use jsonl::{BlackboxJsonlPlugin, BlackboxSettings};
 
 use bevy::prelude::*;
 use lunco_core::{AppSceneExt, Command, SceneOwned, SceneResource, on_command, register_commands};
@@ -897,6 +900,9 @@ impl Plugin for LunCoTelemetryPlugin {
                 }
             },
         );
+        // Opt-in lossless JSONL recording of black-box events (default off).
+        // Separate from the console summary so the two never interfere.
+        app.add_plugins(BlackboxJsonlPlugin);
         register_all_commands(app);
         // Engine health (FPS, frame time) as real telemetry channels — see
         // `spawn_engine_health_channels`.

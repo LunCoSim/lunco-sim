@@ -11160,6 +11160,7 @@ name = "lunco-telemetry"
 version = "0.6.0-dev"
 dependencies = [
  "bevy",
+ "chrono",
  "lunco-api",
  "lunco-api-core",
  "lunco-core",
@@ -11167,10 +11168,12 @@ dependencies = [
  "lunco-port-core",
  "lunco-settings",
  "lunco-signal",
+ "lunco-storage",
  "lunco-telemetry-core",
  "lunco-time",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
