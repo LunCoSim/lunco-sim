@@ -486,6 +486,7 @@
       ],
       "placement": {
         "mode": "window",
+        "region": "scene_viewport",
         "anchor": "top_right",
         "offset": [-12.0, 92.0],
         "width": 380.0,

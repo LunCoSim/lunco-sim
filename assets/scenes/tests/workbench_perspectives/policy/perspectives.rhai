@@ -18,7 +18,7 @@ fn assemble(facts) {
     if plot == () { return []; }
     let study = #{
         id: "power-study", title: "Power study", interaction: "editor",
-        description: "Compare power-system signals from this Twin in the central graph. Select channels in Telemetry and inspect exact current values in Ports.",
+        description: "Compare power-system signals from this Twin in the central graph. Select channels in Signals and inspect exact current values in Ports.",
         left: ["telemetry_browser"], right: ["port_inspector"], instances: [plot],
     };
     [study]

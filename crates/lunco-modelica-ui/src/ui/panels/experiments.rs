@@ -316,7 +316,7 @@ impl Panel for ExperimentsPanel {
                         );
                         ui.add_space(2.0);
                         ui.weak(
-                            "Pick variables in the Telemetry panel — they \
+                            "Pick variables in the Signals panel — they \
                              appear in the plot below the table.",
                         );
                     }
@@ -1547,8 +1547,8 @@ fn render_experiments_plot_inner(
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
                     ui.heading("Choose signals to compare");
-                    ui.label("Check channels in Telemetry, or open a Modelica model to inspect its results.");
-                    if ui.button("Browse telemetry").clicked() {
+                    ui.label("Check channels in Signals, or open a Modelica model to inspect its results.");
+                    if ui.button("Browse signals").clicked() {
                         ctx.trigger(lunco_workbench_core::commands::FocusPanel {
                             id: "telemetry_browser".to_owned(),
                         });
@@ -2133,17 +2133,17 @@ fn render_experiments_plot_inner(
             let (heading, guidance) = if runs_info.is_empty() {
                 (
                     "No simulation results yet",
-                    "Use Fast Run in the model toolbar to create results, or select live channels in Telemetry.",
+                    "Use Fast Run in the model toolbar to create results, or check live channels in Signals.",
                 )
             } else if variable_catalog.is_empty() {
                 (
                     "No result variables available",
-                    "Select live channels in Telemetry to add them to this plot.",
+                    "Check live channels in Signals to add them to this plot.",
                 )
             } else {
                 (
                     "Choose variables to plot",
-                    "Open Variables above, or select live channels in Telemetry.",
+                    "Open Variables above, or check live channels in Signals.",
                 )
             };
             ui.centered_and_justified(|ui| {
