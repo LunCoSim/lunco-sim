@@ -60,8 +60,60 @@ names; one that leaves the Twin (including through a symlink), names
 `.lunco/`, is missing, is over its limit or is not UTF-8 gives `ok: false`
 with an error that names the file.
 
+## Runtime field heatmaps
+
+A standalone scenario can display a small field without authoring grid meshes.
+Use `geojson::to_site` for a validated GeoJSON Polygon. For another body,
+supply a site-frame Polygon with the same closed rings of `[x, y, z]` points.
+
+```rhai
+import "lunco://scripting/lib/geojson.rhai" as geojson;
+import "lunco://scripting/lib/field_heatmap.rhai" as heat;
+
+// Once per field. Use the site plane at y = 0.25 m and a 50 m spacing.
+let field = geojson::to_site(geojson::features(text)[0].geometry);
+let grid = heat::grid(field, 50.0, 0.25);
+
+// On a new complete set of readings. Keep the receipt and legend together.
+let view = heat::frame(grid, samples, "Moisture (%)", 20, 40);
+let receipt = cmd("ReplaceRuntimeObjects", #{
+    doc_id: doc, group: "moisture", objects: view.objects
+});
+```
+
+`grid.centers` maps each cell key to its site position. The lattice starts at
+the site origin. Cell `x2_z-7` has its centre at (125, −325) m in the XZ plane at 50 m spacing.
+A centre must fall inside the outer ring and outside the holes. Rows use
+half-open spans, including the lower coordinate and excluding the upper.
+Tiles stay square at edges. Choose the elevation explicitly for flat ground.
+The library bounds each grid to 256 rows and 256 cells to keep both geometry
+and measurement markers within the scripting budget.
+
+Use the same keys in `samples`. Give each cell a finite value and a source,
+for example `samples[key] = #{value: 31.5, source: "measured"}`. Missing or
+invalid readings reject the frame before any replacement. Both sources use
+blue below the first threshold, teal from the first up to the second, and
+gold from the second onward. A raised white square marks a measurement.
+Modeled cells use `source: "modeled"` and have no square.
+
+Use the mounted scene's document ID and a dedicated group. Check the command
+result, resolving a pending receipt with `command_result(receipt.id)`.
+Publish `hint("moisture", view.legend)` only after a successful replacement.
+The named card follows guided HUD visibility. To retire the field, replace
+the same group with `objects: []` and call `clear_hint("moisture")` on success.
+The tiles use no colliders and leave the scene document unchanged.
+
 ## Verification
 
 `assets/scenarios/tests/file_formats.rhai` on
 `assets/scenes/tests/file_formats/` reads good and malformed GeoJSON, CSV and
 JSONL files and checks the conversions against reference values.
+
+For the heatmap, open the same Twin in a window with `OpenTwinAsset` using
+`lunco://scenes/tests/file_formats/twin.toml`. Once ready, run
+`RunScenarioAsset` with `source_asset` set to
+`lunco://scenarios/tests/field_heatmap.rhai`, `owner_twin_id` from
+`InspectWorkbench.twin_id`, `target` from `find_path("/FileFormats")` and
+`reload_policy` set to `"restart"`. Look for `FIELD HEATMAP: PASS`. The test
+reads the field boundary, checks live geometry, materials and legend, then
+replaces and clears the group.
