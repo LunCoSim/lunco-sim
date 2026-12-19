@@ -38,14 +38,20 @@ impl Panel for ModelicaWorkspacePanel {
             .resource::<lunco_theme::Theme>()
             .cloned()
             .unwrap_or_else(lunco_theme::Theme::default);
-        let has_model_view = ctx
+        // Model views live in each perspective's own dock. A model opened in
+        // another perspective is still the active document; offer to show it
+        // here rather than implying nothing is open.
+        let active_model = ctx
             .resource::<lunco_workspace::WorkspaceResource>()
             .and_then(|workspace| workspace.active_document)
-            .is_some_and(|document| {
+            .and_then(|document| {
                 ctx.resource::<crate::ui::document_context::ModelicaDocuments>()
-                    .is_some_and(|documents| documents.host(document).is_some())
+                    .and_then(|documents| documents.host(document))
+                    .map(|host| (document, host.document().origin().display_name()))
             });
+        let has_model_view = active_model.is_some();
 
+        let mut show_active = false;
         let mut create_model = false;
         let mut open_file = false;
         let mut open_welcome = false;
@@ -71,6 +77,21 @@ impl Panel for ModelicaWorkspacePanel {
                     .color(theme.tokens.text_subdued),
                 );
                 ui.add_space(theme.spacing.item_spacing * 2.0);
+                if let Some((_, name)) = &active_model {
+                    let label = format!("Show {name}");
+                    if lunco_workbench_widgets::action_row(
+                        ui,
+                        &[lunco_workbench_widgets::EmptyAction::new(
+                            &label,
+                            "Show the active model's view in this perspective",
+                        )],
+                    )
+                    .is_some()
+                    {
+                        show_active = true;
+                    }
+                    ui.add_space(theme.spacing.item_spacing);
+                }
                 match lunco_workbench_widgets::action_row(
                     ui,
                     &[
@@ -92,6 +113,18 @@ impl Panel for ModelicaWorkspacePanel {
             });
         });
 
+        if let Some((document, _)) = active_model.filter(|_| show_active) {
+            let tab = ctx.resource_scope::<crate::model_tabs::ModelTabs, _>(|_, tabs| {
+                tabs.any_for_doc(document)
+                    .unwrap_or_else(|| tabs.ensure_for(document, None))
+            });
+            if let Some(instance) = tab {
+                ctx.trigger(lunco_workbench_core::commands::OpenTab {
+                    kind: crate::ui::MODEL_VIEW_KIND.as_str().to_owned(),
+                    instance,
+                });
+            }
+        }
         if create_model {
             ctx.trigger(crate::ui::commands::CreateNewScratchModel::default());
         }
