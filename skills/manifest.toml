@@ -30,8 +30,8 @@ evidence = "skills/capability-discovery/SKILL.md"
 [[skills]]
 name = "use-asset-library"
 category = "authoring"
-primary_for = ["find or add an asset"]
-defer_to = ["validate-assets"]
+primary_for = ["find or add an asset", "map USD dependencies and affected Twins"]
+defer_to = ["author-usd-component", "validate-assets"]
 evidence = "skills/use-asset-library/SKILL.md"
 
 [[skills]]
