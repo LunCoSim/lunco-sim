@@ -487,7 +487,7 @@
       "placement": {
         "mode": "window",
         "anchor": "top_right",
-        "offset": [-12.0, 52.0],
+        "offset": [-12.0, 92.0],
         "width": 380.0,
         "height": 200.0
       }
