@@ -28,6 +28,13 @@ lunco-api = { path = "../lunco-api" }
 lunco-api-core = { path = "../lunco-api-core" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+# The JSONL black-box recorder persists through the shared storage abstraction
+# (its owner is this crate; the path lives under the user config directory).
+lunco-storage = { path = "../lunco-storage" }
+chrono = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true
