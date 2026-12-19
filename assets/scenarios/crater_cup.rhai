@@ -276,7 +276,6 @@ fn on_start(me, ctx) {
     this.goal = find_path("/World/Court/Goal/Trigger");
     this.start = find_path("/World/Court/TimingBeam");
     this.finish = find_path("/World/Court/Finish/Trigger");
-    hud_perspectives([]);
     if !is_unattended() {
         select_camera("overview",false);
         show_instruments(this);
