@@ -269,7 +269,9 @@ pub fn repaint_while_opening(
 
 /// Bind the tabs opened on a reserved identity to the document the engine
 /// installed, which is a resident document of the same file when it differs.
-/// A load nobody here requested (the engine's `OpenFile`) opens its tab.
+/// A load nobody here requested (the engine's `OpenFile`) shows the
+/// document's tab in the active perspective, creating it when the document
+/// has none; reopening a resident document focuses its existing tab.
 pub fn on_modelica_document_loaded(
     trigger: On<ModelicaDocumentLoaded>,
     mut openings: ResMut<DocumentOpenings>,
@@ -285,11 +287,14 @@ pub fn on_modelica_document_loaded(
     for (_, tab) in tabs.iter_mut_for_doc(requested) {
         tab.doc = document;
     }
-    if !requested_here && tabs.iter_mut_for_doc(document).next().is_none() {
-        let tab_id = tabs.ensure_for(document, None);
-        if let Some(tab) = tabs.get_mut(tab_id) {
-            tab.view_mode = crate::model_tabs_types::ModelViewMode::Canvas;
-        }
+    if !requested_here {
+        let tab_id = tabs.any_for_doc(document).unwrap_or_else(|| {
+            let tab_id = tabs.ensure_for(document, None);
+            if let Some(tab) = tabs.get_mut(tab_id) {
+                tab.view_mode = crate::model_tabs_types::ModelViewMode::Canvas;
+            }
+            tab_id
+        });
         commands.trigger(lunco_workbench_core::commands::OpenTab {
             kind: crate::ui::MODEL_VIEW_KIND.as_str().to_owned(),
             instance: tab_id,

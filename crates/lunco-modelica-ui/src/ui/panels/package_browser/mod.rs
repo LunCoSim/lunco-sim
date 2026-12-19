@@ -151,6 +151,7 @@ pub fn on_source_root_changed(
     canvas: Option<ResMut<crate::ui::panels::canvas_diagram::CanvasDiagramState>>,
 ) {
     if let Some(mut canvas) = canvas {
+        canvas.end_source_root_waits(&trigger.event().root);
         canvas.request_reproject_all();
         bevy::log::debug!(
             "[PackageBrowser] source root `{}` changed: reprojected open diagrams",
