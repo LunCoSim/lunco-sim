@@ -763,9 +763,14 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
         "Admitted simulation seconds derived from SimTick; excludes scheduler overstep while a causal barrier is held. Calling outside the simulation cycle raises a Rhai invocation error.",
     ),
     (
+        "utc",
+        "string | error",
+        "READ. Admitted simulation time as ISO 8601 UTC, derived from the mission clock and SimTick, so the same start time gives the same sequence on replay. Calling outside the simulation cycle raises a Rhai invocation error.",
+    ),
+    (
         "clock_snapshot",
         "map",
-        "READ. Snapshot of fixed, virtual, physics, mission, wall, clock-tree, transport, and co-simulation clocks, including active physics-hold reasons. `sim_tick` is the deterministic master; wall time is diagnostic-only.",
+        "READ. Snapshot of fixed, virtual, physics, mission, wall, clock-tree, transport, and co-simulation clocks, including active physics-hold reasons. `sim_tick` is the deterministic master; wall time is diagnostic-only. `epoch_jd` and `utc` give the simulation time in TDB and civil UTC.",
     ),
     (
         "execution_context",
