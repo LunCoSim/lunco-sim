@@ -480,6 +480,7 @@
       "template": "ui/twin_navigation.html",
       "stylesheet": "ui/twin_navigation.css",
       "interactive": true,
+      "gate": "interactive_scene_view",
       "draggable": true,
       "collections": [
         { "source": "tools", "container": "twin-navigation-tools", "template": "ui/twin_navigation_tool.html", "key": "id", "css": ["fill"] }
