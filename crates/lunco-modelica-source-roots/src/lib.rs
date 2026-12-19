@@ -51,6 +51,43 @@ pub enum LoadState {
     Failed(String),
 }
 
+/// Load phase of one source root, free of World-local data so presentation
+/// Worlds can receive it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceRootLoadPhase {
+    NotLoaded,
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+/// The load phase of every registered source root, published by the
+/// source-root host from [`SourceRootRegistry`] whenever the registry changes.
+/// The status bar presents it; a split window receives it as a mirrored
+/// resource.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceRootLoadStatus(pub std::collections::BTreeMap<String, SourceRootLoadPhase>);
+
+fn publish_source_root_load_status(
+    registry: Res<SourceRootRegistry>,
+    mut status: ResMut<SourceRootLoadStatus>,
+) {
+    let phases = registry
+        .roots
+        .iter()
+        .map(|(id, root)| {
+            let phase = match &root.state {
+                LoadState::NotLoaded => SourceRootLoadPhase::NotLoaded,
+                LoadState::Loading { .. } => SourceRootLoadPhase::Loading,
+                LoadState::Ready => SourceRootLoadPhase::Ready,
+                LoadState::Failed(error) => SourceRootLoadPhase::Failed(error.clone()),
+            };
+            (id.clone(), phase)
+        })
+        .collect();
+    status.set_if_neq(SourceRootLoadStatus(phases));
+}
+
 /// How to actually fetch + install the source for one root.
 ///
 /// The source-root loader matches on this enum to pick the correct strategy.
@@ -806,9 +843,14 @@ impl Plugin for ModelicaSourceRootsPlugin {
         app.init_resource::<PendingSourceRootUnloads>();
         app.init_resource::<PendingSourceRootReloads>();
         app.init_resource::<resources::ResourceContextHandle>();
+        app.init_resource::<SourceRootLoadStatus>();
         app.add_systems(
             Update,
-            resources::publish_resource_context.run_if(resource_changed::<SourceRootRegistry>),
+            (
+                resources::publish_resource_context,
+                publish_source_root_load_status,
+            )
+                .run_if(resource_changed::<SourceRootRegistry>),
         );
         app.add_observer(register_open_document_source_root);
         app.add_observer(refresh_document_source_roots);
@@ -1444,9 +1486,8 @@ pub fn ensure_loaded(
         started: Instant::now(),
     };
     entry.operation_id = operation_id;
-    // Status-bar feedback is projected from this `Loading` state by the reactive
-    // UI observer `ui::core_observers::mirror_source_roots_to_status_bus`. Core
-    // sets the state; it no longer touches the status bus.
+    // Status-bar feedback is presented from this `Loading` state through the
+    // published `SourceRootLoadStatus`; core sets the state only.
     true
 }
 
