@@ -111,6 +111,9 @@ The windowed apps that embed the API bridge (`luncosim`, `lunica`, and anything 
   the scene is a path inside the Twin, otherwise its `[usd] default_scene`. A scene
   that does not exist, or a Twin without a default scene, exits with an error.
 
+Setting `LUNCOSIM_BIN`, `LUNCO_ASSET_ROOT` and previewing a change from a branch or
+worktree: [`luncosim-onboarding`](../luncosim-onboarding/SKILL.md#from-checkout-to-review-the-terminal-workflow).
+
 Use production `luncosim` for scene-test and visual evidence. Use
 `luncosim-server` (or `luncosim --no-ui`) for numeric/headless evidence only;
 headless runs cannot prove screenshots, rendering, or visual acceptance. Keep
