@@ -151,11 +151,28 @@ pub fn on_source_root_changed(
     canvas: Option<ResMut<crate::ui::panels::canvas_diagram::CanvasDiagramState>>,
 ) {
     if let Some(mut canvas) = canvas {
+        canvas.end_source_root_waits(&trigger.event().root);
         canvas.request_reproject_all();
         bevy::log::debug!(
             "[PackageBrowser] source root `{}` changed: reprojected open diagrams",
             trigger.event().root
         );
+    }
+}
+
+/// Show a refused source-root admission on the diagrams that wait for it.
+pub fn on_source_roots_rejected(
+    trigger: On<lunco_modelica_api::source_roots::ModelicaSourceRootsRejected>,
+    canvas: Option<ResMut<crate::ui::panels::canvas_diagram::CanvasDiagramState>>,
+) {
+    let rejected = trigger.event();
+    bevy::log::error!(
+        "[CanvasDiagram] source dependencies rejected for {:?}: {}",
+        rejected.doc,
+        rejected.error
+    );
+    if let Some(mut canvas) = canvas {
+        canvas.reject_source_root_wait(rejected.doc, rejected.generation, &rejected.error);
     }
 }
 

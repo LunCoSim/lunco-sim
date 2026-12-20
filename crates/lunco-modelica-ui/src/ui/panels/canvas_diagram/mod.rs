@@ -468,6 +468,42 @@ impl CanvasDiagramState {
         }
     }
 
+    /// End every source-root wait that includes `root`, which has loaded or
+    /// failed. The wait's status entry ends with it, whether or not its tab is
+    /// painted; the next projection of that tab reads the root's new state.
+    pub fn end_source_root_waits(&mut self, root: &str) {
+        for st in self.per_tab.values_mut() {
+            if st
+                .projection_wait
+                .as_ref()
+                .is_some_and(|wait| wait.roots.iter().any(|waiting| waiting == root))
+            {
+                st.projection_wait = None;
+            }
+        }
+    }
+
+    /// End every source-root wait of `doc` at `generation` with `error`.
+    pub fn reject_source_root_wait(
+        &mut self,
+        doc: lunco_doc::DocumentId,
+        generation: u64,
+        error: &str,
+    ) {
+        for st in self.per_tab.values_mut() {
+            if st
+                .projection_wait
+                .as_ref()
+                .is_some_and(|wait| wait.doc == doc && wait.generation == generation)
+            {
+                st.projection_wait = None;
+                st.projection_error = Some(format!(
+                    "Modelica source dependencies could not be admitted: {error}"
+                ));
+            }
+        }
+    }
+
     /// Document-scoped lookup. Resolves to the first tab viewing
     /// `doc`, or the shared fallback when `doc` is `None` /
     /// no tab has been opened yet. Non-render callers (event

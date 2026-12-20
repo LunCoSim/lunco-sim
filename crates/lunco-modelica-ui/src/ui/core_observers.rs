@@ -177,55 +177,50 @@ pub fn drain_notices_to_status_bus(
     }
 }
 
-/// Reactive UI: project source-root load-state transitions into the status bar
-/// — progress while `Loading`, a completion entry on `Ready`/`Failed`. The
-/// source-root host sets the registry state; this adapter only presents it.
+/// Reactive UI: project source-root load-phase transitions into the status bar
+/// — progress while loading, a completion entry on ready or failed. The
+/// source-root host publishes `SourceRootLoadStatus`; this adapter presents it
+/// in whichever World shows the status bar.
 pub fn mirror_source_roots_to_status_bus(
-    registry: Option<Res<lunco_modelica_source_roots::SourceRootRegistry>>,
+    status: Option<Res<lunco_modelica_source_roots::SourceRootLoadStatus>>,
     bus: Option<ResMut<StatusBus>>,
-    mut last: Local<std::collections::HashMap<String, u8>>,
+    mut last: Local<
+        std::collections::HashMap<String, lunco_modelica_source_roots::SourceRootLoadPhase>,
+    >,
 ) {
-    use lunco_modelica_source_roots::{LoadState, STATUS_BUS_SOURCE};
-    let (Some(registry), Some(mut bus)) = (registry, bus) else {
+    use lunco_modelica_source_roots::{STATUS_BUS_SOURCE, SourceRootLoadPhase};
+    let (Some(status), Some(mut bus)) = (status, bus) else {
         return;
     };
-    let present = registry
-        .roots
-        .keys()
-        .cloned()
-        .collect::<std::collections::HashSet<_>>();
-    last.retain(|id, _| present.contains(id));
-    let mut roots = registry.roots.iter().collect::<Vec<_>>();
-    roots.sort_unstable_by(|left, right| left.0.cmp(right.0));
+    if !status.is_changed() {
+        return;
+    }
+    last.retain(|id, _| status.0.contains_key(id));
     let mut loading = Vec::new();
-    for (id, root) in roots {
-        let disc = match &root.state {
-            LoadState::NotLoaded => 0u8,
-            LoadState::Loading { .. } => 1,
-            LoadState::Ready => 2,
-            LoadState::Failed(_) => 3,
-        };
-        if last.get(id) == Some(&disc) {
+    for (id, phase) in &status.0 {
+        if *phase == SourceRootLoadPhase::Loading {
+            loading.push(id.as_str());
+        }
+        if last.get(id) == Some(phase) {
             continue;
         }
-        match &root.state {
-            LoadState::NotLoaded => {}
-            LoadState::Loading { .. } => {
-                loading.push(id.as_str());
+        match phase {
+            SourceRootLoadPhase::NotLoaded => {}
+            SourceRootLoadPhase::Loading => {
                 bus.push(
                     STATUS_BUS_SOURCE,
                     StatusLevel::Info,
                     format!("Loading library `{id}`"),
                 );
             }
-            LoadState::Ready => {
+            SourceRootLoadPhase::Ready => {
                 bus.push(
                     STATUS_BUS_SOURCE,
                     StatusLevel::Info,
                     format!("Library `{id}` ready"),
                 );
             }
-            LoadState::Failed(msg) => {
+            SourceRootLoadPhase::Failed(msg) => {
                 bus.push(
                     STATUS_BUS_SOURCE,
                     StatusLevel::Warn,
@@ -233,7 +228,7 @@ pub fn mirror_source_roots_to_status_bus(
                 );
             }
         }
-        last.insert(id.clone(), disc);
+        last.insert(id.clone(), phase.clone());
     }
     if loading.is_empty() {
         bus.remove_progress(STATUS_BUS_SOURCE);

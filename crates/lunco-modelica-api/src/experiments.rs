@@ -9,9 +9,9 @@
 
 use bevy::prelude::*;
 use lunco_api::executor::finish_command_result;
-use lunco_core::{DeferredCommandAppExt, PendingApiRequest};
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{ActiveCommandId, Command, on_command, register_commands};
+use lunco_core::{DeferredCommandAppExt, PendingApiRequest};
 use lunco_doc::DocumentId;
 use lunco_hooks::HookValue;
 
@@ -218,7 +218,7 @@ fn dispatch_experiment(
                 "experiment requires a current strict Modelica source snapshot".to_owned()
             })?;
             let dependency_roots =
-                lunco_modelica_ast::source_dependencies::required_source_roots(&ast);
+                lunco_modelica_source_roots::compile_dependency_roots(document, &ast);
             (
                 source,
                 filename,

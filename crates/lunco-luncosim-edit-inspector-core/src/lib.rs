@@ -178,9 +178,12 @@ pub fn populate_inspector_view(world: &mut World) {
             .find(|((entity, _), _)| *entity == selected)
             .map(|((_, _), label)| label)
     });
-    let joint = if let Some(entity) = selected {
+    // Ports live in the World that owns the simulation. Without a registry
+    // here the Inspector shows no joint readout; a port without a sample
+    // reads as `None` rather than an invented angle.
+    let registry = world.get_resource::<PortRegistry>().cloned();
+    let joint = if let (Some(entity), Some(registry)) = (selected, registry) {
         if let Some(holder) = joint_angle_holder(world, entity) {
-            let registry = world.resource::<PortRegistry>().clone();
             let measured = registry.read_output_port(world, holder, JOINT_ANGLE_PORT);
             let commanded = registry.read_input_port(world, holder, JOINT_ANGLE_PORT);
             let mut cq = world.query::<&lunco_cosim_core::SimConnection>();

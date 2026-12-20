@@ -461,7 +461,7 @@ failed compilation, terminal Apply rejection and scene retirement. The
 `test_ui_review_followup.py` driver checks shader failures/file collisions and
 actual scenario-apply acknowledgements, then requires clean rapid process exits.
 Source Viewer must permit copying while rejecting typing. Test authored controls
-with Tab, Enter/Space and the Controls menu, including disabled, hidden and
+with Tab, Enter/Space and the View → HUD controls menu, including disabled, hidden and
 retired targets; these share the pointer callback's exact lease.
 
 Shortcut validation includes Record, Apply, Unbind and Restore default. Restore

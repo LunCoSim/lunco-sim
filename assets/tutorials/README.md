@@ -149,7 +149,8 @@ target/debug/luncosim test \
 Rhai, catalog metadata, or authored USD should use the already-built binary
 where possible.
 
-The Navigation lesson introduces View, Build, Analyze, Editor and Lunica. These
-are task layouts assembled by the application Rhai policy. Twins may ship
+The Navigation lesson introduces View, Analyze, Build, Editor, Systems and
+Lunica in title-bar order. These are task layouts assembled by the application
+Rhai policy. Twins may ship
 additional layouts through `workbench.perspectives.twin`; see
 [the authored perspective tutorial](../../docs/tutorials/05-twin-perspectives.md).

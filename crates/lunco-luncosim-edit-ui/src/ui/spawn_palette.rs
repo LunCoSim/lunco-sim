@@ -100,6 +100,11 @@ fn spawn_palette_content(
     // snapshot on every Builder frame. Entry rows are borrowed only when their
     // category is expanded.
     let metadata = ctx.resource::<AssetMetaStore>();
+    // Test fixtures stay spawnable by id; the palette lists them only when the
+    // user shows test assets, like the other asset browsers.
+    let show_test_assets = ctx
+        .resource::<crate::ui::asset_visibility::AssetVisibilitySettings>()
+        .is_some_and(|settings| settings.show_test_assets);
     let mut shown_any = false;
     if let Some(catalog) = ctx.resource::<SpawnCatalog>() {
         if panel.catalog_revision != Some(catalog.revision()) {
@@ -109,10 +114,11 @@ fn spawn_palette_content(
         for (category, entry_indices) in catalog.category_groups() {
             let matches = |entry_index: &usize| {
                 catalog.entry_at(*entry_index).is_some_and(|entry| {
-                    search.is_empty()
-                        || format!("{category} {} {}", entry.display_name, entry.id)
-                            .to_lowercase()
-                            .contains(&search)
+                    (show_test_assets || !entry.is_test)
+                        && (search.is_empty()
+                            || format!("{category} {} {}", entry.display_name, entry.id)
+                                .to_lowercase()
+                                .contains(&search))
                 })
             };
             if !entry_indices.iter().any(matches) {

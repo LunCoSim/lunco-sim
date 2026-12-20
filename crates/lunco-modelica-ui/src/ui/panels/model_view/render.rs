@@ -18,6 +18,7 @@ use crate::ui::panels::code_editor::{CodeEditorPanel, EditorBufferState};
 use lunco_doc::CompileState;
 use lunco_doc_bevy::DocumentDiagnostics;
 use lunco_modelica_runner::resolve_setup_bounds;
+use lunco_workbench_widgets::UiIcon;
 
 pub struct ModelViewPanel {
     code: CodeEditorPanel,
@@ -298,7 +299,7 @@ impl InstancePanel for ModelViewPanel {
                             egui::RichText::new(if generated_document {
                                 "Generated from the composed USD network — changes come from the Rhai synthesis policy."
                             } else {
-                                "Read-only library model — edits won't stick. Duplicate it to your workspace to make changes."
+                                "Library model — edits won't stick. Duplicate it to your workspace to make changes."
                             })
                             .color(theme.tokens.warning)
                         );
@@ -512,27 +513,80 @@ fn render_unified_toolbar(
     let mut restart_clicked = false;
     let mut new_view_mode = view_mode;
 
-    ui.horizontal_wrapped(|ui| {
+    // One toolbar row. When the panel is narrower than the labelled row last
+    // measured, the labelled buttons drop their text and keep their icon and
+    // tooltip; a compact row that still does not fit wraps.
+    let full_width_id = ui.id().with("model_toolbar_full_width");
+    let full_width = ui.data(|data| data.get_temp::<f32>(full_width_id));
+    let compact = full_width.is_some_and(|width| ui.available_width() < width);
+    let labelled = |ui: &mut egui::Ui, icon: UiIcon, label: &str, tooltip: &str| {
+        if compact {
+            lunco_workbench_widgets::icon_button(ui, icon, tooltip)
+        } else {
+            lunco_workbench_widgets::icon_text_button(ui, icon, label, tooltip)
+        }
+    };
+    let view_toggle =
+        |ui: &mut egui::Ui, mode: ModelViewMode, icon: UiIcon, label: &str, tooltip: &str| {
+            let selected = view_mode == mode;
+            if compact {
+                lunco_workbench_widgets::selectable_icon_button(ui, selected, icon, tooltip)
+            } else {
+                lunco_workbench_widgets::selectable_icon_text_button(
+                    ui, selected, icon, label, tooltip,
+                )
+            }
+        };
+
+    let toolbar_row = |ui: &mut egui::Ui| {
         // Capture the rect spanning the four view-mode toggles so
         // the help-tour overlay can spotlight the exact strip instead
         // of the whole panel.
-        let r_text = ui
-            .selectable_label(view_mode == ModelViewMode::Text, "Text")
-            .on_hover_text("Text — edit the Modelica source code");
-        if r_text.clicked() { new_view_mode = ModelViewMode::Text; }
-        let r_canvas = ui
-            .selectable_label(view_mode == ModelViewMode::Canvas, "Diagram")
-            .on_hover_text("Diagram — wire components on the connection canvas");
-        if r_canvas.clicked() { new_view_mode = ModelViewMode::Canvas; }
-        let r_icon = ui
-            .selectable_label(view_mode == ModelViewMode::Icon, "Icon")
-            .on_hover_text("Icon — draw the model's icon-layer graphics");
-        if r_icon.clicked() { new_view_mode = ModelViewMode::Icon; }
-        let r_docs = ui
-            .selectable_label(view_mode == ModelViewMode::Docs, "Docs")
-            .on_hover_text("Docs — view the model's documentation");
-        if r_docs.clicked() { new_view_mode = ModelViewMode::Docs; }
-        let toggles_rect = r_text.rect.union(r_docs.rect).union(r_canvas.rect).union(r_icon.rect);
+        let r_text = view_toggle(
+            ui,
+            ModelViewMode::Text,
+            UiIcon::Text,
+            "Text",
+            "Text — edit the Modelica source code",
+        );
+        if r_text.clicked() {
+            new_view_mode = ModelViewMode::Text;
+        }
+        let r_canvas = view_toggle(
+            ui,
+            ModelViewMode::Canvas,
+            UiIcon::Diagram,
+            "Diagram",
+            "Diagram — wire components on the connection canvas",
+        );
+        if r_canvas.clicked() {
+            new_view_mode = ModelViewMode::Canvas;
+        }
+        let r_icon = view_toggle(
+            ui,
+            ModelViewMode::Icon,
+            UiIcon::Symbol,
+            "Icon",
+            "Icon — draw the model's icon-layer graphics",
+        );
+        if r_icon.clicked() {
+            new_view_mode = ModelViewMode::Icon;
+        }
+        let r_docs = view_toggle(
+            ui,
+            ModelViewMode::Docs,
+            UiIcon::Document,
+            "Docs",
+            "Docs — view the model's documentation",
+        );
+        if r_docs.clicked() {
+            new_view_mode = ModelViewMode::Docs;
+        }
+        let toggles_rect = r_text
+            .rect
+            .union(r_docs.rect)
+            .union(r_canvas.rect)
+            .union(r_icon.rect);
         ctx.resource_scope::<lunco_workbench_core::presentation::HelpAnchors, _>(|_ctx, a| {
             a.set_static("model_view.view_toggles", toggles_rect);
         });
@@ -550,10 +604,13 @@ fn render_unified_toolbar(
             // did nothing. Use an explicit click-sensing Label so the chip
             // is actually a button: left-click opens the Diagnostics panel
             // (where the full error text lives), right-click dismisses.
+            let resp =
+                lunco_workbench_widgets::icon_label(ui, UiIcon::Error, "Error", tokens.error);
             let resp = ui
-                .add(
-                    egui::Label::new(egui::RichText::new("Error").color(tokens.error))
-                        .sense(egui::Sense::click()),
+                .interact(
+                    resp.rect,
+                    resp.id.with("open_diagnostics"),
+                    egui::Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(format!(
@@ -572,27 +629,57 @@ fn render_unified_toolbar(
             // Show the live count so several concurrent Fast Runs are
             // visible at a glance (e.g. "3 running · 2 queued").
             let mut pill = format!("{runner_running} running");
-            if let Some(t) = experiment_run_t { pill.push_str(&format!(" · t={t:.2}s")); }
-            if runner_queued > 0 { pill.push_str(&format!(" · {runner_queued} queued")); }
-            ui.colored_label(tokens.warning, pill).on_hover_text(
+            if let Some(t) = experiment_run_t {
+                pill.push_str(&format!(" · t={t:.2}s"));
+            }
+            if runner_queued > 0 {
+                pill.push_str(&format!(" · {runner_queued} queued"));
+            }
+            lunco_workbench_widgets::icon_label(ui, UiIcon::Forward, &pill, tokens.warning).on_hover_text(
                 format!("Fast Run in progress — {runner_running} executing, {runner_queued} queued (background simulation)")
             );
         } else if realtime_active {
-            ui.colored_label(tokens.warning, "Running…").on_hover_text("Realtime simulation stepping");
+            lunco_workbench_widgets::icon_label(ui, UiIcon::Play, "Running…", tokens.warning)
+                .on_hover_text("Realtime simulation stepping");
         } else {
-            match compile_state {
-                CompileState::Compiling => { ui.colored_label(tokens.warning, "Compiling").on_hover_text("Compiling — building the model"); }
-                CompileState::Ready => { ui.colored_label(tokens.success, "Ready").on_hover_text("Ready — model compiled successfully"); }
-                CompileState::Error => { ui.colored_label(tokens.error, "Error").on_hover_text("Error — compilation failed"); }
-                CompileState::Idle => { ui.colored_label(tokens.text_subdued, "Idle").on_hover_text("Idle — model not compiled yet"); }
-            }
+            let (icon, label, color, hint) = match compile_state {
+                CompileState::Compiling => (
+                    UiIcon::Refresh,
+                    "Compiling",
+                    tokens.warning,
+                    "Compiling — building the model",
+                ),
+                CompileState::Ready => (
+                    UiIcon::Check,
+                    "Ready",
+                    tokens.success,
+                    "Ready — model compiled successfully",
+                ),
+                CompileState::Error => (
+                    UiIcon::Error,
+                    "Error",
+                    tokens.error,
+                    "Error — compilation failed",
+                ),
+                CompileState::Idle => (
+                    UiIcon::Pending,
+                    "Idle",
+                    tokens.text_subdued,
+                    "Idle — model not compiled yet",
+                ),
+            };
+            lunco_workbench_widgets::icon_label(ui, icon, label, color).on_hover_text(hint);
         }
 
         if let Some((can_undo, can_redo, undo_n, redo_n)) = undo_redo {
             ui.separator();
             undo_clicked = ui
                 .add_enabled_ui(can_undo, |ui| {
-                    lunco_workbench_widgets::icon_button(ui, lunco_workbench_widgets::UiIcon::Back, "Undo")
+                    lunco_workbench_widgets::icon_button(
+                        ui,
+                        lunco_workbench_widgets::UiIcon::Back,
+                        "Undo",
+                    )
                 })
                 .inner
                 .on_hover_text(format!("Undo ({undo_n})"))
@@ -600,7 +687,11 @@ fn render_unified_toolbar(
                 .clicked();
             redo_clicked = ui
                 .add_enabled_ui(can_redo, |ui| {
-                    lunco_workbench_widgets::icon_button(ui, lunco_workbench_widgets::UiIcon::Forward, "Redo")
+                    lunco_workbench_widgets::icon_button(
+                        ui,
+                        lunco_workbench_widgets::UiIcon::Forward,
+                        "Redo",
+                    )
                 })
                 .inner
                 .on_hover_text(format!("Redo ({redo_n})"))
@@ -608,8 +699,7 @@ fn render_unified_toolbar(
                 .clicked();
         }
 
-    });
-    ui.horizontal_wrapped(|ui| {
+        ui.separator();
         let compile_busy_hint = if matches!(compile_state, CompileState::Compiling) {
             "Compiling — wait for the current build to finish"
         } else {
@@ -620,8 +710,15 @@ fn render_unified_toolbar(
         // happened. Each hint names its siblings so a single hover teaches
         // the three-way split: build vs live-run vs batch-run.
         let r_compile = ui
-            .add_enabled(!matches!(compile_state, CompileState::Compiling) && !runner_busy, egui::Button::new("Compile"))
-            .on_hover_text("Compile — build & check the model only. It does NOT run.\nRun = watch it live    Fast Run = plots, no watching")
+            .add_enabled_ui(!matches!(compile_state, CompileState::Compiling) && !runner_busy, |ui| {
+                labelled(
+                    ui,
+                    UiIcon::Build,
+                    "Compile",
+                    "Compile — build & check the model only. It does NOT run.\nRun = watch it live    Fast Run = plots, no watching",
+                )
+            })
+            .inner
             .on_disabled_hover_text(compile_busy_hint);
         compile_clicked = r_compile.clicked();
 
@@ -660,12 +757,13 @@ fn render_unified_toolbar(
             .on_disabled_hover_text("Compiling — wait for the current build to finish");
         run_pause_clicked = r_run.clicked();
 
-        graphs_clicked = ui
-            .button("Graphs")
-            .on_hover_text(
-                "Open this model's results and live signals in a resizable bottom dock. Choose Variables and Runs in the plot.",
-            )
-            .clicked();
+        graphs_clicked = labelled(
+            ui,
+            UiIcon::Chart,
+            "Graphs",
+            "Open this model's results and live signals in a resizable bottom dock. Choose Variables and Runs in the plot.",
+        )
+        .clicked();
 
         // ⏩ Fast Run — batch to completion in the background → an Experiment
         // with plots. Not blocked by an in-flight run (extra runs queue
@@ -675,16 +773,15 @@ fn render_unified_toolbar(
             .add_enabled_ui(
                 !matches!(compile_state, CompileState::Compiling),
                 |ui| {
-                    lunco_workbench_widgets::icon_text_button(
+                    labelled(
                         ui,
-                        lunco_workbench_widgets::UiIcon::Forward,
+                        UiIcon::Forward,
                         "Fast Run",
-                        "Run to completion and collect plots",
+                        "Fast Run — simulate to completion in the background and make an Experiment with plots.\nNo live 3D view — use Run live for the 3D view.",
                     )
                 },
             )
             .inner
-            .on_hover_text("Fast Run — simulate to completion in the background and make an Experiment with plots.\nNo live 3D view — use Run live for the 3D view.")
             .on_disabled_hover_text("Compiling — wait for the current build to finish");
         fast_run_clicked = r_fast.clicked();
         // Publish a combined anchor over the three execution verbs
@@ -717,19 +814,36 @@ fn render_unified_toolbar(
                 )
                 .clicked();
             }
-            ui.label(egui::RichText::new(format!("t={:.3}s", t_now)).monospace().weak());
+            ui.label(
+                egui::RichText::new(format!("t={:.3}s", t_now))
+                    .monospace()
+                    .weak(),
+            );
         }
 
         if view_mode == ModelViewMode::Canvas && !is_read_only {
             ui.separator();
-            auto_arrange_clicked = ui.button("▦").on_hover_text("Auto-arrange diagram layout").clicked();
+            auto_arrange_clicked = lunco_workbench_widgets::icon_button(
+                ui,
+                UiIcon::Arrange,
+                "Auto-arrange diagram layout",
+            )
+            .clicked();
         }
 
         if is_read_only {
             ui.separator();
-            duplicate_clicked = ui.button("Duplicate").on_hover_text("Duplicate as editable draft").clicked();
+            duplicate_clicked =
+                labelled(ui, UiIcon::Copy, "Duplicate", "Duplicate as editable draft").clicked();
         }
-    });
+    };
+    if compact {
+        ui.horizontal_wrapped(toolbar_row);
+    } else {
+        // An unwrapped row reports the full width its labelled buttons need.
+        let row_width = ui.horizontal(toolbar_row).response.rect.width();
+        ui.data_mut(|data| data.insert_temp(full_width_id, row_width));
+    }
 
     if dismiss_error {
         let _ = ctx.resource_scope::<DocumentDiagnostics, _>(|_, diagnostics| {

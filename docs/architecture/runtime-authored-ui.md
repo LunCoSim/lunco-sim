@@ -804,7 +804,7 @@ source limits (128 rows, 32 fields a row, 2048 characters a value, 256 KiB in
 all) is rejected: the rows already shown stay and a `data-rejected` diagnostic
 names the source until it is published within its limits. Rows are kept by
 key, so republishing updates cells in place and keeps focus. Every row is a
-control: Tab, the pointer and the Controls menu focus it, Up and Down move
+control: Tab, the pointer and the View → HUD controls menu focus it, Up and Down move
 between rows, the focused row scrolls into view, and Enter, Space or a press
 emits `row_action` with the row's `key` and the `table` id. The body scrolls
 with the wheel. The stylesheet lays out the table (`flex-direction: column` and
@@ -1471,12 +1471,14 @@ Authored press controls join the shared Bevy TabGroup/TabIndex navigation path.
 Enter and Space invoke the same current callback lease as primary pointer
 presses, with visibility and disabled-state admission. AccessibilityNode labels
 come from descendant authored text or `tag:aria_label`; `tag:aria_description`
-adds context to repeated row actions and their Controls menu labels; the runtime does not
+adds context to repeated row actions and their View → HUD controls menu labels; the runtime does not
 invent a label from a callback identity. Focus has a theme-owned visible outline.
 Scene-owned catalog entries retain exact entity generations and retire on scene
-teardown. Hidden controls are withdrawn from the Controls menu.
+teardown. Hidden controls are withdrawn from the View → HUD controls menu. The
+menu groups buttons under their HUD's authored title (its id when untitled),
+lists disabled buttons as unavailable, and names the Tab/Enter/Space keys.
 
-Pointer, keyboard, Controls menu and native assistive clicks all dispatch the
+Pointer, keyboard, View → HUD controls menu and native assistive clicks all dispatch the
 same `ActivateControl` admission observer. It checks the current exact entity,
 surface ancestry, visibility and disabled state at delivery. Reparenting outside
 an interactive surface or removing callbacks retires the menu entry, native node
@@ -1495,7 +1497,7 @@ Windowless recordings can run the same surface systems without an egui camera.
 The workbench enables egui's maintained AccessKit integration; the GUI host
 also enables Bevy's Unix platform adapter (`accesskit_unix`). Its adapter owns
 the platform tree while egui is active; Bevy and egui trees are not merged by
-that adapter. The Controls menu therefore exposes the same labelled runtime
+that adapter. The View → HUD controls menu therefore exposes the same labelled runtime
 controls through the workbench's accessible keyboard surface as well as their
 native HUD presentation. The workbench forwards platform action requests to
 egui's public RawInput event API while egui owns the tree. The native adapter

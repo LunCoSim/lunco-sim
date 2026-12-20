@@ -248,25 +248,30 @@ impl SemanticDiagram {
             egui::Stroke::new(if selected { 2.0 } else { 1.0 }, theme.select_stroke),
             egui::StrokeKind::Inside,
         );
-        painter.text(
-            rect.min + egui::vec2(10.0, 8.0),
-            egui::Align2::LEFT_TOP,
-            path,
-            egui::FontId::proportional(15.0),
-            theme.node_label,
-        );
+        // The card's text and insets are sized for a card at the reveal
+        // size and scale with the card as the component grows on screen.
+        let scale = rect.width().min(rect.height()) / REVEAL_SIZE;
+        lunco_canvas::CanvasText::new(path, 15.0, egui::FontFamily::Proportional, theme.node_label)
+            .max_width(rect.width() - 20.0 * scale)
+            .paint(
+                &painter,
+                scale,
+                rect.min + egui::vec2(10.0, 8.0) * scale,
+                egui::Align2::LEFT_TOP,
+            );
         let inner = egui::Rect::from_min_max(
-            rect.min + egui::vec2(14.0, 34.0),
-            rect.max - egui::vec2(14.0, 14.0),
+            rect.min + egui::vec2(14.0, 34.0) * scale,
+            rect.max - egui::vec2(14.0, 14.0) * scale,
         );
         if let Some(message) = &self.diagnostic {
-            painter.text(
-                inner.min,
-                egui::Align2::LEFT_TOP,
-                message,
-                egui::FontId::proportional(14.0),
+            lunco_canvas::CanvasText::new(
+                message.as_str(),
+                14.0,
+                egui::FontFamily::Proportional,
                 theme.warning_stroke,
-            );
+            )
+            .max_width(inner.width())
+            .paint(&painter, scale, inner.min, egui::Align2::LEFT_TOP);
         } else if !self.scene.nodes().any(|(_, n)| {
             n.data
                 .downcast_ref::<IconNodeData>()

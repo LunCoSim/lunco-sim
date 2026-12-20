@@ -502,7 +502,7 @@ You'll use these constantly (the complete table is in
 |---|---|
 | `cmd(name, #{params})` | **WRITE** — fire any command by name (spawn, possess, set input…). Returns `#{ id, ok, data, error }`. |
 | `query(name, #{params})` | **READ** — call a read-only query provider (Raycast, Nearest, GroundHeight, `CausalTrace`…). Successful data is returned directly; no-data is `()`; failures return `#{ok:false,error}`. |
-| `query("ListSpawnCatalog", #{})` | **READ** — discover the authoritative `entry_id`, name, category, default transform, source, and `origin` (`builtin` or named `twin`) for assets accepted by `cmd("SpawnEntity", ...)`. |
+| `query("ListSpawnCatalog", #{})` | **READ** — discover the authoritative `entry_id`, name, category, `is_test` (under a `tests/` folder; hidden from the Spawn palette unless test assets are shown), default transform, source, and `origin` (`builtin` or named `twin`) for assets accepted by `cmd("SpawnEntity", ...)`. |
 | `query("ValidateTwin", #{path: "/work/rover-twin", policy: "warn"})` | **READ** — admit Twin-wide namespace and loadable-scene preparation; poll with only the returned `operation_id`, consume `ready.report` or terminal `failed.diagnostic`. Collisions default to warnings; `policy: "error"` fails them. |
 | `asset_source_relative_uri(document, relative)` | **READ** — resolve a safe document-relative asset while preserving its stable source identity (`twin://…`, `lunco://…`); URI algebra only, with no filesystem read. |
 | `get(id, "Comp.field")` / `set(id, "Comp.field", v)` | reflected component read/write (vectors → `[x,y,z]`); scalar co-simulation names use the canonical `PortRegistry` surface. |

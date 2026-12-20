@@ -15,7 +15,7 @@
 //!
 //! Rows are kept by key, so a republication updates cells in place and keeps
 //! keyboard focus. Every row is a control: it takes focus from Tab, the
-//! pointer and the Controls menu, Up and Down move between rows, the focused
+//! pointer and the View → HUD controls menu, Up and Down move between rows, the focused
 //! row scrolls into view, and Enter, Space or a press emits `row_action` with
 //! the row's `key` and the table id. Classes for the stylesheet: `table-header`,
 //! `table-heading`, `table-body`, `table-row` (with `table-row-odd` on every

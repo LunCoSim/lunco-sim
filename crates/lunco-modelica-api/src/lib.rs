@@ -15,6 +15,7 @@ pub mod experiments;
 pub mod load;
 pub mod run;
 pub mod run_control;
+pub mod source_roots;
 pub mod untitled;
 
 use bevy::prelude::*;
@@ -79,6 +80,7 @@ impl Plugin for ModelicaApiQueriesPlugin {
         if !app.is_plugin_added::<untitled::UntitledModelCommandsPlugin>() {
             app.add_plugins(untitled::UntitledModelCommandsPlugin);
             app.add_plugins(load::ModelicaLoadPlugin);
+            app.add_plugins(source_roots::ModelicaSourceRootCommandsPlugin);
         }
         // Idempotent init: `LunCoApiPlugin::ApiQueryRegistryPlugin`
         // installs this resource too, but plugin ordering is not
