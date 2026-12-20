@@ -2738,7 +2738,34 @@ fn process_usd_sim_prim_read(
                 reader.rel_target(&h, "physics:body0")?,
             ))
         };
-        if let (Some((body_a, frame)), Some((body_b, frame_b))) =
+        // A hinge that is absent or inactive never becomes a joint, so the
+        // coupling would hold the scene's physics admission forever.
+        let missing = [&hinges.0, &hinges.1]
+            .into_iter()
+            .filter(|hinge| {
+                !hinge
+                    .as_deref()
+                    .and_then(|path| SdfPath::new(path).ok())
+                    .is_some_and(|path| {
+                        reader.has_prim(&path) && reader.is_active(&path) == Ok(true)
+                    })
+            })
+            .map(|hinge| hinge.as_deref().unwrap_or("<unauthored>"))
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            let message = format!(
+                "gear joint {} couples hinges that are not active prims: {}; coupling ignored",
+                prim_path.path,
+                missing.join(", ")
+            );
+            push_usd_sim_diagnostic(
+                diagnostics,
+                &prim_path.path,
+                "gear-joint-hinges",
+                message.clone(),
+            );
+            warn!("USD {message}");
+        } else if let (Some((body_a, frame)), Some((body_b, frame_b))) =
             (geared(&hinges.0), geared(&hinges.1))
         {
             if frame != frame_b {

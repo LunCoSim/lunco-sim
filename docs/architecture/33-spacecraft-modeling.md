@@ -180,6 +180,8 @@ joint, so this is a Rust **soft holonomic coupling**.
   a PD torque enforcing `θ_a + θ_b → rest_sum`, equal on
   each rocker, `−2τ` reaction on the chassis (momentum-conserving). Idle unless a
   `DifferentialCoupling` exists, so it's free for every other vehicle.
+  A gear joint whose hinge is absent or inactive is reported as `gear-joint-hinges`
+  and couples nothing.
 - **Scalar drive math** is unit-tested; hinge coordinates share the native
   signed `atan2` owner with joint motors and co-simulation.
 - **Verified live** on `differential_rig.usda` — a fixed base, a front-heavy

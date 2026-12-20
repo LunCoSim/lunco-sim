@@ -166,6 +166,11 @@ def Xform "BatteryMountsVisual" (
         {
             bool physics:jointEnabled = false
         }
+        over "Differential" (
+            active = false
+        )
+        {
+        }
     }
     def Camera "VisualCamera" (
         prepend references = @lunco://components/cameras/visual_review_camera.usda@</VisualReviewCamera>

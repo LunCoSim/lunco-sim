@@ -1578,14 +1578,16 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
                     continue;
                 }
             };
-        let scene_id = world
-            .resource::<AssetServer>()
-            .load::<UsdStageAsset>(source_path)
-            .id();
         // A preview of the presented scene's own document shows the stage the
         // World that owns the scene keeps current; this World does not edit it
         // a second time.
-        if !active_twin_document && mounted == Some(scene_id) && !scope.admits_scene() {
+        let presented = mounted.is_some()
+            && mounted
+                == world
+                    .resource::<AssetServer>()
+                    .get_handle::<UsdStageAsset>(source_path.clone())
+                    .map(|handle| handle.id());
+        if !active_twin_document && presented && !scope.admits_scene() {
             continue;
         }
 
@@ -1626,6 +1628,12 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
             // below; replaying a view op into the persistent Twin overlay would
             // incorrectly make presentation durable.
         }
+        // The loader captures the document input when it starts, so the stage is
+        // requested only after the input above has an owner.
+        let scene_id = world
+            .resource::<AssetServer>()
+            .load::<UsdStageAsset>(source_path)
+            .id();
 
         // A pending transient presentation edit may be the first post-mount
         // change. Open the canonical stage only when there is an actual delta
@@ -4609,7 +4617,10 @@ fn ensure_reference_layers_for_projection(
                     world.get_non_send_mut::<lunco_usd_bevy_stage::canonical::CanonicalStages>()
                     && let Some(stage) = stages.get_mut(scene_id)
                 {
-                    stage.record_missing_dependency(missing);
+                    stage.record_missing_dependency(missing.clone());
+                }
+                if let Some(mut log) = world.get_resource_mut::<crate::StageEditLog>() {
+                    log.record_missing(scene_id, missing);
                 }
                 continue;
             }
@@ -4639,6 +4650,9 @@ fn ensure_reference_layers_for_projection(
     }
     if extra.is_empty() {
         return true;
+    }
+    if let Some(mut log) = world.get_resource_mut::<crate::StageEditLog>() {
+        log.record_layers(scene_id, &extra);
     }
     let Some(mut stages) =
         world.get_non_send_mut::<lunco_usd_bevy_stage::canonical::CanonicalStages>()

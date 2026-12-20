@@ -888,19 +888,16 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             // SetEnvironmentLight runs in the simulation, which owns the
             // lighting document its persistent edits change. Its live part
             // (sun, fill, exposure, ambient, bloom) is presentation: the
-            // window applies the same update to the lights it draws.
+            // window applies the same update to the lights it draws, once it
+            // has projected them.
             lunco_luncosim_runtime::forward_event_projection_to_presentation::<
                 lunco_environment::SetEnvironmentLight,
                 lunco_environment::SetEnvironmentLight,
             >(
                 app,
                 |command, _| Some(command.clone()),
-                |world, command| match world
-                    .run_system_cached_with(lunco_environment::update_environment_light, command)
-                {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(message)) => warn!("[window] SetEnvironmentLight: {message}"),
-                    Err(error) => warn!("[window] SetEnvironmentLight: {error}"),
+                |world, command| {
+                    world.resource_mut::<WindowLightUpdates>().0.push(command);
                 },
             );
             // The window loads a Twin's theme and scene catalog entries
@@ -928,6 +925,12 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 app,
                 lunco_terrain_surface::TerrainVisualSource::of,
                 lunco_terrain_surface::TerrainVisualSource::apply,
+            );
+            // ...and the runtime imagery draped on terrains and prims.
+            lunco_luncosim_runtime::mirror_component_to_presentation(
+                app,
+                lunco_terrain_surface::imagery::MirroredTerrainImagery::of,
+                lunco_terrain_surface::imagery::MirroredTerrainImagery::apply,
             );
             // ...and scatters the rocks the simulation scattered.
             lunco_luncosim_runtime::mirror_component_to_presentation(
@@ -1070,6 +1073,39 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     >(app);
 }
 
+/// Light updates the simulation received, in order. One that writes the
+/// scene's lights waits until the window has projected them; the scene's
+/// teardown retires it.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Resource, Default)]
+struct WindowLightUpdates(Vec<lunco_environment::SetEnvironmentLight>);
+
+#[cfg(not(target_family = "wasm"))]
+impl lunco_core::SceneResource for WindowLightUpdates {}
+
+#[cfg(not(target_family = "wasm"))]
+fn apply_window_light_updates(world: &mut World) {
+    let settled = match world.run_system_cached(lunco_environment::scene_lighting_settled) {
+        Ok(settled) => settled,
+        Err(error) => {
+            warn!("[window] SetEnvironmentLight: {error}");
+            false
+        }
+    };
+    let ready: Vec<_> = world
+        .resource_mut::<WindowLightUpdates>()
+        .0
+        .extract_if(.., |update| settled || !update.updates_scene_lights())
+        .collect();
+    for command in ready {
+        match world.run_system_cached_with(lunco_environment::update_environment_light, command) {
+            Ok(Ok(_)) => {}
+            Ok(Err(message)) => warn!("[window] SetEnvironmentLight: {message}"),
+            Err(error) => warn!("[window] SetEnvironmentLight: {error}"),
+        }
+    }
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn build_split_window_app(
     render_profile: LunCoSimRenderProfile,
@@ -1095,6 +1131,14 @@ fn build_split_window_app(
     // The renderer follows the active Twin's settings the simulation mirrors.
     crate::render_settings::register(&mut app);
     lunco_luncosim_runtime::add_presentation(&mut app, link);
+    {
+        use lunco_core::AppSceneExt;
+        app.init_scene_resource::<WindowLightUpdates>().add_systems(
+            Update,
+            apply_window_light_updates
+                .run_if(|updates: Res<WindowLightUpdates>| !updates.0.is_empty()),
+        );
+    }
     // The window samples authored `timeSamples` animation itself; bodies keep
     // the poses the simulation snapshot mirrors.
     app.add_plugins((

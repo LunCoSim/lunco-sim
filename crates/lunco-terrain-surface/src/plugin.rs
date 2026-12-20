@@ -270,6 +270,9 @@ impl Plugin for TerrainSurfaceVisualizationPlugin {
             app.add_plugins(lunco_core_runtime::AsyncWorkAdmissionPlugin);
         }
         app.register_type::<crate::stream_viz::TerrainVisualFocus>();
+        if !app.is_plugin_added::<crate::imagery_prim::PrimImageryPlugin>() {
+            app.add_plugins(crate::imagery_prim::PrimImageryPlugin);
+        }
         if !app.is_plugin_added::<TerrainFramePosePlugin>() {
             app.add_plugins(TerrainFramePosePlugin);
         }

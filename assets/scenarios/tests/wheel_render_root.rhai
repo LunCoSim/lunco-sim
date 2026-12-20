@@ -19,7 +19,7 @@ fn relative(a,b) {
       a[3]*b[3]+a[0]*b[0]+a[1]*b[1]+a[2]*b[2]]
 }
 fn on_start(me,ctx) {
-    this.time=0.0;this.done=false;this.phase="motion";this.checks=[];
+    this.time=0.0;this.done=false;this.phase="motion";this.checks=[];this.spin=0.0;
     this.preflight=preflight::create([INVALID]);
     for kind in ["RoverPhysical","RoverRaycast"] {drive(find_path(ROOT+"/"+kind),1.0,0.0);}
 }
@@ -56,6 +56,9 @@ fn on_tick(me,ctx) {
         this.done=true;
         report_verdict(this.checks,"WHEEL RENDER ROOT","WHEEL_RENDER_ROOT");return;
     }
+    // The mesh shows the spin published at the end of the previous tick.
+    let published_spin=this.spin;
+    this.spin=get(find_path(ROOT+"/RoverRaycast/Suspension_FL/Wheel_FL"),"WheelRaycast.spin_angle");
     if this.time<1.0 {return;}
     let checks=[];
     for kind in ["RoverPhysical","RoverRaycast"] {
@@ -67,7 +70,7 @@ fn on_tick(me,ctx) {
         checks.push(t_true(get(wheel,"Visibility").to_string().contains("Hidden"),
             kind+": analytic proxy stays hidden"));
         if kind=="RoverRaycast" {
-            let spin=get(wheel,"WheelRaycast.spin_angle");
+            let spin=published_spin;
             let q=relative(world_rotation(wheel),world_rotation(visual));
             checks.push(t_true(abs(get(wheel,"WheelRaycast.spin_velocity"))>0.1,
                 "raycast drivetrain produces measured shaft motion"));

@@ -75,6 +75,7 @@ def Xform "RockerBogieAntennaVisual" (
         over "HingeR" (active = false) { }
         over "BogieHingeL" (active = false) { }
         over "BogieHingeR" (active = false) { }
+        over "Differential" (active = false) { }
 
         # This hardware composition review leaves the shared antenna in its
         # passive no-target default.

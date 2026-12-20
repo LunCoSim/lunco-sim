@@ -28,8 +28,8 @@ mod scene_runtime;
 mod stage_replay;
 mod twin_projection;
 pub use stage_replay::{
-    StageEditLog, UsdStageChangeProjectionSet, UsdStageReplayPlugin, replace_stage,
-    replay_stage_op, replays_without_document,
+    StageEditLog, StageEdits, UsdStageChangeProjectionSet, UsdStageReplayPlugin,
+    admit_stage_edit_layers, replace_stage, replay_stage_op, replays_without_document,
 };
 pub use twin_projection::DocumentProjectionScope;
 

@@ -472,7 +472,10 @@ the stage that moves it.
    - Stage edits. USD documents stay in the simulation World, which applies
      every committed edit to its own canonical stage. Each op the Twin
      projection applies incrementally is appended to `StageEditLog` when that
-     resource exists; `install_presentation_feed` installs it. Each update
+     resource exists; `install_presentation_feed` installs it. The reference
+     layers the stage admitted for those ops are logged with them, and the
+     presentation stage admits the same layers before it replays an op. Each
+     update
      the feed takes the followed stage's ops. When every op satisfies
      `replays_without_document`, they cross in order as `StageOps`, and the
      presentation World applies them with `replay_stage_op`, the op-to-stage
@@ -786,7 +789,10 @@ the stage that moves it.
       `SceneTimeSelectionPlugin` runs only in the simulation. From that
       `CelestialTime` the window places the scene with
       `CelestialScenePlugin`, lights it with `EnvironmentLightingPlugin` and
-      `AuthoredSunPlugin`, and keeps its camera tracks. Site physics binding,
+      `AuthoredSunPlugin`, and keeps its camera tracks. A `SetEnvironmentLight`
+      forwarded from the simulation is applied in order; one that writes the
+      scene's lights waits in `WindowLightUpdates` until the window has
+      projected them, and scene teardown retires it. Site physics binding,
       gravity and sampling stay in `CelestialPlugin` and `EnvironmentPlugin`.
       `mirror_component_to_presentation` sends a World-portable projection of
       a component to the presentation entity with the same `GlobalEntityId`,
@@ -796,7 +802,7 @@ the stage that moves it.
       component mirror the window
       receives each terrain's `TerrainVisualSource` (the surface oracle and
       its visual settings) and streams its own tiles without a second DEM
-      build, the projected `UsdBillboard` and `ScreenConstantMarker`, and
+      build, each draped entity's runtime imagery, the projected `UsdBillboard` and `ScreenConstantMarker`, and
       each scripted entity's document binding. `mirror_scripts_to_presentation`
       sends the script documents and their diagnostics, so the Behaviour
       Editor presents them and runs or saves a draft with routed commands.

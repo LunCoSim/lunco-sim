@@ -543,7 +543,7 @@ impl TwinProjectionWake {
 /// it is a host wiring error, returned for the caller to report rather than a
 /// panic that closes both Worlds.
 pub fn wake_twin_projection(world: &mut World) -> Result<(), String> {
-    let mut wake = world
+    let wake = world
         .get_resource_mut::<TwinProjectionWake>()
         .ok_or_else(|| {
             "this World mounts USD previews but has no TwinProjectionWake; \

@@ -224,20 +224,22 @@ pub fn build_primitive_mesh(
             width,
             length,
             axis,
-        } => {
-            // The generated plane is local XZ with a +Y normal. UsdGeomPlane
-            // defines X-axis width along Z and length along Y, so account for
-            // that axis-specific dimension mapping before the shared transform
-            // rotates the normal onto the authored axis.
-            let (mesh_width, mesh_length) = axis.plane_local_dimensions(width, length);
-            Some(
-                Plane3d::default()
-                    .mesh()
-                    .size(mesh_width as f32, mesh_length as f32)
-                    .into(),
-            )
-        }
+        } => Some(build_plane_mesh(width, length, axis)),
     }
+}
+
+/// Build the visual mesh of a `UsdGeomPlane`, which has no tessellation.
+///
+/// The generated plane is local XZ with a +Y normal. UsdGeomPlane
+/// defines X-axis width along Z and length along Y, so account for
+/// that axis-specific dimension mapping before the shared transform
+/// rotates the normal onto the authored axis.
+pub fn build_plane_mesh(width: f64, length: f64, axis: lunco_usd_bevy_scene::UsdGeomAxis) -> Mesh {
+    let (mesh_width, mesh_length) = axis.plane_local_dimensions(width, length);
+    Plane3d::default()
+        .mesh()
+        .size(mesh_width as f32, mesh_length as f32)
+        .into()
 }
 
 /// Rebuild built-in USD primitive meshes when the user changes Graphics quality.

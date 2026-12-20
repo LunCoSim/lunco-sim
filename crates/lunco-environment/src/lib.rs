@@ -653,6 +653,55 @@ pub struct EnvironmentLightTargets {
     pub earthshine: Option<Entity>,
 }
 
+impl SetEnvironmentLight {
+    /// Whether this update writes the scene's Sun or earthshine light.
+    pub fn updates_scene_lights(&self) -> bool {
+        self.updates_sun() || self.earthshine_color.is_some()
+    }
+
+    fn updates_sun_direction(&self) -> bool {
+        self.sun_yaw.is_some() || self.sun_pitch.is_some()
+    }
+
+    fn updates_shadow_range(&self) -> bool {
+        self.shadow_first_cascade_bound.is_some() || self.shadow_max_distance.is_some()
+    }
+
+    fn updates_sun(&self) -> bool {
+        self.updates_sun_direction()
+            || self.updates_shadow_range()
+            || self.illuminance.is_some()
+            || self.shadow_maps_enabled.is_some()
+            || self.sun_color.is_some()
+    }
+}
+
+/// Whether the mounted scene's lighting can be updated: its Sun source is
+/// classified, and a Sun it mounts has a direction to re-aim.
+pub fn scene_lighting_settled(
+    scene_mount: Option<Res<lunco_core::SceneMountState>>,
+    directions: Option<Res<EnvironmentDirections>>,
+    classifications: Query<&CelestialSourceClassification>,
+    targets: Query<&DirectionTargetId>,
+    mounted_lights: solar::MountedDirectionalLights,
+) -> bool {
+    let Some(source) = scene_mount
+        .as_deref()
+        .and_then(|mount| mount.active_root())
+        .and_then(|root| classifications.get(root).ok())
+    else {
+        return false;
+    };
+    source.has_source
+        || targets
+            .iter()
+            .any(|target| target.as_str() == SUN_DIRECTION_SOURCE)
+        || (mounted_lights.sun().is_ok()
+            && directions
+                .as_deref()
+                .is_some_and(|directions| directions.get_named(SUN_DIRECTION_SOURCE).is_some()))
+}
+
 /// Validate the entire request before applying a live update or returning its document targets.
 pub fn update_environment_light(
     In(cmd): In<SetEnvironmentLight>,
@@ -690,14 +739,9 @@ pub fn update_environment_light(
         Without<lunco_render::EditorPreviewCamera>,
     >,
 ) -> Result<EnvironmentLightTargets, String> {
-    let direction_requested = cmd.sun_yaw.is_some() || cmd.sun_pitch.is_some();
-    let range_requested =
-        cmd.shadow_first_cascade_bound.is_some() || cmd.shadow_max_distance.is_some();
-    let sun_requested = direction_requested
-        || range_requested
-        || cmd.illuminance.is_some()
-        || cmd.shadow_maps_enabled.is_some()
-        || cmd.sun_color.is_some();
+    let direction_requested = cmd.updates_sun_direction();
+    let range_requested = cmd.updates_shadow_range();
+    let sun_requested = cmd.updates_sun();
     if [cmd.sun_pitch, cmd.sun_yaw, cmd.exposure_ev100]
         .into_iter()
         .flatten()

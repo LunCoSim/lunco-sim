@@ -320,16 +320,16 @@ scopes; verify both before claiming full system coverage.
 
 Generated USD unit diagrams place connected causal branches together, route
 high fan-out outputs on shared trunks with target taps, and group boundary
-inputs shared across members on labeled buses. Single-target boundary inputs
-remain short stubs labeled with the receiving input beside their members. Each member and
-connector-domain group is named, repeated causal chains have outlined groups,
-and member captions identify their native Modelica types. The unit header reports member, physical
-connection, signal-link, and external-input counts. These are Modelica diagram
+inputs shared across members on labeled buses. A boundary input with one target
+is drawn and named once, at the network boundary; the receiving member does not
+repeat it. Each member and connector-domain group is named, and repeated causal
+chains have outlined groups. These are Modelica diagram
 annotations; inspect the generated declarations and `connect()` equations for
 the authoritative bindings and physical topology.
 When changing boundary-input graphics, run the authored production scene
 `assets/scenes/tests/generated_boundary_graphics.usda`. It checks that two
-inputs on one receiver each draw one caption and retain their solved bindings.
+inputs on one receiver each draw one boundary caption and retain their solved
+bindings.
 
 **In `luncosim`, switch to the Modelica view before plotting/screenshotting.**
 The compile/run/experiment *commands and query providers work regardless* (they're

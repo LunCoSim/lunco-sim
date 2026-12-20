@@ -1,8 +1,9 @@
 //! Runtime imagery shown on a chosen prim instead of a DEM terrain.
 //!
 //! [`crate::imagery::SetTerrainImagery`] with a `target` drapes the product on
-//! that prim's mesh: a flat field plane, or any authored ground whose texture
-//! coordinates are a planar map of its footprint. The site anchor places it.
+//! that prim: a flat field plane, or any authored ground mesh whose texture
+//! coordinates are a planar map of its footprint. The geometry comes from the
+//! composed stage and the site anchor places it.
 //! Each texel of the drape covers the part of the mesh its UV square covers,
 //! so the mesh's own texture coordinates define the footprint. A least-squares
 //! affine fit from UV to site position recovers that map, and it must reproduce
@@ -23,6 +24,11 @@ use lunco_celestial::{CelestialBodyRegistry, Geodetic, LocalTangentFrame, body_f
 use lunco_celestial_spatial_core::SurfacePoseQuery;
 use lunco_geotiff::{GeoRaster, SampleFilter};
 use lunco_materials::{ParamValue, ShaderLook, ShaderTexture, TextureLayer};
+use lunco_usd_bevy_mesh::{build_plane_mesh, build_usd_mesh};
+use lunco_usd_bevy_scene::{ShapeDims, UsdPrimPath, read_shape_dims};
+use lunco_usd_bevy_stage::canonical::{CanonicalStages, ComposedReadRequirement};
+use lunco_usd_bevy_stage::{UsdRead, UsdStageAsset};
+use openusd::sdf::Path as SdfPath;
 
 use crate::imagery::TerrainImagery;
 
@@ -76,14 +82,15 @@ impl PrimPlacement {
     }
 }
 
-/// The ECS facts a prim target is placed from.
+/// The scene facts a prim target is placed from. Its geometry is read from the
+/// composed stage, because only a presentation World holds render meshes.
 #[derive(SystemParam)]
 pub(crate) struct PrimTargets<'w, 's> {
-    meshes: Query<
+    prims: Query<
         'w,
         's,
         (
-            Option<&'static Mesh3d>,
+            &'static UsdPrimPath,
             Option<&'static Children>,
             &'static GlobalTransform,
         ),
@@ -91,48 +98,96 @@ pub(crate) struct PrimTargets<'w, 's> {
     looks: Query<'w, 's, (), With<ShaderLook>>,
     poses: SurfacePoseQuery<'w, 's>,
     bodies: Option<Res<'w, CelestialBodyRegistry>>,
-    mesh_assets: Option<Res<'w, Assets<Mesh>>>,
+    stages: Option<NonSend<'w, CanonicalStages>>,
+    stage_assets: Option<Res<'w, Assets<UsdStageAsset>>>,
 }
 
+/// USD geometry types whose surface carries a mesh.
+const MESHED_TYPES: [&str; 7] = [
+    "Mesh", "Plane", "Cube", "Sphere", "Cylinder", "Cone", "Capsule",
+];
+
 impl PrimTargets<'_, '_> {
-    /// The entity carrying `target`'s mesh — the target itself, or its one
-    /// child holding the generated primitive mesh — with its placement.
-    pub(crate) fn resolve(&self, target: Entity) -> Result<(Entity, PrimPlacement), String> {
-        let Ok((mesh, children, _)) = self.meshes.get(target) else {
-            return Err(format!("target {target} is not a placed scene entity"));
+    /// The geometry type of `prim` and, for a type whose texture coordinates
+    /// can map a footprint, its mesh. `None` for a prim without geometry.
+    fn geometry(&self, prim: &UsdPrimPath) -> Result<Option<(String, Option<Mesh>)>, String> {
+        let stage = prim.stage_handle.id();
+        let (Some(stages), Some(asset)) = (
+            self.stages.as_deref(),
+            self.stage_assets
+                .as_deref()
+                .and_then(|assets| assets.get(stage)),
+        ) else {
+            return Err(format!("the stage of {} is not loaded", prim.path));
         };
-        let entity = if mesh.is_some() {
-            target
-        } else {
-            let meshed: Vec<Entity> = children
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|child| matches!(self.meshes.get(*child), Ok((Some(_), _, _))))
-                .collect();
-            match meshed.as_slice() {
-                [child] => *child,
-                [] => return Err(format!("target {target} has no mesh")),
-                _ => {
-                    return Err(format!(
-                        "target {target} has several child meshes; name the one to drape"
-                    ));
+        let path = SdfPath::new(&prim.path).map_err(|error| error.to_string())?;
+        let (reader, _) =
+            stages.reader_for_composed_query(stage, asset, ComposedReadRequirement::Native);
+        let Some(kind) = reader
+            .type_name(&path)
+            .filter(|kind| MESHED_TYPES.contains(&kind.as_str()))
+        else {
+            return Ok(None);
+        };
+        let mesh = match kind.as_str() {
+            "Mesh" => build_usd_mesh(&reader, &path),
+            "Plane" => match read_shape_dims(&reader, &path, &kind) {
+                Some(ShapeDims::Plane {
+                    width,
+                    length,
+                    axis,
+                }) => Some(build_plane_mesh(width, length, axis)),
+                _ => None,
+            },
+            _ => None,
+        };
+        Ok(Some((kind, mesh)))
+    }
+
+    /// The entity carrying `target`'s geometry — the target itself, or its one
+    /// child with geometry — with its placement.
+    pub(crate) fn resolve(&self, target: Entity) -> Result<(Entity, PrimPlacement), String> {
+        let Ok((prim, children, _)) = self.prims.get(target) else {
+            return Err(format!("target {target} is not a placed scene prim"));
+        };
+        let (entity, (kind, mesh)) = match self.geometry(prim)? {
+            Some(geometry) => (target, geometry),
+            None => {
+                let mut meshed = Vec::new();
+                for child in children.into_iter().flatten().copied() {
+                    if let Ok((prim, _, _)) = self.prims.get(child)
+                        && let Some(geometry) = self.geometry(prim)?
+                    {
+                        meshed.push((child, geometry));
+                    }
+                }
+                match meshed.len() {
+                    0 => return Err(format!("target {} has no mesh", prim.path)),
+                    1 => meshed.remove(0),
+                    _ => {
+                        return Err(format!(
+                            "target {} has several child meshes; name the one to drape",
+                            prim.path
+                        ));
+                    }
                 }
             }
         };
         if self.looks.get(entity).is_err() {
             return Err(format!(
-                "target {entity} has no shader material to carry the overlay"
+                "target {} has no shader material to carry the overlay",
+                prim.path
             ));
         }
-        let Ok((Some(handle), _, global)) = self.meshes.get(entity) else {
-            return Err(format!("target {entity} has no mesh"));
+        let mesh = mesh.ok_or_else(|| {
+            format!(
+                "target {} is a {kind} whose texture coordinates do not map a footprint; drape a Plane or a Mesh",
+                prim.path
+            )
+        })?;
+        let Ok((_, _, global)) = self.prims.get(entity) else {
+            return Err(format!("target {entity} is not a placed scene prim"));
         };
-        let mesh = self
-            .mesh_assets
-            .as_deref()
-            .and_then(|assets| assets.get(&handle.0))
-            .ok_or_else(|| format!("target {entity}'s mesh is not loaded yet"))?;
         let pose = self
             .poses
             .site_pose(entity)
@@ -145,7 +200,7 @@ impl PrimTargets<'_, '_> {
             .radius_m;
         let scale = global.to_scale_rotation_translation().0.as_dvec3();
         let to_site = |p: DVec3| pose.site_position.0 + pose.site_rotation * (scale * p);
-        let uv_to_site = fit_uv_to_site(mesh, to_site)?;
+        let uv_to_site = fit_uv_to_site(&mesh, to_site)?;
         Ok((
             entity,
             PrimPlacement {
@@ -254,6 +309,19 @@ pub(crate) fn sample_band(
 #[derive(Component, Debug, Clone, Default)]
 pub(crate) struct ImageryPrim {
     authored: Option<(Option<ShaderTexture>, Option<ParamValue>)>,
+}
+
+/// Binds prim drapes in every World that holds looks: the simulation, whose
+/// queries report the overlay, and the window, which draws it.
+pub(crate) struct PrimImageryPlugin;
+
+impl Plugin for PrimImageryPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            bind_prim_imagery.before(lunco_materials::ShaderLookApplySet),
+        );
+    }
 }
 
 /// Bind each prim's published drape onto its look's overlay layer, and

@@ -70,13 +70,12 @@ use lunco_physics::snapshot::{SimSnapshot, SimSnapshotSet, SimSnapshots, Snapsho
 use lunco_render::{RenderingQualityProfiles, RenderingQualitySettings};
 use lunco_spatial::ActivePhysicsFrame;
 use lunco_status_core::status_bus::{StatusBus, StatusLevel, USD_PROJECTION_SOURCE};
-use lunco_usd_bevy_runtime_core::StageEditLog;
+use lunco_usd_bevy_runtime_core::{StageEditLog, StageEdits};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_bevy_stage::UsdStageAsset;
 use lunco_usd_bevy_stage::canonical::{
     CanonicalStage, CanonicalStageRecipeSnapshot, CanonicalStages,
 };
-use lunco_usd_document::document::UsdOp;
 
 mod modelica_rows;
 mod ports;
@@ -255,8 +254,9 @@ enum FeedMessage {
         rows: Vec<(IdentityKey, GlobalEntityId)>,
     },
     /// Document edit ops the simulation applied incrementally to the
-    /// generation's stage, in order.
-    StageOps { generation: u64, ops: Vec<UsdOp> },
+    /// generation's stage, in order, with the reference layers it admitted
+    /// for them.
+    StageOps { generation: u64, edits: StageEdits },
     /// The simulation's live stage for the generation, captured after an edit
     /// the presentation World cannot replay.
     StageReplaced {
@@ -1845,7 +1845,7 @@ fn publish_presentation_identities(
 /// stage instead.
 fn publish_presentation_stage_edits(world: &mut World) {
     let followed = world.resource::<PresentationFeed>().followed;
-    let ops = world
+    let edits = world
         .resource_mut::<StageEditLog>()
         .take(followed.and_then(|(_, stage)| stage));
     let Some((generation, Some(stage))) = followed else {
@@ -1863,7 +1863,8 @@ fn publish_presentation_stage_edits(world: &mut World) {
         .replace(replacements);
     let replaced = seen.map_or(edited, |seen| seen != replacements);
     if replaced
-        || !ops
+        || !edits
+            .ops
             .iter()
             .all(lunco_usd_bevy_runtime_core::replays_without_document)
     {
@@ -1878,10 +1879,10 @@ fn publish_presentation_stage_edits(world: &mut World) {
                 generation,
                 snapshot,
             });
-    } else if !ops.is_empty() {
+    } else if !edits.is_empty() {
         world
             .resource_mut::<PresentationFeed>()
-            .send(FeedMessage::StageOps { generation, ops });
+            .send(FeedMessage::StageOps { generation, edits });
     }
 }
 
@@ -2967,9 +2968,9 @@ impl FeedFollower {
                     }
                 }
             }
-            FeedMessage::StageOps { generation, ops } => {
+            FeedMessage::StageOps { generation, edits } => {
                 if let Some(stage) = self.followed_stage(generation) {
-                    self.replay_stage_ops(world, stage, &ops);
+                    self.replay_stage_edits(world, stage, &edits);
                 }
             }
             FeedMessage::StageReplaced {
@@ -3115,13 +3116,19 @@ impl FeedFollower {
     }
 
     /// Replay the simulation's incremental edits on the presentation stage.
-    fn replay_stage_ops(
+    fn replay_stage_edits(
         &mut self,
         world: &mut World,
         stage: AssetId<UsdStageAsset>,
-        ops: &[UsdOp],
+        edits: &StageEdits,
     ) {
-        for op in ops {
+        if let Err(error) =
+            lunco_usd_bevy_runtime_core::admit_stage_edit_layers(world, stage, edits)
+        {
+            self.report_stage_error(error);
+            return;
+        }
+        for op in &edits.ops {
             if let Err(error) = lunco_usd_bevy_runtime_core::replay_stage_op(world, stage, op) {
                 self.report_stage_error(error);
                 return;

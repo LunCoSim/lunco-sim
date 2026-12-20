@@ -190,6 +190,29 @@ pub struct ImageryDrape {
     pub texture: lunco_materials::ShaderTexture,
     /// Overlay opacity.
     pub opacity: f32,
+    /// The texture's texels, from which another World builds its own.
+    texels: std::sync::Arc<DrapeTexels>,
+}
+
+/// RGBA texels of a published drape, `resolution` per side.
+#[derive(Debug, PartialEq)]
+struct DrapeTexels {
+    rgba: Vec<u8>,
+    resolution: u32,
+}
+
+impl ImageryDrape {
+    fn publish(
+        images: &mut Assets<Image>,
+        texels: std::sync::Arc<DrapeTexels>,
+        opacity: f32,
+    ) -> Self {
+        Self {
+            texture: images.add(texels.image()).into(),
+            opacity,
+            texels,
+        }
+    }
 }
 
 /// Lifecycle of a terrain's runtime imagery.
@@ -266,6 +289,46 @@ pub struct TerrainImagery {
     pub drape: Option<ImageryDrape>,
     /// Product values of the published drape.
     pub grid: Option<std::sync::Arc<ImageryGrid>>,
+}
+
+/// The runtime imagery of one simulation entity, for the window that draws it.
+/// The window owns its own texture, built from the drape's shared texels.
+#[derive(Clone, PartialEq)]
+pub struct MirroredTerrainImagery {
+    imagery: TerrainImagery,
+    prim: bool,
+}
+
+impl MirroredTerrainImagery {
+    /// The imagery `entity` shows.
+    pub fn of(imagery: &TerrainImagery, entity: EntityRef) -> Self {
+        Self {
+            imagery: imagery.clone(),
+            prim: entity.contains::<crate::imagery_prim::ImageryPrim>(),
+        }
+    }
+
+    /// Show `source` on a presentation entity, or clear its drape when the
+    /// simulation's imagery is gone.
+    pub fn apply(entity: &mut EntityWorldMut, source: Option<Self>) {
+        let Some(Self { mut imagery, prim }) = source else {
+            if let Some(mut shown) = entity.get_mut::<TerrainImagery>() {
+                shown.drape = None;
+            }
+            return;
+        };
+        if let Some(drape) = imagery.drape.take() {
+            imagery.drape = entity.world_scope(|world| {
+                world.get_resource_mut::<Assets<Image>>().map(|mut images| {
+                    ImageryDrape::publish(&mut images, drape.texels, drape.opacity)
+                })
+            });
+        }
+        if prim {
+            entity.insert_if_new(crate::imagery_prim::ImageryPrim::default());
+        }
+        entity.insert(imagery);
+    }
 }
 
 /// In-flight preparation for one generation.
@@ -520,11 +583,14 @@ fn finish_terrain_imagery(
             Ok(prepared) => {
                 published.state = ImageryState::Ready;
                 published.stats = Some(prepared.stats);
-                published.grid = Some(std::sync::Arc::new(prepared.grid.clone()));
-                published.drape = images.as_deref_mut().map(|images| ImageryDrape {
-                    texture: images.add(drape_image(&prepared)).into(),
-                    opacity: prepared.opacity,
+                published.grid = Some(std::sync::Arc::new(prepared.grid));
+                let texels = std::sync::Arc::new(DrapeTexels {
+                    rgba: prepared.rgba,
+                    resolution: prepared.resolution,
                 });
+                published.drape = images
+                    .as_deref_mut()
+                    .map(|images| ImageryDrape::publish(images, texels, prepared.opacity));
                 info!(
                     "[terrain-imagery] {} {} ready: valid {:.1}% mean {:.3}",
                     published.label,
@@ -542,18 +608,20 @@ fn finish_terrain_imagery(
     }
 }
 
-fn drape_image(prepared: &PreparedImagery) -> Image {
-    Image::new(
-        Extent3d {
-            width: prepared.resolution,
-            height: prepared.resolution,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        prepared.rgba.clone(),
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
-    )
+impl DrapeTexels {
+    fn image(&self) -> Image {
+        Image::new(
+            Extent3d {
+                width: self.resolution,
+                height: self.resolution,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            self.rgba.clone(),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+        )
+    }
 }
 
 /// One decoded band sampled onto the drape lattice.
@@ -859,13 +927,13 @@ impl ApiQueryProvider for TerrainImageryProvider {
 /// Register the imagery commands, completion system and query.
 pub fn register(app: &mut App) {
     app.world_mut().register_component::<TerrainImagery>();
-    app.add_systems(Update, finish_terrain_imagery);
     app.add_systems(
         Update,
-        crate::imagery_prim::bind_prim_imagery
-            .after(finish_terrain_imagery)
-            .before(lunco_materials::ShaderLookApplySet),
+        finish_terrain_imagery.before(crate::imagery_prim::bind_prim_imagery),
     );
+    if !app.is_plugin_added::<crate::imagery_prim::PrimImageryPlugin>() {
+        app.add_plugins(crate::imagery_prim::PrimImageryPlugin);
+    }
     register_all_commands(app);
     app.init_resource::<ApiQueryRegistry>();
     app.world_mut()
