@@ -11,6 +11,9 @@ use lunco_camera_core::{
         surface_camera_rotation,
     },
 };
+use lunco_celestial::CelestialBodyRegistry;
+use lunco_celestial::geo::orbital_axes;
+use lunco_celestial::kepler::KeplerOrbit;
 use lunco_celestial_spatial_core::{
     LocalGravityField, gravity_up_in_grid, surface_axes_for_grid_position,
 };
@@ -43,6 +46,47 @@ pub(crate) struct FollowPolicyContext<'w, 's> {
     /// Subject motion comes from the completed-tick snapshot.
     snapshots: Option<Res<'w, lunco_physics::snapshot::SimSnapshots>>,
     diagnostics: Option<ResMut<'w, lunco_core::RuntimeDiagnostics>>,
+    orbits: OrbitalAxes<'w, 's>,
+}
+
+/// The local orbital frame of a followed spacecraft.
+#[derive(bevy::ecs::system::SystemParam)]
+struct OrbitalAxes<'w, 's> {
+    orbits: Query<'w, 's, (&'static KeplerOrbit, &'static ChildOf)>,
+    registry: Option<Res<'w, CelestialBodyRegistry>>,
+    time: Option<Res<'w, lunco_time::CelestialTime>>,
+}
+
+impl OrbitalAxes<'_, '_> {
+    /// Cross-track, along-track and radial-up axes at `subject` in the axes of
+    /// `grid`; `None` when neither it nor a prim above it is on an orbit.
+    fn in_grid<F: bevy::ecs::query::QueryFilter>(
+        &self,
+        subject: Entity,
+        grid: Entity,
+        q_parents: &Query<&ChildOf>,
+        q_grids: &Query<&Grid>,
+        q_spatial: &Query<(Option<&CellCoord>, &Transform), F>,
+    ) -> Option<(Vec3, Vec3, Vec3)> {
+        let (registry, time) = (self.registry.as_deref()?, self.time.as_deref()?);
+        let (orbit, parent) = std::iter::once(subject)
+            .chain(q_parents.iter_ancestors(subject))
+            .find_map(|entity| self.orbits.get(entity).ok())?;
+        let body_grid = parent.parent();
+        // The rotation the spacecraft was placed on its body grid with.
+        let spin = q_spatial.get(body_grid).ok()?.1.rotation.as_dquat();
+        let axes = orbital_axes(orbit, registry.get(orbit.body)?, time.epoch_jd)?;
+        let to_grid = lunco_spatial::coords::grid_transform_between_grids(
+            body_grid, grid, q_parents, q_grids, q_spatial,
+        )?;
+        let [cross, along, up] = axes.map(|axis| {
+            to_grid
+                .transform_vector(spin.inverse() * axis)
+                .normalize()
+                .as_vec3()
+        });
+        Some((cross, along, up))
+    }
 }
 
 impl FollowPolicyContext<'_, '_> {
@@ -135,6 +179,13 @@ pub(crate) fn spring_arm_system(
                     &q_spatial,
                 )
             })
+        });
+        // A spacecraft has no ground under it: its external frame is the local
+        // orbital one, which keeps the planet below all the way round.
+        let reference_axes = surface_axes.or_else(|| {
+            policy
+                .orbits
+                .in_grid(arm.target, child_of.0, &q_parents, &q_grids, &q_spatial)
         });
 
         let [zoom_min, zoom_max] = arm.zoom_range_m;
@@ -304,7 +355,7 @@ pub(crate) fn spring_arm_system(
             FollowAttitude::WorldLocked => Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0),
             FollowAttitude::Heading => {
                 let target_heading_d = if plan.track_heading {
-                    if let Some((east, north, up)) = surface_axes {
+                    if let Some((east, north, up)) = reference_axes {
                         surface_camera_angles(east, north, up, target_rotation.as_quat()).0 as f64
                     } else {
                         let target_fwd_d = target_rotation.mul_vec3(Vec3::NEG_Z.as_dvec3());
@@ -318,7 +369,7 @@ pub(crate) fn spring_arm_system(
                     0.0
                 };
                 let final_yaw = (target_heading_d + plan.yaw) as f32;
-                if let Some((east, north, up)) = surface_axes {
+                if let Some((east, north, up)) = reference_axes {
                     surface_camera_rotation(east, north, up, final_yaw, pitch)
                 } else {
                     Quat::from_euler(EulerRot::YXZ, final_yaw, pitch, 0.0)
@@ -328,8 +379,8 @@ pub(crate) fn spring_arm_system(
 
         let next_rotation = tf.rotation.slerp(desired_rot, plan.rotation_alpha as f32);
         let offset = next_rotation.mul_vec3(Vec3::Z).as_dvec3() * plan.distance;
-        let vertical_offset: DVec3 = if surface_mode.is_some() {
-            let Some(up) = surface_axes.map(|(_, _, up)| up).or_else(|| {
+        let vertical_offset: DVec3 = if reference_axes.is_some() || surface_mode.is_some() {
+            let Some(up) = reference_axes.map(|(_, _, up)| up).or_else(|| {
                 gravity_up_in_grid(child_of.0, &gravity, &q_parents, &q_grids, &q_spatial)
             }) else {
                 policy.report(Some("camera follow has no surface-relative up axis".into()));
@@ -339,7 +390,7 @@ pub(crate) fn spring_arm_system(
         } else {
             DVec3::Y * plan.height
         };
-        let lateral_focus = surface_axes
+        let lateral_focus = reference_axes
             .map(|(east, north, _)| {
                 east.as_dvec3() * plan.focus_x - north.as_dvec3() * plan.focus_z
             })

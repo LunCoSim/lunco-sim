@@ -164,6 +164,9 @@ pub struct BodyDescriptor {
     pub ephemeris_id: i32,
     /// Average radius in meters for collision and visual scaling.
     pub radius_m: f64,
+    /// Greatest depth of the solid surface below `radius_m`, metres. No ground
+    /// lies deeper, so the sphere at that depth hides everything behind it.
+    pub surface_depth_m: f64,
     /// Gravitational Parameter (G * Mass) in m³/s².
     pub gm: f64,
     /// Oblateness of the gravity field, applied to Keplerian orbits about this
@@ -264,6 +267,7 @@ impl CelestialBodyRegistry {
                     name: "Sun".to_string(),
                     ephemeris_id: ephemeris_id::SUN,
                     radius_m: 695_700_000.0,
+                    surface_depth_m: 0.0,
                     gm: 1.327_124_400_18e20,
                     j2: None,
                     soi_radius_m: None,
@@ -274,6 +278,7 @@ impl CelestialBodyRegistry {
                     name: "Earth-Moon Barycenter".to_string(),
                     ephemeris_id: ephemeris_id::EARTH_MOON_BARYCENTER,
                     radius_m: 0.0,
+                    surface_depth_m: 0.0,
                     gm: 0.0,
                     j2: None,
                     soi_radius_m: None,
@@ -284,6 +289,9 @@ impl CelestialBodyRegistry {
                     name: "Earth".to_string(),
                     ephemeris_id: ephemeris_id::EARTH,
                     radius_m: lunco_celestial_data::EARTH_MEAN_RADIUS_M,
+                    // Sea level at the poles: the WGS 84 polar radius is
+                    // 6 356 752 m, and no exposed land lies deeper.
+                    surface_depth_m: lunco_celestial_data::EARTH_MEAN_RADIUS_M - 6_356_752.0,
                     gm: 3.986004418e14,
                     // EGM2008 C̄₂₀ = −4.841 652 17e-4, unnormalized J2 =
                     // −√5·C̄₂₀, referenced to the WGS 84 equatorial radius.
@@ -304,6 +312,9 @@ impl CelestialBodyRegistry {
                     name: "Moon".to_string(),
                     ephemeris_id: ephemeris_id::MOON,
                     radius_m: MOON_MEAN_RADIUS_M,
+                    // The floor of Antoniadi crater, the lowest point LOLA
+                    // measured, is 9.1 km below the mean radius.
+                    surface_depth_m: 9_200.0,
                     gm: 4.9048695e12,
                     // Low lunar orbits are shaped by mascons and Earth's pull
                     // far more than by lunar J2, so a J2-only drift would
@@ -427,6 +438,7 @@ mod tests {
             );
             assert!(!body.name.trim().is_empty());
             assert!(body.radius_m >= 0.0 && body.radius_m.is_finite());
+            assert!((0.0..=body.radius_m).contains(&body.surface_depth_m));
             assert!(body.gm >= 0.0 && body.gm.is_finite());
             if let Some(parent) = body.parent_id {
                 assert!(

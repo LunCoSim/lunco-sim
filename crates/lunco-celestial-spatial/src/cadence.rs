@@ -142,7 +142,7 @@ impl Default for CelestialMotionBound {
     }
 }
 
-fn kepler_max_rate_rad_per_day(
+pub(crate) fn kepler_max_rate_rad_per_day(
     orbit: &KeplerOrbit,
     central: &lunco_celestial::kepler::CentralGravity,
 ) -> f64 {
@@ -243,7 +243,18 @@ pub fn bump_celestial_inputs_revision(
     site_moved: Query<(), Changed<lunco_celestial::geo::GeodeticAnchor>>,
     decl_added: Query<(), Added<CelestialBodyDecl>>,
     grid_added: Query<(), Added<SolarSystemRoot>>,
-    orbit_changed: Query<(), Or<(Added<KeplerOrbit>, Changed<KeplerOrbit>)>>,
+    // A modelled orbit is rewritten every tick. Its motion is epoch motion, which
+    // the gate already bounds, so only its arrival is structural.
+    orbit_changed: Query<
+        (),
+        Or<(
+            Added<KeplerOrbit>,
+            (
+                Changed<KeplerOrbit>,
+                Without<lunco_celestial_spatial_core::OrbitState>,
+            ),
+        )>,
+    >,
     directional_light_added: Query<(), Added<bevy::light::DirectionalLight>>,
     mut decl_removed: RemovedComponents<CelestialBodyDecl>,
     mut orbit_removed: RemovedComponents<KeplerOrbit>,

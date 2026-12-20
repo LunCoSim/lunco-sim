@@ -34,7 +34,8 @@ declares source and target semantics; it never handles `CellCoord` directly.
 ```text
 WorldRoot (BigSpace + Grid)
 └── WorldGrid (canonical scene mount)
-    └── OriginAnchor (grid-direct precision frame + the one FloatingOrigin)
+    └── OriginAnchor (grid-direct frame at the viewing camera)
+        └── RenderOrigin (the one FloatingOrigin, at the anchor's centre)
 ```
 
 Celestial projection adds named nested grids under that shell. A body-fixed
@@ -58,8 +59,13 @@ own `CellCoord`; descendants below that prim remain ordinary children rooted
 in `LowPrecisionRoot`. Inertial cameras and inertial trajectories use the
 non-rotating grid.
 
-There is one `FloatingOrigin` per `BigSpace` root. It is permanently owned by
-the grid-direct `OriginAnchor`. The viewport reconciler composes the selected
+There is one `FloatingOrigin` per `BigSpace` root. It sits permanently at the
+centre of the grid-direct `OriginAnchor`. BigSpace renders relative to the cell
+centre of the marked entity and ignores its translation, so a marker directly in
+`WorldGrid` would put the camera up to a cell from the render origin. Near a
+spacecraft that crosses a cell per frame, f32 rounding at such an offset shakes
+the picture. The anchor holds still while the camera is within
+`RENDER_ORIGIN_REACH_M` of it. The viewport reconciler composes the selected
 camera's authoritative f64 pose into `WorldGrid` and updates the anchor's
 `(CellCoord, Transform)` split, so rendering recenters on the view without
 moving the semantic world root, site frame, camera hierarchy, or avatar

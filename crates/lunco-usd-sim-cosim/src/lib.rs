@@ -435,6 +435,71 @@ pub(crate) fn environment_probe_port_contracts<'a>(
     contracts
 }
 
+/// Frame of an orbit state's vectors: centred on the orbited body, +Z along its
+/// pole, +X where the right ascension of the ascending node is counted from. The
+/// axes do not turn with the body.
+const ORBIT_STATE_FRAME: &str = "lunco:body-equatorial-inertial";
+
+/// Engineering contracts for the ports of a `LunCoOrbitStateAPI` prim.
+fn orbit_state_port_contracts() -> lunco_port_core::ScalarPortContracts {
+    use lunco_cosim_core::*;
+    use lunco_engineering_values::{
+        CoordinateFrameId, Dimension, Unit, UnitReference, UnitScaleExactness,
+    };
+    let contract =
+        |symbol: &str, dimension: [i8; 7], in_frame: bool| lunco_port_core::ScalarPortContract {
+            unit: Some(UnitReference::resolved(
+                Unit::new_with_exactness(
+                    symbol,
+                    Dimension(dimension),
+                    1.0,
+                    0.0,
+                    UnitScaleExactness::Exact,
+                )
+                .expect("orbit state unit definition is valid"),
+            )),
+            frame: in_frame.then(|| {
+                CoordinateFrameId::new(ORBIT_STATE_FRAME).expect("static frame id is valid")
+            }),
+            ..Default::default()
+        };
+    let time = || contract("s", [0, 0, 1, 0, 0, 0, 0], false);
+    let entries = [
+        (ORBIT_CELESTIAL_TIME_OUTPUT, time()),
+        (ORBIT_CELESTIAL_RATE_OUTPUT, contract("1", [0; 7], false)),
+        (ORBIT_STATE_TIME_INPUT, time()),
+    ]
+    .into_iter()
+    .chain(ORBIT_POSITION_INPUTS.map(|name| (name, contract("m", [1, 0, 0, 0, 0, 0, 0], true))))
+    .chain(ORBIT_VELOCITY_INPUTS.map(|name| (name, contract("m/s", [1, 0, -1, 0, 0, 0, 0], true))))
+    .map(|(name, contract)| (name.to_owned(), contract));
+    lunco_port_core::ScalarPortContracts::new(entries).expect("orbit state contracts are valid")
+}
+
+/// The body a `LunCoOrbitStateAPI` prim orbits, or why the prim cannot take its
+/// motion from a model.
+fn read_orbit_state(
+    reader: &dyn UsdReadObject,
+    path: &SdfPath,
+) -> Result<lunco_celestial_spatial_core::OrbitState, &'static str> {
+    if reader.has_api_schema(path, "PhysicsRigidBodyAPI") {
+        return Err("is also a physics rigid body; one owner must place it");
+    }
+    if ["LunCoProgramAPI", "LunCoEnvironmentProbeAPI"]
+        .iter()
+        .any(|schema| reader.has_api_schema(path, schema))
+    {
+        return Err("is also a program or a probe; put those on their own prims");
+    }
+    if !reader.has_authored_attribute(path, "lunco:orbit:body") {
+        return Err("names no central body in `lunco:orbit:body`");
+    }
+    match reader.integer(path, "lunco:orbit:body") {
+        Some(body) if body != 0 => Ok(lunco_celestial_spatial_core::OrbitState { body }),
+        _ => Err("has an invalid `lunco:orbit:body`"),
+    }
+}
+
 /// Engineering contracts for a sight line's fixed outputs, mirroring its schema.
 fn sight_line_port_contracts<'a>(
     names: impl IntoIterator<Item = &'a String>,
@@ -886,6 +951,35 @@ pub(crate) fn process_usd_cosim_prims(
         // queued by this pipeline uses the same despawn-safe form for the same
         // reason. The visual synchronization boundary owns that policy.
         commands.entity(entity).try_insert(UsdSourcedCosim);
+        if reader.has_api_schema(&sdf_path, "LunCoOrbitStateAPI") {
+            match read_orbit_state(&reader, &sdf_path) {
+                Ok(state) => {
+                    let names = |names: &[&str]| -> Vec<String> {
+                        names.iter().map(|name| (*name).to_owned()).collect()
+                    };
+                    let outputs = names(lunco_cosim_core::ORBIT_STATE_OUTPUTS);
+                    commands.entity(entity).try_insert((
+                        state,
+                        lunco_cosim_core::RequiredOutputSamples(outputs.clone()),
+                        SimComponent {
+                            model_name: "OrbitState".into(),
+                            inputs: names(lunco_cosim_core::ORBIT_STATE_INPUTS)
+                                .into_iter()
+                                .map(|name| (name, 0.0))
+                                .collect(),
+                            ..default()
+                        },
+                        DeclaredOutputPorts::new(outputs.into_iter().collect()),
+                        orbit_state_port_contracts(),
+                    ));
+                    wiring_dirty.0 = true;
+                }
+                Err(reason) => {
+                    error!("[cosim] orbit state {} {reason}; refused", prim_path.path);
+                }
+            }
+            continue;
+        }
         if reader.type_name(&sdf_path).as_deref() == Some("LunCoSightLine") {
             // A sight line's target is a USD relationship; its live entity is
             // bound by `bind_sight_lines` once the target prim is projected.
@@ -1234,9 +1328,11 @@ fn project_usd_telemetry(
             index.processed_entities.insert(entity);
             continue;
         };
-        let declared = index.declares.fact(entity, id, generation, &prim_path.path, || {
-            read_authored_bool_strict(&reader, &path, "lunco:telemetry").map_err(|_| ())
-        });
+        let declared = index
+            .declares
+            .fact(entity, id, generation, &prim_path.path, || {
+                read_authored_bool_strict(&reader, &path, "lunco:telemetry").map_err(|_| ())
+            });
         let authored = match declared {
             Ok(Some(value)) => value,
             Ok(None) => false,

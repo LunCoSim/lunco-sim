@@ -236,6 +236,55 @@ pub struct CelestialClock<'w, 's> {
 
 impl CelestialClock<'_, '_> {
     pub fn epoch_at_tick(&self, tick: lunco_core_runtime::SimTick) -> Result<f64, &'static str> {
+        let local_s = self.mission_seconds_at_tick(tick)?;
+        let epoch = self.mission.mission_epoch0_jd + local_s / crate::SECS_PER_DAY;
+        if !epoch.is_finite() || epoch == 0.0 {
+            return Err("celestial epoch is outside the finite range");
+        }
+        Ok(epoch)
+    }
+
+    /// Celestial time at `tick` in seconds since J2000 (TDB). A Julian date
+    /// resolves about 40 µs, or 0.3 m of low orbit; this resolves below 1 µs.
+    pub fn j2000_seconds_at_tick(
+        &self,
+        tick: lunco_core_runtime::SimTick,
+    ) -> Result<f64, &'static str> {
+        let local_s = self.mission_seconds_at_tick(tick)?;
+        let seconds =
+            (self.mission.mission_epoch0_jd - crate::J2000_JD) * crate::SECS_PER_DAY + local_s;
+        seconds
+            .is_finite()
+            .then_some(seconds)
+            .ok_or("celestial epoch is outside the finite range")
+    }
+
+    /// Celestial seconds that pass per simulation second.
+    pub fn rate(&self) -> Result<f64, &'static str> {
+        let (root, domain) = self.mapping()?;
+        Ok(root.scale * domain.scale)
+    }
+
+    /// Celestial seconds since the mission epoch at `tick`.
+    fn mission_seconds_at_tick(
+        &self,
+        tick: lunco_core_runtime::SimTick,
+    ) -> Result<f64, &'static str> {
+        let (root, domain) = self.mapping()?;
+        let parent_s = derived_local_t(
+            root.offset,
+            root.scale,
+            self.mission.sim_secs(tick.0, &self.timeline),
+        );
+        let local_s = derived_local_t(domain.offset, domain.scale, parent_s);
+        if !parent_s.is_finite() || !local_s.is_finite() {
+            return Err("celestial epoch is outside the finite range");
+        }
+        Ok(local_s)
+    }
+
+    /// The validated simulation root and its celestial child.
+    fn mapping(&self) -> Result<(&TimeDomain, &TimeDomain), &'static str> {
         let clocks = self
             .clocks
             .as_deref()
@@ -264,17 +313,7 @@ impl CelestialClock<'_, '_> {
         {
             return Err("celestial clock mapping is invalid");
         }
-        let parent_s = derived_local_t(
-            root.offset,
-            root.scale,
-            self.mission.sim_secs(tick.0, &self.timeline),
-        );
-        let local_s = derived_local_t(domain.offset, domain.scale, parent_s);
-        let epoch = self.mission.mission_epoch0_jd + local_s / crate::SECS_PER_DAY;
-        if !parent_s.is_finite() || !local_s.is_finite() || !epoch.is_finite() || epoch == 0.0 {
-            return Err("celestial epoch is outside the finite range");
-        }
-        Ok(epoch)
+        Ok((root, domain))
     }
 }
 
@@ -923,6 +962,12 @@ pub(crate) fn on_scene_transition_started(
     let Some(state) = scene_time.as_deref_mut() else {
         return;
     };
+    // A presentation World receives the simulation's state ahead of the events
+    // of the same update. A load that settles within one update is then heard
+    // to start after its time was installed, and must not close the gate again.
+    if state.transition_id == Some(trigger.event().id) {
+        return;
+    }
     state.begin_scene_load(trigger.event().id);
 }
 
@@ -1738,6 +1783,34 @@ mod tests {
             app.world().resource::<crate::TimeTransport>().mode,
             crate::TransportMode::Playing
         );
+    }
+
+    #[test]
+    fn a_load_heard_to_start_after_it_settled_leaves_the_clock_ready() {
+        let mut coordinator = lunco_core::SceneTransitionCoordinator::default();
+        let load = || lunco_core::SceneTransition::Load {
+            path: "scene.usda".to_owned(),
+            root_prim: "/World".to_owned(),
+        };
+        let id = coordinator.start(load());
+        assert!(coordinator.complete(id));
+        let next = coordinator.start(load());
+        let mut state = crate::SceneTimeState::default();
+        state.begin_scene_load(id);
+        state.finish_selection_application();
+        let mut app = App::new();
+        app.insert_resource(state)
+            .add_observer(on_scene_transition_started);
+        for (id, phase) in [
+            (id, crate::SceneTimePhase::Ready),
+            (next, crate::SceneTimePhase::Loading),
+        ] {
+            app.world_mut().trigger(lunco_core::SceneTransitionStarted {
+                id,
+                transition: load(),
+            });
+            assert_eq!(app.world().resource::<crate::SceneTimeState>().phase, phase);
+        }
     }
 
     #[test]

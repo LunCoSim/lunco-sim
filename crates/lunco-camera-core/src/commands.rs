@@ -111,13 +111,16 @@ pub struct SetCameraFollow {
     pub camera: Option<Entity>,
     /// Positive requested boom distance in metres; scene obstruction may shorten it.
     pub distance_m: Option<f64>,
-    /// Focus height along surface up, or world Y in a flat grid.
+    /// Focus height along surface or orbital up, or world Y in a flat grid.
     pub height_m: Option<f64>,
     /// Orbit yaw offset in radians.
     pub yaw_rad: Option<f64>,
     /// View tilt in radians, strictly between -pi/2 and pi/2.
     pub pitch_rad: Option<f64>,
     /// stabilized (external frame), heading (surface yaw), or body (all axes).
+    /// The external frame is the ground's where there is ground, and the local
+    /// orbital frame for a spacecraft: yaw 0 looks along its motion, the planet
+    /// is below.
     pub mode: Option<String>,
     /// Native exponential easing damping, in [0,1).
     pub damping: Option<f64>,

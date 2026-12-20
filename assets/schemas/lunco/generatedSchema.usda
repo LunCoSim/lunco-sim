@@ -369,6 +369,29 @@ class "LunCoOrbitAPI"
     double lunco:orbit:epochJd = 2451545.0
 }
 
+class "LunCoOrbitStateAPI"
+{
+    double outputs:celestial_time_s
+    double outputs:celestial_rate
+    double inputs:orbit_time_s = 0.0
+    double inputs:orbit_position_x = 0.0
+    double inputs:orbit_position_y = 0.0
+    double inputs:orbit_position_z = 0.0
+    double inputs:orbit_velocity_x = 0.0
+    double inputs:orbit_velocity_y = 0.0
+    double inputs:orbit_velocity_z = 0.0
+}
+
+class "LunCoOrbitPathAPI"
+{
+    color3f lunco:orbitPath:color = (0.20000000298023224, 0.699999988079071, 1.0)
+}
+
+class "LunCoFrameAxesAPI"
+{
+    double lunco:frameAxes:lengthM = 1.0
+}
+
 class "LunCoLibrationAPI"
 {
     int lunco:libration:primary = 0

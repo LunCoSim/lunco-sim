@@ -1,7 +1,7 @@
 //! Native DistantLight projection. Incremental notices publish the changed light
 //! channels on their existing ECS entity, including lights with mounted children.
 use bevy::{asset::AssetId, light::CascadeShadowConfig, prelude::*};
-use lunco_environment::solar::AuthoredDirectionalLight;
+use lunco_environment::{Earthshine, solar::AuthoredDirectionalLight};
 use lunco_render::{
     LunarSunShadow, RenderQualityProfile, RenderingQualitySettings, ShadowRangeAuthorship,
 };
@@ -9,7 +9,7 @@ use lunco_usd_bevy_core::live_edit::UsdPropertyChanges;
 use lunco_usd_bevy_scene::{is_preview_only_entity, prim_index::UsdPrimIndex};
 use lunco_usd_bevy_stage::{UsdRead, UsdReadObject, UsdStageAsset, canonical::CanonicalStages};
 use lunco_usd_data::units::ConventionTransform;
-use openusd::sdf::Path;
+use openusd::sdf::{Path, Value};
 use openusd_schemas::lux::tokens as lux;
 
 use crate::light::{self, LightReadError, UsdAuthoredLight};
@@ -37,7 +37,31 @@ pub(crate) fn claims(reader: &dyn UsdReadObject, path: &Path, attr: &str) -> boo
         && reader.type_name(path).as_deref() == Some(lux::DISTANT_LIGHT)
 }
 
+/// Whether a `DistantLight` is a celestial body's reflected fill (earthshine at
+/// the Moon, Jupiter-shine at Europa) rather than the scene's Sun.
+///
+/// The namespace is the whole declaration: a light nested under a body prim
+/// belongs to that body, so the light needs no attribute of its own. It is
+/// decided here, together with the light, because every Sun reader tells the two
+/// apart by [`Earthshine`]; a fill without the marker is a second Sun.
+fn is_body_fill(reader: &impl UsdRead, path: &Path) -> Result<bool, LightReadError> {
+    const BODY: &str = "lunco:body";
+    let Some(parent) = path.parent() else {
+        return Ok(false);
+    };
+    match reader.attr_value(&parent, BODY) {
+        Some(Value::Int(naif)) => Ok(naif != 0),
+        Some(Value::Int64(naif)) => Ok(naif != 0),
+        None if !reader.has_authored_attribute(&parent, BODY) => Ok(false),
+        _ => {
+            error!("{path} hangs under {parent}, whose {BODY} is malformed; refusing light");
+            Err(LightReadError)
+        }
+    }
+}
+
 pub(crate) struct DistantSettings {
+    body_fill: bool,
     lux: f32,
     diameter: f32,
     color: Color,
@@ -54,6 +78,7 @@ impl DistantSettings {
         convention: ConventionTransform,
         quality: RenderQualityProfile,
     ) -> Result<Self, LightReadError> {
+        let body_fill = is_body_fill(reader, path)?;
         let diameter = light::read_required_real(reader, path, lux::INPUTS_ANGLE)?;
         if !(0.0..=360.0).contains(&diameter) {
             error!("{path} has an out-of-range DistantLight angular diameter {diameter}");
@@ -87,6 +112,7 @@ impl DistantSettings {
             LightReadError
         })?;
         Ok(Self {
+            body_fill,
             lux,
             diameter,
             color: Color::linear_rgb(rgb.x, rgb.y, rgb.z),
@@ -101,8 +127,18 @@ impl DistantSettings {
     }
 
     pub(crate) fn spawn(&self, commands: &mut Commands, entity: Entity) {
+        // WebGL2 supports one `DirectionalLight` and a second culls the Sun, so
+        // the web build leaves an authored fill dark.
+        if self.body_fill && cfg!(target_arch = "wasm32") {
+            return;
+        }
         commands.insert_resource(self.shadow.shadow_map());
-        commands.entity(entity).try_insert((
+        let mut light = commands.entity(entity);
+        // Ahead of the light itself, so no reader sees the fill without it.
+        if self.body_fill {
+            light.try_insert(Earthshine);
+        }
+        light.try_insert((
             AuthoredDirectionalLight {
                 illuminance_lux: self.lux,
             },
@@ -236,5 +272,73 @@ pub(crate) fn refresh(world: &mut World, id: AssetId<UsdStageAsset>, changes: &U
                 }),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lunco_usd_bevy_stage::canonical::CanonicalStage;
+    use lunco_usd_compose::recipe::StageRecipe;
+
+    /// The entity's first state as a light, seen by an `Add` observer.
+    #[derive(Resource, Default)]
+    struct FillsAtBirth(Vec<bool>);
+
+    #[test]
+    fn a_body_fill_is_never_a_sun() {
+        let source = r#"#usda 1.0
+
+def DistantLight "Sun"
+{
+}
+def Xform "Earth"
+{
+    int lunco:body = 399
+    def DistantLight "Shine"
+    {
+    }
+}
+def Xform "Lamps"
+{
+    def DistantLight "Key"
+    {
+    }
+}
+def Xform "Broken"
+{
+    string lunco:body = "Earth"
+    def DistantLight "Shine"
+    {
+    }
+}
+"#;
+        let stage = CanonicalStage::from_recipe(&StageRecipe::from_source("scene.usda", source))
+            .expect("stage builds");
+        let view = stage.view();
+        let convention = lunco_usd_bevy_stage::stage_convention(&view).unwrap();
+        let quality = crate::dome::tests::test_quality_settings()
+            .validated_profile()
+            .unwrap();
+        let read = |path: &str| {
+            DistantSettings::read(&view, &Path::new(path).unwrap(), convention, quality)
+        };
+
+        let mut world = World::new();
+        world.init_resource::<FillsAtBirth>();
+        world.add_observer(
+            |added: On<Add<DirectionalLight>>,
+             fills: Query<Has<Earthshine>>,
+             mut seen: ResMut<FillsAtBirth>| {
+                seen.0.push(fills.get(added.entity).unwrap());
+            },
+        );
+        for path in ["/Sun", "/Earth/Shine", "/Lamps/Key"] {
+            let entity = world.spawn_empty().id();
+            read(path).unwrap().spawn(&mut world.commands(), entity);
+            world.flush();
+        }
+        assert_eq!(world.resource::<FillsAtBirth>().0, [false, true, false]);
+        assert!(read("/Broken/Shine").is_err());
     }
 }

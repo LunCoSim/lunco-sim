@@ -57,12 +57,14 @@ pub use solar::{
 /// Direction sources, and the relationship-targeted sight lines that publish
 /// them to co-simulation.
 pub mod directions;
+mod occlusion;
 pub use directions::{
     CelestialSourceClassification, DirectionResolutionError, DirectionSourceId, DirectionTargetId,
     DirectionTargetRadius, EARTH_DIRECTION_SOURCE, EnvironmentDirections, FramedDirection,
     PhysicalPresence, ResolvedSight, ResolvedSun, SUN_DIRECTION_SOURCE, SightLine,
     resolve_direction_for_frame, resolve_probe_suns, resolve_sight_lines,
 };
+pub use occlusion::{CelestialOccluder, fraction_clear_of_body};
 
 /// Explicit USD-authored source of mount-local environmental signals.
 ///

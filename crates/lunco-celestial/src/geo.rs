@@ -104,6 +104,27 @@ pub fn equatorial_frame(desc: &BodyDescriptor, epoch_jd: f64) -> DQuat {
     DQuat::from_rotation_arc(DVec3::Y, desc.polar_axis(epoch_jd))
 }
 
+/// Local orbital axes of an orbiting body at `epoch_jd`, in the inertial frame
+/// of [`equatorial_frame`]: cross-track (right of the motion), along-track and
+/// radial up. They play the part that east, north and up play on the ground.
+pub fn orbital_axes(
+    orbit: &crate::kepler::KeplerOrbit,
+    desc: &BodyDescriptor,
+    epoch_jd: f64,
+) -> Option<[DVec3; 3]> {
+    const STEP_DAYS: f64 = 1.0 / 86_400.0;
+    let central = desc.central_gravity();
+    let here = orbit.elements.position_bevy_m(&central, epoch_jd);
+    let next = orbit
+        .elements
+        .position_bevy_m(&central, epoch_jd + STEP_DAYS);
+    let up = here.try_normalize()?;
+    let normal = here.cross(next).try_normalize()?;
+    let frame = equatorial_frame(desc, epoch_jd);
+    // `normal` points left of the motion, so the right-hand axis is its opposite.
+    Some([frame * -normal, frame * normal.cross(up), frame * up])
+}
+
 /// Body-fixed cartesian position of a geodetic point (meters).
 pub fn geodetic_to_body_fixed(geo: &Geodetic, radius_m: f64) -> DVec3 {
     let lat = geo.lat_deg.to_radians();

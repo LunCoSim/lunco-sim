@@ -1,0 +1,53 @@
+#usda 1.0
+(
+    defaultPrim = "OrbitAnnotations"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "OrbitAnnotations" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 0.0
+    double lunco:anchor:lon = 0.0
+    double lunco:anchor:height = 550000.0
+    double lunco:time:epochJd = 2461396.0
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 14.5
+    }
+    # No geometry: the only thing to see here is the orbit's line and the axes.
+    def Xform "Sat" (
+        prepend apiSchemas = ["LunCoOrbitAPI", "LunCoOrbitPathAPI", "LunCoFrameAxesAPI"]
+    )
+    {
+        int lunco:orbit:body = 399
+        double lunco:orbit:semiMajorAxisM = 6928137.0
+        double lunco:orbit:inclinationDeg = 97.6
+        double lunco:orbit:epochJd = 2461396.0
+        double lunco:frameAxes:lengthM = 4.0
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/orbit_annotations.rhai@
+    }
+}

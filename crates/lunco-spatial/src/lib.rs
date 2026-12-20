@@ -60,8 +60,8 @@ pub use invariants::BigSpaceInvariantsPlugin;
 pub use navigation::{NavigationCommand, nav_setpoint, steering_command};
 pub use scene_handoff::SceneSpatialHandoffSet;
 pub use world::{
-    ActivePhysicsFrame, OriginAnchor, WorldGrid, WorldGridConfig, WorldRoot, WorldShellPlugin,
-    WorldShellSet, ensure_world_root,
+    ActivePhysicsFrame, OriginAnchor, RENDER_ORIGIN_REACH_M, WorldGrid, WorldGridConfig, WorldRoot,
+    WorldShellPlugin, WorldShellSet, ensure_world_root,
 };
 
 use bevy::prelude::*;

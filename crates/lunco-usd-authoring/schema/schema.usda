@@ -515,7 +515,7 @@ class "LunCoEnvironmentProbeAPI" (
         doc = "Apparent angular radius of the Sun's disc, rad: asin(R/d) from the ephemeris Sun's catalog radius and live distance, or the authored angle of the scene's DistantLight."
     )
     double outputs:sun_visibility (
-        doc = "Visible fraction of the Sun's disc through admitted terrain and selected optical proxies, averaged over the authored probe sampling points, 0..1. The occluding edge is located across the disc in the Sun's vertical plane and treated as horizontal. Independent of panel incidence and direct-normal irradiance."
+        doc = "Visible fraction of the Sun's disc past the scene's celestial bodies, through admitted terrain and selected optical proxies, averaged over the authored probe sampling points, 0..1. The occluding edge is located across the disc in the Sun's vertical plane and treated as horizontal. Independent of panel incidence and direct-normal irradiance."
     )
     double outputs:sun_irradiance_w_m2 (
         doc = "Physical direct-normal solar irradiance, W/m2, before terrain or equipment occlusion and panel incidence. Missing source data publishes no sample."
@@ -546,7 +546,7 @@ class LunCoSightLine "LunCoSightLine" (
         doc = "Apparent angular radius of the target disc, rad: asin(R/d) from the target's physical radius R (catalog radius, else the bounding sphere of its admitted collision shapes, else 0) and live distance d; a DistantLight carries its authored angle."
     )
     double outputs:visibility (
-        doc = "Visible fraction of the target disc through admitted terrain and the probe's selected optical proxies, averaged over the probe's sampling points, 0..1. The occluding edge is located across the disc in the target's vertical plane and treated as horizontal. Independent of panel incidence and irradiance."
+        doc = "Visible fraction of the target disc past the scene's celestial bodies, through admitted terrain and the probe's selected optical proxies, averaged over the probe's sampling points, 0..1. The occluding edge is located across the disc in the target's vertical plane and treated as horizontal. Independent of panel incidence and irradiance."
     )
 }
 
@@ -979,6 +979,69 @@ class "LunCoOrbitAPI" (
     )
     double lunco:orbit:epochJd = 2451545.0 (
         doc = "Epoch of the elements, Julian date. The default is J2000."
+    )
+}
+
+class "LunCoOrbitStateAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "A body whose orbital motion a connected model owns, around the body named by `lunco:orbit:body`. Connect the model's time to `celestial_time_s` or integrate it at `celestial_rate`, and connect its state back to the inputs. Vectors are body-centred in the inertial equatorial frame of `LunCoOrbitAPI` elements: +Z along the pole, +X where `raanDeg` is counted from. Between states the body continues on the closed orbit through the last one, so the motion is right at any celestial rate. Elements authored with `LunCoOrbitAPI` place the body until the first state arrives. The prim must not be a physics rigid body."
+)
+{
+    double outputs:celestial_time_s (
+        doc = "Celestial time at the end of the interval the model is stepped over, seconds since J2000 (TDB)."
+    )
+    double outputs:celestial_rate (
+        doc = "Celestial seconds that pass per simulation second, 1."
+    )
+    double inputs:orbit_time_s = 0.0 (
+        doc = "Celestial time the state belongs to, seconds since J2000 (TDB)."
+    )
+    double inputs:orbit_position_x = 0.0 (
+        doc = "Body-centred inertial equatorial position, X, m."
+    )
+    double inputs:orbit_position_y = 0.0 (
+        doc = "Body-centred inertial equatorial position, Y, m."
+    )
+    double inputs:orbit_position_z = 0.0 (
+        doc = "Body-centred inertial equatorial position, Z (pole), m."
+    )
+    double inputs:orbit_velocity_x = 0.0 (
+        doc = "Body-centred inertial equatorial velocity, X, m/s."
+    )
+    double inputs:orbit_velocity_y = 0.0 (
+        doc = "Body-centred inertial equatorial velocity, Y, m/s."
+    )
+    double inputs:orbit_velocity_z = 0.0 (
+        doc = "Body-centred inertial equatorial velocity, Z (pole), m/s."
+    )
+}
+
+class "LunCoOrbitPathAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Draws the orbit the prim is on as a line: one revolution through the prim, along the orbit as it is at the current epoch. It follows an authored `LunCoOrbitAPI` orbit and a `LunCoOrbitStateAPI` orbit owned by a model alike. The central body hides the part behind it. The line is a view aid and changes no physics."
+)
+{
+    color3f lunco:orbitPath:color = (0.2, 0.7, 1.0) (
+        doc = "Linear colour of the line. It is brightest just behind the prim and fades towards the path still ahead."
+    )
+}
+
+class "LunCoFrameAxesAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Draws the prim's local axes from its origin, X red, Y green and Z blue, each with its letter. The axes turn with the prim and show through the geometry. They are a view aid and change no physics."
+)
+{
+    double lunco:frameAxes:lengthM = 1.0 (
+        doc = "Length of each axis, metres; greater than zero."
     )
 }
 

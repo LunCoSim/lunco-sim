@@ -47,6 +47,7 @@ lunco-environment = { path = "../lunco-environment" }
 lunco-core = { path = "../lunco-core" }
 # Owns the engine-health contract that names the GPU memory diagnostic.
 lunco-core-runtime = { path = "../lunco-core-runtime" }
+lunco-time = { path = "../lunco-time" }
 lunco-spatial = { path = "../lunco-spatial" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }
 # the raw ray query — the sensing is physics (it must run headless, so

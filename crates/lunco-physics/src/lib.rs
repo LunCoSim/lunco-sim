@@ -1126,7 +1126,9 @@ pub fn validate_physics_clock(
     lunco_core_runtime::simulation_timestep_seconds(fixed_time, timeline)?;
     let upper = fixed_time.elapsed();
     let lower = if cycle_in_progress {
-        upper.saturating_sub(fixed_time.timestep())
+        // A rate change during the cycle sets the next timestep; the interval in
+        // progress keeps the step it was opened with.
+        upper.saturating_sub(fixed_time.delta())
     } else {
         upper
     };
@@ -1739,6 +1741,27 @@ mod tests {
         assert!(validate_physics_clock(&physical, &fixed, &timeline, false).is_ok());
         physical.advance_by(Duration::from_nanos(1));
         assert!(validate_physics_clock(&physical, &fixed, &timeline, true).is_err());
+    }
+
+    #[test]
+    fn a_rate_change_keeps_the_interval_in_progress() {
+        for hz in [30.0, 240.0] {
+            let mut timeline = lunco_core_runtime::SimulationTimeline::default();
+            let mut fixed = Time::<Fixed>::from_hz(60.0);
+            let mut physical = Time::<Physics>::default();
+            let opened = fixed.timestep();
+            fixed.advance_by(opened);
+            lunco_core_runtime::set_simulation_rate(
+                &mut timeline,
+                &mut fixed,
+                lunco_core_runtime::SimTick(1),
+                hz,
+            )
+            .unwrap();
+            assert!(validate_physics_clock(&physical, &fixed, &timeline, true).is_ok());
+            physical.advance_by(opened);
+            assert!(validate_physics_clock(&physical, &fixed, &timeline, false).is_ok());
+        }
     }
 
     #[test]

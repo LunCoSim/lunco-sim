@@ -29,6 +29,7 @@
 //!   ([`cycle_active_camera`]) when a host runs with input.
 
 use bevy::camera::{Exposure, RenderTarget, Viewport, primitives::Aabb};
+use bevy::math::{DAffine3, DVec3};
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_camera_core::{DEFAULT_PRESENTATION_HOOK, SCENE_AVATAR_HOOK};
@@ -1151,7 +1152,8 @@ pub fn reconcile_scene_viewport(
 /// avatar rigs, and cinematic paths, but before BigSpace recenters and
 /// propagates transforms. The camera pose is composed in f64 and split exactly
 /// once in the persistent `WorldGrid`; no camera-relative `GlobalTransform` is
-/// read and no camera receives `FloatingOrigin`.
+/// read and no camera receives `FloatingOrigin`. The anchor stays where it is
+/// while the camera is within [`lunco_spatial::RENDER_ORIGIN_REACH_M`] of it.
 pub fn update_camera_origin(
     vp: Res<SceneViewport>,
     q_grids: Query<&Grid>,
@@ -1187,10 +1189,17 @@ pub fn update_camera_origin(
                     )
                 {
                     if let Ok(world_grid_component) = q_grids.get(world_grid) {
-                        let (new_cell, new_translation) =
-                            world_grid_component.translation_to_grid(camera_position);
-                        origin_cell.set_if_neq(new_cell);
-                        origin_transform.set_if_neq(Transform::from_translation(new_translation));
+                        let origin_position = world_grid_component
+                            .grid_position_double(&origin_cell, &origin_transform);
+                        if camera_position.distance(origin_position)
+                            > lunco_spatial::RENDER_ORIGIN_REACH_M
+                        {
+                            let (new_cell, new_translation) =
+                                world_grid_component.translation_to_grid(camera_position);
+                            origin_cell.set_if_neq(new_cell);
+                            origin_transform
+                                .set_if_neq(Transform::from_translation(new_translation));
+                        }
                         next_binding = Some(RenderOriginController {
                             camera: active,
                             world_grid,
@@ -1413,16 +1422,7 @@ pub(crate) struct StandalonePresentationQueries<'w, 's> {
             With<lunco_usd_bevy_scene::UsdSceneGeometryPending>,
         )>,
     >,
-    bounds: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Aabb,
-            &'static GlobalTransform,
-            &'static InheritedVisibility,
-        ),
-    >,
+    bounds: Query<'w, 's, (Entity, &'static Aabb, &'static InheritedVisibility)>,
     tracks: Query<'w, 's, Entity, With<crate::camera_track::CameraTrack>>,
     authored_cameras: Query<'w, 's, Entity, (With<SceneCamera>, With<UsdPrimPath>)>,
     avatar_cameras: Query<
@@ -1450,8 +1450,41 @@ pub(crate) struct StandalonePresentationQueries<'w, 's> {
         &'static lunco_core::GlobalEntityId,
         With<lunco_usd_bevy_scene::UsdSceneRoot>,
     >,
-    root_transforms:
-        Query<'w, 's, &'static GlobalTransform, With<lunco_usd_bevy_scene::UsdSceneRoot>>,
+    poses: PresentationPoses<'w, 's>,
+}
+
+/// Where rendered parts are relative to the scene root.
+///
+/// A `GlobalTransform` is f32 and relative to the render origin, which is at
+/// the world's origin until a camera exists. A spacecraft is then 1.5e11 m away
+/// from it and all corners of its bounds round to one point, so positions come
+/// from the f64 grid hierarchy. The linear part of a `GlobalTransform` has no
+/// such error and carries the authored scale.
+#[derive(bevy::ecs::system::SystemParam)]
+struct PresentationPoses<'w, 's> {
+    world_grid: Query<'w, 's, Entity, With<WorldGrid>>,
+    grids: Query<'w, 's, &'static Grid>,
+    parents: Query<'w, 's, &'static ChildOf>,
+    spatial: Query<'w, 's, (Option<&'static CellCoord>, &'static Transform)>,
+    globals: Query<'w, 's, &'static GlobalTransform>,
+}
+
+impl PresentationPoses<'_, '_> {
+    /// Map from the entity's local axes to the axes of `WorldGrid`.
+    fn in_world(&self, entity: Entity) -> Option<DAffine3> {
+        let (position, _) = lunco_spatial::coords::pose_in_grid(
+            entity,
+            self.world_grid.single().ok()?,
+            &self.parents,
+            &self.grids,
+            &self.spatial,
+        )?;
+        let linear = self.globals.get(entity).ok()?.affine().matrix3;
+        Some(DAffine3::from_mat3_translation(
+            Mat3::from(linear).as_dmat3(),
+            position,
+        ))
+    }
 }
 
 /// Reconcile avatar availability only at scene/projection/policy boundaries.
@@ -1775,16 +1808,24 @@ pub(crate) fn ensure_standalone_presentation(
         return;
     }
 
+    if queries.poses.in_world(root).is_none() {
+        // The root is not mounted in the world yet.
+        presentation.pending = true;
+        return;
+    }
     let framing = standalone_presentation_bounds(
         root,
         &queries.scene_roots,
         &queries.child_of,
         &queries.entities,
-        &queries.root_transforms,
+        &queries.poses,
         &queries.bounds,
     );
     let (center, radius) = match framing {
-        Ok(Some((min, max))) => ((min + max) * 0.5, ((max - min) * 0.5).length()),
+        Ok(Some((min, max))) => (
+            ((min + max) * 0.5).as_vec3(),
+            ((max - min) * 0.5).length() as f32,
+        ),
         // An empty scene has no geometry to frame. This is its explicit host
         // placement contract, never a substitute for invalid bounds.
         Ok(None) => (Vec3::ZERO, settings.empty_scene_framing_radius),
@@ -1989,21 +2030,21 @@ fn standalone_presentation_bounds(
     q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
     q_child_of: &Query<&ChildOf>,
     q_entities: &lunco_usd_bevy_scene::SceneMembers,
-    q_root_transforms: &Query<&GlobalTransform, With<lunco_usd_bevy_scene::UsdSceneRoot>>,
-    q_bounds: &Query<(Entity, &Aabb, &GlobalTransform, &InheritedVisibility)>,
-) -> Result<Option<(Vec3, Vec3)>, String> {
-    let root_transform = q_root_transforms
-        .get(root)
-        .map_err(|_| "scene root has no transform for avatar placement".to_string())?;
-    let root_from_world = root_transform.affine().inverse();
+    poses: &PresentationPoses,
+    q_bounds: &Query<(Entity, &Aabb, &InheritedVisibility)>,
+) -> Result<Option<(DVec3, DVec3)>, String> {
+    let root_from_world = poses
+        .in_world(root)
+        .ok_or("scene root has no world pose for avatar placement")?
+        .inverse();
     if !root_from_world.is_finite() {
         return Err("scene root has an invalid transform for avatar placement".into());
     }
-    let mut min = Vec3::splat(f32::INFINITY);
-    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    let mut min = DVec3::splat(f64::INFINITY);
+    let mut max = DVec3::splat(f64::NEG_INFINITY);
     let mut found = false;
 
-    for (entity, aabb, transform, visibility) in q_bounds.iter() {
+    for (entity, aabb, visibility) in q_bounds.iter() {
         if !entity_belongs_to_root(entity, root, q_scene_roots, q_child_of, q_entities) {
             continue;
         }
@@ -2013,9 +2054,11 @@ fn standalone_presentation_bounds(
         if !visibility.get() {
             continue;
         }
-        if !aabb.center.is_finite()
-            || !aabb.half_extents.is_finite()
-            || !transform.affine().is_finite()
+        let root_from_part = root_from_world
+            * poses
+                .in_world(entity)
+                .ok_or("a rendered part has no world pose for avatar placement")?;
+        if !aabb.center.is_finite() || !aabb.half_extents.is_finite() || !root_from_part.is_finite()
         {
             return Err("scene has non-finite renderable bounds for avatar placement".into());
         }
@@ -2025,8 +2068,7 @@ fn standalone_presentation_bounds(
             for y in [-1.0_f32, 1.0] {
                 for z in [-1.0_f32, 1.0] {
                     let corner = center + half * Vec3A::new(x, y, z);
-                    let world = transform.affine().transform_point3a(corner);
-                    let local: Vec3 = root_from_world.transform_point3a(world).into();
+                    let local = root_from_part.transform_point3(corner.as_dvec3());
                     if !local.is_finite() {
                         return Err(
                             "scene has non-finite renderable bounds for avatar placement".into(),
@@ -2816,6 +2858,7 @@ mod tests {
     }
 
     fn standalone_root_with_bounds(app: &mut App) -> (Entity, Entity) {
+        let world_grid = lunco_spatial::ensure_world_root(app.world_mut());
         let root = app
             .world_mut()
             .spawn((
@@ -2824,6 +2867,7 @@ mod tests {
                 lunco_usd_bevy_scene::UsdSceneProjected,
                 Transform::default(),
                 GlobalTransform::default(),
+                ChildOf(world_grid),
             ))
             .id();
         let visual = app
@@ -2873,6 +2917,28 @@ mod tests {
         let framed = framed_camera_transform(&mut with_hidden_beam);
 
         assert_eq!(framed, expected);
+    }
+
+    /// Before a camera exists the render origin is the world's, so a spacecraft
+    /// is 1.5e11 m from it and its whole body rounds to one f32 point.
+    #[test]
+    fn a_scene_far_from_the_render_origin_is_framed_like_one_at_it() {
+        let mut near = standalone_test_app();
+        standalone_root_with_bounds(&mut near);
+        let expected = framed_camera_transform(&mut near);
+
+        let mut far = standalone_test_app();
+        let (root, visual) = standalone_root_with_bounds(&mut far);
+        let cell = CellCoord::new(75_000_000, 0, 0);
+        let mut grids = far.world_mut().query_filtered::<&Grid, With<WorldGrid>>();
+        let offset = grids.single(far.world()).unwrap().cell_to_float(&cell);
+        far.world_mut().entity_mut(root).insert(cell);
+        for entity in [root, visual] {
+            far.world_mut()
+                .entity_mut(entity)
+                .insert(GlobalTransform::from_translation(offset.as_vec3()));
+        }
+        assert_eq!(framed_camera_transform(&mut far), expected);
     }
 
     #[test]
@@ -2968,6 +3034,7 @@ mod tests {
     #[test]
     fn empty_scene_uses_explicit_avatar_framing() {
         let mut app = standalone_test_app();
+        let world_grid = lunco_spatial::ensure_world_root(app.world_mut());
         let root = app
             .world_mut()
             .spawn((
@@ -2976,6 +3043,7 @@ mod tests {
                 lunco_usd_bevy_scene::UsdSceneProjected,
                 Transform::default(),
                 GlobalTransform::default(),
+                ChildOf(world_grid),
             ))
             .id();
         app.world_mut()
@@ -3332,20 +3400,31 @@ mod tests {
 
         app.update();
 
-        let mut q_anchor = app.world_mut().query_filtered::<(
-            &CellCoord,
-            &Transform,
-            &Grid,
-            Has<big_space::prelude::FloatingOrigin>,
-        ), With<OriginAnchor>>();
-        let (anchor_cell, anchor_transform, _, anchor_has_origin) =
-            q_anchor.single(app.world()).unwrap();
+        let mut q_anchor = app
+            .world_mut()
+            .query_filtered::<(Entity, &CellCoord, &Transform, &Grid), With<OriginAnchor>>();
+        let (anchor, anchor_cell, anchor_transform, _) = q_anchor.single(app.world()).unwrap();
         assert_eq!(*anchor_cell, CellCoord::new(12_345, -7, 3));
         assert_eq!(
             anchor_transform.translation,
             Vec3::new(321.25, -44.5, 17.75)
         );
-        assert!(anchor_has_origin);
+        let mut q_origin = app
+            .world_mut()
+            .query_filtered::<&ChildOf, With<big_space::prelude::FloatingOrigin>>();
+        assert_eq!(q_origin.single(app.world()).unwrap().parent(), anchor);
+
+        // Within reach the anchor holds still; beyond it, it is on the camera.
+        for (x, anchored_at) in [(341.25, 321.25), (421.25, 421.25)] {
+            app.world_mut()
+                .get_mut::<Transform>(camera)
+                .unwrap()
+                .translation
+                .x = x;
+            app.update();
+            let held = app.world().get::<Transform>(anchor).unwrap().translation;
+            assert_eq!(held, Vec3::new(anchored_at, -44.5, 17.75));
+        }
         let mut bindings = app
             .world_mut()
             .query_filtered::<&RenderOriginController, With<OriginAnchor>>();

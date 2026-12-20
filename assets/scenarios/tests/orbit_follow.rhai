@@ -146,6 +146,9 @@ fn on_tick(me, ctx) {
     if this.phase == "follow" {
         let follow = this.answer("follow", "FollowTarget", #{ target: this.sat });
         if follow == () { return; }
+        // The scene's avatar arrives after its root is placed in the world;
+        // until then the follow is refused, so ask again.
+        if !follow.ok && follow.error.contains("embodiment") { this.answers.remove("follow"); return; }
         this.checks.push(t_true(follow.ok, "the Avatar follows the satellite: " + follow));
         this.phase = "frame";
         this.follow_s = clock_snapshot().celestial_epoch_jd * 86400.0;

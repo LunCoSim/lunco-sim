@@ -9,6 +9,7 @@
 mod components;
 mod connectivity;
 mod frame_index;
+mod orbit_state;
 pub mod surface_frame;
 mod surface_pose;
 mod tracking;
@@ -24,6 +25,7 @@ pub use connectivity::{
 pub use frame_index::{
     ReferenceFrameIndex, transform_pose_between_reference_frames, update_reference_frame_index,
 };
+pub use orbit_state::OrbitState;
 pub use surface_frame::{
     gravity_up_in_grid, surface_axes_for_grid_position, surface_axes_from_body_position,
     surface_axes_in_grid,

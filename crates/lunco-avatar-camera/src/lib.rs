@@ -786,6 +786,17 @@ fn apply_current_region_arrival(
     true
 }
 
+/// The arm [`orbit_system`] left its rig on, for the next frame to ease from.
+///
+/// The camera rides with its target, so the arm is a state of the rig. Measuring
+/// it as the distance from last frame's camera to this frame's target would add
+/// the target's own motion: kilometres per frame for a body in low orbit.
+struct HeldOrbitArm {
+    camera: Entity,
+    target: Entity,
+    length: f64,
+}
+
 fn orbit_system(
     time: Res<Time<Real>>,
     camera_input_settings: Res<CameraInputSettings>,
@@ -820,7 +831,11 @@ fn orbit_system(
     mut commands: Commands,
     mut log_countdown: Local<u32>,
     mut orbital_pin: Option<ResMut<lunco_celestial_spatial_core::OrbitalViewPin>>,
+    mut held_arm: Local<Option<HeldOrbitArm>>,
 ) {
+    // Dropped on every path that does not write the pose, so a rig that comes
+    // back measures its arm again.
+    let previous_arm = held_arm.take();
     if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
         return;
     }
@@ -965,7 +980,10 @@ fn orbit_system(
         } else {
             10.0
         };
-        let current_len = cam_orbit.distance(target_orbit);
+        let current_len = previous_arm
+            .as_ref()
+            .filter(|arm| arm.camera == avatar_ent && arm.target == orbit.target)
+            .map_or_else(|| cam_orbit.distance(target_orbit), |arm| arm.length);
         let surface_exit = body.is_some()
             && orbital_pin.as_ref().is_some_and(|pin| {
                 pin.active
@@ -1085,6 +1103,11 @@ fn orbit_system(
             }
         };
         let next_orbit = target_orbit + direction_orbit * final_len;
+        *held_arm = Some(HeldOrbitArm {
+            camera: avatar_ent,
+            target: orbit.target,
+            length: final_len,
+        });
         let (new_cell, next_transform) =
             local_pose_to_grid_storage(orbit_grid_ref, next_orbit, rotation.as_dquat());
         if child_of.parent() != orbit_grid {
@@ -1412,6 +1435,27 @@ mod tests {
         let pose = app.world().get::<Transform>(avatar).unwrap();
         assert!(pose.translation.abs_diff_eq(expected, 1e-5));
         assert!(pose.rotation.abs_diff_eq(rotation, 1e-6));
+
+        // A target in orbit moves kilometres between frames. The rig rides
+        // along on its arm instead of easing over the distance travelled.
+        for _ in 0..3 {
+            app.world_mut()
+                .get_mut::<Transform>(target)
+                .unwrap()
+                .translation
+                .x += 900.0;
+            app.update();
+            // The rig may change cell on the way; compare positions in the grid.
+            let world = app.world();
+            let grid = world.get::<Grid>(site).unwrap();
+            let at = |entity| {
+                grid.grid_position_double(
+                    world.get::<CellCoord>(entity).unwrap(),
+                    world.get::<Transform>(entity).unwrap(),
+                )
+            };
+            assert!((at(avatar).distance(at(target)) - 20.0).abs() < 1e-3);
+        }
     }
 
     #[test]

@@ -569,6 +569,20 @@ Do not add terrain, several new domains, and a long scenario to an unproven
 vehicle at once. At every stage record whether the result is only parsed,
 compiled, ready, numerically observed, or visually accepted.
 
+## Let a model own an orbit
+
+Apply `LunCoOrbitAPI` and `LunCoOrbitStateAPI` to the spacecraft prim and author
+`lunco:orbit:body`. Wire `outputs:celestial_time_s` to
+`LunCo.Orbits.SecularOrbit`, or also `outputs:celestial_rate` to
+`LunCo.Orbits.OrbitDynamics` when thrust or drag acts, and wire the model's
+`orbit_time_s`, `position_*` and `velocity_*` back to `inputs:orbit_time_s`,
+`inputs:orbit_position_*` and `inputs:orbit_velocity_*`. Do not make the prim a
+rigid body or drive `position_*` ports. The contract is in
+[`43-orbital-view.md`](../../docs/architecture/43-orbital-view.md); the reference
+scene is `assets/scenes/tests/orbit_state.usda`. For power in eclipse, read an
+environment probe's `sun_visibility` on the spacecraft. The probe samples the Sun
+only while one of its Sun outputs is connected to a consumer.
+
 ## Gotchas
 
 - **Don't apply gravity in `.mo`** — `lunco-environment` applies it separately; doing both double-counts.

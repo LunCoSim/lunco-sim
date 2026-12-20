@@ -29,6 +29,7 @@ mod globe_lod;
 mod gravity;
 mod imagery;
 pub mod link;
+pub mod orbit_state;
 pub mod placement;
 pub mod pose;
 pub mod queries;
@@ -473,8 +474,26 @@ impl Plugin for CelestialPlugin {
                 .after(lunco_time::SimulationAdmissionSet)
                 .after(lunco_time::CelestialTimeSet),
         );
+        app.register_type::<lunco_celestial_spatial_core::OrbitState>();
+        app.add_systems(
+            FixedUpdate,
+            (
+                orbit_state::publish_orbit_clock
+                    .after(lunco_core_runtime::SimTickSet)
+                    .before(lunco_cosim_core::schedule::CosimSet::Propagate),
+                orbit_state::apply_orbit_states
+                    .after(lunco_cosim_core::schedule::CosimSet::Propagate),
+            )
+                .run_if(lunco_time::scene_time_ready),
+        )
+        .add_systems(
+            lunco_cosim_core::schedule::InitializationSampling,
+            orbit_state::publish_orbit_clock.run_if(lunco_time::scene_time_ready),
+        );
         app.add_observer(sampling::claim_body)
             .add_observer(sampling::release_body)
+            .add_observer(sampling::claim_orbiter)
+            .add_observer(sampling::release_orbiter)
             .add_systems(
                 FixedUpdate,
                 sampling::publish_inputs

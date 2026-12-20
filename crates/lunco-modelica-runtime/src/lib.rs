@@ -948,16 +948,39 @@ impl ModelicaModel {
         Ok(())
     }
 
-    /// Next endpoint at the current simulation rate, validated before dispatch
-    /// or publication.
+    /// Next endpoint, validated before dispatch or publication.
+    ///
+    /// Ticks already taken in the open interval keep the step they ran with and
+    /// the rest run at the live rate. When a rate change leaves no boundary
+    /// exactly one period after the start, the interval closes on the last one
+    /// within the period.
     pub fn next_communication_tick(
         &self,
         timeline: &lunco_core_runtime::SimulationTimeline,
     ) -> Result<u64, String> {
         let ticks = communication_ticks(self.communication_period_secs, timeline.secs_per_tick())?;
-        self.communication_tick
-            .checked_add(ticks)
-            .ok_or_else(|| "Modelica communication tick range exhausted".to_owned())
+        let start = self.communication_tick;
+        let first = start
+            .checked_add(1)
+            .ok_or("Modelica communication tick range exhausted")?;
+        let Some(period) = self.communication_period_secs else {
+            return Ok(first);
+        };
+        let start_secs = self.master_clock.seconds_at(start);
+        let open_secs = |tick| self.master_clock.seconds_at(tick) - start_secs;
+        let mut end = self.master_clock.elapsed_ticks().max(start);
+        let remaining = period - open_secs(end) + COMMUNICATION_EPS;
+        if remaining >= 0.0 {
+            let more = (remaining / timeline.secs_per_tick()).floor() as u64;
+            end = end
+                .checked_add(more.min(ticks))
+                .ok_or("Modelica communication tick range exhausted")?;
+        } else {
+            while end > first && open_secs(end) > period + COMMUNICATION_EPS {
+                end -= 1;
+            }
+        }
+        Ok(end.max(first))
     }
 
     /// Admit a physics boundary, or freeze this child while inactive.

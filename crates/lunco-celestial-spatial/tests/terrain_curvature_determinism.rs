@@ -35,6 +35,7 @@ fn body(name: &str, ephemeris_id: i32, radius_m: f64) -> lunco_celestial::regist
         name: name.to_string(),
         ephemeris_id,
         radius_m,
+        surface_depth_m: 0.0,
         gm: 0.0,
         j2: None,
         soi_radius_m: None,

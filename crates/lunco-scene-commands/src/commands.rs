@@ -987,6 +987,12 @@ pub(crate) fn on_rotate_entity_local_command(
             .ok_or_else(|| format!("{target:?} has no transform"))?;
         if transform.rotation != rotation {
             transform.rotation = rotation;
+            let (transform, cell) = (*transform, entity.get::<CellCoord>().copied());
+            world.trigger(RuntimePoseApplied {
+                target,
+                transform,
+                cell,
+            });
         }
         Ok(Ack::default())
     }))
@@ -2421,6 +2427,13 @@ mod tests {
             "mount local={stored:?}"
         );
 
+        let shown = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = shown.clone();
+        app.add_observer(move |pose: On<RuntimePoseApplied>| {
+            sink.lock()
+                .unwrap()
+                .push((pose.target, pose.transform.rotation));
+        });
         app.world_mut().trigger(RotateEntityLocal {
             entity_id: 21,
             rotation: DQuat::from_rotation_x(0.2).to_array(),
@@ -2436,6 +2449,11 @@ mod tests {
             *app.world().get::<Transform>(body).unwrap(),
             drawn,
             "a physics body refuses a parent-relative rotation"
+        );
+        assert_eq!(
+            *shown.lock().unwrap(),
+            [(mount, stored)],
+            "the World that presents the scene is told the new pose, once"
         );
 
         app.world_mut().trigger(RotateEntity {

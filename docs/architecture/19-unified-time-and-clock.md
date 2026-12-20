@@ -424,6 +424,10 @@ optional sky-clock HUD expose the same rate and seek controls;
 Both UI surfaces share one seek draft scoped to the installed
 `SceneTimeState.transition_id`. A replacement seeds the draft from its own
 celestial epoch; neither surface accepts a seek while scene time is pending.
+A presentation World receives the simulation's state ahead of the events of the
+same update. A load that settles within one update can therefore be heard to
+start after its time was installed; `SceneTimeState` ignores a start for the
+transition it already holds, so the clock stays ready instead of closing again.
 
 Every direction input selects a source by wiring a target id to an
 EnvironmentProbe output triplet. Finite targets use their simulation pose;

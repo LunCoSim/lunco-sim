@@ -754,6 +754,9 @@ must be a whole number of ticks at the rate in force, from one tick through
 `MAX_MACRO_STEP_DT`; otherwise the participant faults. This master admits at most one asynchronous participant transaction per
 fixed tick, so a sub-tick period is rejected instead of being silently
 undersampled. The default exchanges state on every physics tick.
+When the simulation rate changes inside an interval, the ticks already taken
+keep their step and the interval closes on the last boundary within the period;
+the next one is exact again.
 
 **2. The macro step is `communication_point − current_time`, bounded by the
 participant contract.**

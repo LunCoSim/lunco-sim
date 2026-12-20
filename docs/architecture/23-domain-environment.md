@@ -167,6 +167,13 @@ recomputes it every frame from the Sun–Earth–site geometry as
 its own driver on the next frame. There is correspondingly no slider — the inspector shows
 a readout, and what moves it is the sim clock.
 
+A `DistantLight` whose parent prim carries `lunco:body` is that body's
+reflected fill (earthshine at the Moon), not a second Sun. The USD light reader
+decides it from the namespace, and the light entity is created with the
+`Earthshine` marker in the same command, so no Sun reader ever sees the fill
+unmarked. A malformed `lunco:body` refuses the light. The web build leaves such
+a fill dark: WebGL2 has one directional light, and a second would cull the Sun.
+
 An environment probe publishes the two facts every scene supplies as fixed,
 schema-declared outputs: local gravity and the scene Sun. The Sun outputs are
 `sun_direction_x/y/z` (unit direction in the probe mount frame),
@@ -207,6 +214,19 @@ else zero, and `d` the live distance. A ray carries the angle its light authored
 ambiguous or unresolvable target withdraws the sample and emits a structured
 `RuntimeDiagnostic`; a running consumer of a withdrawn sample faults.
 
+Natural bodies hide targets behind them. The same resolution step computes the
+share of the target's disc that each `CelestialOccluder` leaves clear and keeps
+the smallest as `ResolvedSight::clear_of_bodies`: zero in a planet's umbra, a
+fraction in its penumbra, and one for a target in front of the body. The terrain
+owner publishes the smaller of this and its own sample as `sun_visibility` or
+`visibility`, so a probe in orbit sees eclipses with no terrain in the scene.
+The body is its mean sphere for a probe in orbit. Within `surface_depth_m` of the
+mean surface the sphere shrinks with the probe, down to the deepest ground, so
+the terrain keeps the local horizon and the body adds only night. Refraction and
+the dimming of light through an atmosphere are not modelled. The probe origin
+stands for all its sampling points. `sun_irradiance_w_m2` stays the unobstructed
+value; consumers multiply it by `sun_visibility`.
+
 Every probe and sight-line output carries an engineering contract beside its
 declared name, so `ListPorts`/`ReadPorts` report units, bounds and frames: gravity
 in `m/s2`, direction components as `1` in `[-1, 1]` in frame
@@ -216,7 +236,9 @@ radius in `rad`, range in `m`, visibility as `1` in `[0, 1]`, and irradiance in
 stops rather than receive a fabricated zero.
 
 Celestial point providers publish `PrescribedSimulationPose` in the active
-physics frame, with the admitted cycle tick. Pending, stale, conflicting native
+physics frame, with the admitted cycle tick. Natural bodies and prims on a
+`KeplerOrbit` are sampled at the same epoch, so a probe on a spacecraft and the
+Sun it looks at never belong to different instants. Pending, stale, conflicting native
 and prescribed ownership, invalid rotation, or a different frame makes a pose
 unavailable. The publisher withdraws unavailable samples. Native bodies and
 mounted probes retain the same shared reader. Solar occlusion resolves its probe

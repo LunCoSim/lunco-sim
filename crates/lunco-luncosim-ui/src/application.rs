@@ -885,6 +885,37 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 lunco_scene_commands::commands::project_runtime_pose,
                 lunco_scene_commands::commands::present_runtime_pose,
             );
+            // A model's orbit is computed in the simulation. The window places
+            // the spacecraft on it from the clock it follows.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_celestial_spatial::orbit_state::ModelledOrbitChanged,
+                (
+                    lunco_core::GlobalEntityId,
+                    lunco_celestial::kepler::KeplerOrbit,
+                ),
+            >(
+                app,
+                |change, world| {
+                    let id = world.get::<lunco_core::GlobalEntityId>(change.entity)?;
+                    Some((*id, change.orbit))
+                },
+                |world, (id, orbit)| {
+                    // States that arrive before the prim is shown are followed
+                    // by newer ones.
+                    if let Some(entity) = world
+                        .resource::<lunco_api::ApiEntityRegistry>()
+                        .resolve(&id)
+                    {
+                        lunco_celestial_spatial::orbit_state::present_modelled_orbit(
+                            world,
+                            lunco_celestial_spatial::orbit_state::ModelledOrbitChanged {
+                                entity,
+                                orbit,
+                            },
+                        );
+                    }
+                },
+            );
             // SetEnvironmentLight runs in the simulation, which owns the
             // lighting document its persistent edits change. Its live part
             // (sun, fill, exposure, ambient, bloom) is presentation: the

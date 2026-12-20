@@ -139,4 +139,13 @@ package Icons "Semantic icons for the LunCo Modelica library"
   partial block Logic
     annotation(Icon(coordinateSystem(extent={{-100,-100},{100,100}}), graphics={Text(extent={{-150,105},{150,145}}, textString="%name", textColor={0,0,255}), Polygon(points={{-75,0},{0,65},{75,0},{0,-65},{-75,0}}, lineColor={100,65,145}, fillColor={190,150,220}, fillPattern=FillPattern.Solid), Text(extent={{-55,-24},{55,24}}, textString=">", textColor={255,255,255}, fontSize=35)}));
   end Logic;
+
+  partial model Orbit "Spacecraft on an orbit around a body"
+    annotation(Icon(coordinateSystem(extent={{-100,-100},{100,100}}), graphics={
+      Rectangle(extent={{-100,100},{100,-100}}, lineColor={50,70,110}, fillColor={245,248,255}, fillPattern=FillPattern.Solid),
+      Ellipse(extent={{-80,60},{80,-60}}, lineColor={50,70,110}, lineThickness=0.5),
+      Ellipse(extent={{-32,32},{32,-32}}, lineColor={50,70,110}, fillColor={110,160,220}, fillPattern=FillPattern.Solid),
+      Rectangle(extent={{46,52},{66,32}}, lineColor={50,70,110}, fillColor={240,190,70}, fillPattern=FillPattern.Solid),
+      Text(extent={{-100,-70},{100,-95}}, textString="%name", textColor={50,70,110})}));
+  end Orbit;
 end Icons;

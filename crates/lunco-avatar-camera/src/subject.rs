@@ -425,6 +425,9 @@ pub(crate) fn on_bind_camera_target(
 }
 
 /// Follow a target without acquiring control.
+///
+/// A refusal fails the command with its reason, so a caller that asked before
+/// the scene's avatar exists sees it and can ask again.
 #[on_command(FollowTarget)]
 pub(crate) fn on_follow_command(
     trigger: On<FollowTarget>,
@@ -441,7 +444,7 @@ pub(crate) fn on_follow_command(
     bounds: SubjectBounds,
     local_avatar: Option<Res<lunco_embodiment_core::roles::TheLocalEmbodiment>>,
     mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
-) {
+) -> Result<lunco_core::CommandOutcome, String> {
     let cmd = trigger.event();
     let camera = match lunco_embodiment_core::roles::resolve_requested_or_local(
         cmd.camera,
@@ -450,22 +453,22 @@ pub(crate) fn on_follow_command(
         Ok(camera) => camera,
         Err(error) => {
             warn!(target = ?cmd.target, "[follow] refused: {error}");
-            replace_diagnostic(&mut diagnostics, Some(error));
-            return;
+            replace_diagnostic(&mut diagnostics, Some(error.clone()));
+            return Err(error);
         }
     };
     let Ok((camera_transform, existing_spring, cinematic_lock)) = q_avatar.get(camera) else {
         let error = subject_camera_state_error(camera);
         warn!(target = ?cmd.target, "[follow] refused: {error}");
-        replace_diagnostic(&mut diagnostics, Some(error));
-        return;
+        replace_diagnostic(&mut diagnostics, Some(error.clone()));
+        return Err(error);
     };
     replace_diagnostic(&mut diagnostics, None);
     if cinematic_lock {
-        return;
+        return Err("camera pose is owned by another presentation mode".into());
     }
     if existing_spring.is_some_and(|arm| arm.target == cmd.target) {
-        return;
+        return Ok(lunco_core::CommandOutcome::Succeeded(Default::default()));
     }
     let target_gravity = q_gravity.get(cmd.target).ok().copied();
     let (follow, focus_height, track_heading) = q_target
@@ -495,8 +498,10 @@ pub(crate) fn on_follow_command(
         &q_spatial,
     ) {
         warn!(target = ?cmd.target, "[follow] refused: {error}");
-        replace_diagnostic(&mut diagnostics, Some(error));
+        replace_diagnostic(&mut diagnostics, Some(error.clone()));
+        return Err(error);
     }
+    Ok(lunco_core::CommandOutcome::Succeeded(Default::default()))
 }
 
 /// Restore the local camera after a possession release.
@@ -661,6 +666,33 @@ pub(crate) fn on_clear_camera_binding(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_follow_asked_before_the_avatar_exists_fails_with_the_reason() {
+        let mut app = App::new();
+        app.init_resource::<lunco_core::CommandResults>()
+            .init_resource::<lunco_core::ActiveCommandId>()
+            .add_observer(on_follow_command);
+        app.world_mut()
+            .resource_mut::<lunco_core::ActiveCommandId>()
+            .set(Some(7));
+        let target = app.world_mut().spawn(Transform::default()).id();
+
+        app.world_mut().trigger(FollowTarget {
+            camera: None,
+            target,
+        });
+        app.world_mut().flush();
+
+        let results = app.world().resource::<lunco_core::CommandResults>();
+        assert!(
+            matches!(
+                results.get(7),
+                Some(lunco_core::CommandOutcome::Failed(reason)) if reason.contains("embodiment")
+            ),
+            "the refusal is the command's outcome, not a silent success"
+        );
+    }
 
     #[test]
     fn active_twin_close_retires_a_possession_return_without_orbit_history() {

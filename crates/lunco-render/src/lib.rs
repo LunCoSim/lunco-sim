@@ -15,6 +15,7 @@
 
 use bevy::ecs::reflect::ReflectComponent;
 
+pub mod annotation;
 pub mod appearance;
 pub mod backend;
 pub mod camera;
@@ -24,6 +25,7 @@ pub mod quality;
 mod quality_policy;
 pub mod sun;
 
+pub use annotation::{FrameAxesLook, OrbitPathLook};
 pub use appearance::{
     FailedPbrLook, PbrLook, PbrLookKey, PbrTextures, PbrViewColor, PendingPbrLook,
     ProceduralSkybox, ScreenConstantMarker, ScreenConstantMarkerVisibility, SurfaceAlpha,

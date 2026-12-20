@@ -45,6 +45,14 @@ frames or stop the simulated board from printing. The outputs keep the same
 names either way, so a scene flips sources by changing that one authored input.
 `assets/scenes/tests/soil_probe_feed.usda` is the gate.
 
+`LunCo/Orbits/` owns spacecraft motion around one central body. `SecularOrbit`
+is the closed-form orbit with secular J2 drift, exact at any celestial rate;
+`OrbitDynamics` integrates gravity, J2 and an applied acceleration, for thrust
+and drag. Both publish a state that names its own celestial time; wire it to a
+prim with `LunCoOrbitStateAPI` (see
+[`43-orbital-view.md`](../../docs/architecture/43-orbital-view.md)).
+`assets/scenes/tests/orbit_state.usda` is the gate.
+
 ## Library version and interface changes
 
 `LunCo/package.mo` carries the library `version` and `versionDate`
@@ -63,6 +71,16 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 1.2.0 (2026-12-20)
+
+- Added `LunCo.Orbits` with the models `SecularOrbit` and `OrbitDynamics` and
+  the functions `stateFromElements` and `eccentricAnomaly`, and the runnable
+  `Examples.LowEarthOrbit`. `FixedStepOrbit` carries its own integration method
+  and step and reports its error against the exact orbit;
+  `Examples.IntegratorComparison` runs Euler, symplectic Euler, velocity Verlet
+  and Runge-Kutta 4 side by side. To compare solver backends instead, run one
+  model through `RunExperiment` with a different `solver` each time.
 
 ### 1.1.0 (2026-12-14)
 

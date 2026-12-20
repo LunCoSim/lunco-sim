@@ -12,6 +12,7 @@
 //!
 //! See `docs/architecture/render-decoupling.md`.
 
+mod annotations;
 mod backend;
 mod camera_image;
 mod data_texture;
@@ -22,6 +23,7 @@ mod light_transform_safety;
 pub mod link_beams;
 mod local_light_shadow_relevance;
 pub mod look_cache;
+mod planet_shadow;
 mod procedural_sky;
 mod regolith_detail;
 mod scene_camera;
@@ -253,6 +255,8 @@ impl Plugin for LuncoRenderPlugin {
         // Connectivity beams: runtime-spawned mesh, authored look, local Transform (no
         // gizmo, no GlobalTransform, no jitter). This is the only connectivity visual.
         link_beams::build(app);
+        annotations::build(app);
+        planet_shadow::build(app);
     }
 
     fn finish(&self, app: &mut App) {

@@ -10465,6 +10465,7 @@ dependencies = [
  "lunco-settings",
  "lunco-spatial",
  "lunco-terrain-surface",
+ "lunco-time",
  "lunco-usd-bevy-scene",
  "lunco-viewport-core",
 ]
@@ -12051,6 +12052,7 @@ dependencies = [
  "lunco-environment",
  "lunco-hooks",
  "lunco-materials",
+ "lunco-render",
  "lunco-time",
  "lunco-usd-avian-reader",
  "lunco-usd-bevy-scene",

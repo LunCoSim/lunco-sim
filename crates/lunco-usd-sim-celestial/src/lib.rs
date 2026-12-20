@@ -31,6 +31,8 @@
 //! containing the Moon and one lunar DEM derives this same site frame from
 //! DEM coordinates when no root anchor is authored; omitted coordinates are zero.
 
+mod annotation;
+
 use bevy::prelude::*;
 use lunco_hooks::HookValue as H;
 
@@ -608,56 +610,6 @@ pub fn insert_celestial_comms_components(
         }
     }
 
-    // --- A body's reflected fill (earthshine and its analogues) ---
-    //
-    // A `DistantLight` nested UNDER a celestial body prim is that body's
-    // reflected light — earthshine at the Moon, Jupiter-shine at Europa. The
-    // namespace is the whole declaration: the parent already says which body it
-    // is (`lunco:body`), so the light needs no attribute to state what it
-    // belongs to, and the rule generalises to any body without a second schema.
-    //
-    // This is what makes "which light is the sun?" answerable STRUCTURALLY. The
-    // scene's key light is a top-level `DistantLight`; a body's fill hangs under
-    // that body. The sun-pickers filter on this marker instead of taking
-    // whichever `DirectionalLight` is brightest — a guess that silently picked
-    // the wrong light whenever a scene had two, and picked by archetype
-    // iteration order whenever two were equally bright.
-    //
-    if reader.type_name(sdf_path).as_deref() == Some("DistantLight") {
-        let parent_is_body = match sdf_path.parent() {
-            Some(parent) => match read_i32_strict(reader, &parent, "lunco:body") {
-                Ok(Some(naif)) => naif != 0,
-                Ok(None) => false,
-                Err(()) => {
-                    warn!(
-                        "[usd-celestial] {} has malformed parent `lunco:body`; body fill classification refused",
-                        prim_path_str
-                    );
-                    false
-                }
-            },
-            None => false,
-        };
-        if parent_is_body {
-            // WEB: WebGL2 supports ONE `DirectionalLight`, and a second culls
-            // the sun — so on wasm the fill is dropped rather than composed. The
-            // scene still AUTHORS it; the platform declines to realise it, which
-            // keeps the asset identical across targets.
-            #[cfg(target_arch = "wasm32")]
-            {
-                commands.entity(entity).try_despawn();
-                info!("[usd-celestial] {prim_path_str}: body fill dropped (WebGL2 single-light)");
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                commands
-                    .entity(entity)
-                    .try_insert(lunco_environment::Earthshine);
-                info!("[usd-celestial] {prim_path_str} is a body fill light (not the scene sun)");
-            }
-        }
-    }
-
     // --- Geodetic anchor (ground stations + scene site anchor) ---
     // Terrain owns the same authored lat/lon as a DEM georeference, but that
     // data is not a second ECS placement. `TerrainGeoref` is projected by the
@@ -727,6 +679,8 @@ pub fn insert_celestial_comms_components(
             prim_path_str
         ),
     }
+
+    annotation::project(reader, entity, prim_path_str, sdf_path, commands);
 
     // --- Libration point (a relay parked at L1/L2 of a pair) ---
     //
@@ -1110,12 +1064,10 @@ fn project_celestial_comms_prims(
         }
         // Most scene prims carry only standard transform/material properties.
         // Avoid both a per-prim marker command and the authored-field decoder
-        // when this prim cannot carry celestial or link facts. DistantLight
-        // carries the body-fill convention through its parent, and EpochAPI
-        // still needs its misplaced-root diagnostic.
+        // when this prim cannot carry celestial or link facts. EpochAPI still
+        // needs its misplaced-root diagnostic.
         if !is_scene_root
             && !reader.any_attr_with_prefix(&sdf_path, "lunco:")
-            && reader.type_name(&sdf_path).as_deref() != Some("DistantLight")
             && !reader.has_api_schema(&sdf_path, "LunCoEpochAPI")
         {
             continue;
@@ -1299,7 +1251,7 @@ mod tests {
         assert_eq!(queued.into_iter().collect::<Vec<_>>(), vec![live]);
     }
 
-    fn view(source: &str) -> (CanonicalStage, SdfPath) {
+    pub(crate) fn view(source: &str) -> (CanonicalStage, SdfPath) {
         let stage = CanonicalStage::from_recipe(&StageRecipe::from_source("scene.usda", source))
             .expect("test stage must compose");
         let path = SdfPath::new("/World/Body").expect("test path");
