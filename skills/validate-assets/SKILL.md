@@ -269,37 +269,75 @@ bindings, not evaluated initialization values. `outputs` is always
 > ownership cannot be proven; the policy reports that case as a warning rather
 > than guessing.
 
-### `.usda` — this is the one that catches broken references
+### Check USD dependencies
 
-Three stages, first failure short-circuits:
+Preflight the defining file and every affected scene. `lunco-usd-compose`
+follows USD sublayers, references and payloads, including arcs in variants.
+Validation checks the composed wheel attachment topology and passes suspension
+and tire paths to `WheelParams::read`. Inspect `info.wheel_prims` for `ok` and
+`missing`. Lint checks include collider ownership and shape support. Verify
+clearance and contact under motion in a [production scene test](../author-usd-physics/SKILL.md#2-a-prismatic-joint-carries-moment).
 
-1. `usda_to_data` — this file's own syntax.
-2. Shared USD recipe preparation — **fetches the whole layer closure**
-   (`subLayers` + `references` + `payload`, including arcs inside variant
-   blocks). A dangling `@lunco://…@` is a hard error here. This is the single
-   best reason to run it: [bare paths silently no-load at runtime](../use-asset-library/SKILL.md#the-lunco-scheme),
-   but a *missing* target fails loudly right here.
-3. `WheelParams::read` on every prim with `PhysxVehicleWheelAPI` — the **same
-   strict reader the spawner uses**. The error names every missing attribute:
-   `wheel /Rover/Wheel_FL would refuse to spawn — missing required attributes: …`
+Use the [API](../test-via-api/SKILL.md) on your own free port. Send each
+command as `{"type":"ExecuteCommand","command":"…","params":{…}}` to
+`/api/commands`. For a [dependency map](../use-asset-library/SKILL.md#map-dependencies-before-editing-usd),
+stop before writing until the target layer and intended consumers are clear.
 
-`info.wheel_prims` lists each wheel with `ok` and, when failing, `missing`.
+1. `OpenFile` with the exact `path`. Match its origin in `ListOpenDocuments`
+   and wait for `/api/ready` to report ready with no fault. Use
+   `InspectUsdDocument {doc_id, path}`
+   with the **prim** path. Record origin, generation, `layers.root.id` and dirty
+   state. Recurse through the USD layers in `composition.dependencies` and
+   check non-USD files separately, relative to their contributing layer.
+   Compare `prim.references.authored.root` with `prim.references.composed`.
+2. For the exercises below, start each time with a clean checkout's
+   `assets/props/ball_static.usda` at `/BallStatic`. Use `SaveAsDocument`
+   with its `doc_id` and a fresh absolute scratch `path` outside the library.
+   Use `CloseDocument {doc_id}` and reopen that copy. Repeat step 1 and
+   require the scratch origin.
+3. Use `ApplyUsdOps` with the current `doc_id`, `parent_gen` from inspection,
+   a `label` and the indicated `ops` array. Use the inspected persistent
+   `@root@` here. Require `status: "applied"` and the expected paths. On success
+   `SaveDocument {doc_id}`, close, reopen and inspect again with the new ID.
+   Require clean state and the expected opinion. Run
+   `"$LUNCOSIM_BIN" --validate "$path"` on each saved file. A clean report
+   alone cannot rule out either of the first two faults below.
 
-> Three things it does **not** catch: binary leaf references (`.glb`/`.obj`/`.stl`
-> are not layers, so a broken mesh path passes); suspension-inherited wheel
-> attrs — the reader is called with no attachment suspension, so a wheel that
-> only validates once its suspension arc composes at spawn time is judged
-> without it; and **collider relationships**, which are where many mechanism
-> bugs live. The composed USD lint does catch an unowned renderable vehicle
-> gprim and an enabled collider shape that the runtime reader cannot build.
->
-> That remaining limit is worth knowing. The static lint cannot see that two
-> colliders on the same vehicle overlap, or that a strut hangs lower than the
-> foot that is supposed to carry it — facts about assembled motion and contact,
-> not just ownership and shape support. Clearance is a **runtime** check: run
-> the scene under `luncosim test` and assert the mechanism moved (see
-> [`author-usd-physics`](../author-usd-physics/SKILL.md#2-a-prismatic-joint-carries-moment)).
-> A vehicle can pass static validation and still land on its shins.
+**Self-reference.** In `self.usda`, compare each resolved layer and target
+prim with the active chain before applying the proposed arc. This one returns
+directly to the same pair. Reject it in real work. A sibling using the same
+asset is legal. For the disposable test, if admitted, verify that
+`prim.references.authored.root.items` points back to the same file and prim.
+
+```json
+[{"SetReferenceArcs":{"edit_target":"@root@","path":"/BallStatic","list_op":"Explicit","references":[{"asset_path":"./self.usda","prim_path":"/BallStatic"}]}}]
+```
+
+**Missing mesh.** In `mesh.usda`, inspect `/BallStatic/Visual`. Binary leaves
+such as GLB bypass layer parsing. For this local relative arc, check
+`test -f "$scratch/missing.glb" && test -r "$scratch/missing.glb"` with
+`scratch` set to the contributing layer's directory. It must fail. For
+logical URIs use the [registered asset owner](../use-asset-library/SKILL.md#the-lunco-scheme).
+Check any asset label separately and verify visibility in the renderer.
+
+```json
+[{"AddPrim":{"edit_target":"@root@","parent_path":"/BallStatic","name":"Visual","type_name":"Xform","reference":null,"reference_prim_path":null}},
+ {"SetReferenceArcs":{"edit_target":"@root@","path":"/BallStatic/Visual","list_op":"Explicit","references":[{"asset_path":"./missing.glb","prim_path":null}]}}]
+```
+
+**Broken collider link.** In `group.usda`, start with the valid group below.
+Use `QueryUsdPrim` with `doc_id`, `path: "/BallStatic/Group"` and
+`rels: ["collection:colliders:includes"]`. Follow each returned `relationships`
+target. Require an existing subtree with the intended enabled collider.
+Inspect `/BallStatic/Body` for the sphere and `physics:collisionEnabled = true`.
+Repeat step 3 with only `SetRelationship`, changing the target to
+`/BallStatic/Missing`. Expect `prim.exists = false` there and
+`collision-group-include-missing` on the group.
+
+```json
+[{"AddPrim":{"edit_target":"@root@","parent_path":"/BallStatic","name":"Group","type_name":"PhysicsCollisionGroup","reference":null,"reference_prim_path":null}},
+ {"SetRelationship":{"edit_target":"@root@","path":"/BallStatic/Group","name":"collection:colliders:includes","targets":["/BallStatic/Body"]}}]
+```
 
 ### `.wesl` — cannot fail, read the warnings
 

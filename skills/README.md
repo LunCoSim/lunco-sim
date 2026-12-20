@@ -236,7 +236,7 @@ only when its contract is needed:
 | Build an AI-readable assembly or scene recipe | `author-rhai-tool` | `edit-usd-assembly` for live Editor review; `validate-assets` for pre-flight |
 | Add or diagnose a controller | `authoring-vessel-controllers` | `run-modelica` for standalone Modelica execution |
 | Add or diagnose USD-to-ECS machinery | `usd-projection` | `luncosim-architecture` for cross-domain ownership |
-| Add or locate an asset | `use-asset-library` | `validate-assets` for file checks |
+| Add or locate an asset, or find which Twins a USD edit affects | `use-asset-library` | `author-usd-component` for edit scope, `validate-assets` for dependency checks |
 | Write a plant, factory, ISRU or logistics model in Modelica | `author-modelica-system` | `run-modelica` to run and sweep it; `compose-multidomain-twin` to attach it to a scene |
 | Run a Modelica model | `run-modelica` | `test-via-api` for generic end-to-end evidence; `inspect-simulation` for read-only observation |
 | Observe live state | `inspect-simulation` | `test-via-api` only when commands or verdicts are required |
