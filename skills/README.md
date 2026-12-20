@@ -86,6 +86,7 @@ parse check into runtime evidence.
 | [**assembly-quality**](assembly-quality/SKILL.md) | Apply Editor-first, typed-USD, componentized geometry, placement, dimension, and visual-evidence gates to any assembly |
 | [**interactive-component-authoring**](interactive-component-authoring/SKILL.md) | Follow the agreed one-component-at-a-time Editor cycle, with live projection, typed readback, and a Rhai gate after every component |
 | [**update-documents**](update-documents/SKILL.md) | Update canonical docs, agent guidance, and skills without duplicating retired contracts |
+| [**write-github-issue**](write-github-issue/SKILL.md) | Draft, open, or review a GitHub issue — search the repo first, cite a real file, route architecture proposals to a `docs/architecture/` PR instead |
 | [**author-usd-physics**](author-usd-physics/SKILL.md) | Author physics in USD — joints and joint FRAMES, gravity per scene, why a mechanism is rigid, a vehicle flies apart, or a part falls off it |
 | [**author-scenario**](author-scenario/SKILL.md) | Write rhai behaviour — missions, waypoints, reactions, multi-entity coordination |
 | [**authoring-vessel-controllers**](authoring-vessel-controllers/SKILL.md) | Give a vessel a self-driving GNC / autopilot with manual handoff |

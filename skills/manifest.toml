@@ -306,3 +306,10 @@ category = "visuals"
 primary_for = ["terrain albedo", "shadows", "visual flicker"]
 defer_to = ["geo-assets", "performance-profiling"]
 evidence = "docs/architecture/50-usd-driven-visuals.md"
+
+[[skills]]
+name = "write-github-issue"
+category = "contribution"
+primary_for = ["draft a GitHub issue", "review a GitHub issue"]
+defer_to = ["capability-discovery"]
+evidence = "CONTRIBUTING.md"
