@@ -385,24 +385,24 @@ lunco-readiness = { path = "crates/lunco-readiness" }
 lunco-web = { path = "crates/lunco-web" }
 
 # The Modelica compiler, editor, and runtime share one Rumoca revision: the
-# LunCoSim fork branch `lunco/native-torn-tangent` (v0.11.1 plus the exported
-# native execution backend and the native torn-tangent schedule, proposed
-# upstream as CogniPilot/rumoca#1045 and #1046).
-rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-solver-rk45 = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
+# LunCoSim fork branch `lunco/class-lookup`, which is upstream e3ddf25c plus the
+# once-per-revision class map check and `class_declaration_uri_query`. Return to
+# CogniPilot/rumoca once both are merged upstream.
+rumoca-core = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-ir-ast = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-ir-dae = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-eval-dae = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-ir-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-phase-parse = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-compile = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-sim = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-solver-rk45 = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
 # Structural diagnostics need rumoca-sim's analysis API but not its native solver backends.
-rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
-rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c" }
+rumoca-solver = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-eval-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-tool-build-info = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-tool-fmt = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
+rumoca-tool-lint = { git = "https://github.com/LunCoSim/rumoca", rev = "fdd9d2d7853e98cac9860f985b6b5d9219b2d06a" }
 
 # Centralised here so version drift across crates is visible in one
 # place. Each crate opts in via `dep = { workspace = true }`.
