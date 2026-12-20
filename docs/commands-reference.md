@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**374 commands** across **64** crates. All documented.
+**375 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -98,7 +98,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-celestial-spatial`](#lunco-celestial-spatial) (4 commands)
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
 - [`lunco-core-runtime`](#lunco-core-runtime) (1 command)
-- [`lunco-core-session`](#lunco-core-session) (6 commands)
+- [`lunco-core-session`](#lunco-core-session) (7 commands)
 - [`lunco-cosim-core`](#lunco-cosim-core) (4 commands)
 - [`lunco-fmi`](#lunco-fmi) (2 commands)
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
@@ -2603,6 +2603,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `target` | `Entity` |  Endpoint whose global identity is released. |
+
+#### `SetUserProfile`
+
+ Change the local user's saved profile. The session name follows it.
+
+- *defined in:* `crates/lunco-core-session/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `username` | `String` |  Display name other participants see. |
 
 #### `StartSessionInputCapture`
 

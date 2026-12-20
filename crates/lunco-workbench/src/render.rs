@@ -733,6 +733,46 @@ pub(crate) fn run_menu_callback(
     menu.take_intents().apply(world);
 }
 
+/// Edit the saved display name through its owner's command. The field keeps
+/// its own draft while focused, because the saved name returns a frame or more
+/// after each edit when the simulation runs in another World.
+fn render_profile_name(ui: &mut egui::Ui, saved: String, world: &mut World) {
+    let draft_id = ui.make_persistent_id("lunco_network_menu_username");
+    let mut username = ui
+        .data(|data| data.get_temp::<String>(draft_id))
+        .unwrap_or(saved);
+    let response = ui
+        .horizontal(|ui| {
+            ui.label("Name:");
+            ui.add(lunco_workbench_widgets::text_editor::singleline(
+                &mut username,
+            ))
+        })
+        .inner;
+    if let Some(mut anchors) =
+        world.get_resource_mut::<lunco_workbench_core::presentation::HelpAnchors>()
+    {
+        anchors.set_static("menu.network.name", response.rect);
+    }
+    if response.changed() {
+        trigger_or_defer(
+            world,
+            lunco_core_session::commands::SetUserProfile {
+                username: username.clone(),
+            },
+        );
+    }
+    // Read the focus first: it takes the same egui lock as `data_mut`.
+    let editing = response.has_focus();
+    ui.data_mut(|data| {
+        if editing {
+            data.insert_temp(draft_id, username);
+        } else {
+            data.remove::<String>(draft_id);
+        }
+    });
+}
+
 /// Render the network controls shared by the File → Network submenu.
 ///
 /// The workbench owns only the menu surface and typed bridge events; the
@@ -745,25 +785,12 @@ pub(crate) fn render_network_menu(ui: &mut egui::Ui, world: &mut World) {
         .cloned()
         .unwrap_or_default();
 
-    // User Profile Settings Name Input
-    let mut profile = world.resource_mut::<lunco_settings::ProfileSettings>();
-    let mut name_changed = false;
-    ui.horizontal(|ui| {
-        ui.label("Name:");
-        if ui
-            .add(lunco_workbench_widgets::text_editor::singleline(
-                &mut profile.username,
-            ))
-            .changed()
-        {
-            name_changed = true;
-        }
-    });
-    if name_changed {
-        let mut p = world.resource_mut::<lunco_settings::ProfileSettings>();
-        p.set_changed();
+    // The host that owns the user's profile edits it; a host without one
+    // offers no name field.
+    if let Some(profile) = world.get_resource::<lunco_settings::ProfileSettings>() {
+        render_profile_name(ui, profile.username.clone(), world);
+        ui.separator();
     }
-    ui.separator();
 
     match status.role {
         NetworkRole::Host => {

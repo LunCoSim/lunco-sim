@@ -35,7 +35,7 @@ use lunco_control_core::{
     AcquireControl, ControlLink, IntentAnalogState, ReleaseControlSource, UserIntent,
 };
 use lunco_core::{on_command, register_commands};
-use lunco_core_session::commands::UpdateProfile;
+use lunco_core_session::commands::{SetUserProfile, UpdateProfile};
 use lunco_core_session::{LocalSession, NetworkRole, SessionProfiles};
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment};
 use lunco_settings::{AppSettingsExt, ProfileSettings};
@@ -673,6 +673,17 @@ fn on_update_profile(
     );
 }
 
+#[on_command(SetUserProfile)]
+fn on_set_user_profile(
+    trigger: On<SetUserProfile>,
+    mut settings: ResMut<ProfileSettings>,
+) -> Result<Ack, Reject> {
+    settings.set_if_neq(ProfileSettings {
+        username: cmd.username.clone(),
+    });
+    Ok(Ack::new(OpId::new()))
+}
+
 fn sync_profile(
     role: Res<NetworkRole>,
     local: Res<LocalSession>,
@@ -1169,5 +1180,6 @@ register_commands!(
     on_possess_command,
     on_release_command,
     on_update_profile,
+    on_set_user_profile,
     on_inspect_vessels
 );

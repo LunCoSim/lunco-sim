@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -110,6 +111,8 @@ def wait_for_scene_time_selection(
 
 
 def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | None = None) -> int:
+    # A scene test neither reads nor writes the user's settings.
+    os.environ["LUNCOSIM_EPHEMERAL_SETTINGS"] = "1"
     verdict = ""
     error = ""
     try:
