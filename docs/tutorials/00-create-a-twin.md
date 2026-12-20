@@ -52,9 +52,8 @@ a dashboard with readouts, a chart and a valve control, and two verification
 cases (one negative) that `luncosim test-twin --twin <folder>` runs. Its
 `README.md` explains how to replace the model and the inflow source.
 
-To share a Twin, choose **File → Export Twin…**. The `.zip` holds the Twin
-folder without its local state, dot files, or anything its `.gitignore` lists;
-the receiver unpacks it and opens the folder.
+Before sharing, [choose a handoff format](#6-share-your-work). A scene that
+uses your checkout's library can open locally and still fail for its recipient.
 
 The resulting manifest has this shape:
 
@@ -67,9 +66,9 @@ description = "A minimal rover Twin"
 default_scene = "scene.usda"
 ```
 
-`default_scene` is the important line: a Twin may contain many USD files, but
-only the declared stage is opened as the active world. The other documents are
-an asset library until the active stage references them.
+With default-scene loading enabled and no scene override, opening this Twin
+loads `scene.usda` relative to the Twin root. Other documents can supply
+assets to that stage.
 
 ## 2. Author the system in USD
 
@@ -212,6 +211,123 @@ When finished, send the typed `Exit` command and verify that the process and
 port are gone before opening another Twin. This is important because a Twin's
 Modelica participants, handles, timelines, and UI state are scoped to its
 lifecycle.
+
+## 6. Share your work
+
+Choose by what the recipient needs to do. Each example shows paths under
+one root. For a branch, only the changed path is shown.
+
+| Recipient's goal | Send | Minimal example | What the recipient needs |
+|---|---|---|---|
+| Review and integrate a change | Git branch and PR | `lunco-sim/assets/shaders/rover_hull.wesl` | Repository, base and head commits, diff and focused checks |
+| Preview a change against a known library | Changed-file package | `preview/{README.md, assets/shaders/rover_hull.wesl}` | Matching checkout and executable, target scene and overlay instructions |
+| Open a project without the sender's checkout | Standalone Twin | `replacement/{twin.toml, replacement.usda}` | Compatible app and all project dependencies inside the folder |
+| Reproduce a measurement | Experiment kit | `run/{README.md, twin/twin.toml, twin/scene.usda, twin/check.rhai, inputs.csv, expected.csv}` | Pinned build and inputs, exact command, clock, solver settings, seed if used, units and pass tolerances |
+
+Leave unchanged shared libraries out by default. Trace references from the
+entry scene, including `lunco://` assets, models, scripts and data. List each
+external source and revision. For every bundled dependency give its path,
+origin, version and redistribution terms. If a separate project library is
+still required, label the package accordingly. Keep credentials, caches and
+local settings out of the delivery.
+
+### Open an exported Twin
+
+Save changes, activate the intended Twin and choose **File → Export Twin…**.
+Wait for `twin.exported` in Recent Events and inspect the ZIP. The
+[exporter](../architecture/13-twin-and-workflow.md#sharing-a-twin) packs
+on-disk files under the Twin root, skips dot entries and root `.gitignore`
+matches, and can fill missing `[requires]` versions in the archived manifest.
+It does not collect dependencies from outside the root. Version warnings
+alone cannot tell you whether all referenced files are present.
+
+Extract into an empty directory. In **File → Open Folder/Twin…** select
+the **inner folder containing `twin.toml`**. A plain folder opens a temporary
+workspace. The strict `OpenTwin` command requires the manifest with `name`
+and `version`. For automatic loading also check `[usd].default_scene` and
+enable default-scene loading as in [step 1](#1-create-the-twin). Confirm
+the active root, ready state and a known prim in the extracted scene before
+calling it standalone.
+
+### Check a changed-file package
+
+The six-file First Drive package has a preview you can view directly.
+The scene needs the library's rover and deck mount. There is no `twin.toml`.
+From the extracted `First Drive/` directory, set `BASE` to the absolute path
+of the matching checkout. Check the inventory and base before applying the
+overlay in a separate directory.
+
+```bash
+(
+  set -eu
+  revision=54ce8d22e40b0c6dbdeab76429bc1bdae53f5047
+  for file in README.md Preview.png \
+    assets/tutorials/sandbox/first_drive.usda \
+    assets/vessels/rovers/first_drive/wheel.glb \
+    assets/shaders/first_drive_hull.wesl assets/shaders/first_drive_pv.wesl
+  do
+    if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+      echo "Missing $file. Check the extraction and run from First Drive." >&2
+      exit 1
+    fi
+  done
+  for file in components/power/skid_deck_mount.usda vessels/rovers/skid_rover.usda
+  do
+    if [ -z "${BASE:-}" ] || [ ! -f "$BASE/assets/$file" ] || [ ! -r "$BASE/assets/$file" ]; then
+      echo "Missing base dependency assets/$file. Supply lunco-sim at $revision." >&2
+      exit 1
+    fi
+  done
+)
+```
+
+Stop on failure. The two base paths are early checks only. Verify the base
+revision and matching binary separately. Overlay the four asset files on a
+**disposable copy** of the base assets, preserving their directories.
+Set `RUN` to the parent of that copy, `LUNCOSIM_BIN` to the matching executable
+and `PORT` to a free API port. Launch from the same directory with
+`LUNCO_ASSET_ROOT="$RUN/assets" "$LUNCOSIM_BIN" --api "$PORT" --scene tutorials/sandbox/first_drive.usda`.
+After [shutdown](#5-run-and-inspect-the-twin), discard only the scratch copy.
+
+### Reusable README and inventory
+
+Use this as a companion `README.md` or PR description. Replace the example
+values. Keep the TOML handoff manifest in the README for the recipient.
+LunCoSim reads project settings from `twin.toml` separately.
+
+````markdown
+# Replacement Twin
+
+Open the extracted project to inspect a single light. Start with a clean
+session and default-scene loading enabled. Choose a free PORT and set
+LUNCOSIM_BIN to the absolute path of the installed executable. After launch,
+POST each command as JSON to `http://127.0.0.1:$PORT/api/commands`. For
+example, send `{"type":"ExecuteCommand","command":"ReadActiveWorkspace","params":{}}`.
+Wait for the extracted root and readiness before querying the light.
+
+```toml
+format = "standalone Twin"
+included = ["replacement/twin.toml", "replacement/replacement.usda"]
+external = ["LunCoSim macOS x86_64 0.6.0-nightly.180.1 (f361c18b)"]
+source = "LunCoSim/lunco-sim 0405498eb, assets/scenes/tests/twin_session_retirement/replacement"
+bundled_dependencies = []
+working_directory = "replacement/ under the extraction directory"
+launch = '"$LUNCOSIM_BIN" --no-ui --api "$PORT"'
+commands = [
+  'OpenTwin {"path":"<absolute path to replacement>"}',
+  'ReadActiveWorkspace {}',
+  'GetReadiness {}',
+  'QueryUsdPrim {"path":"/World/TestLight"}',
+]
+expected = "Extracted Twin root, ready without faults, TestLight spawned as DistantLight"
+cleanup = "Send Exit to your session, verify the PID and port are gone, then discard the extraction."
+```
+````
+
+Include the README itself in the inventory if shipped inside the archive.
+Record actual versions, commands, results and untested steps alongside the
+[handoff report](../../skills/compose-multidomain-twin/SKILL.md#handoff-report).
+For experiments, keep the expected outputs separate from the new run.
 
 ## What to remember
 
