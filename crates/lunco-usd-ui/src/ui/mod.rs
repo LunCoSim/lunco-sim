@@ -457,6 +457,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.add_plugins(lunco_usd_commands::UsdCommandsPlugin);
+        app.init_resource::<EmptyViewportReason>();
         app.add_plugins(UsdUiPlugin);
         app.update();
 
@@ -492,6 +493,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.add_plugins(lunco_usd_commands::UsdCommandsPlugin);
+        app.init_resource::<EmptyViewportReason>();
         app.add_plugins(UsdUiPlugin);
         app.update();
 
@@ -526,6 +528,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.add_plugins(lunco_usd_commands::UsdCommandsPlugin);
+        app.init_resource::<EmptyViewportReason>();
         app.add_plugins(UsdUiPlugin);
         app.update();
 
