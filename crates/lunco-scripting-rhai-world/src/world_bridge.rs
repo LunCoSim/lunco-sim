@@ -1684,9 +1684,12 @@ fn build_world_engine_base(
     // the script intersects the ray with its own geometry (a floor plane).
     engine.register_fn("viewport_ray", |position: rhai::Array| -> Dynamic {
         let coordinate = |index: usize| {
-            position
-                .get(index)
-                .and_then(|value| value.as_float().ok().or_else(|| value.as_int().ok().map(|v| v as f64)))
+            position.get(index).and_then(|value| {
+                value
+                    .as_float()
+                    .ok()
+                    .or_else(|| value.as_int().ok().map(|v| v as f64))
+            })
         };
         let (Some(x), Some(y)) = (coordinate(0), coordinate(1)) else {
             return Dynamic::UNIT;
@@ -1720,8 +1723,14 @@ fn build_world_engine_base(
                         Dynamic::from_float(v.pivot.z),
                     ]),
                 ),
-                ("yaw_deg".to_string(), Dynamic::from_float(v.yaw.to_degrees())),
-                ("pitch_deg".to_string(), Dynamic::from_float(v.pitch.to_degrees())),
+                (
+                    "yaw_deg".to_string(),
+                    Dynamic::from_float(v.yaw.to_degrees()),
+                ),
+                (
+                    "pitch_deg".to_string(),
+                    Dynamic::from_float(v.pitch.to_degrees()),
+                ),
                 ("distance".to_string(), Dynamic::from_float(v.distance)),
             ])
         };
@@ -2884,6 +2893,14 @@ fn build_world_engine_base(
     // causal barrier is held is excluded.
     engine.register_fn("elapsed_seconds", || -> Result<f64, Box<EvalAltResult>> {
         time_bridge::elapsed_seconds().map_err(value_boundary_error)
+    });
+    // utc() -> String — the admitted tick as ISO 8601 UTC. Derived from the
+    // mission clock and timeline, so a replay with the same start time reads the
+    // same sequence; leap seconds stay owned by lunco-time.
+    engine.register_fn("utc", || -> Result<ImmutableString, Box<EvalAltResult>> {
+        time_bridge::utc()
+            .map(ImmutableString::from)
+            .map_err(value_boundary_error)
     });
     // clock_snapshot() -> #{...} — read every installed clock domain and the
     // synchronization barrier.  `sim_tick`/`world_sim_s` are deterministic;

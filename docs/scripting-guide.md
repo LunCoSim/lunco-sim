@@ -598,7 +598,7 @@ Superseded or retired preparations cannot replace a newer report.
 | `despawn(id)` | bool | **structural** — despawn an entity (+children); replicates on a host. *Spawn:* use `cmd("SpawnEntity", #{entry_id, position})` (no generic spawn — clients reconstruct from the catalog); actorless Rhai callers of raw-file scenes also pass a stable nonzero `producer_id` |
 | `emit(name, value?)` | bool | fire a `TelemetryEvent` (delivered to `on_event` on the next scenario pass) |
 | `intent_edge(target, intent, edge)` / `intent_pulse(target, intent)` | command result | emit one target-scoped semantic edge; the runtime publishes it as `intent.edge` with a correlation id usable by `CausalTrace` |
-| `sim_tick()` / `dt()` / `elapsed_seconds()` | i64 / f64 / f64 | fixed simulation clock; Rhai error outside the simulation cycle |
+| `sim_tick()` / `dt()` / `elapsed_seconds()` / `utc()` | i64 / f64 / f64 / string | fixed simulation clock; `utc()` is the admitted tick as ISO 8601 UTC from the mission clock (same start time, same sequence on replay); Rhai error outside the simulation cycle |
 | `execution_context()` | map | read-only owner scope, cycle, phase, selected clock sample, sequence, and event producer stamp; Twin-scoped maps omit workspace Twin identity fields, while an unclassified route has unit scope, cycle, and generation |
 | `rand()` / `rand_range(lo,hi)` / `rand_int(lo,hi)` | f64 / f64 / i64 | **deterministic** RNG — seeded by entity, event producer or cycle sequence, and hook; discrete lifecycle hooks use a stable sequence-free seed |
 | `param(id, key, default)` | any | read a `lunco:param:<key>` attribute from a prim (`custom float lunco:param:wmax = 1.05`); returns `default` if it is absent |
