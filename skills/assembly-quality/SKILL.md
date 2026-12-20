@@ -113,6 +113,91 @@ standard primitive size plus local scale into full extents; do not trust
 `extent`, a screenshot, or a hand-measured display box. Record the source,
 units, path and generation for every dimensional result.
 
+## Review a rover visual change
+
+Four wheel contacts can coexist with a missing tire in the image. Require a
+visible wheel at **each** station and a separate drive verdict. Use the
+[First Drive scene](../../assets/tutorials/sandbox/first_drive.usda) for this
+example. Check the [scene defaults](../../docs/reviews/2026-12-15-first-drive-defaults.md)
+and [rover topology](../../docs/reviews/2026-12-15-rover-topology.md) against
+the selected variant before using their dimensions.
+
+### Freeze the baseline before editing
+
+Give each run an ID. Record the executable version and commit, checkout,
+asset root, dependency hashes, scene, prim and variants. Compare the stock
+and revised rover on **identical terrain and scenery**. If the scenery also
+changes, capture a separate stock rover on that scenery as the control.
+
+| Protect | Record for each variant |
+|---|---|
+| Geometry | From composed USD, record the chassis envelope, track, wheelbase, tire radius and width, axle frames, suspension travel and collider shapes, dimensions, poses and enabled state. |
+| Mechanics | Record the drivetrain, wheel paths and indices, drive and brake connections and control profile. Compare settled mass (kg), centre of mass (m) and principal inertia (kg m²) at the same tick. The chassis mass alone excludes mounted parts. |
+| Equipment | Compare local poses and bounds of the array, supports, dish and radio. Flag an added device or moved functional mount for engineering review, even if motion matches. |
+| Lesson | Preserve control release, guidance, both signs, the waypoint sensor, arrival and braking to a stop. |
+
+For example, the [skid rover](../../assets/vessels/rovers/skid_rover.usda)
+with First Drive's solar array uses the raycast drivetrain. The station
+offsets give 2.00 m track and 2.45 m wheelbase. The chassis collision box
+is 2.00 × 0.30 × 3.50 m (X, Y, Z). The wheel cylinders have 0.40 m radius
+and 0.30 m width. Check `Comms`, `WifiRadio` and `SolarPanel` relative to
+`/FirstDrive/Rover` before treating new trim as cosmetic.
+
+### Prove each wheel is visible
+
+Use [render-quality](../render-quality/SKILL.md) with a private configuration.
+Wait for the camera, materials and terrain to settle. Match renderer, preset,
+physical viewport, camera pose and FOV, exposure, Sun, epoch, rover pose and
+tick. Check the active camera with `SceneCameraAudit` after positioning it.
+Keep the original `CaptureScreenshot` PNGs. In the overview check the route
+and silhouette. From low views on both sides trace the axle to the hub,
+tread and ground. From above and the side check mast feet, antenna sweep,
+panel clearance and any intersections. Record the poses inspected. A rest
+pose alone leaves full travel unverified.
+
+Exercise a negative control in a clean, paused First Drive session with the
+right rear tire unobstructed. For example, aim `/FirstDrive/Avatar` from
+`[4.25, 1.31, 3.8]` at `[0, 1.02, 0]` using `SetCameraLookAt`. Save a
+baseline frame. Run this through `RunRhai` and check command acceptance.
+
+```rhai
+let wheel = find_path("/FirstDrive/Rover/Suspension_RR/Wheel_RR");
+if wheel < 0 { throw "Missing right rear wheel station"; }
+print(cmd("SetSceneView", #{batches: [#{target: wheel, writes: [
+    #{property: "visibility", value: #{Bool: #{value: false}}}
+]}]}));
+```
+
+After presentation updates, capture the same frame and **reject** the
+exposed carrier. In both states require `QueryPhysicsState` on
+`/FirstDrive/Rover` to report the same four distinct `wheel_usd_prim_path`
+values in `wheel_contacts`, with valid support and unchanged loads. Clear
+the override by repeating the command with `value: "Clear"` on the write.
+Confirm the tire returns. An unchanged image across the hide, a blank frame
+or an occluded station makes this check inconclusive. Keep USD untouched.
+
+### Compare the drive and the live renderer separately
+
+Run the production [rover_inspection](../../assets/scenarios/tests/rover_inspection.rhai)
+and [tutorial_first_drive](../../assets/scenarios/tests/tutorial_first_drive.rhai)
+scene tests for each asset root. Require exit zero and both authored PASS
+verdicts. The former screens shared mount geometry. The latter drives the
+lesson through release and arrival. To compare motion, observe that same
+drive with identical controls and timing. Align by simulation tick and
+wheel path. Compare position, velocity, mass, inertia, contact validity,
+`normal_force_n`, solar power, battery charge and completion tick. Preserve
+invalid contact flags. Reject gaps and report the first difference and
+maximum error per channel against tolerances fixed before the run.
+
+For [live graphics](../performance-profiling/SKILL.md), hold the same view,
+workload and physics rate. Warm each view, alternate variants and collect
+repeated windows of equal duration without screenshots, recording or
+profiling. Report frames divided by elapsed wall time, median and p95 of
+the pooled frame intervals, per-run spread and achieved simulation ticks/s.
+Record hardware, competing workloads and the acceptance limits. Leave
+unmeasured claims open. If a delivered file or dependency changes, give it
+a new run ID and repeat affected checks or mark them **unverified**.
+
 ## Before handoff
 
 Run the Twin's `--validate` and production `luncosim test` checks, inspect the
