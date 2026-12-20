@@ -311,6 +311,26 @@ fn sync_telemetry_channel_scope(
     scope.set_if_neq(lunco_telemetry::TelemetryChannelScope { project, twin });
 }
 
+/// Install the mounted scene's authored policies in this World. A World that
+/// presents the scene needs them too: its presentation seams run there.
+pub fn install_presentation_policy_projection(app: &mut App) {
+    if !app.is_plugin_added::<lunco_scripting_rhai_world::source_asset::RhaiSourceAssetPlugin>() {
+        app.add_plugins(lunco_scripting_rhai_world::source_asset::RhaiSourceAssetPlugin);
+    }
+    app.init_scene_resource::<UsdPolicyProjectionState>()
+        .add_systems(
+            lunco_core::SceneTeardown,
+            retire_usd_policies.after(lunco_scripting_rhai_runtime::stop_scene_owned_scripts),
+        )
+        .add_systems(
+            Update,
+            project_usd_policies
+                .after(lunco_scripting_rhai_world::source_asset::RhaiSourceAssetSet)
+                .before(lunco_scripting_rhai_world::world_bridge::prepare_builtin_rhai_assets)
+                .run_if(usd_policy_projection_due),
+        );
+}
+
 fn install_usd_policy_projection(app: &mut App) {
     app.init_scene_resource::<UsdPolicyProjectionState>()
         .init_resource::<PolicySynthesizerRegistrations>()

@@ -15,7 +15,7 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn on_start(me, ctx) {
-    this.done = false; this.elapsed = 0.0; this.checks = []; this.waiting_for = "the diagram";
+    this.done = false; this.checks = []; this.waiting_for = "the diagram";
     subscribe("TASK_FAILED");
     this.doc = ();
     this.result = cmd("OpenUsdSourceDocument", #{ source: NETWORK });
@@ -60,8 +60,7 @@ fn on_event(me, evt, ctx) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 25.0 { this = failed_state(this, "timeout"); }
+    if this.window_overdue(1500) { this = failed_state(this, "timeout"); }
 }
 
 // The owned network document opens; then the canvas shows it instead of the live scene.

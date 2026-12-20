@@ -49,6 +49,9 @@ pub(super) fn install_window_reports(app: &mut App, sender: Sender<FeedApply>) {
             (
                 report_scene_views.run_if(resource_exists_and_changed::<SceneViewRecords>),
                 report_selection.run_if(resource_exists_and_changed::<SelectedEntities>),
+                report_previews.run_if(
+                    resource_exists_and_changed::<lunco_usd_bevy_twin::DocBackedTwinScenes>,
+                ),
                 report_setting_declarations
                     .run_if(resource_exists_and_changed::<TwinSettingDeclarations>),
                 report_port_requests.run_if(resource_exists_and_changed::<PortReadouts>),
@@ -84,6 +87,56 @@ fn report_event(event: On<TelemetryEvent>, reports: Res<WindowReports>) {
         reports.send(move |world| {
             world.trigger(event);
         });
+    }
+}
+
+/// The documents this window previews. The World that owns the scene holds a
+/// matching lease, so edits to a previewed component reach the live scene.
+type PreviewedDocuments = BTreeMap<lunco_doc::DocumentId, (String, String)>;
+
+#[derive(Resource, Default)]
+struct WindowPreviews(PreviewedDocuments);
+
+fn report_previews(
+    backed: Res<lunco_usd_bevy_twin::DocBackedTwinScenes>,
+    mut sent: Local<PreviewedDocuments>,
+    reports: Res<WindowReports>,
+) {
+    let previews: PreviewedDocuments = backed
+        .previewed()
+        .map(|(doc, name, rel)| (doc, (name.to_owned(), rel.to_owned())))
+        .collect();
+    if *sent == previews {
+        return;
+    }
+    sent.clone_from(&previews);
+    reports.send(move |world| apply_previews(world, previews));
+}
+
+fn apply_previews(world: &mut World, previews: PreviewedDocuments) {
+    let held = std::mem::replace(
+        &mut world.get_resource_or_init::<WindowPreviews>().0,
+        previews.clone(),
+    );
+    let Some(mut backed) = world.get_resource_mut::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
+    else {
+        return;
+    };
+    for doc in held.keys().filter(|doc| !previews.contains_key(doc)) {
+        // No private mount is admitted here, so none is returned to unmount.
+        backed.release_preview(*doc);
+    }
+    for (doc, (name, rel)) in previews {
+        if held.contains_key(&doc) {
+            continue;
+        }
+        if backed.coords_of(doc).is_none() {
+            backed.track_preview(doc, name, rel);
+        }
+        backed.acquire_preview(doc);
+    }
+    if let Err(error) = lunco_usd_bevy_twin::wake_twin_projection(world) {
+        warn!("[window] previewed documents are not projected: {error}");
     }
 }
 

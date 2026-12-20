@@ -1825,10 +1825,23 @@ register_commands!(
     on_rotate_entity_command,
     on_rotate_entity_local_command,
     on_spawn_entity_command,
-    on_select_entities,
     on_set_collider_enabled,
     on_transform_entity_command,
 );
+
+/// The scene selection: `SelectEntities` and the path reconciliation that keeps
+/// a selection across re-projection. Every World that holds a selection adds
+/// it. In a host with a separate window World the command is window-owned, so
+/// the window must add it too.
+pub struct SceneSelectionPlugin;
+
+impl Plugin for SceneSelectionPlugin {
+    fn build(&self, app: &mut App) {
+        __register_on_select_entities(app);
+        app.init_resource::<SelectedEntities>()
+            .add_systems(Update, reconcile_stable_scene_selection);
+    }
+}
 
 impl Plugin for SpawnCommandPlugin {
     fn build(&self, app: &mut App) {
@@ -1861,7 +1874,7 @@ impl Plugin for SpawnCommandPlugin {
         crate::scene_view::install(app);
         crate::body_drag::install(app);
         app.add_observer(commit_runtime_spawn);
-        app.add_systems(Update, reconcile_stable_scene_selection);
+        lunco_api::add_plugin_once(app, SceneSelectionPlugin);
         // The read-only scene surface is a separate production package, so query
         // changes do not rebuild this much larger mutation layer.
         app.add_plugins(lunco_scene_queries::SceneQueryPlugin);

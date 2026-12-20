@@ -1060,7 +1060,6 @@ pub fn register_terrain_queries(app: &mut App) {
     reg.register(TerrainHeightsProvider);
     reg.register(TerrainFieldProvider);
     reg.register(TerrainRaycastProvider);
-    reg.register(TerrainLodStatusProvider);
 }
 
 #[cfg(test)]

@@ -71,7 +71,8 @@ inventory::collect!(CommandDeclaration);
 #[derive(Resource)]
 pub struct LocalCommandRoute {
     /// Send a triggered command, by reflected short type path.
-    pub forward: fn(&mut bevy::prelude::World, &'static str, Box<dyn bevy::reflect::PartialReflect>),
+    pub forward:
+        fn(&mut bevy::prelude::World, &'static str, Box<dyn bevy::reflect::PartialReflect>),
 }
 
 impl LocalCommandRoute {
@@ -80,7 +81,11 @@ impl LocalCommandRoute {
     /// handlers.
     pub fn install(
         app: &mut bevy::prelude::App,
-        forward: fn(&mut bevy::prelude::World, &'static str, Box<dyn bevy::reflect::PartialReflect>),
+        forward: fn(
+            &mut bevy::prelude::World,
+            &'static str,
+            Box<dyn bevy::reflect::PartialReflect>,
+        ),
     ) {
         app.insert_resource(Self { forward });
         for declaration in inventory::iter::<CommandDeclaration> {
@@ -97,14 +102,28 @@ impl LocalCommandRoute {
 }
 
 /// Observer installed by [`LocalCommandRoute::install`] for command `T`.
-pub fn route_local_command<T>(trigger: bevy::prelude::On<T>, mut commands: bevy::prelude::Commands)
-where
+pub fn route_local_command<T>(
+    trigger: bevy::prelude::On<T>,
+    active: Option<bevy::prelude::Res<ActiveCommandId>>,
+    mut commands: bevy::prelude::Commands,
+) where
     T: bevy::prelude::Event + bevy::reflect::PartialReflect + bevy::reflect::TypePath + Clone,
 {
     let command = trigger.event().clone();
+    // The command crosses after this observer returns, and it belongs to the
+    // command that was active when it was triggered.
+    let active = active.map(|active| active.clone());
     commands.queue(move |world: &mut bevy::prelude::World| {
         let forward = world.resource::<LocalCommandRoute>().forward;
+        let previous = world.remove_resource::<ActiveCommandId>();
+        if let Some(active) = active {
+            world.insert_resource(active);
+        }
         forward(world, T::short_type_path(), Box::new(command));
+        world.remove_resource::<ActiveCommandId>();
+        if let Some(previous) = previous {
+            world.insert_resource(previous);
+        }
     });
 }
 

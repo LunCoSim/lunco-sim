@@ -11,7 +11,7 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn lab_require(result) {
-    if result == () || result.ok != true {
+    if cmd_refused(result) {
         throw "Lunar Rover Lab command rejected: " + result.to_string();
     }
     result

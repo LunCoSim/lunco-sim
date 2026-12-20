@@ -287,7 +287,10 @@ It does not verify OS, compositor, or winit input
 delivery; actual headful input remains a separate check. Do not use
 simulation-time sleeps or encode progression as numeric phase state.
 The repeatable production gate is `assets/scenes/tests/editor/route_interaction/route_interaction.usda`,
-run by `scripts/run_editor_scene_tests.sh`; it uses `InjectWindowInput` to send
+run by `scripts/run_editor_scene_tests.sh`, which runs `EDITOR_JOBS` scenes at
+once (default 3) and input-injecting or real-time scenes one at a time. Leave
+the desktop focus on the test window while those run: losing focus cancels a
+drag. The gate uses `InjectWindowInput` to send
 typed Bevy window events through picking and verifies the mounted fixture,
 waypoint hit, semantic context intent, unchanged pre-menu selection, live scene
 selection in the focused editor owner, explicit Move menu action, ghost

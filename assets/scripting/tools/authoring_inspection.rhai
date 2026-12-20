@@ -227,7 +227,7 @@ fn navigate_diagnostic(preview, view, finding) {
         extend: false,
         toggle: false,
     });
-    if selected.ok == false {
+    if cmd_refused(selected) {
         return #{ ok: false, selection: selected, error: "diagnostic subject could not be selected" };
     }
     let framed = assembly_edit::preview_view_frame_path(preview, view, finding.subject);

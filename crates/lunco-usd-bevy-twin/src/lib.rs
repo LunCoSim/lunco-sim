@@ -328,6 +328,14 @@ impl DocBackedTwinScenes {
             .is_some_and(|scene| scene.preview_leases != 0)
     }
 
+    /// Documents an editor preview holds, with their composed source coordinates.
+    pub fn previewed(&self) -> impl Iterator<Item = (DocumentId, &str, &str)> + '_ {
+        self.map
+            .iter()
+            .filter(|(_, scene)| scene.preview_leases != 0)
+            .map(|(doc, scene)| (*doc, scene.name.as_str(), scene.rel.as_str()))
+    }
+
     /// Track a document under its admitted local workspace Twin lifetime.
     pub fn track(&mut self, doc: DocumentId, twin: TwinId, name: String, rel: String) {
         if let Some(scene) = self.map.get_mut(&doc) {

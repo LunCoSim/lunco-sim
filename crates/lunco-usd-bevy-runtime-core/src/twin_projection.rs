@@ -1397,16 +1397,17 @@ fn write_twin_overlay(
 }
 
 /// Which tracked documents this World's projection owner commits to their
-/// stages. A document is projected by the World that shows it: the simulation
-/// owns its mounted scene, and the World that hosts the editor previews owns
-/// the documents those previews lease. One World running both keeps the
-/// default.
+/// stages. Each World keeps the stages it holds current: the simulation its
+/// mounted scene, and the World that hosts the editor previews the documents
+/// those previews lease. A document this World leases is always projected. One
+/// World running both keeps the default.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DocumentProjectionScope {
     /// The mounted scene's document and every preview-leased document.
     #[default]
     ScenesAndPreviews,
-    /// Only the mounted scene's document: previews live in another World.
+    /// The mounted scene's document, plus the documents leased for another
+    /// World's previews.
     Scenes,
     /// Only preview-leased documents: this World presents another World's
     /// scene, whose stage that World keeps current.
@@ -1416,10 +1417,6 @@ pub enum DocumentProjectionScope {
 impl DocumentProjectionScope {
     fn admits_scene(self) -> bool {
         !matches!(self, Self::Previews)
-    }
-
-    fn admits_previews(self) -> bool {
-        !matches!(self, Self::Scenes)
     }
 }
 
@@ -1485,10 +1482,11 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
         if preparing_docs.contains(&doc) {
             continue;
         }
-        let preview_owned = scope.admits_previews()
-            && world
-                .resource::<DocBackedTwinScenes>()
-                .has_preview_lease(doc);
+        // A previewed component's edits also patch the scenes that compose it,
+        // so the World that owns the scene keeps its copy of that layer current.
+        let preview_owned = world
+            .resource::<DocBackedTwinScenes>()
+            .has_preview_lease(doc);
         let active_twin_document = scope.admits_scene() && active_doc == Some(doc);
         if !active_twin_document && !preview_owned {
             continue;

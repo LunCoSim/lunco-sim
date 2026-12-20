@@ -902,14 +902,14 @@ fn update_ribbon_view(doc, route, points, color) {
     if points.len() >= 2 {
         let styled = cmd("SetSceneViewObject", #{doc_id:doc, owner_id:view.owner_id, key:"route.ribbon",
             shape:#{Curve:#{anchor:points[0], emissive:rgb, opacity:0.85, context_on_secondary:true}}});
-        if styled == () || styled.ok != true {
+        if cmd_refused(styled) {
             return #{ok:false, error:if styled == () {"curve creation returned no result"} else {styled.error}};
         }
     }
     if view.entity_id == () { return #{ok:true, pending:true}; }
     let drawn = cmd("UpdateUsdCurveView", #{doc_id:doc, root_entity_id:view.entity_id,
         curve_entity_id:view.entity_id, points:points, width_m:route_ribbon_width()});
-    if drawn == () || drawn.ok != true {
+    if cmd_refused(drawn) {
         return #{ok:false, error:if drawn == () {"curve update returned no result"} else {drawn.error}};
     }
     #{ok:true, pending:false}
@@ -1127,7 +1127,7 @@ fn clear_move_preview(doc, route) {
         doc_id: doc,
         interaction_id: move_interaction_id(route),
     });
-    if subscription == () || subscription.ok == false {
+    if cmd_refused(subscription) {
         return #{ ok: false,
             error: "scene pointer move subscription could not be cleared: "
                 + (if subscription == () { "no command result" }
@@ -1168,7 +1168,7 @@ fn on_pointer_move(context) {
         entity_id: preview,
         translation: point_values(pointer.point),
     });
-    if result == () || result.ok != true {
+    if cmd_refused(result) {
         return #{ ok: false, retryable: true,
             error: if result == () { "route-point preview transform returned no result" }
                 else { result.error } };
@@ -1346,7 +1346,7 @@ fn on_move_begin(context) {
         shape:#{MeshPreview:#{subject_id:binding.point_id,
             mesh_id:binding.visual_id, color:[0.05,0.75,1.0,0.72]}}});
     if result == () { return failure("route drag creation returned no result"); }
-    if result.ok == true && command_available("SetScenePointerMoveHook") {
+    if !cmd_refused(result) && command_available("SetScenePointerMoveHook") {
         let subscription = cmd("SetScenePointerMoveHook", #{
             doc_id: context.doc_id,
             interaction_id: move_interaction_id(route),
@@ -1355,7 +1355,7 @@ fn on_move_begin(context) {
             context: #{ route_path: route, route_point_key:point,
                 edit_intent:if authoring(context) {"Persistent"} else {"Interactive"} },
         });
-        if subscription == () || subscription.ok != true {
+        if cmd_refused(subscription) {
             remove_move_preview(context.doc_id, route);
             let detail = if subscription == () { "no command result" }
                 else if subscription.error != () { subscription.error }

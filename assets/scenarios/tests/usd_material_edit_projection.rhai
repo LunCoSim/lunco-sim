@@ -105,7 +105,6 @@ fn simulation_dependencies(me, ctx) {
 fn on_start(me, ctx) {
     this.done = false;
     this.phase = 0;
-    this.beats = 0;
     this.doc = ();
     this.source_doc = ();
     this.initial_docs = [];
@@ -115,18 +114,9 @@ fn on_start(me, ctx) {
     this.original_source = "";
 }
 
-// The gate runs physics at 64x, so the bound counts window answers, not
-// simulation time.
-fn overdue(limit) {
-    if this.window_query("beat", "ReadExposures", #{ surface: "engine-health" }) != () {
-        this.beats += 1;
-    }
-    this.beats > limit
-}
-
 fn on_tick(me, ctx) {
     if this.done { return; }
-    if this.overdue(1800) {
+    if this.window_overdue(1800) {
         this = finish(this, false, "USD material edit timed out in phase " + this.phase);
         return;
     }

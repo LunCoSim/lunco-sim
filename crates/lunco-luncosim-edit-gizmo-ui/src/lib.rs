@@ -852,6 +852,7 @@ fn drive_gizmo_drag(
     ]);
     capture.cancelled = false;
 
+    if mouse.just_pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left) {}
     let released = mouse.just_released(MouseButton::Left);
     let pressed = mouse.pressed(MouseButton::Left);
     let mut owns_preview_pan = capture.preview;

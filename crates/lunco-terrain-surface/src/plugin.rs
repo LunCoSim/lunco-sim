@@ -279,6 +279,13 @@ impl Plugin for TerrainSurfaceVisualizationPlugin {
         app.init_resource::<lunco_core::RuntimeFaults>();
         app.init_resource::<lunco_render::RenderingQualitySettings>();
         crate::stream_viz::register_all_commands(app);
+        // Streaming state exists only where tiles are drawn, so that World
+        // serves its status.
+        lunco_physics::init_simulation_pose_reads(app);
+        app.init_resource::<lunco_api::ApiQueryRegistry>();
+        app.world_mut()
+            .resource_mut::<lunco_api::ApiQueryRegistry>()
+            .register(crate::query::TerrainLodStatusProvider);
         app.add_observer(crate::stream_viz::invalidate_removed_shader_look_ready);
         app.add_observer(crate::stream_viz::cancel_terrain_view_preparation);
         app.init_resource::<crate::stream_viz::LodMeshCache>();

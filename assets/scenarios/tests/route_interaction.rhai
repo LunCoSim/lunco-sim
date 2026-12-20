@@ -802,16 +802,11 @@ fn prepare_cursor_trace(me) {
         return;
     }
     this.point_position_before_move = point.world_position;
-    this.move_preview_entity = waypoint_editor::move_preview_target(this.doc, ROUTE).entity_id;
-    if this.move_preview_entity < 0
-        || !track_entity_read(this.move_preview_entity) {
-        this.failure = "the projected move ghost has no declared live entity read";
-        return;
-    }
-    let ghost_position = world_pos(this.move_preview_entity);
+    // The window draws the ghost and reports its pose; this World has no
+    // entity to read.
+    let ghost_position = ghost_pose(this.doc);
     if ghost_position == () {
-        this.failure = "the declared move ghost has no active-frame pose (entity "
-            + this.move_preview_entity.to_string() + ")";
+        this.failure = "the projected move ghost has no reported pose";
         return;
     }
     this.move_preview_generation = usd_document_generation(this.doc);
@@ -847,8 +842,13 @@ fn owned_pointer_refusals_answered(me) {
     true
 }
 
+fn ghost_pose(doc) {
+    let view = waypoint_editor::route_view(doc, ROUTE, "route.drag");
+    if view.ok && view.exists { view.translation } else { () }
+}
+
 fn observe_ghost_cursor_sample(me) {
-    let ghost_position = world_pos(this.move_preview_entity);
+    let ghost_position = ghost_pose(this.doc);
     if ghost_position == () {
         this.failure = "the live move ghost lost its active-frame pose during pointer movement";
         return;
@@ -1512,7 +1512,6 @@ fn on_start(me, ctx) {
     this.context_delete_path = ROUTE + "/P0";
     this.secondary_contexts = [];
     this.primary_contexts = [];
-    this.move_preview_entity = -1;
     this.move_preview_generation = -1;
     this.last_ghost_position = ();
     this.cursor_sample_seen = false;

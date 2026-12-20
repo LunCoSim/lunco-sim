@@ -304,10 +304,14 @@ fn drain_pending_layout_requests(
     mut commands: Commands,
     workspace: Option<Res<WorkspaceResource>>,
     mut choice: Option<ResMut<lunco_workbench_core::ExplicitPerspectiveChoice>>,
+    admission: Option<Res<lunco_workbench_core::PerspectiveAdmission>>,
 ) {
     let Some(mut layout) = layout else {
         return;
     };
+    if views_composing(&layout, admission.as_deref()) {
+        return;
+    }
 
     for request in std::mem::take(&mut pending.0) {
         match request {
@@ -461,6 +465,15 @@ fn sync_workbench_snapshot(layout: Res<WorkbenchLayout>, mut snapshot: ResMut<Wo
 #[derive(Resource, Default)]
 struct PendingPanelFocus(Vec<String>);
 
+/// No view is composed yet. The first composition replaces the dock, so
+/// navigation requested before it waits in the pending queues.
+pub(crate) fn views_composing(
+    layout: &WorkbenchLayout,
+    admission: Option<&lunco_workbench_core::PerspectiveAdmission>,
+) -> bool {
+    layout.active_perspective().is_none() && admission.is_some_and(|a| a.preparing)
+}
+
 #[on_command(FocusPanel)]
 fn on_focus_panel(
     trigger: On<FocusPanel>,
@@ -468,12 +481,14 @@ fn on_focus_panel(
     pending: Option<ResMut<PendingPanelFocus>>,
     workspace: Option<Res<WorkspaceResource>>,
     mut choice: Option<ResMut<lunco_workbench_core::ExplicitPerspectiveChoice>>,
+    admission: Option<Res<lunco_workbench_core::PerspectiveAdmission>>,
 ) {
     // `FocusPanel` is safe to fire at any time (e.g. an asset-browser click
     // before the workbench has finished setting up, or in a host config that
     // doesn't add the full workbench). `WorkbenchLayout` is only present once
     // `WorkbenchPlugin` has run; treat its absence as a no-op rather than
     // panicking — there is no dock to focus into.
+    let layout = layout.filter(|layout| !views_composing(layout, admission.as_deref()));
     let Some(mut layout) = layout else {
         if let Some(mut pending) = pending {
             let id = trigger.event().id.clone();
@@ -482,7 +497,7 @@ fn on_focus_panel(
             }
         }
         bevy::log::debug!(
-            "[FocusPanel] id={:?} queued — WorkbenchLayout temporarily unavailable",
+            "[FocusPanel] id={:?} queued until the workbench views are ready",
             trigger.event().id
         );
         return;
@@ -585,9 +600,16 @@ fn focus_panel_now(layout: &mut WorkbenchLayout, want: &str) {
 fn drain_pending_panel_focus(
     mut pending: ResMut<PendingPanelFocus>,
     mut layout: ResMut<WorkbenchLayout>,
+    admission: Option<Res<lunco_workbench_core::PerspectiveAdmission>>,
+    workspace: Option<Res<WorkspaceResource>>,
+    mut choice: Option<ResMut<lunco_workbench_core::ExplicitPerspectiveChoice>>,
 ) {
+    if pending.0.is_empty() || views_composing(&layout, admission.as_deref()) {
+        return;
+    }
     for id in std::mem::take(&mut pending.0) {
         focus_registered_panel(&mut layout, &id);
+        record_explicit_perspective(&layout, workspace.as_deref(), choice.as_deref_mut());
     }
 }
 

@@ -411,12 +411,18 @@ fn optional_u64(params: &ApiValue, name: &str, query: &str) -> Result<Option<u64
     }
 }
 
-/// Register active-frame spatial reads beside the physics gate.
-pub fn register_spatial_query_providers(app: &mut App) {
+/// Let queries that hold only `&World` read poses, through
+/// [`SimulationPoseReadState`].
+pub fn init_simulation_pose_reads(app: &mut App) {
     app.world_mut()
         .register_component::<PrescribedSimulationPose>();
-    app.init_resource::<SimulationPoseReadCache>()
-        .init_resource::<ApiQueryRegistry>();
+    app.init_resource::<SimulationPoseReadCache>();
+}
+
+/// Register active-frame spatial reads beside the physics gate.
+pub fn register_spatial_query_providers(app: &mut App) {
+    init_simulation_pose_reads(app);
+    app.init_resource::<ApiQueryRegistry>();
     let mut registry = app.world_mut().resource_mut::<ApiQueryRegistry>();
     registry.register(NearestProvider);
     registry.register(EntitiesInRadiusProvider);

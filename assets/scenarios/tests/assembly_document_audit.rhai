@@ -17,23 +17,13 @@ fn on_start(me, ctx) {
     this.phase = 0;
     this.original = ();
     this.fork = ();
-    this.beats = 0;
     this.initial_docs = [];
     this.checks = [];
 }
 
-// The gate runs physics at 64x, so the bound counts window answers, not
-// simulation time.
-fn overdue(limit) {
-    if this.window_query("beat", "ReadExposures", #{ surface: "engine-health" }) != () {
-        this.beats += 1;
-    }
-    this.beats > limit
-}
-
 fn on_tick(me, ctx) {
     if this.done { return; }
-    if this.overdue(1800) {
+    if this.window_overdue(1800) {
         this.done = true;
         finish([t_true(false, "document audit timed out in phase " + this.phase)]);
         return;
@@ -123,9 +113,11 @@ fn on_tick(me, ctx) {
         let before = assembly_edit::describe(this.fork);
         let edit = assembly_edit::attribute(this.fork, "@root@", HINGE,
             "physics:axis", "token", "\"Z\"", before.generation);
-        let stale = query("QueryUsdPrim", #{ doc_id: this.fork, path: HINGE });
-        this.checks.push(t_true(edit.ok && stale.ok == false,
-            "an edit invalidates the document query until canonical synchronization"));
+        // No preview is mounted in this World, so the query reads the edited
+        // document; it must not answer with the value before the edit.
+        let after = query("QueryUsdPrim", #{ doc_id: this.fork, path: HINGE, attrs: ["physics:axis"] });
+        this.checks.push(t_true(edit.ok && (after.ok == false || after.attrs["physics:axis"] == "Z"),
+            "a document query never answers with the value before an edit"));
         this.phase = 3;
         return;
     }

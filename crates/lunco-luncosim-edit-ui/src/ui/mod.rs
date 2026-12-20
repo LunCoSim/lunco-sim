@@ -465,6 +465,7 @@ impl Plugin for SceneEditUiPlugin {
         );
         app.add_observer(spawn_palette::on_spawn_state_requested);
         app.add_observer(terrain_tools::on_terrain_ui_action);
+        lunco_api::add_plugin_once(app, lunco_scene_commands::commands::SceneSelectionPlugin);
         app.add_observer(crate::selection::on_select_entity_target);
         app.add_systems(Update, crate::selection::handle_deselect_keys);
         app.add_systems(PostUpdate, crate::selection::project_selection_highlight);

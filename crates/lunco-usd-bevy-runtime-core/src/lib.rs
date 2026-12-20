@@ -27,11 +27,11 @@ pub use scene_runtime::SceneSourceRepairReady;
 mod scene_runtime;
 mod stage_replay;
 mod twin_projection;
-pub use twin_projection::DocumentProjectionScope;
 pub use stage_replay::{
     StageEditLog, UsdStageChangeProjectionSet, UsdStageReplayPlugin, replace_stage,
     replay_stage_op, replays_without_document,
 };
+pub use twin_projection::DocumentProjectionScope;
 
 pub use scene_runtime::OpenTwinScene;
 
@@ -170,8 +170,9 @@ impl Plugin for UsdSceneRuntimePlugin {
 /// that owner records the generation it committed in this World's
 /// [`lunco_usd_bevy_twin::DocBackedTwinScenes`]. The simulation keeps
 /// [`DocumentProjectionScope::Scenes`] and this World
-/// [`DocumentProjectionScope::Previews`], so no document is projected by two
-/// owners. Add [`UsdStageReplayPlugin`] and the USD projection first.
+/// [`DocumentProjectionScope::Previews`]. The simulation also holds a lease for
+/// each previewed document, so edits to a previewed component reach the scenes
+/// that compose it. Add [`UsdStageReplayPlugin`] and the USD projection first.
 pub struct UsdPreviewProjectionPlugin;
 
 impl Plugin for UsdPreviewProjectionPlugin {
@@ -201,12 +202,18 @@ impl Plugin for UsdPreviewProjectionPlugin {
                     .before(UsdStageChangeProjectionSet)
                     .in_set(lunco_core::RuntimeCycleSet::Lifecycle)
                     .run_if(resource_exists::<bevy::asset::AssetServer>)
-                    .run_if(resource_exists::<
-                        bevy::asset::Assets<lunco_usd_bevy_stage::source::UsdSourceBytes>,
-                    >)
-                    .run_if(resource_exists::<
-                        lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>,
-                    >),
+                    .run_if(
+                        resource_exists::<
+                            bevy::asset::Assets<lunco_usd_bevy_stage::source::UsdSourceBytes>,
+                        >,
+                    )
+                    .run_if(
+                        resource_exists::<
+                            lunco_doc_bevy::DocumentRegistry<
+                                lunco_usd_document::document::UsdDocument,
+                            >,
+                        >,
+                    ),
             );
     }
 }

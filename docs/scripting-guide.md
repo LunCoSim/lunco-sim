@@ -884,6 +884,12 @@ Before editing what is visible, read `InspectUsdViewport` with
 handles with `ListOpenDocuments`; tab titles and filesystem names are not
 document identity.
 
+A script runs in the simulation, so `cmd()` of a window command answers
+`pending`: test refusal with `cmd_refused(result)`, or use
+`this.window_command` to wait for the outcome. A test that waits for the window
+bounds the wait with `this.window_overdue(limit)`, which counts the window's
+answers; simulation seconds pass faster than real time in the editor gate.
+
 ```rhai
 let doc = 3;
 let before = assembly_edit::describe(doc);

@@ -736,6 +736,14 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             // The window's camera and placement casts query the
             // simulation's colliders through Avian's trees it keeps.
             lunco_luncosim_runtime::mirror_query_colliders_to_presentation(app);
+            // Selection, box select and dragging act on selectable and
+            // mobility roots, which the physics projection marks.
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_core::SelectableRoot,
+            >(app);
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<lunco_core::MobilityRoot>(
+                app,
+            );
             // The camera follow excludes the followed vessel's joint island
             // from those casts; the window reads the simulation's joints.
             lunco_luncosim_runtime::mirror_query_joints_to_presentation(app);
@@ -1148,6 +1156,8 @@ fn build_split_window_app(
     // with its own application policy set; scenario scripts stay in the
     // simulation.
     app.add_plugins(lunco_scripting_rhai_world::policy::ApplicationPolicyPlugin);
+    // The Twin's authored policies apply to this World's presentation seams.
+    lunco_luncosim_runtime::install_presentation_policy_projection(&mut app);
     // Window panels read a replica of the simulation's USD documents. The
     // replica publishes its own open/change/close events, and the editor
     // previews shown here project their documents here.

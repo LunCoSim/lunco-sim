@@ -109,6 +109,9 @@ pub struct CommandRoute {
     /// The name of each command a script of this World routed, by caller id,
     /// so a failure the other World reports names it.
     sent_names: HashMap<u64, String>,
+    /// Forwarded commands triggered while a local command was active: the
+    /// forwarded id to that command's id, which awaits the same outcome.
+    delegating: HashMap<u64, u64>,
     /// Commands this World runs for the other World: local id to caller id.
     running: HashMap<u64, u64>,
     /// Deferred commands this World runs for the other World: the local
@@ -133,6 +136,7 @@ pub fn command_route() -> (CommandRoute, CommandRoute) {
         receiver,
         sent: HashMap::new(),
         sent_names: HashMap::new(),
+        delegating: HashMap::new(),
         running: HashMap::new(),
         answering: HashMap::new(),
         asked: HashMap::new(),
@@ -529,9 +533,15 @@ fn forward_local_command(
         }
     };
     let id = world.resource_mut::<ApiIdCounter>().next_id();
-    let origin = world
-        .get_resource::<lunco_core::ActiveCommandId>()
-        .and_then(lunco_core::ActiveCommandId::origin);
+    let active = world.get_resource::<lunco_core::ActiveCommandId>();
+    let caller = active.and_then(lunco_core::ActiveCommandId::get);
+    let origin = active.and_then(lunco_core::ActiveCommandId::origin);
+    if let Some(caller) = caller {
+        world
+            .resource_mut::<CommandRoute>()
+            .delegating
+            .insert(id, caller);
+    }
     world.trigger(ApiCommandEvent {
         command: name.to_owned(),
         params,
@@ -573,11 +583,29 @@ pub(crate) fn route_command(world: &mut World, event: ApiCommandEvent) {
         event.command
     );
     warn!("[lunco-api] {message}");
-    world.resource_mut::<CommandResults>().insert(
+    record_outcome(
+        world,
         id,
         CommandOutcome::Rejected(lunco_command_contracts::Reject::InvalidOp(message)),
     );
     emit_command_response(world, correlation_id, id);
+}
+
+/// Record a routed command's outcome. As with local dispatch, a command
+/// triggered by one that left its own result pending settles that one too.
+fn record_outcome(world: &mut World, id: u64, outcome: CommandOutcome) {
+    let caller = if matches!(outcome, CommandOutcome::Pending) {
+        None
+    } else {
+        world.resource_mut::<CommandRoute>().delegating.remove(&id)
+    };
+    let mut results = world.resource_mut::<CommandResults>();
+    if let Some(caller) = caller
+        && matches!(results.get(caller), Some(CommandOutcome::Pending))
+    {
+        results.insert(caller, outcome.clone());
+    }
+    results.insert(id, outcome);
 }
 
 fn admit_routed_messages(world: &mut World) {
@@ -613,7 +641,7 @@ fn admit_routed_messages(world: &mut World) {
                         .then(|| CommandOutcome::Succeeded(lunco_command_contracts::Ack::default()))
                 });
                 if let Some(outcome) = outcome {
-                    world.resource_mut::<CommandResults>().insert(id, outcome);
+                    record_outcome(world, id, outcome);
                 }
                 if settled && correlation_id.is_none() {
                     report_routed_failure(world, id);
@@ -648,7 +676,7 @@ fn admit_routed_messages(world: &mut World) {
                     }
                     _ => CommandOutcome::Succeeded(lunco_command_contracts::Ack::default()),
                 };
-                world.resource_mut::<CommandResults>().insert(id, outcome);
+                record_outcome(world, id, outcome);
                 if correlation_id.is_none() {
                     report_routed_failure(world, id);
                 }

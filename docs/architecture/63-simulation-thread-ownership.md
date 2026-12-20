@@ -425,7 +425,9 @@ the stage that moves it.
      handlers record in `HandledCommands` and its window-owned query
      providers. Until then the simulation end rejects window-owned calls.
      The simulation end routes the published names, and the window end
-     routes every simulation-owned command. A window-owned command whose
+     routes every simulation-owned command. A window-owned command therefore
+     needs its handler installed in the window App: `SceneSelectionPlugin`
+     installs `SelectEntities` in both. A window-owned command whose
      type only the window World registers is routed by name, and the window
      validates its parameters.
      Every other command runs where it is dispatched, so window
@@ -435,7 +437,10 @@ the stage that moves it.
      which in the simulation World is a tick boundary, and validates and runs
      it. The outcome returns under the caller's id, so `cmd()` callers and
      transports see `pending` and then the owner's terminal result in their
-     own `CommandResults`. A closed route fails waiting commands and rejects
+     own `CommandResults`. A command forwarded while another command is
+     active keeps that identity, and its terminal outcome also settles that
+     command if it is still `pending`, so a window handler can delegate to a
+     simulation owner and wait for it. A closed route fails waiting commands and rejects
      new ones. The presentation World installs the window end and serves
      `StallPresentationWorld`; `install_presentation_feed` installs the
      simulation end.
@@ -570,7 +575,12 @@ the stage that moves it.
       `scene_view.removed` for each, and the script that declared one declares
       it again.
       `command_available` counts the window commands a script can forward.
-      The selection is the window's: it reports `SelectedEntities` by stable
+      `cmd()` of a window command answers `pending`, which `cmd_refused` tells
+      apart from a refusal; `this.window_command` waits for the outcome.
+      The window holds `FocusPanel` and `ActivatePerspective` until its first
+      views are composed.
+      `SelectableRoot` and `MobilityRoot` are copied to the window, which
+      picks against them. The selection is the window's: it reports `SelectedEntities` by stable
       identity (`receive_window_reports`), so the simulation's exposures,
       `selection.changed` and `query("InspectSelection")` follow it. A tool
       hook gets the focused USD preview in its click context
@@ -593,7 +603,10 @@ the stage that moves it.
       The window also reports what only it knows: the port readouts and chart
       series its runtime UI asks for, the runtime UI's diagnostics, the Twin
       setting keys it declares, and the `scene.pointer` and
-      `viewport.image.measured`/`failed` events scripts wait on. The
+      `viewport.image.measured`/`failed` events scripts wait on, and the
+      documents its editor previews hold. The simulation holds a matching
+      preview lease, so edits to a previewed component document reach the
+      scenes that compose it. The
       simulation sends back the readouts' missing ports and the chart data.
       The window's status history, which Recent Events reads, appends what the
       simulation records and retires it when the simulation does for a scene
@@ -601,8 +614,9 @@ the stage that moves it.
       mark the window's exposures published, so the runtime UI can judge a
       scene settled. A script's window command stays `pending` until the
       window answers; a command with no result of its own answers success.
-      A simulation script's `SetRhaiPolicy` does not reach the window's
-      projection policies.
+      The window also installs the mounted scene's `LunCoPolicy` prims
+      (`install_presentation_policy_projection`) from its document replica, so
+      a simulation script's `SetRhaiPolicy` reaches presentation seams.
       The window follows the simulation's clocks: `TimeTransport`,
       `MissionClock`, `SimulationTimeline`, `SceneTimeState` and the
       celestial clock's map are mirrored, and its time spine derives
@@ -851,7 +865,8 @@ the stage that moves it.
       Both Worlds share one Twin mount registry: the window's `TwinRoots`
       passes through `SimulationThread::spawn` into the simulation's asset
       sources, so `twin://` assets the simulation mounts resolve in the
-      window. The simulation's USD projection assigns the avatar role
+      window. Each watching World's `twin://` source adds its own listener to
+      the registry, so both reload an edited Twin file. The simulation's USD projection assigns the avatar role
       (`Embodiment`, `LocalEmbodiment`); the window mirrors it, so its camera
       policy seats the view on the authored avatar camera.
       `lunco-camera-runtime` orders `CameraUpdateSet` between the

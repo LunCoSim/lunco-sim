@@ -10,7 +10,7 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn on_start(me, ctx) {
-    this.phase = -2; this.beats = 0; this.done = false;
+    this.phase = -2; this.done = false;
     this.doc = (); this.checks = [];
     let opened = cmd("OpenUsdSourceDocument", #{source: "twin://referenced_part_edit/panel.usda"});
     print("[referenced-part-edit] source open " + opened.to_string());
@@ -26,18 +26,9 @@ fn ready(viewport, preview_id, doc, generation) {
     false
 }
 
-// The gate runs physics at 64x, so the bound counts window answers, not
-// simulation time.
-fn overdue(limit) {
-    if this.window_query("beat", "ReadExposures", #{ surface: "engine-health" }) != () {
-        this.beats += 1;
-    }
-    this.beats > limit
-}
-
 fn on_tick(me, ctx) {
     if this.done { return; }
-    if this.overdue(1800) {
+    if this.window_overdue(1800) {
         this.checks.push(t_true(false, "referenced edit timeout phase " + this.phase));
         this.done = true;
         report_verdict(this.checks, "REFERENCED PART EDIT", "REFERENCED_PART_EDIT");

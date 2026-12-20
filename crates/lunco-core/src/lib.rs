@@ -217,7 +217,7 @@ impl std::str::FromStr for GlobalEntityId {
 /// Child entities like wheels, colliders, and visuals do NOT have this marker,
 /// preventing them from being independently selected. Selection systems should
 /// query for this component rather than filtering by name strings.
-#[derive(Component)]
+#[derive(Component, Clone, PartialEq)]
 pub struct SelectableRoot;
 
 /// Marks the topology-derived root of a mobility realization.
@@ -226,7 +226,7 @@ pub struct SelectableRoot;
 /// on the vehicle owner without overloading an actuator-value registry. It is
 /// not a vehicle taxonomy: the applied USD mobility schema is the authority,
 /// while produced port values remain a separate surface.
-#[derive(Component, Debug, Clone, Copy, Default, Reflect)]
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Reflect)]
 #[reflect(Component)]
 pub struct MobilityRoot;
 

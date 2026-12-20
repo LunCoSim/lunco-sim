@@ -30,7 +30,6 @@ fn on_start(me, ctx) {
     mission_checkpoint_write(PROGRESS_ID, "objective:restored", "complete");
     mission_checkpoint_clear(PROGRESS_ID, "objective:saved");
     this.phase = 0;
-    this.beats = 0;
     this.done = false;
     this.original = ();
     this.modelica = ();
@@ -39,18 +38,9 @@ fn on_start(me, ctx) {
     this.checks = [];
 }
 
-// The gate runs physics at 64x, so the bound counts window answers, not
-// simulation time.
-fn overdue(limit) {
-    if this.window_query("beat", "ReadExposures", #{ surface: "engine-health" }) != () {
-        this.beats += 1;
-    }
-    this.beats > limit
-}
-
 fn on_tick(me, ctx) {
     if this.done { return; }
-    if this.overdue(1800) {
+    if this.window_overdue(1800) {
         this.done = true;
         report_verdict([t_true(false, "document identity timed out in phase " + this.phase)],
             "DOCUMENT IDENTITY", "DOCUMENT_IDENTITY");

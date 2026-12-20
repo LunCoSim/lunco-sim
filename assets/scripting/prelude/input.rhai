@@ -161,3 +161,22 @@ fn input_scroll(x, y) {
         Scroll: #{ x: x, y: y }
     }})
 }
+
+// Whether `cmd` refused a command. A window-owned command answers `pending`
+// until the window runs it, so `ok` alone does not tell a refusal apart. The
+// window logs a refusal; `window_command` waits for it.
+fn cmd_refused(result) {
+    result == () || (result.ok != true && result.status != "pending")
+}
+
+// A timeout for work the window does. It counts the window's answers, so the
+// bound does not shrink when simulation time runs faster than real time.
+// Call `this.window_overdue(limit)` every tick and declare `ReadExposures` in
+// the query reads. 1800 answers is about 30 seconds at 60 frames a second.
+fn window_overdue(limit) {
+    if !("window_beats" in this) { this.window_beats = 0; }
+    if this.window_query("window_beat", "ReadExposures", #{ surface: "engine-health" }) != () {
+        this.window_beats += 1;
+    }
+    this.window_beats > limit
+}

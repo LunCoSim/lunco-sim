@@ -20,15 +20,17 @@ fn on_activate_perspective(
     mut commands: Commands,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     mut choice: Option<ResMut<lunco_workbench_core::ExplicitPerspectiveChoice>>,
-) {
+    admission: Option<Res<lunco_workbench_core::PerspectiveAdmission>>,
+) -> Result<lunco_command_contracts::Ack, String> {
     let id = trigger.event().id.clone();
+    let layout = layout.filter(|layout| !crate::views_composing(layout, admission.as_deref()));
     let Some(mut layout) = layout else {
         if let Some(mut pending) = pending {
             pending
                 .0
                 .push(crate::LayoutRequest::ActivatePerspective(id));
         }
-        return;
+        return Ok(Default::default());
     };
     if layout.activate_perspective_by_str(&id) {
         crate::record_explicit_perspective(&layout, workspace.as_deref(), choice.as_deref_mut());
@@ -38,9 +40,12 @@ fn on_activate_perspective(
             }
         }
         info!("[ActivatePerspective] activated `{id}`");
+        Ok(Default::default())
     } else {
-        warn!("[ActivatePerspective] no registered perspective with id `{id}`");
         report_unknown_perspective(&mut commands, &id);
+        let message = format!("no registered perspective with id `{id}`");
+        warn!("[ActivatePerspective] {message}");
+        Err(message)
     }
 }
 

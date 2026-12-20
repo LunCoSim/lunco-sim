@@ -19,7 +19,7 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn required(result) {
-    if result == () || result.ok != true { throw "Crater Cup: " + result.to_string(); }
+    if cmd_refused(result) { throw "Crater Cup: " + result.to_string(); }
 }
 
 fn button(id, label) { #{id: "cup." + id, label: label, enabled: true} }

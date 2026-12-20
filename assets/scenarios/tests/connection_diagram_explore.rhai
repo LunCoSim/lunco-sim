@@ -7,11 +7,11 @@ const CHILD = "/ConnectionDiagramExplore/Rover";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["InspectConnectionDiagram"], required_inputs: [] }
+       query_reads: ["ReadExposures", "InspectConnectionDiagram"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
-    this.done = false; this.elapsed = 0.0; this.checks = []; this.waiting_for = "the diagram";
+    this.done = false; this.checks = []; this.waiting_for = "the diagram";
     subscribe("TASK_FAILED");
     cmd("FocusPanel", #{ id: "usd_connection_canvas" });
 }
@@ -48,8 +48,7 @@ fn on_event(me, evt, ctx) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 25.0 { this = failed_state(this, "timeout"); }
+    if this.window_overdue(1500) { this = failed_state(this, "timeout"); }
 }
 
 // Card positions are provisional until the asynchronous layout lands.

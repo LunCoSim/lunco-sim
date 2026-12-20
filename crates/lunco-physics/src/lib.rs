@@ -72,6 +72,7 @@ pub use order::{
 };
 pub use pose::{
     PhysicsPoseSeeded, PrescribedSimulationPose, SimulationPoseQuery, SimulationPoseReadState,
+    init_simulation_pose_reads,
 };
 pub use readiness::{Integrable, ReadinessEffectPlugin};
 pub use scene_tuning::{

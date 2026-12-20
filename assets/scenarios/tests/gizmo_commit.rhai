@@ -129,8 +129,9 @@ fn task(me, ctx) {
             let id = find_path(this.spawned);
             let selected = this.window_command("select_spawned", "SelectEntities",
                 #{ entity_ids: [id], gizmo: true });
-            if selected == () { return false; }
-            this.checks.push(t_true(id >= 0 && selected.ok, "a script can select the spawned prim by its path"));
+            // The window rejects the id until it has projected the new prim.
+            if selected == () || !selected.ok { return false; }
+            this.checks.push(t_true(id >= 0, "a script can select the spawned prim by its path"));
             report_verdict(this.checks, "Gizmo commit", "GIZMO_COMMIT");
             true
         }),
