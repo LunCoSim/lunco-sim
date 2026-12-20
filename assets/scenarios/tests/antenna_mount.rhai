@@ -1,3 +1,5 @@
+import "lunco://scripting/tests/lib/comms_mast.rhai" as comms_mast;
+
 // Production acceptance for the shared articulated antenna on dynamic,
 // static, and independently authored hosts. Each joint must attach and slew.
 // The passive antenna control must contain no rigid bodies or joint mechanism.
@@ -18,7 +20,7 @@ fn simulation_dependencies(me, ctx) {
     for mount in mounts() {
         reads.push(find_path(mount.path + "/YawJoint"));
     }
-    #{ modelica_entities: [], entity_reads: reads, entity_writes: [], query_reads: ["QueryUsdPrim"], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: reads, entity_writes: [], query_reads: ["QueryUsdPrim", "QueryUsdPrims"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
@@ -92,6 +94,8 @@ fn on_tick(me, ctx) {
 //                   must not have moved.
 fn verdict(s) {
     let f = [];
+    let gaps = comms_mast::check("/AntennaMountTest/Mast");
+    f.push(t_true(gaps.is_empty(), "tracking dish seated on tower, mount errors " + gaps));
 
     for m in s.mounts {
         f.push(t_true(m.host != () && m.host >= 0,

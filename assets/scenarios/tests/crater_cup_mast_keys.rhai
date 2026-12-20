@@ -65,6 +65,23 @@ fn press_panel_button(me) {
     require(cmd("PressRuntimeUiNode", #{surface: NAVIGATION, label: "Stop"}));
 }
 
+fn request_instructions(me) {
+    let result = cmd("InspectGuidedHud", #{});
+    require(result);
+    this.instructions = result.id;
+}
+
+fn check_instructions(me) {
+    let result = command_result(this.instructions);
+    if result.status == "pending" { return false; }
+    require(result);
+    let scout_hint = result.data.cards.some(|card| card.visible && card.hint.contains("Scout")
+        && card.hint.contains("/3") && card.hint.contains("Tilt") && card.hint.contains("Pan"));
+    this.checks.push(t_true(scout_hint == is_controlled(this.scout),
+        "sample progress and mast controls appear together only while driving Scout"));
+    true
+}
+
 fn press_keys(me) {
     this.checks.push(t_true(is_controlled(this.scout), "Scout is possessed"));
     this.start = mast_angles();
@@ -121,11 +138,13 @@ fn task(me, ctx) {
          wait_until(|m| query_answer(this.bindings).status != "pending"),
          once(Fn("possess")),
          wait_until(|m| is_controlled(this.scout)), wait(0.3),
+         once(Fn("request_instructions")), wait_until(Fn("check_instructions")),
          once(Fn("press_panel_button")), wait(0.5),
          once(Fn("press_keys")),
          wait_until(|m| now() - this.mark > HOLD_S), once(Fn("check_turn")),
          wait_until(|m| now() - this.mark > 0.2), once(Fn("release_scout")),
          wait_until(|m| !is_controlled(this.scout)), wait(0.3),
+         once(Fn("request_instructions")), wait_until(Fn("check_instructions")),
          once(Fn("press_free")),
          wait_until(|m| now() - this.mark > HOLD_S), once(Fn("finish"))])
 }
