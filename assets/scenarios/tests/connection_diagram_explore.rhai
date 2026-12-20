@@ -16,7 +16,15 @@ fn on_start(me, ctx) {
     cmd("FocusPanel", #{ id: "usd_connection_canvas" });
 }
 
-fn diagram() { query("InspectConnectionDiagram") }
+// The window owns the diagram, so a read answers on a later update. A method:
+// `this.poll_diagram()` is true once it has stored a new answer in `this.d`.
+fn poll_diagram() {
+    let d = this.window_query("diagram", "InspectConnectionDiagram", #{});
+    if d == () { return false; }
+    if d.ok == false { throw "InspectConnectionDiagram failed: " + d; }
+    this.d = d;
+    true
+}
 
 fn diagram_node(d, key) {
     for node in d.nodes { if node.key == key { return node; } }
@@ -44,10 +52,14 @@ fn on_tick(me, ctx) {
     if this.elapsed > 25.0 { this = failed_state(this, "timeout"); }
 }
 
-fn diagram_built(me) { let d = diagram(); d != () && d.built == true }
+// Card positions are provisional until the asynchronous layout lands.
+fn diagram_built(me) { this.poll_diagram() && this.d.built == true && !this.d.layout_pending }
+
+// The command has its result and a diagram read requested after it has answered.
+fn settled_diagram(me) { command_result(this.result.id).status != "pending" && this.poll_diagram() }
 
 fn select_port(me) {
-    let d = diagram();
+    let d = this.d;
     this.view = d.view_id; this.scope = d.scope; this.links = d.connection_count;
     this.waiting_for = "the port selection";
     this.result = cmd("SelectConnectionElement", #{ view_id: this.view, key: NODE, port: PORT });
@@ -56,12 +68,13 @@ fn select_port(me) {
 fn port_selected(me) {
     let result = command_result(this.result.id);
     if result.status == "pending" { return false; }
-    let d = diagram();
+    if !this.poll_diagram() { return false; }
+    let d = this.d;
     result.status != "applied" || (d.selection.key == NODE && d.selection.port == PORT)
 }
 
 fn verify_selection_and_frame(me) {
-    let d = diagram(); let result = command_result(this.result.id);
+    let d = this.d; let result = command_result(this.result.id);
     this.checks.push(t_true(result.status == "applied" && d.selection.key == NODE && d.selection.port == PORT, "exact USD port is selected"));
     this.checks.push(t_true(d.selection.connection_count.to_int() > 0 && d.selection.connection_count.to_int() < d.connection_count.to_int(), "port trace excludes unrelated connections"));
     this.waiting_for = "the card framing";
@@ -69,12 +82,13 @@ fn verify_selection_and_frame(me) {
 }
 
 fn node_centered(me) {
-    let d = diagram(); let node = diagram_node(d, NODE);
+    if !this.poll_diagram() { return false; }
+    let d = this.d; let node = diagram_node(d, NODE);
     node != () && d.viewport.center_x == node.x + node.width / 2.0
 }
 
 fn navigate_child(me) {
-    this.before = diagram().viewport;
+    this.before = this.d.viewport;
     this.waiting_for = "the child-system navigation";
     this.result = cmd("NavigateConnectionDiagram", #{ view_id: this.view, scope: CHILD });
 }
@@ -82,16 +96,16 @@ fn navigate_child(me) {
 fn child_shown(me) {
     let result = command_result(this.result.id);
     if result.status == "pending" { return false; }
-    result.status != "applied" || diagram().scope == CHILD
+    this.poll_diagram() && (result.status != "applied" || this.d.scope == CHILD)
 }
 
 fn verify_child_and_back(me) {
-    this.checks.push(t_true(command_result(this.result.id).status == "applied" && diagram().scope == CHILD, "explicit system navigation uses composed USD scope"));
+    this.checks.push(t_true(command_result(this.result.id).status == "applied" && this.d.scope == CHILD, "explicit system navigation uses composed USD scope"));
     this.waiting_for = "Back";
     this.result = cmd("NavigateConnectionDiagram", #{ view_id: this.view, back: true });
 }
 
-fn back_restored(me) { let d = diagram(); d.scope == this.scope && d.viewport == this.before }
+fn back_restored(me) { this.poll_diagram() && this.d.scope == this.scope && this.d.viewport == this.before }
 
 fn verify_back_and_select_missing(me) {
     this.checks.push(t_true(true, "Back restores previous viewport"));
@@ -106,7 +120,7 @@ fn verify_missing_and_navigate_absent(me) {
 }
 
 fn verify_invalid_navigation(me) {
-    let d = diagram();
+    let d = this.d;
     this.checks.push(t_true(rejected(command_result(this.result.id)) && d.scope == this.scope && d.connection_count == this.links, "invalid navigation preserves topology and scope"));
     this.done = true; report_verdict(this.checks, "DIAGRAM EXPLORE", "DIAGRAM_EXPLORE");
 }
@@ -119,6 +133,6 @@ fn task(me, ctx) {
         wait_until(Fn("child_shown")), once(Fn("verify_child_and_back")),
         wait_until(Fn("back_restored")), once(Fn("verify_back_and_select_missing")),
         wait_until(Fn("settled")), once(Fn("verify_missing_and_navigate_absent")),
-        wait_until(Fn("settled")), once(Fn("verify_invalid_navigation")),
+        wait_until(Fn("settled_diagram")), once(Fn("verify_invalid_navigation")),
     ])
 }

@@ -2533,13 +2533,9 @@ fn authoring_context(doc, path, edit_target) {
 /// Lift the focused Editor selection into the same exact authoring record used
 /// by explicit-path tools. The selection query remains the identity owner: a
 /// missing, multi-selected, stale, or ambiguous selection is an actionable
-/// failure rather than an invitation to guess a path or document.
-fn selected_authoring_context(preview) {
-    let selection = if preview == () {
-        assembly_edit::selection_context()
-    } else {
-        assembly_edit::selection_context_for(preview)
-    };
+/// failure rather than an invitation to guess a path or document. `selection`
+/// is the `InspectUsdSelection` answer the caller read with `window_query`.
+fn selected_authoring_context(selection) {
     if !query_ok(selection) {
         return plan_error("selected_authoring_context could not read Editor selection");
     }

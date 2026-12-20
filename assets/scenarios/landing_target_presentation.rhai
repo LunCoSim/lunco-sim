@@ -22,12 +22,7 @@ fn footprint_source(path) {
 fn on_start(me, ctx) {
     subscribe("usd.document.projected");
     this.path = usd_path(me);
-    this.rendered = false;
-    let audit = query("SceneCameraAudit", #{});
-    if audit == () || audit.candidates == () {throw "Landing annotation host audit unavailable";}
-    for camera in audit.candidates {
-        if camera.render_camera == true {this.rendered = true;}
-    }
+    this.rendered = ();
     let source = footprint_source(this.path);
     // A stage can be mounted before its document association; the matching
     // projection event binds the annotation to that document.
@@ -53,10 +48,23 @@ fn on_event(me, evt, ctx) {
     }
 }
 
-fn submit(me, state) {
-    if !state.rendered {return true;}
-    let root = find_path_in_document(state.doc, state.root);
-    let curve = find_path_in_document(state.doc, state.curve);
+// The window owns the cameras and curve views, so it answers on a later frame.
+fn host_audited(me) {
+    if this.rendered != () {return true;}
+    let audit = this.window_query("audit", "SceneCameraAudit", #{});
+    if audit == () {return false;}
+    if audit.ok == false || audit.candidates == () {throw "Landing annotation host audit unavailable";}
+    this.rendered = false;
+    for camera in audit.candidates {
+        if camera.render_camera == true {this.rendered = true;}
+    }
+    true
+}
+
+fn submit(me) {
+    if !this.rendered {return true;}
+    let root = find_path_in_document(this.doc, this.root);
+    let curve = find_path_in_document(this.doc, this.curve);
     if root < 0 || curve < 0 {return false;}
     // USD identity precedes asynchronous mesh and material projection.
     if get(curve, "PbrLook") == () {return false;}
@@ -75,22 +83,23 @@ fn submit(me, state) {
     // footprint. Terrain fragments supply its elevation and occlusion.
     for i in 0..65 {
         let angle = to_float(i) * 6.283185307179586 / 64.0;
-        let world = vec3(pose.x + state.radius * 0.5 * cos(angle), ground,
-            pose.z + state.radius * 0.5 * sin(angle));
+        let world = vec3(pose.x + this.radius * 0.5 * cos(angle), ground,
+            pose.z + this.radius * 0.5 * sin(angle));
         let local = qrot(quat_inverse(rotation), world - pose);
         points.push([local.x, local.y, local.z]);
     }
-    let result = cmd("UpdateUsdCurveView", #{doc_id: state.doc,
-        root_entity_id: root, curve_entity_id: curve, points: points, width_m: state.radius});
-    if result == () || result.ok != true {throw "Landing annotation projection failed: " + result;}
+    let result = this.window_command("update", "UpdateUsdCurveView", #{doc_id: this.doc,
+        root_entity_id: root, curve_entity_id: curve, points: points, width_m: this.radius});
+    if result == () {return false;}
+    if result.ok != true {throw "Landing annotation projection failed: " + result;}
     true
 }
 
-fn published(state) {
-    if !state.rendered {return true;}
-    let curve = find_path_in_document(state.doc, state.curve);
+fn published(me) {
+    if !this.rendered {return true;}
+    let curve = find_path_in_document(this.doc, this.curve);
     if curve < 0 {return false;}
-    let view = query("InspectUsdCurveView", #{doc_id: state.doc, entity_id: curve});
+    let view = this.window_query("view", "InspectUsdCurveView", #{doc_id: this.doc, entity_id: curve});
     if view == () || view.state == "pending" {return false;}
     if view.state != "ready" {throw "Landing annotation publication failed: " + view;}
     true
@@ -98,8 +107,9 @@ fn published(state) {
 
 fn publication_task() {
     par_race([
-        seq([wait_until(|m| submit(m, this)),
-            wait_until(|m| published(this)),
+        seq([wait_until(Fn("host_audited")),
+            wait_until(Fn("submit")),
+            wait_until(Fn("published")),
             once(|m| {if this.rendered {emit("landing_annotation_ready", #{path: this.path});} true})]),
         seq([wait(30.0), once(|m| {throw "Landing annotation support/publication timed out";})]),
     ])

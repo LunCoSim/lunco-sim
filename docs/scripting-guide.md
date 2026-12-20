@@ -878,7 +878,8 @@ apply thresholds supplied by the fixture. `system_evidence()` and
 evidence in the same verdict. These helpers read the production surfaces and
 do not change solver policy, add per-tick control, or encode a vehicle name.
 
-Before editing what is visible, call `assembly_edit::viewport()` and use
+Before editing what is visible, read `InspectUsdViewport` with
+`this.window_query` and use
 `CaptureScreenshot` with the image viewer. Correlate the returned preview/view
 handles with `ListOpenDocuments`; tab titles and filesystem names are not
 document identity.
@@ -1118,14 +1119,16 @@ do not bypass the document journal with a raw USDA rewrite.
 
 For a whole reusable component, use the generic `component_editor` facade. It
 is a Rhai tool library, so its dependencies are loaded through ordinary Rhai
-imports rather than a Rust registry. `selected_update_context(preview, ())`
+imports rather than a Rust registry. `selected_update_context(selection, ())`
 reads the exact selected component, generation, topology, and schema-owned
 property catalog. A Twin or model package supplies the explicit component
 bundle recipe; USD has no standard parametric-recipe schema and the editor
 must not infer one from child names or materials:
 
 ```rhai
-let context = component_editor::selected_update_context(preview, ());
+let selection = this.window_query("selection", "InspectUsdSelection", #{});
+if selection == () { return; }
+let context = component_editor::selected_update_context(selection, ());
 let plan = component_editor::update_plan(
     context.doc_id, context.edit_target, context.path, bundle, bindings,
 );
@@ -1275,9 +1278,9 @@ component. This keeps generated authoring and human editing on the same USD
 paths and validation boundary without adding a Rust policy layer.
 
 When authoring from the open Editor, use
-`assembly_builder::selected_authoring_context(preview)` to turn the current
-single selection into that same exact authoring record. Pass `()` for the
-focused preview or an explicit preview id for a hidden session. It rejects
+`assembly_builder::selected_authoring_context(selection)` to turn the current
+single selection into that same exact authoring record. `selection` is the
+`InspectUsdSelection` answer read with `this.window_query`. It rejects
 no-selection, multiple selection, stale entries, and ambiguous projected paths;
 it never guesses a document or prim from a tab/name. Treat its selection
 identity and generation as a checkpoint before proposing an edit.

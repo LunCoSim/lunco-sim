@@ -158,10 +158,6 @@ fn delete_inspection_preset(name) {
     cmd("DeleteUsdInspectionPreset", #{ name: name })
 }
 
-fn inspection_presets() {
-    query("InspectUsdInspectionPresets", #{})
-}
-
 /// Close one presentation view. Closing the final view closes its parent
 /// preview session.
 fn preview_view_close(view) {
@@ -224,26 +220,12 @@ fn inspect(doc, path) {
     query("InspectUsdDocument", #{ doc_id: doc, path: path })
 }
 
-/// Inspect the exact USD previews and presentation views currently open in
-/// the Editor. This is the source of truth for correlating a screenshot with
-/// its explicit document and view handles.
-fn viewport() {
-    query("InspectUsdViewport", #{})
-}
-
-/// Read the focused Editor preview's canonical selection context. The result
-/// contains document/preview/path identity, composed USD type and kind,
-/// parent/assembly paths, supported typed operations, primary selection, and
-/// any explicit stale or ambiguous state.
-fn selection_context() {
-    query("InspectUsdSelection", #{})
-}
-
-/// Read one explicit open Editor preview's canonical selection context. Use
-/// this for a hidden view without changing which preview the user sees.
-fn selection_context_for(preview) {
-    query("InspectUsdSelection", #{ preview: preview })
-}
+// The window owns the Editor viewport, selection context and inspection
+// presets. Read them with `this.window_query(key, name, params)`:
+// `InspectUsdViewport` (open previews and views; correlates a screenshot with
+// its document and view handles), `InspectUsdSelection` (the focused preview's
+// selection context, or `#{ preview }` for another open preview) and
+// `InspectUsdInspectionPresets`.
 
 /// Resolve one explicit composed prim and authored edit layer.
 fn resolve_target(doc, path, edit_target) {

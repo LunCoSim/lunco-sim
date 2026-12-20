@@ -89,6 +89,17 @@ impl Plugin for HeadlessAssetTypePlugin {
     }
 }
 
+fn headless_asset_plugin(watch_for_changes: bool) -> std::io::Result<AssetPlugin> {
+    Ok(AssetPlugin {
+        file_path: lunco_assets_core::assets_dir_abs()?
+            .to_string_lossy()
+            .to_string(),
+        watch_for_changes_override: Some(watch_for_changes),
+        meta_check: AssetMetaCheck::Never,
+        ..default()
+    })
+}
+
 /// Build the headless Bevy substrate shared by servers and scene tests.
 ///
 /// The host owns scheduling. `MinimalPlugins` therefore has its default
@@ -118,14 +129,7 @@ pub fn default_plugins() -> std::io::Result<bevy::app::PluginGroupBuilder> {
         .add(bevy::diagnostic::DiagnosticsPlugin)
         .add(bevy::input::InputPlugin)
         .add(bevy::state::app::StatesPlugin)
-        .add(AssetPlugin {
-            file_path: lunco_assets_core::assets_dir_abs()?
-                .to_string_lossy()
-                .to_string(),
-            watch_for_changes_override: Some(false),
-            meta_check: AssetMetaCheck::Never,
-            ..default()
-        })
+        .add(headless_asset_plugin(false)?)
         .add_after::<AssetPlugin>(HeadlessAssetTypePlugin)
         .build())
 }
@@ -173,13 +177,19 @@ pub fn build_core_app(compute_threads: Option<usize>) -> std::io::Result<App> {
 /// The process host owns the global logger, the panic hook and the task pools,
 /// so this substrate leaves them out and shares the existing pools. The
 /// process also has one Twin mount registry: pass the host's `twin_roots`.
-pub fn build_secondary_core_app(twin_roots: lunco_assets_core::TwinRoots) -> std::io::Result<App> {
+/// `watch_for_changes` reloads edited source assets, for an interactive host
+/// whose scripts run in this World.
+pub fn build_secondary_core_app(
+    twin_roots: lunco_assets_core::TwinRoots,
+    watch_for_changes: bool,
+) -> std::io::Result<App> {
     let mut app = App::new();
     lunco_assets_runtime::register_lunco_asset_sources(&mut app, twin_roots)?;
     app.add_plugins(
         default_plugins()?
             .disable::<bevy::app::PanicHandlerPlugin>()
-            .disable::<bevy::log::LogPlugin>(),
+            .disable::<bevy::log::LogPlugin>()
+            .set(headless_asset_plugin(watch_for_changes)?),
     );
     lunco_assets_runtime::register_lunco_asset_types(&mut app);
     Ok(app)

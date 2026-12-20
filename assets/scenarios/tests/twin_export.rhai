@@ -7,22 +7,24 @@
 // archive without `replace` are refused. The finished export is announced in
 // Recent Events.
 const TEST_KIND = "editor";
-const TIMEOUT_TICKS = 1800;
+// Waits are counted in Recent Events answers, one per window frame: simulated
+// time runs far ahead of the window that answers.
+const MAX_ANSWERS = 300;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
        query_reads: ["ReadActiveWorkspace", "ReadRecentEvents"], required_inputs: [] }
 }
 
-fn notice() {
-    for event in query("ReadRecentEvents", #{}).events {
+fn notice(events) {
+    for event in events {
         if event.message.contains("Exported Twin `Twin export`") { return event.message; }
     }
     ()
 }
 
 fn on_start(me, ctx) {
-    this.ticks = 0;
+    this.answers = 0;
     this.done = false;
     this.packed = ();
     this.failed = ();
@@ -42,10 +44,14 @@ fn on_event(me, evt, ctx) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.ticks += 1;
+    let recent = this.window_query("recent", "ReadRecentEvents", #{});
+    if recent == () { return; }
+    if recent.ok == false { throw "ReadRecentEvents failed: " + recent.to_string(); }
+    this.answers += 1;
+    let announced = notice(recent.events);
     let finished = this.packed != () || this.failed != ();
-    if !finished && this.ticks < TIMEOUT_TICKS { return; }
-    if this.packed != () && notice() == () && this.ticks < TIMEOUT_TICKS { return; }
+    if !finished && this.answers < MAX_ANSWERS { return; }
+    if this.packed != () && announced == () && this.answers < MAX_ANSWERS { return; }
     this.done = true;
     let included = if this.packed == () { [] } else { this.packed.included };
     let excluded = if this.packed == () { [] } else { this.packed.excluded };
@@ -70,6 +76,6 @@ fn on_tick(me, ctx) {
             "the export reports what it left out: " + excluded),
         t_true(again.ok == false && again.error.contains("already exists"),
             "an existing archive is not overwritten without `replace`: " + again),
-        t_true(notice() != (), "Recent Events announce the export"),
+        t_true(announced != (), "Recent Events announce the export"),
     ], "TWIN EXPORT", "TWIN_EXPORT");
 }

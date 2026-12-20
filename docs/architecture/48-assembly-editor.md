@@ -672,9 +672,10 @@ selection, the Inspector drill target, composed `type_name`/`kind`, parent and
 USD assembly paths, and the existing typed command/Rhai operation families.
 Multi-selection and no-selection are explicit states; duplicate projected paths
 and stale selection entries are reported instead of being resolved by a name or
-an arbitrary entity. `assembly_edit::selection_context()` reads the focused
-context and `selection_context_for(preview)` reads a hidden open preview
-without changing user-visible focus. A mounted preview retains those canonical
+an arbitrary entity. The window owns this context: a script reads it with
+`this.window_query(key, "InspectUsdSelection", #{})` for the focused preview,
+or with `#{ preview: id }` for a hidden open preview, which leaves the
+user-visible focus alone. A mounted preview retains those canonical
 paths while its projection is pending and restores the highlights when the
 same lease finishes projecting. A text-only tab leaves live-scene selection
 with its scene owner.
@@ -1052,10 +1053,9 @@ Inspector and an AI tool can display the same authored/root, runtime, and
 composed state.
 
 When the Editor already has one unambiguous prim selected, use
-`assembly_builder::selected_authoring_context(preview)` instead of copying a
-path from a tab label or display name. With `preview == ()` it reads the
-focused preview; an explicit preview id reads a hidden session without
-changing focus. The wrapper preserves the selection identity, document,
+`assembly_builder::selected_authoring_context(selection)` instead of copying a
+path from a tab label or display name. `selection` is the
+`InspectUsdSelection` answer for the focused preview or an explicit one. The wrapper preserves the selection identity, document,
 edit target, generation, and the same composed authoring facts as
 `authoring_context`, and rejects no-selection, multi-selection, stale, or
 ambiguous state before a plan can be built. Recheck its returned identity and
@@ -1110,7 +1110,7 @@ target already exists in the composed stage.
 The `component_editor` Rhai tool library is the shared Editor/AI facade for
 updating an existing component. `update_context(doc, edit_target, path,
 requested)` composes the exact authoring context and schema-driven property
-catalog; `selected_update_context(preview, requested)` obtains the same input
+catalog; `selected_update_context(selection, requested)` obtains the same input
 from the current unambiguous Editor selection. `update_plan` delegates to the
 existing `component_bundle_update_plan` and returns a dry
 `component_update_plan` with the typed `.ops`. The caller must provide the

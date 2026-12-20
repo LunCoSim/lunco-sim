@@ -590,6 +590,19 @@ the stage that moves it.
       markers retire a script's leases), `SceneSourceRepairReady` and
       `DatasetScopeReady` to their window consumers; a removed
       `ScriptedModel` retires its card through the mirrored component.
+      The window also reports what only it knows: the port readouts and chart
+      series its runtime UI asks for, the runtime UI's diagnostics, the Twin
+      setting keys it declares, and the `scene.pointer` and
+      `viewport.image.measured`/`failed` events scripts wait on. The
+      simulation sends back the readouts' missing ports and the chart data.
+      The window's status history, which Recent Events reads, appends what the
+      simulation records and retires it when the simulation does for a scene
+      change. `ReadinessRegistry` is mirrored, and the first mirrored exposures
+      mark the window's exposures published, so the runtime UI can judge a
+      scene settled. A script's window command stays `pending` until the
+      window answers; a command with no result of its own answers success.
+      A simulation script's `SetRhaiPolicy` does not reach the window's
+      projection policies.
       The window follows the simulation's clocks: `TimeTransport`,
       `MissionClock`, `SimulationTimeline`, `SceneTimeState` and the
       celestial clock's map are mirrored, and its time spine derives

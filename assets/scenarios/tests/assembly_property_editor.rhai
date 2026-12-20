@@ -100,6 +100,13 @@ fn fail(me, message) {
     me
 }
 
+fn has_perspective(workbench, id) {
+    for perspective in workbench.perspectives {
+        if perspective.id == id { return true; }
+    }
+    false
+}
+
 fn find_document() {
     let docs = query("ListOpenDocuments");
     if docs == () || docs.open_documents == () { return (); }
@@ -115,15 +122,16 @@ fn find_document() {
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument", "InspectUsdEditSession", "ResolveUsdTarget", "InspectUsdViewport", "QueryUsdPrims", "ReadExposures"], required_inputs: [] }
+       query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument", "InspectUsdEditSession", "ResolveUsdTarget", "InspectUsdViewport", "QueryUsdPrims", "ReadExposures", "InspectWorkbench"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
     this.doc = ();
     this.phase = 100;
-    this.elapsed = 0.0;
+    this.answers = 0;
     this.interaction_frames = 0; this.rendered_frames = 0; this.render_revision = ();
     this.wait_generation = 0;
+    this.wait_from = 0;
     this.preview = PREVIEW_ID;
     this.gizmo_initial_translate = ();
     this.gizmo_initial_generation = 0;
@@ -145,11 +153,18 @@ fn on_start(me, ctx) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += execution_context().delta_seconds;
-    this.interaction_frames += 1;
     // Injected input reaches the gizmo only on a rendered frame; ticks are
-    // not frames, so gesture phases count engine-health revisions.
+    // not frames, so gesture phases count engine-health revisions. The gate
+    // runs physics at 64x, so waits are bounded by window answers.
     let health = this.window_query("frame", "ReadExposures", #{ surface: "engine-health" });
+    if health != () {
+        this.answers += 1;
+        this.interaction_frames += 1;
+    }
+    if this.answers > 1800 {
+        this = fail(this, "property editor timed out in phase " + this.phase);
+        return;
+    }
     let surface = if health == () || health.surfaces == () { () }
         else { health.surfaces["engine-health"] };
     let revision = if surface == () || surface.properties == () { () }
@@ -161,7 +176,7 @@ fn on_tick(me, ctx) {
     if this.doc == () {
         this.doc = find_document();
         if this.doc == () {
-            if this.elapsed > 8.0 { this = fail(this, "property-editor fixture was not discoverable"); }
+            if this.answers > 480 { this = fail(this, "property-editor fixture was not discoverable"); }
             return;
         }
     }
@@ -192,6 +207,7 @@ fn on_tick(me, ctx) {
                     return;
                 }
                 this.wait_generation = current.generation;
+            this.wait_from = this.answers;
                 this.phase = 3;
             } else {
                 this.phase = 4;
@@ -215,7 +231,15 @@ fn on_tick(me, ctx) {
     // bounds let the scenario send mouse events relative to the current dock
     // layout and display scale.
     if this.phase == 100 {
-        let viewport = query("InspectUsdViewport", #{});
+        // The window registers its authored perspectives after the scene
+        // starts; activating the Editor earlier is dropped.
+        let workbench = this.window_query("workbench", "InspectWorkbench", #{});
+        if workbench == () { return; }
+        if workbench.ok == false { this = fail(this, "InspectWorkbench failed: " + workbench.error); return; }
+        if !has_perspective(workbench, "editor") { return; }
+        let viewport = this.window_query("viewport100", "InspectUsdViewport", #{});
+        if viewport == () { return; }
+        if viewport.ok == false { this = fail(this, "InspectUsdViewport failed: " + viewport.error); return; }
         let preview = preview_for_document(viewport, this.doc);
         if preview == () {
             let opened = assembly_ui::open_session(PREVIEW_ID, this.doc, "@root@");
@@ -239,7 +263,9 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 101 {
-        let viewport = query("InspectUsdViewport", #{});
+        let viewport = this.window_query("viewport101", "InspectUsdViewport", #{});
+        if viewport == () { return; }
+        if viewport.ok == false { this = fail(this, "InspectUsdViewport failed: " + viewport.error); return; }
         let preview = preview_for_document(viewport, this.doc);
         let view = focused_view(preview);
         if preview == () || preview.projection_ready != true || view == ()
@@ -261,7 +287,9 @@ fn on_tick(me, ctx) {
 
     if this.phase == 102 {
         if this.interaction_frames < 12 { return; }
-        let viewport = query("InspectUsdViewport", #{});
+        let viewport = this.window_query("viewport102", "InspectUsdViewport", #{});
+        if viewport == () { return; }
+        if viewport.ok == false { this = fail(this, "InspectUsdViewport failed: " + viewport.error); return; }
         let preview = preview_for_document(viewport, this.doc);
         let view = focused_view(preview);
         let values = query("QueryUsdPrim", #{
@@ -374,7 +402,9 @@ fn on_tick(me, ctx) {
             attrs: ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"],
             children: false,
         });
-        let viewport = query("InspectUsdViewport", #{});
+        let viewport = this.window_query("viewport106", "InspectUsdViewport", #{});
+        if viewport == () { return; }
+        if viewport.ok == false { this = fail(this, "InspectUsdViewport failed: " + viewport.error); return; }
         let preview = preview_for_document(viewport, this.doc);
         let view = focused_view(preview);
         if !query_ok(values) || values.attrs == () || view == () {
@@ -429,7 +459,9 @@ fn on_tick(me, ctx) {
 
     if this.phase == 110 {
         if this.interaction_frames < 15 { return; }
-        let viewport = query("InspectUsdViewport", #{});
+        let viewport = this.window_query("viewport110", "InspectUsdViewport", #{});
+        if viewport == () { return; }
+        if viewport.ok == false { this = fail(this, "InspectUsdViewport failed: " + viewport.error); return; }
         let preview = preview_for_document(viewport, this.doc);
         let view = focused_view(preview);
         let values = query("QueryUsdPrim", #{
@@ -481,13 +513,14 @@ fn on_tick(me, ctx) {
             return;
         }
         this.wait_generation = current.generation;
+            this.wait_from = this.answers;
         this.phase = 2;
         return;
     }
 
     if this.phase == 2 {
         if current.generation <= this.wait_generation {
-            if this.elapsed > 10.0 { this = fail(this, "runtime kind override did not reach its committed generation"); }
+            if this.answers - this.wait_from > 600 { this = fail(this, "runtime kind override did not reach its committed generation"); }
             return;
         }
         let overridden = composed_kind(assembly_edit::inspect(this.doc, PANEL));
@@ -502,7 +535,7 @@ fn on_tick(me, ctx) {
 
     if this.phase == 3 {
         if current.generation <= this.wait_generation {
-            if this.elapsed > 10.0 { this = fail(this, "cleared runtime kind did not reach its committed generation"); }
+            if this.answers - this.wait_from > 600 { this = fail(this, "cleared runtime kind did not reach its committed generation"); }
             return;
         }
         let restored = composed_kind(assembly_edit::inspect(this.doc, PANEL));
@@ -516,7 +549,7 @@ fn on_tick(me, ctx) {
 
     if this.phase == 1 {
         if !this.patch_already_current && current.generation <= this.wait_generation {
-            if this.elapsed > 10.0 { this = fail(this, "property patch did not reach its committed generation"); }
+            if this.answers - this.wait_from > 600 { this = fail(this, "property patch did not reach its committed generation"); }
             return;
         }
         if composed_kind(assembly_edit::inspect(this.doc, PANEL)) == TEMP_KIND {
@@ -528,6 +561,7 @@ fn on_tick(me, ctx) {
                 return;
             }
             this.wait_generation = current.generation;
+            this.wait_from = this.answers;
             this.phase = 3;
             return;
         }
@@ -538,7 +572,7 @@ fn on_tick(me, ctx) {
             children: false,
         });
         if !query_ok(values) {
-            if this.elapsed > 10.0 { this = fail(this, "patched property values were not queryable"); }
+            if this.answers - this.wait_from > 600 { this = fail(this, "patched property values were not queryable"); }
             return;
         }
         let same = assembly_builder::editable_property_patch_plan(
@@ -684,5 +718,6 @@ fn on_tick(me, ctx) {
         return;
     }
     this.wait_generation = current.generation;
+            this.wait_from = this.answers;
     this.phase = 1;
 }

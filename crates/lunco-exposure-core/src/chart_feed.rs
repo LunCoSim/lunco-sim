@@ -84,6 +84,10 @@ impl ChartFeeds {
         &self.requests
     }
 
+    pub fn marker_names(&self) -> &BTreeSet<String> {
+        &self.marker_names
+    }
+
     pub fn wants_marker(&self, name: &str) -> bool {
         self.marker_names.contains(name)
     }

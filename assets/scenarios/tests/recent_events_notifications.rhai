@@ -12,7 +12,7 @@ const TEST_KIND = "editor";
 const SOURCE = "notification";
 const ERROR_TEXT = "Recent Events probe: lander paused";
 const INFO_TEXT = "Recent Events probe: rover parked";
-const TIMEOUT_TICKS = 600;
+const MAX_ANSWERS = 600;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -42,13 +42,15 @@ fn finish(failure) {
 
 fn on_tick(me, ctx) {
     if this.phase == "done" { return; }
+    let data = this.answered();
+    if data == () { return; }
+    // Counted in answers, one per window frame: simulated time can run far
+    // ahead of the window.
     this.waited += 1;
-    if this.waited > TIMEOUT_TICKS {
+    if this.waited > MAX_ANSWERS {
         this.finish("timed out in phase " + this.phase);
         return;
     }
-    let data = this.answered();
-    if data == () { return; }
     if this.phase == "baseline" {
         this.after = data.total;
         this.read = request_query("ReadRecentEvents", #{ source: SOURCE, after: this.after });

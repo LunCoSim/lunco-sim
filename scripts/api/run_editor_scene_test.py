@@ -132,7 +132,9 @@ def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | N
             transport = session.post({
                 "type": "ExecuteCommand",
                 "command": "SetTimeTransport",
-                "params": {"playing": True},
+                # Simulated-time waits finish as fast as the machine steps; a
+                # test that measures real time sets its own rate.
+                "params": {"playing": True, "rate": 64.0},
             })
             if transport.get("error") or transport.get("data", {}).get("accepted") is not True:
                 raise RuntimeError(f"could not start the editor test simulation: {transport!r}")

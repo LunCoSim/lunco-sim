@@ -605,6 +605,13 @@ fn admit_routed_messages(world: &mut World) {
                 let settled = outcome
                     .as_ref()
                     .is_some_and(|outcome| !matches!(outcome, CommandOutcome::Pending));
+                // A command that records no result has run by the time its
+                // owner answers; a script waiting on it needs a terminal state.
+                let outcome = outcome.or_else(|| {
+                    correlation_id
+                        .is_none()
+                        .then(|| CommandOutcome::Succeeded(lunco_command_contracts::Ack::default()))
+                });
                 if let Some(outcome) = outcome {
                     world.resource_mut::<CommandResults>().insert(id, outcome);
                 }
@@ -622,7 +629,7 @@ fn admit_routed_messages(world: &mut World) {
                         .send(RouteMessage::Answer { id, result })
                         .is_err()
                 {
-                    close_route(world);
+                    stop_sending(world);
                 }
             }
             RouteMessage::Response { id, response } => {
@@ -632,6 +639,13 @@ fn admit_routed_messages(world: &mut World) {
                 };
                 let outcome = match &response {
                     ApiResponse::Error { message, .. } => CommandOutcome::Failed(message.clone()),
+                    // The owner's answer is the command's result data.
+                    ApiResponse::Ok { data } => {
+                        CommandOutcome::Succeeded(lunco_command_contracts::Ack {
+                            data: data.clone(),
+                            ..Default::default()
+                        })
+                    }
                     _ => CommandOutcome::Succeeded(lunco_command_contracts::Ack::default()),
                 };
                 world.resource_mut::<CommandResults>().insert(id, outcome);
@@ -765,8 +779,15 @@ fn send_outcome(world: &mut World, caller: u64, outcome: Option<CommandOutcome>)
         })
         .is_err()
     {
-        close_route(world);
+        stop_sending(world);
     }
+}
+
+/// A send found the other World gone. Its queued messages are still unread, so
+/// only stop sending; `admit_routed_messages` closes the route after the last
+/// one.
+fn stop_sending(world: &mut World) {
+    world.resource_mut::<CommandRoute>().closed = true;
 }
 
 /// The other World dropped its end: fail every command and query still
@@ -1033,6 +1054,26 @@ mod tests {
         window.update();
         simulation.update();
         assert_eq!(simulation.world().resource::<Seen>().0, ["WindowOnlyProbe"]);
+    }
+
+    #[test]
+    fn a_reply_queued_before_the_window_closed_is_still_delivered() {
+        let (simulation, window) = command_route();
+        let mut simulation = host(simulation);
+        let mut window = host(window);
+        publish_window_served(window.world()).unwrap();
+
+        send(&mut simulation, "WindowOnlyProbe", api_value!({}), 4);
+        window.update();
+        // The window quits with its reply queued, and this World finds that
+        // out by sending before it reads.
+        drop(window);
+        send_outcome(simulation.world_mut(), 99, None);
+        simulation.update();
+        assert!(matches!(
+            outcome(&simulation, 4),
+            Some(CommandOutcome::Succeeded(_))
+        ));
     }
 
     #[test]

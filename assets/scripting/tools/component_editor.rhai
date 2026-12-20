@@ -54,10 +54,10 @@ fn update_context(doc, edit_target, path, requested) {
 }
 
 /// Read the currently selected component without copying a path from a tab or
-/// display label. `preview == ()` uses the focused preview; an explicit
-/// preview reads a hidden session without changing focus.
-fn selected_update_context(preview, requested) {
-    let context = builder::selected_authoring_context(preview);
+/// display label. `selection` is the `InspectUsdSelection` answer the caller
+/// read with `window_query`, for the focused or an explicit preview.
+fn selected_update_context(selection, requested) {
+    let context = builder::selected_authoring_context(selection);
     if context == () || context.ok != true {
         return context;
     }

@@ -1,10 +1,16 @@
 //! Facts the window owns and simulation scripts read.
 //!
-//! The window draws the scene view objects and holds the selection; scripts
-//! run in the simulation World and read both with `query`. The window reports
-//! each on change, and the simulation applies the reports in order: the
-//! [`SceneViewRecords`] that answer `InspectSceneViewObject`, and a replica of
-//! [`SelectedEntities`] by stable identity.
+//! The window draws the scene view objects and the runtime UI and holds the
+//! selection; scripts and the signal owners run in the simulation World. The
+//! window reports each on change, and the simulation applies the reports in
+//! order: the [`SceneViewRecords`] that answer `InspectSceneViewObject`, a
+//! replica of [`SelectedEntities`] by stable identity, the port readouts and
+//! chart series the runtime UI asks for, the runtime UI's diagnostics, the
+//! Twin setting keys it declares, and the events scripts wait on: scene
+//! pointer contexts and viewport image measurements.
+//! [`mirror_requested_data`] carries back what the simulation could read.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, Sender};
@@ -14,12 +20,17 @@ use lunco_api::queries::{
 use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{ApiQueryError, ApiQueryResult};
 use lunco_api_core::{ApiErrorCode, ApiQuerySchema, ApiValue};
-use lunco_core::GlobalEntityId;
+use lunco_core::{GlobalEntityId, RuntimeDiagnostic, RuntimeDiagnostics};
+use lunco_exposure_core::{
+    ChartFeeds, ChartSeriesRequest, PortReadoutRequest, PortReadouts,
+    RUNTIME_UI_DIAGNOSTIC_PRODUCER,
+};
 use lunco_interaction_core::{SceneViewRecord, SceneViewRecords};
 use lunco_scene_selection::SelectedEntities;
 use lunco_telemetry_core::{OrderedTelemetryEvent, Severity, TelemetryEvent, TelemetryValue};
+use lunco_workspace::settings_check::TwinSettingDeclarations;
 
-use super::{FeedApply, PresentationFeed};
+use super::{FeedApply, FeedMessage, PresentationFeed};
 
 #[derive(Resource)]
 struct WindowReports(Sender<FeedApply>);
@@ -32,13 +43,60 @@ impl WindowReports {
 }
 
 pub(super) fn install_window_reports(app: &mut App, sender: Sender<FeedApply>) {
-    app.insert_resource(WindowReports(sender)).add_systems(
-        Last,
-        (
-            report_scene_views.run_if(resource_exists_and_changed::<SceneViewRecords>),
-            report_selection.run_if(resource_exists_and_changed::<SelectedEntities>),
-        ),
-    );
+    app.insert_resource(WindowReports(sender))
+        .add_systems(
+            Last,
+            (
+                report_scene_views.run_if(resource_exists_and_changed::<SceneViewRecords>),
+                report_selection.run_if(resource_exists_and_changed::<SelectedEntities>),
+                report_setting_declarations
+                    .run_if(resource_exists_and_changed::<TwinSettingDeclarations>),
+                report_port_requests.run_if(resource_exists_and_changed::<PortReadouts>),
+                report_chart_requests.run_if(resource_exists_and_changed::<ChartFeeds>),
+                report_runtime_ui_findings
+                    .run_if(resource_exists_and_changed::<RuntimeDiagnostics>),
+            ),
+        )
+        .add_observer(report_ordered_event)
+        .add_observer(report_event);
+}
+
+/// Window facts that simulation scripts handle as events.
+const WINDOW_EVENTS: [&str; 3] = [
+    "scene.pointer",
+    "viewport.image.measured",
+    "viewport.image.failed",
+];
+
+fn report_ordered_event(event: On<OrderedTelemetryEvent>, reports: Res<WindowReports>) {
+    let event = &event.event().0;
+    if WINDOW_EVENTS.contains(&event.name.as_str()) {
+        let event = event.clone();
+        reports.send(move |world| {
+            world.trigger(OrderedTelemetryEvent(event));
+        });
+    }
+}
+
+fn report_event(event: On<TelemetryEvent>, reports: Res<WindowReports>) {
+    if WINDOW_EVENTS.contains(&event.event().name.as_str()) {
+        let event = event.event().clone();
+        reports.send(move |world| {
+            world.trigger(event);
+        });
+    }
+}
+
+fn report_setting_declarations(
+    declarations: Res<TwinSettingDeclarations>,
+    reports: Res<WindowReports>,
+) {
+    let declarations = declarations.clone();
+    reports.send(move |world| {
+        world
+            .get_resource_or_init::<TwinSettingDeclarations>()
+            .adopt(&declarations);
+    });
 }
 
 fn report_scene_views(records: Res<SceneViewRecords>, reports: Res<WindowReports>) {
@@ -73,6 +131,107 @@ fn apply_scene_views(world: &mut World, records: SceneViewRecords) {
             sim_secs: 0.0,
             sim_tick: 0,
         }));
+    }
+}
+
+fn report_port_requests(
+    readouts: Res<PortReadouts>,
+    mut sent: Local<BTreeSet<PortReadoutRequest>>,
+    reports: Res<WindowReports>,
+) {
+    if *sent == *readouts.requests() {
+        return;
+    }
+    sent.clone_from(readouts.requests());
+    let requests = sent.clone();
+    reports.send(move |world| {
+        world
+            .get_resource_or_init::<PortReadouts>()
+            .set_requests(requests);
+    });
+}
+
+type ChartRequests = (BTreeMap<ChartSeriesRequest, f64>, BTreeSet<String>);
+
+fn report_chart_requests(
+    feeds: Res<ChartFeeds>,
+    mut sent: Local<ChartRequests>,
+    reports: Res<WindowReports>,
+) {
+    if sent.0 == *feeds.requests() && sent.1 == *feeds.marker_names() {
+        return;
+    }
+    *sent = (feeds.requests().clone(), feeds.marker_names().clone());
+    let (requests, markers) = sent.clone();
+    reports.send(move |world| {
+        world
+            .get_resource_or_init::<ChartFeeds>()
+            .set_requests(requests, markers);
+    });
+}
+
+fn report_runtime_ui_findings(
+    diagnostics: Res<RuntimeDiagnostics>,
+    mut sent: Local<Vec<RuntimeDiagnostic>>,
+    reports: Res<WindowReports>,
+) {
+    let current = diagnostics
+        .findings
+        .iter()
+        .filter(|finding| finding.producer == RUNTIME_UI_DIAGNOSTIC_PRODUCER);
+    if current.clone().eq(sent.iter()) {
+        return;
+    }
+    *sent = current.cloned().collect();
+    let findings = sent.clone();
+    reports.send(move |world| {
+        world
+            .get_resource_or_init::<RuntimeDiagnostics>()
+            .replace_producer(RUNTIME_UI_DIAGNOSTIC_PRODUCER, findings);
+    });
+}
+
+/// Send the window the port readouts it asked for that have no source, and the
+/// chart series, once the simulation has read them.
+pub(super) fn mirror_requested_data(
+    readouts: Option<Res<PortReadouts>>,
+    feeds: Option<Res<ChartFeeds>>,
+    mut sent_missing: Local<BTreeMap<PortReadoutRequest, String>>,
+    mut sent_chart_revision: Local<u64>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    if let Some(readouts) = readouts
+        && *sent_missing != readouts.missing
+    {
+        sent_missing.clone_from(&readouts.missing);
+        let missing = sent_missing.clone();
+        feed.send(FeedMessage::Apply(FeedApply(Box::new(
+            move |world: &mut World| {
+                if let Some(mut readouts) = world.get_resource_mut::<PortReadouts>() {
+                    readouts.missing = missing;
+                }
+            },
+        ))));
+    }
+    if let Some(feeds) = feeds
+        && *sent_chart_revision != feeds.data_revision
+    {
+        *sent_chart_revision = feeds.data_revision;
+        let (series, missing, markers) = (
+            feeds.series.clone(),
+            feeds.missing.clone(),
+            feeds.markers.clone(),
+        );
+        feed.send(FeedMessage::Apply(FeedApply(Box::new(
+            move |world: &mut World| {
+                if let Some(mut feeds) = world.get_resource_mut::<ChartFeeds>() {
+                    feeds.series = series;
+                    feeds.missing = missing;
+                    feeds.markers = markers;
+                    feeds.data_revision = feeds.data_revision.wrapping_add(1);
+                }
+            },
+        ))));
     }
 }
 

@@ -5,11 +5,14 @@
 const TEST_KIND = "editor";
 const ROOT = "/RouteInteraction";
 const ROUTE = ROOT + "/Route";
+// The run is bounded in window frames: simulated time runs far ahead of the
+// window that answers reads and takes input.
+const MAX_WINDOW_FRAMES = 900;
 
 import "lunco://scripting/tools/waypoint_editor" as waypoint_editor;
 
-fn selected_only(doc, path) {
-    let editor = query("InspectUsdSelection", #{});
+// `editor` is the window's last answered USD selection.
+fn selected_only(editor, doc, path) {
     if editor != () && editor.ok != false
         && editor.focused == true && editor.doc_id == doc {
         return editor.primary != () && editor.primary.path == path
@@ -49,14 +52,19 @@ fn document_generation(doc) {
     usd_document_generation(doc)
 }
 
-fn inspect_route_curve_view(doc) {
-    let entity = waypoint_editor::ribbon_entity(doc, ROUTE);
-    if entity < 0 { return (); }
-    query("InspectUsdCurveView", #{ doc_id: doc, entity_id: entity })
+// Refresh `curve_view`, the window's last answered route ribbon view.
+fn read_route_curve_view(state) {
+    let entity = waypoint_editor::ribbon_entity(state.doc, ROUTE);
+    if entity >= 0 {
+        let view = state.window_query("curve", "InspectUsdCurveView",
+            #{ doc_id: state.doc, entity_id: entity });
+        if view != () { state.curve_view = view; }
+    }
+    state
 }
 
 fn begin_curve_view_expectation(state, point_count, visibility, needs_mesh, label) {
-    let view = inspect_route_curve_view(state.doc);
+    let view = state.curve_view;
     if view == () || view.ok == false || view.state != "ready"
         || view.completed_revision != view.requested_revision
         || view.applied_revision != view.requested_revision {
@@ -74,7 +82,8 @@ fn begin_curve_view_expectation(state, point_count, visibility, needs_mesh, labe
 
 fn route_curve_view_is_ready_after_edit_state(state) {
     if state.failure != "" { return #{ state: state, ready: true }; }
-    let view = inspect_route_curve_view(state.doc);
+    state = read_route_curve_view(state);
+    let view = state.curve_view;
     if view == () || view.ok == false { return #{ state: state, ready: false }; }
     if view.state == "failed" {
         state.failure = "route ribbon build failed after " + state.curve_edit_label
@@ -205,19 +214,22 @@ fn simulation_dependencies(me, ctx) {
     let subject = find_path(ROOT + "/Subject");
     let reads = [subject, find_path(ROOT + "/Avatar")];
     #{ modelica_entities: [subject], entity_reads: reads, entity_writes: [],
-       query_reads: ["InspectSceneContextMenu", "InspectSelection", "InspectUsdCurveView", "InspectUsdSelection", "ListOpenDocuments", "QueryUsdPrim", "QueryUsdPrims", "ResolveUsdTarget", "ReadExposures", "QueryEntity"],
+       query_reads: ["InspectSceneContextMenu", "InspectSelection", "InspectUsdCurveView", "InspectUsdSelection", "ListOpenDocuments", "QueryUsdPrim", "QueryUsdPrims", "ResolveUsdTarget", "ReadExposures", "InspectSceneViewObject"],
        required_inputs: [] }
 }
 
 fn test_state_is_valid(me) { this.failure == "" }
 
+// Heading of the camera the window shows, in degrees. The window owns the
+// presented avatar pose, so the probe reads the ray it presents.
 fn native_avatar_yaw() {
-    let avatar = find_path(ROOT + "/Avatar");
-    if avatar < 0 { return (); }
-    let pose = query("QueryEntity", #{ id: avatar });
-    if pose == () || pose.ok == false || pose.euler == () { return (); }
-    pose.euler[0]
+    let ray = viewport_ray([500.0, 500.0]);
+    if ray == () { return (); }
+    let direction = ray.direction;
+    atan(direction[0], direction[2]) * 180.0 / PI()
 }
+
+fn native_camera_is_presented(me) { native_avatar_yaw() != () }
 
 fn prepare_native_look_probe(me) {
     this.waiting_for = "native avatar mouse look";
@@ -232,12 +244,17 @@ fn prepare_native_look_probe(me) {
     let button = label;
     button.replace(" mouse button", "");
     this.native_look_button = button;
-    let denied = cmd("InjectWindowInput", #{ event: #{
+    input_pointer_press(this.native_look_button, 500.0, 500.0);
+}
+
+fn out_of_range_input_answered(me) {
+    let denied = this.window_command("denied_input", "InjectWindowInput", #{ event: #{
         MouseMotion: #{ delta_x: 1e76, delta_y: 0.0 }
     }});
-    this.checks.push(t_true(denied != () && denied.ok == false && denied.error != (),
+    if denied == () { return false; }
+    this.checks.push(t_true(denied.ok == false && denied.error != (),
         "raw mouse input outside the native finite range is rejected without crashing"));
-    input_pointer_press(this.native_look_button, 500.0, 500.0);
+    true
 }
 
 fn inject_native_look_probe(me) { input_mouse_motion(10.0, 0.0); }
@@ -279,7 +296,8 @@ fn route_fixture_ready(me) {
 
 fn route_curve_view_is_ready_at_fixture(me) {
     if this.failure != "" { return true; }
-    let view = inspect_route_curve_view(this.doc);
+    this = read_route_curve_view(this);
+    let view = this.curve_view;
     if view == () || view.ok == false { return false; }
     if view.state == "failed" {
         this.failure = "initial route ribbon build failed: " + view.error;
@@ -354,18 +372,6 @@ fn prepare_route_and_add_unpossessed(me) {
     this.checks.push(t_true(invalid_move.ok == false
         && invalid_move.error.contains("explicit route context"),
         "a route pointer hook rejects missing interaction context"));
-    let unassigned = cmd("SetScenePointerMoveHook", #{
-        doc_id: 0, interaction_id: "route-test:unassigned",
-        tool: "scene_interaction", hook: "on_pointer_move", context: #{ route_path: ROUTE },
-    });
-    this.checks.push(t_true(unassigned.ok == false,
-        "pointer subscriptions reject an unassigned document"));
-    let missing_hook = cmd("SetScenePointerMoveHook", #{
-        doc_id: this.doc, interaction_id: "route-test:missing-hook",
-        tool: "scene_interaction", hook: "missing_pointer_handler", context: #{ route_path: ROUTE },
-    });
-    this.checks.push(t_true(missing_hook.ok == false,
-        "pointer subscriptions reject an unregistered handler"));
     let selected_program_pointer = #{
         doc_id: this.doc,
         scene_root_path: ROOT,
@@ -410,12 +416,6 @@ fn prepare_route_and_add_unpossessed(me) {
         this.failure = "route ribbon geometry has no live view identity";
         return;
     }
-    let wrong_view_owner = query("InspectUsdCurveView", #{
-        doc_id: this.doc + this.doc,
-        entity_id: ribbon_entity,
-    });
-    this.checks.push(t_true(wrong_view_owner != () && wrong_view_owner.ok == false,
-        "curve-view inspection rejects a mismatched document identity"));
     if unused.status != "missing" || unused.under_arc != false
         || unused.composed_exists != false || unused.prim_stack.len() != 0 {
         this.failure = "ResolveUsdTarget did not report the absent child's native missing-prim facts";
@@ -454,6 +454,38 @@ fn prepare_route_and_add_unpossessed(me) {
     }
     this.added_without_possession = added.path;
     this.waiting_for = "the unpossessed waypoint trigger projection";
+}
+
+fn pointer_refusals_answered(me) {
+    if this.failure != "" { return true; }
+    if !("unassigned_hook" in this) {
+        let unassigned = this.window_command("unassigned_hook", "SetScenePointerMoveHook", #{
+            doc_id: 0, interaction_id: "route-test:unassigned",
+            tool: "scene_interaction", hook: "on_pointer_move", context: #{ route_path: ROUTE },
+        });
+        if unassigned == () { return false; }
+        this.unassigned_hook = unassigned;
+        this.checks.push(t_true(unassigned.ok == false,
+            "pointer subscriptions reject an unassigned document"));
+    }
+    if !("missing_hook" in this) {
+        let missing_hook = this.window_command("missing_hook", "SetScenePointerMoveHook", #{
+            doc_id: this.doc, interaction_id: "route-test:missing-hook",
+            tool: "scene_interaction", hook: "missing_pointer_handler", context: #{ route_path: ROUTE },
+        });
+        if missing_hook == () { return false; }
+        this.missing_hook = missing_hook;
+        this.checks.push(t_true(missing_hook.ok == false,
+            "pointer subscriptions reject an unregistered handler"));
+    }
+    let wrong_view_owner = this.window_query("wrong_view_owner", "InspectUsdCurveView", #{
+        doc_id: this.doc + this.doc,
+        entity_id: this.ribbon_entity,
+    });
+    if wrong_view_owner == () { return false; }
+    this.checks.push(t_true(wrong_view_owner.ok == false,
+        "curve-view inspection rejects a mismatched document identity"));
+    true
 }
 
 fn unpossessed_waypoint_ready(me) {
@@ -513,26 +545,33 @@ fn unpossessed_waypoint_deleted(me) {
     true
 }
 
-fn select_rover(me) {
-    let editor = query("InspectUsdSelection", #{});
-    let selected = if editor != () && editor.ok != false
-        && editor.focused == true && editor.doc_id == this.doc {
-        cmd("SelectUsdPrim", #{
-            preview: editor.preview,
-            path: ROOT + "/Subject",
-            extend: false,
-            toggle: false,
-        })
-    } else {
-        cmd("SelectEntities", #{ entity_ids: [this.subject], gizmo: true })
-    };
-    if selected == () || selected.ok == false {
-        this.failure = "could not establish the pre-existing rover selection";
+fn rover_selection_answered(me) {
+    this.waiting_for = "the rover selection command";
+    if !("rover_selection" in this) {
+        let editor = this.editor_selection;
+        this.rover_selection = if editor != () && editor.ok != false
+            && editor.focused == true && editor.doc_id == this.doc {
+            #{ name: "SelectUsdPrim", params: #{
+                preview: editor.preview,
+                path: ROOT + "/Subject",
+                extend: false,
+                toggle: false,
+            } }
+        } else {
+            #{ name: "SelectEntities", params: #{ entity_ids: [this.subject], gizmo: true } }
+        };
+    }
+    let selected = this.window_command("select_rover",
+        this.rover_selection.name, this.rover_selection.params);
+    if selected == () { return false; }
+    if selected.ok == false {
+        this.failure = "could not establish the pre-existing rover selection: " + selected.to_string();
     }
     this.waiting_for = "the rover selection";
+    true
 }
 
-fn rover_is_selected(me) { selected_only(this.doc, ROOT + "/Subject") }
+fn rover_is_selected(me) { selected_only(this.editor_selection, this.doc, ROOT + "/Subject") }
 
 fn possess_rover(me) {
     let possession = cmd("AcquireControl", #{ target: this.subject });
@@ -609,6 +648,7 @@ fn press_secondary(me) {
 
 fn release_secondary(me) {
     input_pointer_release("secondary", this.screen[0], this.screen[1]);
+    this.waiting_for = "the injected secondary-click scene.pointer event";
 }
 
 fn first_secondary_context_arrived(me) { this.secondary_contexts.len() >= 1 }
@@ -647,15 +687,14 @@ fn first_context_is_valid(me) {
 fn check_possession_and_selection(me) {
     if !is_controlled(this.subject) {
         this.failure = "rover possession was lost during the injected context click";
-    } else if !selected_only(this.doc, ROOT + "/Subject") {
+    } else if !selected_only(this.editor_selection, this.doc, ROOT + "/Subject") {
         this.failure = "the possessed right-click changed the rover selection: live "
             + query("InspectSelection", #{}).to_string() + ", editor "
-            + query("InspectUsdSelection", #{}).to_string();
+            + this.editor_selection.to_string();
     }
 }
 
-fn menu_item_center(label) {
-    let menu = query("InspectSceneContextMenu",#{});
+fn menu_item_center(menu, label) {
     if menu != () && menu.open == true {
         for item in menu.items {
             if item.label == label && item.center != () { return item.center; }
@@ -663,11 +702,11 @@ fn menu_item_center(label) {
     }
     ()
 }
-fn select_menu_is_painted(me) { menu_item_center("Select route point") != () }
-fn move_menu_is_painted(me) { menu_item_center("Author move point (click destination)") != () }
-fn delete_menu_is_painted(me) { menu_item_center("Author delete point") != () }
+fn select_menu_is_painted(me) { menu_item_center(this.context_menu, "Select route point") != () }
+fn move_menu_is_painted(me) { menu_item_center(this.context_menu, "Author move point (click destination)") != () }
+fn delete_menu_is_painted(me) { menu_item_center(this.context_menu, "Author delete point") != () }
 fn point_at_menu_item(state, label) {
-    let center = menu_item_center(label);
+    let center = menu_item_center(state.context_menu, label);
     if center == () { state.failure = "scene menu has no painted button for " + label; return state; }
     state.menu_x = center[0]; state.menu_y = center[1];
     input_pointer_move(state.menu_x,state.menu_y);
@@ -687,12 +726,12 @@ fn click_menu_primary(me) {
     }
 }
 
-fn p0_is_selected(me) { selected_only(this.doc, ROUTE + "/P0") }
+fn p0_is_selected(me) { selected_only(this.editor_selection, this.doc, ROUTE + "/P0") }
 
 fn point_selection_preserved_possession(me) {
     if !is_controlled(this.subject) {
         this.failure = "selecting a route point released rover possession";
-    } else if !selected_only(this.doc, ROUTE + "/P0") {
+    } else if !selected_only(this.editor_selection, this.doc, ROUTE + "/P0") {
         this.failure = "the explicit Select route point menu action did not select P0";
     }
 }
@@ -747,7 +786,7 @@ fn move_preview_is_armed(me) {
 }
 
 fn prepare_cursor_trace(me) {
-    if !selected_only(this.doc, ROUTE + "/P0") {
+    if !selected_only(this.editor_selection, this.doc, ROUTE + "/P0") {
         this.failure = "the Move route point menu action did not select P0";
         return;
     }
@@ -762,17 +801,6 @@ fn prepare_cursor_trace(me) {
         this.failure = "could not read P0 position before injected placement";
         return;
     }
-    let competing = cmd("SetScenePointerMoveHook", #{
-        doc_id: this.doc, interaction_id: "route-test:competing",
-        tool: "scene_interaction", hook: "on_pointer_move", context: #{ route_path: ROUTE },
-    });
-    this.checks.push(t_true(competing.ok == false,
-        "a second interaction cannot replace the active pointer owner"));
-    let stale_clear = cmd("ClearScenePointerMoveHook", #{
-        doc_id: this.doc, interaction_id: "route-test:stale",
-    });
-    this.checks.push(t_true(stale_clear.ok == false,
-        "stale cleanup cannot clear another interaction"));
     this.point_position_before_move = point.world_position;
     this.move_preview_entity = waypoint_editor::move_preview_target(this.doc, ROUTE).entity_id;
     if this.move_preview_entity < 0
@@ -797,6 +825,26 @@ fn prepare_cursor_trace(me) {
         input_pointer_move(this.screen[0] + offset, this.move_y);
     }
     this.waiting_for = "the coalesced move-preview cursor sample";
+}
+
+fn owned_pointer_refusals_answered(me) {
+    if !("competing_hook" in this) {
+        let competing = this.window_command("competing_hook", "SetScenePointerMoveHook", #{
+            doc_id: this.doc, interaction_id: "route-test:competing",
+            tool: "scene_interaction", hook: "on_pointer_move", context: #{ route_path: ROUTE },
+        });
+        if competing == () { return false; }
+        this.competing_hook = competing;
+        this.checks.push(t_true(competing.ok == false,
+            "a second interaction cannot replace the active pointer owner"));
+    }
+    let stale_clear = this.window_command("stale_clear", "ClearScenePointerMoveHook", #{
+        doc_id: this.doc, interaction_id: "route-test:stale",
+    });
+    if stale_clear == () { return false; }
+    this.checks.push(t_true(stale_clear.ok == false,
+        "stale cleanup cannot clear another interaction"));
+    true
 }
 
 fn observe_ghost_cursor_sample(me) {
@@ -869,7 +917,7 @@ fn moved_waypoint_matches_placement_click(me) {
 fn placement_preserved_rover_and_selection(me) {
     if !is_controlled(this.subject) {
         this.failure = "moving P0 through the injected scene click dropped rover possession";
-    } else if !selected_only(this.doc, ROUTE + "/P0") {
+    } else if !selected_only(this.editor_selection, this.doc, ROUTE + "/P0") {
         this.failure = "moving P0 changed the selected waypoint";
     }
 }
@@ -1124,7 +1172,7 @@ fn open_different_active_document(me) {
 }
 
 fn different_active_document_is_ready(me) {
-    let docs = query("ListOpenDocuments");
+    let docs = this.window_query("documents", "ListOpenDocuments", #{});
     if docs == () || docs.active_doc_id == () || docs.active_doc_id == this.doc {
         return false;
     }
@@ -1166,8 +1214,9 @@ fn generic_delete_is_projected(me) {
     let ribbon = route_curve_view_is_ready_after_edit_state(this);
     this = ribbon.state;
     if !ribbon.ready { return false; }
-    let docs = query("ListOpenDocuments");
-    if docs == () || docs.active_doc_id != this.active_document_id {
+    let docs = this.window_query("documents", "ListOpenDocuments", #{});
+    if docs == () { return false; }
+    if docs.active_doc_id != this.active_document_id {
         this.failure = "generic DeleteEntity changed the active editor document";
         return true;
     }
@@ -1205,8 +1254,9 @@ fn generic_delete_undo_is_projected(me) {
     let ribbon = route_curve_view_is_ready_after_edit_state(this);
     this = ribbon.state;
     if !ribbon.ready { return false; }
-    let docs = query("ListOpenDocuments");
-    if docs == () || docs.active_doc_id != this.active_document_id {
+    let docs = this.window_query("documents", "ListOpenDocuments", #{});
+    if docs == () { return false; }
+    if docs.active_doc_id != this.active_document_id {
         this.failure = "undo changed the active editor document";
         return true;
     }
@@ -1228,13 +1278,30 @@ fn timeout(me) {
     }
 }
 
+// Refresh the window-owned facts the predicates read.
+fn observe_window(me) {
+    let frame = this.window_query("task_frame", "ReadExposures", #{ surface: "engine-health" });
+    if frame != () {
+        if frame.ok == false { this.failure = "ReadExposures failed: " + frame.to_string(); return; }
+        this.window_frames += 1;
+    }
+    let selection = this.window_query("editor_selection", "InspectUsdSelection", #{});
+    if selection != () { this.editor_selection = selection; }
+    let menu = this.window_query("context_menu", "InspectSceneContextMenu", #{});
+    if menu != () { this.context_menu = menu; }
+}
+
+fn window_frames_exhausted(me) { this.done || this.window_frames > MAX_WINDOW_FRAMES }
+
 fn route_interaction_tree() {
     seq([
         wait_until(Fn("route_fixture_ready")),
         wait_until(Fn("route_curve_view_is_ready_at_fixture")),
         check(Fn("test_state_is_valid")),
+        wait_until(Fn("native_camera_is_presented")),
         once(Fn("prepare_native_look_probe")),
         check(Fn("test_state_is_valid")),
+        wait_until(Fn("out_of_range_input_answered")),
         next_input_frame(),
         once(Fn("inject_native_look_probe")),
         wait_until(Fn("native_look_changed")),
@@ -1246,6 +1313,7 @@ fn route_interaction_tree() {
         once(Fn("begin_route_pointer_observation")),
         once(Fn("prepare_route_and_add_unpossessed")),
         check(Fn("test_state_is_valid")),
+        wait_until(Fn("pointer_refusals_answered")),
         wait_until(Fn("unpossessed_waypoint_ready")),
         once(Fn("record_route_curve_view_edit")),
         once(Fn("delete_unpossessed_waypoint")),
@@ -1259,7 +1327,7 @@ fn route_interaction_tree() {
         check(Fn("test_state_is_valid")),
         once(Fn("move_pointer_to_p0")),
         next_input_frame(),
-        once(Fn("select_rover")),
+        wait_until(Fn("rover_selection_answered")),
         check(Fn("test_state_is_valid")),
         wait_until(Fn("rover_is_selected")),
         once(Fn("press_secondary")),
@@ -1296,6 +1364,7 @@ fn route_interaction_tree() {
         wait_until(Fn("move_preview_is_armed")),
         once(Fn("prepare_cursor_trace")),
         check(Fn("test_state_is_valid")),
+        wait_until(Fn("owned_pointer_refusals_answered")),
         step(Fn("observe_ghost_cursor_sample"), Fn("ghost_followed_cursor_or_failed")),
         check(Fn("test_state_is_valid")),
         check(Fn("preview_document_generation_is_stable")),
@@ -1416,7 +1485,7 @@ fn task(me, ctx) {
     par_race([
         route_interaction_tree(),
         seq([
-            wait(45.0),
+            step(Fn("observe_window"), Fn("window_frames_exhausted")),
             once(Fn("timeout")),
         ]),
     ])
@@ -1428,6 +1497,10 @@ fn on_start(me, ctx) {
     this.failure = "";
     this.waiting_for = "the route fixture";
     this.doc = -1;
+    this.window_frames = 0;
+    this.curve_view = ();
+    this.editor_selection = ();
+    this.context_menu = ();
     this.subject = -1;
     this.point = -1;
     this.marker = -1;

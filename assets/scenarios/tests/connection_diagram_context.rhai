@@ -21,7 +21,23 @@ fn on_start(me, ctx) {
     cmd("FocusPanel", #{ id: "usd_connection_canvas" });
 }
 
-fn diagram() { query("InspectConnectionDiagram") }
+// The window owns the diagram, so a read answers on a later update. A method:
+// `this.poll_diagram()` is true once it has stored a new answer in `this.d`.
+fn poll_diagram() {
+    let d = this.window_query("diagram", "InspectConnectionDiagram", #{});
+    if d == () { return false; }
+    if d.ok == false { throw "InspectConnectionDiagram failed: " + d; }
+    this.d = d;
+    true
+}
+
+fn poll_documents() {
+    let data = this.window_query("documents", "ListOpenDocuments", #{});
+    if data == () { return false; }
+    if data.ok == false { throw "ListOpenDocuments failed: " + data; }
+    this.documents = data.open_documents;
+    true
+}
 
 fn diagram_node(d, key) {
     for node in d.nodes { if node.key == key { return node; } }
@@ -48,8 +64,8 @@ fn on_tick(me, ctx) {
     if this.elapsed > 30.0 { this = failed_state(this, "timeout"); }
 }
 
-fn model_open() {
-    for doc in query("ListOpenDocuments").open_documents {
+fn model_open(documents) {
+    for doc in documents {
         if doc.kind != "modelica" { continue; }
         let source = if doc.origin.path != () { doc.origin.path } else { doc.origin.filename };
         if source != () && source.ends_with(MODEL_SOURCE) { return true; }
@@ -62,10 +78,10 @@ fn variant(d, name) {
     ()
 }
 
-fn diagram_built(me) { let d = diagram(); d != () && d.built == true }
+fn diagram_built(me) { this.poll_diagram() && this.d.built == true }
 
 fn open_program(me) {
-    this.view = diagram().view_id;
+    this.view = this.d.view_id;
     this.waiting_for = "the attached Modelica document";
     this.result = cmd("OpenConnectionNode", #{ view_id: this.view, key: SYSTEM, program_path: PROGRAM });
 }
@@ -73,11 +89,11 @@ fn open_program(me) {
 fn program_opened(me) {
     let result = command_result(this.result.id);
     if result.status == "pending" { return false; }
-    result.status != "applied" || model_open()
+    result.status != "applied" || (this.poll_documents() && model_open(this.documents))
 }
 
 fn verify_program_and_open_system(me) {
-    this.checks.push(t_true(command_result(this.result.id).status == "applied" && model_open(), "explicit attached model opens its existing Modelica document"));
+    this.checks.push(t_true(command_result(this.result.id).status == "applied" && model_open(this.documents), "explicit attached model opens its existing Modelica document"));
     cmd("FocusPanel", #{ id: "usd_connection_canvas" });
     this.waiting_for = "the ideal-power system scope";
     this.result = cmd("OpenConnectionNode", #{ view_id: this.view, key: SYSTEM });
@@ -85,8 +101,9 @@ fn verify_program_and_open_system(me) {
 
 // The system scope is shown once its interface cards carry their authored labels.
 fn system_shown(me) {
-    let d = diagram();
-    if command_result(this.result.id).status == "pending" || d.scope != SYSTEM { return false; }
+    if command_result(this.result.id).status == "pending" || !this.poll_diagram() { return false; }
+    let d = this.d;
+    if d.scope != SYSTEM { return false; }
     for node in d.nodes {
         if node.role == "inputs" && node.label != "System inputs" { return false; }
         if node.role == "outputs" && node.label != "System outputs" { return false; }
@@ -95,7 +112,7 @@ fn system_shown(me) {
 }
 
 fn verify_system_and_view_battery(me) {
-    let d = diagram();
+    let d = this.d;
     this.checks.push(t_true(d.variant_error == () && variant(d, "power") == "infinite", "system displays the composed infinite-power variant"));
     let battery_links = 0; let source_links = 0; let sides = true; let boundaries = 0; let model_style = false;
     for edge in d.connections {
@@ -121,11 +138,11 @@ fn verify_system_and_view_battery(me) {
 }
 
 fn battery_shown(me) {
-    command_result(this.result.id).status != "pending" && diagram().scope == BATTERY_SYSTEM
+    command_result(this.result.id).status != "pending" && this.poll_diagram() && this.d.scope == BATTERY_SYSTEM
 }
 
 fn verify_battery_and_open_absent(me) {
-    let d = diagram();
+    let d = this.d;
     let links = 0;
     for edge in d.connections {
         if edge.kind == "Acausal" && (edge.source == BATTERY_SYSTEM + "/Battery" || edge.target == BATTERY_SYSTEM + "/Battery") { links += 1; }

@@ -34,6 +34,23 @@ fn window_query(key, name, params) {
     answer.data
 }
 
+// A window-owned command also answers on a later update. Returns () while it
+// is pending, then `command_result`: `ok`, `status`, `error` and `data`. The
+// call after an answer issues the command again. `key` names one outstanding
+// command.
+fn window_command(key, name, params) {
+    if !("window_commands" in this) { this.window_commands = #{}; }
+    if !(key in this.window_commands) {
+        let issued = cmd(name, params);
+        if issued.status != "pending" { return issued; }
+        this.window_commands[key] = issued.id;
+    }
+    let result = command_result(this.window_commands[key]);
+    if result.status == "pending" { return (); }
+    this.window_commands.remove(key);
+    result
+}
+
 // Injected input reaches egui and picking only when a frame is rendered, and
 // rendered frames are not simulation ticks. `next_input_frame()` is a task
 // node that completes after two engine-health revisions of the World that

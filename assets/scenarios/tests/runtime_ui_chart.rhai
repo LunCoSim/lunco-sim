@@ -10,9 +10,11 @@
 // not even before physics records its first sample. Each plot must grow with the window, and the frame
 // time with six live charts is reported. The board's title is a script-owned
 // screen value, its only producer. Screenshots go to target/scene-tests/.
+// The window World serves the surface, so its reads and commands answer on a
+// later update and every wait counts those answers, not simulation ticks.
 const TEST_KIND = "editor";
 
-const TIMEOUT_TICKS = 4800;
+const TIMEOUT_ANSWERS = 1800;
 const SURFACE = "probe-charts";
 const SMALL = [1280.0, 720.0];
 const LARGE = [1920.0, 1080.0];
@@ -24,12 +26,22 @@ fn simulation_dependencies(me, ctx) {
        query_reads: ["GetDiagnostics", "ReadRecentEvents", "EnginePerformance"], required_inputs: [] }
 }
 
+// A window command's result, or () while it is pending.
+fn ask(key, name, params) {
+    let result = this.window_command(key, name, params);
+    if result != () { this.waited += 1; }
+    result
+}
+
+// The charts by id, or () while the window has not answered.
 fn charts() {
-    let result = cmd("InspectRuntimeUiCharts", #{ surface: SURFACE });
+    let result = this.ask("charts", "InspectRuntimeUiCharts", #{ surface: SURFACE });
+    if result == () { return (); }
     let out = #{};
     if result.ok == true {
         for chart in result.data.charts { out[chart.chart] = chart; }
     }
+    this.last_charts = out;
     out
 }
 
@@ -42,11 +54,6 @@ fn ui_finding(code, text) {
     ()
 }
 
-fn window() {
-    let result = cmd("InspectRuntimeUiNodes", #{ surface: SURFACE });
-    if result.ok == true { result.data.window } else { () }
-}
-
 fn near(a, b) { (a - b).abs() < 1.0 }
 
 fn on_start(me, ctx) {
@@ -55,6 +62,10 @@ fn on_start(me, ctx) {
     this.stage = "title";
     this.since = 0;
     this.small_plot = ();
+    this.all = ();
+    this.last_charts = ();
+    this.window_size = ();
+    this.resized = false;
     this.done = false;
 }
 
@@ -64,56 +75,100 @@ fn finish(failure) {
     report_verdict(this.checks, "RUNTIME UI CHART", "RUNTIME_UI_CHART");
 }
 
+fn next(stage) {
+    this.stage = stage;
+    this.since = this.waited;
+    this.resized = false;
+}
+
 // Resize the window and wait until the layout has settled at that size.
 fn sized(wanted) {
-    let now = window();
-    if now != () && near(now[0], wanted[0]) && near(now[1], wanted[1]) {
-        return this.waited > this.since + 30;
+    if !this.resized {
+        let set = this.ask("size", "SetWindowSize", #{ width: wanted[0], height: wanted[1] });
+        if set == () { return false; }
+        if set.ok != true { this.finish("SetWindowSize was rejected: " + set); return false; }
+        this.resized = true;
+        this.since = this.waited;
+        return false;
     }
-    if this.waited == this.since + 1 {
-        let set = cmd("SetWindowSize", #{ width: wanted[0], height: wanted[1] });
-        if set.ok != true { this.finish("SetWindowSize was rejected: " + set); }
-    }
-    false
+    let listed = this.ask("nodes", "InspectRuntimeUiNodes", #{ surface: SURFACE });
+    if listed == () || listed.ok != true { return false; }
+    let now = listed.data.window;
+    this.window_size = now;
+    now != () && near(now[0], wanted[0]) && near(now[1], wanted[1]) && this.waited > this.since + 30
 }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.waited += 1;
-    if this.waited > TIMEOUT_TICKS {
-        this.finish("timed out in stage " + this.stage + "; charts " + charts());
+    if this.waited > TIMEOUT_ANSWERS {
+        this.finish("timed out in stage " + this.stage + "; window " + this.window_size + "; charts " + this.last_charts);
         return;
     }
     if this.stage == "title" {
-        let titled = cmd("SetRuntimeUiValues", #{ namespace: SURFACE, values: #{ title: #{ Text: "Probe drop" } } });
-        if titled.ok == true { this.stage = "small"; this.since = this.waited; }
+        let titled = this.ask("title", "SetRuntimeUiValues", #{ namespace: SURFACE, values: #{ title: #{ Text: "Probe drop" } } });
+        if titled != () && titled.ok == true { this.next("small"); }
         return;
     }
     if this.stage == "small" {
         if !this.sized(SMALL) { return; }
-        this.stage = "falling";
-        this.since = this.waited;
+        this.next("falling");
         return;
     }
     if this.stage == "falling" {
+        let all = this.charts();
+        if all == () || all.height == () || all.height.series[0].points < 10
+            || this.waited < this.since + 10 { return; }
         // The marker lands while the probes fall.
-        if this.waited == this.since + 60 { emit("probe.mark", #{ note: "chart marker" }); }
-        let height = charts().height;
-        if this.waited < this.since + 240 || height == () || height.series[0].points < 10 { return; }
-        this.check_charts();
-        this.stage = "large";
-        this.since = this.waited;
+        emit("probe.mark", #{ note: "chart marker" });
+        this.next("marked");
+        return;
+    }
+    if this.stage == "marked" {
+        let all = this.charts();
+        if all == () || all.height == () || (all.height.markers < 1 && this.waited < this.since + 30) { return; }
+        this.all = all;
+        this.next("checked");
+        return;
+    }
+    if this.stage == "checked" {
+        let events = this.window_query("events", "ReadRecentEvents", #{ source: "runtime-ui" });
+        if events == () { return; }
+        this.check_charts(events.events);
+        this.next("small-shot");
+        return;
+    }
+    if this.stage == "small-shot" {
+        let shot = this.ask("shot", "CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/runtime_ui_chart_1280x720.png" });
+        if shot == () { return; }
+        this.checks.push(t_true(shot.ok == true, "1280x720 screenshot saved: " + shot));
+        this.next("large");
         return;
     }
     if this.stage == "large" {
         if !this.sized(LARGE) { return; }
-        let large = charts().height.plot_size;
+        this.next("grown");
+        return;
+    }
+    if this.stage == "grown" {
+        let all = this.charts();
+        if all == () { return; }
+        let large = all.height.plot_size;
         let small = this.small_plot;
         this.checks.push(t_true(small != () && large != () && large[0] > small[0] * 1.3 && large[1] > small[1] * 1.3,
             "the plot grows with the window: " + small + " -> " + large));
-        let shot = cmd("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/runtime_ui_chart_1920x1080.png" });
+        this.next("large-shot");
+        return;
+    }
+    if this.stage == "large-shot" {
+        let shot = this.ask("shot", "CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/runtime_ui_chart_1920x1080.png" });
+        if shot == () { return; }
         this.checks.push(t_true(shot.ok == true, "1920x1080 screenshot saved: " + shot));
-        let perf = query("EnginePerformance", #{});
+        this.next("performance");
+        return;
+    }
+    if this.stage == "performance" {
+        let perf = this.window_query("performance", "EnginePerformance", #{});
+        if perf == () { return; }
         let frame = perf.frame_time_ms;
         this.checks.push(t_true(frame != () && frame < FRAME_BUDGET_MS,
             "frame time with six live charts: " + frame + " ms (budget " + FRAME_BUDGET_MS + " ms)"));
@@ -122,8 +177,8 @@ fn on_tick(me, ctx) {
     }
 }
 
-fn check_charts() {
-    let all = charts();
+fn check_charts(events) {
+    let all = this.all;
     this.checks.push(t_true(all.len() == 6, "six charts are drawn: " + all.keys()));
     let height = all.height;
     let probe = height.series[0];
@@ -154,7 +209,7 @@ fn check_charts() {
         "an unrecorded signal raises binding-source-missing: " + missing));
     this.checks.push(t_true(!all.missing.series[0].drawn, "the missing series draws nothing"));
     let false_alarms = [];
-    for event in query("ReadRecentEvents", #{source: "runtime-ui"}).events {
+    for event in events {
         if event.message.contains("chart `") && !event.message.contains("chart `missing`")
             && !event.message.contains("series `Vertical` is in m/s") {
             false_alarms.push(event.message);
@@ -163,6 +218,4 @@ fn check_charts() {
     this.checks.push(t_true(false_alarms.is_empty(), "no valid series was ever reported: " + false_alarms));
 
     this.small_plot = height.plot_size;
-    let shot = cmd("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/runtime_ui_chart_1280x720.png" });
-    this.checks.push(t_true(shot.ok == true, "1280x720 screenshot saved: " + shot));
 }

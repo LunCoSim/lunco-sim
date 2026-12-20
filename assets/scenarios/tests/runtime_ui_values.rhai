@@ -7,10 +7,11 @@
 // from the screen's own actions. The test reads the values back typed, drives
 // the tabs, the form and a dropdown through real pointer input, and requires
 // the simulation clock to keep running throughout. Rejected writes (unknown
-// namespace, bad name, malformed time, bad format) must change nothing.
+// namespace, bad name, malformed time, bad format) must change nothing. The
+// window World owns the screen, so every wait counts its answers.
 const TEST_KIND = "editor";
 
-const TIMEOUT_TICKS = 3600;
+const TIMEOUT_ANSWERS = 900;
 const SCREEN = "field-screen";
 const SURFACE = "field-screen";
 
@@ -19,9 +20,35 @@ fn simulation_dependencies(me, ctx) {
        query_reads: [], required_inputs: [] }
 }
 
+// A window command's result, or () while it is pending.
+fn ask(key, name, params) {
+    let result = this.window_command(key, name, params);
+    if result != () { this.waited += 1; }
+    result
+}
+
+// Run `calls` of `[name, params]` in order, one answer at a time. () until all
+// are answered, then their results.
+fn ask_all(calls) {
+    let request = calls[this.results.len()];
+    let result = this.ask("step", request[0], request[1]);
+    if result == () { return (); }
+    this.results.push(result);
+    if this.results.len() < calls.len() { return (); }
+    let all = this.results;
+    this.results = [];
+    all
+}
+
 fn inspect() {
-    let result = cmd("InspectRuntimeUiNodes", #{ surface: SURFACE });
-    if result.ok == true { result.data } else { #{ nodes: [], issues: [], window: () } }
+    let result = this.ask("nodes", "InspectRuntimeUiNodes", #{ surface: SURFACE });
+    if result == () { return (); }
+    if result.ok == true {
+        this.view = result.data;
+    } else {
+        this.view = #{ nodes: [], issues: [], window: () };
+    }
+    this.view
 }
 
 fn node(view, id) {
@@ -39,11 +66,23 @@ fn labelled(view, label) {
     ()
 }
 
-fn values() {
-    let result = cmd("InspectRuntimeUiValues", #{ namespace: SCREEN });
-    if result.ok == true { result.data.values } else { #{} }
+// The stored values, or () while the window has not answered.
+fn values(key) {
+    let result = this.ask(key, "InspectRuntimeUiValues", #{ namespace: SCREEN });
+    if result == () { return (); }
+    if result.ok == true {
+        this.stored = result.data.values;
+    } else {
+        this.stored = #{};
+    }
+    this.stored
 }
 
+fn set_call(map) {
+    ["SetRuntimeUiValues", #{ namespace: SCREEN, values: map }]
+}
+
+// The screen's policy writes without waiting for the answer.
 fn set_values(map) {
     cmd("SetRuntimeUiValues", #{ namespace: SCREEN, values: map })
 }
@@ -57,6 +96,10 @@ fn on_start(me, ctx) {
     this.checks = [];
     this.waited = 0;
     this.start_tick = ();
+    this.results = [];
+    this.plan_presses = 0;
+    this.view = ();
+    this.stored = ();
 }
 
 fn advance(phase) {
@@ -77,45 +120,68 @@ fn on_event(me, evt, ctx) {
     if action == "screen.tab" {
         set_values(#{ tab: #{ Text: evt.value.parameters.tab } });
     } else if action == "screen.plan" {
-        let open = values().plan_open;
-        set_values(#{ plan_open: #{ Bool: open != true } });
+        this.plan_presses += 1;
     }
 }
 
 fn on_tick(me, ctx) {
     if this.phase == "done" { return; }
-    this.waited += 1;
-    if this.waited > TIMEOUT_TICKS {
-        let view = inspect();
-        this.finish("timed out in phase " + this.phase + "; values: " + values().to_string() + "; nodes: "
-            + view.nodes.map(|n| n.id + "=" + n.text + " " + n.visible).to_string());
+    // Toggling reads the stored flag first.
+    if this.plan_presses > 0 {
+        let result = this.window_command("toggle", "InspectRuntimeUiValues", #{ namespace: SCREEN });
+        if result != () {
+            if result.ok == true {
+                set_values(#{ plan_open: #{ Bool: result.data.values.plan_open != true } });
+                this.plan_presses -= 1;
+            }
+        }
+    }
+    if this.waited > TIMEOUT_ANSWERS {
+        let nodes = if this.view == () { () } else { this.view.nodes.map(|n| n.id + "=" + n.text + " " + n.visible) };
+        this.finish("timed out in phase " + this.phase + "; values: " + this.stored + "; nodes: " + nodes);
         return;
     }
     if this.phase == "setup" {
         // The screen's manifest is known a few frames after the Twin opens.
-        let set = set_values(#{
-            tab: #{ Text: "soil" },
-            plan_open: #{ Bool: false },
-            caption: #{ Text: "Field 3" },
-            harvest: #{ Number: 4.25 },
-            sown: #{ Timestamp: #{ utc: "2026-04-02T06:30:00+02:00", format: "%d %b %Y" } },
-        });
-        let form = cmd("SetRuntimeUiFormValues", #{ form_id: "plan", values: #{ crop: "" } });
-        let rows = cmd("SetRuntimeUiDataSource", #{ namespace: SURFACE, source: "crops",
-            items: [#{ key: "wheat", label: "Wheat" }, #{ key: "barley", label: "Barley" }] });
-        if set.ok != true || form.ok != true || rows.ok != true { return; }
-        for probe in [
-            [cmd("SetRuntimeUiValues", #{ namespace: "no-such-screen", values: #{ caption: #{ Text: "x" } } }),
-                "not a runtime surface namespace", "a namespace no surface declares is refused"],
-            [set_values(#{ "bad name": #{ Text: "x" } }), "is not a value name", "a malformed value name is refused"],
-            [set_values(#{ caption: #{ Text: "BROKEN" }, sown: #{ Timestamp: #{ utc: "02/04/2026", format: "" } } }),
-                "is not an RFC 3339 time", "a malformed time is refused"],
-            [set_values(#{ sown: #{ Timestamp: #{ utc: "2026-04-02T06:30:00Z", format: "%Q" } } }),
-                "is not a strftime format", "a malformed date format is refused"],
-        ] {
-            this.checks.push(t_true(rejected(probe[0], probe[1]), probe[2] + ": " + probe[0]));
+        let done = this.ask_all([
+            set_call(#{
+                tab: #{ Text: "soil" },
+                plan_open: #{ Bool: false },
+                caption: #{ Text: "Field 3" },
+                harvest: #{ Number: 4.25 },
+                sown: #{ Timestamp: #{ utc: "2026-04-02T06:30:00+02:00", format: "%d %b %Y" } },
+            }),
+            ["SetRuntimeUiFormValues", #{ form_id: "plan", values: #{ crop: "" } }],
+            ["SetRuntimeUiDataSource", #{ namespace: SURFACE, source: "crops",
+                items: [#{ key: "wheat", label: "Wheat" }, #{ key: "barley", label: "Barley" }] }],
+        ]);
+        if done == () || done.some(|result| result.ok != true) { return; }
+        this.advance("refused");
+        return;
+    }
+    if this.phase == "refused" {
+        let done = this.ask_all([
+            ["SetRuntimeUiValues", #{ namespace: "no-such-screen", values: #{ caption: #{ Text: "x" } } }],
+            set_call(#{ "bad name": #{ Text: "x" } }),
+            set_call(#{ caption: #{ Text: "BROKEN" }, sown: #{ Timestamp: #{ utc: "02/04/2026", format: "" } } }),
+            set_call(#{ sown: #{ Timestamp: #{ utc: "2026-04-02T06:30:00Z", format: "%Q" } } }),
+        ]);
+        if done == () { return; }
+        let expected = [
+            ["not a runtime surface namespace", "a namespace no surface declares is refused"],
+            ["is not a value name", "a malformed value name is refused"],
+            ["is not an RFC 3339 time", "a malformed time is refused"],
+            ["is not a strftime format", "a malformed date format is refused"],
+        ];
+        for i in 0..expected.len() {
+            this.checks.push(t_true(rejected(done[i], expected[i][0]), expected[i][1] + ": " + done[i]));
         }
-        let stored = values();
+        this.advance("stored");
+        return;
+    }
+    if this.phase == "stored" {
+        let stored = this.values("values");
+        if stored == () { return; }
         this.checks.push(t_true(stored.caption == "Field 3", "a refused write changes no value: " + stored.caption));
         this.checks.push(t_true(type_of(stored.plan_open) == "bool" && stored.plan_open == false, "a boolean reads back as a boolean"));
         this.checks.push(t_true(type_of(stored.harvest) == "f64" && stored.harvest == 4.25, "a number reads back as a number"));
@@ -125,57 +191,111 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == "shown" {
-        let view = inspect();
+        let view = this.inspect();
+        if view == () { return; }
         // Buttons take their press callbacks a few frames after they mount.
         let ready = ["tab-soil", "tab-crops", "open-plan"].all(|id| node(view, id) != () && node(view, id).role == "button");
         if !ready || node(view, "screen-caption") == () || node(view, "screen-caption").text != "Field 3"
             || !shown(view, "page-soil") || shown(view, "page-crops") || shown(view, "plan-form") { return; }
         this.checks.push(t_true(true, "the caption, the soil tab and a closed plan form show with no Modelica or USD state"));
         this.start_tick = clock_snapshot().sim_tick;
-        let pressed = cmd("PressRuntimeUiNode", #{ label: "Crops" });
+        this.advance("press-crops");
+        return;
+    }
+    if this.phase == "press-crops" {
+        let pressed = this.ask("press", "PressRuntimeUiNode", #{ label: "Crops" });
+        if pressed == () { return; }
         this.checks.push(t_true(pressed.ok == true, "the Crops tab can be pressed: " + pressed));
         this.advance("crops");
         return;
     }
     if this.phase == "crops" {
-        let view = inspect();
-        if values().tab != "crops" || !shown(view, "page-crops") || shown(view, "page-soil") { return; }
+        let view = this.inspect();
+        if view != () { this.listed = view; this.phase = "crops-values"; }
+        return;
+    }
+    if this.phase == "crops-values" {
+        let stored = this.values("values");
+        if stored == () { return; }
+        let view = this.listed;
+        if stored.tab != "crops" || !shown(view, "page-crops") || shown(view, "page-soil") {
+            this.phase = "crops";
+            return;
+        }
         this.checks.push(t_true(true, "pressing a tab selects it through a screen value"));
-        let pressed = cmd("PressRuntimeUiNode", #{ label: "Plan" });
+        this.advance("press-plan");
+        return;
+    }
+    if this.phase == "press-plan" {
+        let pressed = this.ask("press", "PressRuntimeUiNode", #{ label: "Plan" });
+        if pressed == () { return; }
         this.checks.push(t_true(pressed.ok == true, "the Plan button can be pressed: " + pressed));
         this.advance("plan");
         return;
     }
     if this.phase == "plan" {
-        let view = inspect();
-        if values().plan_open != true || !shown(view, "plan-form") { return; }
+        let view = this.inspect();
+        if view != () { this.listed = view; this.phase = "plan-values"; }
+        return;
+    }
+    if this.phase == "plan-values" {
+        let stored = this.values("values");
+        if stored == () { return; }
+        let view = this.listed;
+        if stored.plan_open != true || !shown(view, "plan-form") {
+            this.phase = "plan";
+            return;
+        }
         this.checks.push(t_true(node(view, "sown-text").text == "Sown 02 Apr 2026", "the date shows in its format: " + node(view, "sown-text").text));
         this.checks.push(t_true(node(view, "harvest-text").text == "Harvest 4.25 t/ha", "the number shows: " + node(view, "harvest-text").text));
-        let opened = cmd("PressRuntimeUiNode", #{ id: "crop-pick" });
+        this.advance("open-dropdown");
+        return;
+    }
+    if this.phase == "open-dropdown" {
+        let opened = this.ask("press", "PressRuntimeUiNode", #{ id: "crop-pick" });
+        if opened == () { return; }
         this.checks.push(t_true(opened.ok == true, "the dropdown can be opened: " + opened));
         this.advance("dropdown");
         return;
     }
     if this.phase == "dropdown" {
-        let option = labelled(inspect(), "Barley");
+        let view = this.inspect();
+        if view == () { return; }
+        let option = labelled(view, "Barley");
         if option == () || !option.visible { return; }
-        let chosen = cmd("PressRuntimeUiNode", #{ label: "Barley" });
+        this.advance("choose");
+        return;
+    }
+    if this.phase == "choose" {
+        let chosen = this.ask("press", "PressRuntimeUiNode", #{ label: "Barley" });
+        if chosen == () { return; }
         this.checks.push(t_true(chosen.ok == true, "an option can be chosen: " + chosen));
         this.advance("chosen");
         return;
     }
     if this.phase == "chosen" {
-        let form = cmd("InspectRuntimeUiForm", #{ form_id: "plan" });
-        if form.ok != true || form.data.fields.crop != "barley" { return; }
+        let form = this.ask("form", "InspectRuntimeUiForm", #{ form_id: "plan" });
+        if form == () || form.ok != true || form.data.fields.crop != "barley" { return; }
         // Let the clock run on after the last interaction.
         if this.waited < 30 { return; }
         let clock = clock_snapshot();
         this.checks.push(t_true(clock.sim_tick > this.start_tick + 10,
             "the simulation kept running through tabs, the form and the dropdown: " + this.start_tick + " -> " + clock.sim_tick));
         this.checks.push(t_true(clock.virtual_paused != true, "the simulation clock was never paused"));
-        let cleared = cmd("ClearRuntimeUiValues", #{ namespace: SCREEN, names: ["caption"] });
-        let stored = values();
-        this.checks.push(t_true(cleared.ok == true && stored.caption == () && stored.tab == "crops",
+        this.advance("clear");
+        return;
+    }
+    if this.phase == "clear" {
+        let cleared = this.ask("clear", "ClearRuntimeUiValues", #{ namespace: SCREEN, names: ["caption"] });
+        if cleared == () { return; }
+        this.cleared = cleared;
+        this.advance("cleared");
+        return;
+    }
+    if this.phase == "cleared" {
+        let stored = this.values("values");
+        if stored == () { return; }
+        this.checks.push(t_true(this.cleared.ok == true && stored.caption == () && stored.tab == "crops",
             "clearing one value keeps the others: " + stored));
         this.finish("");
     }

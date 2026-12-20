@@ -85,6 +85,10 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == "settle" {
+        // Every measurement is made at a rate this test selects. A runner may
+        // select a faster one after the scene loads, and simulated time owed
+        // at that rate is run in full, so hold 1x from the start.
+        set_rate(1.0);
         if !query("GetReadiness").ready || clock_snapshot().barrier_held { return; }
         if this.mark == () { this.mark = now; return; }
         if now.wall - this.mark.wall < SETTLE_S { return; }

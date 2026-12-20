@@ -581,7 +581,7 @@ pub struct TerrainLodStatusProvider;
 
 impl ApiQueryProvider for TerrainLodStatusProvider {
     fn owner(&self) -> lunco_api::WorldOwner {
-        lunco_api::WorldOwner::Simulation
+        lunco_api::WorldOwner::Window
     }
 
     fn name(&self) -> &'static str {

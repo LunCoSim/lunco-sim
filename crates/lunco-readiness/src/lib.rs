@@ -263,7 +263,7 @@ pub struct PendingItem {
 ///
 /// Producers hold `ResMut<ReadinessRegistry>` and call [`begin`](Self::begin) /
 /// [`finish`](Self::finish). Nothing else should write to it.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Clone, Debug, Default)]
 pub struct ReadinessRegistry {
     items: BTreeMap<u64, PendingItem>,
     next: u64,

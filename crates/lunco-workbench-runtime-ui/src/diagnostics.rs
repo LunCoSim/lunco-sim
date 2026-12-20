@@ -102,7 +102,7 @@ impl lunco_core::SceneResource for RuntimeUiDiagnostics {
 }
 
 /// Producer and code prefix of runtime UI findings in `RuntimeDiagnostics`.
-const PRODUCER: &str = "runtime-ui";
+use lunco_exposure_core::RUNTIME_UI_DIAGNOSTIC_PRODUCER as PRODUCER;
 
 impl RuntimeUiDiagnostics {
     /// Current diagnostics, ordered by surface, kind and subject.

@@ -8,16 +8,16 @@ const FORK_PREVIEW = 15502;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [find_path(ROOT + "/Network")], entity_reads: [], entity_writes: [],
-       query_reads: ["ListOpenDocuments", "InspectUsdDocument", "InspectUsdViewport"], required_inputs: [] }
+       query_reads: ["ListOpenDocuments", "InspectUsdDocument", "InspectUsdViewport", "ReadExposures"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
-    this.phase = 0; this.elapsed = 0.0; this.observed = 0.0;
+    this.phase = 0; this.beats = 0; this.observed = 0.0; this.observed_from = 0; this.observed_from = 0;
     this.done = false; this.doc = (); this.fork = ();
     this.ids = []; this.checks = []; this.leaked = false; this.rejection_id = ();
 }
-fn ready(preview, doc) {
-    for p in assembly_edit::viewport().previews {
+fn ready(viewport, preview, doc) {
+    for p in viewport.previews {
         if p.preview.to_string() == preview.to_string()
             && p.doc_id == doc && p.projection_ready {
             let document = assembly_edit::describe(doc);
@@ -34,15 +34,26 @@ fn preview_has_solver() {
     let entity = find_path(DORMANT + "/Network");
     entity >= 0
 }
+// The gate runs physics at 64x, so the bound counts window answers, not
+// simulation time.
+fn overdue(limit) {
+    if this.window_query("beat", "ReadExposures", #{ surface: "engine-health" }) != () {
+        this.beats += 1;
+    }
+    this.beats > limit
+}
+
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 40.0 {
+    if this.overdue(1800) {
         this.checks.push(t_true(false, "preview isolation timeout phase " + this.phase));
         this.done = true;
         report_verdict(this.checks, "PREVIEW DOMAIN ISOLATION", "PREVIEW_DOMAIN_ISOLATION");
         return;
     }
+    let viewport = this.window_query("viewport", "InspectUsdViewport", #{});
+    if viewport == () { return; }
+    if viewport.ok == false { throw "InspectUsdViewport failed: " + viewport.error; }
     if this.phase == 0 {
         let live = find_path(ROOT + "/Network");
         if live < 0 || get(live, "voltage") == () { return; }
@@ -62,7 +73,7 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 1 {
-        if !ready(LIVE_PREVIEW, this.doc) { return; }
+        if !ready(viewport, LIVE_PREVIEW, this.doc) { return; }
         for d in query("ListOpenDocuments").open_documents {
             if d.kind == "usd" && !this.ids.contains(d.doc_id) { this.fork = d.doc_id; }
         }
@@ -71,7 +82,7 @@ fn on_tick(me, ctx) {
         let ack = assembly_edit::batch(this.fork, "Distinct preview-only network",
             [#{ MovePrim: #{ edit_target: "@root@", from_path: ROOT, to_path: DORMANT } },
              #{ SetDefaultPrim: #{ edit_target: "@root@", default_prim: DORMANT } }], g);
-        if ack.ok == false { this.elapsed = 41.0; return; }
+        if ack.ok == false { this.beats = 1000000; return; }
         assembly_ui::open_session(FORK_PREVIEW, this.fork, "@root@");
         this.phase = 2;
         return;
@@ -85,14 +96,14 @@ fn on_tick(me, ctx) {
             || result.error.contains("source")),
             "the rejected connection must expose its source failure"));
         this.rejection_id = ();
-        this.observed = 0.0; this.leaked = false;
+        this.observed = 0.0; this.observed_from = this.beats; this.leaked = false;
         return;
     }
     if this.phase == 2 || this.phase == 3 {
-        if !ready(FORK_PREVIEW, this.fork) { return; }
+        if !ready(viewport, FORK_PREVIEW, this.fork) { return; }
         this.leaked = this.leaked || preview_has_solver();
         this.observed += dt();
-        if this.observed < 3.0 { return; }
+        if this.observed < 3.0 || this.beats - this.observed_from < 60 { return; }
         this.checks.push(t_true(!this.leaked, "preview phase " + this.phase + " has no generated solver or output"));
         this.checks.push(t_true(get(this.live, "voltage") != () && get(this.live, "voltage") > 20.0,
             "preview edits preserve the live solver"));
@@ -117,7 +128,7 @@ fn on_tick(me, ctx) {
             } else {
                 this.rejection_id = ack.id;
             }
-            this.observed = 0.0; this.leaked = false; this.phase = 3;
+            this.observed = 0.0; this.observed_from = this.beats; this.leaked = false; this.phase = 3;
             return;
         }
         let inspected = assembly_edit::inspect(this.fork, DORMANT + "/Network/Panel");

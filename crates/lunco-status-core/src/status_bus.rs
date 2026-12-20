@@ -350,6 +350,8 @@ pub struct StatusBus {
     /// growing, so a consumer mirroring history can use it as a
     /// never-stalling watermark (CQ-523).
     history_total: u64,
+    /// How many times a scene change has retired the history.
+    scene_clears: u64,
     /// Monotonic counter for new [`BusyId`]s.
     next_id: u64,
     /// Sender cloned into every [`BusyHandle`]. The matching receiver
@@ -375,6 +377,7 @@ impl Default for StatusBus {
             mirror_handles: HashMap::new(),
             seq: 0,
             history_total: 0,
+            scene_clears: 0,
             next_id: 0,
             drop_tx,
             drop_rx: Mutex::new(drop_rx),
@@ -668,6 +671,12 @@ impl StatusBus {
         self.history.iter()
     }
 
+    /// Advances each time a scene change retires the history, so a mirror of
+    /// this bus retires its copy too.
+    pub fn scene_clears(&self) -> u64 {
+        self.scene_clears
+    }
+
     /// Total discrete events ever pushed to history (a monotonic
     /// watermark that, unlike `history().count()`, never plateaus when
     /// the ring is at capacity). Consumers that forward "what's new
@@ -943,6 +952,7 @@ impl SceneResource for StatusBus {
     /// publication counters survive retirement; clearing `by_id` makes late
     /// handle completions harmless.
     fn clear_scene(&mut self) {
+        self.scene_clears = self.scene_clears.wrapping_add(1);
         let changed = !self.history.is_empty()
             || !self.active_progress.is_empty()
             || !self.by_id.is_empty()

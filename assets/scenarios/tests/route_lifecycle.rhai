@@ -912,9 +912,19 @@ fn route_step_move_projection_action(me) {
     let ghost = waypoint_editor::move_preview_target(this.doc, ROUTE);
     if position == () || position[0] != 6.0 || position[2] != -36.0
         || !ribbon_present(this.doc) { return; }
-    this.checks.push(t_true(ghost == () || ghost.ok == false
-        || ghost.armed != true,
-        "committing the move removes its transient ghost"));
+    let armed = ghost != () && ghost.ok == true && ghost.armed == true;
+    if armed {
+        // The window clears its view object and reports it on a later frame,
+        // while the simulation may already have projected the move.
+        if !("ghost_frames" in this) { this.ghost_frames = 0; }
+        let frame = this.window_query("ghost_frame", "ReadExposures", #{ surface: "engine-health" });
+        if frame != () {
+            if frame.ok == false { throw "ReadExposures failed: " + frame.to_string(); }
+            this.ghost_frames += 1;
+        }
+        if this.ghost_frames < 300 { return; }
+    }
+    this.checks.push(t_true(!armed, "committing the move removes its transient ghost"));
     this.route_step_move_projection_finished = true;
     return;
 }

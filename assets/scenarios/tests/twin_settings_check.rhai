@@ -12,7 +12,9 @@
 // Finally `SetTwinSetting` must reject a value of the wrong type for a
 // declared key, without writing the manifest.
 const TEST_KIND = "editor";
-const TIMEOUT_TICKS = 1800;
+// Waits are counted in Recent Events answers, one per window frame: simulated
+// time runs far ahead of the window that answers.
+const MAX_ANSWERS = 300;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -31,9 +33,9 @@ fn finding(code, key) {
 }
 
 // Recent Events entries of the settings check that contain `text`.
-fn raised(text) {
+fn raised(events, text) {
     let count = 0;
-    for event in query("ReadRecentEvents", #{}).events {
+    for event in events {
         if event.message.contains("TWIN_SETTINGS_INVALID") && event.message.contains(text) {
             count += 1;
         }
@@ -43,15 +45,21 @@ fn raised(text) {
 
 fn on_start(me, ctx) {
     this.done = false;
-    this.waited = 0;
+    this.answers = 0;
 }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.waited += 1;
+    let recent = this.window_query("recent", "ReadRecentEvents", #{});
+    if recent == () { return; }
+    if recent.ok == false { throw "ReadRecentEvents failed: " + recent.to_string(); }
+    this.answers += 1;
     let unknown = finding("twin-setting-unknown", "telemetry.max_chanels");
     let wrong = finding("twin-setting-wrong-type", "ui.status_bar");
-    if (unknown == () || wrong == ()) && this.waited < TIMEOUT_TICKS { return; }
+    let unknown_raised = raised(recent.events, "unknown key `telemetry.max_chanels`");
+    let wrong_raised = raised(recent.events, "`ui.status_bar` must be");
+    if (unknown == () || wrong == () || unknown_raised == 0 || wrong_raised == 0)
+        && this.answers < MAX_ANSWERS { return; }
     let subjects = findings().map(|f| f.subject);
     let rejected = cmd("SetTwinSetting", #{ key: "telemetry.max_channels", value: "many" });
     report_verdict([
@@ -60,8 +68,8 @@ fn on_tick(me, ctx) {
         t_true(wrong != () && wrong.message.contains("must be a boolean, found text"),
             "a wrong type names the key and the expected type: " + wrong),
         t_true(subjects.len() == 2, "no valid key is reported: " + subjects),
-        t_true(raised("unknown key `telemetry.max_chanels`") == 1 && raised("`ui.status_bar` must be") == 1,
-            "each finding is raised once in Recent Events"),
+        t_true(unknown_raised == 1 && wrong_raised == 1,
+            "each finding is raised once in Recent Events: unknown " + unknown_raised + ", wrong type " + wrong_raised),
         t_true(rejected.ok == false && rejected.error.contains("must be an integer, found text"),
             "SetTwinSetting rejects a wrong type for a declared key: " + rejected),
     ], "TWIN SETTINGS CHECK", "TWIN_SETTINGS_CHECK");

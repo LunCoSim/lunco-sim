@@ -7,6 +7,10 @@ pub use exposure::{
     ExposureValue, ExposureWriter,
 };
 
+/// The `RuntimeDiagnostics` producer of the runtime UI, which finds its faults
+/// in the World that draws it.
+pub const RUNTIME_UI_DIAGNOSTIC_PRODUCER: &str = "runtime-ui";
+
 pub mod port_readout;
 pub use port_readout::{PortReadoutRequest, PortReadouts};
 pub mod held;

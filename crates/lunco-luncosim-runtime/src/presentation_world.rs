@@ -64,10 +64,12 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInterpolationPlugin};
 use big_space::prelude::{CellCoord, Grid};
+use lunco_core::SceneResource as _;
 use lunco_core::{GlobalEntityId, Provenance, SceneMountState, SceneTransitionCoordinator};
 use lunco_physics::snapshot::{SimSnapshot, SimSnapshotSet, SimSnapshots, SnapshotFrame};
 use lunco_render::{RenderingQualityProfiles, RenderingQualitySettings};
 use lunco_spatial::ActivePhysicsFrame;
+use lunco_status_core::status_bus::{StatusBus, StatusLevel, USD_PROJECTION_SOURCE};
 use lunco_usd_bevy_runtime_core::StageEditLog;
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_bevy_stage::UsdStageAsset;
@@ -81,6 +83,7 @@ mod ports;
 mod window_reports;
 pub use modelica_rows::mirror_modelica_rows_to_presentation;
 pub use ports::mirror_ports_to_presentation;
+use window_reports::mirror_requested_data;
 pub use window_reports::receive_window_reports;
 mod query_colliders;
 pub use query_colliders::mirror_query_colliders_to_presentation;
@@ -317,6 +320,56 @@ pub fn forward_event_projection_to_presentation<E, P>(
                 })));
         },
     );
+}
+
+/// Append each status event the simulation records to the window's status
+/// history, and retire that history when the simulation retires its own for a
+/// scene change. The history is what `ReadRecentEvents` and the workbench read. USD projection
+/// entries stay behind: the window projects its own stage and records them.
+/// Requires `StatusBusPlugin` in both Worlds. Call it after
+/// [`install_presentation_feed`].
+pub fn mirror_status_history_to_presentation(app: &mut App) {
+    app.add_systems(Last, send_status_history.before(publish_presentation_feed));
+}
+
+fn send_status_history(
+    bus: Res<StatusBus>,
+    mut sent_total: Local<u64>,
+    mut sent_clears: Local<u64>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let total = bus.history_total();
+    let fresh = usize::try_from(total.saturating_sub(*sent_total)).unwrap_or(usize::MAX);
+    *sent_total = total;
+    let cleared = std::mem::replace(&mut *sent_clears, bus.scene_clears()) != *sent_clears;
+    if fresh == 0 && !cleared {
+        return;
+    }
+    let events: Vec<(&'static str, StatusLevel, String)> = bus
+        .history()
+        .skip(bus.history().len().saturating_sub(fresh))
+        .filter(|event| {
+            event.source != USD_PROJECTION_SOURCE && event.level != StatusLevel::Progress
+        })
+        .map(|event| (event.source, event.level, event.message.clone()))
+        .collect();
+    if events.is_empty() && !cleared {
+        return;
+    }
+    // Queued with the forwarded events, so a scene teardown that clears the
+    // window's history stays ahead of the entries recorded after it.
+    feed.events
+        .push(FeedApply(Box::new(move |world: &mut World| {
+            if let Some(mut bus) = world.get_resource_mut::<StatusBus>() {
+                // The simulation retired what it had recorded before these.
+                if cleared {
+                    bus.clear_scene();
+                }
+                for (source, level, message) in events {
+                    bus.push(source, level, message);
+                }
+            }
+        })));
 }
 
 /// Send every `M` the simulation World writes to the presentation World,
@@ -1466,6 +1519,13 @@ fn send_mirrored_exposures(
                 }
                 replica.replace_surface(&namespace, surface);
             }
+            // The scene's exposures have now been published here, which the
+            // runtime UI waits for before it reports a missing producer.
+            if let Some(mut refresh) =
+                world.get_resource_mut::<lunco_exposure_core::ExposureRefresh>()
+            {
+                refresh.first_update = false;
+            }
         },
     ))));
 }
@@ -1598,17 +1658,21 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
     mirror_resource_to_presentation::<RenderingQualityProfiles>(app);
     mirror_resource_to_presentation::<RenderingQualitySettings>(app);
     mirror_clocks_to_presentation(app);
-    app.add_systems(FixedLast, publish_tick_snapshot.after(SimSnapshotSet))
-        .add_systems(
-            Last,
-            (
-                publish_presentation_feed,
-                publish_presentation_identities,
-                publish_presentation_stage_edits,
-                publish_presentation_scene_document,
-            )
-                .chain(),
-        );
+    app.add_systems(
+        Last,
+        mirror_requested_data.before(publish_presentation_feed),
+    )
+    .add_systems(FixedLast, publish_tick_snapshot.after(SimSnapshotSet))
+    .add_systems(
+        Last,
+        (
+            publish_presentation_feed,
+            publish_presentation_identities,
+            publish_presentation_stage_edits,
+            publish_presentation_scene_document,
+        )
+            .chain(),
+    );
 }
 
 /// Hand each completed tick's snapshot to the presentation as the tick
@@ -2797,7 +2861,7 @@ impl PresentationWorld {
         update_duration: Duration,
         twin_roots: lunco_assets_core::TwinRoots,
     ) -> std::io::Result<Self> {
-        let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots)?;
+        let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots, false)?;
         link.install_route(&mut app);
         add_presentation(&mut app, link);
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(

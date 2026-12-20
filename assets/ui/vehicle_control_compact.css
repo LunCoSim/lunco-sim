@@ -84,7 +84,7 @@
 #compact-position-label,
 #compact-control-angular-label {
   color: var(--muted-color);
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.5px;
 }
@@ -94,7 +94,7 @@
 #compact-control-angular,
 #compact-control-simulation {
   color: var(--accent-color);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -122,7 +122,7 @@
 #compact-position-value {
   flex-grow: 1;
   color: var(--text-color);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -156,7 +156,7 @@
   flex-grow: 1;
   flex-shrink: 1;
   flex-basis: 0px;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
   -bevy-line-break: word-or-character;
 }
@@ -181,10 +181,10 @@
 }
 #compact-height-label {
   color: var(--muted-color);
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.5px;
 }
-#compact-height-value { color: var(--text-color); font-size: 11px; font-weight: 700; }
-#compact-coordinate-frame { color: var(--muted-color); font-size: 9px; }
-#compact-position-value { font-size: 11px; }
+#compact-height-value { color: var(--text-color); font-size: 13px; font-weight: 700; }
+#compact-coordinate-frame { color: var(--muted-color); font-size: 12px; }
+#compact-position-value { font-size: 13px; }

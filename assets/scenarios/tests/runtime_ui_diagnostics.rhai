@@ -9,10 +9,12 @@
 // through `SaveSourceText` and retires the policy, requires all diagnostics to
 // clear, and finally writes the checked-in broken files back and requires them
 // to be raised again. The constants below are the exact checked-in fixture text.
+// The window World serves Recent Events and `SaveSourceText`, so both answer
+// on a later update and every wait counts Recent Events answers.
 const TEST_KIND = "editor";
 
 const POLICY = "DiagnosticsProbe";
-const TIMEOUT_TICKS = 3600;
+const TIMEOUT_ANSWERS = 900;
 const BROKEN_HTML = `<template>
   <property name="label">waiting</property>
   <node id="diag-card"><text>{label}</text>
@@ -154,16 +156,12 @@ fn names(code, surface, file) {
     finding != () && finding.message.contains(file)
 }
 
-// Recent Events entries from the runtime UI that name `surface`.
-fn raised(surface) {
-    let count = 0;
-    for event in query("ReadRecentEvents", #{source: "runtime-ui"}).events {
-        if event.message.contains("`" + surface + "`") { count += 1; }
-    }
-    count
+// Entries of `events` that name `surface`.
+fn raised(events, surface) {
+    events.filter(|event| event.message.contains("`" + surface + "`")).len()
 }
 
-fn broken_checks(tick) {
+fn broken_checks(tick, events) {
     [
         t_true(names("runtime-ui-template-invalid", "diag-template", "ui/broken.html"),
             "a template parse error names its surface and template"),
@@ -174,31 +172,43 @@ fn broken_checks(tick) {
         t_true(names("runtime-ui-surface-unbound", "diag-unbound", "ui/runtime_surfaces.json"),
             "a surface nothing publishes names its surface and manifest"),
         t_true(ui_findings().len() == 4, "each broken surface gives exactly one diagnostic: " + ui_findings().len()),
-        t_true(raised("diag-template") == 1 && raised("diag-stylesheet") == 1 && raised("diag-unbound") == 1,
+        t_true(raised(events, "diag-template") == 1 && raised(events, "diag-stylesheet") == 1 && raised(events, "diag-unbound") == 1,
             "each broken file or binding is raised once in Recent Events: "
-                + [raised("diag-template"), raised("diag-stylesheet"), raised("diag-unbound")]),
-        t_true(raised("diag-dropped") == 1,
-            "a dropped value is raised once, not again for every new value: " + raised("diag-dropped")),
+                + [raised(events, "diag-template"), raised(events, "diag-stylesheet"), raised(events, "diag-unbound")]),
+        t_true(raised(events, "diag-dropped") == 1,
+            "a dropped value is raised once, not again for every new value: " + raised(events, "diag-dropped")),
         t_true(sim_tick() > tick, "the simulation keeps advancing while panels are broken"),
         t_true(query("GetReadiness").faulted == false, "a broken optional panel does not fault the app"),
     ]
 }
 
-fn save(path, text) {
-    let saved = cmd("SaveSourceText", #{ twin_root: twin_root(), relative_path: path, text: text, update: false });
-    if saved.ok != true { throw "SaveSourceText " + path + " was rejected: " + saved; }
+// The fixture files of one state, in write order.
+fn fixture(repaired) {
+    if repaired {
+        [["ui/broken.html", OK_HTML], ["ui/broken.css", OK_CSS],
+            ["ui/runtime_surfaces.json", manifest(REPAIRED_DROPPED, REPAIRED_UNBOUND)]]
+    } else {
+        [["ui/broken.html", BROKEN_HTML], ["ui/broken.css", BROKEN_CSS],
+            ["ui/runtime_surfaces.json", manifest(BROKEN_DROPPED, BROKEN_UNBOUND)]]
+    }
 }
 
+fn save_params(file) {
+    #{ twin_root: twin_root(), relative_path: file[0], text: file[1], update: false }
+}
+
+// Write one fixture state, one answered save at a time. True once all of it is
+// written.
 fn write_fixture(repaired) {
-    if repaired {
-        save("ui/broken.html", OK_HTML);
-        save("ui/broken.css", OK_CSS);
-        save("ui/runtime_surfaces.json", manifest(REPAIRED_DROPPED, REPAIRED_UNBOUND));
-    } else {
-        save("ui/broken.html", BROKEN_HTML);
-        save("ui/broken.css", BROKEN_CSS);
-        save("ui/runtime_surfaces.json", manifest(BROKEN_DROPPED, BROKEN_UNBOUND));
-    }
+    let files = fixture(repaired);
+    let file = files[this.saved];
+    let saved = this.window_command("save", "SaveSourceText", save_params(file));
+    if saved == () { return false; }
+    if saved.ok != true { throw "SaveSourceText " + file[0] + " was rejected: " + saved; }
+    this.saved += 1;
+    if this.saved < files.len() { return false; }
+    this.saved = 0;
+    true
 }
 
 fn scene_document() {
@@ -216,7 +226,10 @@ fn on_start(me, ctx) {
     this.checks = [];
     this.waited = 0;
     this.tick = ();
+    this.seen_at = ();
     this.clear_since = ();
+    this.events = ();
+    this.saved = 0;
 }
 
 fn advance(phase) {
@@ -232,19 +245,43 @@ fn finish(failure) {
 
 fn on_tick(me, ctx) {
     if this.phase == "done" { return; }
-    this.waited += 1;
-    if this.waited > TIMEOUT_TICKS {
-        // Leave the checked-in fixture as it was, whatever phase timed out.
-        if this.phase != "broken" { write_fixture(false); }
+    if this.waited > TIMEOUT_ANSWERS {
+        // Leave the checked-in fixture as it was. The writes are not awaited:
+        // the run is already failing.
+        if this.phase != "broken" {
+            for file in fixture(false) { cmd("SaveSourceText", save_params(file)); }
+        }
         this.finish("timed out in phase " + this.phase + "; findings: " + ui_findings().map(|f| f.code + " " + f.subject).to_string());
         return;
     }
+    if this.phase == "repairing" {
+        if this.write_fixture(true) { this.advance("retire"); }
+        return;
+    }
+    if this.phase == "retire" {
+        let doc = scene_document();
+        let removed = if doc == () { #{ ok: false } } else {
+            cmd("ApplyUsdOps", #{ doc_id: doc, label: "retire diagnostics policy",
+                ops: [#{ RemovePrim: #{ edit_target: "@root@", path: "/RuntimeUiDiagnostics/Policies/" + POLICY } }] })
+        };
+        this.checks.push(t_true(removed.ok == true, "the scene policy is retired: " + removed));
+        this.advance("repaired");
+        return;
+    }
+    if this.phase == "restoring" {
+        if this.write_fixture(false) { this.advance("restored"); }
+        return;
+    }
+    let data = this.window_query("events", "ReadRecentEvents", #{ source: "runtime-ui" });
+    if data == () { return; }
+    if data.ok == false { throw "ReadRecentEvents failed: " + data; }
+    this.waited += 1;
     if this.phase == "broken" {
         if ui_findings().len() < 4 { return; }
         // Let the dropped binding see several new values before the verdict.
-        if this.tick == () { this.tick = sim_tick(); }
-        if sim_tick() < this.tick + 120 { return; }
-        for check in broken_checks(this.tick) { this.checks.push(check); }
+        if this.tick == () { this.tick = sim_tick(); this.seen_at = this.waited; }
+        if this.waited < this.seen_at + 120 { return; }
+        for check in broken_checks(this.tick, data.events) { this.checks.push(check); }
         let set = cmd("SetRhaiPolicy", #{ name: POLICY, seam: "runtime.ui.surface", entry: "project",
             source: `fn project(facts) { #{visible: true, properties: "invalid view model"} }`,
             deterministic: false });
@@ -259,25 +296,17 @@ fn on_tick(me, ctx) {
             "a failed projection policy names its surface and manifest"));
         this.checks.push(t_true(finding.message.contains("must return"),
             "the policy diagnostic carries the owner's rejection"));
-        write_fixture(true);
-        let doc = scene_document();
-        let removed = if doc == () { #{ ok: false } } else {
-            cmd("ApplyUsdOps", #{ doc_id: doc, label: "retire diagnostics policy",
-                ops: [#{ RemovePrim: #{ edit_target: "@root@", path: "/RuntimeUiDiagnostics/Policies/" + POLICY } }] })
-        };
-        this.checks.push(t_true(removed.ok == true, "the scene policy is retired: " + removed));
-        this.advance("repaired");
+        this.advance("repairing");
         return;
     }
     if this.phase == "repaired" {
         if ui_findings().len() != 0 { this.clear_since = (); return; }
         // Hold the repaired state until every reload has settled before
         // writing the broken files back.
-        if this.clear_since == () { this.clear_since = sim_tick(); }
-        if sim_tick() < this.clear_since + 120 { return; }
+        if this.clear_since == () { this.clear_since = this.waited; }
+        if this.waited < this.clear_since + 120 { return; }
         this.checks.push(t_true(true, "repaired files and policy withdraw every diagnostic"));
-        write_fixture(false);
-        this.advance("restored");
+        this.advance("restoring");
         return;
     }
     if this.phase == "restored" {

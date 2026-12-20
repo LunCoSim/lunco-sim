@@ -18,6 +18,12 @@ export LUNCOSIM_EPHEMERAL_SETTINGS=1
 export LUNCOSIM_ISOLATED_RUN=1
 export LUNCOSIM_CONFIG="$REPO_ROOT/target/scene-tests/config-editor-suite-$$"
 
+# A Wayland compositor may ignore a window's resize request, which the runtime
+# UI size tests depend on. Run under XWayland when the session offers it.
+if [[ -n "${DISPLAY:-}" ]]; then
+    unset WAYLAND_DISPLAY
+fi
+
 BIN="${LUNCOSIM_BIN:-target/debug/luncosim}"
 export LUNCOSIM_BIN="$BIN"
 EDITOR_TIMEOUT="${EDITOR_TIMEOUT:-120}"

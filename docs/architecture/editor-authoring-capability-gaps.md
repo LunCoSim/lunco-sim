@@ -8,7 +8,7 @@ payload, habitat, or instrument; it is not a model-specific design contract.
 
 ## What already works
 
-- `assembly_edit::selection_context()` identifies the focused preview, exact
+- The `InspectUsdSelection` query identifies the focused preview, exact
   document, edit target, selected USD path, and generation.
 - `assembly_builder` produces dry typed operation plans for references,
   frames, transforms, primitive shapes, collision envelopes, clearance, and

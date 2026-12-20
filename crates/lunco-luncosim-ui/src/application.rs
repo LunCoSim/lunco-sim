@@ -749,15 +749,10 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             >(app);
             // Scripts read the view objects and the selection the window holds.
             lunco_luncosim_runtime::receive_window_reports(app);
-            // The window's Recent events lists the simulation's runtime errors.
-            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
-                lunco_core::RuntimeError,
-                lunco_core::RuntimeError,
-            >(
-                app,
-                |error, _| Some(error.clone()),
-                crate::ui::record_runtime_error_event,
-            );
+            // The window's Recent events lists what the simulation records:
+            // its runtime errors, telemetry warnings and command notices.
+            app.add_plugins(lunco_status_core::status_bus::StatusBusPlugin);
+            lunco_luncosim_runtime::mirror_status_history_to_presentation(app);
             // A retired script instance releases its HUD card, scene-view
             // leases and runtime markers in the window.
             lunco_luncosim_runtime::forward_event_to_presentation::<
@@ -805,6 +800,11 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 lunco_core_runtime::ModelicaHealthSnapshot,
             >(app);
             lunco_luncosim_runtime::mirror_exposures_to_presentation(app);
+            // The runtime UI reports a missing producer only once the scene
+            // has settled, which includes the simulation's pending work.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_readiness::ReadinessRegistry,
+            >(app);
             // Datasets are provisioned in the simulation; the window's
             // provisioning surface reads the registry and its scope edges.
             lunco_luncosim_runtime::install_dataset_provisioning(app);

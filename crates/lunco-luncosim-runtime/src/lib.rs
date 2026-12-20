@@ -31,8 +31,8 @@ pub use presentation_world::{
     mirror_modelica_rows_to_presentation, mirror_ports_to_presentation,
     mirror_query_colliders_to_presentation, mirror_query_joints_to_presentation,
     mirror_resource_to_presentation, mirror_scripts_to_presentation,
-    mirror_signals_to_presentation, mirror_workspace_to_presentation, presentation_channel,
-    receive_window_reports,
+    mirror_signals_to_presentation, mirror_status_history_to_presentation,
+    mirror_workspace_to_presentation, presentation_channel, receive_window_reports,
 };
 pub use save_scenario::SaveScenario;
 
@@ -488,7 +488,8 @@ pub fn build_secondary_headless_app(
     startup_scene: Option<String>,
     twin_roots: lunco_assets_core::TwinRoots,
 ) -> std::io::Result<App> {
-    let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots)?;
+    // Scripts run in this World, so it reloads the sources the user edits.
+    let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots, true)?;
     add_headless_simulation(&mut app, startup_scene, SimulationPresentation::Window);
     Ok(app)
 }

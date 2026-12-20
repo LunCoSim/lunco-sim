@@ -36,14 +36,20 @@ fn projected() {
 // The handle there may translate along any axis; checks compare 3D poses.
 fn gizmo_drag(name) {
     seq([
-        once(|m| {
-            let selected = cmd("SelectEntities", #{ entity_ids: [cube(name)], gizmo: true });
+        // Selection is applied by the window, which answers on a later update.
+        wait_until(|m| {
+            let selected = this.window_command("select", "SelectEntities",
+                #{ entity_ids: [cube(name)], gizmo: true });
+            if selected == () { return false; }
             if !selected.ok { throw "selection rejected: " + selected.error; }
             this.before_live = live(name);
             this.before_authored = authored(name);
+            true
         }),
         next_input_frame(),
         next_input_frame(),
+        // The window reports its camera to the simulation on a later update.
+        wait_until(|m| viewport_position(cube(name)) != ()),
         once(|m| {
             this.at = viewport_position(cube(name));
             input_focus(true);
@@ -94,12 +100,21 @@ fn task(me, ctx) {
             this.checks.push(t_true(this.policy_failures.len() == 1
                     && this.policy_failures[0].contains("Sometimes"),
                 "an invalid policy result raises one gizmo.commit-policy-failed: " + this.policy_failures));
-            let entry = ();
-            for candidate in query("ListSpawnCatalog", #{}).entries {
-                if candidate.entry_id.contains("ball_static") { entry = candidate.entry_id; }
+        }),
+        // The spawn catalog belongs to the window, which answers on a later update.
+        wait_until(|m| {
+            let catalog = this.window_query("catalog", "ListSpawnCatalog", #{});
+            if catalog == () { return false; }
+            if catalog.ok == false { throw "ListSpawnCatalog failed: " + catalog.error; }
+            this.entry = ();
+            for candidate in catalog.entries {
+                if candidate.entry_id.contains("ball_static") { this.entry = candidate.entry_id; }
             }
-            if entry == () { throw "the ball_static catalog entry is missing"; }
-            this.spawn_cmd = cmd("SpawnEntity", #{ entry_id: entry, position: [0.0, 1.0, -12.0], intent: "Persistent" });
+            true
+        }),
+        once(|m| {
+            if this.entry == () { throw "the ball_static catalog entry is missing"; }
+            this.spawn_cmd = cmd("SpawnEntity", #{ entry_id: this.entry, position: [0.0, 1.0, -12.0], intent: "Persistent" });
         }),
         wait_until(|m| command_result(this.spawn_cmd.id).status != "pending"),
         once(|m| {
@@ -110,11 +125,14 @@ fn task(me, ctx) {
                 "the spawn result names the new prim first: " + this.spawned));
         }),
         wait_until(|m| this.spawned == "" || find_path(this.spawned) >= 0),
-        once(|m| {
+        wait_until(|m| {
             let id = find_path(this.spawned);
-            let selected = cmd("SelectEntities", #{ entity_ids: [id], gizmo: true });
+            let selected = this.window_command("select_spawned", "SelectEntities",
+                #{ entity_ids: [id], gizmo: true });
+            if selected == () { return false; }
             this.checks.push(t_true(id >= 0 && selected.ok, "a script can select the spawned prim by its path"));
             report_verdict(this.checks, "Gizmo commit", "GIZMO_COMMIT");
+            true
         }),
     ])
 }

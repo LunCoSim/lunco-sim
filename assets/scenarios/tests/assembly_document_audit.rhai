@@ -9,7 +9,7 @@ fn finish(checks) {
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument", "InspectUsdViewport"], required_inputs: [] }
+       query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument", "InspectUsdViewport", "ReadExposures"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
@@ -17,15 +17,23 @@ fn on_start(me, ctx) {
     this.phase = 0;
     this.original = ();
     this.fork = ();
-    this.elapsed = 0.0;
+    this.beats = 0;
     this.initial_docs = [];
     this.checks = [];
 }
 
+// The gate runs physics at 64x, so the bound counts window answers, not
+// simulation time.
+fn overdue(limit) {
+    if this.window_query("beat", "ReadExposures", #{ surface: "engine-health" }) != () {
+        this.beats += 1;
+    }
+    this.beats > limit
+}
+
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 30.0 {
+    if this.overdue(1800) {
         this.done = true;
         finish([t_true(false, "document audit timed out in phase " + this.phase)]);
         return;
@@ -98,7 +106,32 @@ fn on_tick(me, ctx) {
         this.phase = 4;
         return;
     }
-    let viewport = assembly_edit::viewport();
+    if this.phase == 5 {
+        // The focus command has no result; the viewport reports the change.
+        let focus_view = this.window_query("focus", "InspectUsdViewport", #{});
+        if focus_view == () || focus_view.focused_preview == ()
+            || focus_view.focused_preview.to_string() != "15001" { return; }
+        let hidden_report = assembly_audit::joint_frame_report(this.fork,
+            [#{ path: HINGE, axis: "Y" }]);
+        this.checks.push(t_true(hidden_report.ok,
+            "focusing the original leaves the hidden fork's query identity unchanged"));
+        let position = assembly_audit::world_position(this.fork, ROOT + "/Part");
+        this.checks.push(t_true(assembly_audit::close_vec(position, [11.0, 2.0, 3.0], 0.001),
+            "preview position composes authored ancestors without a physics pose"));
+        let malformed = query("QueryUsdPrim", #{ doc_id: "not-a-document", path: HINGE });
+        this.checks.push(t_true(malformed.ok == false, "malformed document identity is rejected"));
+        let before = assembly_edit::describe(this.fork);
+        let edit = assembly_edit::attribute(this.fork, "@root@", HINGE,
+            "physics:axis", "token", "\"Z\"", before.generation);
+        let stale = query("QueryUsdPrim", #{ doc_id: this.fork, path: HINGE });
+        this.checks.push(t_true(edit.ok && stale.ok == false,
+            "an edit invalidates the document query until canonical synchronization"));
+        this.phase = 3;
+        return;
+    }
+    let viewport = this.window_query("viewport", "InspectUsdViewport", #{});
+    if viewport == () { return; }
+    if viewport.ok == false { throw "InspectUsdViewport failed: " + viewport.error; }
     let ready = 0;
     for preview in viewport.previews {
         if (preview.doc_id == this.original || preview.doc_id == this.fork)
@@ -130,20 +163,5 @@ fn on_tick(me, ctx) {
     this.checks.push(t_true(!wrong_report.ok,
         "fork audit rejects the other document's expected axis"));
     assembly_edit::preview_focus(15001);
-    let hidden_report = assembly_audit::joint_frame_report(this.fork,
-        [#{ path: HINGE, axis: "Y" }]);
-    this.checks.push(t_true(hidden_report.ok,
-        "focusing the original leaves the hidden fork's query identity unchanged"));
-    let position = assembly_audit::world_position(this.fork, ROOT + "/Part");
-    this.checks.push(t_true(assembly_audit::close_vec(position, [11.0, 2.0, 3.0], 0.001),
-        "preview position composes authored ancestors without a physics pose"));
-    let malformed = query("QueryUsdPrim", #{ doc_id: "not-a-document", path: HINGE });
-    this.checks.push(t_true(malformed.ok == false, "malformed document identity is rejected"));
-    let before = assembly_edit::describe(this.fork);
-    let edit = assembly_edit::attribute(this.fork, "@root@", HINGE,
-        "physics:axis", "token", "\"Z\"", before.generation);
-    let stale = query("QueryUsdPrim", #{ doc_id: this.fork, path: HINGE });
-    this.checks.push(t_true(edit.ok && stale.ok == false,
-        "an edit invalidates the document query until canonical synchronization"));
-    this.phase = 3;
+    this.phase = 5;
 }

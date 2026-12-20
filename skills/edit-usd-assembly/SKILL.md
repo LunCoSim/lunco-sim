@@ -116,7 +116,7 @@ Read that local PNG with the image viewer before reporting the checkpoint.
 ## Respond to “the selected part is wrong”
 
 Treat the visible selection as the user's referent, not a filename or display
-name guessed from conversation. Read `selection_context()` first, then the
+name guessed from conversation. Read `InspectUsdSelection` first, then the
 matching `viewport()` and `describe(doc)`. Require the focused preview, exact
 selected paths, and matching ready document/projected generations. An empty,
 stale, or ambiguous selection is a clarification point; a singular request
@@ -275,7 +275,7 @@ the active simulation viewport.
    IDs are process-wide live handles shared by all document domains. Confirm
    the returned kind and file origin; never derive an ID from an entity or
    reuse a number from a previous launch. A fork has its own fresh handle.
-3. Query `assembly_edit::viewport()` and capture a screenshot when the user
+3. Read `InspectUsdViewport` with `this.window_query` and capture a screenshot when the user
    asks what is visible. Correlate the focused preview/view and visible tabs
    with `ListOpenDocuments`; use the returned explicit handles, never a title.
 4. Use `assembly_edit::describe(doc)`, `inspect(doc, path)`, and
@@ -356,10 +356,10 @@ preview helpers are `preview_open`, `preview_view_open`,
 for selection: it focuses the explicit preview and dispatches `SelectUsdPrim`,
 which resolves the path only inside that preview's stage and hierarchy.
 After a selection or screenshot checkpoint, call
-`assembly_edit::selection_context()` to expose the focused preview's exact
+`this.window_query(key, "InspectUsdSelection", #{})` to expose the focused preview's exact
 `DocumentId`/`UsdPreviewId`/prim-path identities, composed USD type and kind,
 parent/assembly paths, primary and Inspector-target paths, and the existing
-typed operation families. Use `selection_context_for(preview)` to inspect a
+typed operation families. Pass `#{ preview: id }` to inspect a
 hidden open preview without changing the user's visible focus. The response
 marks no-selection, multi-selection, stale entries, and duplicate projected
 paths explicitly. Never use the returned display `name` as an edit key; pass
@@ -519,7 +519,9 @@ For a component-level update that must keep geometry, frames, mass, and
 explicit bindings coherent, use the generic `component_editor` Rhai facade:
 
 ```rhai
-let context = component_editor::selected_update_context(preview, ());
+let selection = this.window_query("selection", "InspectUsdSelection", #{});
+if selection == () { return; }
+let context = component_editor::selected_update_context(selection, ());
 let plan = component_editor::update_plan(
     context.doc_id, context.edit_target, context.path, bundle, bindings,
 );
@@ -744,9 +746,9 @@ Use the smallest existing typed intent that expresses the change:
   (review `.ops`, then use the normal proposal flow). Never add an AI-only
   writer or guess a frame from a part name.
 - When the user is already working in the Editor, use
-  `assembly_builder::selected_authoring_context(preview)` to bridge the exact
-  single selection into the same authoring record. Pass `()` for the focused
-  preview or an explicit preview id for a hidden session. It rejects no,
+  `assembly_builder::selected_authoring_context(selection)` to bridge the exact
+  single selection into the same authoring record. `selection` is the
+  `InspectUsdSelection` answer read with `this.window_query`. It rejects no,
   multiple, stale, and ambiguous selection state; preserve its selection
   identity and generation until proposal review.
 - Use `assembly_builder::functional_frame_catalog(doc, edit_target, root_path)`

@@ -9,10 +9,11 @@
 // focused row. Negative case: 129 rows break the data source limit, so the
 // publication is rejected, the 100 rows stay and a `data-rejected` diagnostic
 // is raised; publishing no rows then shows the empty text again and withdraws
-// the diagnostic. A screenshot is saved under target/scene-tests/.
+// the diagnostic. A screenshot is saved under target/scene-tests/. The window
+// World serves the table, so every wait counts its answers.
 const TEST_KIND = "editor";
 
-const TIMEOUT_TICKS = 4800;
+const TIMEOUT_ANSWERS = 1800;
 const SURFACE = "plot-table";
 fn crop(i) { ["Wheat", "Barley", "Potato", "Lentil"][i % 4] }
 const STEPS = 15;
@@ -22,9 +23,11 @@ fn simulation_dependencies(me, ctx) {
        query_reads: ["GetDiagnostics", "ReadRecentEvents"], required_inputs: [] }
 }
 
-fn table() {
-    let result = cmd("InspectRuntimeUiTables", #{ surface: SURFACE });
-    if result.ok == true && result.data.tables.len() == 1 { result.data.tables[0] } else { () }
+// A window command's result, or () while it is pending.
+fn ask(key, name, params) {
+    let result = this.window_command(key, name, params);
+    if result != () { this.waited += 1; }
+    result
 }
 
 fn plots(count) {
@@ -37,7 +40,7 @@ fn plots(count) {
 }
 
 fn publish(rows) {
-    cmd("SetRuntimeUiDataSource", #{ namespace: SURFACE, source: "plots", items: rows })
+    this.ask("publish", "SetRuntimeUiDataSource", #{ namespace: SURFACE, source: "plots", items: rows })
 }
 
 fn row_label(key) {
@@ -68,6 +71,7 @@ fn on_start(me, ctx) {
     this.pressed = "";
     this.steps = 0;
     this.done = false;
+    this.view = ();
 }
 
 fn on_event(me, evt, ctx) {
@@ -85,24 +89,63 @@ fn next(stage) { this.stage = stage; this.since = this.waited; }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.waited += 1;
-    if this.waited > TIMEOUT_TICKS {
-        this.finish("timed out in stage " + this.stage + "; table " + table());
+    if this.waited > TIMEOUT_ANSWERS {
+        this.finish("timed out in stage " + this.stage + "; table " + this.view);
         return;
     }
-    let view = table();
     if this.stage == "title" {
-        let titled = cmd("SetRuntimeUiValues", #{ namespace: SURFACE, values: #{ title: #{ Text: "Field survey" } } });
-        if titled.ok == true { this.next("unpublished"); }
+        let titled = this.ask("title", "SetRuntimeUiValues", #{ namespace: SURFACE, values: #{ title: #{ Text: "Field survey" } } });
+        if titled != () && titled.ok == true { this.next("unpublished"); }
         return;
     }
+    // Stages that act through one window command.
+    if this.stage == "publish" {
+        let published = this.publish(plots(100));
+        if published == () { return; }
+        this.checks.push(t_true(published.ok == true, "100 rows are accepted: " + published));
+        this.next("filled");
+        return;
+    }
+    if this.stage == "shot" {
+        let shot = this.ask("shot", "CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/runtime_ui_table.png" });
+        if shot == () { return; }
+        this.checks.push(t_true(shot.ok == true, "screenshot saved: " + shot));
+        let body = this.view.body_rect;
+        cmd("InjectWindowInput", #{ event: #{ PointerMove: #{ x: body[0] + body[2] / 2.0, y: body[1] + body[3] / 2.0 } } });
+        this.next("wheel");
+        return;
+    }
+    if this.stage == "press" {
+        let pressed = this.ask("press", "PressRuntimeUiNode", #{ surface: SURFACE, label: row_label(this.pressed) });
+        if pressed == () { return; }
+        this.checks.push(t_true(pressed.ok == true, "a visible row is pressed: " + pressed));
+        this.next("pressed");
+        return;
+    }
+    if this.stage == "over" {
+        // Negative case: over the row limit.
+        let over = this.publish(plots(129));
+        if over == () { return; }
+        this.checks.push(t_true(over.ok != true && over.error.contains("at most 128 rows"), "129 rows are rejected: " + over));
+        this.next("rejected");
+        return;
+    }
+    if this.stage == "clear" {
+        let cleared = this.publish([]);
+        if cleared == () { return; }
+        this.checks.push(t_true(cleared.ok == true, "no rows are accepted: " + cleared));
+        this.next("empty");
+        return;
+    }
+    let listed = this.ask("tables", "InspectRuntimeUiTables", #{ surface: SURFACE });
+    if listed == () { return; }
+    let view = if listed.ok == true && listed.data.tables.len() == 1 { listed.data.tables[0] } else { () };
+    this.view = view;
     if this.stage == "unpublished" {
         if view == () || this.waited < this.since + 30 { return; }
         this.checks.push(t_true(view.empty_shown && view.rows.is_empty(),
             "before any rows are published the authored empty text shows: " + view));
-        let published = publish(plots(100));
-        this.checks.push(t_true(published.ok == true, "100 rows are accepted: " + published));
-        this.next("filled");
+        this.next("publish");
         return;
     }
     if this.stage == "filled" {
@@ -112,11 +155,7 @@ fn on_tick(me, ctx) {
         this.checks.push(t_true(!view.empty_shown, "the empty text is hidden while there are rows"));
         this.checks.push(t_true(view.scroll_max > 0.0 && view.visible_rows.len() < 100,
             "the body scrolls: " + view.visible_rows.len() + " rows in view, " + view.scroll_max + " px more"));
-        let shot = cmd("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/runtime_ui_table.png" });
-        this.checks.push(t_true(shot.ok == true, "screenshot saved: " + shot));
-        let body = view.body_rect;
-        cmd("InjectWindowInput", #{ event: #{ PointerMove: #{ x: body[0] + body[2] / 2.0, y: body[1] + body[3] / 2.0 } } });
-        this.next("wheel");
+        this.next("shot");
         return;
     }
     if this.stage == "wheel" {
@@ -125,13 +164,12 @@ fn on_tick(me, ctx) {
         this.checks.push(t_true(view.scroll > 0.0 && !view.visible_rows.contains("p001"),
             "the wheel scrolls the body: offset " + view.scroll));
         this.pressed = view.visible_rows[1];
-        let pressed = cmd("PressRuntimeUiNode", #{ surface: SURFACE, label: row_label(this.pressed) });
-        this.checks.push(t_true(pressed.ok == true, "a visible row is pressed: " + pressed));
-        this.next("pressed");
+        this.next("press");
         return;
     }
     if this.stage == "pressed" {
-        if this.actions.is_empty() && this.waited < this.since + 120 { return; }
+        // The action can arrive before the listing shows the row's focus.
+        if this.waited < this.since + 10 || this.actions.is_empty() && this.waited < this.since + 120 { return; }
         this.checks.push(t_true(this.actions == [this.pressed], "the press emits plot.open with the row key: " + this.actions));
         this.checks.push(t_true(view.focused == this.pressed, "the pressed row takes focus: " + view.focused));
         this.actions = [];
@@ -163,22 +201,23 @@ fn on_tick(me, ctx) {
     if this.stage == "enter" {
         if this.actions.is_empty() && this.waited < this.since + 120 { return; }
         this.checks.push(t_true(this.actions == [view.focused], "Enter on the focused row emits its key: " + this.actions));
-        // Negative case: over the row limit.
-        let over = publish(plots(129));
-        this.checks.push(t_true(over.ok != true && over.error.contains("at most 128 rows"), "129 rows are rejected: " + over));
-        this.next("rejected");
+        this.next("over");
         return;
     }
     if this.stage == "rejected" {
         if this.waited < this.since + 30 { return; }
+        this.next("findings");
+        return;
+    }
+    if this.stage == "findings" {
+        let events = this.window_query("events", "ReadRecentEvents", #{ source: "runtime-ui" });
+        if events == () { return; }
         let finding = rejected();
         this.checks.push(t_true(finding != () && finding.message.contains("`plots`"), "the rejection raises data-rejected: " + finding));
         this.checks.push(t_true(view.rows.len() == 100, "the shown rows stay: " + view.rows.len()));
-        let raised = query("ReadRecentEvents", #{source: "runtime-ui"}).events.filter(|e| e.message.contains("data source `plots` was not published"));
+        let raised = events.events.filter(|e| e.message.contains("data source `plots` was not published"));
         this.checks.push(t_true(raised.len() == 1, "the rejection is raised once in Recent Events: " + raised.len()));
-        let cleared = publish([]);
-        this.checks.push(t_true(cleared.ok == true, "no rows are accepted: " + cleared));
-        this.next("empty");
+        this.next("clear");
         return;
     }
     if this.stage == "empty" {

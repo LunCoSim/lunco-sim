@@ -22,7 +22,7 @@ fn record_for(docs, id) {
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["InspectUsdDocument", "InspectUsdViewport", "ListOpenDocuments", "QueryUsdPrim"], required_inputs: [] }
+       query_reads: ["InspectUsdDocument", "InspectUsdViewport", "ReadExposures", "ListOpenDocuments", "QueryUsdPrim"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
@@ -30,7 +30,7 @@ fn on_start(me, ctx) {
     mission_checkpoint_write(PROGRESS_ID, "objective:restored", "complete");
     mission_checkpoint_clear(PROGRESS_ID, "objective:saved");
     this.phase = 0;
-    this.elapsed = 0.0;
+    this.beats = 0;
     this.done = false;
     this.original = ();
     this.modelica = ();
@@ -39,10 +39,18 @@ fn on_start(me, ctx) {
     this.checks = [];
 }
 
+// The gate runs physics at 64x, so the bound counts window answers, not
+// simulation time.
+fn overdue(limit) {
+    if this.window_query("beat", "ReadExposures", #{ surface: "engine-health" }) != () {
+        this.beats += 1;
+    }
+    this.beats > limit
+}
+
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 30.0 {
+    if this.overdue(1800) {
         this.done = true;
         report_verdict([t_true(false, "document identity timed out in phase " + this.phase)],
             "DOCUMENT IDENTITY", "DOCUMENT_IDENTITY");
@@ -108,8 +116,11 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 3 {
+        let viewport = this.window_query("viewport", "InspectUsdViewport", #{});
+        if viewport == () { return; }
+        if viewport.ok == false { throw "InspectUsdViewport failed: " + viewport.error; }
         let ready = false;
-        for preview in assembly_edit::viewport().previews {
+        for preview in viewport.previews {
             if preview.preview.to_string() == PREVIEW.to_string()
                 && preview.doc_id == this.fork {
                 ready = preview.projection_ready;
