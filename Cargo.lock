@@ -477,7 +477,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.60.2",
+ "windows-sys 0.59.0",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -2294,7 +2294,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3612,7 +3612,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5161,7 +5161,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6854,7 +6854,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -13500,7 +13500,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -15239,7 +15239,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -15839,7 +15839,7 @@ dependencies = [
 [[package]]
 name = "rumoca-compile"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "anyhow",
  "bincode 1.3.3",
@@ -15870,7 +15870,7 @@ dependencies = [
 [[package]]
 name = "rumoca-core"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "miette",
@@ -15881,7 +15881,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-ast"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
@@ -15891,7 +15891,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-dae"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-dae",
@@ -15902,7 +15902,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-flat"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -15915,7 +15915,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-galec"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-galec",
@@ -15925,7 +15925,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-solve"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "faer",
  "indexmap",
@@ -15939,7 +15939,7 @@ dependencies = [
 [[package]]
 name = "rumoca-exec-cranelift"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -15957,7 +15957,7 @@ dependencies = [
 [[package]]
 name = "rumoca-exec-wasm"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "js-sys",
  "libm",
@@ -15972,7 +15972,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-ast"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -15983,7 +15983,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-dae"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-core",
  "rustc-hash 2.1.3",
@@ -15994,7 +15994,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-flat"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -16006,7 +16006,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-galec"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-core",
  "rustc-hash 2.1.3",
@@ -16017,7 +16017,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-solve"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -16033,7 +16033,7 @@ dependencies = [
 [[package]]
 name = "rumoca-mat"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "flate2",
 ]
@@ -16041,7 +16041,7 @@ dependencies = [
 [[package]]
 name = "rumoca-pass-workspace"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-ir-solve",
 ]
@@ -16049,7 +16049,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-autodiff"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
@@ -16059,7 +16059,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-codegen"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "miette",
@@ -16084,7 +16084,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-dae"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "miette",
  "rumoca-core",
@@ -16098,7 +16098,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-flatten"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "miette",
@@ -16114,7 +16114,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-instantiate"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "miette",
@@ -16129,7 +16129,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-parse"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "anyhow",
  "indexmap",
@@ -16144,7 +16144,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-resolve"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "miette",
@@ -16156,7 +16156,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-solve"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "rayon",
@@ -16176,7 +16176,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-structural"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -16189,7 +16189,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-typecheck"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-core",
  "rumoca-eval-ast",
@@ -16202,7 +16202,7 @@ dependencies = [
 [[package]]
 name = "rumoca-sim"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "indexmap",
  "libc",
@@ -16229,7 +16229,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "faer",
  "indexmap",
@@ -16249,7 +16249,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver-diffsol"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "diffsol",
  "rumoca-solver",
@@ -16259,7 +16259,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver-rk45"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-solver",
 ]
@@ -16267,7 +16267,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver-velimplicit"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-solver",
 ]
@@ -16275,12 +16275,12 @@ dependencies = [
 [[package]]
 name = "rumoca-tool-build-info"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 
 [[package]]
 name = "rumoca-tool-fmt"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-compile",
  "rumoca-core",
@@ -16291,7 +16291,7 @@ dependencies = [
 [[package]]
 name = "rumoca-tool-lint"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=fdd9d2d7853e98cac9860f985b6b5d9219b2d06a#fdd9d2d7853e98cac9860f985b6b5d9219b2d06a"
+source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
 dependencies = [
  "rumoca-compile",
  "rumoca-core",
@@ -16358,7 +16358,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -16426,7 +16426,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -17558,7 +17558,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.4",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -17586,7 +17586,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix 1.1.4",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -18163,7 +18163,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08f4b6d2481c5e266e9def4c10e1680dbdfdd69523ed555a83d6675953a2785e"
 dependencies = [
  "cc",
- "windows-targets 0.48.5",
+ "windows-targets 0.53.5",
 ]
 
 [[package]]
@@ -19464,7 +19464,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
