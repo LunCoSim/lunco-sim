@@ -309,8 +309,17 @@ settings, retention, and query/history integration. The dependency direction is
 deliberate: `lunco-core` emits generic facts and does not depend on telemetry;
 the telemetry crates consume those facts.
 
-The black-box logger is a console presentation, not a recorder. Scenarios and
-API telemetry subscriptions receive every event with its full typed payload.
+The black-box console logger is a bounded presentation, not the recorder.
+Scenarios and API telemetry subscriptions receive every event with its full
+typed payload. Recording is opt-in and separate: `blackbox.jsonl` in settings
+(default off) makes `lunco-telemetry` write every event's full typed payload as
+one compact JSON object per line to `logs/blackbox-<session>.jsonl` under the
+user config directory, through `lunco-storage`. It shares no path with the
+console: silencing the console does not change the file, and the file never
+applies repeat suppression or truncation. Continuous samples are not recorded
+(they stay on the bus and the subscription), and the file stops at its
+`jsonl_max_bytes` cap rather than filling the disk.
+
 The console gets one line per event under the `blackbox` log target:
 `[BLACKBOX] EVENT: name=…, severity=…, data=…, sim_secs=…, sim_tick=…`. The
 `data` field is a bounded summary: a uniform array prints as `[24× 0]`, a large
