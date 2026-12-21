@@ -86,6 +86,10 @@ fn distance(a, b) {
 
 fn on_tick(me, ctx) {
     if this.phase == "done" { return; }
+    // The camera arm settles and the window draws in real time, so this test
+    // runs at 1x. The editor runner asks for 64x at some point after the scene
+    // starts playing.
+    if clock_snapshot().transport_rate != 1.0 { cmd("SetTimeTransport", #{ playing: true, rate: 1.0 }); return; }
     this.waited += 1;
     if this.frames_phase != this.phase { this.frames_phase = this.phase; this.frames = 0; }
     let frame = this.window_query("frame", "ReadExposures", #{ surface: "engine-health" });
