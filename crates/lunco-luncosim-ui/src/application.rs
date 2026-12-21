@@ -1037,9 +1037,9 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
                 lunco_core::programs::ProgramDriverId,
             >(app);
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_core::ScriptParams,
-            >(app);
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<lunco_core::ScriptParams>(
+                app,
+            );
             lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
                 lunco_physics::raycast::RaycastObservation,
             >(app);
