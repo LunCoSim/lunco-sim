@@ -135,6 +135,8 @@ after presentation producers. The fixed-loop diagnostic reads the final debt
 and includes both service phases, with pure waiting outside its timer.
 Fixed debt remains queued through pauses and is drained on resume;
 catch-up must not be mistaken for a change to the requested transport rate.
+A new transport rate retires the whole steps still owed: a computer that
+reached 6x of a requested 10x runs at 1x as soon as 1x is asked for.
 Scene retirement is a different boundary: the time owner resets the requested
 rate to 1×, clears the outgoing fixed overstep and clears the already sampled
 virtual delta. A replacement scene never catches up time owed to its predecessor.
