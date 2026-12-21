@@ -48,6 +48,7 @@ pub(crate) struct FollowPolicyContext<'w, 's> {
     snapshots: Option<Res<'w, lunco_physics::snapshot::SimSnapshots>>,
     diagnostics: Option<ResMut<'w, lunco_core::RuntimeDiagnostics>>,
     orbits: OrbitalAxes<'w, 's>,
+    rides: Query<'w, 's, (), With<crate::ride::CameraRide>>,
 }
 
 /// The local orbital frame of a followed spacecraft.
@@ -228,9 +229,17 @@ pub(crate) fn spring_arm_system(
         let Ok(grid) = q_grids.get(child_of.0) else {
             continue;
         };
-        let Some((target_pos, target_rotation)) = lunco_spatial::coords::grid_relative_pose(
-            arm.target, child_of.0, &q_parents, &q_grids, &q_spatial,
-        ) else {
+        // A ride sits beside its subject; any other grid has to hold it.
+        let subject_pose = if policy.rides.contains(child_of.0) {
+            lunco_spatial::coords::pose_in_grid(
+                arm.target, child_of.0, &q_parents, &q_grids, &q_spatial,
+            )
+        } else {
+            lunco_spatial::coords::grid_relative_pose(
+                arm.target, child_of.0, &q_parents, &q_grids, &q_spatial,
+            )
+        };
+        let Some((target_pos, target_rotation)) = subject_pose else {
             let joined = join_subject_grid(
                 &mut policy.commands,
                 (avatar_ent, child_of.0, tf.rotation),

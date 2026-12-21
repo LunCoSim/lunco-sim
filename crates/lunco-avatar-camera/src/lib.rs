@@ -44,6 +44,7 @@ mod move_to_camera;
 mod pivot;
 mod presented;
 pub use presented::present_scene_camera_to_simulation;
+mod ride;
 mod scroll_transit;
 mod spring_arm;
 mod subject;
@@ -85,6 +86,7 @@ impl Plugin for AvatarCelestialCameraPlugin {
                 PostUpdate,
                 (
                     locomotion::sync_camera_collision_envelopes,
+                    ride::ride_with_spacecraft,
                     spring_arm::spring_arm_system,
                     orbit_system,
                     pivot::pivot_camera_system,
