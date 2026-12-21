@@ -1175,7 +1175,9 @@ asynchronously. Domain codecs prepare file-backed buffers on the task pool,
 then reopen documents through their existing registry and lifecycle path; saved
 dock trees are reconciled against the live tabs. For USD, clean file-backed
 documents refresh from their current source file, while dirty buffers restore
-from the saved snapshot. Reconciliation with an already admitted Twin or
+from the saved snapshot. A clean document whose file no longer exists leaves
+the session with a warning, so it cannot hold the application close; one whose
+file exists but cannot be read keeps its saved buffer as unsaved. Reconciliation with an already admitted Twin or
 replicated USD document preserves its source and runtime owner and applies
 only the saved view state. Private buffer restoration rejects collisions with
 those documents, including clean buffers; it cannot reassign their owner to

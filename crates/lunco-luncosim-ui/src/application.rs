@@ -797,6 +797,11 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_core_session::SessionProfiles,
             >(app);
+            // The Network menu shows the saved user name; edits return
+            // through `SetUserProfile`.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_settings::ProfileSettings,
+            >(app);
             // The window publishes the presentation facts (frame health and
             // camera selection) with the physics and Modelica health it
             // mirrors; the simulation publishes the rest.

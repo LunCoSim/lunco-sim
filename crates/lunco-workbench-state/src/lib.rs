@@ -341,8 +341,9 @@ pub trait DocumentSessionCodec: Send + Sync + 'static {
 
 /// Result of a domain's background preparation of one session document.
 pub struct PreparedDocumentSnapshot {
-    /// Snapshot admitted by the domain's normal restore path.
-    pub snapshot: DocumentSnapshot,
+    /// Snapshot admitted by the domain's normal restore path, or `None` when
+    /// there is nothing left to restore and the session forgets the document.
+    pub snapshot: Option<DocumentSnapshot>,
     /// Read or recovery issue that should be shown in the application log.
     pub warning: Option<String>,
 }
@@ -351,7 +352,7 @@ impl PreparedDocumentSnapshot {
     /// Create a prepared snapshot without a warning.
     pub fn new(snapshot: DocumentSnapshot) -> Self {
         Self {
-            snapshot,
+            snapshot: Some(snapshot),
             warning: None,
         }
     }
@@ -359,7 +360,16 @@ impl PreparedDocumentSnapshot {
     /// Create a prepared snapshot with a visible recovery warning.
     pub fn with_warning(snapshot: DocumentSnapshot, warning: impl Into<String>) -> Self {
         Self {
-            snapshot,
+            snapshot: Some(snapshot),
+            warning: Some(warning.into()),
+        }
+    }
+
+    /// Leave the document out of the restored session, with a visible reason.
+    /// Only for a document without unsaved edits.
+    pub fn skipped(warning: impl Into<String>) -> Self {
+        Self {
+            snapshot: None,
             warning: Some(warning.into()),
         }
     }
@@ -1313,14 +1323,27 @@ fn poll_workspace_restore(world: &mut World) {
         .state
         .take()
         .expect("document preparation has a workspace state");
-    for (snapshot, prepared) in state.documents.iter_mut().zip(prepared) {
-        *snapshot = prepared.snapshot;
+    admit_prepared_documents(&mut state, prepared);
+    seed_workspace_state_last(world, &pending.root, pending.loaded_json.take());
+    apply_workspace_state(world, state, pending.initial_perspective.take());
+}
+
+/// Replace the stored documents with their prepared snapshots. Skipped
+/// documents leave the session, and the active document keeps its identity.
+fn admit_prepared_documents(state: &mut WorkspaceState, prepared: Vec<PreparedDocumentSnapshot>) {
+    let active = state.active_document.take();
+    state.documents.clear();
+    for (index, prepared) in prepared.into_iter().enumerate() {
         if let Some(warning) = prepared.warning {
             warn!("[WorkspaceState] {}", warning);
         }
+        if let Some(snapshot) = prepared.snapshot {
+            if active == Some(index) {
+                state.active_document = Some(state.documents.len());
+            }
+            state.documents.push(snapshot);
+        }
     }
-    seed_workspace_state_last(world, &pending.root, pending.loaded_json.take());
-    apply_workspace_state(world, state, pending.initial_perspective.take());
 }
 
 fn prepare_workspace_documents(
@@ -1733,6 +1756,37 @@ mod tests {
         assert_eq!(last.json.as_deref(), Some("saved snapshot"));
         assert_eq!(last.rev, 42);
         assert!(last.seeded);
+    }
+
+    #[test]
+    fn a_skipped_document_leaves_the_session_and_keeps_the_active_one() {
+        let document = |id| DocumentSnapshot {
+            kind: "usd".into(),
+            origin: DocumentOrigin::untitled("Untitled"),
+            title: String::new(),
+            source: String::new(),
+            dirty: false,
+            id,
+            tab_instance: 0,
+            view_state: serde_json::Value::Null,
+        };
+        let admitted = |active| {
+            let mut state = WorkspaceState {
+                documents: vec![document(1), document(2), document(3)],
+                active_document: Some(active),
+                ..Default::default()
+            };
+            let prepared = vec![
+                PreparedDocumentSnapshot::new(document(1)),
+                PreparedDocumentSnapshot::skipped("gone"),
+                PreparedDocumentSnapshot::new(document(3)),
+            ];
+            admit_prepared_documents(&mut state, prepared);
+            let ids: Vec<u64> = state.documents.iter().map(|saved| saved.id).collect();
+            (ids, state.active_document)
+        };
+        assert_eq!(admitted(2), (vec![1, 3], Some(1)));
+        assert_eq!(admitted(1), (vec![1, 3], None));
     }
 
     /// FNV-1a is stable for a given input — the keying must not drift,

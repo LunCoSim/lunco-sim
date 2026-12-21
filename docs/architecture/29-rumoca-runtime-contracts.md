@@ -387,15 +387,13 @@ that consumer and its negative cases.
 
 ## Ownership review
 
-All Rumoca dependencies pin the official fork
-[LunCoSim/rumoca](https://github.com/LunCoSim/rumoca), branch
-`lunco/class-lookup`, at `fdd9d2d7853e98cac9860f985b6b5d9219b2d06a`: upstream
-`main` at `e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c` plus two session changes
-proposed upstream (CogniPilot/rumoca#1072 and #1073). The session validates its
+All Rumoca dependencies pin upstream
+[CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main` at
+`11a579f9554a5c85f9324f9c9c8c72c75e2c1801`. The session validates its
 class map once per revision, and `class_declaration_uri_query` returns the
 document that declares an exact class name. `lunco-modelica-ast` resolves every
 lexical and imported type through that query, so a lookup does not depend on the
-size of the loaded libraries. Return the pin to upstream once both are merged.
+size of the loaded libraries.
 The upstream revision includes
 `rumoca_sim::native_execution_backend`, which the wheel soil law uses so the
 axle solver's many contact queries run natively, and the native compilation of a

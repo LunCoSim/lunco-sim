@@ -435,7 +435,10 @@ the stage that moves it.
      move. A routed command crosses with its typed params and origin over an
      unbounded `crossbeam_channel`. The owning World admits it in `First`,
      which in the simulation World is a tick boundary, and validates and runs
-     it. The outcome returns under the caller's id, so `cmd()` callers and
+     it. A handler that needs the calling script's Twin, phase or identity reads
+     it from that origin (`ActiveCommandId::origin`); the script bridge's
+     `execution_context()` is set only on the thread that runs the script. The
+     outcome returns under the caller's id, so `cmd()` callers and
      transports see `pending` and then the owner's terminal result in their
      own `CommandResults`. A command forwarded while another command is
      active keeps that identity, and its terminal outcome also settles that
@@ -738,7 +741,9 @@ the stage that moves it.
       Dataset provisioning runs in the simulation; the window's provisioning
       surface reads the mirrored `DatasetRegistry` and the forwarded scope
       edges. `NotificationsPlugin` owns toasts in the World that draws them,
-      and the simulation's `notify()` reaches it through the route.
+      and the simulation's `notify()` reaches it through the route. The user's
+      `ProfileSettings` belong to the simulation: File → Network shows the
+      mirrored copy and edits it with `SetUserProfile`.
       `ApplicationPolicyPlugin` composes the Scenarios menu in the World whose
       workbench publishes the scene-catalog facts; the GUI host forwards the
       simulation's `ScriptUiRequest`s (asset-lifecycle menus, script context

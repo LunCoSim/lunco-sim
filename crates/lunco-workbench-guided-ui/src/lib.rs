@@ -79,40 +79,69 @@ impl GuidedOverlay {
     }
 }
 
-fn command_owner_twin(
-    workspace: Option<&lunco_workspace::WorkspaceResource>,
-    clearing_retired_owner: bool,
-) -> Result<Option<lunco_workspace::TwinId>, String> {
-    let context = lunco_scripting_bridge_core::execution_context();
-    let Some(raw) = context.target_twin().map_err(|error| error.to_string())? else {
-        if context
-            .route
-            .is_some_and(|route| route.scope == lunco_core::RuntimeScope::Twin)
-        {
-            return Err("Twin guided HUD command has no owner identity".to_owned());
-        }
-        return Ok(None);
-    };
-    let twin = lunco_workspace::TwinId::new(raw);
-    if clearing_retired_owner {
-        return Ok(Some(twin));
-    }
-    let Some(workspace) = workspace else {
-        return Err(format!("Twin {raw} guided HUD command has no workspace"));
-    };
-    if workspace.active_twin != Some(twin) || workspace.twin(twin).is_none() {
-        return Err(format!(
-            "Twin {raw} guided HUD command came from a closed or inactive Twin"
-        ));
-    }
-    Ok(Some(twin))
+/// Who issued the guided command being handled.
+///
+/// The script's Twin, phase and identity come from the dispatched command's
+/// typed origin, which crosses with a command routed from the simulation
+/// World. The script bridge's own scope exists only where the script runs.
+#[derive(bevy::ecs::system::SystemParam)]
+struct GuidedCaller<'w> {
+    active: Option<Res<'w, lunco_core::ActiveCommandId>>,
+    workspace: Option<Res<'w, lunco_workspace::WorkspaceResource>>,
 }
 
-fn begin_command_owner(
-    hud: &mut GuidedOverlay,
-    workspace: Option<&lunco_workspace::WorkspaceResource>,
-) -> bool {
-    match command_owner_twin(workspace, false) {
+impl GuidedCaller<'_> {
+    fn context(&self) -> lunco_core::RuntimeExecutionContext {
+        match self.active.as_ref().and_then(|active| active.origin()) {
+            Some(lunco_core::CommandOrigin::Rhai { context, .. }) => context,
+            _ => lunco_core::RuntimeExecutionContext::unclassified(),
+        }
+    }
+
+    /// The scripted entity that issued the command, when one did.
+    fn script(&self) -> Option<lunco_core::GlobalEntityId> {
+        match self.active.as_ref().and_then(|active| active.origin()) {
+            Some(lunco_core::CommandOrigin::Rhai { actor, .. }) => actor,
+            _ => None,
+        }
+    }
+
+    fn stopping(&self) -> bool {
+        self.context().phase == lunco_core::RuntimePhase::Stop
+    }
+
+    fn owner_twin(
+        &self,
+        clearing_retired_owner: bool,
+    ) -> Result<Option<lunco_workspace::TwinId>, String> {
+        let context = self.context();
+        let Some(raw) = context.target_twin().map_err(|error| error.to_string())? else {
+            if context
+                .route
+                .is_some_and(|route| route.scope == lunco_core::RuntimeScope::Twin)
+            {
+                return Err("Twin guided HUD command has no owner identity".to_owned());
+            }
+            return Ok(None);
+        };
+        let twin = lunco_workspace::TwinId::new(raw);
+        if clearing_retired_owner {
+            return Ok(Some(twin));
+        }
+        let Some(workspace) = &self.workspace else {
+            return Err(format!("Twin {raw} guided HUD command has no workspace"));
+        };
+        if workspace.active_twin != Some(twin) || workspace.twin(twin).is_none() {
+            return Err(format!(
+                "Twin {raw} guided HUD command came from a closed or inactive Twin"
+            ));
+        }
+        Ok(Some(twin))
+    }
+}
+
+fn begin_command_owner(hud: &mut GuidedOverlay, caller: &GuidedCaller) -> bool {
+    match caller.owner_twin(false) {
         Ok(owner) => {
             if hud.owner_twin != owner {
                 hud.clear();
@@ -278,12 +307,8 @@ fn on_guided_back(_trigger: On<GuidedBack>) {}
 fn on_guided_skip(_trigger: On<GuidedSkip>) {}
 
 #[on_command(Spotlight)]
-fn on_spotlight(
-    trigger: On<Spotlight>,
-    mut hud: ResMut<GuidedOverlay>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-) {
-    if !begin_command_owner(&mut hud, workspace.as_deref()) {
+fn on_spotlight(trigger: On<Spotlight>, mut hud: ResMut<GuidedOverlay>, caller: GuidedCaller) {
+    if !begin_command_owner(&mut hud, &caller) {
         return;
     }
     hud.spotlight = Some((cmd.anchor.clone(), cmd.text.clone()));
@@ -295,9 +320,9 @@ fn on_spotlight(
 fn on_clear_spotlight(
     trigger: On<ClearSpotlight>,
     mut hud: ResMut<GuidedOverlay>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    caller: GuidedCaller,
 ) {
-    if !begin_command_owner(&mut hud, workspace.as_deref()) {
+    if !begin_command_owner(&mut hud, &caller) {
         return;
     }
     hud.spotlight = None;
@@ -309,9 +334,9 @@ fn on_clear_spotlight(
 fn on_set_tour_step(
     trigger: On<SetTourStep>,
     mut hud: ResMut<GuidedOverlay>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    caller: GuidedCaller,
 ) {
-    if !begin_command_owner(&mut hud, workspace.as_deref()) {
+    if !begin_command_owner(&mut hud, &caller) {
         return;
     }
     hud.tour = Some(TourStep {
@@ -321,19 +346,14 @@ fn on_set_tour_step(
         title: cmd.title.clone(),
         body: cmd.body.clone(),
     });
-    let owner = lunco_scripting_bridge_core::current_self();
-    hud.owner_script = (owner != 0).then(|| lunco_core::GlobalEntityId::from_raw(owner));
+    hud.owner_script = caller.script();
     hud.reported_missing_anchor = None;
     hud.recovery = None;
 }
 
 #[on_command(ClearTour)]
-fn on_clear_tour(
-    trigger: On<ClearTour>,
-    mut hud: ResMut<GuidedOverlay>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-) {
-    if !begin_command_owner(&mut hud, workspace.as_deref()) {
+fn on_clear_tour(trigger: On<ClearTour>, mut hud: ResMut<GuidedOverlay>, caller: GuidedCaller) {
+    if !begin_command_owner(&mut hud, &caller) {
         return;
     }
     hud.tour = None;
@@ -345,9 +365,9 @@ fn on_clear_tour(
 fn on_clear_guided_overlay(
     _trigger: On<ClearGuidedOverlay>,
     mut hud: ResMut<GuidedOverlay>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    caller: GuidedCaller,
 ) {
-    let owner = match command_owner_twin(workspace.as_deref(), false) {
+    let owner = match caller.owner_twin(false) {
         Ok(owner) => owner,
         Err(error) => {
             warn!("[guided-hud] {error}");
@@ -1269,7 +1289,14 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(GuidedOverlayPlugin);
         let owner = lunco_core::GlobalEntityId::from_raw(91);
-        let _script = lunco_scripting_bridge_core::ScriptEntityScope::enter(owner.get());
+        let mut active = lunco_core::ActiveCommandId::default();
+        active.set_origin(Some(lunco_core::CommandOrigin::Rhai {
+            context: lunco_core::RuntimeExecutionContext::unclassified(),
+            actor: Some(owner),
+            authority: None,
+            client_local: false,
+        }));
+        app.insert_resource(active);
 
         app.world_mut().trigger(SetTourStep {
             index: 0,
