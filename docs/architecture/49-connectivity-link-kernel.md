@@ -285,6 +285,22 @@ the standard does not, and namespace it.
 Scenes: `link.usda` (orbital smoke), `comms_wall.usda` (occlusion — a rover, a
 mast, and a wall between them), `comms_demo.usda` (the full DSN demo).
 
+### What a viewer sees
+
+Two programs draw the graph, both from the kernel's verdict and with no script:
+
+- `link_beams` (`components/comms/link_beam.usda`) draws a beam per peer.
+  `lunco:param:showByDefault` says whether a node's beams show; the viewer's
+  "Communication lines" setting follows that, or shows or hides every beam.
+  `lunco:param:widthCamFrac` keeps a beam visible from a camera that sees the
+  whole planet.
+- `link_marker` shows the `LunCoMarkerAPI` marker it sits under while the link
+  node of the same assembly has a connected peer. A ground station's green pin
+  is one.
+
+The window draws from its own World, so the simulation sends it `LinkNode` and
+`LinkState` like any other component it presents.
+
 ## 7. Scene reload and avian
 
 Reloading a scene with live physics is an ownership teardown. Scene entities and

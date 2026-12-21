@@ -248,7 +248,7 @@ pub const NON_PHYSICAL_QUERY_LAYERS: u32 = TRIGGER_COLLISION_LAYER | CELESTIAL_C
 /// its name. Stamped by the USD loader (`lunco-usd-bevy`); lives in
 /// `lunco-core` so loader and scripting runtime share it (same pattern as
 /// [`TriggerZone`]).
-#[derive(Component, Debug, Clone, Reflect, Default)]
+#[derive(Component, Debug, Clone, PartialEq, Reflect, Default)]
 #[reflect(Component)]
 pub struct ScriptParams(pub std::collections::HashMap<String, f64>);
 

@@ -18,7 +18,8 @@ pub struct SceneLoading {
 /// Twin open) or with a scene transition, and lasts through the preparation
 /// of the new scene: while the simulation holds its progress or a readiness
 /// wait other than a failed program is pending. Later edits and waits on a
-/// prepared scene do not start it again; a runtime fault ends it.
+/// prepared scene do not start it again; a runtime fault ends it. The hold for
+/// the window's first frame does not count: the window draws once loading ends.
 pub(crate) fn publish_scene_loading(
     replacement: Option<Res<lunco_core::SceneReplacementPending>>,
     transition: Res<SceneTransitionCoordinator>,
@@ -34,7 +35,7 @@ pub(crate) fn publish_scene_loading(
     // its scene transition, before any root is mounted: a hold keeps an
     // ongoing load covered whether or not a root is mounted yet.
     let preparing = scene.loading
-        && (progress.is_held()
+        && (progress.is_preparing()
             || readiness
                 .pending()
                 .any(|item| item.kind != kinds::PROGRAM_FAILED));

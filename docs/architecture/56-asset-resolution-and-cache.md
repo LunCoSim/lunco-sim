@@ -640,7 +640,9 @@ naif_id = 399
 `imagery::bind_dataset_body_imagery` walks the registry for entries carrying a
 `[*.body]` table and binds the installed artifact onto the globe with that NAIF
 id. Adding Mars imagery is a manifest entry; deleting a dataset removes the
-imagery. No crate holds a texture filename, and `registry.rs`'s old
+imagery. A Twin does the same in its own `Assets.toml`: its entry outranks the
+engine's for that body, and replaces it when the download is ready, so the body
+wears the stock map until then. No crate holds a texture filename, and `registry.rs`'s old
 `texture_path` field — which named files the engine did not ship — is gone.
 
 A scene overrides that default by authoring the map on the body prim:

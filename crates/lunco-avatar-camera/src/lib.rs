@@ -91,6 +91,7 @@ impl Plugin for AvatarCelestialCameraPlugin {
                     transactions::orbit_return_transition_system,
                 )
                     .chain()
+                    .in_set(lunco_render::SceneCameraPoseSet)
                     .after(lunco_time::InteractionRenderSet)
                     .before(TransformSystems::Propagate),
             )
@@ -767,22 +768,18 @@ fn orbit_angles_from_arm(direction: bevy::math::DVec3) -> (f32, f32) {
     )
 }
 
+/// Turn the arriving orbit to the side of the body the camera is on. The focus
+/// command has already chosen the distance.
 fn apply_current_region_arrival(
     orbit: &mut OrbitCamera,
     target_orbit: bevy::math::DVec3,
     camera_orbit: bevy::math::DVec3,
-    body_radius: f64,
 ) -> bool {
     let arm = camera_orbit - target_orbit;
-    if !arm.is_finite() || arm.length_squared() <= 1.0 || !body_radius.is_finite() {
-        return false;
-    }
-    let distance = body_radius * 3.0;
-    if distance <= 0.0 || !distance.is_finite() {
+    if !arm.is_finite() || arm.length_squared() <= 1.0 {
         return false;
     }
     (orbit.yaw, orbit.pitch) = orbit_angles_from_arm(arm);
-    orbit.distance = distance;
     true
 }
 
@@ -925,9 +922,8 @@ fn orbit_system(
             }
             commands.entity(avatar_ent).remove::<RadialArrival>();
         } else if wants_current_region {
-            if let Some(body) = body {
-                if apply_current_region_arrival(&mut orbit, target_orbit, cam_orbit, body.radius_m)
-                {
+            if body.is_some() {
+                if apply_current_region_arrival(&mut orbit, target_orbit, cam_orbit) {
                     info!(
                         "ORBIT ARRIVAL: current region yaw={:.2} pitch={:.2} dist={:.3e}",
                         orbit.yaw, orbit.pitch, orbit.distance
@@ -1251,11 +1247,10 @@ mod tests {
             &mut orbit,
             bevy::math::DVec3::ZERO,
             bevy::math::DVec3::new(0.0, 10.0, 0.0),
-            100.0,
         ));
         assert!((orbit.yaw - 0.0).abs() < 1.0e-6);
         assert!((orbit.pitch + std::f32::consts::FRAC_PI_2).abs() < 1.0e-6);
-        assert_eq!(orbit.distance, 300.0);
+        assert_eq!(orbit.distance, 1.0);
     }
 
     #[test]

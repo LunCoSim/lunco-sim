@@ -21,6 +21,7 @@ use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{ApiQueryError, ApiQueryResult};
 use lunco_api_core::{ApiErrorCode, ApiQuerySchema, ApiValue};
 use lunco_core::{GlobalEntityId, RuntimeDiagnostic, RuntimeDiagnostics};
+use lunco_core_runtime::{SimulationProgress, SimulationProgressKey, SimulationProgressOwner};
 use lunco_exposure_core::{
     ChartFeeds, ChartSeriesRequest, PortReadoutRequest, PortReadouts,
     RUNTIME_UI_DIAGNOSTIC_PRODUCER,
@@ -60,8 +61,77 @@ pub(super) fn install_window_reports(app: &mut App, sender: Sender<FeedApply>) {
                     .run_if(resource_exists_and_changed::<RuntimeDiagnostics>),
             ),
         )
+        .init_resource::<SceneFrameWait>()
+        .add_systems(Last, report_scene_frame)
         .add_observer(report_ordered_event)
         .add_observer(report_event);
+}
+
+/// What the window still waits for before it shows the followed scene whole;
+/// `None` once it does, or when it has no frame to draw. The host that draws
+/// the view sets it; the simulation starts the scene's clock on it.
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct SceneFrameWait(pub Option<String>);
+
+impl Default for SceneFrameWait {
+    fn default() -> Self {
+        Self(Some("the window".to_owned()))
+    }
+}
+
+fn report_scene_frame(
+    wait: Res<SceneFrameWait>,
+    mirror: Res<super::SnapshotMirror>,
+    mut reported: Local<Option<(u64, SceneFrameWait)>>,
+    reports: Res<WindowReports>,
+) {
+    let Some(generation) = mirror.followed else {
+        return;
+    };
+    if reported
+        .as_ref()
+        .is_some_and(|(sent, state)| *sent == generation && *state == *wait)
+    {
+        return;
+    }
+    *reported = Some((generation, wait.clone()));
+    let wait = wait.0.clone();
+    reports.send(move |world| {
+        let mut progress = world.resource_mut::<SimulationProgress>();
+        apply_scene_frame(&mut progress, generation, wait.as_deref());
+    });
+}
+
+fn apply_scene_frame(progress: &mut SimulationProgress, generation: u64, waits_for: Option<&str>) {
+    let Some(detail) = waits_for else {
+        progress.release_scene_presentation(generation);
+        return;
+    };
+    let held = progress.blockers().map(|blocker| blocker.key).find(|key| {
+        key.owner == SimulationProgressOwner::ScenePresentation && key.operation_id == generation
+    });
+    if let Some(key) = held {
+        progress.update_reason(key, format!("Drawing the scene: {detail}"));
+    }
+}
+
+/// Hold a new scene's clock until the window has drawn its first complete
+/// frame, so physics and models do not run while meshes and textures load.
+fn hold_until_presented(
+    started: On<lunco_core::SceneTransitionStarted>,
+    mut progress: ResMut<SimulationProgress>,
+) {
+    progress.acquire(
+        SimulationProgressKey::scene_presentation(started.id),
+        "Waiting for the window to draw the scene",
+    );
+}
+
+fn release_failed_scene(
+    failed: On<lunco_core::SceneTransitionFailed>,
+    mut progress: ResMut<SimulationProgress>,
+) {
+    progress.release(SimulationProgressKey::scene_presentation(failed.id));
 }
 
 /// Window facts that simulation scripts handle as events.
@@ -326,7 +396,9 @@ fn admit_window_reports(world: &mut World) {
 pub fn receive_window_reports(app: &mut App) {
     app.init_resource::<SceneViewRecords>()
         .init_resource::<ApiQueryRegistry>()
-        .add_systems(First, admit_window_reports);
+        .add_systems(First, admit_window_reports)
+        .add_observer(hold_until_presented)
+        .add_observer(release_failed_scene);
     app.world_mut()
         .resource_mut::<ApiQueryRegistry>()
         .register(ReportedSceneViewObject);
@@ -374,5 +446,64 @@ impl ApiQueryProvider for ReportedSceneViewObject {
             .iter()
             .find(|record| record.owner_id == owner && record.key == key);
         Ok(Some(SceneViewRecord::response(record)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lunco_core::{
+        SceneTransition, SceneTransitionCoordinator, SceneTransitionFailed,
+        SceneTransitionFailureKind, SceneTransitionId, SceneTransitionStarted,
+    };
+
+    fn start(app: &mut App) -> SceneTransitionId {
+        let mut scenes = app.world_mut().resource_mut::<SceneTransitionCoordinator>();
+        let id = scenes.start(SceneTransition::Clear);
+        scenes.complete(id);
+        app.world_mut().trigger(SceneTransitionStarted {
+            id,
+            transition: SceneTransition::Clear,
+        });
+        id
+    }
+
+    #[test]
+    fn a_scene_waits_for_its_own_first_frame_and_not_for_a_failed_one() {
+        let mut app = App::new();
+        app.init_resource::<SimulationProgress>()
+            .init_resource::<SceneTransitionCoordinator>()
+            .add_observer(hold_until_presented)
+            .add_observer(release_failed_scene);
+        let earlier = start(&mut app).get();
+        let later = start(&mut app).get();
+        let mut progress = app.world_mut().resource_mut::<SimulationProgress>();
+        assert!(
+            progress.is_held() && !progress.is_preparing(),
+            "the clock waits, and the window may draw"
+        );
+        apply_scene_frame(&mut progress, earlier, None);
+        assert!(
+            progress.is_held(),
+            "an earlier scene's frame does not start a later scene"
+        );
+        apply_scene_frame(&mut progress, later, Some("its textures"));
+        assert!(
+            progress
+                .blockers()
+                .any(|blocker| blocker.reason.contains("its textures")),
+            "the hold says what the window waits for"
+        );
+        apply_scene_frame(&mut progress, later, None);
+        assert!(!progress.is_held());
+
+        let id = start(&mut app);
+        app.world_mut().trigger(SceneTransitionFailed {
+            id,
+            transition: SceneTransition::Clear,
+            kind: SceneTransitionFailureKind::Error,
+            error: String::new(),
+        });
+        assert!(!app.world().resource::<SimulationProgress>().is_held());
     }
 }

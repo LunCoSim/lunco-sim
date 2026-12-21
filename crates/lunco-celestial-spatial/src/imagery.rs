@@ -66,7 +66,36 @@ pub(crate) struct BoundBodyImagery(
 #[derive(Debug, Clone)]
 enum BoundBodyImagerySource {
     Authored,
-    Dataset(Handle<PreparedShaderImage<ColorMip>>),
+    Dataset {
+        image: Handle<PreparedShaderImage<ColorMip>>,
+        rank: DatasetRank,
+    },
+}
+
+/// Which dataset dresses a body when several declare it. A Twin's own map
+/// outranks the engine's, and replaces it once it is ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum DatasetRank {
+    Engine,
+    Twin,
+}
+
+impl DatasetRank {
+    fn of(entry: &lunco_assets_datasets::DatasetEntry) -> Self {
+        match entry.scope {
+            lunco_assets_datasets::DatasetScope::Engine => Self::Engine,
+            lunco_assets_datasets::DatasetScope::Twin { .. } => Self::Twin,
+        }
+    }
+
+    /// Whether a dataset of this rank may dress a globe that wears `bound`.
+    fn replaces(self, bound: Option<&BoundBodyImagerySource>) -> bool {
+        match bound {
+            None => true,
+            Some(BoundBodyImagerySource::Authored) => false,
+            Some(BoundBodyImagerySource::Dataset { rank, .. }) => self > *rank,
+        }
+    }
 }
 
 impl BoundBodyImagery {
@@ -77,7 +106,7 @@ impl BoundBodyImagery {
         globe: Entity,
     ) -> Option<Handle<PreparedShaderImage<ColorMip>>> {
         match self.0.get(&globe) {
-            Some(BoundBodyImagerySource::Dataset(image)) => Some(image.clone()),
+            Some(BoundBodyImagerySource::Dataset { image, .. }) => Some(image.clone()),
             Some(BoundBodyImagerySource::Authored) | None => None,
         }
     }
@@ -90,7 +119,7 @@ impl BoundBodyImagery {
 /// cold cache cannot leave a body looking permanently untextured.
 #[derive(Resource, Default)]
 pub(crate) struct PendingBodyImagery {
-    inflight: Vec<PendingBodyImage>,
+    inflight: Vec<(DatasetRank, PendingBodyImage)>,
     /// Authored maps are retained until the asset server publishes readiness.
     authored: Vec<PendingBodyImage>,
     ready: bevy::platform::collections::HashSet<AssetId<PreparedShaderImage<ColorMip>>>,
@@ -400,6 +429,7 @@ fn declared_body(entry: &lunco_assets_datasets::DatasetEntry) -> Option<i32> {
 /// content.
 pub(crate) fn bind_dataset_body_imagery(
     registry: Option<Res<lunco_assets_datasets::DatasetRegistry>>,
+    roots: Option<Res<lunco_assets_core::TwinRoots>>,
     asset_server: Res<AssetServer>,
     quality: Res<lunco_render::RenderingQualitySettings>,
     authored: Query<&crate::CelestialBodyDecl, With<crate::AuthoredBodyAlbedo>>,
@@ -459,7 +489,12 @@ pub(crate) fn bind_dataset_body_imagery(
         {
             continue;
         }
-        if pending.inflight.iter().any(|r| r.naif_id == naif_id) {
+        let rank = DatasetRank::of(entry);
+        if pending
+            .inflight
+            .iter()
+            .any(|(other, r)| r.naif_id == naif_id && *other >= rank)
+        {
             continue;
         }
         let Some((globe, _, _lod, _tiles)) = q_globes
@@ -468,16 +503,20 @@ pub(crate) fn bind_dataset_body_imagery(
         else {
             continue; // body not in this scene — nothing to dress
         };
-        if bound.0.contains_key(&globe) {
+        if !rank.replaces(bound.0.get(&globe)) {
             continue;
         }
 
         // The URI, not the path: `lunco://` searches packaged assets and the
         // shared pool, so this one string resolves whether the file shipped
-        // with the build or was downloaded a moment ago.
-        let Some(uri) = entry.artifact_uri() else {
-            error!("[celestial] dataset imagery has no live Twin mount authority");
-            continue;
+        // with the build or was downloaded a moment ago. A Twin's file is read
+        // through its live mount.
+        let uri = match entry.mounted_artifact_uri(roots.as_deref()) {
+            Ok(uri) => uri,
+            Err(error) => {
+                error!("[celestial] dataset imagery has no address: {error}");
+                continue;
+            }
         };
         let path = match lunco_assets_core::asset_path::load_asset_path(&uri, None, None, None) {
             Ok(path) => path,
@@ -486,19 +525,22 @@ pub(crate) fn bind_dataset_body_imagery(
                 continue;
             }
         };
-        pending.inflight.push(PendingBodyImage {
-            naif_id,
-            dataset_key: entry.id.clone(),
-            image: load_body_image(
-                &asset_server,
-                path,
-                profile.terrain_derived_texture_anisotropy,
-            ),
-        });
+        pending.inflight.push((
+            rank,
+            PendingBodyImage {
+                naif_id,
+                dataset_key: entry.id.clone(),
+                image: load_body_image(
+                    &asset_server,
+                    path,
+                    profile.terrain_derived_texture_anisotropy,
+                ),
+            },
+        ));
     }
 
     let mut still_loading = Vec::new();
-    for request in std::mem::take(&mut pending.inflight) {
+    for (rank, request) in std::mem::take(&mut pending.inflight) {
         if asset_server.load_state(&request.image).is_failed() {
             let attempts = pending
                 .attempts
@@ -541,7 +583,7 @@ pub(crate) fn bind_dataset_body_imagery(
             continue;
         }
         if !asset_server.load_state(&request.image).is_loaded() {
-            still_loading.push(request);
+            still_loading.push((rank, request));
             continue;
         }
         let Some((globe, _, mut lod, tiles)) = q_globes
@@ -551,9 +593,8 @@ pub(crate) fn bind_dataset_body_imagery(
             continue;
         };
         // The globe may have been replaced while the raster decoded, and the new
-        // one may already carry an authored map — content still outranks the
-        // dataset default.
-        if bound.0.contains_key(&globe) {
+        // one may already carry an authored map or a dataset of higher rank.
+        if !rank.replaces(bound.0.get(&globe)) {
             continue;
         }
 
@@ -562,7 +603,10 @@ pub(crate) fn bind_dataset_body_imagery(
         apply_look_to_tiles(&tiles, &lod, &mut commands);
         bound.0.insert(
             globe,
-            BoundBodyImagerySource::Dataset(request.image.clone()),
+            BoundBodyImagerySource::Dataset {
+                image: request.image.clone(),
+                rank,
+            },
         );
         info!(
             "[celestial] body {naif_id} took its ready imagery from dataset '{}'",
@@ -594,5 +638,43 @@ dest = "data/v.csv"
             "other",
         );
         assert_eq!(declared_body(&r.entries()[0]), None);
+    }
+
+    /// A Twin's map replaces the engine's whichever arrives first, never the
+    /// other way round, and neither replaces a map authored in the scene.
+    #[test]
+    fn a_twin_dataset_outranks_the_engine_and_not_the_scene() {
+        let map = |key: &str| {
+            toml::from_str(&format!(
+                "[{key}]\nname = \"{key}\"\nurl = \"https://example.invalid/{key}.jpg\"\n\
+                 dest = \"textures/{key}.jpg\"\n[{key}.body]\nnaif_id = 399\n"
+            ))
+            .unwrap()
+        };
+        let mut r = DatasetRegistry::default();
+        r.register(map("stock"), "celestial");
+        r.register_scoped(
+            map("sharp"),
+            "twin",
+            lunco_assets_datasets::DatasetScope::Twin {
+                source_identity: "twin".into(),
+                authority: None,
+                display_name: "twin".into(),
+                root: std::env::temp_dir(),
+            },
+        );
+        let ranks: Vec<_> = r.entries().iter().map(DatasetRank::of).collect();
+        assert_eq!(ranks, [DatasetRank::Engine, DatasetRank::Twin]);
+
+        let wearing = |rank| BoundBodyImagerySource::Dataset {
+            image: Handle::default(),
+            rank,
+        };
+        let (stock, sharp) = (wearing(DatasetRank::Engine), wearing(DatasetRank::Twin));
+        assert!(DatasetRank::Engine.replaces(None));
+        assert!(DatasetRank::Twin.replaces(Some(&stock)));
+        assert!(!DatasetRank::Engine.replaces(Some(&sharp)));
+        assert!(!DatasetRank::Twin.replaces(Some(&sharp)));
+        assert!(!DatasetRank::Twin.replaces(Some(&BoundBodyImagerySource::Authored)));
     }
 }

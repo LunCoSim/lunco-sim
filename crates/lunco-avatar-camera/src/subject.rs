@@ -138,7 +138,7 @@ fn migrate_avatar_to_target_grid(
     Ok(())
 }
 
-fn get_grid_for_entity(
+pub(crate) fn get_grid_for_entity(
     mut entity: Entity,
     q_parents: &Query<&ChildOf>,
     q_grids: &Query<&Grid>,

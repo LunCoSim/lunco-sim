@@ -418,6 +418,12 @@ the stage that moves it.
      order and poses it, the plugin captures the easing endpoints around that
      step, and its overstep fraction places presented poses between them. The status reports that fraction (`ease_alpha`) and
      the bodies with both endpoints (`eased_bodies`).
+   - Live poses. A command or script may pose an entity the snapshot does not
+     carry. `forward_live_pose_to_presentation` sends that pose with its tick;
+     the window shows it when it presents the tick and eases it at the phase of
+     `SimulationPresentationTime`. The window's clock tree resolves from the
+     same sample (`ResolveDrawnTime`) and places the orbits with it. Shown on
+     arrival it would run ahead of the presented tick and swing against them.
    - Command routing. `lunco_api::command_route` creates one
      `CommandRoute` end per World; `install_command_route` installs it. The
      window end publishes what its World serves once its App is built
@@ -807,7 +813,10 @@ the stage that moves it.
       component mirror the window
       receives each terrain's `TerrainVisualSource` (the surface oracle and
       its visual settings) and streams its own tiles without a second DEM
-      build, each draped entity's runtime imagery, the projected `UsdBillboard` and `ScreenConstantMarker`, and
+      build, each draped entity's runtime imagery, the projected `UsdBillboard` and `ScreenConstantMarker`,
+      each program's `ProgramDriverId` and `ScriptParams` with the
+      `RaycastObservation` it may read, so the drivers that draw (link beams,
+      contact markers, the altimeter's beam) run in the window, and
       each scripted entity's document binding. `mirror_scripts_to_presentation`
       sends the script documents and their diagnostics, so the Behaviour
       Editor presents them and runs or saves a draft with routed commands.

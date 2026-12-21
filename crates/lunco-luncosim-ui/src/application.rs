@@ -882,13 +882,15 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             );
             // Live poses of things that are not rigid bodies (people, bins,
             // a dragged machine) are not in the physics snapshot.
-            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
-                lunco_scene_commands::commands::RuntimePoseApplied,
-                lunco_scene_commands::commands::PresentedRuntimePose,
-            >(
+            lunco_luncosim_runtime::forward_live_pose_to_presentation(
                 app,
-                lunco_scene_commands::commands::project_runtime_pose,
-                lunco_scene_commands::commands::present_runtime_pose,
+                |applied: &lunco_scene_commands::commands::RuntimePoseApplied| {
+                    lunco_luncosim_runtime::LivePose {
+                        target: applied.target,
+                        position: applied.position,
+                        rotation: applied.rotation,
+                    }
+                },
             );
             // A model's orbit is computed in the simulation. The window places
             // the spacecraft on it from the clock it follows.
@@ -1028,6 +1030,25 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             >(app);
             lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
                 lunco_render::ScreenConstantMarker,
+            >(app);
+            // Program drivers that draw (link beams, contact markers, the
+            // altimeter's beam) run in the window, on the prims, parameters
+            // and readings the simulation resolved.
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_core::programs::ProgramDriverId,
+            >(app);
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_core::ScriptParams,
+            >(app);
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_physics::raycast::RaycastObservation,
+            >(app);
+            // ...and the beams between the endpoints the simulation links.
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_celestial_spatial_core::LinkNode,
+            >(app);
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_celestial_spatial_core::LinkState,
             >(app);
             // The Modelica workbench presents the engine's documents, source
             // library, experiments and run edges.

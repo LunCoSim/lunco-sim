@@ -205,9 +205,10 @@ pub struct ScenePreparation {
     pub loading_path: Option<String>,
     /// Reason of the USD document projection (or authoring) hold.
     pub projection: Option<String>,
-    /// Reason of the first simulation-progress hold.
+    /// Reason of the first simulation-progress hold, not counting the one for
+    /// the window's first frame.
     pub first_blocker: Option<String>,
-    /// Number of simulation-progress holds.
+    /// Number of those holds.
     pub blockers: usize,
 }
 
@@ -224,17 +225,20 @@ fn publish_scene_preparation(
             .find(|blocker| blocker.key.owner == owner)
             .map(|blocker| blocker.reason.clone())
     };
+    // The window waits for this preparation before it draws the first frame, so
+    // the hold for that frame is not part of it.
+    let mut preparing = progress
+        .as_deref()
+        .into_iter()
+        .flat_map(|progress| progress.blockers())
+        .filter(|blocker| blocker.key.owner != SimulationProgressOwner::ScenePresentation)
+        .peekable();
     let next = ScenePreparation {
         loading_path: in_flight.as_deref().map(|load| load.path.clone()),
         projection: blocker(SimulationProgressOwner::UsdDocumentProjection)
             .or_else(|| blocker(SimulationProgressOwner::UsdDocumentAuthoring)),
-        first_blocker: progress
-            .as_deref()
-            .and_then(|progress| progress.blockers().next())
-            .map(|blocker| blocker.reason.clone()),
-        blockers: progress
-            .as_deref()
-            .map_or(0, |progress| progress.blockers().count()),
+        first_blocker: preparing.peek().map(|blocker| blocker.reason.clone()),
+        blockers: preparing.count(),
     };
     preparation.set_if_neq(next);
 }
@@ -1463,6 +1467,34 @@ mod tests {
 
     #[derive(Resource, Default)]
     struct FailedTransitions(Vec<String>);
+
+    /// The window draws once the preparation is over and the simulation waits
+    /// for that frame: counting that wait as preparation stops both for good.
+    #[test]
+    fn the_wait_for_the_first_frame_is_not_preparation() {
+        use lunco_core_runtime::{SimulationProgress, SimulationProgressKey};
+        let mut scenes = SceneTransitionCoordinator::default();
+        let id = scenes.start(SceneTransition::Clear);
+        let mut progress = SimulationProgress::default();
+        progress.acquire(SimulationProgressKey::scene_presentation(id), "first frame");
+        let mut app = App::new();
+        app.insert_resource(progress)
+            .init_resource::<ScenePreparation>()
+            .add_systems(Update, publish_scene_preparation);
+        app.update();
+        assert_eq!(
+            *app.world().resource::<ScenePreparation>(),
+            ScenePreparation::default()
+        );
+
+        app.world_mut()
+            .resource_mut::<SimulationProgress>()
+            .acquire(SimulationProgressKey::scene_transition(id), "loading");
+        app.update();
+        let preparation = app.world().resource::<ScenePreparation>();
+        assert_eq!(preparation.first_blocker.as_deref(), Some("loading"));
+        assert_eq!(preparation.blockers, 1);
+    }
 
     #[test]
     fn projection_rejection_fails_the_scene_transaction_and_clears_the_mount() {

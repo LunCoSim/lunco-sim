@@ -77,13 +77,15 @@ use lunco_usd_bevy_stage::canonical::{
     CanonicalStage, CanonicalStageRecipeSnapshot, CanonicalStages,
 };
 
+mod live_poses;
 mod modelica_rows;
 mod ports;
 mod window_reports;
+pub use live_poses::{LivePose, forward_live_pose_to_presentation};
 pub use modelica_rows::mirror_modelica_rows_to_presentation;
 pub use ports::mirror_ports_to_presentation;
 use window_reports::mirror_requested_data;
-pub use window_reports::receive_window_reports;
+pub use window_reports::{SceneFrameWait, receive_window_reports};
 mod query_colliders;
 pub use query_colliders::mirror_query_colliders_to_presentation;
 mod query_joints;
@@ -2655,6 +2657,7 @@ impl Plugin for PresentationPlugin {
             .register(ReadPresentationComponent);
         ports::install_port_replicas(app, link.port_demand);
         window_reports::install_window_reports(app, link.window_reports);
+        live_poses::install(app);
         app.insert_resource(MirroredSignalDemand {
             cell: link.signal_demand,
             last_read: HashMap::new(),
@@ -2685,6 +2688,7 @@ impl Plugin for PresentationPlugin {
         })
         .init_resource::<SimSnapshots>()
         .init_resource::<lunco_core_runtime::SimTick>()
+        .init_resource::<lunco_time::ResolveDrawnTime>()
         .insert_resource(FeedFollower {
             receiver: link.receiver,
             status: link.status,

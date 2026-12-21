@@ -15,7 +15,6 @@ default = []
 api-transport = [
     "dep:lunco-api-transport",
     "dep:lunco-scene-camera",
-    "dep:lunco-scene-commands",
     "lunco-luncosim-runtime/api-transport",
     "lunco-modelica-ui/api",
 ]
@@ -113,6 +112,7 @@ lunco-usd-sim = { path = "../lunco-usd-sim" }
 lunco-usd-sim-celestial = { path = "../lunco-usd-sim-celestial" }
 lunco-usd-sim-shader = { path = "../lunco-usd-sim-shader" }
 lunco-core = { path = "../lunco-core" }
+lunco-physics = { path = "../lunco-physics" }
 lunco-control-core = { path = "../lunco-control-core" }
 lunco-camera-core = { path = "../lunco-camera-core" }
 lunco-camera-runtime = { path = "../lunco-camera-runtime" }
@@ -146,7 +146,7 @@ lunco-render = { path = "../lunco-render" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-render-bevy = { path = "../lunco-render-bevy" }
 lunco-render-recovery = { path = "../lunco-render-recovery" }
-lunco-scene-commands = { path = "../lunco-scene-commands", optional = true }
+lunco-scene-commands = { path = "../lunco-scene-commands" }
 lunco-scene-camera = { path = "../lunco-scene-camera", optional = true }
 lunco-scene-selection = { path = "../lunco-scene-selection" }
 lunco-scene-catalog = { path = "../lunco-scene-catalog" }

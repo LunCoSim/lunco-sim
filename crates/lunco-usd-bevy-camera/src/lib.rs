@@ -118,6 +118,7 @@ impl Plugin for UsdCameraPlugin {
             .configure_sets(
                 PostUpdate,
                 camera_path::CameraPathSet
+                    .in_set(lunco_render::SceneCameraPoseSet)
                     .in_set(bevy::transform::TransformSystems::Propagate)
                     .before(big_space::prelude::BigSpaceSystems::RecenterLargeTransforms),
             )
@@ -131,6 +132,7 @@ impl Plugin for UsdCameraPlugin {
             .add_systems(
                 PostUpdate,
                 camera_mount::follow_mounted_cameras
+                    .in_set(lunco_render::SceneCameraPoseSet)
                     .before(bevy::transform::TransformSystems::Propagate),
             );
     }

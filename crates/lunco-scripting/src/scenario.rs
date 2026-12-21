@@ -1234,12 +1234,15 @@ pub struct ScenarioDriver<R: ScenarioRuntime> {
     ready_compiles: Mutex<Vec<CompileCompletion<R::PreparedCompile>>>,
 }
 
+/// The window's first frame waits for the prepared scene, and starting its
+/// scripts is part of preparing it.
 fn external_progress_is_held(progress: &lunco_core_runtime::SimulationProgress) -> bool {
     progress.blockers().any(|blocker| {
         !matches!(
             blocker.key.owner,
             lunco_core_runtime::SimulationProgressOwner::ScriptPreparation
                 | lunco_core_runtime::SimulationProgressOwner::PhysicsIntegration
+                | lunco_core_runtime::SimulationProgressOwner::ScenePresentation
         )
     })
 }

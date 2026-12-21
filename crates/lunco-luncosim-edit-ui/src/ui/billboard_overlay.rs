@@ -28,7 +28,8 @@
 //! [`collider_is_drawn`]). A hidden wall, an invisible collision proxy, a
 //! sensor or the camera's own body never hides a label, and a label whose prim
 //! or an ancestor is selected is always painted. The overlay has no depth read,
-//! so geometry without a collider does not hide labels. The layout pass gives
+//! so geometry without a collider does not hide labels. A planet or a moon
+//! hides them as a sphere, not through its picking collider. The layout pass gives
 //! nearer labels first choice of a bounded screen-space slot;
 //! labels that cannot be placed without colliding are omitted rather than
 //! painted on top of one another.
@@ -46,6 +47,7 @@ use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use big_space::prelude::{CellCoord, Grid};
+use lunco_celestial::{CelestialBody, segment_hits_sphere};
 use lunco_physics::ColliderSourceEntity;
 use lunco_render::SceneCamera;
 use lunco_scene_selection::SelectedEntities;
@@ -192,11 +194,30 @@ fn camera_body_colliders(
     excluded
 }
 
+/// Whether a planet or a moon lies between the eye and the anchor: a sphere of
+/// its own radius, tested in f64. Its ball collider is for picking and too
+/// coarse here: a label stands metres above the surface and is seen from
+/// thousands of kilometres. On the near side, at or above the surface, it stays.
+fn behind_a_celestial_body(
+    eye: Vec3,
+    anchor: Vec3,
+    mut bodies: impl Iterator<Item = (Vec3, f64)>,
+) -> bool {
+    bodies.any(|(center, radius_m)| {
+        segment_hits_sphere(
+            eye.as_dvec3(),
+            anchor.as_dvec3(),
+            center.as_dvec3(),
+            radius_m,
+        )
+    })
+}
+
 /// Find the occluding labels that drawn scene geometry hides from the exposed
 /// camera. One ray per label that asks for occlusion, is visible and is within
 /// its fade range; labels that do not ask cost nothing. A World without a
 /// collider index (a presentation World before the simulation's colliders
-/// arrive) has no geometry to cast against, so no label is hidden.
+/// arrive) has only the celestial bodies to test against.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_billboard_occlusion(
     q_billboards: Query<(
@@ -214,15 +235,13 @@ pub fn compute_billboard_occlusion(
     q_bodies: Query<&RigidBodyColliders>,
     selected: Option<Res<SelectedEntities>>,
     rays: Option<lunco_physics::GridSpatialQuery>,
+    q_celestial: Query<(&CelestialBody, &GlobalTransform)>,
     sensors: Query<(), With<Sensor>>,
     visibility: Query<&InheritedVisibility>,
     sources: Query<&ColliderSourceEntity>,
     mut occlusion: ResMut<BillboardOcclusion>,
 ) {
     occlusion.hidden.clear();
-    let Some(rays) = rays else {
-        return;
-    };
     let Some(camera_entity) = scene_viewport.exposed_camera() else {
         return;
     };
@@ -252,7 +271,14 @@ pub fn compute_billboard_occlusion(
         if !distance.is_finite() || distance > bb.fade_end {
             continue;
         }
-        let Ok(direction) = Dir3::new(to_anchor) else {
+        let celestial = q_celestial
+            .iter()
+            .map(|(body, center)| (center.translation(), body.radius_m));
+        if behind_a_celestial_body(eye, eye + to_anchor, celestial) {
+            occlusion.hidden.insert(entity);
+            continue;
+        }
+        let (Some(rays), Ok(direction)) = (rays.as_ref(), Dir3::new(to_anchor)) else {
             continue;
         };
         let filter = filter.get_or_insert_with(|| {
@@ -268,7 +294,10 @@ pub fn compute_billboard_occlusion(
             f64::from(distance),
             true,
             filter,
-            &|collider| collider_is_drawn(collider, &sensors, &visibility, &sources),
+            &|collider| {
+                !q_celestial.contains(collider)
+                    && collider_is_drawn(collider, &sensors, &visibility, &sources)
+            },
         );
         if hit.is_some() {
             occlusion.hidden.insert(entity);
@@ -620,6 +649,20 @@ mod tests {
                 .resource::<super::BillboardOcclusion>()
                 .hides(Entity::PLACEHOLDER)
         );
+    }
+
+    #[test]
+    fn a_planet_hides_labels_on_its_far_side_only() {
+        const EARTH_M: f64 = 6_371_000.0;
+        let eye = Vec3::new(0.0, 2.6e7, 0.0);
+        let hidden = |anchor: Vec3| {
+            super::behind_a_celestial_body(eye, anchor, [(Vec3::ZERO, EARTH_M)].into_iter())
+        };
+        let above = (EARTH_M + 60.0) as f32;
+        assert!(!hidden(Vec3::Y * above));
+        assert!(!hidden(Vec3::new(0.6, 0.8, 0.0) * above));
+        assert!(hidden(Vec3::NEG_Y * above));
+        assert!(hidden(Vec3::new(1.0, 0.0, 0.0) * above), "past the horizon");
     }
 
     #[test]

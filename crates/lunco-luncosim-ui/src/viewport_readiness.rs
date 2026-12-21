@@ -17,7 +17,10 @@ use bevy::render::render_phase::{
     SortedRenderPhase, ViewBinnedRenderPhases, ViewSortedRenderPhases,
 };
 use bevy::render::render_resource::{CachedRenderPipelineId, PipelineCache};
+use lunco_luncosim_runtime::SceneFrameWait;
 use lunco_readiness::presentation::{PresentationReadiness, kinds::FIRST_FRAME};
+use lunco_usd_bevy_camera::camera_switch::CameraContractStatus;
+use lunco_viewport_core::SceneViewport;
 
 /// Label of the viewport item in presentation readiness.
 const VIEWPORT_LABEL: &str = "viewport";
@@ -164,6 +167,19 @@ fn copy_window_render_receipt(
 pub(crate) struct FirstFramePresented(pub(crate) bool);
 impl lunco_core::SceneResource for FirstFramePresented {}
 
+/// Whether the main view will draw a frame of the scene. A camera is bound to
+/// the view some frames after the scene is prepared; the camera contract
+/// reports an error when none is coming.
+pub(crate) fn expects_frame(viewport: &SceneViewport, contract: &CameraContractStatus) -> bool {
+    let camera_is_coming = contract.required
+        && !contract
+            .findings
+            .iter()
+            .any(|finding| finding.severity == lunco_core::DiagnosticSeverity::Error);
+    viewport.visible && (viewport.active_camera.is_some() || camera_is_coming)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn report_first_frame(
     mount: Res<lunco_core::SceneMountState>,
     cameras: Query<&Camera, With<Camera3d>>,
@@ -174,6 +190,10 @@ fn report_first_frame(
     bus: Option<Res<lunco_status_core::status_bus::StatusBus>>,
     receipt: Res<WindowRenderReceipt>,
     mut presented: ResMut<FirstFramePresented>,
+    mut frame_wait: ResMut<SceneFrameWait>,
+    loading: Res<lunco_readiness::SceneLoading>,
+    viewport: Res<SceneViewport>,
+    contract: Res<CameraContractStatus>,
     readiness: Option<ResMut<PresentationReadiness>>,
     hooks: Res<lunco_hooks::HookRegistry>,
 ) {
@@ -185,6 +205,18 @@ fn report_first_frame(
         if readiness.is_pending(FIRST_FRAME, VIEWPORT_LABEL) {
             readiness.resolve(FIRST_FRAME, VIEWPORT_LABEL);
         }
+        // The simulation starts the scene's clock on this.
+        let wait = if loading.loading {
+            Some("waiting for its preparation")
+        } else if presented.0
+            || mount.active_root().is_none()
+            || !expects_frame(&viewport, &contract)
+        {
+            None
+        } else {
+            Some("waiting for its camera")
+        };
+        frame_wait.set_if_neq(SceneFrameWait(wait.map(str::to_owned)));
         return;
     }
     let blocker = lunco_capture::screenshot::scene_visual_work_pending(
@@ -206,6 +238,7 @@ fn report_first_frame(
             None
         }
     });
+    frame_wait.set_if_neq(SceneFrameWait(blocker.clone()));
     match blocker {
         Some(detail) => readiness.report(&hooks, FIRST_FRAME, VIEWPORT_LABEL, &detail),
         None => {
@@ -230,5 +263,33 @@ pub(crate) fn install(app: &mut App) {
                 bevy::render::Render,
                 record_window_render_views.in_set(bevy::render::RenderSystems::Prepare),
             );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lunco_usd_bevy_camera::camera_switch::CameraContractFinding;
+
+    #[test]
+    fn a_scene_waits_for_its_camera_and_a_view_without_one_does_not() {
+        let mut viewport = SceneViewport::default();
+        let mut contract = CameraContractStatus::default();
+        assert!(!expects_frame(&viewport, &contract), "no view is required");
+        contract.required = true;
+        assert!(
+            expects_frame(&viewport, &contract),
+            "the camera is not bound yet, but will be"
+        );
+        contract.findings.push(CameraContractFinding {
+            severity: lunco_core::DiagnosticSeverity::Error,
+            subject: "window-presentation".to_owned(),
+            message: "no camera".to_owned(),
+        });
+        assert!(!expects_frame(&viewport, &contract));
+        viewport.active_camera = Some(Entity::PLACEHOLDER);
+        assert!(expects_frame(&viewport, &contract));
+        viewport.visible = false;
+        assert!(!expects_frame(&viewport, &contract), "a hidden view");
     }
 }

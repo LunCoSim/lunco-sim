@@ -9,7 +9,7 @@ use bevy::math::{DVec3, Vec3};
 use bevy::prelude::{Component, Reflect, ReflectComponent};
 
 /// A generic connectivity endpoint authored on a scene entity.
-#[derive(Component, Debug, Clone, Reflect)]
+#[derive(Component, Debug, Clone, PartialEq, Reflect)]
 #[reflect(Component)]
 pub struct LinkNode {
     /// Maximum geometric range in metres.
@@ -72,7 +72,7 @@ impl LinkOccluder {
 }
 
 /// Resolved link peers published by the connectivity runtime.
-#[derive(Component, Debug, Clone, Default, Reflect)]
+#[derive(Component, Debug, Clone, Default, PartialEq, Reflect)]
 #[reflect(Component)]
 pub struct LinkState {
     /// Peers resolved for this endpoint at the last connectivity pass.
@@ -105,7 +105,7 @@ pub struct LinkGeometryPeer {
 }
 
 /// One resolved peer in a published link state.
-#[derive(Debug, Clone, Reflect)]
+#[derive(Debug, Clone, PartialEq, Reflect)]
 pub struct LinkPeer {
     /// Stable global id of the peer.
     pub peer: u64,

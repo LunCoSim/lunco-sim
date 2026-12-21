@@ -1193,13 +1193,16 @@ pub struct ScreenConstantMarkerPlugin;
 
 impl Plugin for ScreenConstantMarkerPlugin {
     fn build(&self, app: &mut App) {
-        // `PostUpdate` before transform propagation: the scale is a function
+        // After the camera's pose and before propagation: the scale is a function
         // of the camera's position THIS frame, and the markers sit on other
         // bodies' grids, which `place_celestial_bound_entities` may have just
         // re-parented.
         app.add_systems(
             PostUpdate,
-            marker::scale_screen_constant_markers.before(TransformSystems::Propagate),
+            marker::scale_screen_constant_markers
+                .in_set(TransformSystems::Propagate)
+                .after(lunco_render::SceneCameraPoseSet)
+                .before(big_space::prelude::BigSpaceSystems::RecenterLargeTransforms),
         );
     }
 }

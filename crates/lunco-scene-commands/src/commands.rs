@@ -987,11 +987,10 @@ pub(crate) fn on_rotate_entity_local_command(
             .ok_or_else(|| format!("{target:?} has no transform"))?;
         if transform.rotation != rotation {
             transform.rotation = rotation;
-            let (transform, cell) = (*transform, entity.get::<CellCoord>().copied());
             world.trigger(RuntimePoseApplied {
                 target,
-                transform,
-                cell,
+                position: None,
+                rotation: Some(rotation),
             });
         }
         Ok(Ack::default())
@@ -1363,79 +1362,26 @@ impl PreparedRuntimePose {
             entity.insert(marker);
         }
         if self.translation.is_some() || self.rotation.is_some() {
-            let transform = *entity.get::<Transform>().expect("validated pose target");
             let cell = entity.get::<CellCoord>().copied();
             world.trigger(RuntimePoseApplied {
                 target: self.target,
-                transform,
-                cell,
+                position: self.translation.map(|translation| (translation, cell)),
+                rotation: self.rotation,
             });
         }
     }
 }
 
-/// A live pose a command wrote to an entity's `Transform` (and grid cell). A
+/// The parts of a live pose a command wrote to an entity's `Transform`. A
 /// split host forwards it to the World that presents the scene: the physics
 /// snapshot carries rigid bodies only, so a moved prop, person or dragged
 /// machine reaches the window through this.
 #[derive(Event, Clone, Copy, Debug)]
 pub struct RuntimePoseApplied {
     pub target: Entity,
-    pub transform: Transform,
-    pub cell: Option<CellCoord>,
-}
-
-/// [`RuntimePoseApplied`] with its target named by stable identity.
-pub struct PresentedRuntimePose {
-    target: lunco_core::GlobalEntityId,
-    transform: Transform,
-    cell: Option<CellCoord>,
-}
-
-/// Name a live pose's target by its stable identity.
-pub fn project_runtime_pose(
-    applied: &RuntimePoseApplied,
-    world: &World,
-) -> Option<PresentedRuntimePose> {
-    let Some(target) = world.get::<lunco_core::GlobalEntityId>(applied.target) else {
-        warn!(
-            "Live pose target {:?} has no stable identity; the window cannot show it",
-            applied.target
-        );
-        return None;
-    };
-    Some(PresentedRuntimePose {
-        target: *target,
-        transform: applied.transform,
-        cell: applied.cell,
-    })
-}
-
-/// Set a live pose on the presenting World's copy of the entity.
-pub fn present_runtime_pose(world: &mut World, pose: PresentedRuntimePose) {
-    let Some(entity) = world
-        .resource::<lunco_api::registry::ApiEntityRegistry>()
-        .resolve(&pose.target)
-    else {
-        warn!("Live pose target {:?} is not presented", pose.target);
-        return;
-    };
-    let Ok(mut entity) = world.get_entity_mut(entity) else {
-        return;
-    };
-    if let Some(mut transform) = entity.get_mut::<Transform>() {
-        *transform = pose.transform;
-    } else {
-        entity.insert(pose.transform);
-    }
-    match pose.cell {
-        Some(cell) => {
-            entity.insert(cell);
-        }
-        None => {
-            entity.remove::<CellCoord>();
-        }
-    }
+    /// The new translation with the grid cell it is in.
+    pub position: Option<(Vec3, Option<CellCoord>)>,
+    pub rotation: Option<Quat>,
 }
 
 /// Validate and apply a complete live pose, optionally journaling the same pose.
@@ -2432,7 +2378,7 @@ mod tests {
         app.add_observer(move |pose: On<RuntimePoseApplied>| {
             sink.lock()
                 .unwrap()
-                .push((pose.target, pose.transform.rotation));
+                .push((pose.target, pose.position, pose.rotation));
         });
         app.world_mut().trigger(RotateEntityLocal {
             entity_id: 21,
@@ -2452,8 +2398,8 @@ mod tests {
         );
         assert_eq!(
             *shown.lock().unwrap(),
-            [(mount, stored)],
-            "the World that presents the scene is told the new pose, once"
+            [(mount, None, Some(stored))],
+            "the World that presents the scene is told the new rotation alone, once"
         );
 
         app.world_mut().trigger(RotateEntity {

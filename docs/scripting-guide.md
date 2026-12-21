@@ -212,7 +212,11 @@ behavior uses `// @timing simulation` by default. Explicit
 `// @timing presentation` programs run the same task interpreter on application
 frames with presentation-clock waits, including during a simulation pause or
 manual hold. They submit typed domain commands and cannot perform direct
-reflection/structural world writes. Timing metadata does not install schedules. Neither directive
+reflection/structural world writes. A pose that follows a model belongs in a
+simulation-timed program: the window draws between two steps and needs the pose
+of each one. A program that runs once per frame skips steps when time runs
+fast, and the object swings against its orbit. When one script both drives such
+a pose and opens panels, split it in two. Timing metadata does not install schedules. Neither directive
 chooses the script's `Core`, `Application`, or `Twin` owner; Rust assigns that
 owner and the schedules that invoke it. A standalone Twin presentation program
 can start and handle navigation without a scene. Its exact Twin lease and its

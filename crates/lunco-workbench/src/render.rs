@@ -3609,11 +3609,20 @@ pub(crate) fn register_graphics_settings_menu(world: &mut World) {
         ui.separator();
         if let Some(current) = ctx.resource::<lunco_render::CommunicationLineSettings>() {
             let mut settings = *current;
-            ui.checkbox(&mut settings.show, "Show communication lines")
-                .on_hover_text(
-                    "Display runtime connectivity beams between communication endpoints. \
-                     Off by default; the setting affects only this viewer.",
+            ui.horizontal(|ui| {
+                use lunco_render::CommunicationLines;
+                ui.label("Communication lines").on_hover_text(
+                    "Beams between connected communication endpoints. \
+                     The setting affects only this viewer.",
                 );
+                for (choice, label) in [
+                    (CommunicationLines::SceneDefault, "As the scene"),
+                    (CommunicationLines::Shown, "Show"),
+                    (CommunicationLines::Hidden, "Hide"),
+                ] {
+                    ui.selectable_value(&mut settings.lines, choice, label);
+                }
+            });
             if settings != *current {
                 ctx.set_resource(settings);
             }

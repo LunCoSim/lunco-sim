@@ -39,7 +39,7 @@ use bevy::prelude::*;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, on_command, register_commands};
 
-use crate::{CelestialTime, TransportMode, WorldTime};
+use crate::{CelestialTime, SimulationPresentationTime, TransportMode, WorldTime};
 
 /// Coupling class of a domain (doc §5). Informational in v1 (the sampler is a pure
 /// Tier-1 consumer); a future co-sim layer keys causal domains on communication
@@ -392,6 +392,14 @@ pub struct LastClockT {
     roots: RootTimes,
 }
 
+/// Marks a World that only draws the simulation. Its clock tree, and the
+/// [`CelestialTime`] in it, resolves from the moment the World draws between
+/// two ticks ([`SimulationPresentationTime`]) instead of the last whole tick,
+/// so orbits and planets move with the bodies eased between those ticks. At a
+/// high celestial rate one tick is a visible part of an orbit.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct ResolveDrawnTime;
+
 /// System set wrapping [`advance_and_resolve_domains`] so cross-crate consumers
 /// (the USD sampler in `lunco-usd-bevy-animation`) order their reads `.after` it.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -569,6 +577,8 @@ pub fn domain_time(
 /// sample.
 pub fn advance_and_resolve_domains(
     world: Res<WorldTime>,
+    drawn: Option<Res<SimulationPresentationTime>>,
+    draws: Option<Res<ResolveDrawnTime>>,
     real: Res<Time<bevy::time::Real>>,
     clocks: Option<Res<Clocks>>,
     mut last: ResMut<LastClockT>,
@@ -581,7 +591,9 @@ pub fn advance_and_resolve_domains(
     mut resolved: ResMut<ResolvedDomains>,
 ) {
     let roots = RootTimes {
-        sim_secs: world.sim_secs,
+        sim_secs: drawn
+            .filter(|_| draws.is_some())
+            .map_or(world.sim_secs, |drawn| drawn.sim_secs),
         wall_secs: real.elapsed_secs_f64(),
     };
     let sim_root = clocks.map(|c| c.sim);
@@ -2336,6 +2348,34 @@ mod tests {
         let resolved = app.world().resource::<ResolvedDomains>();
         assert_eq!(resolved.get(driven), Some(15.0));
         assert_eq!(resolved.delta(driven), 0.0);
+    }
+
+    /// The simulation resolves its clocks on whole ticks; a World that only
+    /// draws it resolves them at the moment it draws between two.
+    #[test]
+    fn a_drawing_world_resolves_its_clocks_between_ticks() {
+        let mut app = App::new();
+        app.insert_resource(WorldTime {
+            sim_secs: 10.0,
+            ..default()
+        })
+        .insert_resource(SimulationPresentationTime {
+            sim_secs: 9.25,
+            ..default()
+        })
+        .init_resource::<Time<bevy::time::Real>>()
+        .init_resource::<LastClockT>()
+        .init_resource::<ResolvedDomains>()
+        .add_systems(Startup, spawn_well_known_clocks)
+        .add_systems(Update, advance_and_resolve_domains);
+        app.update();
+        let celestial = app.world().resource::<Clocks>().celestial;
+        let at = |app: &App| app.world().resource::<ResolvedDomains>().get(celestial);
+        assert_eq!(at(&app), Some(10.0));
+
+        app.init_resource::<ResolveDrawnTime>();
+        app.update();
+        assert_eq!(at(&app), Some(9.25));
     }
 
     /// CelestialTime is a scaled child of the deterministic WorldTime root.

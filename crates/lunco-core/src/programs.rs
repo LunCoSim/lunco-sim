@@ -40,7 +40,7 @@ use std::collections::HashSet;
 /// Owner, because that is what the program drives: `me` is the Cone, and the program
 /// prim carries only the binding and its parameters. The rhai path stamps
 /// `EmbeddedScenarioSource`/`ScriptParams` on the owner for the same reason.
-#[derive(Component, Debug, Clone, Reflect)]
+#[derive(Component, Debug, Clone, PartialEq, Eq, Reflect)]
 #[reflect(Component)]
 pub struct ProgramDriverId(pub String);
 

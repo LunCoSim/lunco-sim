@@ -382,8 +382,12 @@ This presentation cursor does not change the master timestep, Avian substeps,
 Modelica communication periods, or the wall-rooted interaction clock.
 `CelestialClock::epoch_at_tick` continues to evaluate physical celestial inputs
 at their exact master-tick boundary. Celestial rendering uses `CelestialTime`,
-the separately rate-scaled child of `WorldTime`, under its angular-error budget;
-it does not consume the physical interpolation fraction. Explicit `TimeBinding`
+the separately rate-scaled child of `WorldTime`, under its angular-error budget.
+A World that only draws the simulation carries `ResolveDrawnTime`: its clock
+tree resolves from the `SimulationPresentationTime` sample of the frame before,
+so an orbit moves with the bodies eased between two ticks. At 1000x one tick is
+a degree of a low orbit, and a spacecraft eased against an orbit that steps
+would visibly swing. Explicit `TimeBinding`
 playback retains its own seek/rate semantics. The production
 `scripts/api/test_physical_presentation_time.py` gate covers fractional samples,
 pause/resume, single steps, transport rates, epoch reset and a 100,000x celestial
@@ -395,8 +399,8 @@ advance from `WorldTime` at integer fixed ticks; celestial body state reads
 `CelestialTime`. Ordinary render-only consumers may interpolate between
 completed physical states, but they do not advance on wall time.
 
-Celestial frames, body positions, and body rotation use `CelestialTime`. By
-default it has identity rate and zero offset over `WorldTime`; `SetCelestialClock`
+Celestial frames, body positions, and body rotation use `CelestialTime`; the
+window's sample lies between two ticks. By default it has identity rate and zero offset over `WorldTime`; `SetCelestialClock`
 may change its rate or seek its epoch, but it cannot change the parent. At
 100,000×, physical ephemerides and irradiance use that mapping at each
 communication boundary while rendering retains its geometric error budget.

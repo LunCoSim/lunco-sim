@@ -216,7 +216,8 @@ a drawn collider lies between the camera and its anchor (one physics ray per
 occluding label each frame). A collider counts as drawn when its entity, or the
 authored prim it was cooked from, is visible: hidden walls, invisible collision
 proxies, sensors and the camera's own body never hide a label, and geometry
-without a collider never does. A label whose prim or an ancestor is in the
+without a collider never does. A planet or a moon hides the labels on its far
+side as a sphere of its own radius, not through its picking collider. A label whose prim or an ancestor is in the
 editor selection is always painted. A scenario that keeps its own selection
 lifts the rule for that object's labels with `billboard.occlude`
 (`#{Bool: #{value: false}}`, and `"Clear"` to return to the authored value);
@@ -585,6 +586,12 @@ source):
 |---|---|
 | `uniform asset info:sourceAsset = @scenarios/route_follow.rhai@` | the Rhai task-program runtime |
 | `uniform token info:id = "range_beam"` | a Rust driver, from `ProgramDriverRegistry` |
+
+A Rust driver runs in the window. The simulation resolves the program and mirrors
+`ProgramDriverId`, `ScriptParams` and the readings the driver uses to the window;
+a driver that reads another component needs that component mirrored as well
+(`mirror_component_copy_to_presentation`, doc 63). A driver that sizes its
+geometry by the camera's distance runs after `SceneCameraPoseSet`.
 
 Same prim type, same discovery, same per-instance params. Scene behavior does
 not dispatch through a behavior-specific Rust registry: USD composes a Modelica/Rhai program and
