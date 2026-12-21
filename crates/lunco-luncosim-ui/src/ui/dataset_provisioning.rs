@@ -1130,6 +1130,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<DatasetRegistry>()
             .init_resource::<DatasetProvisioningState>()
+            .init_resource::<lunco_hooks::HookRegistry>()
             .init_scene_resource::<EngineExposures>()
             .add_systems(Update, publish_dataset_provisioning_surface);
         app.update();
