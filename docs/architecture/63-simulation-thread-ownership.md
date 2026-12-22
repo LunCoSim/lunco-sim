@@ -268,8 +268,12 @@ the stage that moves it.
    - Wheel supports. `lunco-luncosim-simulation` observes each wheel's static
      support per tick and appends a `WheelSupportTick` to the bounded
      `WheelSupportContacts` queue (`lunco-mobility`), only when a consumer
-     installed it. Vehicle trails drain that queue instead of reading ray
-     hits, contact pairs and body poses.
+     installed it. With a window on its own thread the presentation feed is
+     that consumer: it sends each update's ticks to the window's own queue
+     (`send_wheel_supports`). Vehicle trails record a tick from it when the
+     window presents that tick, instead of reading ray hits, contact pairs and
+     body poses. The editor scene test `vehicle_trail_contact` drives rovers
+     and checks the window's trails.
    - Render easing. `FixedLast` validates the completed easing endpoints and
      raises `physics-presentation-state-invalid` at the tick; presentation
      only eases validated endpoints and raises no fault.

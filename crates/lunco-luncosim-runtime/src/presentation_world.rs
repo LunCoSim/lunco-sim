@@ -66,6 +66,7 @@ use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInt
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::SceneResource as _;
 use lunco_core::{GlobalEntityId, Provenance, SceneMountState, SceneTransitionCoordinator};
+use lunco_mobility::support_contacts::WheelSupportContacts;
 use lunco_physics::snapshot::{SimSnapshot, SimSnapshotSet, SimSnapshots, SnapshotFrame};
 use lunco_render::{RenderingQualityProfiles, RenderingQualitySettings};
 use lunco_spatial::ActivePhysicsFrame;
@@ -1639,6 +1640,9 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
     mirror_resource_to_presentation::<RenderingQualityProfiles>(app);
     mirror_resource_to_presentation::<RenderingQualitySettings>(app);
     mirror_clocks_to_presentation(app);
+    // The window's vehicle trails record the wheel contacts observed here.
+    app.init_resource::<WheelSupportContacts>()
+        .add_systems(Last, send_wheel_supports.before(publish_presentation_feed));
     app.add_systems(
         Last,
         mirror_requested_data.before(publish_presentation_feed),
@@ -1704,6 +1708,28 @@ fn mirror_clocks_to_presentation(app: &mut App) {
         Last,
         send_celestial_clock_map.before(publish_presentation_feed),
     );
+}
+
+/// Hand the wheel contacts observed in this update's ticks to the window. Each
+/// carries its tick, and the window records it when it presents that tick.
+fn send_wheel_supports(
+    mut contacts: ResMut<WheelSupportContacts>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let ticks: Vec<_> = contacts.bypass_change_detection().drain().collect();
+    if ticks.is_empty() {
+        return;
+    }
+    feed.send(FeedMessage::Apply(FeedApply(Box::new(
+        move |world: &mut World| {
+            // A window without a trail recorder has no queue to fill.
+            if let Some(mut queue) = world.get_resource_mut::<WheelSupportContacts>() {
+                for tick in ticks {
+                    queue.push(tick);
+                }
+            }
+        },
+    ))));
 }
 
 /// Send the celestial clock's affine map over the simulation root whenever it

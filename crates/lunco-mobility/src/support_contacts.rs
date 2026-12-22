@@ -2,8 +2,10 @@
 //!
 //! The simulation observes which static support each wheel stands on once per
 //! integrated tick and appends a [`WheelSupportTick`] to the bounded
-//! [`WheelSupportContacts`] queue. Presentation (vehicle trails) drains the
-//! queue instead of reading ray hits, contact pairs or body poses. Ids are
+//! [`WheelSupportContacts`] queue. Presentation (vehicle trails) takes the
+//! ticks it presents from the queue instead of reading ray hits, contact pairs
+//! or body poses. A window on its own thread has a queue of its own, which the
+//! simulation's feed fills. Ids are
 //! [`GlobalEntityId`]s, so the contract does not carry raw `Entity` values.
 //!
 //! The queue exists only when a consumer installs it; without one the
@@ -40,6 +42,8 @@ pub struct WheelSupportSample {
 /// Every wheel observed in one tick and the wheels that touched a support.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WheelSupportTick {
+    /// The simulation tick the wheels were observed in.
+    pub tick: u64,
     /// Every realized wheel with an id, touching or not.
     pub wheels: Vec<GlobalEntityId>,
     /// Supported wheels.
@@ -67,6 +71,15 @@ impl WheelSupportContacts {
     /// Remove every queued tick in order.
     pub fn drain(&mut self) -> std::collections::vec_deque::Drain<'_, WheelSupportTick> {
         self.ticks.drain(..)
+    }
+
+    /// Remove the queued ticks up to and including `tick`, in order. A window
+    /// presents a tick after the simulation completed it, so later ticks stay.
+    pub fn drain_through(&mut self, tick: u64) -> Vec<WheelSupportTick> {
+        let (due, waiting): (Vec<_>, Vec<_>) =
+            self.ticks.drain(..).partition(|queued| queued.tick <= tick);
+        self.ticks = waiting.into();
+        due
     }
 
     /// Ticks dropped because no consumer drained them in time.
@@ -98,5 +111,17 @@ mod tests {
         assert_eq!(ticks.len(), WHEEL_SUPPORT_QUEUE_TICKS);
         assert_eq!(ticks[0].wheels[0], GlobalEntityId::from_raw(2));
         assert!(queue.drain().next().is_none());
+    }
+
+    #[test]
+    fn a_later_tick_waits_until_it_is_presented() {
+        let mut queue = WheelSupportContacts::default();
+        for tick in 5..8 {
+            queue.push(WheelSupportTick { tick, ..default() });
+        }
+        let ticks = |due: Vec<WheelSupportTick>| due.iter().map(|t| t.tick).collect::<Vec<_>>();
+        assert!(queue.drain_through(4).is_empty());
+        assert_eq!(ticks(queue.drain_through(6)), [5, 6]);
+        assert_eq!(ticks(queue.drain_through(7)), [7]);
     }
 }

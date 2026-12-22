@@ -921,8 +921,7 @@ DEM contacts resolve their `ColliderTileOf` owner and reuse streaming
 `SurfaceCurveAnnotation` segments painted on terrain fragments; ordinary static
 supports use the shared contact-plane ribbon builder. Do not derive tracks from
 root motion, visual wheel roll, controller input or authored routes. Inspect
-`InspectVehicleTrail` and exercise `vehicle_trail_contact.rhai` through the
-production API; verify the exact target scene visually. See the canonical
+`InspectVehicleTrail` and run the editor scene test `vehicle_trail_contact`; verify the exact target scene visually. See the canonical
 [motion trail contract](../../docs/architecture/50-usd-driven-visuals.md#motion-trails-are-bounded-physics-history)
 for history, admission budgets and publication fencing.
 

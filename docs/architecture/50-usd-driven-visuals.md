@@ -408,9 +408,11 @@ after `WheelRaycastResultsSet` and appends one `WheelSupportTick` per
 integrated tick to `lunco_mobility::support_contacts::WheelSupportContacts`,
 a bounded queue keyed by `GlobalEntityId` that exists only when a consumer
 installs it (a full queue drops and counts its oldest tick).
-`lunco_luncosim_edit_ui::ui::trail::VehicleTrailPlugin` installs the queue and
-drains it in `Update`, recording one bounded lane per wheel tick by tick; it
-reads no ray hits, contact pairs or body poses. Wheels without a
+`lunco_luncosim_edit_ui::ui::trail::VehicleTrailPlugin` installs the queue in the
+World that draws. The simulation's presentation feed fills a separate window's
+queue. In `Update` the plugin records the ticks presented so far, one bounded
+lane per wheel; the contact carries the tire width, and the plugin reads no wheel
+component, ray hits, contact pairs or body poses. Wheels without a
 `GlobalEntityId` have no trail. Raycast wheels use the same first nondegenerate
 Avian hit, strut geometry and physics heading as the mobility solver; visual
 wheel roll is not a contact orientation. A hit must compress the suspension,
@@ -498,12 +500,12 @@ before distance scans. Producers precede `SurfaceAnnotationSet::Prepare`;
 publication belongs to `SurfaceAnnotationSet::Publish`.
 
 `InspectVehicleTrail { id }` exposes the same bounded contact history and
-render publication: wheel and render widths, current contact, stroke endpoints,
+render publication: contact and render widths, current contact, stroke endpoints,
 sample counts, projection kind and publication errors. `annotation_edits` counts
 contact deltas consumed during the latest presentation update. The production
-`vehicle_trail_contact.rhai` gate exercises grounded motion, sub-spacing head
-updates, airborne/inverted rejection and a disconnected landing in an owned
-visual session. The plugin is shared by the interactive viewport and GPU
+`vehicle_trail_contact` editor scene test drives raycast and physical wheels on a
+DEM and a static slab, and checks a parked rover, airborne/inverted rejection
+and a disconnected landing in the window. The plugin is shared by the interactive viewport and GPU
 recorder; contact math, history and bounded preparation are generic continuous
 presentation mechanisms rather than script polling or a second motion model.
 

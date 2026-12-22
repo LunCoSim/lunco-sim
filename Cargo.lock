@@ -9406,6 +9406,7 @@ dependencies = [
  "lunco-luncosim-core",
  "lunco-luncosim-services",
  "lunco-luncosim-simulation",
+ "lunco-mobility",
  "lunco-modelica-runtime",
  "lunco-networking-sync",
  "lunco-physics",

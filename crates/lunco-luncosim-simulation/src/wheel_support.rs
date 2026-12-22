@@ -202,6 +202,7 @@ fn physical_wheel_contact(
 #[allow(clippy::too_many_arguments)]
 fn observe_wheel_supports(
     contacts: Option<ResMut<WheelSupportContacts>>,
+    tick: Res<lunco_core_runtime::SimTick>,
     roots: Query<(), With<MobilityRoot>>,
     parents: Query<&ChildOf>,
     ids: Query<&GlobalEntityId>,
@@ -223,7 +224,10 @@ fn observe_wheel_supports(
     let Some(mut contacts) = contacts else {
         return;
     };
-    let mut tick = WheelSupportTick::default();
+    let mut tick = WheelSupportTick {
+        tick: tick.0,
+        ..default()
+    };
     let mut record = |vehicle: Entity, wheel: Entity, width: f64, contact: Option<Contact>| {
         let (Ok(vehicle), Ok(wheel)) = (ids.get(vehicle), ids.get(wheel)) else {
             return;
