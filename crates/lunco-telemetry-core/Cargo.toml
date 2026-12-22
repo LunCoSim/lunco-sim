@@ -10,6 +10,7 @@ bevy = { workspace = true }
 lunco-core = { path = "../lunco-core" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-time = { path = "../lunco-time" }
+log = "0.4"
 serde = { workspace = true }
 
 [lints]

@@ -1558,21 +1558,9 @@ fn default_plugins_with_profile(
         .set(bevy::log::LogPlugin {
             // Quieten third-party noise (rumoca JIT + diffsol per-step).
             filter: lunco_luncosim_core::default_log_filter(),
-            // Bevy's default fmt layer always emits ANSI colour codes to stderr,
-            // even when stderr is redirected to a file or pipe — which peppers
-            // captured logs (agent/CI/`> log 2>&1`) with `\x1b[..m` escapes. Emit
-            // colour only for a real terminal, and honour `NO_COLOR` either way.
             fmt_layer: |_app| {
                 use bevy::log::tracing_subscriber::Layer;
-                use std::io::IsTerminal;
-                let ansi =
-                    std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-                // Collapse repeated WARN/ERROR lines (§6.4): the filter suppresses
-                // and counts, `LogDedupPlugin` flushes the counts as summaries.
-                let fmt = bevy::log::tracing_subscriber::fmt::Layer::default()
-                    .with_ansi(ansi)
-                    .with_writer(std::io::stderr)
-                    .with_filter(lunco_luncosim_core::log_dedup::DedupFilter);
+                let fmt = lunco_luncosim_core::console::console_layer();
                 // `LUNCO_SLOW_SPANS_MS=<ms>` reports every span busier than that, to find frame stalls.
                 match slow_spans::threshold() {
                     Some(limit) => Some(Box::new(fmt.and_then(slow_spans::SlowSpans { limit }))),

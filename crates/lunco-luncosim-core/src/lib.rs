@@ -13,6 +13,7 @@ use bevy::prelude::*;
 pub use bevy::app::AppExit;
 
 /// Collapse repeated WARN/ERROR lines into one line plus a count.
+pub mod console;
 pub mod log_dedup;
 
 /// SemVer2 product version stamped into this build.
@@ -112,18 +113,7 @@ pub fn default_plugins() -> std::io::Result<bevy::app::PluginGroupBuilder> {
         .add(bevy::app::PanicHandlerPlugin)
         .add(bevy::log::LogPlugin {
             filter: default_log_filter(),
-            fmt_layer: |_app| {
-                use bevy::log::tracing_subscriber::Layer;
-                use std::io::IsTerminal;
-                let ansi =
-                    std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-                Some(Box::new(
-                    bevy::log::tracing_subscriber::fmt::Layer::default()
-                        .with_ansi(ansi)
-                        .with_writer(std::io::stderr)
-                        .with_filter(log_dedup::DedupFilter),
-                ))
-            },
+            fmt_layer: |_app| Some(Box::new(console::console_layer())),
             ..default()
         })
         .add(bevy::diagnostic::DiagnosticsPlugin)

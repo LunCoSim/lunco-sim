@@ -11194,6 +11194,7 @@ name = "lunco-telemetry-core"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "log",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-time",
