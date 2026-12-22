@@ -125,7 +125,7 @@ fn send_presented_scene_camera(
         .and_then(|local| local.0)
         .and_then(|avatar| q_rigs.get(avatar).ok())
         .map(|rig| PivotRigState {
-            current: rig.current,
+            current: rig.shown,
             goal: rig.goal,
             flying: rig.flight.is_some(),
         });

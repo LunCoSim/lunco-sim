@@ -196,6 +196,8 @@ pub struct SetPivotCameraLimits {
     pub zoom_step: Option<f64>,
     /// Whether wheel zoom moves toward the point under the cursor.
     pub zoom_to_cursor: Option<bool>,
+    /// Least height of the camera above the terrain under it, metres.
+    pub ground_clearance_m: Option<f64>,
 }
 
 /// The scene camera the window shows, for a simulation World that has none.

@@ -2289,6 +2289,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `key_rotate_deg_s` | `Option < f64 >` |  Keyboard rotation speed, degrees per second. |
 | `zoom_step` | `Option < f64 >` |  Fraction of the distance one wheel line zooms, in (0, 1). |
 | `zoom_to_cursor` | `Option < bool >` |  Whether wheel zoom moves toward the point under the cursor. |
+| `ground_clearance_m` | `Option < f64 >` |  Least height of the camera above the terrain under it, metres. |
 
 
 

@@ -60,6 +60,16 @@ impl PivotView {
         })
     }
 
+    /// This view with its eye raised to `min_eye_y` when it lies lower, still
+    /// looking at the pivot.
+    pub fn raised_to(&self, min_eye_y: f64) -> Self {
+        let eye = self.eye();
+        if eye.y >= min_eye_y {
+            return *self;
+        }
+        Self::from_eye(DVec3::new(eye.x, min_eye_y, eye.z), self.pivot).unwrap_or(*self)
+    }
+
     /// Whether every field is finite and the distance positive.
     pub fn is_valid(&self) -> bool {
         self.pivot.is_finite()
@@ -122,6 +132,8 @@ pub struct PivotCameraLimits {
     pub zoom_step: f64,
     /// Whether zoom moves toward the point under the cursor.
     pub zoom_to_cursor: bool,
+    /// Least height of the camera above the terrain under it, metres.
+    pub ground_clearance: f64,
 }
 
 impl Default for PivotCameraLimits {
@@ -138,6 +150,7 @@ impl Default for PivotCameraLimits {
             key_rotate_speed: 1.6,
             zoom_step: 0.12,
             zoom_to_cursor: true,
+            ground_clearance: 0.25,
         }
     }
 }
@@ -154,6 +167,7 @@ impl PivotCameraLimits {
             self.key_pan_speed,
             self.key_rotate_speed,
             self.zoom_step,
+            self.ground_clearance,
         ];
         if finite.iter().any(|value| !value.is_finite()) {
             return Err("pivot camera limits must be finite".into());
@@ -173,6 +187,9 @@ impl PivotCameraLimits {
         }
         if !(0.0..1.0).contains(&self.zoom_step) || self.zoom_step == 0.0 {
             return Err("pivot camera zoom step must be in (0, 1)".into());
+        }
+        if self.ground_clearance < 0.0 {
+            return Err("pivot camera ground clearance must not be negative".into());
         }
         match (self.bounds_min, self.bounds_max) {
             (None, None) => {}
@@ -226,18 +243,22 @@ fn smoothstep(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// The pivot camera rig: a goal view and the view currently shown.
+/// The pivot camera rig: a goal view, its easing and the view shown.
 ///
 /// Operator input and commands edit `goal`; the adapter eases `current`
 /// toward it each frame, or follows `flight` when a timed move is running.
+/// `shown` is `current` held above the terrain. The hold never changes the goal
+/// or the easing, so the view comes back down as soon as the ground allows.
 #[derive(Component, Reflect, Clone, Debug)]
 #[reflect(Component)]
 #[require(CameraRig, CameraZoomInput, CameraPanInput, PivotCameraLimits)]
 pub struct PivotCamera {
     /// View the operator or a command asked for.
     pub goal: PivotView,
-    /// View shown this frame.
+    /// Eased view on its way to `goal`.
     pub current: PivotView,
+    /// View the camera has this frame.
+    pub shown: PivotView,
     /// Timed move toward `goal`, when one is running.
     pub flight: Option<PivotFlight>,
 }
@@ -248,6 +269,7 @@ impl PivotCamera {
         Self {
             goal: view,
             current: view,
+            shown: view,
             flight: None,
         }
     }
@@ -262,7 +284,7 @@ impl PivotCamera {
         });
     }
 
-    /// Advance the shown view by `dt` seconds.
+    /// Advance the eased view by `dt` seconds.
     pub fn advance(&mut self, dt: f64, response_hz: f64) {
         if let Some(mut flight) = self.flight {
             flight.elapsed += dt.max(0.0);
@@ -389,6 +411,21 @@ mod tests {
             distance: 10.0,
         };
         assert!(view.eye().y > 0.0);
+    }
+
+    #[test]
+    fn a_raised_view_keeps_its_pivot_and_a_high_one_is_untouched() {
+        let view = PivotView {
+            pivot: DVec3::new(2.0, -5.0, 1.0),
+            yaw: 0.4,
+            pitch: -0.1,
+            distance: 20.0,
+        };
+        assert_eq!(view.raised_to(view.eye().y - 1.0), view);
+        let raised = view.raised_to(view.eye().y + 3.0);
+        assert_eq!(raised.pivot, view.pivot);
+        assert!(close(raised.yaw, view.yaw));
+        assert!(raised.eye().distance(view.eye() + DVec3::Y * 3.0) < 1.0e-9);
     }
 
     #[test]
