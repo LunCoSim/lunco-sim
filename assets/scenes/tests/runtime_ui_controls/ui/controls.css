@@ -1,0 +1,15 @@
+#controls-root { width: 100%; height: 100%; flex-direction: column; padding: 12px; row-gap: 12px; background-color: #10161f; }
+#controls-speed-row { flex-direction: row; align-items: center; column-gap: 12px; }
+.checkbox { flex-direction: row; align-items: center; height: 24px; }
+.checkbox-box { background-color: #1b2430; }
+.checkbox.checked .checkbox-box { background-color: #2f6fb0; }
+.checkbox-mark { border-color: #ffffff; }
+.slider { width: 200px; height: 24px; }
+.slider-track { height: 6px; background-color: #2a3442; }
+.slider-fill { background-color: #5fa8e8; }
+.slider-thumb { width: 16px; height: 16px; background-color: #ffffff; }
+.menu, #controls-hint { width: 120px; height: 28px; align-items: center; justify-content: center; background-color: #24405e; }
+.menu-popup { width: 160px; }
+.menu-item { height: 28px; }
+.menu-item.focused { background-color: #2f6fb0; }
+.menu-item.disabled .menu-item-label { color: #6b7785; }

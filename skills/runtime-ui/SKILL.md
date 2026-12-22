@@ -137,7 +137,8 @@ simulation. Choose the owner by what the value is:
 | State | Owner | API |
 |---|---|---|
 | Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
-| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source |
+| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source; `<checkbox>` for on/off and `<slider>` for a number in a range |
+| A list of commands behind one button | Twin data source | `<menu tag:ui_source="id" tag:ui_action="id">`; the action carries the row's `key` |
 | Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
 | A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
@@ -740,6 +741,11 @@ HUI/Flair style work with change detection, and the startup resolver ignores a
 zero-sized target in favor of the live primary window
 dimensions.
 
+Checkboxes, sliders, menus and `tag:ui_tooltip` are described in
+[Checkboxes, sliders, menus and tooltips](../../docs/architecture/runtime-authored-ui.md#checkboxes-sliders-menus-and-tooltips).
+Their actions carry a typed `value` (boolean or float) or `key`; form fields are
+text.
+
 ### 4. Map actions through the existing command path
 
 The HTML callback name is only an authored binding. The manifest maps it to a
@@ -841,7 +847,9 @@ For a markup/style-only change:
    whose namespace nothing publishes once the scene has settled) and
    `runtime-ui-value-dropped` (a binding whose value is not a scalar, or has
    no `map` entry) and `runtime-ui-binding-source-missing` (a `port` binding
-   whose prim or port the scene does not have). A finding is raised once in Recent Events, with no
+   whose prim or port the scene does not have) and
+   `runtime-ui-control-invalid` (a checkbox, slider or menu with unusable
+   settings or form value, which takes no input). A finding is raised once in Recent Events, with no
    on-screen notice, and is withdrawn when the file or binding is repaired.
    A stylesheet with any CSS error fails to load rather than half-applying.
 
@@ -894,7 +902,7 @@ dataset lifecycle transitions and verify Twin replacement retires the scope.
 ## Current non-goals
 
 Do not assume support for browser DOM APIs, JavaScript, form submission or
-validation beyond the [form contract](#forms), rich text editing, sliders, calendar
+validation beyond the [form contract](#forms), rich text editing, calendar
 date pickers (offer dates as `<select>`/`<choice>` rows), virtualised lists, screen-reader conformance, arbitrary web
 CSS, `!important`, global stylesheets, font fallback chains, `var()`
 fallbacks, or mixed-unit `font-size`. Add a deliberate engine/runtime contract and

@@ -31,9 +31,12 @@ pub enum RuntimeUiDiagnosticKind {
     /// A data source publication broke the data source limits and was
     /// rejected; the rows already shown stay.
     DataRejected,
-    /// A select or choice stored a value into a form the Twin has not
-    /// published, so the value was dropped.
+    /// A control stored a value into a form the Twin has not published, so the
+    /// value was dropped.
     FormMissing,
+    /// A control's authored settings or form value are unusable, so it takes no
+    /// input.
+    ControlInvalid,
 }
 
 impl RuntimeUiDiagnosticKind {
@@ -48,6 +51,7 @@ impl RuntimeUiDiagnosticKind {
             Self::BindingSourceMissing => "binding-source-missing",
             Self::DataRejected => "data-rejected",
             Self::FormMissing => "form-missing",
+            Self::ControlInvalid => "control-invalid",
         }
     }
 }

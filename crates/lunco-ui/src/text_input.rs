@@ -122,19 +122,63 @@ pub(crate) fn attach_runtime_ui_text_inputs(
 }
 
 /// Publish whether retained UI owns the keyboard. A pointer press focuses any
-/// control with a `TabIndex`, including buttons; only an editable text field or
-/// keyboard-navigated focus (the visible focus indicator) takes the keys away
-/// from the scene and the controlled vehicle.
+/// control with a `TabIndex`, including buttons; only an editable text field, an
+/// open menu or keyboard-navigated focus (the visible focus indicator) takes the
+/// keys away from the scene and the controlled vehicle.
 pub(crate) fn publish_retained_ui_keyboard(
     focus: Res<bevy::input_focus::InputFocus>,
     visible: Res<bevy::input_focus::InputFocusVisible>,
-    text_inputs: Query<(), With<bevy_ui_widgets::TextInput>>,
+    key_owners: Query<(), RuntimeUiKeyOwner>,
     mut keyboard: ResMut<lunco_control_core::RetainedUiKeyboard>,
 ) {
-    let captured = focus
-        .get()
-        .is_some_and(|entity| visible.0 || text_inputs.contains(entity));
+    let captured = retained_ui_has_keys(&focus, &visible, &key_owners);
     keyboard.set_if_neq(lunco_control_core::RetainedUiKeyboard { captured });
+}
+
+/// Controls that own the keyboard however they were focused.
+pub(crate) type RuntimeUiKeyOwner = Or<(
+    With<bevy_ui_widgets::TextInput>,
+    With<bevy_ui_widgets::MenuItem>,
+)>;
+
+fn retained_ui_has_keys(
+    focus: &bevy::input_focus::InputFocus,
+    visible: &bevy::input_focus::InputFocusVisible,
+    key_owners: &Query<(), RuntimeUiKeyOwner>,
+) -> bool {
+    focus
+        .get()
+        .is_some_and(|entity| visible.0 || key_owners.contains(entity))
+}
+
+/// Give every key press to one UI. egui reads its own copy of the window's
+/// keys, so a Tab that moves the retained focus would also move egui's, and a
+/// typed character would reach both. Shortcuts with a command modifier stay
+/// with egui, which owns the application menus.
+pub(crate) fn keep_retained_ui_keys_from_egui(
+    focus: Res<bevy::input_focus::InputFocus>,
+    visible: Res<bevy::input_focus::InputFocusVisible>,
+    key_owners: Query<(), RuntimeUiKeyOwner>,
+    mut contexts: Query<
+        (&mut bevy_egui::EguiInput, &mut bevy_egui::EguiContext),
+        With<PrimaryEguiContext>,
+    >,
+) {
+    if !retained_ui_has_keys(&focus, &visible, &key_owners) {
+        return;
+    }
+    for (mut input, mut context) in &mut contexts {
+        if context.get_mut().egui_wants_keyboard_input() {
+            continue;
+        }
+        input.0.events.retain(|event| match event {
+            egui::Event::Key { modifiers, .. } => {
+                modifiers.ctrl || modifiers.command || modifiers.alt
+            }
+            egui::Event::Text(_) => false,
+            _ => true,
+        });
+    }
 }
 
 /// HUI 0.8 compiles template properties on custom nodes but leaves dynamic

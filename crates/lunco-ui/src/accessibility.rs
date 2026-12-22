@@ -308,16 +308,21 @@ fn show_focus(
     visible: Res<InputFocusVisible>,
     controls: Query<
         (&ComputedNode, &UiGlobalTransform, &InheritedVisibility),
-        With<RuntimeUiPressCallbacks>,
+        Or<(
+            With<RuntimeUiPressCallbacks>,
+            With<controls::RuntimeUiControl>,
+        )>,
     >,
+    menu_items: Query<(), With<bevy_ui_widgets::MenuItem>>,
     theme: Res<lunco_theme::Theme>,
 ) {
-    if !visible.0 {
-        return;
-    }
     let Some(entity) = focus.get() else {
         return;
     };
+    // An open menu always shows the item the keyboard is on.
+    if !visible.0 && !menu_items.contains(entity) {
+        return;
+    }
     let Ok((node, transform, inherited)) = controls.get(entity) else {
         return;
     };

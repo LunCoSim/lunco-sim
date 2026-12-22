@@ -16,7 +16,8 @@
 //! `selected` on the stored option, and `choice-empty` for the `ui_empty` text
 //! shown while the source has no rows.
 
-use super::select::{ChoiceOwner, RuntimeUiSelectOption, choose, options};
+use super::controls::FieldWriter;
+use super::select::{RuntimeUiSelectOption, options};
 use super::*;
 use bevy::picking::events::PointerPress;
 
@@ -167,29 +168,13 @@ fn spawn_option(
             Pickable::IGNORE,
         ))
         .observe(
-            move |mut press: On<PointerPress>,
-                  mut commands: Commands,
-                  tags: Query<&Tags>,
-                  mut forms: ResMut<RuntimeUiForms>,
-                  roots: Query<(Entity, &RuntimeUiSurface)>,
-                  parents: Query<&ChildOf>,
-                  mut diagnostics: Option<ResMut<RuntimeUiDiagnostics>>,
-                  workspace: Option<Res<WorkspaceResource>>,
-                  scene: Option<Res<lunco_core::SceneTransitionCoordinator>>| {
+            move |mut press: On<PointerPress>, mut writer: FieldWriter| {
                 if press.button != PointerButton::Primary {
                     return;
                 }
                 press.propagate(false);
-                choose(
-                    &mut commands,
-                    &tags,
-                    &mut forms,
-                    ChoiceOwner::find(choice, &roots, &parents),
-                    diagnostics.as_deref_mut(),
-                    choice,
-                    &key,
-                    RuntimeUiActionScope::capture(workspace.as_deref(), scene.as_deref()),
-                );
+                writer.store(choice, &key);
+                writer.report(choice, "key", HookValue::str(key.clone()));
             },
         )
         .id()

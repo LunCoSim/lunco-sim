@@ -27,8 +27,10 @@ mod actions;
 pub mod busy;
 mod capture;
 mod chart;
+mod checkbox;
 mod choice;
 mod collections;
+mod controls;
 mod diagnostics;
 mod dock_panels;
 pub mod egui_images;
@@ -38,14 +40,17 @@ mod input_regions;
 pub mod log;
 mod manifest;
 mod manifest_state;
+mod menu;
 pub mod modal;
 mod placement;
 mod scroll;
 mod select;
+mod slider;
 mod style;
 mod surface;
 mod table;
 mod text_input;
+mod tooltip;
 mod ui_probe;
 mod values;
 mod view_sync;
@@ -168,7 +173,13 @@ impl Plugin for RuntimeUiPlugin {
         app.init_resource::<lunco_control_core::RetainedUiKeyboard>()
             .add_systems(
                 PreUpdate,
-                publish_retained_ui_keyboard.after(bevy::input::InputSystems),
+                (
+                    publish_retained_ui_keyboard.after(bevy::input::InputSystems),
+                    keep_retained_ui_keys_from_egui
+                        .after(bevy::input_focus::InputFocusSystems::Dispatch)
+                        .after(bevy_egui::EguiInputSet::WriteEguiEvents)
+                        .before(bevy_egui::EguiPreUpdateSet::BeginPass),
+                ),
             );
         app.add_plugins((
             bevy_hui::HuiPlugin,
@@ -198,6 +209,7 @@ impl Plugin for RuntimeUiPlugin {
         accessibility::install(app);
         select::install(app);
         choice::install(app);
+        controls::install(app);
         ui_probe::install(app);
         values::install(app);
         chart::install(app);

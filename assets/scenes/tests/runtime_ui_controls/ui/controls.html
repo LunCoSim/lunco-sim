@@ -1,0 +1,15 @@
+<template>
+  <property name="title">waiting</property>
+  <node id="controls-root">
+    <text id="controls-title">{title}</text>
+    <checkbox id="controls-grid" tag:ui_form="controls" tag:ui_field="grid" tag:ui_label="Show grid" tag:ui_action="controls.grid" />
+    <node id="controls-speed-row">
+      <slider id="controls-speed" tag:aria_label="Pump speed" tag:ui_form="controls" tag:ui_field="speed" tag:ui_min="0" tag:ui_max="2" tag:ui_step="0.1" tag:ui_action="controls.speed" />
+      <text id="controls-speed-text" tag:ui_form="controls" tag:ui_value="speed"></text>
+    </node>
+    <menu id="controls-add" tag:ui_label="Add part" tag:ui_source="parts" tag:ui_action="controls.add" />
+    <button id="controls-hint" on_press="runtime_ui_authored_action" tag:action="controls.noop" tag:ui_tooltip="Starts the pump at the well"><text>Start</text></button>
+    <slider id="controls-broken" tag:ui_form="controls" tag:ui_field="broken" tag:ui_min="5" tag:ui_max="5" />
+    <checkbox id="controls-lost" tag:ui_form="unpublished" tag:ui_field="lost" tag:ui_label="Lost" />
+  </node>
+</template>

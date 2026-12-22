@@ -451,15 +451,16 @@ placement/dock ownership, font rules, and performance gates.
 Address runtime UI controls by their template `id` or exact visible label,
 never by pixel coordinates:
 
-- `InspectRuntimeUiNodes { surface }` lists every button, input, select, text
-  and identified node of the mounted surfaces with its role, label, visible
-  text (an input's current value, a select's chosen label), logical window
-  `rect`, `visible` and `enabled`. Its `issues` report text that does not fit
+- `InspectRuntimeUiNodes { surface }` lists every button, input, select,
+  checkbox, slider, menu, text and identified node of the mounted surfaces with
+  its role, label, visible text (an input's, checkbox's or slider's current
+  value, a select's chosen label), logical window `rect`, `visible`, `enabled`
+  and `focused` (it has the keyboard). Its `issues` report text that does not fit
   its box (`clipped-text`), controls hidden by an enclosing box (`clipped`),
   overlapping controls in one surface (`overlap`) and controls outside the
   window (`outside-window`). `window` is the logical window size.
-- `PressRuntimeUiNode { id | label, surface? }` presses a button, select or open
-  select option; `TypeRuntimeUiNode { id | label, text }` clicks a text input and
+- `PressRuntimeUiNode { id | label, surface? }` presses a button, select,
+  checkbox, slider (at its middle), menu or an open select or menu item; `TypeRuntimeUiNode { id | label, text }` clicks a text input and
   types into it. Both queue native pointer and key events, one per frame,
   through `InjectWindowInput`, so picking, focus and callbacks run exactly as
   for a user. Assert the effect afterwards (`InspectRuntimeUiForm`, the node's

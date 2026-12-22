@@ -220,16 +220,17 @@ pub(crate) fn dispatch_runtime_ui_press(
 
 /// Route Escape through the same authored semantic action path as a button.
 /// The runtime owns only the key-to-dismiss primitive; Rhai owns the resulting
-/// lifecycle decision.
+/// lifecycle decision. An open menu takes the key first.
 pub(crate) fn dismiss_runtime_ui(
     keys: Res<ButtonInput<KeyCode>>,
+    menus: Query<(), With<bevy_ui_widgets::MenuPopup>>,
     roots: Query<(Entity, &RuntimeUiSurface, &Visibility)>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     exposures: Res<EngineExposures>,
     mut commands: Commands,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) {
+    if !keys.just_pressed(KeyCode::Escape) || !menus.is_empty() {
         return;
     }
     let Some((source, surface, _)) = roots.iter().find(|(_, surface, visibility)| {

@@ -1,8 +1,8 @@
 //! UI test commands: find runtime UI nodes by element id or label, read their
 //! text, press and type through the real input path, and report layout faults.
 //!
-//! `InspectRuntimeUiNodes` lists the buttons, inputs, selects, text and
-//! identified nodes of every mounted surface, with their logical window
+//! `InspectRuntimeUiNodes` lists the buttons, inputs, selects, checkboxes,
+//! sliders, menus, text and identified nodes of every mounted surface, with their logical window
 //! rectangle, and reports text that does not fit its box, controls that
 //! overlap and controls outside the window. `PressRuntimeUiNode` and
 //! `TypeRuntimeUiNode` resolve one control and queue native pointer and
@@ -26,8 +26,8 @@ pub struct InspectRuntimeUiNodes {
     pub surface: String,
 }
 
-/// Press a button or select by element `id` or exact `label`, with the real
-/// pointer. `surface` narrows the search to one surface id.
+/// Press a button, select, checkbox, slider or menu by element `id` or exact
+/// `label`, with the real pointer at its centre. `surface` narrows the search to one surface id.
 #[lunco_core::Command(default, window)]
 pub struct PressRuntimeUiNode {
     pub surface: String,
@@ -54,6 +54,9 @@ impl lunco_core::SceneResource for RuntimeUiProbeInput {}
 enum Role {
     Button,
     Select,
+    Checkbox,
+    Slider,
+    Menu,
     Input,
     Text,
     Node,
@@ -64,6 +67,9 @@ impl Role {
         match self {
             Self::Button => "button",
             Self::Select => "select",
+            Self::Checkbox => "checkbox",
+            Self::Slider => "slider",
+            Self::Menu => "menu",
             Self::Input => "input",
             Self::Text => "text",
             Self::Node => "node",
@@ -71,7 +77,7 @@ impl Role {
     }
 
     fn control(self) -> bool {
-        matches!(self, Self::Button | Self::Select | Self::Input)
+        !matches!(self, Self::Text | Self::Node)
     }
 }
 
@@ -86,6 +92,7 @@ struct ProbeNode {
     rect: Rect,
     visible: bool,
     enabled: bool,
+    focused: bool,
     interactive: bool,
     /// Visible part after ancestor clipping, in logical window units.
     clip: Option<Rect>,
@@ -113,12 +120,14 @@ struct ProbeView<'w, 's> {
             Has<select::RuntimeUiHtmlSelect>,
             Has<InteractionDisabled>,
             Has<select::RuntimeUiSelectOption>,
+            Option<&'static controls::RuntimeUiControl>,
         ),
     >,
     children: Query<'w, 's, &'static Children>,
     parents: Query<'w, 's, &'static ChildOf>,
     texts: Query<'w, 's, &'static Text>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    focus: Res<'w, bevy::input_focus::InputFocus>,
 }
 
 impl ProbeView<'_, '_> {
@@ -153,11 +162,19 @@ impl ProbeView<'_, '_> {
                     select,
                     disabled,
                     option,
+                    control,
                 )) = self.nodes.get(entity)
                 else {
                     continue;
                 };
-                let role = if editable.is_some() {
+                let role = if let Some(control) = control {
+                    match control.kind {
+                        controls::ControlKind::Checkbox => Role::Checkbox,
+                        controls::ControlKind::Slider => Role::Slider,
+                        controls::ControlKind::Menu => Role::Menu,
+                        controls::ControlKind::MenuItem => Role::Button,
+                    }
+                } else if editable.is_some() {
                     Role::Input
                 } else if select {
                     Role::Select
@@ -178,11 +195,16 @@ impl ProbeView<'_, '_> {
                 let center = transform.translation / scale;
                 let rect = Rect::from_center_size(center, size);
                 let text_value = match role {
+                    _ if control.is_some() => control
+                        .map(|control| control.text.clone())
+                        .unwrap_or_default(),
                     Role::Input => editable.map(|e| e.value().to_string()).unwrap_or_default(),
                     Role::Text => text.map(|text| text.0.clone()).unwrap_or_default(),
                     _ => accessibility::control_label(entity, None, &self.children, &self.texts),
                 };
-                let label = if role.control() {
+                let label = if let Some(control) = control {
+                    control.label.clone()
+                } else if role.control() {
                     accessibility::control_label(entity, tags, &self.children, &self.texts)
                 } else {
                     text_value.clone()
@@ -202,6 +224,7 @@ impl ProbeView<'_, '_> {
                     // `display: none` leaves a node without a box.
                     visible: surface_visible && inherited.get() && size.x > 0.0 && size.y > 0.0,
                     enabled: !disabled,
+                    focused: self.focus.get() == Some(entity),
                     interactive: surface.interactive,
                     clip: clip.and_then(world_clip).map(|clip| Rect {
                         min: clip.min / scale,
@@ -222,7 +245,7 @@ impl ProbeView<'_, '_> {
             };
             current = parent.parent();
             if let Ok(node) = self.nodes.get(current)
-                && (node.6.is_some() || node.9 || node.10 || node.12)
+                && (node.6.is_some() || node.9 || node.10 || node.12 || node.13.is_some())
             {
                 return true;
             }
@@ -245,6 +268,9 @@ impl ProbeView<'_, '_> {
     }
 }
 
+/// Farther than any window reaches, in physical pixels.
+const UNCLIPPED: Vec2 = Vec2::splat(1.0e6);
+
 /// The visible window area left by a node's inherited clip rects, in
 /// physical pixels; empty when the node is fully clipped.
 fn world_clip(clip: &CalculatedClip) -> Option<Rect> {
@@ -253,10 +279,13 @@ fn world_clip(clip: &CalculatedClip) -> Option<Rect> {
         CalculatedClip::Rects(rects) => rects
             .iter()
             .map(|clip| {
+                // An axis that does not clip is infinite, which a transform
+                // would turn into NaN.
+                let bound = |corner: Vec2| corner.clamp(-UNCLIPPED, UNCLIPPED);
                 let to_world = clip.world_to_clip_local.inverse();
                 Rect::from_corners(
-                    to_world.transform_point2(clip.rect.min),
-                    to_world.transform_point2(clip.rect.max),
+                    to_world.transform_point2(bound(clip.rect.min)),
+                    to_world.transform_point2(bound(clip.rect.max)),
                 )
             })
             .reduce(|a, b| a.intersect(b)),
@@ -380,6 +409,7 @@ fn on_inspect_runtime_ui_nodes(
             ("rect", rect_value(node.rect)),
             ("visible", HookValue::Bool(node.visible)),
             ("enabled", HookValue::Bool(node.enabled)),
+            ("focused", HookValue::Bool(node.focused)),
         ])
     });
     Ok(Ack::with_data(
@@ -509,7 +539,13 @@ fn on_press_runtime_ui_node(
         &request.surface,
         &request.id,
         &request.label,
-        &[Role::Button, Role::Select],
+        &[
+            Role::Button,
+            Role::Select,
+            Role::Checkbox,
+            Role::Slider,
+            Role::Menu,
+        ],
     )?;
     click(&mut queue, at);
     Ok(Ack::with_data(

@@ -25,7 +25,7 @@ The shipped contract deliberately uses the smallest stable subset:
 
 | Capability | Runtime contract |
 |---|---|
-| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, data-source `<select>` and `<choice>`, signal `<chart>`, data-source `<table>`, and authored row templates |
+| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, `<checkbox>`, `<slider>`, data-source `<select>`, `<choice>` and `<menu>`, `tag:ui_tooltip` on any element, signal `<chart>`, data-source `<table>`, and authored row templates |
 | HUI events | semantic `on_press` callbacks, including Rhai-authored `tag:action` values and typed `tag:*` parameters; `on_enter`, `on_exit`, `on_spawn`, and `on_change` remain available for a tested surface-specific need |
 | Flair styling | authored `#id` selectors, flex/limited grid layout, overflow clipping, custom properties, transitions, animations, media queries, and bundled font imports where supported by the current Bevy style components |
 | LunCo bridge | revision-gated typed exposures, Rhai-owned view models, keyed collections, retained scrolling, explicit placement, and typed command/event dispatch |
@@ -740,6 +740,53 @@ dates the Twin offers, for example the acquisition dates of an imagery
 catalogue. `UI test commands` list choice options as buttons by label. The
 editor scene test `scenes/tests/runtime_ui_probe/runner.usda` covers choosing,
 the empty text and the `form-missing` diagnostic.
+
+### Checkboxes, sliders, menus and tooltips
+
+These elements work with the pointer and the keyboard and are drawn with
+retained nodes, so the surface's stylesheet styles them. They are built on the
+`bevy_ui_widgets` controls.
+
+```html
+<checkbox tag:ui_form="view" tag:ui_field="grid" tag:ui_label="Show grid"
+          tag:ui_action="view.grid" />
+<slider tag:ui_form="rover" tag:ui_field="speed" tag:aria_label="Speed"
+        tag:ui_min="0" tag:ui_max="2" tag:ui_step="0.1" tag:ui_action="rover.speed" />
+<menu tag:ui_label="Add part" tag:ui_source="parts" tag:ui_action="part.add" />
+<button tag:ui_tooltip="Starts the pump" ...><text>Start</text></button>
+```
+
+| Element | Keys while focused | Stores in the form | `ui_action` parameter | Classes |
+|---|---|---|---|---|
+| `<checkbox>` | Enter, Space | `true` or `false` | `value`, a boolean | `checkbox`, `checked`, `checkbox-box`, `checkbox-mark`, `checkbox-label` |
+| `<slider>` | Left, Right, Home, End | the number, as text | `value`, a float | `slider`, `slider-track`, `slider-fill`, `slider-thumb` |
+| `<menu>` | Enter, Space or an arrow opens; Up, Down, Home, End move; Enter or Space choose; Escape closes | nothing | `key` of the chosen row | `menu`, `menu-label`, `menu-popup`, `menu-item`, `menu-item-label`, `focused`, `disabled` |
+| `tag:ui_tooltip` | shown while the element has keyboard focus | nothing | none | `tooltip` |
+
+- **Form values are text; actions are typed.** `fields` in an action and
+  `InspectRuntimeUiForm` carry text. Read `value` for the boolean or number.
+- **Checkbox and slider** need `ui_form` and `ui_field`. An unset field is off,
+  or the start of the range.
+- **Slider range** defaults to 0 to 100 in steps of 1, with at most 1,000,000
+  steps. Values are `f64` and exact decimals of the authored step: the widget
+  itself only counts steps. The field follows a drag; the action is emitted once,
+  when the drag ends. The slider is horizontal. Show its number with a
+  `<text>` that has `tag:ui_form` and `tag:ui_value`.
+- **Menu rows** carry `key` and `label`. A row with `disabled` set to `true` is
+  shown but cannot be chosen. `tag:ui_empty` is shown when there are no rows.
+- **Tooltips** appear after the pointer has rested on the element for half a
+  second. They are plain text and take no input.
+- Style both states of a class such as `checked`: a property that no rule sets
+  any more keeps its last value.
+
+A control whose range or settings are unusable, or whose form value is not a
+boolean or number, takes no input and raises `control-invalid`. The diagnostic is
+withdrawn when the value is repaired. A control used with the pointer gives the
+keyboard back to the scene, one reached with Tab keeps it, and an open menu takes
+the keys until it closes. While retained UI has the keyboard, egui receives only
+key presses with a command modifier. The editor scene test
+`scenes/tests/runtime_ui_controls/runner.usda` covers each control and these
+negative cases.
 
 ### Charts
 
