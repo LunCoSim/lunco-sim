@@ -28,6 +28,7 @@ b2_get_upload_url: they can only add files to one bucket, for 24 hours. A shot's
 The report: {ok, fault, error, takes: [{name, ok, error, file, ...}], film,
 gpu, release, machine, host, seconds}. `fault` means the machine is to blame and
 the same job may work on another one. A failed take does not stop the others.
+Beside every video goes a small copy for chats, NAME-preview.mp4.
 
 The owner of the machine can read all of this: never pass an account key or a
 private Twin. `cloud_job.py --local FOLDER` cuts the film from the clips in
@@ -183,6 +184,21 @@ def warnings(path):
     return found[:12]
 
 
+def preview(path):
+    """A copy small enough to post in a chat: 1280 wide or less and under 24 MB."""
+    seconds = seconds_of(path)
+    rate = min(3000, int(23 * 8 * 1000 / seconds) - 110)   # kbit/s for the picture
+    if rate < 100:
+        raise Failed("too long for a preview")
+    side = 1280 if rate >= 700 else 854
+    dest = path.with_name(path.stem + "-preview.mp4")
+    run("ffmpeg", "-y", "-v", "error", "-i", path, "-vf",
+        f"scale='if(gte(iw,ih),min({side},iw),-2)':'if(gte(iw,ih),-2,min({side},ih))'",
+        "-c:v", "libx264", "-preset", "medium", "-crf", 23, "-maxrate", f"{rate}k", "-bufsize", f"{rate}k",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", dest)
+    return dest
+
+
 # ── The film ─────────────────────────────────────────────────────────────────
 def seconds_of(path):
     return float(run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path)[0])
@@ -327,6 +343,17 @@ def upload(path, name, kind, passes):
     raise Failed(f"uploading: {answer.get('status', '')} {answer.get('code', '')} {answer.get('message', '')}")
 
 
+def deliver(path, name, item, job):
+    item["bytes"] = upload(path, name, "video/mp4", job["passes"])
+    item["file"] = name
+    try:
+        small = name.removesuffix(".mp4") + "-preview.mp4"
+        upload(preview(path), small, "video/mp4", job["passes"])
+        item["preview"] = small
+    except Failed as e:
+        item["warnings"].append(f"no preview: {e}")
+
+
 def work_through(job, work, report):
     takes, film = job.get("takes") or [], job.get("film")
     report["gpu"] = prepare(work, bool(takes))
@@ -342,8 +369,7 @@ def work_through(job, work, report):
             item["frames"] = record(home, take, job, dest)
             item["record_seconds"] = round(time.time() - began)
             item["warnings"] = warnings(dest)
-            item["bytes"] = upload(dest, take["file"], "video/mp4", job["passes"])
-            item["file"] = take["file"]
+            deliver(dest, take["file"], item, job)
             item["ok"] = True
             clips[take["name"]] = dest
         except Failed as e:
@@ -353,8 +379,7 @@ def work_through(job, work, report):
         try:
             dest, srt, result = cut(film, job, clips, work)
             item.update(result)
-            item["bytes"] = upload(dest, film["file"], "video/mp4", job["passes"])
-            item["file"] = film["file"]
+            deliver(dest, film["file"], item, job)
             if srt:
                 item["captions"] = film["file"].removesuffix(".mp4") + ".srt"
                 upload(srt, item["captions"], "text/plain; charset=utf-8", job["passes"])
