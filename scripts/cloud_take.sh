@@ -13,7 +13,9 @@
 #   UPLOAD_URL UPLOAD_TOKEN     the answer of B2's b2_get_upload_url: it can only
 #                 add files to one bucket, for 24 hours
 #   FILE_NAME     name in the bucket, e.g. takes/solar-rover-01.mp4
-#   DONE_URL      gets one POST: {ok, machine, error, file, frames, ...}
+#   HOST_ID       optional: the Vast.ai host, repeated in the report
+#   DONE_URL      gets one POST: {ok, machine, host, seconds, error,
+#                 file, frames, ...}
 #
 # Vast.ai sets CONTAINER_ID and CONTAINER_API_KEY, a key for this machine only.
 # The owner of the machine can read all of this: never pass an account key or a
@@ -48,7 +50,7 @@ finish() {
             '{ok: false, error: "failed while \($stage)", log: $log}' 2>/dev/null) ||
             body="{\"ok\":false,\"error\":\"failed while $stage\"}"
     fi
-    curl -sS -m 30 --retry 5 --retry-all-errors -X POST -H "Content-Type: application/json" -d "${body%\}},\"machine\":\"$CONTAINER_ID\"}" "$DONE_URL" || true
+    curl -sS -m 30 --retry 5 --retry-all-errors -X POST -H "Content-Type: application/json" -d "${body%\}},\"machine\":\"$CONTAINER_ID\",\"host\":\"${HOST_ID:-}\",\"seconds\":$SECONDS}" "$DONE_URL" || true
     destroy
 }
 trap finish EXIT
@@ -65,7 +67,8 @@ apt-get -o DPkg::Lock::Timeout=180 install -y -qq --no-install-recommends ca-cer
 mkdir -p "$work" && cd "$work"
 
 stage="checking the GPU"
-gpu=$(vulkaninfo --summary 2>/dev/null | sed -n 's/^\s*deviceName\s*= \(NVIDIA.*\)/\1/p')
+vulkaninfo --summary >"$work/take.log" 2>&1 || true
+gpu=$(sed -n 's/^\s*deviceName\s*= \(NVIDIA.*\)/\1/p' "$work/take.log")
 gpu=${gpu%%$'\n'*}
 [ -n "$gpu" ]
 
