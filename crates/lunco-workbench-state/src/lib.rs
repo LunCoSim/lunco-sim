@@ -1371,10 +1371,29 @@ fn prepare_workspace_documents(
     AsyncComputeTaskPool::get().spawn(async move {
         let mut prepared = Vec::with_capacity(preparations.len());
         for preparation in preparations {
-            prepared.push(preparation.await);
+            let mut document = preparation.await;
+            if let Some(snapshot) = &mut document.snapshot {
+                settle_saved_edits(snapshot);
+            }
+            prepared.push(document);
         }
         prepared
     })
+}
+
+/// An unsaved buffer that its file already holds has nothing left to save: the
+/// edits were written after this session was stored, by a run that ended before
+/// storing it again or by another run of the same Twin.
+fn settle_saved_edits(snapshot: &mut DocumentSnapshot) {
+    let DocumentOrigin::File { path, .. } = &snapshot.origin else {
+        return;
+    };
+    if snapshot.dirty
+        && lunco_storage::read_file_sync(path)
+            .is_ok_and(|bytes| bytes == snapshot.source.as_bytes())
+    {
+        snapshot.dirty = false;
+    }
 }
 
 fn seed_workspace_state_last(world: &mut World, root: &Path, json: Option<String>) {
@@ -1787,6 +1806,33 @@ mod tests {
         };
         assert_eq!(admitted(2), (vec![1, 3], Some(1)));
         assert_eq!(admitted(1), (vec![1, 3], None));
+    }
+
+    #[test]
+    fn edits_the_file_already_holds_are_no_longer_unsaved() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("flip.usda");
+        std::fs::write(&path, "edited").unwrap();
+        let settled = |path: PathBuf, source: &str| {
+            let mut snapshot = DocumentSnapshot {
+                kind: "usd".into(),
+                origin: DocumentOrigin::File {
+                    path,
+                    writable: true,
+                },
+                title: String::new(),
+                source: source.into(),
+                dirty: true,
+                id: 1,
+                tab_instance: 0,
+                view_state: serde_json::Value::Null,
+            };
+            settle_saved_edits(&mut snapshot);
+            !snapshot.dirty
+        };
+        assert!(settled(path.clone(), "edited"));
+        assert!(!settled(path, "edited again"));
+        assert!(!settled(folder.path().join("gone.usda"), "edited"));
     }
 
     /// FNV-1a is stable for a given input — the keying must not drift,

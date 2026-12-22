@@ -1177,7 +1177,10 @@ dock trees are reconciled against the live tabs. For USD, clean file-backed
 documents refresh from their current source file, while dirty buffers restore
 from the saved snapshot. A clean document whose file no longer exists leaves
 the session with a warning, so it cannot hold the application close; one whose
-file exists but cannot be read keeps its saved buffer as unsaved. Reconciliation with an already admitted Twin or
+file exists but cannot be read keeps its saved buffer as unsaved. A saved
+unsaved buffer that its file already holds, byte for byte, reopens as clean: a
+run can end between writing the file and storing the session, and two runs of
+one Twin share the stored session. Reconciliation with an already admitted Twin or
 replicated USD document preserves its source and runtime owner and applies
 only the saved view state. Private buffer restoration rejects collisions with
 those documents, including clean buffers; it cannot reassign their owner to
