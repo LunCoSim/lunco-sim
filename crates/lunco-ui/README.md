@@ -15,7 +15,7 @@ directions.
 | `surface`, `placement`, `window`, `dock_panels`, `workspace_pages` | Mounted surfaces and where they sit |
 | `style`, `scroll`, `input_regions`, `accessibility` | Styling hand-over, scrolling, pointer and keyboard behaviour |
 | `actions`, `forms`, `values`, `collections` | Buttons, forms, screen values and repeated rows |
-| `text_input`, `checkbox`, `slider`, `select`, `choice`, `menu`, `tooltip`, `chart`, `table` | The elements; `controls` holds what the form controls share |
+| `text_input`, `checkbox`, `slider`, `number` (also vectors), `color`, `select`, `choice`, `menu`, `tooltip`, `chart`, `table` | The elements; `controls` holds what the form controls share and `popup` what opens under one |
 | `visibility`, `huds`, `capture`, `diagnostics`, `ui_probe` | Visibility, HUD menu, recording, errors and test commands |
 | `modal`, `log`, `busy`, `egui_images`, `view_sync` | egui helpers for panels that are still drawn with egui |
 

@@ -452,7 +452,7 @@ Address runtime UI controls by their template `id` or exact visible label,
 never by pixel coordinates:
 
 - `InspectRuntimeUiNodes { surface }` lists every button, input, select,
-  checkbox, slider, menu, text and identified node of the mounted surfaces with
+  checkbox, slider, menu, color, text and identified node of the mounted surfaces with
   its role, label, visible text (an input's, checkbox's or slider's current
   value, a select's chosen label), logical window `rect`, `visible`, `enabled`
   and `focused` (it has the keyboard). Its `issues` report text that does not fit

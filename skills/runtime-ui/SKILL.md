@@ -137,7 +137,7 @@ simulation. Choose the owner by what the value is:
 | State | Owner | API |
 |---|---|---|
 | Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
-| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source; `<checkbox>` for on/off and `<slider>` for a number in a range |
+| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source; `<checkbox>` for on/off and `<slider>` for a number in a range; `<number>` for an exact number with a unit, `<vector>` for two to four of them, `<color>` for a colour |
 | A list of commands behind one button | Twin data source | `<menu tag:ui_source="id" tag:ui_action="id">`; the action carries the row's `key` |
 | Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
@@ -744,7 +744,9 @@ dimensions.
 Checkboxes, sliders, menus and `tag:ui_tooltip` are described in
 [Checkboxes, sliders, menus and tooltips](../../docs/architecture/runtime-authored-ui.md#checkboxes-sliders-menus-and-tooltips).
 Their actions carry a typed `value` (boolean or float) or `key`; form fields are
-text.
+text. Exact numbers, vectors and colours are in
+[Numbers, vectors and colours](../../docs/architecture/runtime-authored-ui.md#numbers-vectors-and-colours):
+one gesture emits one action, so answer it with one document command.
 
 ### 4. Map actions through the existing command path
 

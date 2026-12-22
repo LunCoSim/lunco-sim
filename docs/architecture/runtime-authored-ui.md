@@ -25,7 +25,7 @@ The shipped contract deliberately uses the smallest stable subset:
 
 | Capability | Runtime contract |
 |---|---|
-| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, `<checkbox>`, `<slider>`, data-source `<select>`, `<choice>` and `<menu>`, `tag:ui_tooltip` on any element, signal `<chart>`, data-source `<table>`, and authored row templates |
+| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, `<checkbox>`, `<slider>`, `<number>`, `<vector>`, `<color>`, data-source `<select>`, `<choice>` and `<menu>`, `tag:ui_tooltip` on any element, signal `<chart>`, data-source `<table>`, and authored row templates |
 | HUI events | semantic `on_press` callbacks, including Rhai-authored `tag:action` values and typed `tag:*` parameters; `on_enter`, `on_exit`, `on_spawn`, and `on_change` remain available for a tested surface-specific need |
 | Flair styling | authored `#id` selectors, flex/limited grid layout, overflow clipping, custom properties, transitions, animations, media queries, and bundled font imports where supported by the current Bevy style components |
 | LunCo bridge | revision-gated typed exposures, Rhai-owned view models, keyed collections, retained scrolling, explicit placement, and typed command/event dispatch |
@@ -787,6 +787,46 @@ the keys until it closes. While retained UI has the keyboard, egui receives only
 key presses with a command modifier. The editor scene test
 `scenes/tests/runtime_ui_controls/runner.usda` covers each control and these
 negative cases.
+
+### Numbers, vectors and colours
+
+```html
+<number tag:ui_form="well" tag:ui_field="depth" tag:ui_label="Depth" tag:ui_unit="m"
+        tag:ui_min="0" tag:ui_max="40" tag:ui_step="0.5" tag:ui_action="well.depth" />
+<vector tag:ui_form="part" tag:ui_field="position" tag:aria_label="Position"
+        tag:ui_unit="m" tag:ui_step="0.1" tag:ui_action="part.move" />
+<color tag:ui_form="part" tag:ui_field="paint" tag:ui_label="Paint" tag:ui_action="part.paint" />
+```
+
+| Element | Stores in the form | `value` in `ui_action` | Classes |
+|---|---|---|---|
+| `<number>` | the number | a float | `number`, `invalid`, `number-label`, `number-input`, `number-unit`, `number-error` |
+| `<vector>` | two to four numbers separated by spaces | an array of floats | `vector`, `invalid`, and the classes above; an axis label also has `axis` |
+| `<color>` | linear red, green and blue, separated by spaces | an array of three floats | `color`, `color-swatch`, `color-label`, `color-popup`, `color-area`, `color-hue`, `color-cursor`, `color-code` (`invalid`) |
+
+- **Typing** is taken on Enter or when the field loses the keyboard. The unit may
+  be typed after the number; another unit is refused, not converted. Escape
+  restores the field.
+- **Up and Down** change a number by `ui_step`, 1 by default. **Dragging** a label,
+  axis or unit sideways changes it by one step every four pixels.
+- **One gesture is one action.** The form follows a drag and the action is emitted
+  once, at its end. A policy that answers an action with one document command
+  therefore gives one undo step for each drag.
+- **Precision.** Numbers are `f64` from the typed text to the action. A step keeps
+  the decimals of the value and the step, so 0.1 and 0.2 make 0.3.
+- **Refused text** changes neither the form nor anything else. A message below the
+  field says why, and the field has the class `invalid`. A colour code that is no
+  colour is marked in the same way. The stored value has to match the element,
+  or the field raises `control-invalid`.
+- **`ui_axes`** names the parts of a vector; it is `X Y Z` by default. A vector with
+  `ui_axes="R G B"` on a colour's field edits its exact components.
+- **Colours** are linear, as USD stores them. The picker rounds to six decimals,
+  shows `#rrggbb` codes and has no transparency; use a `<slider>` for that.
+- The test commands address the parts as `<id>.value`, `<id>.x` (the axis in lower
+  case), `<id>.shade`, `<id>.hue` and `<id>.code`.
+
+The editor scene test `scenes/tests/runtime_ui_numbers/runner.usda` covers these
+elements, their negative cases and the undo of a drag.
 
 ### Charts
 

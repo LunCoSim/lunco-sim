@@ -311,6 +311,7 @@ fn show_focus(
         Or<(
             With<RuntimeUiPressCallbacks>,
             With<controls::RuntimeUiControl>,
+            With<color::ColorArea>,
         )>,
     >,
     menu_items: Query<(), With<bevy_ui_widgets::MenuItem>>,

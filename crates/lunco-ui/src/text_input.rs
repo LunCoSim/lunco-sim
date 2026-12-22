@@ -139,6 +139,7 @@ pub(crate) fn publish_retained_ui_keyboard(
 pub(crate) type RuntimeUiKeyOwner = Or<(
     With<bevy_ui_widgets::TextInput>,
     With<bevy_ui_widgets::MenuItem>,
+    With<color::ColorArea>,
 )>;
 
 fn retained_ui_has_keys(

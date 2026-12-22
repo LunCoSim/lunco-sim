@@ -14,18 +14,13 @@
 //! item the keyboard is on, and `disabled`.
 
 use super::controls::*;
+use super::popup::PopupHost;
 use super::*;
 use bevy::a11y::AccessibilityNode;
-use bevy::input_focus::tab_navigation::{NavAction, TabIndex};
-use bevy::input_focus::{FocusCause, InputFocus, InputFocusVisible};
-use bevy::ui::{ComputedUiRenderTargetInfo, InteractionDisabled, OverrideClip};
-use bevy_ui_widgets::{Activate, MenuAction, MenuButton, MenuEvent, MenuFocusState, MenuPopup};
-
-const POPUP_Z: i32 = 9000;
-/// Space between the popup, its menu and the window edge.
-const POPUP_GAP: f32 = 4.0;
-/// A popup opens downwards when this much height is free below its menu.
-const POPUP_ROOM: f32 = 240.0;
+use bevy::input_focus::InputFocus;
+use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::ui::InteractionDisabled;
+use bevy_ui_widgets::{Activate, MenuButton, MenuEvent};
 
 #[derive(Component, Default)]
 pub(super) struct RuntimeUiHtmlMenu;
@@ -51,8 +46,6 @@ pub(super) fn install(app: &mut App) {
                 .after(sync_runtime_ui_html_classes)
                 .before(bevy_hui::HuiSystems::Style),
             mark_focused_item.before(bevy_hui::HuiSystems::Style),
-            // Escape closes the menu before it may dismiss the surface.
-            retire_closed_menus.after(dismiss_runtime_ui),
         ),
     );
 }
@@ -137,65 +130,25 @@ fn draw_menus(
     }
 }
 
-/// Open, close and return focus as the menu's button, popup and items ask.
+/// Open and close the menu as its button, popup and items ask.
 fn drive_menu(
     mut event: On<MenuEvent>,
     mut commands: Commands,
-    menus: Query<
-        (
-            &Tags,
-            &ComputedNode,
-            &UiGlobalTransform,
-            &ComputedUiRenderTargetInfo,
-        ),
-        With<RuntimeUiHtmlMenu>,
-    >,
-    children: Query<&Children>,
-    mut popups: Query<&mut MenuFocusState, With<MenuPopup>>,
+    menus: Query<&Tags, With<RuntimeUiHtmlMenu>>,
+    mut host: PopupHost,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
     forms: Res<RuntimeUiForms>,
-    theme: Option<Res<lunco_theme::Theme>>,
-    mut focus: ResMut<InputFocus>,
-    visible: Res<InputFocusVisible>,
 ) {
     let menu = event.source;
-    let Ok((tags, node, transform, target)) = menus.get(menu) else {
+    let Ok(tags) = menus.get(menu) else {
         return;
     };
     event.propagate(false);
-    let open: Vec<Entity> = children
-        .get(menu)
-        .into_iter()
-        .flatten()
-        .copied()
-        .filter(|child| {
-            popups
-                .get(*child)
-                .is_ok_and(|state| *state != MenuFocusState::Closed)
-        })
-        .collect();
-    let first = match event.action {
-        MenuAction::FocusRoot => {
-            if visible.0 {
-                focus.set(menu, FocusCause::Navigated);
-            } else {
-                focus.clear();
-            }
-            return;
-        }
-        MenuAction::Open(first) if open.is_empty() => first,
-        MenuAction::Toggle if open.is_empty() => NavAction::First,
-        MenuAction::Open(_) => return,
-        MenuAction::Toggle | MenuAction::CloseAll => {
-            for popup in open {
-                if let Ok(mut state) = popups.get_mut(popup) {
-                    *state = MenuFocusState::Closed;
-                }
-            }
-            return;
-        }
+    let Some(popup) = host.drive(menu, event.action, "menu-popup") else {
+        return;
     };
+    let popup = commands.spawn(popup).id();
     let rows = runtime_ui_surface_ancestor(menu, &roots, &parents)
         .and_then(|root| roots.get(root).ok())
         .and_then(|(_, surface)| {
@@ -210,99 +163,47 @@ fn drive_menu(
             enabled: false,
         });
     }
-    let scale = node.inverse_scale_factor;
-    let place = popup_node(
-        Rect::from_center_size(transform.translation * scale, node.size() * scale),
-        target.logical_size(),
-    );
-    open_menu(&mut commands, menu, place, rows, first, theme.as_deref());
-}
-
-/// Place a popup against its menu, a child of the menu's node, on the side of
-/// the window with room for it. It scrolls when its rows need more.
-fn popup_node(menu: Rect, window: Vec2) -> Node {
-    let above = menu.min.y - 2.0 * POPUP_GAP;
-    let below = window.y - menu.max.y - 2.0 * POPUP_GAP;
-    let opens_down = below >= POPUP_ROOM.min(above);
-    let to_right = menu.center().x <= window.x / 2.0;
-    let edge = |used: bool, value: Val| if used { value } else { Val::Auto };
-    Node {
-        position_type: PositionType::Absolute,
-        flex_direction: FlexDirection::Column,
-        top: edge(opens_down, percent(100)),
-        bottom: edge(!opens_down, percent(100)),
-        left: edge(to_right, px(0)),
-        right: edge(!to_right, px(0)),
-        margin: UiRect::vertical(px(POPUP_GAP)),
-        max_height: px(if opens_down { below } else { above }.max(0.0)),
-        overflow: Overflow::scroll_y(),
-        ..default()
+    for row in rows {
+        spawn_item(&mut commands, menu, popup, row);
     }
 }
 
-fn open_menu(
-    commands: &mut Commands,
-    menu: Entity,
-    place: Node,
-    rows: Vec<MenuRow>,
-    first: NavAction,
-    theme: Option<&lunco_theme::Theme>,
-) {
-    let theme = theme.cloned().unwrap_or_default();
-    let popup = commands
-        .spawn((
-            Node {
-                padding: UiRect::all(px(4)),
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(theme.rounding.button)),
-                ..place
-            },
-            BackgroundColor(bevy_color(theme.tokens.surface_raised)),
-            BorderColor::all(bevy_color(theme.tokens.surface_raised_border)),
-            ClassList::new("menu-popup"),
-            (GlobalZIndex(POPUP_Z), OverrideClip, Pickable::default()),
-            (ScrollPosition::default(), bevy_ui_widgets::ScrollArea),
-            (MenuPopup::default(), MenuFocusState::Opening(first)),
-            ChildOf(menu),
-        ))
-        .id();
-    for row in rows {
-        let mut node = accesskit::Node::new(accesskit::Role::MenuItem);
-        node.set_label(row.label.clone());
-        let mut item = commands.spawn((
-            Node {
-                align_items: AlignItems::Center,
-                flex_shrink: 0.0,
-                padding: UiRect::axes(px(12), px(6)),
-                ..default()
-            },
-            ClassList::new(item_classes(row.enabled, false)),
-            Pickable::default(),
-            bevy_ui_widgets::MenuItem,
-            AccessibilityNode(node),
-            TabIndex(0),
-            RuntimeUiControl {
-                kind: ControlKind::MenuItem,
-                label: row.label.clone(),
-                text: row.label.clone(),
-            },
-            ChildOf(popup),
-        ));
-        item.with_child((
-            Node::default(),
-            Text::new(row.label),
-            TextLayout::no_wrap(),
-            ClassList::new("menu-item-label"),
-            Pickable::IGNORE,
-        ));
-        if row.enabled {
-            let key = row.key;
-            item.observe(move |_: On<Activate>, mut writer: FieldWriter| {
-                writer.report(menu, "key", HookValue::str(key.clone()));
-            });
-        } else {
-            item.insert(InteractionDisabled);
-        }
+fn spawn_item(commands: &mut Commands, menu: Entity, popup: Entity, row: MenuRow) {
+    let mut node = accesskit::Node::new(accesskit::Role::MenuItem);
+    node.set_label(row.label.clone());
+    let mut item = commands.spawn((
+        Node {
+            align_items: AlignItems::Center,
+            flex_shrink: 0.0,
+            padding: UiRect::axes(px(12), px(6)),
+            ..default()
+        },
+        ClassList::new(item_classes(row.enabled, false)),
+        Pickable::default(),
+        bevy_ui_widgets::MenuItem,
+        AccessibilityNode(node),
+        TabIndex(0),
+        RuntimeUiControl {
+            kind: ControlKind::MenuItem,
+            label: row.label.clone(),
+            text: row.label.clone(),
+        },
+        ChildOf(popup),
+    ));
+    item.with_child((
+        Node::default(),
+        Text::new(row.label),
+        TextLayout::no_wrap(),
+        ClassList::new("menu-item-label"),
+        Pickable::IGNORE,
+    ));
+    if row.enabled {
+        let key = row.key;
+        item.observe(move |_: On<Activate>, mut writer: FieldWriter| {
+            writer.report(menu, "key", HookValue::str(key.clone()));
+        });
+    } else {
+        item.insert(InteractionDisabled);
     }
 }
 
@@ -331,36 +232,9 @@ fn mark_focused_item(
     }
 }
 
-fn retire_closed_menus(
-    mut commands: Commands,
-    mut popups: Query<(Entity, &mut MenuFocusState, &InheritedVisibility), With<MenuPopup>>,
-) {
-    for (entity, mut state, visibility) in &mut popups {
-        // A popup that has been laid out and is hidden belongs to a hidden
-        // surface.
-        if *state == MenuFocusState::Open && !visibility.get() {
-            *state = MenuFocusState::Closed;
-        }
-        if *state == MenuFocusState::Closed {
-            commands.entity(entity).try_despawn();
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_popup_opens_to_the_side_with_room() {
-        let window = Vec2::new(1000.0, 800.0);
-        let top = popup_node(Rect::new(10.0, 10.0, 110.0, 40.0), window);
-        assert_eq!((top.top, top.left), (percent(100), px(0)));
-        assert_eq!(top.max_height, px(752));
-        let corner = popup_node(Rect::new(890.0, 760.0, 990.0, 790.0), window);
-        assert_eq!((corner.bottom, corner.right), (percent(100), px(0)));
-        assert_eq!(corner.max_height, px(752));
-    }
 
     #[test]
     fn a_menu_row_needs_a_key_and_label_and_may_be_disabled() {

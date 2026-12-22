@@ -2,7 +2,7 @@
 //! text, press and type through the real input path, and report layout faults.
 //!
 //! `InspectRuntimeUiNodes` lists the buttons, inputs, selects, checkboxes,
-//! sliders, menus, text and identified nodes of every mounted surface, with their logical window
+//! sliders, menus, colours, text and identified nodes of every mounted surface, with their logical window
 //! rectangle, and reports text that does not fit its box, controls that
 //! overlap and controls outside the window. `PressRuntimeUiNode` and
 //! `TypeRuntimeUiNode` resolve one control and queue native pointer and
@@ -26,8 +26,9 @@ pub struct InspectRuntimeUiNodes {
     pub surface: String,
 }
 
-/// Press a button, select, checkbox, slider or menu by element `id` or exact
-/// `label`, with the real pointer at its centre. `surface` narrows the search to one surface id.
+/// Press a button, select, checkbox, slider, menu or colour by element `id` or exact
+/// `label`, with the real pointer at its centre. `surface` narrows the search to
+/// one surface id.
 #[lunco_core::Command(default, window)]
 pub struct PressRuntimeUiNode {
     pub surface: String,
@@ -57,6 +58,7 @@ enum Role {
     Checkbox,
     Slider,
     Menu,
+    Color,
     Input,
     Text,
     Node,
@@ -70,6 +72,7 @@ impl Role {
             Self::Checkbox => "checkbox",
             Self::Slider => "slider",
             Self::Menu => "menu",
+            Self::Color => "color",
             Self::Input => "input",
             Self::Text => "text",
             Self::Node => "node",
@@ -121,6 +124,7 @@ struct ProbeView<'w, 's> {
             Has<InteractionDisabled>,
             Has<select::RuntimeUiSelectOption>,
             Option<&'static controls::RuntimeUiControl>,
+            Option<&'static controls::RuntimeUiPartName>,
         ),
     >,
     children: Query<'w, 's, &'static Children>,
@@ -163,6 +167,7 @@ impl ProbeView<'_, '_> {
                     disabled,
                     option,
                     control,
+                    part,
                 )) = self.nodes.get(entity)
                 else {
                     continue;
@@ -173,6 +178,7 @@ impl ProbeView<'_, '_> {
                         controls::ControlKind::Slider => Role::Slider,
                         controls::ControlKind::Menu => Role::Menu,
                         controls::ControlKind::MenuItem => Role::Button,
+                        controls::ControlKind::Color => Role::Color,
                     }
                 } else if editable.is_some() {
                     Role::Input
@@ -182,6 +188,8 @@ impl ProbeView<'_, '_> {
                     Role::Button
                 } else if text.is_some_and(|text| !text.0.trim().is_empty()) {
                     Role::Text
+                } else if part.is_some() {
+                    Role::Slider
                 } else if id.is_some() {
                     Role::Node
                 } else {
@@ -204,6 +212,8 @@ impl ProbeView<'_, '_> {
                 };
                 let label = if let Some(control) = control {
                     control.label.clone()
+                } else if let Some(part) = part {
+                    part.label.clone()
                 } else if role.control() {
                     accessibility::control_label(entity, tags, &self.children, &self.texts)
                 } else {
@@ -216,7 +226,10 @@ impl ProbeView<'_, '_> {
                 out.push(ProbeNode {
                     entity,
                     surface: surface.layout_id.clone(),
-                    id: id.map(|id| id.id().clone()).unwrap_or_default(),
+                    id: id
+                        .map(|id| id.id().clone())
+                        .or_else(|| part.map(|part| part.id.clone()))
+                        .unwrap_or_default(),
                     role,
                     label: label.trim().to_owned(),
                     text: text_value,
@@ -545,6 +558,7 @@ fn on_press_runtime_ui_node(
             Role::Checkbox,
             Role::Slider,
             Role::Menu,
+            Role::Color,
         ],
     )?;
     click(&mut queue, at);

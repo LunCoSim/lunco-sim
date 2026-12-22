@@ -1,0 +1,9 @@
+#numbers-root { width: 100%; height: 100%; flex-direction: column; padding: 12px; row-gap: 12px; background-color: #10161f; }
+.number, .vector { width: 290px; }
+.number-label, .number-unit { color: #a9b6c4; }
+.number-input { width: 60px; height: 24px; background-color: #1b2430; }
+.number.invalid .number-input, .vector.invalid .number-input { background-color: #4a2026; }
+.number-error { color: #ff8a80; }
+.color { height: 24px; }
+.color-code { background-color: #1b2430; }
+.color-code.invalid { background-color: #4a2026; }

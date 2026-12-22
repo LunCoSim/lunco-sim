@@ -1288,8 +1288,9 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `PressRuntimeUiNode`
 
- Press a button, select, checkbox, slider or menu by element `id` or exact
- `label`, with the real pointer at its centre. `surface` narrows the search to one surface id.
+ Press a button, select, checkbox, slider, menu or colour by element `id` or exact
+ `label`, with the real pointer at its centre. `surface` narrows the search to
+ one surface id.
 
 - *defined in:* `crates/lunco-ui/src/ui_probe.rs`
 

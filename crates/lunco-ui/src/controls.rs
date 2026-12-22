@@ -13,6 +13,7 @@ pub(super) enum ControlKind {
     Slider,
     Menu,
     MenuItem,
+    Color,
 }
 
 /// A control that takes keyboard focus and handles its own keys.
@@ -22,6 +23,14 @@ pub(super) struct RuntimeUiControl {
     pub(super) label: String,
     /// The value or text the control shows.
     pub(super) text: String,
+}
+
+/// The id and label by which the UI test commands find one part of a control
+/// that has several.
+#[derive(Component)]
+pub(super) struct RuntimeUiPartName {
+    pub(super) id: String,
+    pub(super) label: String,
 }
 
 /// Stores a control's value in its form and reports it through the authored
@@ -237,6 +246,9 @@ pub(super) fn install(app: &mut App) {
     checkbox::install(app);
     slider::install(app);
     menu::install(app);
+    number::install(app);
+    color::install(app);
+    popup::install(app);
     tooltip::install(app);
 }
 
