@@ -67,21 +67,18 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 
 ## Record on a rented GPU
 
-When this computer lacks the memory or GPU for a take,
-[`scripts/cloud_record.sh`](../../scripts/cloud_record.sh) rents a Vast.ai
-machine, records one offscreen take with a published nightly, checks its frame
-count, brings it back and destroys the machine:
+A take can be recorded without using this computer.
+[`scripts/cloud_take.sh`](../../scripts/cloud_take.sh) runs on a rented Vast.ai
+machine: it records one offscreen take with a published nightly, checks the
+frame count, uploads the take to Backblaze B2, reports the result to a URL and
+destroys the machine. LunCo starts it from Hyperdrive, workflow "Video
+production: record a take in the cloud", which holds the Vast.ai and Backblaze
+keys. The header of the script lists what any other launcher must pass.
 
-```sh
-scripts/cloud_record.sh --scene scenes/luncosim/lander_cinematic.usda \
-  --frames 1500 --out ~/Videos/lander.mp4 --max-usd 0.50
-```
-
-Run it with `--dry-run` first to see the machine and price. It spends money, so
-get the user's limit before a real run. It records only scenes packaged in that
-build: a change that is not in a nightly yet cannot be recorded this way. Never
-send a private Twin or a credential to a rented host. The `.json` beside the
-take records the release, GPU and settings; the `.log` is the simulator's log.
+A run costs money, so get the user's limit first. It records only scenes
+packaged in that build: a change that is not in a nightly yet cannot be recorded
+this way. The machine's owner can read everything on it, so never send a private
+Twin or an account key.
 
 ## Offscreen mode: what to know
 
