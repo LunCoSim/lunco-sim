@@ -5,7 +5,7 @@
 //! <chart id="moisture-chart" tag:ui_chart="moisture" />
 //! ```
 //!
-//! The surface's manifest declares the chart `moisture`: one to four series,
+//! The surface's manifest declares the chart `moisture`: up to eight series,
 //! each a prim path and signal path, a time window, an optional reference line
 //! and telemetry event names to mark. The chart asks
 //! [`lunco_exposure_core::ChartFeeds`] for the series; the application's
@@ -24,16 +24,23 @@
 //!
 //! A series whose prim or signal is missing raises a `binding-source-missing`
 //! diagnostic, and one whose unit differs from the chart's first series a
-//! `value-dropped` diagnostic; neither is drawn.
+//! `value-dropped` diagnostic; neither is drawn, and its legend entry has the
+//! class `undrawn`. `chart_control` holds zoom, pan, the cursor and dropped
+//! signals.
 
+use super::chart_control::*;
 use super::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
-use lunco_exposure_core::{CHART_MAX_POINTS, ChartFeeds, ChartSeriesRequest};
+use lunco_exposure_core::{
+    CHART_MAX_POINTS, ChartFeeds, ChartSeries, ChartSeriesRequest, ChartSpan,
+};
 use std::collections::BTreeSet;
 
-const MAX_SERIES: usize = 4;
+/// The points of all series fill a 32 KiB uniform; graphics devices guarantee
+/// 64 KiB on desktop.
+pub(super) const MAX_SERIES: usize = 8;
 const MAX_MARKERS_DRAWN: usize = 16;
 const SHADER: &str = "shaders/runtime_ui_chart.wesl";
 const COLOR_NAMES: [&str; 6] = ["accent", "ok", "caution", "danger", "text", "muted"];
@@ -45,7 +52,7 @@ struct ChartUniform {
     /// Series count, marker count, reference `y`, reference shown.
     header: Vec4,
     /// Points per series.
-    counts: Vec4,
+    counts: [Vec4; MAX_SERIES / 4],
     colors: [Vec4; MAX_SERIES],
     grid: Vec4,
     reference_color: Vec4,
@@ -59,7 +66,7 @@ impl Default for ChartUniform {
     fn default() -> Self {
         Self {
             header: Vec4::ZERO,
-            counts: Vec4::ZERO,
+            counts: [Vec4::ZERO; MAX_SERIES / 4],
             colors: [Vec4::ZERO; MAX_SERIES],
             grid: Vec4::ZERO,
             reference_color: Vec4::ZERO,
@@ -83,36 +90,43 @@ impl UiMaterial for ChartMaterial {
 }
 
 #[derive(Component)]
-struct ChartElement;
+pub(super) struct ChartElement;
 
 /// The nodes a chart owns once attached.
 #[derive(Component)]
-struct ChartParts {
+pub(super) struct ChartParts {
     legend: Entity,
-    plot: Entity,
+    pub(super) plot: Entity,
     axis_max: Entity,
     axis_min: Entity,
     span: Entity,
     material: Handle<ChartMaterial>,
-    /// The chart definition the legend was built for.
-    built_for: Option<RuntimeUiChartDefinition>,
+    /// The chart definition the legend was built for, with its added series
+    /// and which ones are drawn.
+    built_for: Option<(RuntimeUiChartDefinition, Vec<bool>)>,
+    /// The last data of the zoomed span of each series, shown until the feed
+    /// has read the present span.
+    zoomed: HashMap<(String, String), ChartSeries>,
 }
 
 /// What a chart currently shows, for `InspectRuntimeUiCharts`.
 #[derive(Component, Default, Clone, Debug)]
-struct ChartView {
-    surface: String,
-    chart: String,
-    unit: Option<String>,
+pub(super) struct ChartView {
+    pub(super) surface: String,
+    pub(super) chart: String,
+    pub(super) unit: Option<String>,
+    pub(super) time: ChartTime,
     range: Option<(f64, f64)>,
     markers: usize,
-    series: Vec<ChartSeriesView>,
+    pub(super) series: Vec<ChartSeriesView>,
     axis: [String; 3],
 }
 
 #[derive(Clone, Debug)]
-struct ChartSeriesView {
-    label: String,
+pub(super) struct ChartSeriesView {
+    pub(super) label: String,
+    pub(super) data: Vec<(f64, f64)>,
+    added: bool,
     points: usize,
     gaps: usize,
     last: Option<f64>,
@@ -129,9 +143,11 @@ pub struct InspectRuntimeUiCharts {
 /// Validate a surface's chart declarations.
 pub(super) fn validate_charts(
     surface: &str,
+    interactive: bool,
     charts: &[RuntimeUiChartDefinition],
 ) -> Result<(), String> {
     let mut ids = HashSet::new();
+    let mut axes = HashMap::new();
     for chart in charts {
         let at = format!("chart `{}` on `{surface}`", chart.id);
         if chart.id.trim().is_empty() || !ids.insert(chart.id.as_str()) {
@@ -142,8 +158,20 @@ pub(super) fn validate_charts(
                 "{at}: window_s must be a positive number of seconds"
             ));
         }
-        if chart.series.is_empty() || chart.series.len() > MAX_SERIES {
+        if (chart.series.is_empty() && !chart.accepts_signals) || chart.series.len() > MAX_SERIES {
             return Err(format!("{at}: a chart has 1 to {MAX_SERIES} series"));
+        }
+        if (chart.interactive || chart.accepts_signals) && !interactive {
+            return Err(format!(
+                "{at}: a chart that takes input needs an interactive surface"
+            ));
+        }
+        if let Some(axis) = &chart.time_axis
+            && *axes.entry(axis).or_insert(chart.window_s) != chart.window_s
+        {
+            return Err(format!(
+                "{at}: charts on the time axis `{axis}` need the same window_s"
+            ));
         }
         for series in &chart.series {
             if !series.prim.starts_with('/') {
@@ -189,11 +217,17 @@ pub(super) fn validate_charts(
     Ok(())
 }
 
-fn request(series: &RuntimeUiChartSeriesDefinition) -> ChartSeriesRequest {
+fn request(series: &RuntimeUiChartSeriesDefinition, span: ChartSpan) -> ChartSeriesRequest {
     ChartSeriesRequest {
         prim: series.prim.clone(),
         signal: series.signal.clone(),
+        span,
     }
+}
+
+/// The span a chart shows until the user zooms.
+fn live(chart: &RuntimeUiChartDefinition) -> ChartSpan {
+    ChartSpan::new(chart.window_s, None)
 }
 
 fn series_subject(
@@ -203,7 +237,7 @@ fn series_subject(
     format!("chart:{}:{}", chart.id, series.label)
 }
 
-fn charts_of(
+pub(super) fn charts_of(
     manifest: Option<&RuntimeUiManifest>,
 ) -> impl Iterator<Item = (&RuntimeUiSurfaceDefinition, &RuntimeUiChartDefinition)> {
     manifest
@@ -216,6 +250,7 @@ fn charts_of(
 /// cannot be drawn once the scene has settled.
 fn sync_chart_requests(
     manifest_state: Res<RuntimeUiManifestState>,
+    axes: Res<ChartAxes>,
     feeds: Option<ResMut<ChartFeeds>>,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut settlement: diagnostics::SceneSettlement,
@@ -228,37 +263,40 @@ fn sync_chart_requests(
     let settled = settlement.settled();
     let settled_changed = std::mem::replace(&mut *was_settled, settled) != settled;
     let manifest = manifest_state.manifest();
-    if manifest_state.is_changed() {
-        let mut requests = BTreeMap::<ChartSeriesRequest, f64>::new();
+    let changed = manifest_state.is_changed() || axes.is_changed();
+    if changed {
+        let mut requests = BTreeSet::new();
         let mut markers = BTreeSet::new();
-        for (_, chart) in charts_of(manifest) {
-            for series in &chart.series {
-                let window = requests.entry(request(series)).or_insert(0.0);
-                *window = window.max(chart.window_s);
+        for (surface, chart) in charts_of(manifest) {
+            for series in axes.series(&surface.id, chart) {
+                requests.insert(request(series, live(chart)));
+                if let Some(span) = axes.zoom(&surface.id, chart) {
+                    requests.insert(request(series, span));
+                }
             }
             markers.extend(chart.markers.iter().cloned());
         }
         feeds.set_requests(requests, markers);
     }
-    if !settled && !manifest_state.is_changed() {
+    if !settled && !changed {
         // Until the scene settles, keep what was known.
         return;
     }
-    if !(manifest_state.is_changed() || settled_changed || feeds.is_changed()) {
+    if !(changed || settled_changed || feeds.is_changed()) {
         return;
     }
     let mut current = BTreeSet::new();
     if settled {
         for (surface, chart) in charts_of(manifest) {
-            let unit = chart.series.iter().find_map(|series| {
+            let unit = axes.series(&surface.id, chart).find_map(|series| {
                 feeds
                     .series
-                    .get(&request(series))
+                    .get(&request(series, live(chart)))
                     .map(|data| data.unit.clone())
             });
-            for series in &chart.series {
+            for series in axes.series(&surface.id, chart) {
                 let subject = series_subject(chart, series);
-                let request = request(series);
+                let request = request(series, live(chart));
                 let (kind, reason) = if let Some(reason) = feeds.missing.get(&request) {
                     (
                         RuntimeUiDiagnosticKind::BindingSourceMissing,
@@ -378,6 +416,7 @@ fn attach_charts(
                 span,
                 material,
                 built_for: None,
+                zoomed: HashMap::new(),
             },
             ChartView::default(),
         ));
@@ -389,7 +428,7 @@ fn linear(color: egui::Color32) -> Vec4 {
     Vec4::new(color.red, color.green, color.blue, color.alpha)
 }
 
-fn theme_color(theme: &lunco_theme::Theme, name: &str) -> egui::Color32 {
+pub(super) fn theme_color(theme: &lunco_theme::Theme, name: &str) -> egui::Color32 {
     let tokens = &theme.tokens;
     match name {
         "ok" => tokens.success,
@@ -401,11 +440,25 @@ fn theme_color(theme: &lunco_theme::Theme, name: &str) -> egui::Color32 {
     }
 }
 
-fn series_color(series: &RuntimeUiChartSeriesDefinition, index: usize) -> &str {
-    series
-        .color
-        .as_deref()
-        .unwrap_or(["accent", "ok", "caution", "danger"][index % MAX_SERIES])
+fn series_color(
+    theme: &lunco_theme::Theme,
+    series: &RuntimeUiChartSeriesDefinition,
+    index: usize,
+) -> egui::Color32 {
+    const FIRST: [&str; 4] = ["accent", "ok", "caution", "danger"];
+    if let Some(name) = series.color.as_deref().or(FIRST.get(index).copied()) {
+        return theme_color(theme, name);
+    }
+    // The plot palette, without the colours the first series already have.
+    let taken = FIRST.map(|name| theme_color(theme, name));
+    let mut free = theme
+        .plot
+        .series
+        .iter()
+        .filter(|color| !taken.contains(color));
+    *free
+        .nth(index - FIRST.len())
+        .unwrap_or(&theme.plot.series_invalid)
 }
 
 /// Three significant figures, without a trailing exponent for ordinary values.
@@ -439,7 +492,7 @@ fn format_span(seconds: f64) -> String {
     }
 }
 
-fn with_unit(value: f64, unit: Option<&str>) -> String {
+pub(super) fn with_unit(value: f64, unit: Option<&str>) -> String {
     match unit.filter(|unit| !unit.is_empty() && *unit != "1") {
         Some(unit) => format!("{} {unit}", format_value(value)),
         None => format_value(value),
@@ -475,10 +528,25 @@ fn axis_range(
     (low < high).then_some((low, high))
 }
 
+/// The values a line shows in a span; those next to it when it has none inside.
+fn visible_values(line: &[(f64, f64)], start: f64, end: f64) -> Vec<f64> {
+    let inside: Vec<f64> = line
+        .iter()
+        .filter(|(time, _)| *time >= start && *time <= end)
+        .map(|(_, value)| *value)
+        .collect();
+    if inside.is_empty() {
+        line.iter().map(|(_, value)| *value).collect()
+    } else {
+        inside
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_charts(
     mut commands: Commands,
     manifest_state: Res<RuntimeUiManifestState>,
+    axes: Res<ChartAxes>,
     feeds: Option<Res<ChartFeeds>>,
     theme: Option<Res<lunco_theme::Theme>>,
     mut materials: ResMut<Assets<ChartMaterial>>,
@@ -495,6 +563,7 @@ fn draw_charts(
     let fresh = charts.iter_mut().any(|(_, _, parts, _)| parts.is_added());
     if *seen == Some(feeds.data_revision)
         && !manifest_state.is_changed()
+        && !axes.is_changed()
         && !theme_changed
         && !fresh
     {
@@ -510,6 +579,21 @@ fn draw_charts(
         }
     };
     let manifest = manifest_state.manifest();
+    // Charts on one time axis end at the newest sample of any of them.
+    let mut histories = HashMap::<AxisKey, (f64, f64)>::new();
+    for (surface, chart) in charts_of(manifest) {
+        let data: Vec<_> = axes
+            .series(&surface.id, chart)
+            .filter_map(|series| feeds.series.get(&request(series, live(chart))))
+            .collect();
+        for data in data.iter().filter(|other| other.unit == data[0].unit) {
+            let history = histories
+                .entry(axis_key(&surface.id, chart))
+                .or_insert((f64::INFINITY, f64::NEG_INFINITY));
+            history.0 = history.0.min(data.history.0);
+            history.1 = history.1.max(data.history.1);
+        }
+    }
     for (entity, tags, mut parts, mut view) in &mut charts {
         let Some(id) = tags.tags().get("ui_chart") else {
             continue;
@@ -531,37 +615,17 @@ fn draw_charts(
             continue;
         };
 
-        if parts.built_for.as_ref() != Some(&chart) || theme_changed {
-            commands.entity(parts.legend).despawn_children();
-            for (index, series) in chart.series.iter().enumerate() {
-                let color = theme_color(theme, series_color(series, index));
-                commands.spawn((
-                    Node::default(),
-                    Text::new(series.label.clone()),
-                    TextColor(Color::srgba_u8(color.r(), color.g(), color.b(), color.a())),
-                    ClassList::new("chart-series"),
-                    Pickable::IGNORE,
-                    ChildOf(parts.legend),
-                ));
-            }
-            if let Some(reference) = &chart.reference {
-                let color = theme.tokens.warning;
-                commands.spawn((
-                    Node::default(),
-                    Text::new(format!("- - {}", reference.label)),
-                    TextColor(Color::srgba_u8(color.r(), color.g(), color.b(), color.a())),
-                    ClassList::new("chart-reference"),
-                    Pickable::IGNORE,
-                    ChildOf(parts.legend),
-                ));
-            }
-            parts.built_for = Some(chart.clone());
+        let authored = chart.series.len();
+        let mut shown = chart.clone();
+        shown.series = axes.series(&surface.layout_id, &chart).cloned().collect();
+        let zoom = axes.zoom(&surface.layout_id, &chart);
+        if zoom.is_none() {
+            parts.zoomed.clear();
         }
-
-        let data: Vec<_> = chart
+        let data: Vec<_> = shown
             .series
             .iter()
-            .map(|series| feeds.series.get(&request(series)))
+            .map(|series| feeds.series.get(&request(series, live(&chart))))
             .collect();
         let unit = data
             .iter()
@@ -573,30 +637,72 @@ fn draw_charts(
             .iter()
             .map(|data| data.is_some_and(|data| data.unit == unit))
             .collect();
-        let end = data
+        let built = (shown.clone(), drawn.clone());
+        if parts.built_for.as_ref() != Some(&built) || theme_changed {
+            commands.entity(parts.legend).despawn_children();
+            for (index, series) in shown.series.iter().enumerate() {
+                spawn_legend_entry(
+                    &mut commands,
+                    parts.legend,
+                    (index >= authored).then(|| (surface.layout_id.clone(), chart.id.clone())),
+                    series,
+                    bevy_color(series_color(theme, series, index)),
+                    drawn[index],
+                );
+            }
+            if let Some(reference) = &chart.reference {
+                commands.spawn((
+                    Node::default(),
+                    Text::new(format!("- - {}", reference.label)),
+                    TextColor(bevy_color(theme.tokens.warning)),
+                    ClassList::new("chart-reference"),
+                    Pickable::IGNORE,
+                    ChildOf(parts.legend),
+                ));
+            }
+            let colors = (0..shown.series.len())
+                .map(|index| bevy_color(series_color(theme, &shown.series[index], index)))
+                .collect::<Vec<_>>();
+            equip_chart(&mut commands, entity, parts.plot, &chart, &colors, theme);
+            parts.built_for = Some(built);
+        }
+
+        let history = histories
+            .get(&axis_key(&surface.layout_id, &chart))
+            .copied()
+            .filter(|_| drawn.contains(&true));
+        let window = zoom.map_or(chart.window_s, ChartSpan::window);
+        let end = zoom
+            .and_then(ChartSpan::end)
+            .or(history.map(|history| history.1))
+            .unwrap_or(f64::NEG_INFINITY);
+        let start = end - window;
+        // A zoomed chart draws the samples next to its span too, so that its
+        // lines reach the edges.
+        let lines: Vec<Vec<(f64, f64)>> = shown
+            .series
             .iter()
-            .zip(&drawn)
-            .filter(|(_, drawn)| **drawn)
-            .filter_map(|(data, _)| {
-                data.and_then(|data| data.points.last())
-                    .map(|(time, _)| *time)
+            .enumerate()
+            .map(|(index, series)| {
+                let Some(live) = data[index].filter(|_| drawn[index]) else {
+                    return Vec::new();
+                };
+                let Some(zoom) = zoom else {
+                    let inside = live.points.iter().filter(|(time, _)| *time >= start);
+                    return inside.copied().collect();
+                };
+                let key = (series.prim.clone(), series.signal.clone());
+                if let Some(data) = feeds.series.get(&request(series, zoom)) {
+                    parts.zoomed.insert(key.clone(), data.clone());
+                }
+                parts.zoomed.get(&key).unwrap_or(live).points.to_vec()
             })
-            .fold(f64::NEG_INFINITY, f64::max);
-        let start = end - chart.window_s;
-        let visible = |data: &lunco_exposure_core::ChartSeries| {
-            data.points
-                .iter()
-                .copied()
-                .filter(move |(time, _)| *time >= start)
-                .collect::<Vec<_>>()
-        };
+            .collect();
         let range = axis_range(
             &chart,
-            data.iter()
-                .zip(&drawn)
-                .filter(|(_, drawn)| **drawn)
-                .flat_map(|(data, _)| data.map(visible).unwrap_or_default())
-                .map(|(_, value)| value)
+            lines
+                .iter()
+                .flat_map(|line| visible_values(line, start, end))
                 .filter(|value| value.is_finite()),
         );
 
@@ -609,19 +715,18 @@ fn draw_charts(
         let mut marker = linear(tokens.text_subdued);
         marker.w *= 0.7;
         uniform.marker_color = marker;
-        let mut series_views = Vec::with_capacity(chart.series.len());
+        let mut series_views = Vec::with_capacity(shown.series.len());
         let mut slot = 0;
-        for (index, series) in chart.series.iter().enumerate() {
-            let points = data[index]
-                .filter(|_| drawn[index])
-                .map(visible)
-                .unwrap_or_default();
+        for (index, series) in shown.series.iter().enumerate() {
+            let points = &lines[index];
             let gaps = points
                 .iter()
                 .filter(|(_, value)| !value.is_finite())
                 .count();
             series_views.push(ChartSeriesView {
                 label: series.label.clone(),
+                data: points.clone(),
+                added: index >= authored,
                 points: points.len(),
                 gaps,
                 last: points
@@ -634,14 +739,14 @@ fn draw_charts(
             let Some((low, high)) = range.filter(|_| drawn[index] && !points.is_empty()) else {
                 continue;
             };
-            uniform.colors[slot] = linear(theme_color(theme, series_color(series, index)));
+            uniform.colors[slot] = linear(series_color(theme, series, index));
             let base = slot * CHART_MAX_POINTS;
             let mut count = 0;
             let mut push = |time: f64, value: f64| {
                 if count == CHART_MAX_POINTS {
                     return;
                 }
-                let x = ((time - start) / chart.window_s) as f32;
+                let x = ((time - start) / window) as f32;
                 let valid = value.is_finite();
                 let y = if valid {
                     ((value - low) / (high - low)) as f32
@@ -651,17 +756,19 @@ fn draw_charts(
                 uniform.points[base + count] = Vec4::new(x, y, if valid { 1.0 } else { 0.0 }, 0.0);
                 count += 1;
             };
-            for &(time, value) in &points {
+            for &(time, value) in points {
                 push(time, value);
             }
             // The newest value holds until the chart's newest time.
+            let newest = data[index].map_or(f64::INFINITY, |data| data.history.1);
             if let Some(&(time, value)) = points.last()
                 && time < end
+                && time >= newest
                 && value.is_finite()
             {
                 push(end, value);
             }
-            uniform.counts[slot] = count as f32;
+            uniform.counts[slot / 4][slot % 4] = count as f32;
             slot += 1;
         }
         uniform.header.x = slot as f32;
@@ -677,7 +784,7 @@ fn draw_charts(
             .take(MAX_MARKERS_DRAWN)
             .enumerate()
         {
-            uniform.markers[index / 4][index % 4] = ((time - start) / chart.window_s) as f32;
+            uniform.markers[index / 4][index % 4] = ((time - start) / window) as f32;
         }
         uniform.header.y = marker_times.len().min(MAX_MARKERS_DRAWN) as f32;
         if let (Some(reference), Some((low, high))) = (&chart.reference, range) {
@@ -688,17 +795,21 @@ fn draw_charts(
             material.chart = uniform;
         }
 
+        let span = match zoom.and_then(ChartSpan::end) {
+            Some(_) => format!(
+                "{} to {}",
+                format_time(start, window),
+                format_time(end, window)
+            ),
+            None => format!("last {}", format_span(window)),
+        };
         let axis = match range {
             Some((low, high)) => [
                 with_unit(high, unit.as_deref()),
                 with_unit(low, unit.as_deref()),
-                format!("last {}", format_span(chart.window_s)),
+                span,
             ],
-            None => [
-                "".to_owned(),
-                "".to_owned(),
-                format!("last {}", format_span(chart.window_s)),
-            ],
+            None => [String::new(), String::new(), span],
         };
         for (node, text) in [parts.axis_max, parts.axis_min, parts.span]
             .into_iter()
@@ -714,6 +825,14 @@ fn draw_charts(
             surface: surface.layout_id.clone(),
             chart: chart.id.clone(),
             unit,
+            time: ChartTime {
+                axis: Some(axis_key(&surface.layout_id, &chart)),
+                base: chart.window_s,
+                window,
+                end,
+                live: zoom.is_none_or(|zoom| zoom.end().is_none()),
+                history,
+            },
             range,
             markers: marker_times.len(),
             series: series_views,
@@ -725,12 +844,13 @@ fn draw_charts(
 #[lunco_core::on_command(InspectRuntimeUiCharts)]
 fn on_inspect_runtime_ui_charts(
     trigger: On<InspectRuntimeUiCharts>,
-    charts: Query<(&ChartView, &ChartParts)>,
+    charts: Query<(&ChartView, &ChartParts, Option<&ChartReadout>)>,
     nodes: Query<&ComputedNode>,
+    texts: Query<&Text>,
 ) -> Result<Ack, String> {
     let wanted = &trigger.event().surface;
     let mut rows: Vec<HookValue> = Vec::new();
-    for (view, parts) in &charts {
+    for (view, parts, readout) in &charts {
         if view.chart.is_empty() || (!wanted.is_empty() && view.surface != *wanted) {
             continue;
         }
@@ -766,6 +886,26 @@ fn on_inspect_runtime_ui_charts(
             ),
             ("plot_size", plot.unwrap_or(HookValue::Unit)),
             (
+                "span",
+                view.time.history.map_or(HookValue::Unit, |_| {
+                    HookValue::Array(vec![
+                        HookValue::Float(view.time.end - view.time.window),
+                        HookValue::Float(view.time.end),
+                    ])
+                }),
+            ),
+            ("live", HookValue::Bool(view.time.live)),
+            (
+                "cursor",
+                HookValue::Array(
+                    readout
+                        .into_iter()
+                        .flat_map(|readout| readout.shown_texts(&texts))
+                        .map(HookValue::str)
+                        .collect(),
+                ),
+            ),
+            (
                 "series",
                 HookValue::Array(
                     view.series
@@ -780,6 +920,7 @@ fn on_inspect_runtime_ui_charts(
                                     series.last.map_or(HookValue::Unit, HookValue::Float),
                                 ),
                                 ("drawn", HookValue::Bool(series.drawn)),
+                                ("added", HookValue::Bool(series.added)),
                             ])
                         })
                         .collect(),
@@ -825,6 +966,7 @@ pub(super) fn install(app: &mut App) {
             draw_charts.after(attach_charts),
         ),
     );
+    chart_control::install(app, draw_charts);
 }
 
 #[cfg(test)]
@@ -840,24 +982,45 @@ mod tests {
         let good = chart(
             r#"{"id":"c","window_s":10,"series":[{"prim":"/A","signal":"position.y","label":"Height"}]}"#,
         );
-        assert!(validate_charts("s", &[good.clone()]).is_ok());
+        assert!(validate_charts("s", false, &[good.clone()]).is_ok());
         let mut bad = good.clone();
         bad.window_s = 0.0;
-        assert!(validate_charts("s", &[bad]).is_err());
+        assert!(validate_charts("s", false, &[bad]).is_err());
         let mut bad = good.clone();
         bad.series[0].prim = "A".into();
-        assert!(validate_charts("s", &[bad]).is_err());
+        assert!(validate_charts("s", false, &[bad]).is_err());
         let mut bad = good.clone();
         bad.series[0].color = Some("pink".into());
-        assert!(validate_charts("s", &[bad]).is_err());
+        assert!(validate_charts("s", false, &[bad]).is_err());
         let mut bad = good.clone();
         bad.y_min = Some(2.0);
         bad.y_max = Some(1.0);
-        assert!(validate_charts("s", &[bad]).is_err());
+        assert!(validate_charts("s", false, &[bad]).is_err());
         assert!(
-            validate_charts("s", &[good.clone(), good]).is_err(),
+            validate_charts("s", false, &[good.clone(), good.clone()]).is_err(),
             "ids are unique"
         );
+        let mut zoomable = good.clone();
+        zoomable.interactive = true;
+        assert!(validate_charts("s", false, &[zoomable.clone()]).is_err());
+        assert!(validate_charts("s", true, &[zoomable]).is_ok());
+        let mut full = good.clone();
+        full.series = vec![good.series[0].clone(); MAX_SERIES];
+        assert!(validate_charts("s", false, &[full.clone()]).is_ok());
+        full.series.push(good.series[0].clone());
+        assert!(validate_charts("s", false, &[full]).is_err());
+        let mut empty = good.clone();
+        empty.series.clear();
+        assert!(validate_charts("s", true, &[empty.clone()]).is_err());
+        empty.accepts_signals = true;
+        assert!(validate_charts("s", true, &[empty]).is_ok());
+        let mut first = good.clone();
+        first.time_axis = Some("t".into());
+        let mut second = first.clone();
+        second.id = "d".into();
+        assert!(validate_charts("s", false, &[first.clone(), second.clone()]).is_ok());
+        second.window_s = 5.0;
+        assert!(validate_charts("s", false, &[first, second]).is_err());
     }
 
     #[test]

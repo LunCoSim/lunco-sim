@@ -59,6 +59,7 @@ enum Role {
     Slider,
     Menu,
     Color,
+    Chart,
     Input,
     Text,
     Node,
@@ -73,6 +74,7 @@ impl Role {
             Self::Slider => "slider",
             Self::Menu => "menu",
             Self::Color => "color",
+            Self::Chart => "chart",
             Self::Input => "input",
             Self::Text => "text",
             Self::Node => "node",
@@ -177,8 +179,11 @@ impl ProbeView<'_, '_> {
                         controls::ControlKind::Checkbox => Role::Checkbox,
                         controls::ControlKind::Slider => Role::Slider,
                         controls::ControlKind::Menu => Role::Menu,
-                        controls::ControlKind::MenuItem => Role::Button,
+                        controls::ControlKind::MenuItem | controls::ControlKind::Button => {
+                            Role::Button
+                        }
                         controls::ControlKind::Color => Role::Color,
+                        controls::ControlKind::Chart => Role::Chart,
                     }
                 } else if editable.is_some() {
                     Role::Input

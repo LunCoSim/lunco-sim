@@ -164,7 +164,11 @@ window, optional reference line, event markers and axis limits) and place
 size, plus `chart-legend`, `chart-series` and `chart-axis`. The plot is drawn on
 the GPU and resizes with its node. See "Charts" in
 `docs/architecture/runtime-authored-ui.md`;
-`assets/scenarios/tests/runtime_ui_chart.rhai` is the reference test.
+`assets/scenarios/tests/runtime_ui_chart.rhai` is the reference test. For zoom,
+pan and a cursor set `"interactive": true`; to compare signals in several charts
+give them the same `"time_axis"`; to let the user add signals set
+`"accepts_signals": true` and give the draggable elements `tag:ui_signal_prim`
+and `tag:ui_signal`. `runtime_ui_chart_explore.rhai` tests these.
 
 Tables replace flat per-cell fields (`s0..s10`): declare the table over a data
 source in the manifest (columns with field, header, width, alignment; the empty

@@ -17,6 +17,6 @@ pub mod held;
 pub use held::{HeldProperties, HeldValues};
 pub mod chart_feed;
 pub use chart_feed::{
-    CHART_MAX_MARKERS, CHART_MAX_POINTS, ChartFeeds, ChartSeries, ChartSeriesRequest,
+    CHART_MAX_MARKERS, CHART_MAX_POINTS, ChartFeeds, ChartSeries, ChartSeriesRequest, ChartSpan,
     decimate_chart_samples,
 };

@@ -5,8 +5,9 @@
 //! window in its manifest. It cannot read the signal registry, so it records
 //! one [`ChartSeriesRequest`] per series in [`ChartFeeds`]. The feeder resolves
 //! the prim in the active scene, takes the signal's history off the UI thread,
-//! keeps the last `window_s` seconds and reduces it to at most
-//! [`CHART_MAX_POINTS`] points that keep each bucket's extremes. A non-finite
+//! keeps the requested [`ChartSpan`] and reduces it to at most
+//! [`CHART_MAX_POINTS`] points that keep each bucket's extremes. A chart that is
+//! zoomed asks for its own span, so its points have the detail of that span. A non-finite
 //! sample is kept as a NaN point: a gap the chart does not bridge. A request it
 //! cannot satisfy is recorded in [`ChartFeeds::missing`] with the reason.
 //!
@@ -23,6 +24,32 @@ pub const CHART_MAX_POINTS: usize = 256;
 /// Most marker times kept per event name.
 pub const CHART_MAX_MARKERS: usize = 64;
 
+/// The stretch of simulation time a chart shows, in whole microseconds so that
+/// it can be a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ChartSpan {
+    window_us: u64,
+    end_us: Option<i64>,
+}
+
+impl ChartSpan {
+    /// The last `window` seconds before `end`, or before the newest sample.
+    pub fn new(window: f64, end: Option<f64>) -> Self {
+        Self {
+            window_us: (window * 1e6).round() as u64,
+            end_us: end.map(|end| (end * 1e6).round() as i64),
+        }
+    }
+
+    pub fn window(self) -> f64 {
+        self.window_us as f64 / 1e6
+    }
+
+    pub fn end(self) -> Option<f64> {
+        self.end_us.map(|end| end as f64 / 1e6)
+    }
+}
+
 /// One signal history to publish.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ChartSeriesRequest {
@@ -30,21 +57,24 @@ pub struct ChartSeriesRequest {
     pub prim: String,
     /// Signal path, as `ListTelemetryChannels` names it.
     pub signal: String,
+    pub span: ChartSpan,
 }
 
 /// A published series: `(time, value)` in seconds of simulation time, oldest
-/// first. A NaN value is a gap.
+/// first. A NaN value is a gap. The samples next to the requested span are
+/// included, so a line reaches both of its edges.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartSeries {
     pub unit: Option<String>,
+    /// Times of the oldest and the newest sample recorded.
+    pub history: (f64, f64),
     pub points: Arc<[(f64, f64)]>,
 }
 
 /// Requested chart series, their published data and the ones that are missing.
 #[derive(Resource, Debug, Default)]
 pub struct ChartFeeds {
-    /// Each requested series with the longest window asked for it.
-    requests: BTreeMap<ChartSeriesRequest, f64>,
+    requests: BTreeSet<ChartSeriesRequest>,
     /// Requested marker event names.
     marker_names: BTreeSet<String>,
     revision: u64,
@@ -62,16 +92,14 @@ impl ChartFeeds {
     /// Replace the requests. Returns whether they changed.
     pub fn set_requests(
         &mut self,
-        requests: BTreeMap<ChartSeriesRequest, f64>,
+        requests: BTreeSet<ChartSeriesRequest>,
         marker_names: BTreeSet<String>,
     ) -> bool {
         if self.requests == requests && self.marker_names == marker_names {
             return false;
         }
-        self.series
-            .retain(|request, _| requests.contains_key(request));
-        self.missing
-            .retain(|request, _| requests.contains_key(request));
+        self.series.retain(|request, _| requests.contains(request));
+        self.missing.retain(|request, _| requests.contains(request));
         self.markers.retain(|name, _| marker_names.contains(name));
         self.requests = requests;
         self.marker_names = marker_names;
@@ -80,7 +108,7 @@ impl ChartFeeds {
         true
     }
 
-    pub fn requests(&self) -> &BTreeMap<ChartSeriesRequest, f64> {
+    pub fn requests(&self) -> &BTreeSet<ChartSeriesRequest> {
         &self.requests
     }
 
@@ -119,26 +147,41 @@ impl ChartFeeds {
     }
 }
 
-/// Keep the samples of the last `window` seconds before the newest one and
-/// reduce them to at most [`CHART_MAX_POINTS`] points: each of
-/// `CHART_MAX_POINTS / 2` equal time buckets keeps its lowest and highest
-/// sample in time order. A non-finite sample becomes a NaN gap point.
-pub fn decimate_chart_samples(samples: &[(f64, f64)], window: f64) -> Vec<(f64, f64)> {
-    let Some(&(end, _)) = samples.last() else {
+/// Keep the samples of `span` with the one next to it on each side, and reduce
+/// them to at most [`CHART_MAX_POINTS`] points: each of equal time buckets keeps
+/// its lowest and highest sample in time order. A non-finite sample becomes a
+/// NaN gap point.
+pub fn decimate_chart_samples(samples: &[(f64, f64)], span: ChartSpan) -> Vec<(f64, f64)> {
+    let Some(&(newest, _)) = samples.last() else {
         return Vec::new();
     };
-    let start = end - window;
+    let end = span.end().unwrap_or(newest);
+    let start = end - span.window();
     let first = samples.partition_point(|(time, _)| *time < start);
-    let visible = &samples[first..];
-    if visible.len() <= CHART_MAX_POINTS {
+    let last = samples.partition_point(|(time, _)| *time <= end).max(first);
+    let point =
+        |&(time, value): &(f64, f64)| (time, if value.is_finite() { value } else { f64::NAN });
+    let before = samples[..first].last().map(point);
+    let after = samples.get(last).map(point);
+    let inside = reduce(
+        &samples[first..last],
+        start,
+        span.window(),
+        CHART_MAX_POINTS - 2,
+    );
+    before.into_iter().chain(inside).chain(after).collect()
+}
+
+fn reduce(visible: &[(f64, f64)], start: f64, window: f64, most: usize) -> Vec<(f64, f64)> {
+    if visible.len() <= most {
         return visible
             .iter()
             .map(|&(time, value)| (time, if value.is_finite() { value } else { f64::NAN }))
             .collect();
     }
-    let buckets = CHART_MAX_POINTS / 2;
+    let buckets = most / 2;
     let width = window / buckets as f64;
-    let mut points = Vec::with_capacity(CHART_MAX_POINTS);
+    let mut points = Vec::with_capacity(most);
     let mut index = 0;
     for bucket in 0..buckets {
         let bucket_end = if bucket + 1 == buckets {
@@ -169,7 +212,7 @@ pub fn decimate_chart_samples(samples: &[(f64, f64)], window: f64) -> Vec<(f64, 
             kept.push((time, f64::NAN));
         }
         kept.sort_by(|a, b| a.0.total_cmp(&b.0));
-        points.extend(kept.into_iter().take(CHART_MAX_POINTS - points.len()));
+        points.extend(kept.into_iter().take(most - points.len()));
     }
     points
 }
@@ -181,14 +224,24 @@ mod tests {
     #[test]
     fn short_histories_pass_through_and_keep_gaps() {
         let samples = [(0.0, 1.0), (1.0, f64::NAN), (2.0, 3.0), (3.0, 4.0)];
-        let points = decimate_chart_samples(&samples, 2.5);
+        let points = decimate_chart_samples(&samples, ChartSpan::new(2.5, None));
         assert_eq!(
             points.len(),
-            3,
-            "the window starts 2.5 s before the newest sample"
+            4,
+            "2.5 s before the newest sample, and the sample next to them"
         );
-        assert!(points[0].1.is_nan(), "a non-finite sample stays a gap");
-        assert_eq!(points[2], (3.0, 4.0));
+        assert!(points[1].1.is_nan(), "a non-finite sample stays a gap");
+        assert_eq!(points[3], (3.0, 4.0));
+    }
+
+    #[test]
+    fn a_past_span_keeps_its_own_detail_and_its_neighbours() {
+        let samples: Vec<(f64, f64)> = (0..10_000).map(|i| (i as f64 * 0.01, i as f64)).collect();
+        let points = decimate_chart_samples(&samples, ChartSpan::new(1.0, Some(50.0)));
+        assert_eq!(points.len(), 103, "every sample of the second is kept");
+        assert!(points[0].0 < 49.0 && points[102].0 > 50.0);
+        let between = decimate_chart_samples(&samples, ChartSpan::new(0.001, Some(50.005)));
+        assert_eq!(between.len(), 2, "a span between two samples keeps both");
     }
 
     #[test]
@@ -199,7 +252,7 @@ mod tests {
                 (time, if i == 5_000 { 9.0 } else { (time).sin() })
             })
             .collect();
-        let points = decimate_chart_samples(&samples, 100.0);
+        let points = decimate_chart_samples(&samples, ChartSpan::new(100.0, None));
         assert!(points.len() <= CHART_MAX_POINTS);
         assert!(
             points.iter().any(|&(_, value)| value == 9.0),
@@ -214,7 +267,7 @@ mod tests {
     #[test]
     fn markers_are_kept_only_when_requested_and_bounded() {
         let mut feeds = ChartFeeds::default();
-        feeds.set_requests(BTreeMap::new(), BTreeSet::from(["IRRIGATE".to_owned()]));
+        feeds.set_requests(BTreeSet::new(), BTreeSet::from(["IRRIGATE".to_owned()]));
         feeds.record_marker("OTHER", 1.0);
         for i in 0..(CHART_MAX_MARKERS + 3) {
             feeds.record_marker("IRRIGATE", i as f64);

@@ -1311,6 +1311,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `id` | `String` |  Surface id from InspectRuntimeHuds. |
 | `visible` | `Option < bool >` |  True or false overrides the authored visibility setting; omission resets to automatic. |
 
+#### `SetRuntimeUiChartSignals`
+
+ Replace the series that were added to a chart with `accepts_signals`. Each
+ row has a `prim`, a `signal` and optionally a `label`.
+
+- *defined in:* `crates/lunco-ui/src/chart_control.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `chart` | `String` |   |
+| `signals` | `Vec < BTreeMap < String, String > >` |   |
+
 #### `SetRuntimeUiDataSource`
 
  Publish keyed rows from the active Twin's presentation policy. A declared

@@ -13,6 +13,8 @@ pub(super) enum ControlKind {
     Slider,
     Menu,
     MenuItem,
+    Button,
+    Chart,
     Color,
 }
 

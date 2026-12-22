@@ -840,20 +840,43 @@ declares each chart under `charts`:
   "markers": [ "probe.mark" ], "y_min": 0 }
 ```
 
-A chart has one to four series, each a prim path and a recorded signal path
+A chart has up to eight series (the points of all of them fill one 32 KiB GPU
+uniform; for more signals use more charts on one time axis), each a prim path and a recorded signal path
 from the signal registry (`ListSignals`), and a window of simulation seconds
 ending at the newest sample. Series share the chart's unit. `color` names a
-theme colour (`accent`, `ok`, `caution`, `danger`, `text`, `muted`).
-`reference` draws a dashed horizontal line. `markers` names telemetry events
+theme colour (`accent`, `ok`, `caution`, `danger`, `text`, `muted`);
+series without one take the first four of those in order, then the theme's plot
+colours. `reference` draws a dashed horizontal line. `markers` names telemetry events
 (`emit(...)` in Rhai) that are drawn as vertical lines at their simulation time.
 `y_min`/`y_max` fix axis limits; omitted ones follow the visible data and the
 reference. A surface with a workspace declares no charts.
+
+Three options let the user work with a chart. The first two need an
+`interactive` surface:
+
+- `"interactive": true`: the wheel zooms the time axis at the pointer, a drag
+  moves it and a double click shows the authored window again. With the plot
+  focused, Up and Down zoom, Left and Right move and Home shows the newest
+  samples. A line follows the pointer, and the time and each series' nearest
+  sample are written in the plot. The value axis follows the visible data. The
+  view stays within the samples the signal registry still holds and
+  follows the newest sample again when it reaches it.
+- `"accepts_signals": true`: an element with `tag:ui_signal_prim`,
+  `tag:ui_signal` and optionally `tag:ui_signal_label` can be dragged onto the
+  chart. The added series has a legend entry that removes it when pressed. Such a
+  chart may start with no `series`. A full chart, or one that already shows the
+  signal, refuses it. `SetRuntimeUiChartSignals` replaces the added series.
+- `"time_axis": "name"`: charts of the surface that name the same axis share the
+  time span and the cursor. They need the same `window_s`.
+
+Zoom, cursor and added series last until the scene closes.
 
 The surface asks `ChartFeeds` (`lunco-exposure-core`) for the series. The
 application feeder (`lunco-luncosim-exposures`) resolves each prim in the
 mounted scene, snapshots its history when the requests, scene or recorded
 signals change (at most at the exposure cadence) and decimates it on the async
 compute pool to at most 256 points that keep each bucket's minimum and maximum.
+A zoomed chart asks for its own span, so it gets the detail of that span.
 The plot is one `MaterialNode` drawn by `assets/shaders/runtime_ui_chart.wesl`:
 lines, gaps for non-finite samples, a grid, the reference line and markers, so
 it resizes with its node and costs one draw call. The legend and the axis
@@ -863,10 +886,15 @@ and styles `chart-legend`, `chart-series`, `chart-reference`, `chart-plot` and
 `chart-axis` (`chart-axis-max`, `chart-axis-min`, `chart-axis-span`); series
 and the reference line colour their own legend entries. A series whose prim or signal is missing raises
 `binding-source-missing`, and one in another unit `value-dropped`; neither is
-drawn. `InspectRuntimeUiCharts` reports what each chart shows. The editor scene
+drawn, and its legend entry has the class `undrawn`. The interactive parts have
+the classes `chart-cursor`, `chart-readout`, `chart-readout-time`,
+`chart-readout-value` and `chart-signal-drag`; an added legend entry has
+`added`, and a chart with a signal held over it `drop-target` or `drop-refused`. `InspectRuntimeUiCharts` reports what each chart shows. The editor scene
 test `scenes/tests/runtime_ui_chart/runner.usda`
 (`assets/scenarios/tests/runtime_ui_chart.rhai`) checks a falling probe, the
-negative cases, resizing and the frame time with six charts.
+negative cases, resizing and the frame time with six charts;
+`runtime_ui_chart_explore` checks zoom, pan, the cursor, a shared axis and
+dropped signals with real input.
 
 ### Tables
 

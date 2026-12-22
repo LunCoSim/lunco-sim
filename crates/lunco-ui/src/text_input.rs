@@ -140,6 +140,7 @@ pub(crate) type RuntimeUiKeyOwner = Or<(
     With<bevy_ui_widgets::TextInput>,
     With<bevy_ui_widgets::MenuItem>,
     With<color::ColorArea>,
+    With<chart_control::ChartPlot>,
 )>;
 
 fn retained_ui_has_keys(

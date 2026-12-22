@@ -334,7 +334,8 @@ pub struct RuntimeUiChartDefinition {
     pub id: String,
     /// Seconds of simulation time shown, ending at the newest sample.
     pub window_s: f64,
-    /// One to four series; they share the chart's unit.
+    /// Up to eight series; they share the chart's unit.
+    #[serde(default)]
     pub series: Vec<RuntimeUiChartSeriesDefinition>,
     /// A horizontal line at a fixed value, in the series' unit.
     #[serde(default)]
@@ -347,6 +348,18 @@ pub struct RuntimeUiChartDefinition {
     pub y_min: Option<f64>,
     #[serde(default)]
     pub y_max: Option<f64>,
+    /// The user can zoom and pan through the history and read values at the
+    /// pointer.
+    #[serde(default)]
+    pub interactive: bool,
+    /// Signals can be dropped on the chart and removed again. Such a chart may
+    /// start without series.
+    #[serde(default)]
+    pub accepts_signals: bool,
+    /// Charts of a surface that name the same axis show the same time span and
+    /// cursor.
+    #[serde(default)]
+    pub time_axis: Option<String>,
 }
 
 /// One charted signal: the prim that records it and its signal path.
@@ -357,7 +370,8 @@ pub struct RuntimeUiChartSeriesDefinition {
     pub signal: String,
     pub label: String,
     /// Theme colour: `accent`, `ok`, `caution`, `danger`, `text` or `muted`.
-    /// Omitted, series take `accent`, `ok`, `caution` and `danger` in order.
+    /// Omitted, series take `accent`, `ok`, `caution` and `danger` in order,
+    /// then the theme's plot colours.
     #[serde(default)]
     pub color: Option<String>,
 }
@@ -938,7 +952,7 @@ impl RuntimeUiManifest {
                     ));
                 }
             }
-            chart::validate_charts(&surface.id, &surface.charts)?;
+            chart::validate_charts(&surface.id, surface.interactive, &surface.charts)?;
             table::validate_tables(surface)?;
             let mut dropdown_ids = HashSet::new();
             let mut dropdown_sources = HashSet::new();

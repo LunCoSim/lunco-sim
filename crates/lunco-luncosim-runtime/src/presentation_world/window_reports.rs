@@ -315,7 +315,7 @@ fn report_port_requests(
     });
 }
 
-type ChartRequests = (BTreeMap<ChartSeriesRequest, f64>, BTreeSet<String>);
+type ChartRequests = (BTreeSet<ChartSeriesRequest>, BTreeSet<String>);
 
 fn report_chart_requests(
     feeds: Res<ChartFeeds>,

@@ -27,6 +27,7 @@ mod actions;
 pub mod busy;
 mod capture;
 mod chart;
+mod chart_control;
 mod checkbox;
 mod choice;
 mod collections;
