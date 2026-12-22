@@ -108,6 +108,9 @@ def Xform "World"
 }
 "#;
 
+#[path = "../../lunco-usd-viewport-runtime/tests/support/quality.rs"]
+mod quality;
+
 fn app() -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
@@ -119,6 +122,9 @@ fn app() -> App {
         lunco_usd_bevy::UsdProjectionPlugin,
         lunco_usd_bevy::UsdVisualPlugin,
     ));
+    app.world_mut()
+        .resource_mut::<lunco_render::RenderingQualitySettings>()
+        .apply_profile(quality::preview_quality());
     app
 }
 
