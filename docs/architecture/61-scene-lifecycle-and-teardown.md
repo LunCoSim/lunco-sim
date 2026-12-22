@@ -169,6 +169,9 @@ that frame for the scene generation it follows; with no view on screen, or after
 a failed load, there is no frame to wait for. A run without a window starts at
 the structural edge. `SimulationProgress::is_preparing` leaves this hold out:
 the window draws the frame only once the simulation has prepared the scene.
+`scenes/tests/terrain_start_gate.usda` covers the terrain part of this contract on
+load and restart; `terrain_start_gate_failure.usda` covers terrain that fails to
+load.
 CPU mesh builds and other presentation streaming continue independently.
 `SCENE_VISUAL_SOURCE` reports geometry still pending after structural
 projection.
