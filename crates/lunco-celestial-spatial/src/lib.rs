@@ -413,12 +413,31 @@ impl Plugin for CelestialPlugin {
         app.add_systems(PostUpdate, link::check_link_state_structure);
         // `update_links` is a REGULAR (non-exclusive) system — it writes through
         // Commands and adds no extra command-flush sync point.
-        app.add_systems(Update, link::update_links.run_if(link::link_solve_due));
+        //
+        // Models and scripts read poses and links, so each step solves them at
+        // its own start. Updates may run several steps, or none.
+        app.init_resource::<pose::SolarPoseEpoch>();
+        app.add_systems(
+            FixedUpdate,
+            (
+                pose::update_solar_poses
+                    .run_if(pose::solar_poses_due.or_else(link::link_solve_due))
+                    .run_if(lunco_time::scene_time_ready),
+                link::update_links.run_if(link::link_solve_due),
+                wifi::update_wifi_links.run_if(wifi::wifi_links_due),
+            )
+                .chain()
+                .after(lunco_time::StepTimeSet)
+                .before(lunco_core::RuntimeCycleSet::Simulation),
+        );
         app.add_systems(
             Update,
-            wifi::update_wifi_links
-                .run_if(wifi::wifi_links_due)
-                .after(link::update_links),
+            (
+                link::update_links.run_if(link::link_solve_due),
+                wifi::update_wifi_links.run_if(wifi::wifi_links_due),
+            )
+                .chain()
+                .run_if(lunco_time::simulation_is_parked),
         );
         // Expose the working peer's range + verdict as PORTS, so an authored RF model
         // (`assets/models/LunCo/Comms/CommsLink.mo`) can turn metres into bits/s off an ordinary
@@ -465,7 +484,8 @@ impl Plugin for CelestialPlugin {
                     .after(placement::attach_site_scene_to_surface_grid)
                     .before(placement::place_celestial_bound_entities),
                 pose::update_solar_poses
-                    .run_if(cadence::tracked_needs_solve())
+                    .run_if(pose::solar_poses_due)
+                    .run_if(lunco_time::simulation_is_parked)
                     .after(placement::place_celestial_bound_entities)
                     .before(update_sun_light_system),
             )

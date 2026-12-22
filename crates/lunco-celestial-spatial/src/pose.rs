@@ -19,6 +19,11 @@ use big_space::prelude::{CellCoord, Grid};
 
 use lunco_time::CelestialTime;
 
+use crate::cadence::{
+    CelestialCadenceSettings, CelestialInputsRevision, CelestialMotionBound, CelestialSolvedEpoch,
+    needs_solve,
+};
+
 use lunco_celestial::CelestialBodyRegistry;
 use lunco_celestial::coords::ecliptic_to_bevy;
 use lunco_celestial::ephemeris::EphemerisResource;
@@ -187,10 +192,34 @@ fn placement_offset(
     Some(entity_pos.0 - placement_pos.0)
 }
 
+/// The epoch and inputs that [`SolarFramePose`]s were last solved for. Separate
+/// from the cadence of the drawn hierarchy, which follows updates, not steps.
+#[derive(Resource, Default)]
+pub(crate) struct SolarPoseEpoch(CelestialSolvedEpoch);
+
+/// Whether the poses are outside the celestial error budget.
+pub(crate) fn solar_poses_due(
+    celestial: Option<Res<CelestialTime>>,
+    scene_time: Option<Res<lunco_time::SceneTimeState>>,
+    solved: Res<SolarPoseEpoch>,
+    settings: Option<Res<CelestialCadenceSettings>>,
+    motion: Res<CelestialMotionBound>,
+    revision: Res<CelestialInputsRevision>,
+) -> bool {
+    needs_solve(
+        celestial.as_deref(),
+        scene_time.as_deref(),
+        &solved.0,
+        settings.as_deref(),
+        &motion,
+        &revision,
+    )
+}
+
 /// Refresh [`SolarFramePose`] for every tracked entity. Headless-safe; a no-op
 /// until `CelestialTime` + ephemeris + registry exist.
 #[allow(clippy::too_many_arguments)]
-pub fn update_solar_poses(
+pub(crate) fn update_solar_poses(
     celestial_time: Option<Res<CelestialTime>>,
     ephemeris: Option<Res<EphemerisResource>>,
     registry: Option<Res<CelestialBodyRegistry>>,
@@ -216,6 +245,7 @@ pub fn update_solar_poses(
     q_grids: Query<&Grid>,
     q_spatial: Query<(Option<&CellCoord>, &Transform)>,
     mut q_pose: Query<&mut SolarFramePose>,
+    (revision, mut solved): (Res<CelestialInputsRevision>, ResMut<SolarPoseEpoch>),
     mut commands: Commands,
 ) {
     let (Some(celestial_time), Some(ephemeris), Some(registry)) =
@@ -224,6 +254,10 @@ pub fn update_solar_poses(
         return;
     };
     let jd = celestial_time.epoch_jd;
+    solved.0 = CelestialSolvedEpoch {
+        jd,
+        revision: revision.0,
+    };
     let body_of = |naif: i32| registry.bodies.iter().find(|b| b.ephemeris_id == naif);
 
     // `jd` is fixed for this whole solve and only a handful of distinct bodies

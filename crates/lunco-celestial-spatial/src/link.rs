@@ -796,8 +796,8 @@ fn link_runtime_context(
         phase,
         clock,
         time_seconds,
-        // This owner is called from Update after the fixed simulation. There is
-        // no exact per-call delta, so consumers must not infer one from Fixed.
+        // The solve follows its own cadence, not every step. There is no exact
+        // per-call delta, so consumers must not infer one from Fixed.
         delta_seconds: None,
         sequence,
         producer: None,

@@ -1062,18 +1062,31 @@ pub struct WorldTime {
     pub met_secs: f64,
 }
 
+impl WorldTime {
+    /// The causal time at the boundary that `tick` ended on.
+    fn at_tick(tick: SimTick, clock: &MissionClock, timeline: &SimulationTimeline) -> Self {
+        Self {
+            epoch_jd: clock.epoch_jd(tick.0, timeline),
+            sim_secs: clock.sim_secs(tick.0, timeline),
+            met_secs: clock.met_secs(tick.0, timeline),
+        }
+    }
+}
+
 /// The single celestial epoch sample, published from the `CelestialTime`
 /// affine child of [`WorldTime`]. Celestial placement, body rotation, the
 /// semantic SunState, rendered shadows, and celestial geometry queries read
 /// this same sample. Physics and Modelica retain their ordinary cadence; model
 /// inputs derived from this sample are read at their existing communication
-/// points.
+/// points. Inside a step it is the start of that step ([`StepTimeSet`]); between
+/// updates it is the moment to draw.
 #[derive(Resource, Debug, Clone, Copy, Default, Reflect)]
 #[reflect(Resource)]
 pub struct CelestialTime {
     /// Shared celestial epoch (Julian Date, TDB).
     pub epoch_jd: f64,
-    /// Seconds advanced by the celestial clock this frame.
+    /// Seconds the celestial clock advanced to this epoch, in the step before or
+    /// since the last frame.
     pub delta_secs: f64,
 }
 
@@ -1199,9 +1212,24 @@ pub fn advance_world_clock(
     timeline: Res<SimulationTimeline>,
     mut world: ResMut<WorldTime>,
 ) {
-    world.epoch_jd = clock.epoch_jd(tick.0, &timeline);
-    world.sim_secs = clock.sim_secs(tick.0, &timeline);
-    world.met_secs = clock.met_secs(tick.0, &timeline);
+    *world = WorldTime::at_tick(*tick, &clock, &timeline);
+}
+
+/// Run condition: the simulation waits for a person, or its scene has not
+/// taken a step yet. What a step solves is then solved per update, so that a
+/// scene is complete before its first step and follows edits while paused. A
+/// step delayed by a slow computer or model does not count.
+pub fn simulation_is_parked(
+    transport: Option<Res<TimeTransport>>,
+    steps: Option<Res<SimulationStepControl>>,
+    tick: Option<Res<SimTick>>,
+    mission: Option<Res<MissionClock>>,
+) -> bool {
+    transport.is_some_and(|transport| !transport.is_running())
+        || steps.is_some_and(|steps| steps.is_held())
+        || tick
+            .zip(mission)
+            .is_none_or(|(tick, mission)| tick.0 <= mission.mission_tick0)
 }
 
 /// Drop the whole steps still owed and keep the started one. A computer that

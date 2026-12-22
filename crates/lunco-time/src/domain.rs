@@ -445,6 +445,11 @@ pub struct ResolveDrawnTime;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DomainResolveSet;
 
+/// System set in `FixedUpdate` that publishes the start of the running step as
+/// [`WorldTime`] and [`CelestialTime`], before anything in the step reads them.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StepTimeSet;
+
 /// System set that publishes [`CelestialTime`] after the domain tree resolves.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CelestialTimeSet;
@@ -682,6 +687,34 @@ pub fn write_celestial_time(
     };
     celestial_time.delta_secs = sample.dt;
     celestial_time.epoch_jd = mission.mission_epoch0_jd + sample.t / crate::SECS_PER_DAY;
+}
+
+/// Publish [`WorldTime`] and [`CelestialTime`] at the start of the step being
+/// run, the boundary the last step ended on. One update runs several steps when
+/// the computer or a model falls behind; each of them must read its own moment,
+/// or the results would depend on how the steps were spread over updates.
+pub(crate) fn publish_step_time(
+    tick: Res<lunco_core_runtime::SimTick>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    mission: Res<crate::MissionClock>,
+    clock: CelestialClock,
+    mut world_time: ResMut<WorldTime>,
+    mut celestial_time: ResMut<CelestialTime>,
+) {
+    let start = lunco_core_runtime::SimTick(tick.0.saturating_sub(1));
+    *world_time = WorldTime::at_tick(start, &mission, &timeline);
+    // An invalid clock mapping is reported by the providers that sample it.
+    let before = lunco_core_runtime::SimTick(start.0.saturating_sub(1));
+    if let (Ok(epoch_jd), Ok(now_s), Ok(before_s)) = (
+        clock.epoch_at_tick(start),
+        clock.mission_seconds_at_tick(start),
+        clock.mission_seconds_at_tick(before),
+    ) {
+        *celestial_time = CelestialTime {
+            epoch_jd,
+            delta_secs: now_s - before_s,
+        };
+    }
 }
 
 /// Startup: spawn the well-known roots, celestial child, and publish [`Clocks`].
@@ -1461,6 +1494,13 @@ pub(crate) fn build_domain_tree(app: &mut App) {
                 .in_set(CelestialTimeSet)
                 .after(DomainResolveSet),
         )
+        .configure_sets(
+            FixedUpdate,
+            StepTimeSet
+                .after(lunco_core_runtime::SimTickSet)
+                .before(lunco_core::RuntimeCycleSet::Simulation),
+        )
+        .add_systems(FixedUpdate, publish_step_time.in_set(StepTimeSet))
         .add_systems(
             Startup,
             (spawn_well_known_clocks, spawn_animation_preview).chain(),

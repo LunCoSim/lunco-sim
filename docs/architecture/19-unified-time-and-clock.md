@@ -253,17 +253,27 @@ Recording saves the source before arming and restores it on completion or
 cancellation, including a cancellation before visual readiness. The headless
 realtime-mode transition uses the same time-owner function.
 
+Each step first publishes its own start as `WorldTime` and `CelestialTime`
+(`StepTimeSet`, after `SimTickSet` and before the simulation set). One update
+runs no step while a model is late and several to catch up, so a value published
+once per update would make results depend on the speed of the computer. Whatever
+models or scripts read in a step is solved in that step: solar poses and links
+follow `StepTimeSet` under their own cadence. Between steps they are solved only
+while the simulation is parked (`simulation_is_parked`): paused, held for single
+steps, or before the scene's first step.
+
 After the runner, `WorldTime` is published from the latest completed
 `SimTick`. Its mission seconds, elapsed seconds, and epoch are derived from
 `MissionClock`; no consumer accumulates its own calendar time.
 `SetMissionEpoch` re-anchors the calendar at the current tick without creating
 another running clock.
 
-`CelestialTime` resolves from the published `WorldTime` in `PreUpdate`. Its
+Between updates `CelestialTime` resolves from the published `WorldTime` in
+`PreUpdate`. Its
 angular-error gate commits the epoch consumed by rendered body placement,
 rotation, light/shadow projection and presentation geometry queries. Physical
 providers use `CelestialClock::epoch_at_tick` to evaluate the same affine domain
-at their exact communication boundary; they do not read this per-frame snapshot.
+at their exact communication boundary, which need not be the start of the step.
 
 Fixed-step producers use the shared `SimTickSet` ordering anchor. The scripting
 set runs after that anchor, so lifecycle hooks and event delivery read the tick
