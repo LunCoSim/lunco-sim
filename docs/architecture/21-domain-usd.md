@@ -1165,6 +1165,7 @@ and a malformed value raises `usd-physics-scene-tuning-invalid` and changes noth
 
 | Attribute | Avian setting | Engine default |
 |---|---|---|
+| `lunco:physics:substeps` | `SubstepCount`, 1 to 64; every `PhysicsScene` that authors it must agree | 8 |
 | `physxScene:bounceThreshold` | `SolverConfig::restitution_threshold` | Avian's, 1 m/s |
 | `lunco:physics:speculativeByDefault` | speculative contacts for bodies that author nothing | simulator setting |
 | `physxScene:enableCCD` | false turns swept CCD off for every body, as in PhysX | not restricted |
@@ -1198,8 +1199,11 @@ body stops at the surface instead of being found inside it, without extra
 substeps, while a swept body is also traced along its trajectory once it moves
 faster than the sweep threshold. Static and kinematic bodies are neither swept
 nor speculative. The physical wheel component authors `enableCCD = true`.
-`lunco-physics::scene_tuning` owns the mapping; the substep count is not authored
-here and stays the engine standard.
+`lunco-physics::scene_tuning` owns the mapping. PhysX has no scene substep
+count, because its solver iterations are authored per body, so the count is a
+LunCo attribute. A script may change it live with `set_physics_substeps(n)`;
+scene teardown restores the engine standard. An invalid or disagreeing count is
+not applied and lint reports `physics-scene-substeps-invalid`.
 
 ### Structural limits and crashes
 

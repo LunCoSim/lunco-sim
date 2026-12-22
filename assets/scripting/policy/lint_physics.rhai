@@ -5,7 +5,7 @@ fn lint_physics(facts) {
     if facts.substeps > facts.standard_substeps {
         findings.push(#{rule: "physics-substeps-above-standard", severity: "error", subject: "Physics solver",
             message: "Potential performance issue: physics uses " + facts.substeps
-                + " substeps per tick; the standard is " + facts.standard_substeps
+                + " substeps per tick; the scene's own count is " + facts.standard_substeps
                 + ". The higher resolution remains enabled; verify its numerical need."});
     }
     // Millimetres to one decimal.

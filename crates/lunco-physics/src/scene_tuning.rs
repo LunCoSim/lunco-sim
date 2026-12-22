@@ -22,7 +22,7 @@
 //! sweep threshold.
 
 use avian3d::dynamics::solver::SolverConfig;
-use avian3d::prelude::{CcdFilter, SpeculativeCcd, SweptCcd};
+use avian3d::prelude::{CcdFilter, SpeculativeCcd, SubstepCount, SweptCcd};
 use bevy::prelude::*;
 use lunco_core::{AppSceneExt, SceneResource};
 
@@ -83,10 +83,12 @@ impl SceneResource for ContinuousCollisionSettings {
     }
 }
 
-/// Scene-wide overrides of Avian's contact solver. `None` keeps the engine value.
+/// Scene-wide overrides of Avian's solver. `None` keeps the engine value.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Reflect)]
 #[reflect(Resource)]
 pub struct SolverTuning {
+    /// Solver substeps in one fixed simulation step (`lunco:physics:substeps`).
+    pub substeps: Option<u32>,
     /// Normal speed below which contacts do not bounce, m/s (`physxScene:bounceThreshold`).
     pub restitution_threshold: Option<f32>,
     /// Contact stiffness as a multiple of the substep frequency.
@@ -174,15 +176,25 @@ fn apply_continuous_collision(
 }
 
 /// Apply [`SolverTuning`] over the solver configuration the engine started with.
+///
+/// Runs before the frame's fixed steps, so a scene's values are in place before
+/// its scripts start. A script that then changes the substeps keeps its value
+/// until the scene's tuning changes or the scene is retired.
 fn apply_solver_tuning(
     tuning: Res<SolverTuning>,
     config: Option<ResMut<SolverConfig>>,
-    mut baseline: Local<Option<SolverConfig>>,
+    substeps: Option<ResMut<SubstepCount>>,
+    mut baseline: Local<Option<(SolverConfig, u32)>>,
 ) {
-    let Some(mut config) = config else {
+    let (Some(mut config), Some(mut substeps)) = (config, substeps) else {
         return;
     };
-    let base = baseline.get_or_insert_with(|| config.clone()).clone();
+    let (base, base_substeps) = baseline
+        .get_or_insert_with(|| (config.clone(), substeps.0))
+        .clone();
+    // Written even when equal: diagnostics compare the live count with the
+    // scene's own, and refresh when this resource changes.
+    substeps.0 = tuning.substeps.unwrap_or(base_substeps);
     let next = SolverConfig {
         restitution_threshold: tuning
             .restitution_threshold
@@ -216,18 +228,19 @@ impl Plugin for SceneTuningPlugin {
             .register_type::<SolverTuning>()
             .register_type::<ContinuousCollisionPolicy>()
             .add_systems(
-                FixedPreUpdate,
-                (
-                    apply_continuous_collision,
-                    apply_solver_tuning.run_if(resource_changed::<SolverTuning>),
-                ),
-            );
+                PreUpdate,
+                apply_solver_tuning.run_if(resource_changed::<SolverTuning>),
+            )
+            .add_systems(FixedPreUpdate, apply_continuous_collision);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        DEFAULT_SUBSTEP_COUNT, scene_standard_substeps, set_solver_substeps, solver_substeps,
+    };
 
     #[test]
     fn an_unauthored_body_follows_the_simulator_defaults() {
@@ -313,5 +326,30 @@ mod tests {
         );
         assert!(swept.filter.is_empty());
         assert_eq!(speculative, SpeculativeCcd::ZERO);
+    }
+
+    #[test]
+    fn a_scene_selects_its_substeps_and_teardown_restores_the_standard() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, SceneTuningPlugin))
+            .insert_resource(SolverConfig::default())
+            .insert_resource(SubstepCount(DEFAULT_SUBSTEP_COUNT));
+        app.update();
+        assert_eq!(solver_substeps(app.world()), Some(DEFAULT_SUBSTEP_COUNT));
+
+        app.world_mut().resource_mut::<SolverTuning>().substeps = Some(16);
+        app.update();
+        assert_eq!(solver_substeps(app.world()), Some(16));
+        assert_eq!(scene_standard_substeps(app.world()), 16);
+
+        // A script's change lasts until the scene is retired.
+        set_solver_substeps(app.world_mut(), 32).expect("valid diagnostic value");
+        app.update();
+        assert_eq!(solver_substeps(app.world()), Some(32));
+
+        lunco_core::run_scene_teardown(app.world_mut());
+        app.update();
+        assert_eq!(solver_substeps(app.world()), Some(DEFAULT_SUBSTEP_COUNT));
+        assert_eq!(scene_standard_substeps(app.world()), DEFAULT_SUBSTEP_COUNT);
     }
 }

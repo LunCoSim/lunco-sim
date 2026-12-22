@@ -32,6 +32,7 @@ class "LunCoContactLimitAPI"
 
 class "LunCoPhysicsSceneAPI"
 {
+    uint lunco:physics:substeps
     bool lunco:physics:speculativeByDefault
     double lunco:physics:speculativeMaxDistance
     double lunco:physics:ccdSweepThreshold

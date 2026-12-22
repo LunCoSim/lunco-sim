@@ -111,7 +111,7 @@ Physical wheel brakes use a native zero-speed velocity motor with the authored
 torque cap. Contact relaxation retains that driven axis and shares one bounded
 substep impulse across its passes. Co-simulation publishes solved motor effort
 and measured brake heat; it does not apply a second explicit spin-down torque.
-For numerical convergence checks, use `set_physics_substeps(n)` and
+For numerical convergence checks, change the scene's count live with `set_physics_substeps(n)` and
 `set_physics_joint_velocity_iterations(n)` to select the native resolution
 explicitly; the latter accepts 1..255 and throws on invalid values. Read it with
 `physics_joint_velocity_iterations()`. The solver fingerprint includes both.
@@ -695,6 +695,15 @@ the field must agree. An out-of-range or disagreeing rate faults the load with
 `physics-scene-step-rate-invalid`. Physics, Modelica communication periods
 (whole ticks at this rate), FMUs, telemetry and Rhai `dt()` all follow it.
 `simulation_rate` and `simulation_rate_invalid` are the gates.
+
+**So are the solver substeps.** `uint lunco:physics:substeps` on the
+`PhysicsScene` (with `LunCoPhysicsSceneAPI` applied) splits each fixed tick into
+1 to 64 solver substeps; the standard is 8. More substeps help stiff joints and
+long chains and cost proportionally more, without changing the tick that
+controllers and Modelica see. A live edit applies from the next tick, and scene
+teardown restores the standard. Every PhysicsScene that authors the attribute
+must agree; an invalid or disagreeing count is not applied, and lint reports it
+as `physics-scene-substeps-invalid`. `physics_substeps` is the gate.
 
 **Traction is gravity-dependent, and test thresholds must be too.** At 1.62 a
 rover is traction-limited well below its drivetrain's `omega_max * r` ceiling

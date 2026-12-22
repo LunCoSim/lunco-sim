@@ -90,6 +90,9 @@ class "LunCoPhysicsSceneAPI" (
     doc = "Avian solver and continuous-collision settings with no PhysxSceneAPI equivalent, applied to a PhysicsScene. Omitted values keep the engine defaults; an omitted speculative default follows the simulator setting. A body's authored physxRigidBody:enableCCD and physxRigidBody:enableSpeculativeCCD win, and an authored false turns that mechanism off. Swept CCD uses the standard physxScene:enableCCD gate instead of a LunCo attribute."
 )
 {
+    uint lunco:physics:substeps (
+        doc = "Solver substeps in one fixed simulation step, from 1 to 64. More substeps resolve stiff joints and long chains better and cost proportionally more. Every PhysicsScene that authors it must agree. The engine default is 8. PhysX has no scene substep count: its solver iterations are authored per body."
+    )
     bool lunco:physics:speculativeByDefault (
         doc = "Whether bodies that do not author physxRigidBody:enableSpeculativeCCD get speculative contacts. Omitted, the simulator setting decides; it ships enabled."
     )

@@ -30,8 +30,9 @@ not compared like for like.
 - Avian solves bodies in maximal coordinates. `PhysicsArticulationRootAPI` is
   authored and has no effect on the physics solution
   ([USD domain](../architecture/21-domain-usd.md)).
-- The default is 8 solver substeps per 60 Hz fixed tick. Rhai can set 1 to 64
-  live with `set_physics_substeps`; a scene cannot author the count.
+- The default is 8 solver substeps per 60 Hz fixed tick. A scene authors 1 to 64
+  with `lunco:physics:substeps` on its `PhysicsScene`; Rhai can change the count
+  live with `set_physics_substeps`.
 - A USD drive lowers to Avian's force or acceleration motor model.
 - A revolute joint reads `physxJoint:armature` (kg m^2): a rotor geared to the
   hinge, solved in the Avian fork's free-axis velocity row; `joint_armature`

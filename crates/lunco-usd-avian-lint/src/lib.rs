@@ -1428,6 +1428,14 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
             .as_ref()
             .unwrap_or(&(lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32)),
     );
+    // An invalid count is not applied, so the solver keeps the standard one.
+    let authored_substeps = lunco_usd_avian_reader::scene_physics_substeps(reader);
+    let substeps = authored_substeps
+        .as_ref()
+        .ok()
+        .copied()
+        .flatten()
+        .unwrap_or(lunco_physics::DEFAULT_SUBSTEP_COUNT);
     Ok(H::map([
         (
             "stage",
@@ -1460,13 +1468,17 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                         .err()
                         .map_or(H::Unit, |error| H::str(error)),
                 ),
+                ("physics_substeps", H::Int(i64::from(substeps))),
                 (
-                    "physics_substeps",
-                    H::Int(lunco_physics::DEFAULT_SUBSTEP_COUNT as i64),
+                    "physics_substeps_error",
+                    authored_substeps
+                        .as_ref()
+                        .err()
+                        .map_or(H::Unit, |error| H::str(error)),
                 ),
                 (
                     "substep_dt",
-                    H::Float(1.0 / (fixed_hz * lunco_physics::DEFAULT_SUBSTEP_COUNT as f64)),
+                    H::Float(1.0 / (fixed_hz * f64::from(substeps))),
                 ),
             ]),
         ),

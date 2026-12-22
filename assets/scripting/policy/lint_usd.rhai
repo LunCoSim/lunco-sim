@@ -103,10 +103,11 @@
 //       runtimes whose applied-schema enumeration is incomplete.
 //
 //   facts.stage  #{ meters_per_unit_authored, fixed_hz, step_rate_error,
-//                   physics_substeps, substep_dt }
+//                   physics_substeps, physics_substeps_error, substep_dt }
 //       the fixed-step contract the time owner selects from every
-//       PhysicsScene's physxScene:timeStepsPerSecond (default when none is
-//       authored). step_rate_error is () or why that selection fails.
+//       PhysicsScene's physxScene:timeStepsPerSecond, and the solver substeps
+//       from lunco:physics:substeps (defaults when none is authored). Each
+//       _error is () or why that selection fails.
 //
 //   facts.site_gravity_anchors[] #{ path, body_id, body_valid }
 //       explicit root site anchors; an omitted body ID uses the runtime Moon
@@ -396,6 +397,7 @@ fn lint_usd(facts) {
     for f in stage_meters_per_unit_missing(facts) { out.push(f); }
     for f in epoch_api_requires_authored_time(facts) { out.push(f); }
     for f in physics_scene_step_rate_invalid(facts) { out.push(f); }
+    for f in physics_scene_substeps_invalid(facts) { out.push(f); }
     for f in site_anchor_gravity_source(facts) { out.push(f); }
     for f in sight_line_contract(facts) { out.push(f); }
     for f in direction_consumer_contract(facts) { out.push(f); }
@@ -893,6 +895,21 @@ fn physics_scene_step_rate_invalid(facts) {
             "error",
             "<stage>",
             facts.stage.step_rate_error + ". Author one integer physxScene:timeStepsPerSecond on the PhysicsScene, or omit it for the default rate.",
+        ));
+    }
+    out
+}
+
+/// One scene has one solver. An unreadable, out-of-range, or disagreeing
+/// lunco:physics:substeps is not applied, and the scene keeps its earlier count.
+fn physics_scene_substeps_invalid(facts) {
+    let out = [];
+    if facts.stage.physics_substeps_error != () {
+        out.push(finding(
+            "physics-scene-substeps-invalid",
+            "error",
+            "<stage>",
+            facts.stage.physics_substeps_error + ". Author one integer lunco:physics:substeps from 1 to 64 on the PhysicsScene, or omit it for the standard 8.",
         ));
     }
     out
