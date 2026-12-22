@@ -226,7 +226,8 @@ fn mass_part_facts(
 /// A gprim's own bounds in its LOCAL frame, before any transform.
 ///
 /// The authored `extent` wins when present — it is what USD itself treats as a
-/// boundable's bounds. Otherwise the size is derived from the gprim's defining
+/// boundable's bounds. The schema's fallback `extent` does not: it is the box of
+/// a default-sized gprim, whatever this one authors. Otherwise the size is derived from the gprim's defining
 /// attributes, using USD's schema defaults for anything unauthored, so a
 /// hand-written `def Cube "X" {}` measures the same here as it renders.
 ///
@@ -234,10 +235,11 @@ fn mass_part_facts(
 /// `extent`, or a type this does not know. A rule must treat that as "unknown",
 /// never as "zero-sized", which is why it is an Option rather than a default.
 fn local_bounds(reader: &StageView<'_>, p: &SdfPath) -> Option<(Vec3, Vec3)> {
-    if let Some(e) = reader.value::<Vec<[f32; 3]>>(p, "extent") {
-        if e.len() == 2 {
-            return Some((Vec3::from(e[0]), Vec3::from(e[1])));
-        }
+    if reader.has_authored_attribute(p, "extent")
+        && let Some(e) = reader.value::<Vec<[f32; 3]>>(p, "extent")
+        && e.len() == 2
+    {
+        return Some((Vec3::from(e[0]), Vec3::from(e[1])));
     }
     let f = |name: &str, default: f64| reader.value::<f64>(p, name).unwrap_or(default) as f32;
     // `uniform token axis` names the axis a Cylinder/Cone/Capsule is built along.
@@ -1745,10 +1747,11 @@ def Xform "Vehicle" (
         let programs = entries(&f, "connector_programs");
         assert_eq!(programs.len(), 1);
         assert_eq!(field(&programs[0], "path"), &H::str("/Battery"));
-        assert_eq!(
-            field(&programs[0], "source_asset"),
-            &H::str("models/Battery.mo")
-        );
+        // The composed stage anchors the authored path to the layer it is in.
+        let H::Str(source) = field(&programs[0], "source_asset") else {
+            panic!("source_asset is not a string")
+        };
+        assert!(source.ends_with("/models/Battery.mo"), "{source}");
         assert_eq!(
             field(&programs[0], "connectors"),
             &H::Array(vec![H::str("p")])
