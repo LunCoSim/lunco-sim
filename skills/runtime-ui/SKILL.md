@@ -463,7 +463,8 @@ Add a surface entry to the application manifest or a Twin-owned JSON document
 with `kind: "lunco.runtime-ui-manifest.v1"`, declared as
 `runtime_ui = "ui/runtime_surfaces.json"` in the `twin.toml` [documents]
 table. Normal Twin loading reads the declared document through the shared JSON
-asset lifecycle; an undeclared manifest is not read. Use the default `workspace` owner
+asset lifecycle; an undeclared manifest is not read, and `ValidateTwin` warns
+about it with `twin-document-undeclared`. Use the default `workspace` owner
 for scene and Twin controls. A Twin can add or replace shared workspace
 surfaces by ID. Set `"owner": "application"` in the application manifest for
 a surface that stays available across Twin changes. Its ID and namespace are

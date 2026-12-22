@@ -189,7 +189,9 @@ manifest warnings in its collision report. It does report every `[documents]`
 declaration its owners cannot read (unknown or engine-only role, unsafe path,
 missing file, wrong `kind`) as an error naming the declaration; opening the
 Twin publishes the same problems as one `TWIN_MANIFEST_DOCUMENTS_INVALID`
-Warning. See [declared documents](../../docs/architecture/13-twin-and-workflow.md#declared-documents).
+Warning. When the Twin holds a HUD manifest, input bindings or tutorial catalog
+whose role `twin.toml` does not declare, `ValidateTwin` warns with
+`twin-document-undeclared`. See [declared documents](../../docs/architecture/13-twin-and-workflow.md#declared-documents).
 
 For the active Twin in a running scene, use the live command instead:
 

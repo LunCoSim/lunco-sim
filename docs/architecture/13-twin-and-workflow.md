@@ -740,6 +740,12 @@ one `TWIN_MANIFEST_DOCUMENTS_INVALID` warning listing every problem, and
 `ValidateTwin` reports each one as an error. The production gate is
 `scenes/tests/twin_document_declarations/runner.usda`.
 
+A Twin that holds a document but does not declare its role gets no HUD or key
+bindings from it. `ValidateTwin` and `RunLint { scope: "twin" }` report that as
+the `twin-document-undeclared` warning, naming the files and the line to add.
+Opening a Twin does not, because it never reads undeclared JSON. The production
+gate is `scenes/tests/twin_documents_undeclared/runner.usda`.
+
 ### Twin input and runtime UI
 
 A Twin may declare an `input_bindings` and a `runtime_ui` document

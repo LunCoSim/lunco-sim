@@ -42,5 +42,19 @@ fn lint_twin(facts) {
       error,
     ));
   }
+  for document in facts.undeclared_documents {
+    let paths = "";
+    for file in document.files {
+      paths += if paths == "" { "`" + file + "`" } else { ", `" + file + "`" };
+    }
+    findings.push(finding(
+      "twin-document-undeclared",
+      "warn",
+      document.role,
+      "twin.toml does not declare `" + document.role + "`, so nothing reads "
+        + paths + " (kind `" + document.kind + "`). Add `" + document.role + " = \""
+        + document.files[0] + "\"` under [documents], or remove the file.",
+    ));
+  }
   findings
 }
