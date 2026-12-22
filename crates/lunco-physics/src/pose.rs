@@ -4,7 +4,8 @@
 //! [`Rotation`]. Its cell-local [`Transform`] is only the render projection and
 //! necessarily rounds to f32. Mounted entities compose their local hierarchy
 //! with the nearest rigid body's native pose. Analytical providers publish an
-//! explicit prescribed pose at communication boundaries. Entities without
+//! explicit prescribed pose at communication boundaries. A [`MountFollower`]
+//! takes its mount's pose and its fixed offset. Entities without
 //! either kind of simulation owner use the composed BigSpace hierarchy.
 //!
 //! [`SimulationPoseQuery`] is the single read boundary that applies that rule.
@@ -22,6 +23,7 @@ use lunco_api::queries::{ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQ
 use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{api_param_array, api_param_f64, api_param_u64};
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
+use lunco_spatial::MountFollower;
 use lunco_spatial::coords::{
     GridPos, GridRot, MAX_SPATIAL_HIERARCHY_DEPTH, grid_relative_pose, pose_in_grid,
 };
@@ -49,17 +51,40 @@ pub enum PrescribedSimulationPose {
 /// Both ECS systems and immutable API readers use the same ownership walk.
 /// A body cuts off the presentation hierarchy: mounts inherit its native pose
 /// even before writeback, and an unseeded body makes its whole mount unavailable.
+/// A follower continues the walk at its mount.
 fn simulation_pose<F: bevy::ecs::query::QueryFilter>(
-    entity: Entity,
+    mut entity: Entity,
     frame: Entity,
     bodies: &Query<(), With<RigidBody>>,
     physics: &Query<(&Position, &Rotation), (With<RigidBody>, With<PhysicsPoseSeeded>)>,
     prescribed: &Query<&PrescribedSimulationPose>,
+    followers: &Query<&MountFollower>,
     tick: Option<lunco_core_runtime::SimTick>,
     parents: &Query<&ChildOf>,
     grids: &Query<&Grid>,
     spatial: &Query<(Option<&CellCoord>, &Transform), F>,
 ) -> Option<(GridPos, GridRot)> {
+    // The requested pose in `entity`'s local axes, once the walk has crossed
+    // from a follower to its mount. An owner's own pose is returned exactly.
+    let mut tail: Option<(DVec3, DQuat)> = None;
+    let compose = |position: GridPos, rotation: GridRot, tail: Option<(DVec3, DQuat)>| match tail {
+        None => (position, rotation),
+        Some((offset, axes)) => (
+            GridPos(position.0 + rotation.0 * offset),
+            GridRot((rotation.0 * axes).normalize()),
+        ),
+    };
+    // `tail` seen from `ancestor` instead of from `entity`.
+    let rebase = |entity: Entity, ancestor: Entity, tail: Option<(DVec3, DQuat)>| {
+        if ancestor == entity {
+            return Some(tail);
+        }
+        let (offset, axes) = grid_relative_pose(entity, ancestor, parents, grids, spatial)?;
+        Some(Some(match tail {
+            None => (offset, axes),
+            Some((position, rotation)) => (offset + axes * position, axes * rotation),
+        }))
+    };
     let mut ancestor = entity;
     for _ in 0..MAX_SPATIAL_HIERARCHY_DEPTH {
         let supplied = prescribed.get(ancestor).ok();
@@ -91,20 +116,25 @@ fn simulation_pose<F: bevy::ecs::query::QueryFilter>(
             None
         };
         if let Some((position, rotation)) = owned {
-            if ancestor == entity {
-                return Some((position, rotation));
-            }
-            let (offset, axes) = grid_relative_pose(entity, ancestor, parents, grids, spatial)?;
-            return Some((
-                GridPos(position.0 + rotation.0 * offset),
-                GridRot((rotation.0 * axes).normalize()),
-            ));
+            return Some(compose(position, rotation, rebase(entity, ancestor, tail)?));
+        }
+        if let Ok(follower) = followers.get(ancestor) {
+            let offset = follower.offset.translation.as_dvec3();
+            let axes = follower.offset.rotation.as_dquat();
+            tail = Some(match rebase(entity, ancestor, tail)? {
+                None => (offset, axes),
+                Some((position, rotation)) => (offset + axes * position, axes * rotation),
+            });
+            entity = follower.mount;
+            ancestor = follower.mount;
+            continue;
         }
         match parents.get(ancestor) {
             Ok(parent) if ancestor != frame => ancestor = parent.parent(),
             _ => {
-                return pose_in_grid(entity, frame, parents, grids, spatial)
-                    .map(|(position, rotation)| (GridPos(position), GridRot(rotation)));
+                return pose_in_grid(entity, frame, parents, grids, spatial).map(
+                    |(position, rotation)| compose(GridPos(position), GridRot(rotation), tail),
+                );
             }
         }
     }
@@ -178,6 +208,7 @@ pub struct SimulationPoseQuery<'w, 's, F: bevy::ecs::query::QueryFilter + 'stati
     frame: Option<Res<'w, lunco_spatial::ActivePhysicsFrame>>,
     tick: Option<Res<'w, lunco_core_runtime::SimTick>>,
     prescribed: Query<'w, 's, &'static PrescribedSimulationPose>,
+    followers: Query<'w, 's, &'static MountFollower>,
     parents: Query<'w, 's, &'static ChildOf>,
     grids: Query<'w, 's, &'static Grid>,
     spatial: Query<'w, 's, (Option<&'static CellCoord>, &'static Transform), F>,
@@ -203,6 +234,7 @@ impl<F: bevy::ecs::query::QueryFilter + 'static> SimulationPoseQuery<'_, '_, F> 
             &self.bodies,
             &self.physics,
             &self.prescribed,
+            &self.followers,
             self.tick.as_deref().copied(),
             &self.parents,
             &self.grids,
@@ -416,6 +448,7 @@ fn optional_u64(params: &ApiValue, name: &str, query: &str) -> Result<Option<u64
 pub fn init_simulation_pose_reads(app: &mut App) {
     app.world_mut()
         .register_component::<PrescribedSimulationPose>();
+    app.world_mut().register_component::<MountFollower>();
     app.init_resource::<SimulationPoseReadCache>();
 }
 
@@ -569,6 +602,56 @@ mod tests {
                 .position(child)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_follower_reads_its_mounts_native_pose_not_its_own_drawn_one() {
+        let mut world = World::new();
+        let frame = world
+            .spawn(lunco_spatial::WorldGridConfig::default().grid())
+            .id();
+        world.insert_resource(lunco_spatial::ActivePhysicsFrame(frame));
+        let position = DVec3::new(0.123_456_789_012, 50.0, -7.0);
+        let rotation = DQuat::from_rotation_y(0.3).as_quat().as_dquat();
+        let body = world
+            .spawn((
+                RigidBody::Dynamic,
+                Position(position),
+                Rotation(rotation.as_quat()),
+                PhysicsPoseSeeded,
+                ChildOf(frame),
+            ))
+            .id();
+        let mast = world
+            .spawn((Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(body)))
+            .id();
+        let offset = Transform::from_xyz(0.25, 0.5, -0.75)
+            .with_rotation(bevy::math::Quat::from_rotation_x(0.2));
+        let camera = world
+            .spawn((
+                Transform::from_xyz(100.0, 200.0, 300.0),
+                MountFollower {
+                    mount: mast,
+                    offset,
+                },
+                ChildOf(frame),
+            ))
+            .id();
+        let part = world
+            .spawn((Transform::from_xyz(0.0, 0.0, 2.0), ChildOf(camera)))
+            .id();
+
+        let tilt = offset.rotation.as_dquat();
+        let lens = DVec3::new(0.25, 1.5, -0.75);
+        let (seen, axes) = read(&mut world, camera).expect("a follower's pose");
+        assert!((seen.0 - (position + rotation * lens)).length() < 1.0e-6);
+        assert!(axes.0.dot(rotation * tilt).abs() > 1.0 - 1.0e-12);
+        let (seen, _) = read(&mut world, part).expect("the pose of a follower's child");
+        let ahead = lens + tilt * DVec3::new(0.0, 0.0, 2.0);
+        assert!((seen.0 - (position + rotation * ahead)).length() < 1.0e-6);
+
+        world.entity_mut(body).remove::<PhysicsPoseSeeded>();
+        assert!(read(&mut world, camera).is_none());
     }
 
     #[test]

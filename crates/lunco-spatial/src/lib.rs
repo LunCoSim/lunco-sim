@@ -67,6 +67,18 @@ pub use world::{
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
 
+/// The entity rides `mount` at a fixed local `offset` without being its child.
+///
+/// A presentation system writes the drawn `Transform` once per frame. The
+/// simulation pose is `mount · offset` at the moment it is read, so a reader
+/// never pairs the mount's current step with an earlier drawn pose.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MountFollower {
+    pub mount: Entity,
+    /// Authored pose in the mount's local axes.
+    pub offset: Transform,
+}
+
 /// A spatial entity that moves as a single unit — rover, ball, vessel, avatar,
 /// terrain tile, or scene-level light.
 ///
