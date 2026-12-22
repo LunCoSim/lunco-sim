@@ -64,11 +64,12 @@ use lunco_usd_bevy_mesh::{
 };
 use lunco_usd_bevy_scene::{
     GlbPlaceholder, PlaceholderAssetUri, UsdAnimated, UsdPointInstance, UsdPointInstancer,
-    UsdPreviewOnly, UsdPrimPath, UsdSceneAwaitingStage, UsdSceneChangeBatch,
+    UsdPoseGeometryBasis, UsdPreviewOnly, UsdPrimPath, UsdSceneAwaitingStage, UsdSceneChangeBatch,
     UsdSceneGeometryPending, UsdScenePlugin, UsdSceneProjected, UsdSceneProjectionFailed,
     UsdSceneProjectionQueued, UsdSceneRoot, UsdSceneSyncSet, UsdSurfaceDependencies,
     UsdVisualMeshTarget, UsdVisualProjectionSet, UsdVisualVisibility, is_preview_only,
-    read_primitive_axis, read_shape_dims, scene_root_ancestor, usd_axis_to_quat,
+    primitive_frame_is_shared, read_geometry_orientation, read_primitive_axis, read_shape_dims,
+    scene_root_ancestor, usd_axis_to_quat,
 };
 use lunco_usd_bevy_stage::read::{
     attr_has_time_samples, read_authored_bool_strict, read_primvar_f32_strict,
@@ -1282,6 +1283,42 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             )>();
         }
 
+        // The generated primitive runs along +Y; the basis turns it onto the
+        // authored `axis` of the stage's frame (an `axis = "Z"` cylinder on a
+        // Z-up stage stands along canonical +Y). Prim children inherit this
+        // entity's frame, and a body or wheel is posed in it, so a shared frame
+        // stays the authored pose and a child carries the basis and the mesh.
+        // Shaders address an axial primitive by its mesh-local +Y either way.
+        let geometry_basis = primitive_shape
+            .and_then(|_| read_geometry_orientation(reader, &sdf_path))
+            .map(|basis| basis.as_quat())
+            .filter(|basis| !basis.abs_diff_eq(Quat::IDENTITY, 1e-6));
+        let frame_is_shared =
+            geometry_basis.is_some() && primitive_frame_is_shared(reader, &sdf_path);
+        // Projecting a prim again despawns its children, a mounted mesh
+        // included, so the previous target names no live child.
+        commands.entity(entity).try_remove::<UsdVisualMeshTarget>();
+        let mesh_mount = match geometry_basis {
+            Some(basis) if frame_is_shared && mesh_pending => {
+                let mount = commands
+                    .spawn((
+                        Name::new(format!("{}_visual", sdf_path.name().unwrap_or("primitive"))),
+                        Transform::from_rotation(basis),
+                        Visibility::Inherited,
+                        InheritedVisibility::default(),
+                        ViewVisibility::default(),
+                        ChildOf(entity),
+                    ))
+                    .id();
+                commands
+                    .entity(entity)
+                    .try_remove::<(Mesh3d, SharedMeshAsset, PbrLook)>()
+                    .try_insert(UsdVisualMeshTarget(mount));
+                Some(mount)
+            }
+            _ => None,
+        };
+
         // Author the PBR appearance intent (`PbrLook`) with the USD
         // colour/textures. The intent is render-free scene state, independent
         // of mesh readiness: a worker-built mesh receives its authored
@@ -1314,7 +1351,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             apply_standard_material_intent(
                 reader,
                 &sdf_path,
-                &mut commands.entity(entity),
+                &mut commands.entity(mesh_mount.unwrap_or(entity)),
                 asset_server,
                 prim_path.stage_handle.id(),
                 twin_roots,
@@ -1330,9 +1367,18 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
                 err.attribute
             );
             error!("[usd-bevy] {message}");
+            if let Some(mount) = mesh_mount {
+                commands.entity(mount).try_despawn();
+            }
             commands
                 .entity(entity)
-                .try_remove::<(Mesh3d, PbrLook, PendingUsdMesh, UsdSceneGeometryPending)>()
+                .try_remove::<(
+                    Mesh3d,
+                    PbrLook,
+                    PendingUsdMesh,
+                    UsdSceneGeometryPending,
+                    UsdVisualMeshTarget,
+                )>()
                 .try_insert((
                     UsdSceneProjectionFailed(message.clone()),
                     LiveSurfaceProjectionFailure(message.clone()),
@@ -1475,43 +1521,19 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             }
         };
         // An authored stack owns the complete pose, including zero translation,
-        // identity rotation and authored scale. Apply the primitive axis exactly once
-        // to that pose, not to the previous visual projection.
+        // identity rotation and authored scale. A primitive that alone uses its
+        // frame composes its geometry basis exactly once onto that pose, not
+        // onto the previous visual projection.
         let mut transform = usd_tf.unwrap_or_else(|| existing_tf.cloned().unwrap_or_default());
-        // Axis tokens on UsdGeomCylinder/Cone/Capsule/Plane use the
-        // schema's Z default. Compose the axis-induced rotation onto the
-        // entity Transform so canonical Y-axial meshes and +Y-normal planes
-        // appear along their authored axis without
-        // an explicit `xformOp:rotateXYZ` hack. Goes after rotateXYZ so
-        // it applies on top of any user-authored rotation.
-        // A hidden proxy has no primitive mesh to orient. Preserve its USD
-        // frame so referenced render descendants inherit only authored transforms.
-        if primitive_shape.is_some()
-            && matches!(
-                prim_type.as_deref(),
-                Some("Cylinder" | "Cone" | "Capsule" | "Plane")
-            )
-        {
-            if let Some(axis) = prim_type
-                .as_deref()
-                .and_then(|type_name| read_primitive_axis(reader, &sdf_path, type_name))
-            {
-                // The `axis` token names an axis of the STAGE's frame, while the Bevy
-                // primitive is generated in the canonical one — so the axis rotation is
-                // pre-rotated by the stage convention (`Q·q_axis`). On a Z-up stage an
-                // `axis = "Z"` cylinder therefore stands up along canonical +Y, as it
-                // did along the stage's +Z. Identity on a Y-up stage.
-                let q_axis = convention.orient(usd_axis_to_quat(axis));
-                if !q_axis.abs_diff_eq(Quat::IDENTITY, 1e-6) {
-                    transform.rotation *= q_axis;
-                }
-                debug!(
-                    "[usd-bevy] {} {} axis={} rot={:?}",
-                    sdf_path.as_str(),
-                    prim_type.as_deref().unwrap_or(""),
-                    axis.as_token(),
-                    transform.rotation
-                );
+        match geometry_basis.filter(|_| !frame_is_shared) {
+            Some(basis) => {
+                transform.rotation *= basis;
+                commands
+                    .entity(entity)
+                    .try_insert(UsdPoseGeometryBasis(basis));
+            }
+            None => {
+                commands.entity(entity).try_remove::<UsdPoseGeometryBasis>();
             }
         }
         lunco_usd_bevy_camera::camera::apply_camera_look_at(
@@ -1768,10 +1790,12 @@ fn resolve_point_instancer_meshes(
     mut commands: Commands,
     prototypes: Query<(
         &UsdPrimPath,
+        Option<&UsdVisualMeshTarget>,
         Option<&Mesh3d>,
         Option<&PbrLook>,
         Has<SharedMeshAsset>,
     )>,
+    mounts: Query<(Option<&Mesh3d>, Option<&PbrLook>, Has<SharedMeshAsset>), Without<UsdPrimPath>>,
     instances: Query<(
         Entity,
         &UsdPointInstance,
@@ -1781,7 +1805,11 @@ fn resolve_point_instancer_meshes(
     )>,
 ) {
     let mut ready = std::collections::HashMap::new();
-    for (path, mesh, look, shared) in &prototypes {
+    for (path, target, mesh, look, shared) in &prototypes {
+        // A prototype whose own frame is shared draws from a mounted child.
+        let (mesh, look, shared) = target
+            .and_then(|target| mounts.get(target.0).ok())
+            .unwrap_or((mesh, look, shared));
         if let (Some(mesh), Some(look)) = (mesh, look) {
             ready.insert(
                 (path.stage_handle.id(), path.path.clone()),
@@ -1826,9 +1854,18 @@ fn resolve_point_instancer_meshes(
 fn point_instance_render_inputs_changed(
     instances: Query<(), Changed<UsdPointInstance>>,
     live_instances: Query<(), With<UsdPointInstance>>,
-    prototypes: Query<(), (With<UsdPrimPath>, Or<(Changed<Mesh3d>, Changed<PbrLook>)>)>,
+    changed: Query<Entity, Or<(Changed<Mesh3d>, Changed<PbrLook>)>>,
+    prims: Query<(), With<UsdPrimPath>>,
+    parents: Query<&ChildOf>,
 ) -> bool {
-    !instances.is_empty() || (!live_instances.is_empty() && !prototypes.is_empty())
+    // A prototype draws from its own entity or from its mounted child.
+    let is_prototype_input = |entity: Entity| {
+        prims.contains(entity)
+            || parents
+                .get(entity)
+                .is_ok_and(|parent| prims.contains(parent.parent()))
+    };
+    !instances.is_empty() || (!live_instances.is_empty() && changed.iter().any(is_prototype_input))
 }
 
 /// Keep prototype source prims out of the visible scene traversal. OpenUSD
@@ -2763,7 +2800,7 @@ fn refresh_primitive_dimensions(
     stages: Res<Assets<UsdStageAsset>>,
     canonical: NonSend<CanonicalStages>,
     index: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
-    prims: Query<&UsdPrimitiveMesh, With<UsdSceneProjected>>,
+    prims: Query<(&UsdPrimitiveMesh, Option<&UsdVisualMeshTarget>), With<UsdSceneProjected>>,
     quality: Res<lunco_render::RenderingQualitySettings>,
     mut primitives: ResMut<PrimitiveMeshAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -2789,7 +2826,7 @@ fn refresh_primitive_dimensions(
                 if !seen.insert(entity) {
                     continue;
                 }
-                let Ok(current) = prims.get(entity) else {
+                let Ok((current, target)) = prims.get(entity) else {
                     continue;
                 };
                 let next = UsdRead::type_name(&reader, &prim)
@@ -2802,8 +2839,11 @@ fn refresh_primitive_dimensions(
                         primitives.resolve_quality_edit(shape, profile, &mut meshes)
                 {
                     commands
+                        .entity(target.map_or(entity, |target| target.0))
+                        .try_insert((Mesh3d(handle), SharedMeshAsset));
+                    commands
                         .entity(entity)
-                        .try_insert((Mesh3d(handle), SharedMeshAsset, UsdPrimitiveMesh(shape)))
+                        .try_insert(UsdPrimitiveMesh(shape))
                         .try_remove::<(PendingUsdMesh, UsdSceneGeometryPending)>();
                 } else {
                     let message = format!("{path} has invalid primitive dimensions");

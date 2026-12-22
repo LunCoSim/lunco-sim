@@ -12,8 +12,8 @@ use openusd::sdf::Path as SdfPath;
 use lunco_render::{PbrLook, SurfaceAlpha};
 use lunco_usd_bevy_core::live_edit::{UsdLiveEditOwner, UsdLiveEditRegistry};
 use lunco_usd_bevy_scene::{
-    UsdAnimated, UsdAnimatedTransform, UsdPoseExternal, UsdPrimPath, UsdSampledVisibility,
-    UsdVisualVisibility,
+    UsdAnimated, UsdAnimatedTransform, UsdPoseExternal, UsdPoseGeometryBasis, UsdPrimPath,
+    UsdSampledVisibility, UsdVisualMeshTarget, UsdVisualVisibility,
     visibility::{UsdVisibilityReconcileSet, VisibilityProjectionChanged},
 };
 use lunco_usd_bevy_stage::canonical::CanonicalStages;
@@ -359,6 +359,7 @@ pub fn sample_usd_animation(
             Option<&ChildOf>,
             Option<&lunco_time::TimeBinding>,
             Has<UsdPoseExternal>,
+            Option<&UsdPoseGeometryBasis>,
         ),
         With<UsdAnimated>,
     >,
@@ -378,6 +379,7 @@ pub fn sample_usd_animation(
         parent,
         binding,
         external_pose,
+        geometry_basis,
     ) in &mut q
     {
         let Some(_stage_asset) = stages.get(&prim.stage_handle) else {
@@ -411,6 +413,9 @@ pub fn sample_usd_animation(
                 }
             };
             let mut next = sampled_transform.pose;
+            if let Some(UsdPoseGeometryBasis(basis)) = geometry_basis {
+                next.rotation *= *basis;
+            }
             let grid_pose = parent
                 .and_then(|parent| grids.get(parent.parent()).ok())
                 .zip(sampled_transform.grid_translation)
@@ -463,18 +468,23 @@ pub fn sample_usd_material_animation(
     resolved: Res<lunco_time::ResolvedDomains>,
     stages: Res<Assets<UsdStageAsset>>,
     canonical: NonSend<CanonicalStages>,
-    mut q: Query<
+    q: Query<
         (
             &UsdPrimPath,
+            Entity,
             &AnimationPlan,
-            &mut PbrLook,
+            Option<&UsdVisualMeshTarget>,
             Option<&lunco_time::TimeBinding>,
         ),
         With<UsdAnimated>,
     >,
+    mut looks: Query<&mut PbrLook>,
 ) {
-    for (prim, plan, mut look, binding) in &mut q {
+    for (prim, entity, plan, target, binding) in &q {
         let Some(material) = &plan.material else {
+            continue;
+        };
+        let Ok(mut look) = looks.get_mut(target.map_or(entity, |target| target.0)) else {
             continue;
         };
         let Some(_stage_asset) = stages.get(&prim.stage_handle) else {

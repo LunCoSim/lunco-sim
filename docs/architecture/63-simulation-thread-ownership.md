@@ -874,17 +874,16 @@ the stage that moves it.
       The window samples USD `timeSamples` animation itself
       (`UsdAnimationPlugin`): visibility, appearance and the transforms of
       prims without a body. A mirrored body carries `UsdPoseExternal`, so the
-      sampler leaves its pose to the snapshot. A physical wheel body's pose
-      excludes its primitive geometry basis: the simulation mounts the
-      generated mesh on a basis child, and the window makes the same split
-      from the mirrored `MirroredWheelVisual`. The row can arrive before the
+      sampler leaves its pose to the snapshot. A wheel's or body's pose
+      excludes its primitive geometry basis: the projection of either World
+      mounts an axial primitive's mesh on a basis child (see
+      [21-domain-usd](21-domain-usd.md)). A wheel whose own mesh the
+      projection does not mount, such as a `Mesh` wheel, is mounted by the
+      simulation's wheel setup, and the window makes the same mount from the
+      mirrored `MirroredWheelVisual`. The row can arrive before the
       window projects the wheel prim, so the window keeps it as a component
-      and `mount_presented_wheel_visuals` splits the mesh once the prim is
-      projected, as the simulation's wheel setup waits for projection. The
-      simulation's setup took the basis out of the wheel's projected
-      rotation; a wheel that has no simulated pose yet (a held or paused
-      simulation publishes no snapshot) takes the same change when the window
-      mounts it. Projecting a prim writes its authored transform, so
+      and `mount_presented_wheel_visuals` mounts the mesh once the prim is
+      projected. Projecting a prim writes its authored transform, so
       `pose_projected_mirrored_bodies` poses a mirrored body again in the
       frame its prim is projected, before the mount (`ProjectedBodyPoses`);
       it runs every frame because a paused window runs no fixed step. The

@@ -159,8 +159,12 @@ fn on_set_scene_view_object(
                     return Err("Invalid mesh preview color".into());
                 }
                 let transform = *world.get::<Transform>(subject).ok_or("Mesh preview subject has no transform")?;
-                let child = *world.get::<Transform>(source).ok_or("Mesh preview source has no transform")?;
-                let mesh = world.get::<Mesh3d>(source).ok_or("Mesh preview source has no geometry")?.clone();
+                let mut child = *world.get::<Transform>(source).ok_or("Mesh preview source has no transform")?;
+                let drawn = world.get::<lunco_usd_bevy_scene::UsdVisualMeshTarget>(source).map_or(source, |target| target.0);
+                if drawn != source {
+                    child = child * *world.get::<Transform>(drawn).ok_or("Mesh preview mount has no transform")?;
+                }
+                let mesh = world.get::<Mesh3d>(drawn).ok_or("Mesh preview source has no geometry")?.clone();
                 let look = PbrLook { base_color: LinearRgba::new(color[0],color[1],color[2],color[3]),
                     unlit: true, no_shadow_cast: true, alpha: SurfaceAlpha::Blend, ..default() };
                 (transform, Some(subject), mesh, look, Some(child), policy(PointerInteraction::PassThrough))

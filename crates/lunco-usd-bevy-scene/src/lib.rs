@@ -23,9 +23,10 @@ use lunco_usd_bevy_stage::{UsdInstanceRoot, UsdStageAsset};
 
 pub use geometry::{
     MeshCollisionApproximationError, ShapeDims, UsdGeomAxis, UsdMeshTopology,
-    primitive_dimension_attribute, read_geometry_orientation, read_mesh_collision_approximation,
-    read_primitive_axis, read_shape_dims, read_usd_mesh_indexed, read_usd_mesh_points,
-    read_usd_mesh_topology, usd_axis_to_dquat, usd_axis_to_quat, usd_plane_surface_vertices,
+    primitive_dimension_attribute, primitive_frame_is_shared, read_geometry_orientation,
+    read_mesh_collision_approximation, read_primitive_axis, read_shape_dims, read_usd_mesh_indexed,
+    read_usd_mesh_points, read_usd_mesh_topology, usd_axis_to_dquat, usd_axis_to_quat,
+    usd_plane_surface_vertices,
 };
 
 /// Installs render-free USD scene lifecycle bookkeeping.
@@ -273,13 +274,23 @@ pub struct UsdVisualProjectionSet;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct UsdAnimationSampleSet;
 
-/// Render target selected by a simulation-side visual split.
+/// The child that draws this prim's mesh when the prim's own frame has other
+/// users.
 ///
-/// A physical owner may retain the USD identity while its mesh is moved to a
-/// child with the presentation transform. The target remains render-free so
+/// The visual projection mounts an axial primitive this way, and wheel setup
+/// mounts a wheel mesh that rolls apart from its owner. The USD entity keeps
+/// the identity and the authored pose. The target remains render-free so
 /// shader and simulation projections do not depend on the visual crate.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct UsdVisualMeshTarget(pub Entity);
+
+/// Primitive geometry basis that this entity's `Transform` includes.
+///
+/// The visual projection composes the `axis` rotation into the pose of a
+/// primitive whose frame has no other user. A writer that replaces the
+/// authored rotation of such a prim applies this basis to the new value.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct UsdPoseGeometryBasis(pub Quat);
 
 /// Composed visibility and the optional scene-local presentation override.
 /// Geometry remains admitted independently of visibility. The authored value

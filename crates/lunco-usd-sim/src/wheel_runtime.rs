@@ -256,8 +256,8 @@ pub(crate) fn resync_wheels_for_stage(
                             ));
                             continue;
                         }
-                        match crate::authored_wheel_geometry(&view, &sp) {
-                            Ok(geometry) => Some(geometry.collider),
+                        match crate::authored_wheel_collider(&view, &sp) {
+                            Ok(collider) => Some(collider),
                             Err(error) => {
                                 failures.push((
                                     Some(*entity),

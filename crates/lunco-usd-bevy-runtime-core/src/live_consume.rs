@@ -1114,9 +1114,12 @@ pub(crate) fn apply_transform_edits_live(
         }
         let preview_only =
             channels.scale && lunco_usd_bevy_scene::is_preview_only_entity(world, entity);
+        let geometry_basis = world
+            .get::<lunco_usd_bevy_scene::UsdPoseGeometryBasis>(entity)
+            .map_or(Quat::IDENTITY, |basis| basis.0);
         if let Some(mut tf) = world.entity_mut(entity).get_mut::<Transform>() {
             if channels.rotate {
-                tf.rotation = transform.rotation;
+                tf.rotation = transform.rotation * geometry_basis;
             }
             // Scale is admitted only by preview ownership; changing a live
             // body's render scale requires its physics topology to change.
@@ -1729,6 +1732,17 @@ fn reconcile_structural_projection(
                     // retries once the parent exists.
                     continue;
                 };
+                // A first child inherits the parent's frame, so a primitive
+                // that composed its geometry basis into that frame is projected
+                // again with the basis on a mounted mesh. The projection admits
+                // the new child with the rest of the subtree.
+                if world
+                    .get::<lunco_usd_bevy_scene::UsdPoseGeometryBasis>(parent_entity)
+                    .is_some()
+                {
+                    crate::twin_projection::refresh_prim_subtree(world, id, parent_path);
+                    continue;
+                }
                 // Pre-read the child's translate under a short borrow; the
                 // observer builds the subtree from the still-present stage.
                 let tf = {

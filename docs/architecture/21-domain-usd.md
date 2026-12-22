@@ -151,6 +151,20 @@ selects that prefix without sorting the full pending population and retains the
 remainder for the next pass. This bounds discovery spikes while preserving
 deterministic projection order.
 
+A generated Cylinder, Cone, Capsule or Plane runs along +Y, and its geometry
+basis turns it onto the authored `axis`. `primitive_frame_is_shared` in
+`lunco-usd-bevy-scene` decides where that basis goes. A prim with prim
+children, `PhysicsRigidBodyAPI` or `PhysxVehicleWheelAPI` shares its frame, so
+its entity keeps the authored pose and a child named by `UsdVisualMeshTarget`
+carries the basis, the mesh and the look; a standalone collider applies the
+basis to its own shape. Any other axial prim composes the basis into its
+entity pose and records it in `UsdPoseGeometryBasis`, which every later writer
+of the authored rotation applies (live edits and transform animation). Adding
+a first child to such a prim projects it again. Mesh-local +Y remains the
+primitive's axis in both cases, which is the contract shaders use. The editor
+scene test `primitive_axis_frames` checks both cases in the running scene and
+in the editor preview.
+
 Wheel coordinates keep three independent facts: the authored rigid-body pose,
 the mechanical axle/steering directions, and the geometry basis. The shared
 `lunco-usd-bevy-scene::read_geometry_orientation` reader maps generated

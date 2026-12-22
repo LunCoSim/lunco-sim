@@ -3628,14 +3628,16 @@ impl lunco_api::ApiQueryProvider for ReadPresentationAttribute {
     }
 }
 
-/// `ReadPresentationComponent { paths, component, drawn }` — a reflected
-/// component of each live prim as the presentation World holds it:
+/// `ReadPresentationComponent { paths, component, drawn, preview }` — a
+/// reflected component of each live prim as the presentation World holds it:
 /// `#{ path: value }`, the component serialized as the API serializes values,
 /// or `()` where the prim has none. `component` is the short type name
 /// (`Visibility`, `PbrViewColor`). With `drawn: true` the component is read
 /// from the entity that draws the prim's mesh: the prim's
 /// `UsdVisualMeshTarget` when a visual split mounted the mesh on a child,
-/// otherwise the prim itself. `drawn` defaults to `false`.
+/// otherwise the prim itself. `drawn` defaults to `false`. With
+/// `preview: true` the prim is the one an open USD preview projects, not the
+/// one in the running scene; `preview` defaults to `false`.
 /// A test reads what a visitor sees with this query: the window draws from
 /// its own components, which the simulation's writes reach through the
 /// presentation feed. A path with no single live prim, a drawn target that is
@@ -3686,11 +3688,14 @@ impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
                 "`component` must be a component's short type name".to_owned(),
             ));
         };
-        let drawn = match field("drawn") {
-            None => false,
-            Some(ApiValue::Bool(drawn)) => *drawn,
-            Some(_) => return Err(invalid("`drawn` must be a boolean".to_owned())),
+        let flag = |name: &str| match field(name) {
+            None => Ok(false),
+            Some(ApiValue::Bool(value)) => Ok(*value),
+            Some(_) => Err(invalid(format!("`{name}` must be a boolean"))),
         };
+        let drawn = flag("drawn")?;
+        let preview = flag("preview")?;
+        let place = if preview { "a preview" } else { "the window" };
         let registry = world.resource::<AppTypeRegistry>().read();
         let reflect = registry
             .get_with_short_type_path(component)
@@ -3704,16 +3709,18 @@ impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
             let ApiValue::Str(path) = path else {
                 return Err(invalid("every path must be a string".to_owned()));
             };
-            let mut live = index
-                .at_path(path)
-                .filter(|entity| !lunco_usd_bevy_scene::is_preview_only_entity(world, *entity));
+            let mut live = index.at_path(path).filter(|entity| {
+                lunco_usd_bevy_scene::is_preview_only_entity(world, *entity) == preview
+            });
             let entity = match (live.next(), live.next()) {
                 (Some(entity), None) => entity,
                 (None, _) => {
-                    return Err(rejected(format!("{path} has no live prim in the window")));
+                    return Err(rejected(format!("{path} has no live prim in {place}")));
                 }
                 (Some(_), Some(_)) => {
-                    return Err(rejected(format!("{path} names more than one live prim")));
+                    return Err(rejected(format!(
+                        "{path} names more than one live prim in {place}"
+                    )));
                 }
             };
             let entity = world
