@@ -387,7 +387,8 @@ def main():
             item.setdefault("error", report["error"])
     report.update(machine=os.environ.get("CONTAINER_ID"), host=os.environ.get("HOST_ID", ""),
                   seconds=round(time.time() - STARTED))
-    subprocess.run(["curl", "-sS", "-m", "30", "--retry", "5", "--retry-all-errors", "-X", "POST", "-H",
+    # Patient: Hyperdrive may be restarting, and the results are already stored.
+    subprocess.run(["curl", "-sS", "-m", "30", "--retry", "40", "--retry-delay", "15", "--retry-all-errors", "-f", "-H",
                     "Content-Type: application/json", "-d", "@-", os.environ["DONE_URL"]],
                    input=json.dumps(report), text=True)
 
