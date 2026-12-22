@@ -268,6 +268,8 @@ enum FeedMessage {
     /// A simulation edge or mirrored resource, applied to the presentation
     /// World in feed order.
     Apply(FeedApply),
+    /// Everything the feed carries for ticks up to this one has been sent.
+    TicksComplete(u64),
 }
 
 /// A clone of simulation data that applies it to the receiving World.
@@ -1547,6 +1549,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
                 latest_status: None,
                 followed: None,
                 snapshot_tick: None,
+                completed_tick: None,
                 stage_replacements: None,
                 closed: false,
                 ready: Some(ready_sender),
@@ -1584,6 +1587,8 @@ pub struct PresentationFeed {
     /// Offered generation and the simulation stage it mounted.
     followed: Option<(u64, Option<AssetId<UsdStageAsset>>)>,
     snapshot_tick: Option<u64>,
+    /// Latest tick reported to the window as complete.
+    completed_tick: Option<u64>,
     /// Replacements of the followed simulation stage already mirrored; none
     /// until the first update after a handover.
     stage_replacements: Option<u64>,
@@ -1646,6 +1651,7 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
             publish_presentation_identities,
             publish_presentation_stage_edits,
             publish_presentation_scene_document,
+            complete_published_ticks,
         )
             .chain(),
     );
@@ -1661,6 +1667,18 @@ fn publish_tick_snapshot(snapshots: Res<SimSnapshots>, mut feed: ResMut<Presenta
     if Some(snapshot.tick) != feed.snapshot_tick {
         feed.snapshot_tick = Some(snapshot.tick);
         feed.snapshots.force_push(snapshot.clone());
+    }
+}
+
+/// Tell the window that it has all of the ticks this update completed. Their
+/// snapshots went ahead through the ring, but the live poses and clocks of the
+/// same ticks go through the feed when the update ends.
+fn complete_published_ticks(mut feed: ResMut<PresentationFeed>) {
+    if let Some(tick) = feed.snapshot_tick
+        && feed.completed_tick != Some(tick)
+    {
+        feed.completed_tick = Some(tick);
+        feed.send(FeedMessage::TicksComplete(tick));
     }
 }
 
@@ -1707,7 +1725,7 @@ fn send_celestial_clock_map(
         return;
     }
     *sent = true;
-    let (offset, scale, regime) = (domain.offset, domain.scale, domain.regime);
+    let map = *domain;
     feed.send(FeedMessage::Apply(FeedApply(Box::new(
         move |world: &mut World| {
             // A presentation World without a clock tree presents no clock.
@@ -1718,9 +1736,9 @@ fn send_celestial_clock_map(
                 error!("[presentation] the celestial clock has no time domain");
                 return;
             };
-            domain.offset = offset;
-            domain.scale = scale;
-            domain.regime = regime;
+            // Entities differ between the Worlds, so the parent stays.
+            let parent = domain.parent;
+            *domain = lunco_time::TimeDomain { parent, ..map };
         },
     ))));
 }
@@ -1959,6 +1977,11 @@ fn stage_identities(
 #[derive(Resource)]
 struct SnapshotMirror {
     ring: SnapshotRing,
+    /// Snapshots of ticks whose feed messages have not all arrived. Shown
+    /// early, such a tick would move the sky without the live poses in it.
+    incomplete: VecDeque<Arc<SimSnapshot>>,
+    /// The latest tick the feed reported complete.
+    completed: Option<u64>,
     /// Received snapshots not yet presented, oldest first.
     waiting: VecDeque<Arc<SimSnapshot>>,
     /// Simulated seconds received per real second, smoothed.
@@ -1993,8 +2016,32 @@ struct SnapshotMirror {
 }
 
 impl SnapshotMirror {
+    fn new(ring: SnapshotRing) -> Self {
+        Self {
+            ring,
+            incomplete: VecDeque::new(),
+            completed: None,
+            waiting: VecDeque::new(),
+            arrival_rate: None,
+            arrival_gap_secs: 0.0,
+            last_arrival: None,
+            frame_peak_secs: 0.0,
+            newest_received: None,
+            last_drain: None,
+            underruns: 0,
+            dropped: 0,
+            followed: None,
+            tick: None,
+            bodies: 0,
+            mirrored: 0,
+            unmatched: 0,
+        }
+    }
+
     fn follow(&mut self, generation: Option<u64>, snapshots: &mut SimSnapshots) {
         self.followed = generation;
+        self.incomplete
+            .retain(|snapshot| snapshot.scene_generation == generation);
         self.waiting.clear();
         self.arrival_rate = None;
         self.arrival_gap_secs = 0.0;
@@ -2018,6 +2065,12 @@ impl SnapshotMirror {
         });
         let mut popped = 0u64;
         while let Some(snapshot) = self.ring.pop() {
+            self.incomplete.push_back(snapshot);
+        }
+        while let Some(snapshot) = self
+            .incomplete
+            .pop_front_if(|snapshot| Some(snapshot.tick) <= self.completed)
+        {
             popped += 1;
             self.waiting.push_back(snapshot);
         }
@@ -2643,114 +2696,98 @@ impl Plugin for PresentationPlugin {
             Last,
             publish_signal_demand.before(report_presentation_status),
         );
-        app.insert_resource(SnapshotMirror {
-            ring: link.snapshots,
-            waiting: VecDeque::new(),
-            arrival_rate: None,
-            arrival_gap_secs: 0.0,
-            last_arrival: None,
-            frame_peak_secs: 0.0,
-            newest_received: None,
-            last_drain: None,
-            underruns: 0,
-            dropped: 0,
-            followed: None,
-            tick: None,
-            bodies: 0,
-            mirrored: 0,
-            unmatched: 0,
-        })
-        .init_resource::<SimSnapshots>()
-        .init_resource::<lunco_core_runtime::SimTick>()
-        .init_resource::<lunco_time::ResolveDrawnTime>()
-        .insert_resource(FeedFollower {
-            receiver: link.receiver,
-            status: link.status,
-            closed: false,
-            offered: None,
-            followed: None,
-            follow_error: None,
-            pending: HashMap::new(),
-            identities: HashMap::default(),
-            pending_content: HashMap::new(),
-            updates: 0,
-            stalls_completed: 0,
-            reported_pose_failure: None,
-            stage_ops_applied: 0,
-            stage_replacements: 0,
-            stage_error: None,
-            mounts_retired_at_transition: 0,
-            status_queries: None,
-        })
-        .init_resource::<MirroredFrameError>()
-        .init_resource::<MirroredPoses>()
-        .init_resource::<SceneMountState>()
-        .init_resource::<RequestedStall>()
-        .init_resource::<FollowedStage>()
-        .init_resource::<ProjectedPrims>()
-        .add_observer(collect_projected_prim)
-        .init_resource::<SimulationEdges>()
-        // Presentation faults belong to this World's scene and retire with it.
-        .init_resource::<lunco_core::PresentationFaults>()
-        .add_systems(
-            lunco_core::SceneTeardown,
-            |mut faults: ResMut<lunco_core::PresentationFaults>| faults.clear(),
-        )
-        .add_observer(observe_transition_started)
-        .add_observer(observe_transition_completed)
-        .add_observer(observe_transition_failed)
-        .add_observer(observe_simulation_lifecycle)
-        .configure_sets(
-            FixedUpdate,
-            (
-                MirrorSystems::Take,
-                MirrorSystems::Pose,
-                MirrorSystems::Check,
+        app.insert_resource(SnapshotMirror::new(link.snapshots))
+            .init_resource::<SimSnapshots>()
+            .init_resource::<lunco_core_runtime::SimTick>()
+            .init_resource::<lunco_time::ResolveDrawnTime>()
+            .insert_resource(FeedFollower {
+                receiver: link.receiver,
+                status: link.status,
+                closed: false,
+                offered: None,
+                followed: None,
+                follow_error: None,
+                pending: HashMap::new(),
+                identities: HashMap::default(),
+                pending_content: HashMap::new(),
+                updates: 0,
+                stalls_completed: 0,
+                reported_pose_failure: None,
+                stage_ops_applied: 0,
+                stage_replacements: 0,
+                stage_error: None,
+                mounts_retired_at_transition: 0,
+                status_queries: None,
+            })
+            .init_resource::<MirroredFrameError>()
+            .init_resource::<MirroredPoses>()
+            .init_resource::<SceneMountState>()
+            .init_resource::<RequestedStall>()
+            .init_resource::<FollowedStage>()
+            .init_resource::<ProjectedPrims>()
+            .add_observer(collect_projected_prim)
+            .init_resource::<SimulationEdges>()
+            // Presentation faults belong to this World's scene and retire with it.
+            .init_resource::<lunco_core::PresentationFaults>()
+            .add_systems(
+                lunco_core::SceneTeardown,
+                |mut faults: ResMut<lunco_core::PresentationFaults>| faults.clear(),
             )
-                .chain(),
-        )
-        .add_systems(Startup, bind_world_grid_frame)
-        .add_systems(
-            Update,
-            pose_projected_mirrored_bodies.in_set(ProjectedBodyPoses),
-        )
-        // The feed carries the simulation's recording clock state, which this
-        // World's clock follows.
-        .add_systems(
-            First,
-            drain_presentation_feed.before(lunco_time::RecordingClockSet),
-        )
-        .add_systems(
-            FixedUpdate,
-            (
-                take_next_snapshot.in_set(MirrorSystems::Take),
-                pose_mirrored_bodies.in_set(MirrorSystems::Pose),
-                check_mirrored_poses.in_set(MirrorSystems::Check),
-            ),
-        )
-        // While a recording holds the simulation clock, each update presents
-        // the latest snapshot exactly, before the fixed loop: easing starts
-        // and ends on that pose and presentation time is its completed tick.
-        .add_systems(
-            PreUpdate,
-            (
-                take_newest_snapshot,
-                pose_mirrored_bodies,
-                check_mirrored_poses,
+            .add_observer(observe_transition_started)
+            .add_observer(observe_transition_completed)
+            .add_observer(observe_transition_failed)
+            .add_observer(observe_simulation_lifecycle)
+            .configure_sets(
+                FixedUpdate,
+                (
+                    MirrorSystems::Take,
+                    MirrorSystems::Pose,
+                    MirrorSystems::Check,
+                )
+                    .chain(),
             )
-                .chain()
-                .run_if(presents_completed_tick),
-        )
-        .add_systems(
-            RunFixedMainLoop,
-            steer_presentation_clock
-                .in_set(bevy::app::RunFixedMainLoopSystems::BeforeFixedMainLoop)
-                .run_if(not(presents_completed_tick)),
-        )
-        .add_systems(
-            Last,
-            (report_presentation_status, serve_requested_stall).chain(),
-        );
+            .add_systems(Startup, bind_world_grid_frame)
+            .add_systems(
+                Update,
+                pose_projected_mirrored_bodies.in_set(ProjectedBodyPoses),
+            )
+            // The feed carries the simulation's recording clock state, which this
+            // World's clock follows.
+            .add_systems(
+                First,
+                drain_presentation_feed.before(lunco_time::RecordingClockSet),
+            )
+            .add_systems(
+                FixedUpdate,
+                (
+                    take_next_snapshot.in_set(MirrorSystems::Take),
+                    pose_mirrored_bodies.in_set(MirrorSystems::Pose),
+                    check_mirrored_poses.in_set(MirrorSystems::Check),
+                ),
+            )
+            // While a recording holds the simulation clock, each update presents
+            // the latest snapshot exactly, before the fixed loop: easing starts
+            // and ends on that pose and presentation time is its completed tick.
+            .add_systems(
+                PreUpdate,
+                (
+                    take_newest_snapshot,
+                    pose_mirrored_bodies,
+                    check_mirrored_poses,
+                )
+                    .chain()
+                    .run_if(presents_completed_tick),
+            )
+            .add_systems(
+                RunFixedMainLoop,
+                steer_presentation_clock
+                    .in_set(bevy::app::RunFixedMainLoopSystems::BeforeFixedMainLoop)
+                    .run_if(not(presents_completed_tick)),
+            )
+            .add_systems(
+                Last,
+                (report_presentation_status, serve_requested_stall).chain(),
+            );
     }
 }
 
@@ -2958,6 +2995,9 @@ impl FeedFollower {
                 if let Some(stage) = self.followed_stage(generation) {
                     self.replace_stage(world, stage, snapshot);
                 }
+            }
+            FeedMessage::TicksComplete(tick) => {
+                world.resource_mut::<SnapshotMirror>().completed = Some(tick);
             }
             FeedMessage::Apply(apply) => {
                 (apply.0)(world);
@@ -3707,6 +3747,55 @@ impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
 }
 
 lunco_core::register_commands!(on_stall_presentation_world);
+
+#[cfg(test)]
+mod snapshot_mirror_tests {
+    use super::*;
+
+    /// A tick's snapshot overtakes the live poses and clocks of that tick,
+    /// which the feed carries. The window waits for both.
+    #[test]
+    fn a_tick_waits_until_the_feed_has_carried_all_of_it() {
+        let ring: SnapshotRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
+        let mut mirror = SnapshotMirror::new(Arc::clone(&ring));
+        let replica = SimSnapshots::default();
+        for tick in [5, 6] {
+            let mut snapshot = SimSnapshot::default();
+            snapshot.tick = tick;
+            ring.force_push(Arc::new(snapshot));
+        }
+        let mut next = |completed| {
+            mirror.completed = completed;
+            mirror.drain(&replica, Instant::now());
+            mirror.next().map(|snapshot| snapshot.tick)
+        };
+        assert_eq!(next(None), None);
+        assert_eq!(next(Some(5)), Some(5));
+        assert_eq!(next(Some(5)), None, "tick 6 is not complete");
+        assert_eq!(next(Some(6)), Some(6));
+    }
+
+    /// The simulation reports a tick complete after the events of its update.
+    #[test]
+    fn a_tick_is_complete_after_the_events_of_its_update() {
+        let (end, link) = presentation_channel();
+        let mut simulation = App::new();
+        let mut feed = end.feed;
+        feed.snapshot_tick = Some(7);
+        feed.events.push(FeedApply(Box::new(|_| {})));
+        simulation.insert_resource(feed).add_systems(
+            Last,
+            (publish_presentation_feed, complete_published_ticks).chain(),
+        );
+        simulation.update();
+        simulation.update();
+        let sent: Vec<_> = link.receiver.try_iter().collect();
+        assert!(matches!(
+            sent[..],
+            [FeedMessage::Apply(_), FeedMessage::TicksComplete(7)]
+        ));
+    }
+}
 
 #[cfg(test)]
 mod signal_mirror_tests {

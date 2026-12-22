@@ -667,6 +667,10 @@ contract. Coordinate projection and time authority are separate boundaries.
 the tick step at the current boundary. `SetMissionEpoch` changes
 the calendar anchor at the current tick. `SetCelestialClock` rate-scales or
 seeks the `WorldTime` child without changing its parent or the physical cadence.
+A new rate starts from the celestial time of the current tick, not from the
+per-frame `ResolvedDomains` sample, which can be several ticks old. Times before
+that tick keep the earlier rate (`TimeDomain::earlier`): a window draws between
+the last two ticks, and would otherwise move the sky for one frame.
 `ControlAnimation` controls explicitly bound preview or driven domains.
 An unavailable target, non-finite seek/rate, or invalid mission epoch returns a
 terminal command rejection with a concise owner warning before changing state.

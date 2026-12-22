@@ -369,7 +369,10 @@ the stage that moves it.
      `crossbeam_queue::ArrayQueue` rings: the writer `force_push`es, so a
      full ring drops its oldest entry, and the reader drains to the newest.
      A snapshot crosses as an `Arc`, so body rows are never copied. The
-     snapshot ring is drained after the channel.
+     snapshot ring is drained after the channel. A snapshot overtakes the live
+     poses and clocks of its tick, which the channel carries when the update
+     ends; `TicksComplete` follows them, and the window presents no tick
+     before it. Otherwise the sky would move a tick ahead of a turned body.
    - Scene following. The forwarded `SceneTransitionStarted` retires the
      mount through `run_scene_teardown_with_entities`, as does a new
      generation that arrives with a mount still in place; the generation
