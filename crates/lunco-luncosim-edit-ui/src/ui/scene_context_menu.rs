@@ -8,8 +8,8 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use lunco_scripting_bridge_core::{ToolHookBinding, ToolHookBindingRetention};
 use lunco_scripting_rhai_core::ui_bridge::{ScriptMenuItem, ScriptUiRequest};
+use lunco_ui::RuntimeUiActionScope;
 use lunco_workbench_core::scene_pick::ScenePickGate;
-use lunco_workbench_runtime_ui::RuntimeUiActionScope;
 
 #[derive(Clone, Debug)]
 struct PendingMenu {

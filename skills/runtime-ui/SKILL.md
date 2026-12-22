@@ -20,7 +20,7 @@ Before changing a runtime surface, read:
    egui, the workbench, or docking
 4. [`skills/test-via-api/SKILL.md`](../test-via-api/SKILL.md) for live verification
 
-The generic implementation is `lunco-workbench-runtime-ui`; the `luncosim`
+The generic implementation is `lunco-ui`; the `luncosim`
 windowed host in `crates/lunco-luncosim-ui/src/ui/` supplies app-specific gates,
 capture mode, and action handling. Do not assume that `lunica` or a headless
 server has this surface manifest.

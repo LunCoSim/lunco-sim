@@ -2,6 +2,7 @@
 //! adapters provide typed addresses, never a reader or filesystem search.
 
 use bevy::asset::AssetServer;
+use bevy_egui::egui;
 use lunco_assets_core::registered_read::AssetReadTarget;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

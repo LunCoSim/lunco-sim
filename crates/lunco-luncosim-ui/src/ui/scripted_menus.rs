@@ -15,11 +15,11 @@ use lunco_scripting_rhai_core::ui_bridge::{
     ScriptUiRequest, ScriptViewportAction, ScriptViewportVisibility, ScriptWorkbenchMenuAction,
     ScriptWorkbenchMenuItem, ScriptWorkbenchNavigationEntry, ScriptWorkbenchSelection,
 };
+use lunco_ui::RuntimeUiActionScope;
 use lunco_workbench_core::{
     MenuCallback, MenuCtx, WorkbenchMenuRegistry,
     presentation::{ViewportPlaceholder, ViewportPlaceholderAction},
 };
-use lunco_workbench_runtime_ui::RuntimeUiActionScope;
 
 #[derive(Resource, Default)]
 pub(crate) struct ScriptedMenuBindings(BTreeMap<String, InstalledProvider>);

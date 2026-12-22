@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use lunco_core::{AppSceneExt, SceneResource};
-use lunco_workbench_runtime_ui as runtime_ui;
+use lunco_ui as runtime_ui;
 
 use lunco_usd_bevy_camera::camera_switch::{CameraSelectionStatus, ObserveAvatar};
 use lunco_workbench_core::presentation::{ViewportPlaceholder, ViewportPlaceholderAction};

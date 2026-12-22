@@ -228,7 +228,7 @@ The shipped luncosim surfaces live in [`assets/ui/`](../../assets/ui/):
   reference.
 
 The reusable runtime bridge is in
-`crates/lunco-workbench-runtime-ui/src/lib.rs`; the application host in
+`crates/lunco-ui/src/`; the application host in
 `lunco-luncosim-ui` supplies capture mode and app-specific action handling.
 Runtime snapshot projection is in
 `crates/lunco-luncosim-exposures/src/lib.rs`; it is intentionally independent
@@ -582,7 +582,7 @@ to review when a capability is shared by several interfaces.
 (`RuntimeUiValue::Text`, `Number`, `Bool`, `Timestamp { utc, format }`) for a
 namespace the active Twin's manifest declares; `InspectRuntimeUiValues` reads
 them back typed and `ClearRuntimeUiValues` removes them. `RuntimeUiValues` in
-`lunco-workbench-runtime-ui` owns them for the Twin that set them: they survive
+`lunco-ui` owns them for the Twin that set them: they survive
 a scene reload, are not shown while another Twin is active and are dropped on
 `TwinClosed`. A timestamp is validated as RFC 3339, kept as a UTC instant and
 shown through its strftime format. The publisher writes them into
@@ -1172,7 +1172,7 @@ layout through relative units and `@media` breakpoints; see the
 
 `lunco-workbench` owns the setting and publishes it as
 `lunco_workbench_core::presentation::InterfaceScale`. The workbench applies it
-as the primary egui context's zoom factor; `lunco-workbench-runtime-ui` applies
+as the primary egui context's zoom factor; `lunco-ui` applies
 it as Bevy's `UiScale`, which Bevy folds into
 `ComputedUiRenderTargetInfo::scale_factor` and `ComputedNode`. The egui chrome
 and the retained HUD therefore measure in the same points, and:
@@ -1298,7 +1298,7 @@ assuming a host-installed font.
 
 ## Surface diagnostics
 
-`lunco-workbench-runtime-ui` owns `RuntimeUiDiagnostics`: one entry per
+`lunco-ui` owns `RuntimeUiDiagnostics`: one entry per
 surface, kind and subject, naming the surface, the authored file and the
 reason. The kinds are a template or stylesheet that fails to load (a CSS error
 fails the stylesheet load, so the surface never half-applies a style), a failed

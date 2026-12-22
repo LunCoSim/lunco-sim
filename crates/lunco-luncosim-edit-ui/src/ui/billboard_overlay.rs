@@ -333,7 +333,7 @@ pub fn draw_billboard_overlay(
     scene_viewport: Res<lunco_viewport_core::SceneViewport>,
     panel_rects: Option<Res<PanelRects>>,
     retained_surfaces: Query<(
-        &lunco_workbench_runtime_ui::RuntimeUiSurface,
+        &lunco_ui::RuntimeUiSurface,
         &ComputedNode,
         &UiGlobalTransform,
         &InheritedVisibility,
@@ -516,10 +516,8 @@ pub fn draw_billboard_overlay(
     let occluders: Vec<_> = retained_surfaces
         .iter()
         .filter(|(surface, _, _, visibility)| visibility.get() && surface.occludes_scene_labels())
-        .filter_map(|(_, node, transform, _)| {
-            lunco_workbench_runtime_ui::runtime_ui_input_rect(node, transform)
-        })
-        .map(|rect| lunco_workbench_runtime_ui::runtime_ui_rect_in_window_points(rect, &ui_scale))
+        .filter_map(|(_, node, transform, _)| lunco_ui::runtime_ui_input_rect(node, transform))
+        .map(|rect| lunco_ui::runtime_ui_rect_in_window_points(rect, &ui_scale))
         .collect();
     for label in placed {
         let mut visible = vec![label.bg.intersect(clip_rect)];

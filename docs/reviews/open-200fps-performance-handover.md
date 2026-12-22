@@ -468,7 +468,7 @@ not cached or duplicated.
 
 Focused verification passed:
 
-- `cargo test -p lunco-workbench-runtime-ui -j 4 --
+- `cargo test -p lunco-ui -j 4 --
   --nocapture`: **21/21**.
 - `cargo build -p lunco-luncosim --bin luncosim -j 4`: passed and produced the
   production `usd/target/debug/luncosim` binary.

@@ -1609,9 +1609,11 @@ dependency chain. In particular, `lunco-workbench-state` and
    │     - document/Twin save and rename coordination
    │         │
    │         ▼
-   ├── lunco-workbench-runtime-ui  (runtime-authored surface capability)
-   │     - HUI/Flair manifest loading and retained surface lifecycle
-   │     - authored placement, input regions, readiness, and semantic actions
+   ├── lunco-ui  (the general UI crate)
+   │     - HTML/CSS/Rhai surfaces, dock panels and elements
+   │     - placement, styling, input regions, readiness, and semantic actions
+   │     - modal queue, log renderer and busy widgets for egui panels
+   │     (Node graphs / diagrams render on `lunco-canvas`)
    │         │
    │         ▼
    ├── lunco-input-core + lunco-input-ui  (shared input contract and presentation)
@@ -1646,14 +1648,6 @@ dependency chain. In particular, `lunco-workbench-state` and
    │     - filesystem/library sections and dataset controls
    │         │
    │         ▼
-   ├── lunco-ui  (widget toolkit)
-   │     - WidgetSystem (cached widgets)
-   │     - Entity-viewer trait
-   │     - Shared widgets: TimeSeries, InspectorField
-   │     - Shared LogBuffer and source-aware log renderer
-   │     (Node graphs / diagrams render on `lunco-canvas`)
-   │         │
-   │         ▼
    └── egui (contract surface) + bevy_egui + egui_dock (shell only)
 ```
 
@@ -1682,16 +1676,20 @@ dependency chain. In particular, `lunco-workbench-state` and
   concrete app framework — layout, viewport composition, and panel host.
 - `lunco-workbench-browser` is the optional navigation feature — Twin browser
   selected views, browser state/actions, and the built-in generic sections.
-- `lunco-ui` is the widget library — draws things inside panels.
-  Its plugin initializes shared selection, embodiment roles and the modal
-  host. Registered domain panels own their snapshots: Command Deck presents
-  selected control authority, Avatar presents local embodiment state, and
-  the workbench toolbar consumes the shared time transport.
+- `lunco-ui` is the general UI crate. It draws the HTML surfaces and dock
+  panels and owns their elements, styling and input. `ModalPlugin` installs the
+  shared dialog host. Registered domain panels own their snapshots: Command Deck
+  presents selected control authority, Avatar presents local embodiment state,
+  and the workbench toolbar consumes the shared time transport.
+- `lunco-ui` depends on no domain crate, and a domain crate names neither
+  `lunco-ui` nor a UI toolkit, not even behind a feature. It publishes typed data
+  and accepts typed commands. Run `scripts/check_ui_boundary.sh` after changing
+  dependencies; it also lists the domain crates that still draw with egui.
 - `lunco-ui::log` owns the reusable bounded log model and renderer; domain
   crates provide panel identity and domain-specific production/navigation.
 - `lunco-viz` owns live and multi-series trajectory rendering; domain crates
   provide the series data and keep experiment policy local.
-- Domain crates contribute **Panel** implementations that use `lunco-ui`
+- The `lunco-*-ui` crates contribute **Panel** implementations that use `lunco-ui`
   widgets, `lunco-workbench-widgets`, and `lunco-workbench-core`'s Panel trait.
   They use `lunco-workbench` only for shell-owned commands or other concrete
   presentation integration. Browser consumers use `lunco-workbench-browser`

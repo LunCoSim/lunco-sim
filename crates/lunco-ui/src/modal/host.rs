@@ -11,7 +11,7 @@ use bevy_egui::{EguiContexts, egui};
 use super::{ModalBody, ModalButton, ModalOutcome, ModalQueue};
 
 /// Renders the head of the modal queue. Runs every frame from
-/// [`crate::LuncoUiPlugin`].
+/// [`super::ModalPlugin`].
 pub fn render_modal_host(
     mut egui_ctx: EguiContexts,
     mut queue: ResMut<ModalQueue>,

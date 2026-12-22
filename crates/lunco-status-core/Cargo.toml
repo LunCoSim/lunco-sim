@@ -9,7 +9,7 @@ description = "Renderer-independent lifecycle, progress, and telemetry status in
 lunco-core = { path = "../lunco-core" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 bevy = { workspace = true }
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-workspace = { path = "../lunco-workspace" }
 web-time = { workspace = true }
 

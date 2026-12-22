@@ -36,7 +36,7 @@ lunco-doc = { path = "../lunco-doc" }
 # Document-backed property and shader authoring is installed by the sibling
 # `lunco-scene-authoring` plugin; this crate only owns the remaining mutation
 # handlers and their runtime-layer observers.
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-api-core = { path = "../lunco-api-core" }
 lunco-api = { path = "../lunco-api" }
 lunco-scene-catalog = { path = "../lunco-scene-catalog" }

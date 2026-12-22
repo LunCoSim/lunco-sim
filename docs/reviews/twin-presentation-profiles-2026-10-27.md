@@ -10,7 +10,7 @@ processing. All controllers, key injection, pointer tools, HUD help and Rhai
 labels consume that effective snapshot. `InputBindingsSettings` remains the
 persisted application/user map. Empty lists unbind; omitted entries inherit.
 
-`lunco-workbench-runtime-ui` admits one UI manifest per scope, composes matching
+`lunco-ui` admits one UI manifest per scope, composes matching
 surface IDs, qualifies asset references to their exact source authority, and
 rebuilds retained roots. Shared application surfaces stay available alongside
 Twin additions. Explicit `lunco://` imports reuse shared assets. JSON is parsed
@@ -57,7 +57,7 @@ Ctrl+P and renders the Roadster air, fan, refill and course controls.
   Negative cases assert the owner fault and stopped master clock. Recovery,
   API Exit and port release passed.
 - Consumer test targets compile with
-  `cargo check -p lunco-controller -p lunco-workbench -p lunco-workbench-runtime-ui --tests -j 4`.
+  `cargo check -p lunco-controller -p lunco-workbench -p lunco-ui --tests -j 4`.
 - Skill catalogue, shell syntax and diff checks pass.
 
 The before/after screenshots were visually inspected during validation. The

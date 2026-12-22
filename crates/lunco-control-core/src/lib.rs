@@ -664,7 +664,7 @@ pub struct EguiFocus {
 ///
 /// Bevy's [`bevy::input_focus::InputFocus`] also lands on a button the user
 /// clicked, and a clicked button must not take the vehicle keys. The retained
-/// UI owner (`lunco-workbench-runtime-ui`) publishes `captured` as: an editable
+/// UI owner (`lunco-ui`) publishes `captured` as: an editable
 /// text field holds focus, or the user moved focus with the keyboard (Bevy's
 /// visible focus indicator). On a host without retained UI nothing writes it
 /// and it stays `false`.

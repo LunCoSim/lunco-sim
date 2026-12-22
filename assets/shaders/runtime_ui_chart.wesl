@@ -1,4 +1,4 @@
-//! Runtime UI chart plot (`lunco-workbench-runtime-ui` `chart.rs`).
+//! Runtime UI chart plot (`lunco-ui` `chart.rs`).
 //!
 //! Draws up to four series as anti-aliased polylines, a light grid, dashed
 //! reference line and vertical event markers from normalized points. A point is

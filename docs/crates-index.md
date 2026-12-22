@@ -209,14 +209,13 @@ The editor shell, visualization framework, generic 2D canvas, in-scene/luncosim 
 | **`lunco-workbench-guided-ui`** | Optional application-level adapter for scene-scoped guided presentation: Rhai-driven persistent HUDs, widget spotlights, coach-mark tours, and recoverable guided-target surfaces. Its registered scene resource resets after shutdown and entity-removal callbacks; objectives visibility is an application preference. It consumes the workbench core's generic anchors and render-set contracts but does not make the base shell depend on guided/tutorial behavior. |
 | **`lunco-workbench-file-dialog`** | Reusable native/wasm file-dialog capability: typed open/save/folder requests, backend resolution events, browser-picked text, and browser downloads. It owns dialog dependencies (`rfd`/wasm DOM) outside storage, document, and shell contracts. |
 | **`lunco-workbench-file-ops`** | Reusable windowed file-workflow adapter: typed picker commands, picker-result routing, Twin/document save and rename coordination, and immutable ExportText snapshots with asynchronous destination/write completion. It reuses `lunco-storage`, `lunco-workbench-file-dialog`, `lunco-workspace`, and document contracts without making storage own UI policy. |
-| **`lunco-workbench-runtime-ui`** | Reusable HUI/Flair runtime-authored surface mechanism: manifest loading, retained surface lifecycle, placement, HTML dock panels, styling, input regions, capture readiness, pointer-location-based collection scrolling, keyboard/assistive control activation and labels, the accessible View → HUD controls menu, generic semantic action transport, Twin-scoped typed screen values (`SetRuntimeUiValues`), GPU-drawn signal charts (`<chart>`), keyboard-navigable data-source tables (`<table>`), and UI test commands that find, press and type into controls by id or label. Hosts supply exposures, gates, Twin state, and recorder mode; application-specific actions stay outside this crate. |
 | **`lunco-workbench-text-editor`** | Reusable generic source editor: source-only text paths, asset/Twin/ephemeral source loading, async storage writes, tab lifecycle, and source-editor panel registration. It reuses the core source/tab contracts and shared text-editor widget without depending on the concrete docking shell. |
 | **`lunco-workbench-state`** | Reusable per-Twin session state: persisted document snapshots, domain codec registry, dock snapshot schema, runtime-surface layout state, storage-backed load/save, and the layout-provider contract used by concrete shells. |
 | **`lunco-workbench-window`** | Reusable OS-window capability: typed minimize/maximize/close commands, merged-titlebar construction, settings-backed geometry persistence, and explicit native placement. It depends on Bevy window APIs and `lunco-settings`, not the concrete Workbench shell. |
 | **`lunco-workbench-browser`** | Reusable Twin and Files browser feature: browser section registry and query state, filesystem and library navigation, rename/open actions, and the `TwinBrowserPanel` Twin browser with selected file/library/domain views. It depends on workbench core/widgets and document/workspace contracts, but not the concrete docking shell or dataset processing stack. |
 | **`lunco-workbench-datasets-ui`** | Optional browser presentation for Twin-declared downloadable resources. It projects `lunco-assets-datasets`' shared registry and emits its typed request/cancel events without making the generic browser depend on provisioning and processing. |
 | **`lunco-capture`** | Render-bound screenshot and deterministic offline-recording capability: typed capture commands, GPU readback, frame pacing, PNG/video sinks, recording status, and bounded independent scene-scoped live camera views. It is an application capability shared by the workbench and windowless/offscreen hosts, not a workbench subsystem. |
-| **`lunco-ui`** | Reusable UI infrastructure: cached widgets, 3D world panels, command builders, shared selection/modal resources, and the bounded log model/renderer. It uses workbench contracts and shell-independent widgets; domain panels own their presentation snapshots. |
+| **`lunco-ui`** | The one general UI crate: HUI/Flair manifest loading, retained surface lifecycle, placement, HTML dock panels, styling, input regions, capture readiness, scrolling, keyboard/assistive control activation and labels, the accessible View → HUD controls menu, semantic action transport, Twin-scoped typed screen values (`SetRuntimeUiValues`), GPU-drawn signal charts (`<chart>`), keyboard-navigable data-source tables (`<table>`), and UI test commands that find, press and type into controls by id or label. It also owns the shared modal queue, the bounded log model/renderer, busy indicators, the egui resource-image loader and document-change repaints that egui panels still use. It depends on no domain crate, and no domain crate depends on it; `scripts/check_ui_boundary.sh` checks both. Hosts supply exposures, gates, Twin state, and recorder mode. |
 | **`lunco-viz-core`** | Render-free visualization identity substrate: the shared `VizId` used by visualization registries, plot state, and headless consumers. It has no Bevy or rendering dependency. |
 | **`lunco-viz`** | Domain-agnostic visualization: persistent incremental telemetry presentation index with `InspectTelemetryCatalog` diagnostics, `SignalRegistry`, LinePlots, reusable multi-series trajectory plots, scene-scoped widget buffers/tasks/actions, and future 3D/Rerun bridges. |
 | **`lunco-canvas`** | Stateful 2D scene editor substrate for diagrams and annotation overlays. |
@@ -1340,8 +1339,8 @@ App-owned resource, return admission errors, and retire blob URLs in the next
 browser task or on teardown. Native dialog retirement suppresses completion;
 `rfd` does not expose forced closure of a displayed OS dialog.
 
-**`lunco-workbench-runtime-ui`**
-Reusable HUI/Flair surface presentation. It owns the generic manifest asset
+**`lunco-ui`**
+The general UI crate. It owns the generic manifest asset
 loader, retained tree lifecycle, authored placement and styling bridge, input
 regions, render-readiness acknowledgement, and open semantic action transport.
 Labelled press controls join keyboard navigation and the accessible View → HUD controls menu;
@@ -1353,8 +1352,10 @@ and exposure namespaces across workspace changes. Their callbacks use an
 application lifetime with no Twin target.
 [Runtime UI surface ownership](architecture/runtime-authored-ui.md#application-and-workspace-surface-ownership)
 The `lunco-luncosim-ui` host supplies capture mode and named gates and handles
-application actions; the runtime UI crate does not name cameras, terrain, or
-models. Runtime surface assets remain under `assets/ui/` and are loaded through
+application actions; `lunco-ui` does not name cameras, terrain, or models.
+Domain crates publish typed data and accept typed commands, and never depend on
+it. `scripts/check_ui_boundary.sh` fails when either direction is broken and
+lists the domain crates that still draw with egui. Runtime surface assets remain under `assets/ui/` and are loaded through
 Bevy's asset system rather than embedded in Rust tests.
 
 **`lunco-workbench-window`**
@@ -1402,9 +1403,6 @@ consumers; headless hosts can publish and inspect the same status without
 linking the shell.
 The owner registers `StatusBus` as a scene resource; clear, reload and active
 Twin closure retire visible history and work handles while retaining counters.
-
-**`lunco-ui`**
-Reusable UI infrastructure. Provides the `WidgetSystem` for cached ECS widgets, support for typed commands, and `WorldPanel` for 3D in-scene UI elements attached to entities.
 
 **`lunco-viz`**
 Domain-agnostic visualization framework. Collects simulation data into a `SignalRegistry` and renders it via `Visualization` kinds into view targets. Scene-scoped independent telemetry HUDs reuse native grids, plot controls, scene-area anchors and native window resizing without opening a document.

@@ -26,7 +26,7 @@ lunco-doc = { path = "../lunco-doc", optional = true }
 lunco-environment = { path = "../lunco-environment" }
 lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-modelica-ast = { path = "../lunco-modelica-ast" }
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-modelica-document = { path = "../lunco-modelica-document" }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-modelica-source-roots = { path = "../lunco-modelica-source-roots" }

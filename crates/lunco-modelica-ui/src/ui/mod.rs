@@ -437,10 +437,10 @@ impl Plugin for ModelicaUiPlugin {
 
         // ModalQueue + modal host live in lunco-ui. `render_close_dialogs`
         // (added below by ModelicaCommandsPlugin) consumes ModalQueue, so
-        // LuncoUiPlugin must be present whenever Modelica UI is mounted —
+        // ModalPlugin must be present whenever Modelica UI is mounted —
         // not just in the 3D `lunco-luncosim` binary that originally added it.
-        if !app.is_plugin_added::<lunco_ui::LuncoUiPlugin>() {
-            app.add_plugins(lunco_ui::LuncoUiPlugin);
+        if !app.is_plugin_added::<lunco_ui::modal::ModalPlugin>() {
+            app.add_plugins(lunco_ui::modal::ModalPlugin);
         }
 
         // Twin-level change journal subscribes to the generic document
@@ -1207,7 +1207,7 @@ fn install_image_loaders_once(
     mut contexts: bevy_egui::EguiContexts,
     server: Res<bevy::asset::AssetServer>,
     resources: Res<lunco_modelica_source_roots::resources::ResourceContextHandle>,
-    settings: Res<lunco_assets_runtime::ui_loader::AssetUiSettings>,
+    settings: Res<lunco_ui::egui_images::AssetUiSettings>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         // Context not ready yet — the run_if keeps scheduling us so
@@ -1217,7 +1217,7 @@ fn install_image_loaders_once(
     // The language supplies package facts to the common asset byte loader.
     let resources = resources.clone();
     ctx.add_bytes_loader(std::sync::Arc::new(
-        lunco_assets_runtime::ui_loader::AssetBytesLoader::new(
+        lunco_ui::egui_images::AssetBytesLoader::new(
             "modelica",
             server.clone(),
             settings.max_resource_bytes,
@@ -1344,7 +1344,7 @@ fn refresh_resource_image_cache(
     let current = lunco_modelica_ast::source_memo::source_epoch();
     if resources.is_changed() || *epoch != Some(current) {
         if let Ok(ctx) = contexts.ctx_mut() {
-            lunco_assets_runtime::ui_loader::invalidate_resource_images(ctx);
+            lunco_ui::egui_images::invalidate_resource_images(ctx);
             *epoch = Some(current);
         }
     }

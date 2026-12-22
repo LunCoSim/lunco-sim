@@ -6,8 +6,7 @@ description: >
   solar system simulation — adding panels, building dashboards, creating
   inspectors, spawning UI, telemetry displays, docking layouts, themes,
   or anything involving egui, lunco-workbench, or Panel.
-  Also use when the user mentions typed commands, WidgetSystem, or 3D
-  world-space UI. Even if the request seems simple (like "add a button"),
+  Also use when the user mentions typed commands. Even if the request seems simple (like "add a button"),
   use this skill because the panel registration and command patterns
   are project-specific and not obvious from Bevy alone.
 ---
@@ -23,11 +22,17 @@ It is a design draft only; implementation and authentication are deferred.
 Before implementing ANY UI, read:
 
 ```
-crates/lunco-ui/ARCHITECTURE.md
+docs/architecture/11-workbench.md
+docs/architecture/runtime-authored-ui.md
 ```
 
-It explains the full architecture, step-by-step panel integration guide,
-and design decisions. This skill is a quick-reference summary.
+Section 11 of the first explains which crate owns what; the second is the guide
+for HTML panels. This skill is a quick-reference summary.
+
+`lunco-ui` is the one general UI crate and knows no domain. A domain crate
+publishes typed data and accepts typed commands, and never depends on
+`lunco-ui`, egui or HUI, not even behind a feature. Run
+`scripts/check_ui_boundary.sh` after changing dependencies.
 
 Windows **Settings → Debug → Show console on next start** dispatches
 `SetDebugConsoleStartup`; `lunco-luncosim-ui::debug_console` owns the persisted
@@ -1015,7 +1020,7 @@ input, and modal dialogs use the shared `lunco-ui::modal` host.
 ```rust
 use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
 use lunco_workbench::WorkbenchAppExt;
-use lunco_ui::prelude::*;
+use bevy_egui::egui;
 
 pub struct MyPanel;
 
@@ -1027,8 +1032,8 @@ impl Panel for MyPanel {
     fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
         // READ state — view-model resources / selected components via the
         // ctx, never raw `&mut World` scans, never mutate.
-        if let Some(sel) = ctx.resource::<UiSelection>() {
-            // ... read sel ...
+        if let Some(sel) = ctx.resource::<MyPanelState>() {
+            // ... read the published state ...
         }
 
         // EMIT a typed command event — never mutate directly.
@@ -1051,7 +1056,6 @@ impl Panel for MyPanel {
 |----------|------|
 | Mutate resources directly from UI | `ctx.trigger(TypedCommand { .. })` (or `ctx.defer`), let observers handle it |
 | Put UI code in `lib.rs` or outside `ui/` | All UI in `src/ui/` subdirectory |
-| Use `world.query()` every frame for graphs | Use `WidgetSystem` for O(1) cached queries |
 | Copy a SignalRegistry history every graph paint | Use the visualization-owned history fingerprint cache; copy only at the egui plot data boundary |
 | Reproject every canvas edge every paint | Cache screen geometry by scene generation and viewport key; keep selection/tool state live |
 | Walk the dock tree once per anchor group | Publish all slot anchors from one dock traversal |
@@ -1078,19 +1082,12 @@ To add a new command: define a `#[Command]` struct + `#[on_command(..)]`
 observer in the relevant domain crate (see the `test-via-api` skill's
 "Add a command" section for the full pattern).
 
-## When to Use WidgetSystem
-
-| Use `WidgetSystem` | Use raw queries |
-|-------------------|-----------------|
-| Queries same entities every frame | Reading 1-2 resources |
-| 10+ query fields | Simple UI, minimal ECS |
-| 100+ rendered items | Infrequent panels |
-
 ## File Structure
 
 ```
-crates/lunco-ui/           ← mechanisms (WidgetSystem, typed commands, 3D UI)
-crates/lunco-*/src/ui/     ← domain-specific panels
+assets/ui/                 ← HTML, CSS and manifest of the built-in panels
+crates/lunco-ui/           ← the UI mechanism; no domain knowledge
+crates/lunco-*-ui/         ← egui panels that have not moved to HTML
 ```
 
 Wheel-track history uses `VehicleTrailSettings.max_points_per_wheel` (default

@@ -1,0 +1,1135 @@
+//! The typed manifest schema and its validation.
+
+use super::*;
+
+/// Authored registration for runtime UI surfaces.
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiManifest {
+    #[serde(default, rename = "kind")]
+    pub(crate) _kind: String,
+    pub surfaces: Vec<RuntimeUiSurfaceDefinition>,
+}
+
+/// Ownership of the authored surface and its interaction context.
+#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeUiSurfaceOwner {
+    #[default]
+    Workspace,
+    Application,
+}
+
+/// One authored perspective or a bounded set, using the same field and gate
+/// for interactive rendering and capture readiness. Omission means unrestricted.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum RuntimeUiPerspectiveFilter {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl RuntimeUiPerspectiveFilter {
+    pub(crate) fn validates(&self) -> Result<(), String> {
+        let values: &[String] = match self {
+            Self::One(value) => std::slice::from_ref(value),
+            Self::Many(values) => values,
+        };
+        if values.is_empty() || values.len() > 32 {
+            return Err("visible_in_perspective must contain 1–32 perspective ids".into());
+        }
+        let mut seen = HashSet::new();
+        for value in values {
+            require_non_empty("visible_in_perspective", value)?;
+            if !seen.insert(value) {
+                return Err("visible_in_perspective repeats an id".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn allows(&self, layout: Option<&WorkbenchSnapshot>) -> bool {
+        let Some(active) = layout.and_then(WorkbenchSnapshot::active_perspective) else {
+            return false;
+        };
+        match self {
+            Self::One(value) => active.as_str() == value,
+            Self::Many(values) => values.iter().any(|value| active.as_str() == value),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiSurfaceDefinition {
+    /// Stable identity used to validate and reconcile an authored surface.
+    pub id: String,
+    /// Built-in HUD catalog membership, declared by the application manifest.
+    #[serde(default)]
+    pub built_in_hud: bool,
+    /// Human-readable title for the HUD menu, independent of its stable id.
+    #[serde(default)]
+    pub title: Option<String>,
+    pub template: String,
+    pub stylesheet: String,
+    pub namespace: String,
+    #[serde(default)]
+    pub owner: RuntimeUiSurfaceOwner,
+    /// Paint in the workbench overlay pass above docked panels.
+    #[serde(default)]
+    pub overlay: bool,
+    #[serde(default)]
+    pub bindings: HashMap<String, RuntimeUiBindingDefinition>,
+    #[serde(default)]
+    pub actions: Vec<RuntimeUiActionDefinition>,
+    /// Generic ordered collection hosts. The source value is an exposure
+    /// array of typed records; the runtime only reconciles rows by key.
+    #[serde(default)]
+    pub collections: Vec<RuntimeUiCollectionDefinition>,
+    /// Twin-published typed rows that are consumed by native controls without
+    /// requiring a retained HUI collection host.
+    #[serde(default)]
+    pub data_sources: Vec<RuntimeUiDataSourceDefinition>,
+    /// Generic option dropdowns. Each dropdown reads an exposure array of
+    /// typed records and uses authored field names for identity, display, and
+    /// action dispatch. The runtime does not know what the options represent.
+    #[serde(default)]
+    pub dropdowns: Vec<RuntimeUiDropdownDefinition>,
+    /// Signal charts; a `<chart tag:ui_chart="id">` element draws each one.
+    #[serde(default)]
+    pub charts: Vec<RuntimeUiChartDefinition>,
+    /// Tables over the surface's data sources; a `<table tag:ui_table="id">`
+    /// element draws each one.
+    #[serde(default)]
+    pub tables: Vec<RuntimeUiTableDefinition>,
+    /// Compose one authored page at a time inside this stable surface root.
+    /// The shell template owns the tab controls and must include a node with
+    /// `id` equal to `workspace.host`; each page remains a separate Twin HTML
+    /// template with its own namespace and stylesheet.
+    #[serde(default)]
+    pub workspace: Option<RuntimeUiWorkspaceDefinition>,
+    #[serde(default)]
+    pub visible_in_perspective: Option<RuntimeUiPerspectiveFilter>,
+    #[serde(default)]
+    pub gate: Option<String>,
+    /// Optional boolean Twin setting that controls whether this surface mounts.
+    #[serde(default)]
+    pub setting: Option<String>,
+    /// Default for the optional Twin setting when the key is absent. The
+    /// authored surface declares this policy; Rust has no per-setting field.
+    #[serde(default)]
+    pub setting_default: bool,
+    #[serde(default)]
+    pub interactive: bool,
+    /// Whether a free-standing surface can be suppressed through View → HUDs.
+    /// Essential workflow overlays can explicitly opt out.
+    #[serde(default = "default_user_dismissible")]
+    pub user_dismissible: bool,
+    /// Manifest file that declared this surface, named by diagnostics.
+    #[serde(skip)]
+    pub source: String,
+    /// Declared by the selected Twin's manifest layer rather than the
+    /// application manifest.
+    #[serde(skip)]
+    pub twin_authored: bool,
+    /// A modal surface owns the full window while visible and may provide an
+    /// authored semantic dismissal action for Escape.
+    #[serde(default)]
+    pub modal: bool,
+    #[serde(default)]
+    pub dismiss_action: Option<String>,
+    /// Whether the surface root can be moved with a primary-button drag.
+    /// Only window surfaces may opt in; viewport and dock-panel roots own a
+    /// larger layout boundary and cannot be moved as a whole.
+    #[serde(default)]
+    pub draggable: bool,
+    /// Whether the surface root can be resized from an authored resize handle.
+    /// Only window surfaces may opt in.
+    #[serde(default)]
+    pub resizable: bool,
+    /// Optional minimum logical size for a resizable window. Defaults to
+    /// 320x200 logical pixels when omitted.
+    #[serde(default)]
+    pub resize_min_size: Option<[f32; 2]>,
+    pub placement: RuntimeUiPlacementDefinition,
+}
+
+/// Authored mapping from an engine capability value to a template property.
+/// The target key is the template property's name; the source is an engine
+/// exposure property. `map` is optional for identity bindings and required for
+/// authored state translations such as a boolean display or an active color.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiBindingDefinition {
+    /// Property of the surface's exposure namespace. Exactly one of `source`
+    /// and `port` is authored.
+    #[serde(default)]
+    pub source: String,
+    /// Read the value straight from a port instead of a projected property.
+    #[serde(default)]
+    pub port: Option<RuntimeUiPortBinding>,
+    /// Project this authored presentation value into a CSS custom property.
+    /// Text-only template values must not enter the CSS token stream.
+    #[serde(default)]
+    pub css: bool,
+    #[serde(default)]
+    pub map: HashMap<String, String>,
+}
+
+/// A binding that reads one port of one prim. The application's port reader
+/// publishes it once per simulation tick, formatted, with the unit from the
+/// port's metadata; no projection policy or display model is needed.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiPortBinding {
+    /// USD prim path of the entity that owns the port.
+    pub prim: String,
+    /// Port name, as `ListPorts` reports it.
+    pub name: String,
+    /// Fixed number of decimals; omitted prints the shortest exact form.
+    #[serde(default)]
+    pub decimals: Option<u8>,
+    /// Append the port's unit. Defaults to true.
+    #[serde(default = "default_true")]
+    pub unit: bool,
+}
+
+pub(crate) fn default_true() -> bool {
+    true
+}
+
+impl RuntimeUiBindingDefinition {
+    /// The exposure property this binding reads: its `source`, or the
+    /// property its port readout is published to.
+    pub fn source_key(&self) -> std::borrow::Cow<'_, str> {
+        match &self.port {
+            Some(port) => format!(
+                "port:{}#{}:{}:{}",
+                port.prim,
+                port.name,
+                port.decimals
+                    .map_or_else(|| "-".to_owned(), |d| d.to_string()),
+                port.unit
+            )
+            .into(),
+            None => self.source.as_str().into(),
+        }
+    }
+
+    /// The port readout this binding needs, published to `namespace`.
+    pub fn port_readout(&self, namespace: &str) -> Option<lunco_exposure_core::PortReadoutRequest> {
+        let port = self.port.as_ref()?;
+        Some(lunco_exposure_core::PortReadoutRequest {
+            namespace: namespace.to_owned(),
+            property: self.source_key().into_owned(),
+            prim: port.prim.clone(),
+            port: port.name.clone(),
+            decimals: port.decimals,
+            unit: port.unit,
+        })
+    }
+}
+
+/// A binding names exactly one source: a namespace property or a port.
+pub(crate) fn validate_binding_source(
+    label: &str,
+    binding: &RuntimeUiBindingDefinition,
+) -> Result<(), String> {
+    match &binding.port {
+        None => require_non_empty(&format!("{label} source"), &binding.source),
+        Some(_) if !binding.source.is_empty() => Err(format!(
+            "{label} names both `source` `{}` and a `port`; keep one",
+            binding.source
+        )),
+        Some(port) => {
+            if !port.prim.starts_with('/') {
+                return Err(format!(
+                    "{label} port prim `{}` must be an absolute USD prim path",
+                    port.prim
+                ));
+            }
+            require_non_empty(&format!("{label} port name"), &port.name)
+        }
+    }
+}
+
+/// Twin-authored pages composed inside one persistent runtime UI surface.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiWorkspaceDefinition {
+    /// HUI `id` of the authored node that receives the selected page template.
+    pub host: String,
+    /// The page selected when the configured selection is absent or invalid.
+    pub default_page: String,
+    /// Optional Twin text setting containing the one selected page id. When
+    /// present, pages must not also declare per-page boolean settings.
+    #[serde(default)]
+    pub selection_setting: Option<String>,
+    pub pages: Vec<RuntimeUiWorkspacePageDefinition>,
+}
+
+/// One Twin-authored page in a composed runtime workspace.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiWorkspacePageDefinition {
+    pub id: String,
+    pub label: String,
+    pub template: String,
+    pub stylesheet: String,
+    pub namespace: String,
+    /// Legacy Twin boolean selecting this page. Rhai remains the route policy owner.
+    #[serde(default)]
+    pub setting: Option<String>,
+    #[serde(default)]
+    pub setting_default: bool,
+    #[serde(default)]
+    pub bindings: HashMap<String, RuntimeUiBindingDefinition>,
+    #[serde(default)]
+    pub collections: Vec<RuntimeUiCollectionDefinition>,
+    #[serde(default)]
+    pub data_sources: Vec<RuntimeUiDataSourceDefinition>,
+    #[serde(default)]
+    pub dropdowns: Vec<RuntimeUiDropdownDefinition>,
+}
+
+/// Authored callback-to-command mapping. HUI knows only the callback name;
+/// the runtime bridge emits the semantic action without a widget-specific Rust
+/// registration.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiActionDefinition {
+    pub callback: String,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiCollectionDefinition {
+    pub source: String,
+    pub container: String,
+    pub template: String,
+    pub key: String,
+    /// Row fields explicitly admitted to Flair's CSS custom-property stream.
+    #[serde(default)]
+    pub css: Vec<String>,
+    /// Optional authored vertical scrollbar track id, sharing this collection's scroll position.
+    #[serde(default)]
+    pub scrollbar: Option<String>,
+}
+
+/// An authored data source consumed by a generic runtime control such as a
+/// searchable dropdown. Collection sources are data sources too, with their
+/// retained HUI host declared separately by `collections`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiDataSourceDefinition {
+    pub source: String,
+    pub key: String,
+}
+
+/// A chart of recent signal history, drawn by `<chart tag:ui_chart="id">`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartDefinition {
+    pub id: String,
+    /// Seconds of simulation time shown, ending at the newest sample.
+    pub window_s: f64,
+    /// One to four series; they share the chart's unit.
+    pub series: Vec<RuntimeUiChartSeriesDefinition>,
+    /// A horizontal line at a fixed value, in the series' unit.
+    #[serde(default)]
+    pub reference: Option<RuntimeUiChartReference>,
+    /// Telemetry event names drawn as vertical markers when they occur.
+    #[serde(default)]
+    pub markers: Vec<String>,
+    /// Fixed axis limits; omitted limits follow the visible data.
+    #[serde(default)]
+    pub y_min: Option<f64>,
+    #[serde(default)]
+    pub y_max: Option<f64>,
+}
+
+/// One charted signal: the prim that records it and its signal path.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartSeriesDefinition {
+    pub prim: String,
+    pub signal: String,
+    pub label: String,
+    /// Theme colour: `accent`, `ok`, `caution`, `danger`, `text` or `muted`.
+    /// Omitted, series take `accent`, `ok`, `caution` and `danger` in order.
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// A table of one data source's rows, drawn by `<table tag:ui_table="id">`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiTableDefinition {
+    pub id: String,
+    /// One of the surface's `data_sources`.
+    pub source: String,
+    pub columns: Vec<RuntimeUiTableColumn>,
+    /// Text shown while the source has no rows.
+    pub empty: String,
+    /// Action emitted when a row is pressed or activated from the keyboard,
+    /// with the row's `key` and the table id as parameters.
+    #[serde(default)]
+    pub row_action: Option<String>,
+}
+
+/// One table column: the row field it shows and its header.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiTableColumn {
+    pub field: String,
+    pub header: String,
+    /// `px`, `rem` or `%`; omitted columns share the remaining width.
+    #[serde(default)]
+    pub width: Option<String>,
+    /// `start` (default), `center` or `end`.
+    #[serde(default)]
+    pub align: Option<String>,
+}
+
+/// A labelled horizontal reference line.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartReference {
+    pub value: f64,
+    pub label: String,
+}
+
+/// Generic dropdown mechanics for an authored runtime surface.
+///
+/// `width_source` and `max_height_source` name text or numeric exposure
+/// properties; `width_px` and `max_height_px` provide fixed logical pixels.
+/// Rhai can size a dropdown without a camera-specific branch. The HTML surface
+/// may bind the same properties to CSS custom properties for trigger styling.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiDropdownDefinition {
+    pub id: String,
+    pub trigger_action: String,
+    pub source: String,
+    pub key: String,
+    pub label: String,
+    pub action: String,
+    #[serde(default)]
+    pub width_source: Option<String>,
+    #[serde(default)]
+    pub width_px: Option<f32>,
+    #[serde(default)]
+    pub max_height_source: Option<String>,
+    #[serde(default)]
+    pub max_height_px: Option<f32>,
+    #[serde(default)]
+    pub selected_source: Option<String>,
+    /// Optional record field for group headings in authored row order.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Enables a local text filter over row labels, keys and groups.
+    #[serde(default)]
+    pub search_hint: Option<String>,
+    /// Option record fields copied into the selected semantic action map.
+    #[serde(default)]
+    pub parameters: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RuntimeUiPlacementDefinition {
+    Viewport,
+    /// The surface is a dock panel of its own: its id is the panel id and its
+    /// title the tab title.
+    Panel {
+        /// Home slot, named as in perspective policies.
+        slot: PanelSlot,
+        /// View-menu group.
+        #[serde(default)]
+        group: PanelMenuGroup,
+        /// Perspective that shows the panel without a policy placing it.
+        #[serde(default)]
+        perspective: Option<String>,
+        #[serde(default = "default_panel_closable")]
+        closable: bool,
+        #[serde(default)]
+        inset: f32,
+    },
+    /// Cover the body of a panel that another owner registers.
+    DockPanel {
+        panel: PanelId,
+        #[serde(default)]
+        inset: f32,
+    },
+    Window {
+        anchor: RuntimeUiWindowAnchor,
+        #[serde(default)]
+        region: RuntimeUiWindowRegion,
+        #[serde(default)]
+        offset: [f32; 2],
+        width: f32,
+        height: f32,
+    },
+}
+
+pub(crate) fn default_panel_closable() -> bool {
+    true
+}
+
+/// Logical region in which an authored window is anchored and constrained.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeUiWindowRegion {
+    /// The full application render target.
+    #[default]
+    Application,
+    /// The measured main scene leaf, or the full target in a scene-only layout.
+    SceneViewport,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeUiWindowAnchor {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+impl RuntimeUiManifest {
+    pub(crate) fn apply_workspace_layer(&mut self, layer: &Self) -> Result<(), String> {
+        for surface in &layer.surfaces {
+            if surface.owner == RuntimeUiSurfaceOwner::Application || surface.built_in_hud {
+                return Err(format!(
+                    "Twin runtime UI surface '{}' cannot declare application ownership or built-in HUD membership",
+                    surface.id
+                ));
+            }
+            if self.surfaces.iter().any(|existing| {
+                existing.owner == RuntimeUiSurfaceOwner::Application
+                    && (existing.id == surface.id || existing.namespace == surface.namespace)
+            }) {
+                return Err(format!(
+                    "Twin runtime UI surface '{}' conflicts with an application surface",
+                    surface.id
+                ));
+            }
+            let mut surface = surface.clone();
+            surface.twin_authored = true;
+            if let Some(existing) = self.surfaces.iter_mut().find(|s| s.id == surface.id) {
+                let built_in = existing.built_in_hud;
+                *existing = surface;
+                existing.built_in_hud = built_in;
+            } else {
+                self.surfaces.push(surface);
+            }
+        }
+        self.validate()
+    }
+
+    pub(crate) fn dropdown_key_for_action(
+        &self,
+        action: &str,
+        owner: RuntimeUiSurfaceOwner,
+    ) -> Option<String> {
+        self.surfaces
+            .iter()
+            .filter(|surface| surface.owner == owner)
+            .find_map(|surface| {
+                surface
+                    .dropdowns
+                    .iter()
+                    .find(|dropdown| dropdown.trigger_action == action)
+                    .map(|dropdown| runtime_ui_dropdown_key(&surface.id, &dropdown.id))
+                    .or_else(|| {
+                        surface.workspace.as_ref().and_then(|workspace| {
+                            workspace.pages.iter().find_map(|page| {
+                                page.dropdowns
+                                    .iter()
+                                    .find(|dropdown| dropdown.trigger_action == action)
+                                    .map(|dropdown| {
+                                        runtime_ui_workspace_dropdown_key(
+                                            &surface.id,
+                                            &page.id,
+                                            &dropdown.id,
+                                        )
+                                    })
+                            })
+                        })
+                    })
+            })
+    }
+
+    pub fn dropdown_for_key(
+        &self,
+        key: &str,
+    ) -> Option<(&RuntimeUiSurfaceDefinition, &RuntimeUiDropdownDefinition)> {
+        self.surfaces.iter().find_map(|surface| {
+            surface
+                .dropdowns
+                .iter()
+                .find_map(|dropdown| {
+                    (runtime_ui_dropdown_key(&surface.id, &dropdown.id) == key)
+                        .then_some((surface, dropdown))
+                })
+                .or_else(|| {
+                    surface.workspace.as_ref().and_then(|workspace| {
+                        workspace.pages.iter().find_map(|page| {
+                            page.dropdowns.iter().find_map(|dropdown| {
+                                (runtime_ui_workspace_dropdown_key(
+                                    &surface.id,
+                                    &page.id,
+                                    &dropdown.id,
+                                ) == key)
+                                    .then_some((surface, dropdown))
+                            })
+                        })
+                    })
+                })
+        })
+    }
+
+    /// Validate the authored runtime UI contract before it reaches HUI or the
+    /// semantic action bridge. Invalid manifests are rejected as data errors,
+    /// so a typo cannot silently create an inert or globally overwritten UI.
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        let mut namespaces = HashSet::new();
+        let mut callbacks = HashSet::new();
+        let mut dropdown_triggers = HashSet::new();
+
+        for surface in &self.surfaces {
+            require_non_empty("surface id", &surface.id)?;
+            if let Some(title) = &surface.title {
+                require_non_empty("surface title", title)?;
+            }
+            require_non_empty("surface namespace", &surface.namespace)?;
+            require_asset_path("surface template", &surface.template)?;
+            require_asset_path("surface stylesheet", &surface.stylesheet)?;
+            if !ids.insert(surface.id.as_str()) {
+                return Err(format!("duplicate runtime UI surface id `{}`", surface.id));
+            }
+            if !namespaces.insert(surface.namespace.as_str()) {
+                return Err(format!(
+                    "duplicate runtime UI namespace `{}`",
+                    surface.namespace
+                ));
+            }
+            if let Some(workspace) = &surface.workspace {
+                if !surface.bindings.is_empty()
+                    || !surface.collections.is_empty()
+                    || !surface.data_sources.is_empty()
+                    || !surface.dropdowns.is_empty()
+                    || !surface.charts.is_empty()
+                    || !surface.tables.is_empty()
+                {
+                    return Err(format!(
+                        "workspace `{}` must declare bindings, collections, data sources, and dropdowns on its pages; charts and tables belong to a surface without a workspace",
+                        surface.id
+                    ));
+                }
+                require_non_empty("workspace page host", &workspace.host)?;
+                require_non_empty("workspace default page", &workspace.default_page)?;
+                if let Some(setting) = &workspace.selection_setting {
+                    if surface.owner == RuntimeUiSurfaceOwner::Application {
+                        return Err(format!(
+                            "application workspace `{}` cannot bind Twin page settings",
+                            surface.id
+                        ));
+                    }
+                    lunco_twin::TwinManifest::validate_setting_key(setting)?;
+                    if workspace
+                        .pages
+                        .iter()
+                        .any(|page| page.setting.is_some() || page.setting_default)
+                    {
+                        return Err(format!(
+                            "workspace `{}` cannot combine a selection setting with per-page settings",
+                            surface.id
+                        ));
+                    }
+                }
+                if workspace.pages.len() < 2 || workspace.pages.len() > 64 {
+                    return Err(format!(
+                        "runtime UI workspace `{}` must declare 2–64 pages",
+                        surface.id
+                    ));
+                }
+                let mut page_ids = HashSet::new();
+                let mut page_namespaces = HashSet::new();
+                let mut page_settings = HashSet::new();
+                let mut default_found = false;
+                let mut default_setting_count = 0usize;
+                for page in &workspace.pages {
+                    require_non_empty("workspace page id", &page.id)?;
+                    require_non_empty("workspace page label", &page.label)?;
+                    require_asset_path("workspace page template", &page.template)?;
+                    require_asset_path("workspace page stylesheet", &page.stylesheet)?;
+                    require_non_empty("workspace page namespace", &page.namespace)?;
+                    if !page_ids.insert(page.id.as_str()) {
+                        return Err(format!(
+                            "duplicate workspace page id `{}` on `{}`",
+                            page.id, surface.id
+                        ));
+                    }
+                    if !page_namespaces.insert(page.namespace.as_str())
+                        || !namespaces.insert(page.namespace.as_str())
+                    {
+                        return Err(format!(
+                            "duplicate runtime UI namespace `{}`",
+                            page.namespace
+                        ));
+                    }
+                    if page.id == workspace.default_page {
+                        default_found = true;
+                    }
+                    if let Some(setting) = &page.setting {
+                        if surface.owner == RuntimeUiSurfaceOwner::Application {
+                            return Err(format!(
+                                "application workspace `{}` cannot bind Twin page settings",
+                                surface.id
+                            ));
+                        }
+                        lunco_twin::TwinManifest::validate_setting_key(setting)?;
+                        if !page_settings.insert(setting.as_str()) {
+                            return Err(format!(
+                                "workspace `{}` repeats page setting `{setting}`",
+                                surface.id
+                            ));
+                        }
+                    }
+                    if page.setting_default {
+                        default_setting_count += 1;
+                    }
+                    for (target, binding) in &page.bindings {
+                        require_non_empty("workspace page binding target", target)?;
+                        validate_binding_source("workspace page binding", binding)?;
+                        for (source_value, rendered_value) in &binding.map {
+                            require_non_empty("workspace page binding map key", source_value)?;
+                            require_non_empty("workspace page binding map value", rendered_value)?;
+                        }
+                    }
+                    let mut sources = HashSet::new();
+                    let mut hosts = HashSet::new();
+                    for collection in &page.collections {
+                        require_non_empty("workspace collection source", &collection.source)?;
+                        require_non_empty("workspace collection container", &collection.container)?;
+                        require_asset_path("workspace collection template", &collection.template)?;
+                        require_non_empty("workspace collection key", &collection.key)?;
+                        if let Some(scrollbar) = &collection.scrollbar {
+                            require_non_empty("workspace collection scrollbar", scrollbar)?;
+                        }
+                        if !sources.insert(collection.source.as_str()) {
+                            return Err(format!(
+                                "duplicate workspace collection source `{}` on page `{}`",
+                                collection.source, page.id
+                            ));
+                        }
+                        if !hosts.insert(collection.container.as_str()) {
+                            return Err(format!(
+                                "duplicate workspace collection host `{}` on page `{}`",
+                                collection.container, page.id
+                            ));
+                        }
+                    }
+                    for data_source in &page.data_sources {
+                        require_non_empty("workspace data source", &data_source.source)?;
+                        require_non_empty("workspace data source key", &data_source.key)?;
+                        if !sources.insert(data_source.source.as_str()) {
+                            return Err(format!(
+                                "duplicate workspace data source `{}` on page `{}`",
+                                data_source.source, page.id
+                            ));
+                        }
+                    }
+                    let mut dropdown_ids = HashSet::new();
+                    let mut dropdown_sources = HashSet::new();
+                    for dropdown in &page.dropdowns {
+                        for (label, value) in [
+                            ("workspace dropdown id", &dropdown.id),
+                            (
+                                "workspace dropdown trigger action",
+                                &dropdown.trigger_action,
+                            ),
+                            ("workspace dropdown source", &dropdown.source),
+                            ("workspace dropdown key", &dropdown.key),
+                            ("workspace dropdown label", &dropdown.label),
+                            ("workspace dropdown action", &dropdown.action),
+                        ] {
+                            require_non_empty(label, value)?;
+                        }
+                        validate_dropdown_dimension(
+                            "workspace dropdown width",
+                            dropdown.width_source.as_deref(),
+                            dropdown.width_px,
+                        )?;
+                        validate_dropdown_dimension(
+                            "workspace dropdown maximum height",
+                            dropdown.max_height_source.as_deref(),
+                            dropdown.max_height_px,
+                        )?;
+                        validate_dropdown_parameters(&dropdown.parameters)?;
+                        if !dropdown_ids.insert(dropdown.id.as_str()) {
+                            return Err(format!(
+                                "duplicate workspace dropdown id `{}` on page `{}`",
+                                dropdown.id, page.id
+                            ));
+                        }
+                        if !dropdown_triggers.insert(dropdown.trigger_action.as_str()) {
+                            return Err(format!(
+                                "duplicate runtime UI dropdown trigger `{}`",
+                                dropdown.trigger_action
+                            ));
+                        }
+                        if !dropdown_sources.insert(dropdown.source.as_str()) {
+                            return Err(format!(
+                                "duplicate workspace dropdown source `{}` on page `{}`",
+                                dropdown.source, page.id
+                            ));
+                        }
+                        if let Some(selected_source) = &dropdown.selected_source {
+                            require_non_empty(
+                                "workspace dropdown selected source",
+                                selected_source,
+                            )?;
+                        }
+                    }
+                }
+                if !default_found {
+                    return Err(format!(
+                        "workspace `{}` default page `{}` is not declared",
+                        surface.id, workspace.default_page
+                    ));
+                }
+                if default_setting_count > 1 {
+                    return Err(format!(
+                        "workspace `{}` may have at most one page setting that defaults on",
+                        surface.id
+                    ));
+                }
+            }
+            if let Some(perspective) = &surface.visible_in_perspective {
+                perspective.validates()?;
+            }
+            if let Some(gate) = &surface.gate {
+                require_non_empty("surface gate", gate)?;
+            }
+            if let Some(setting) = &surface.setting {
+                if surface.owner == RuntimeUiSurfaceOwner::Application {
+                    return Err(format!(
+                        "application surface '{}' cannot bind a Twin setting",
+                        surface.id
+                    ));
+                }
+                lunco_twin::TwinManifest::validate_setting_key(setting)?;
+            }
+            if surface.draggable
+                && !matches!(
+                    surface.placement,
+                    RuntimeUiPlacementDefinition::Window { .. }
+                )
+            {
+                return Err(format!(
+                    "draggable runtime UI surface `{}` must use window placement",
+                    surface.id
+                ));
+            }
+            if surface.resizable
+                && !matches!(
+                    surface.placement,
+                    RuntimeUiPlacementDefinition::Window { .. }
+                )
+            {
+                return Err(format!(
+                    "resizable runtime UI surface `{}` must use window placement",
+                    surface.id
+                ));
+            }
+            if surface.resize_min_size.is_some() && !surface.resizable {
+                return Err(format!(
+                    "runtime UI surface `{}` declares resize_min_size without resizable",
+                    surface.id
+                ));
+            }
+            if surface.resizable {
+                let minimum = surface.resize_min_size.unwrap_or([320.0, 200.0]);
+                if minimum
+                    .iter()
+                    .any(|value| !value.is_finite() || *value <= 0.0)
+                {
+                    return Err(format!(
+                        "runtime UI surface `{}` resize_min_size must be finite and positive",
+                        surface.id
+                    ));
+                }
+                if let RuntimeUiPlacementDefinition::Window { width, height, .. } =
+                    &surface.placement
+                {
+                    if minimum[0] > *width || minimum[1] > *height {
+                        return Err(format!(
+                            "runtime UI surface `{}` resize_min_size cannot exceed its authored size",
+                            surface.id
+                        ));
+                    }
+                }
+            }
+            if surface.modal && !surface.interactive {
+                return Err(format!(
+                    "modal runtime UI surface `{}` must be interactive",
+                    surface.id
+                ));
+            }
+            if surface.modal
+                && !matches!(&surface.placement, RuntimeUiPlacementDefinition::Viewport)
+            {
+                return Err(format!(
+                    "modal runtime UI surface `{}` must use viewport placement",
+                    surface.id
+                ));
+            }
+            if let Some(action) = &surface.dismiss_action {
+                require_non_empty("modal dismiss action", action)?;
+            }
+            validate_placement(&surface.placement)?;
+            dock_panels::validate(surface)?;
+
+            for (target, binding) in &surface.bindings {
+                require_non_empty("binding target", target)?;
+                validate_binding_source("binding", binding)?;
+                for (source_value, rendered_value) in &binding.map {
+                    require_non_empty("binding map key", source_value)?;
+                    require_non_empty("binding map value", rendered_value)?;
+                }
+            }
+            let mut sources = HashSet::new();
+            let mut collection_hosts = HashSet::new();
+            for collection in &surface.collections {
+                require_non_empty("collection source", &collection.source)?;
+                require_non_empty("collection container", &collection.container)?;
+                require_non_empty("collection template", &collection.template)?;
+                require_non_empty("collection key", &collection.key)?;
+                require_asset_path("collection template", &collection.template)?;
+                if let Some(scrollbar) = &collection.scrollbar {
+                    require_non_empty("collection scrollbar", scrollbar)?;
+                }
+                if !sources.insert(collection.source.as_str()) {
+                    return Err(format!(
+                        "duplicate runtime UI collection source `{}` on `{}`",
+                        collection.source, surface.id
+                    ));
+                }
+                if !collection_hosts.insert(collection.container.as_str()) {
+                    return Err(format!(
+                        "duplicate runtime UI collection container `{}` on `{}`",
+                        collection.container, surface.id
+                    ));
+                }
+            }
+            for data_source in &surface.data_sources {
+                require_non_empty("data source", &data_source.source)?;
+                require_non_empty("data source key", &data_source.key)?;
+                if !sources.insert(data_source.source.as_str()) {
+                    return Err(format!(
+                        "duplicate runtime UI data source `{}` on `{}`",
+                        data_source.source, surface.id
+                    ));
+                }
+            }
+            chart::validate_charts(&surface.id, &surface.charts)?;
+            table::validate_tables(surface)?;
+            let mut dropdown_ids = HashSet::new();
+            let mut dropdown_sources = HashSet::new();
+            for dropdown in &surface.dropdowns {
+                require_non_empty("dropdown id", &dropdown.id)?;
+                require_non_empty("dropdown trigger action", &dropdown.trigger_action)?;
+                require_non_empty("dropdown source", &dropdown.source)?;
+                require_non_empty("dropdown key", &dropdown.key)?;
+                require_non_empty("dropdown label", &dropdown.label)?;
+                require_non_empty("dropdown action", &dropdown.action)?;
+                validate_dropdown_dimension(
+                    "dropdown width",
+                    dropdown.width_source.as_deref(),
+                    dropdown.width_px,
+                )?;
+                validate_dropdown_dimension(
+                    "dropdown maximum height",
+                    dropdown.max_height_source.as_deref(),
+                    dropdown.max_height_px,
+                )?;
+                validate_dropdown_parameters(&dropdown.parameters)?;
+                if !dropdown_ids.insert(dropdown.id.as_str()) {
+                    return Err(format!(
+                        "duplicate runtime UI dropdown id `{}` on `{}`",
+                        dropdown.id, surface.id
+                    ));
+                }
+                if !dropdown_triggers.insert(dropdown.trigger_action.as_str()) {
+                    return Err(format!(
+                        "duplicate runtime UI dropdown trigger `{}` on `{}`",
+                        dropdown.trigger_action, surface.id
+                    ));
+                }
+                if !dropdown_sources.insert(dropdown.source.as_str()) {
+                    return Err(format!(
+                        "duplicate runtime UI dropdown source `{}` on `{}`",
+                        dropdown.source, surface.id
+                    ));
+                }
+                if let Some(selected_source) = &dropdown.selected_source {
+                    require_non_empty("dropdown selected source", selected_source)?;
+                }
+            }
+            for action in &surface.actions {
+                require_non_empty("action callback", &action.callback)?;
+                require_non_empty("action name", &action.action)?;
+                if action.callback == DYNAMIC_ACTION_CALLBACK {
+                    return Err(format!(
+                        "runtime UI callback '{}' is reserved",
+                        action.callback
+                    ));
+                }
+                if !callbacks.insert(action.callback.as_str()) {
+                    return Err(format!(
+                        "duplicate runtime UI callback `{}`",
+                        action.callback
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn runtime_ui_dropdown_key(surface_id: &str, dropdown_id: &str) -> String {
+    format!("{surface_id}::{dropdown_id}")
+}
+
+pub(crate) fn runtime_ui_workspace_dropdown_key(
+    surface_id: &str,
+    page_id: &str,
+    dropdown_id: &str,
+) -> String {
+    format!("{surface_id}::{page_id}::{dropdown_id}")
+}
+
+pub(crate) fn validate_dropdown_dimension(
+    label: &str,
+    source: Option<&str>,
+    pixels: Option<f32>,
+) -> Result<(), String> {
+    match (source, pixels) {
+        (Some(source), None) => require_non_empty(label, source),
+        (None, Some(pixels)) if pixels.is_finite() && pixels > 0.0 => Ok(()),
+        (Some(_), Some(_)) => Err(format!(
+            "{label} must use either an exposure source or a fixed pixel size"
+        )),
+        _ => Err(format!(
+            "{label} must use an exposure source or a fixed positive pixel size"
+        )),
+    }
+}
+
+pub(crate) fn validate_dropdown_parameters(
+    parameters: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    for (name, field) in parameters {
+        require_non_empty("dropdown action parameter", name)?;
+        require_non_empty("dropdown option parameter field", field)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod dropdown_dimension_tests {
+    use super::validate_dropdown_dimension;
+
+    #[test]
+    fn dropdown_dimensions_use_one_finite_positive_source() {
+        assert!(validate_dropdown_dimension("width", Some("popup_width"), None).is_ok());
+        assert!(validate_dropdown_dimension("width", None, Some(360.0)).is_ok());
+        assert!(validate_dropdown_dimension("width", None, None).is_err());
+        assert!(validate_dropdown_dimension("width", Some("popup_width"), Some(360.0)).is_err());
+        assert!(validate_dropdown_dimension("width", None, Some(0.0)).is_err());
+        assert!(validate_dropdown_dimension("width", None, Some(f32::INFINITY)).is_err());
+    }
+}
+
+pub(crate) fn require_non_empty(label: &str, value: &str) -> Result<(), String> {
+    if value.trim().is_empty() {
+        Err(format!("{label} must not be empty"))
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn require_asset_path(label: &str, value: &str) -> Result<(), String> {
+    require_non_empty(label, value)?;
+    if lunco_assets_core::parse_lunco_uri(value).is_some()
+        || lunco_assets_core::parse_twin_uri(value).is_some()
+    {
+        lunco_assets_core::asset_path::load_asset_path(value, None, None, None)
+            .map_err(|error| format!("{label}: {error}"))?;
+        return Ok(());
+    }
+    if lunco_assets_path::relative_path(value).is_none() {
+        return Err(format!("{label} must be a relative asset path: `{value}`"));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_placement(placement: &RuntimeUiPlacementDefinition) -> Result<(), String> {
+    match placement {
+        RuntimeUiPlacementDefinition::Viewport => Ok(()),
+        RuntimeUiPlacementDefinition::Panel { inset, .. }
+        | RuntimeUiPlacementDefinition::DockPanel { inset, .. } => {
+            if let RuntimeUiPlacementDefinition::DockPanel { panel, .. } = placement {
+                require_non_empty("dock panel", panel.as_str())?;
+            }
+            if !inset.is_finite() || *inset < 0.0 {
+                Err("dock panel inset must be finite and non-negative".to_string())
+            } else {
+                Ok(())
+            }
+        }
+        RuntimeUiPlacementDefinition::Window {
+            offset,
+            width,
+            height,
+            ..
+        } => {
+            if offset.iter().any(|value| !value.is_finite()) {
+                return Err("window offset must contain finite values".to_string());
+            }
+            if !width.is_finite() || *width <= 0.0 || !height.is_finite() || *height <= 0.0 {
+                return Err("window width and height must be finite and positive".to_string());
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Free-standing HUDs can be hidden without dismissing a modal or disabling
+/// a docked workbench panel or an application-critical overlay.
+pub(crate) fn default_user_dismissible() -> bool {
+    true
+}
+
+/// Parse a declared `runtime_ui` document whose `kind` its record checked.
+pub(crate) fn parse_runtime_ui_manifest(
+    path: &str,
+    source: &str,
+) -> Result<RuntimeUiManifest, String> {
+    let manifest = serde_json::from_str::<RuntimeUiManifest>(source)
+        .map_err(|error| format!("{path}: invalid runtime UI manifest: {error}"))?;
+    manifest
+        .validate()
+        .map_err(|error| format!("{path}: {error}"))?;
+    let mut manifest = manifest;
+    for surface in &mut manifest.surfaces {
+        surface.source = path.to_owned();
+    }
+    Ok(manifest)
+}

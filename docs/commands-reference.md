@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**375 commands** across **64** crates. All documented.
+**375 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -51,7 +51,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (1 command)
+- [`lunco-ui`](#lunco-ui) (15 commands)
 - [`lunco-workbench`](#lunco-workbench) (6 commands)
 
 **Scripting & scenarios**
@@ -132,7 +132,6 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (14 commands)
 - [`lunco-workbench-help-ui`](#lunco-workbench-help-ui) (1 command)
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
-- [`lunco-workbench-runtime-ui`](#lunco-workbench-runtime-ui) (14 commands)
 - [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
 - [`lunco-workspace`](#lunco-workspace) (15 commands)
 
@@ -1205,6 +1204,17 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-ui` <a id="lunco-ui"></a>
 
+#### `ClearRuntimeUiValues`
+
+ Remove screen values from a namespace; empty `names` removes all of them.
+
+- *defined in:* `crates/lunco-ui/src/values.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+| `names` | `Vec < String >` |   |
+
 #### `CloseModal`
 
  Dismiss the currently displayed modal without closing the application.
@@ -1215,6 +1225,153 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-ui/src/modal/mod.rs`
 - *fields:* none — call with `CloseModal` (no params)
+
+#### `InspectRuntimeHuds`
+
+ Inspect user permission, current eligibility and actual retained HUD visibility.
+
+- *defined in:* `crates/lunco-ui/src/huds.rs`
+- *fields:* none — call with `InspectRuntimeHuds` (no params)
+
+#### `InspectRuntimeUiCharts`
+
+ List the charts of mounted surfaces with what each one shows. `surface`
+ limits the list to one surface id; empty lists every chart.
+
+- *defined in:* `crates/lunco-ui/src/chart.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiForm`
+
+ Read Twin-scoped form values for runtime integration tests and diagnostics.
+
+- *defined in:* `crates/lunco-ui/src/forms.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `form_id` | `String` |   |
+
+#### `InspectRuntimeUiNodes`
+
+ List runtime UI nodes and layout faults. `surface` limits the list to one
+ surface id; empty lists every mounted surface.
+
+- *defined in:* `crates/lunco-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiTables`
+
+ List the tables of mounted surfaces with what each one shows. `surface`
+ limits the list to one surface id; empty lists every table.
+
+- *defined in:* `crates/lunco-ui/src/table.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiValues`
+
+ Read the active Twin's screen values on a namespace, typed.
+
+- *defined in:* `crates/lunco-ui/src/values.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+
+#### `PressRuntimeUiNode`
+
+ Press a button or select by element `id` or exact `label`, with the real
+ pointer. `surface` narrows the search to one surface id.
+
+- *defined in:* `crates/lunco-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `label` | `String` |   |
+
+#### `SetRuntimeHudVisibility`
+
+ Set whether a dismissible HUD in the current scene may be displayed.
+
+- *defined in:* `crates/lunco-ui/src/huds.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `String` |  Surface id from InspectRuntimeHuds. |
+| `visible` | `Option < bool >` |  True or false overrides the authored visibility setting; omission resets to automatic. |
+
+#### `SetRuntimeUiDataSource`
+
+ Publish keyed rows from the active Twin's presentation policy. A declared
+ data source can feed a native dropdown without creating a hidden HUI list;
+ collection sources use the same rows for their authored HUI host.
+
+- *defined in:* `crates/lunco-ui/src/forms.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+| `source` | `String` |   |
+| `items` | `Vec < BTreeMap < String, String > >` |   |
+
+#### `SetRuntimeUiFormStatus`
+
+ Set the inline status text for a Twin-authored HTML form.
+
+- *defined in:* `crates/lunco-ui/src/forms.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `form_id` | `String` |   |
+| `status` | `String` |   |
+
+#### `SetRuntimeUiFormValues`
+
+ Set or patch a Twin-authored HTML form's current values. Values are strings
+ at the form boundary; Twin policy owns domain parsing and validation.
+
+- *defined in:* `crates/lunco-ui/src/forms.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `form_id` | `String` |   |
+| `values` | `BTreeMap < String, String >` |   |
+
+#### `SetRuntimeUiValues`
+
+ Set typed screen values on one runtime surface namespace of the active
+ Twin. Values are patched: names not given keep their value.
+
+- *defined in:* `crates/lunco-ui/src/values.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+| `values` | `BTreeMap < String, RuntimeUiValue >` |   |
+
+#### `TypeRuntimeUiNode`
+
+ Click a text input by element `id` or exact `label` and type `text` into
+ it, one native key press per character. The text is appended.
+
+- *defined in:* `crates/lunco-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `label` | `String` |   |
+| `text` | `String` |   |
 
 ### `lunco-workbench` <a id="lunco-workbench"></a>
 
@@ -5268,166 +5425,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `enabled` | `bool` |  `true` enables the HUD; `false` hides it. |
-
-### `lunco-workbench-runtime-ui` <a id="lunco-workbench-runtime-ui"></a>
-
-#### `ClearRuntimeUiValues`
-
- Remove screen values from a namespace; empty `names` removes all of them.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/values.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `namespace` | `String` |   |
-| `names` | `Vec < String >` |   |
-
-#### `InspectRuntimeHuds`
-
- Inspect user permission, current eligibility and actual retained HUD visibility.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-- *fields:* none — call with `InspectRuntimeHuds` (no params)
-
-#### `InspectRuntimeUiCharts`
-
- List the charts of mounted surfaces with what each one shows. `surface`
- limits the list to one surface id; empty lists every chart.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/chart.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `surface` | `String` |   |
-
-#### `InspectRuntimeUiForm`
-
- Read Twin-scoped form values for runtime integration tests and diagnostics.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `form_id` | `String` |   |
-
-#### `InspectRuntimeUiNodes`
-
- List runtime UI nodes and layout faults. `surface` limits the list to one
- surface id; empty lists every mounted surface.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `surface` | `String` |   |
-
-#### `InspectRuntimeUiTables`
-
- List the tables of mounted surfaces with what each one shows. `surface`
- limits the list to one surface id; empty lists every table.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/table.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `surface` | `String` |   |
-
-#### `InspectRuntimeUiValues`
-
- Read the active Twin's screen values on a namespace, typed.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/values.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `namespace` | `String` |   |
-
-#### `PressRuntimeUiNode`
-
- Press a button or select by element `id` or exact `label`, with the real
- pointer. `surface` narrows the search to one surface id.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `surface` | `String` |   |
-| `id` | `String` |   |
-| `label` | `String` |   |
-
-#### `SetRuntimeHudVisibility`
-
- Set whether a dismissible HUD in the current scene may be displayed.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `id` | `String` |  Surface id from InspectRuntimeHuds. |
-| `visible` | `Option < bool >` |  True or false overrides the authored visibility setting; omission resets to automatic. |
-
-#### `SetRuntimeUiDataSource`
-
- Publish keyed rows from the active Twin's presentation policy. A declared
- data source can feed a native dropdown without creating a hidden HUI list;
- collection sources use the same rows for their authored HUI host.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `namespace` | `String` |   |
-| `source` | `String` |   |
-| `items` | `Vec < BTreeMap < String, String > >` |   |
-
-#### `SetRuntimeUiFormStatus`
-
- Set the inline status text for a Twin-authored HTML form.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `form_id` | `String` |   |
-| `status` | `String` |   |
-
-#### `SetRuntimeUiFormValues`
-
- Set or patch a Twin-authored HTML form's current values. Values are strings
- at the form boundary; Twin policy owns domain parsing and validation.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `form_id` | `String` |   |
-| `values` | `BTreeMap < String, String >` |   |
-
-#### `SetRuntimeUiValues`
-
- Set typed screen values on one runtime surface namespace of the active
- Twin. Values are patched: names not given keep their value.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/values.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `namespace` | `String` |   |
-| `values` | `BTreeMap < String, RuntimeUiValue >` |   |
-
-#### `TypeRuntimeUiNode`
-
- Click a text input by element `id` or exact `label` and type `text` into
- it, one native key press per character. The text is appended.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `surface` | `String` |   |
-| `id` | `String` |   |
-| `label` | `String` |   |
-| `text` | `String` |   |
 
 ### `lunco-workbench-window` <a id="lunco-workbench-window"></a>
 

@@ -14,7 +14,7 @@ egui = { workspace = true }
 lunco-api = { path = "../lunco-api" }
 lunco-api-core = { path = "../lunco-api-core" }
 lunco-doc = { path = "../lunco-doc" }
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-usd-document = { path = "../lunco-usd-document" }
 lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
 lunco-usd-viewport-core = { path = "../lunco-usd-viewport-core" }

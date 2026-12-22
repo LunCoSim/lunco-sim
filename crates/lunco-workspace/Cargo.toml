@@ -27,7 +27,7 @@ lunco-twin-journal = { path = "../lunco-twin-journal" }
 # feature pulls in bevy_egui, and cargo unifies features across the graph — so
 # omitting it here switches egui/wgpu/winit ON for every consumer of this crate,
 # including the `--no-ui` server and the wasm worker. See docs/reviews (A1).
-lunco-doc-bevy     = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy     = { path = "../lunco-doc-bevy" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # Bevy ECS/app SUBSTRATE only (no render/winit/egui). Declared directly rather
