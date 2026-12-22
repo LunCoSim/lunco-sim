@@ -67,13 +67,13 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 
 ## Record on a rented GPU
 
-A take can be recorded without using this computer.
-[`scripts/cloud_take.sh`](../../scripts/cloud_take.sh) runs on a rented Vast.ai
-machine: it records one offscreen take with a published nightly, checks the
-frame count, uploads the take to Backblaze B2, reports the result to a URL and
-destroys the machine. LunCo starts it from Hyperdrive, workflow "Video
-production: record a take in the cloud", which holds the Vast.ai and Backblaze
-keys. The header of the script lists what any other launcher must pass.
+Takes can be recorded, and cut into a film, without using this computer.
+[`scripts/cloud_job.py`](../../scripts/cloud_job.py) runs on a rented Vast.ai
+machine: it records a list of offscreen takes with a published nightly, checks
+the frame counts, can cut them into a film with voice, music and captions,
+uploads the results to Backblaze B2, reports to a URL and ends the rental. LunCo
+starts it from Hyperdrive, workflow "Video production: record takes and cut films
+in the cloud", which holds the keys. The header of the script describes the job.
 
 A run costs money, so get the user's limit first. It records only scenes
 packaged in that build: a change that is not in a nightly yet cannot be recorded
