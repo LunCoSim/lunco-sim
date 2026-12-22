@@ -2906,6 +2906,9 @@ fn build_world_engine_base(
     // synchronization barrier.  `sim_tick`/`world_sim_s` are deterministic;
     // `wall_*` values are diagnostics/interaction only and are marked
     // `wall_time_deterministic: false` in the returned map.
+    // `admitted_sim_elapsed_s` is the time of `sim_tick`, which physics poses
+    // belong to. `world_sim_s` and the epochs are per-frame samples that a
+    // frame's ticks have not reached yet.
     engine.register_fn("clock_snapshot", || -> Dynamic {
         time_bridge::clock_snapshot(&RhaiBuilder)
     });

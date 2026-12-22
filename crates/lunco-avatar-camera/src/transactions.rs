@@ -890,6 +890,16 @@ fn resolve_declared_body(
         .map(|(entity, _)| entity)
 }
 
+/// Whether a camera behavior already owns this avatar's pose.
+fn has_camera_mode(avatar: &EntityWorldMut) -> bool {
+    avatar.contains::<FreeFlightCamera>()
+        || avatar.contains::<SurfaceCamera>()
+        || avatar.contains::<SpringArmCamera>()
+        || avatar.contains::<OrbitCamera>()
+        || avatar.contains::<lunco_camera_core::PivotCamera>()
+        || avatar.contains::<CameraPoseLock>()
+}
+
 /// Initializes avatar entities that lack a behavior component.
 ///
 /// Inserts `FreeFlightCamera` as the default behavior with the entity's
@@ -898,6 +908,10 @@ fn resolve_declared_body(
 /// `Without<CameraPoseLock>` is load-bearing, not hygiene: a path-driven
 /// camera has no interactive mode, and this initializer must never create one
 /// after the authored path has claimed pose ownership.
+///
+/// The insert checks the avatar again when it is applied: a camera command run
+/// later in the same frame may already have chosen a mode, which this default
+/// must not replace.
 pub(crate) fn avatar_init_system(
     mut commands: Commands,
     q_avatar: Query<
@@ -942,12 +956,17 @@ pub(crate) fn avatar_init_system(
         // presentation profile, exposure, and initial look-at transform. The
         // avatar owner adds only the generic interactive movement substrate;
         // Rhai selects richer behavior through typed camera commands.
-        let mut avatar = commands.entity(entity);
         let (yaw, pitch, _) = tf.rotation.to_euler(EulerRot::YXZ);
-        avatar.try_insert(FreeFlightCamera {
-            yaw,
-            pitch,
-            damping: None,
+        commands.queue(move |world: &mut World| {
+            if let Ok(mut avatar) = world.get_entity_mut(entity)
+                && !has_camera_mode(&avatar)
+            {
+                avatar.insert(FreeFlightCamera {
+                    yaw,
+                    pitch,
+                    damping: None,
+                });
+            }
         });
     }
     let mut failure = None;
@@ -1008,6 +1027,46 @@ mod tests {
             assert!((1.0 / distance).asin() < f64::from(half), "{distance}");
             assert!(distance > 3.0);
         }
+    }
+
+    #[test]
+    fn a_mode_chosen_in_the_initial_frame_outlives_the_default() {
+        let avatar_modes = |chosen: bool| {
+            let mut world = World::new();
+            let avatar = world
+                .spawn((
+                    Embodiment,
+                    LocalEmbodiment,
+                    Transform::default(),
+                    Projection::default(),
+                    lunco_render::SceneCamera::default(),
+                ))
+                .id();
+            let mut init = IntoSystem::into_system(avatar_init_system);
+            init.initialize(&mut world);
+            init.run_without_applying_deferred((), &mut world).unwrap();
+            if chosen {
+                world
+                    .entity_mut(avatar)
+                    .insert(lunco_camera_core::PivotCamera::at(
+                        lunco_camera_core::PivotView {
+                            pivot: DVec3::ZERO,
+                            yaw: 0.0,
+                            pitch: -0.6,
+                            distance: 45.0,
+                        },
+                    ));
+            }
+            init.apply_deferred(&mut world);
+            (
+                world
+                    .get::<lunco_camera_core::PivotCamera>(avatar)
+                    .is_some(),
+                world.get::<FreeFlightCamera>(avatar).is_some(),
+            )
+        };
+        assert_eq!(avatar_modes(true), (true, false));
+        assert_eq!(avatar_modes(false), (false, true));
     }
 
     #[test]

@@ -28,7 +28,8 @@ editor gate.
 
 `PivotCamera` is one of the mutually exclusive camera modes on the local avatar. Adding it removes
 free flight, orbit, spring arm and surface. Adding any of them removes it, and the avatar
-initialiser never gives a pivot avatar free flight.
+initialiser never gives a pivot avatar free flight. That also holds in the frame an avatar appears:
+the initialiser checks for a chosen mode again when its default is applied.
 
 ## Rhai
 
