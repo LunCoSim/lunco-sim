@@ -4,7 +4,9 @@
 `lunco-avatar-camera` invokes it for the selected live spring-arm subject during
 Application/Presentation/Preparation, using the presentation clock even when
 simulation is paused. USD `CameraFollow` and the existing binding transaction
-choose the initial rig per subject. A Twin may replace the follow policy through
+choose the initial rig per subject. The opening distance, height and zoom range
+scale with the subject's bounding radius, measured over its shown parts: a hidden
+sensor beam or collider stand-in does not move the camera back. A Twin may replace the follow policy through
 its ordinary policy manifest or a Twin-scoped operator tool; no vessel type is
 compiled into Rust.
 
@@ -66,7 +68,8 @@ than a preparation-latency or frame-time target.
 An absent optional policy retains the authored rig. A registered callback fault,
 unknown field, invalid mode, non-finite number or out-of-range weight holds the
 camera pose and publishes a `camera-follow` diagnostic. A valid next decision
-clears it. No scene resources or policy state are cached in a second registry.
+clears it. The rig runs in the window; the window reports its findings to the
+simulation, which answers `RuntimeDiagnostics`. No scene resources or policy state are cached in a second registry.
 Twin closure retires its policy through the existing policy-layer owner.
 
 A camera that follows a spacecraft on an orbit rides in a grid of its own

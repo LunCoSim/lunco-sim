@@ -9397,6 +9397,7 @@ dependencies = [
  "lunco-assets",
  "lunco-assets-core",
  "lunco-assets-runtime",
+ "lunco-camera-core",
  "lunco-celestial-spatial",
  "lunco-command-contracts",
  "lunco-core",

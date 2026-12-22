@@ -615,7 +615,8 @@ the stage that moves it.
       `DatasetScopeReady` to their window consumers; a removed
       `ScriptedModel` retires its card through the mirrored component.
       The window also reports what only it knows: the port readouts and chart
-      series its runtime UI asks for, the runtime UI's diagnostics, the Twin
+      series its runtime UI asks for, the diagnostics of the runtime UI and of
+      the camera rigs, the Twin
       setting keys it declares, and the `scene.pointer` and
       `viewport.image.measured`/`failed` events scripts wait on, and the
       documents its editor previews hold. The simulation holds a matching
@@ -673,7 +674,9 @@ the stage that moves it.
       bodies carry a `GlobalEntityId` is copied between the window's
       bodies, on the joint's prim entity (a child of the first body when the
       joint has no identity). Without Avian's joint plugin the copy
-      is never solved; a removed joint is removed in the window.
+      is never solved; a removed joint is removed in the window. A joint
+      crosses again only when its value changes, because each resend makes
+      the camera rebuild its vessel filter.
       `mirror_query_colliders_to_presentation` serves the window's camera
       and placement casts. The window runs no physics: the simulation sends
       each queryable collider's shape (a shared `Collider`), layers, tree and
@@ -688,7 +691,10 @@ the stage that moves it.
       globe contact tile) stays unregistered, so scripts, sensors and
       contacts still address its body; the mirror names it with an opaque
       part key of its own, and the window gives it an entity under its
-      body, so vessel filters that walk the hierarchy exclude it.
+      body, so vessel filters that walk the hierarchy exclude it. Avian can
+      link a part to its body after the part is first sent; the part is then
+      sent again and moves under that body. The `follow_attached_parts` scene
+      test covers both mirrors through the follow camera.
    3. Workspace and documents: one `WorkspaceResource` owner with a replica;
       the USD editors and prim tree read the window's read-only stage and
       edit through routed commands; Modelica, Rhai and SysML documents are

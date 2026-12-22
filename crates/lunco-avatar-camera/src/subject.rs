@@ -47,18 +47,27 @@ pub(crate) struct SubjectBounds<'w, 's> {
         ),
     >,
     transforms: Query<'w, 's, &'static GlobalTransform>,
+    visibility: Query<'w, 's, &'static Visibility>,
 }
 
 impl SubjectBounds<'_, '_> {
-    /// Bounding radius of the subject's meshes about its origin, or `None`
-    /// before any of them has bounds (a subject with no visual has no size).
+    /// Bounding radius of the subject's shown meshes about its origin, or
+    /// `None` before any of them has bounds (a subject with no visual has no
+    /// size). A part hidden within the subject, such as a sensor beam, is not
+    /// framed. Visibility is read below the subject only, so a scene that is
+    /// still covered while it loads measures the same.
     fn radius_m(&self, subject: Entity) -> Option<f64> {
         let origin = self.transforms.get(subject).ok()?.affine();
         let to_subject = origin.inverse();
         let mut radius: Option<f64> = None;
-        let mut stack = vec![subject];
-        while let Some(entity) = stack.pop() {
-            if let Ok((aabb, global)) = self.bounds.get(entity) {
+        let mut stack = vec![(subject, true)];
+        while let Some((entity, parent_shown)) = stack.pop() {
+            let shown = match self.visibility.get(entity) {
+                Ok(Visibility::Hidden) if entity != subject => false,
+                Ok(Visibility::Visible) => true,
+                _ => parent_shown,
+            };
+            if shown && let Ok((aabb, global)) = self.bounds.get(entity) {
                 let local = to_subject * global.affine();
                 let center = local.transform_point3a(aabb.center);
                 let half = local.matrix3.abs() * aabb.half_extents;
@@ -68,7 +77,7 @@ impl SubjectBounds<'_, '_> {
                 }
             }
             if let Ok(children) = self.children.get(entity) {
-                stack.extend(children.iter());
+                stack.extend(children.iter().map(|child| (child, shown)));
             }
         }
         radius.filter(|r| *r > 0.0)

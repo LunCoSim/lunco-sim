@@ -34,7 +34,8 @@ use lunco_usd_bevy_scene::UsdPrimPath;
 struct ColliderShapeRow {
     /// The body the collider is attached to, when the window builds no
     /// entity for the collider and the body is another entity: the window
-    /// parents it there.
+    /// parents it there. Avian links a new collider to its body after the
+    /// collider can already be queried, so this can appear later.
     parent: Option<GlobalEntityId>,
     /// The window builds the collider's entity itself (a prim, or a content
     /// entity) and binds its identity: the window waits for that entity.
@@ -66,6 +67,7 @@ enum ColliderKey {
 struct SentCollider {
     key: ColliderKey,
     tree: ColliderTreeType,
+    parent: Option<GlobalEntityId>,
 }
 
 /// Present the simulation's colliders to the window's spatial queries.
@@ -122,10 +124,15 @@ fn send_query_colliders(
         };
         let keyed =
             id.is_some() && (prim || matches!(provenance, Some(Provenance::Content { .. })));
+        let parent = body
+            .map(|body| body.body)
+            .filter(|body| *body != entity && !keyed)
+            .and_then(|body| ids.get(body).ok().copied());
         let reshaped = match previous {
             Some(previous) => {
                 previous.key != key
                     || previous.tree != tree
+                    || previous.parent != parent
                     || collider.is_changed()
                     || layers.is_changed()
             }
@@ -137,11 +144,7 @@ fn send_query_colliders(
             {
                 rows.push((previous.key, ColliderRow::Removed));
             }
-            let parent = body
-                .map(|body| body.body)
-                .filter(|body| *body != entity && !keyed)
-                .and_then(|body| ids.get(body).ok().copied());
-            sent.insert(entity, SentCollider { key, tree });
+            sent.insert(entity, SentCollider { key, tree, parent });
             rows.push((
                 key,
                 ColliderRow::Shape(ColliderShapeRow {
@@ -239,6 +242,18 @@ fn present_collider(
     shape: ColliderShapeRow,
     edits: &mut TreeEdits,
 ) {
+    let parent = match shape.parent.map(|parent| resolve(world, &parent)) {
+        Some(None) => {
+            retire_collider(world, id, edits);
+            world
+                .resource_mut::<QueryColliderReplicas>()
+                .pending
+                .insert(id, shape);
+            return;
+        }
+        Some(parent) => parent,
+        None => None,
+    };
     let existing = world
         .resource_mut::<QueryColliderReplicas>()
         .presented
@@ -259,23 +274,15 @@ fn present_collider(
                 return;
             }
         },
-        None => match shape.parent {
-            Some(parent) => match resolve(world, &parent) {
-                Some(parent) => (
-                    world.spawn((StandaloneQueryCollider, ChildOf(parent))).id(),
-                    true,
-                ),
-                None => {
-                    world
-                        .resource_mut::<QueryColliderReplicas>()
-                        .pending
-                        .insert(id, shape);
-                    return;
-                }
-            },
-            None => (world.spawn(StandaloneQueryCollider).id(), true),
-        },
+        None => (world.spawn(StandaloneQueryCollider).id(), true),
     };
+    if standalone {
+        let mut entity = world.entity_mut(entity);
+        match parent {
+            Some(parent) => entity.insert(ChildOf(parent)),
+            None => entity.remove::<ChildOf>(),
+        };
+    }
     let aabb = shape.collider.aabb(shape.position.0, shape.rotation, 0.0);
     let proxy = ColliderTreeProxy {
         collider: entity,
@@ -606,6 +613,37 @@ mod tests {
         simulation.world_mut().entity_mut(part).despawn();
         publish(&mut simulation, &mut window, &receiver);
         assert!(window.world().get_entity(hit_part).is_err());
+    }
+
+    #[test]
+    fn a_part_moves_under_its_body_when_the_simulation_links_it_late() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let body = simulation
+            .world_mut()
+            .spawn(GlobalEntityId::from_raw(7))
+            .id();
+        let presented_body = window.world_mut().spawn(GlobalEntityId::from_raw(7)).id();
+        window.world_mut().flush();
+        let part = simulation.world_mut().spawn(cube(0, 5.0)).id();
+        simulation
+            .world_mut()
+            .entity_mut(part)
+            .remove::<GlobalEntityId>();
+        publish(&mut simulation, &mut window, &receiver);
+        let hit_part = hit(&mut window).expect("the part is presented");
+        assert!(window.world().get::<ChildOf>(hit_part).is_none());
+
+        simulation
+            .world_mut()
+            .entity_mut(part)
+            .insert(ColliderOf { body });
+        publish(&mut simulation, &mut window, &receiver);
+        let hit_part = hit(&mut window).expect("the part stays presented");
+        assert_eq!(
+            window.world().get::<ChildOf>(hit_part).map(ChildOf::parent),
+            Some(presented_body),
+            "a camera following the body excludes its parts by hierarchy"
+        );
     }
 
     #[test]

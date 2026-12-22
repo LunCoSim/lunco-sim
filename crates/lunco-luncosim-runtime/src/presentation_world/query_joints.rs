@@ -18,7 +18,7 @@ use bevy::prelude::*;
 use lunco_core::GlobalEntityId;
 
 /// One Avian joint, of whichever type the simulation authored.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum MirroredJoint {
     Fixed(FixedJoint),
     Revolute(RevoluteJoint),
@@ -85,9 +85,12 @@ enum JointRow {
     Removed,
 }
 
-/// What the simulation last sent for one joint entity.
+/// What the simulation last sent for one joint entity. Its physics step marks
+/// joints changed without changing them, so a joint is compared by value: each
+/// resend makes the window rebuild the topology its camera reads.
 struct SentJoint {
     key: u64,
+    joint: MirroredJoint,
     holder: Option<GlobalEntityId>,
     bodies: [GlobalEntityId; 2],
 }
@@ -154,7 +157,7 @@ fn send_query_joints(
         if let Some(previous) = sent.get(&entity)
             && previous.bodies == bodies
             && previous.holder == holder
-            && !changed
+            && (!changed || previous.joint == joint)
         {
             continue;
         }
@@ -169,6 +172,7 @@ fn send_query_joints(
             entity,
             SentJoint {
                 key,
+                joint: joint.clone(),
                 holder,
                 bodies,
             },
@@ -380,6 +384,22 @@ mod tests {
             [presented_joint.body1, presented_joint.body2],
             [window_lander, window_payload]
         );
+
+        // A physics step touches the joint without changing it: the window
+        // keeps the joint entity it has.
+        let presented_entity = |window: &mut App| {
+            let world = window.world_mut();
+            let mut joints = world.query_filtered::<Entity, With<FixedJoint>>();
+            joints.single(world).unwrap()
+        };
+        let before = presented_entity(&mut window);
+        simulation
+            .world_mut()
+            .get_mut::<FixedJoint>(joint)
+            .unwrap()
+            .set_changed();
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(presented_entity(&mut window), before);
 
         // Released in the simulation, the joint leaves the window too.
         simulation.world_mut().entity_mut(joint).despawn();

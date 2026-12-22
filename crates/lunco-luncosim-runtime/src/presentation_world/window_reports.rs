@@ -5,7 +5,8 @@
 //! window reports each on change, and the simulation applies the reports in
 //! order: the [`SceneViewRecords`] that answer `InspectSceneViewObject`, a
 //! replica of [`SelectedEntities`] by stable identity, the port readouts and
-//! chart series the runtime UI asks for, the runtime UI's diagnostics, the
+//! chart series the runtime UI asks for, the diagnostics of the runtime UI and
+//! the camera rigs, the
 //! first presentation fault of the scene, the Twin setting keys it declares, and the events scripts wait on: scene
 //! pointer contexts and viewport image measurements.
 //! [`mirror_requested_data`] carries back what the simulation could read.
@@ -20,6 +21,7 @@ use lunco_api::queries::{
 use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{ApiQueryError, ApiQueryResult};
 use lunco_api_core::{ApiErrorCode, ApiQuerySchema, ApiValue};
+use lunco_camera_core::CAMERA_RIG_DIAGNOSTIC_PRODUCERS;
 use lunco_core::{
     GlobalEntityId, PresentationFaults, RuntimeDiagnostic, RuntimeDiagnostics, RuntimeFault,
     SceneTransitionCoordinator,
@@ -60,8 +62,7 @@ pub(super) fn install_window_reports(app: &mut App, sender: Sender<FeedApply>) {
                     .run_if(resource_exists_and_changed::<TwinSettingDeclarations>),
                 report_port_requests.run_if(resource_exists_and_changed::<PortReadouts>),
                 report_chart_requests.run_if(resource_exists_and_changed::<ChartFeeds>),
-                report_runtime_ui_findings
-                    .run_if(resource_exists_and_changed::<RuntimeDiagnostics>),
+                report_window_findings.run_if(resource_exists_and_changed::<RuntimeDiagnostics>),
             ),
         )
         .init_resource::<SceneFrameWait>()
@@ -333,7 +334,9 @@ fn report_chart_requests(
     });
 }
 
-fn report_runtime_ui_findings(
+/// Send the simulation the findings of the producers that run only in the
+/// window. Producers that run in both Worlds report for themselves.
+fn report_window_findings(
     diagnostics: Res<RuntimeDiagnostics>,
     mut sent: Local<Vec<RuntimeDiagnostic>>,
     reports: Res<WindowReports>,
@@ -341,17 +344,23 @@ fn report_runtime_ui_findings(
     let current = diagnostics
         .findings
         .iter()
-        .filter(|finding| finding.producer == RUNTIME_UI_DIAGNOSTIC_PRODUCER);
+        .filter(|finding| window_producers().any(|producer| finding.producer == producer));
     if current.clone().eq(sent.iter()) {
         return;
     }
     *sent = current.cloned().collect();
     let findings = sent.clone();
     reports.send(move |world| {
-        world
-            .get_resource_or_init::<RuntimeDiagnostics>()
-            .replace_producer(RUNTIME_UI_DIAGNOSTIC_PRODUCER, findings);
+        let mut diagnostics = world.get_resource_or_init::<RuntimeDiagnostics>();
+        for producer in window_producers() {
+            diagnostics.replace_producer(producer, findings.iter().cloned());
+        }
     });
+}
+
+fn window_producers() -> impl Iterator<Item = &'static str> {
+    std::iter::once(RUNTIME_UI_DIAGNOSTIC_PRODUCER)
+        .chain(CAMERA_RIG_DIAGNOSTIC_PRODUCERS.iter().copied())
 }
 
 /// Send the window the port readouts it asked for that have no source, and the
@@ -545,6 +554,47 @@ mod tests {
             error: String::new(),
         });
         assert!(!app.world().resource::<SimulationProgress>().is_held());
+    }
+
+    #[test]
+    fn a_camera_rig_finding_reaches_the_simulation_and_leaves_with_its_repair() {
+        let finding = |producer: &str| RuntimeDiagnostic {
+            code: producer.into(),
+            severity: lunco_core::DiagnosticSeverity::Error,
+            producer: producer.into(),
+            subject: String::new(),
+            message: String::new(),
+        };
+        let (sender, receiver) = crossbeam_channel::unbounded();
+        let mut window = App::new();
+        window
+            .insert_resource(WindowReports(sender))
+            .insert_resource(RuntimeDiagnostics {
+                findings: vec![finding("camera-follow"), finding("environment-sun")],
+            })
+            .add_systems(Update, report_window_findings);
+        let mut simulation = World::new();
+        simulation.insert_resource(RuntimeDiagnostics {
+            findings: vec![finding("physics")],
+        });
+        let mut producers = |window: &mut App| {
+            window.update();
+            while let Ok(report) = receiver.try_recv() {
+                (report.0)(&mut simulation);
+            }
+            simulation
+                .resource::<RuntimeDiagnostics>()
+                .findings
+                .iter()
+                .map(|finding| finding.producer.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(producers(&mut window), ["physics", "camera-follow"]);
+        window
+            .world_mut()
+            .resource_mut::<RuntimeDiagnostics>()
+            .clear();
+        assert_eq!(producers(&mut window), ["physics"]);
     }
 
     #[test]
