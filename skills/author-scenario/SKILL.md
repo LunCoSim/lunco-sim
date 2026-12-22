@@ -810,9 +810,9 @@ libraries → `<twin>/tools/*.rhai`.
    A scenario run from a file (`RunScenarioAsset`) also follows edits to the modules it imports, from
    `lunco://` and `twin://` alike. Save the module, wait for `Reloaded <module>` in the log, then
    `StopScenario` and run it again; a running scenario restarts by itself. If the module has a syntax
-   error, the run is refused with the file and line and the older module does not run. An error that
-   stays after an edit usually means the edit went to another checkout: the binary reads its own
-   asset root. `rhai_import_reload.rhai` is the editor gate.
+   error, the run is refused with the file and line and the older module does not run. If an
+   error stays after an edit, check that the file is in the asset root this binary reads, and that the
+   run is windowed: offscreen and headless runs do not watch files. `rhai_import_reload.rhai` is the editor gate.
 6. Persist it as a `LunCoProgramAPI` child prim on the target once it works.
 
 ## Anti-patterns (each has cost real time)
