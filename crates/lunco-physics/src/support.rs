@@ -423,7 +423,8 @@ pub struct PhysicsWheelContact {
     pub contact_valid: bool,
     /// Actual collider selected by the native raycast, when one exists.
     pub hit_entity: Option<Entity>,
-    /// Native ray distance to the selected hit, if any.
+    /// Distance from the strut top to the selected hit, if any. Negative when the
+    /// ground is above the strut top, as under a loaded zero-travel wheel.
     pub distance_m: Option<f64>,
     /// Native contact normal in world physics coordinates; zero means no hit.
     pub normal: DVec3,
@@ -442,7 +443,8 @@ pub struct PhysicsWheelContact {
     /// Number of collider entities currently excluded by the wheel raycast
     /// filter (assembly ownership diagnostics).
     pub raycast_filter_excluded_entity_count: u32,
-    /// Effective ray origin in world physics coordinates.
+    /// Effective ray origin in world physics coordinates: the strut top, or the hub
+    /// when the strut top is below it.
     pub ray_origin: DVec3,
     /// Effective ray direction in world physics coordinates.
     pub ray_direction: DVec3,

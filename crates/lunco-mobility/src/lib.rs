@@ -687,7 +687,6 @@ fn update_raycast_support_state(
     for (_wheel, suspension, hits, mount) in &wheels {
         let grounded = hits.iter_sorted().any(|hit| {
             hit.distance.is_finite()
-                && hit.distance >= 0.0
                 && hit.normal.is_finite()
                 && hit.normal.length_squared() > 1.0e-12
                 && f64::from(hit.distance) < suspension.rest_length
@@ -831,7 +830,6 @@ fn publish_raycast_wheel_contact_diagnostics(
         }
         let selected = hits.0.iter().filter(|hit| {
             hit.distance.is_finite()
-                && hit.distance >= 0.0
                 && hit.normal.is_finite()
                 && hit.normal.length_squared() > 1.0e-12
         });
@@ -858,7 +856,6 @@ fn publish_raycast_wheel_contact_diagnostics(
             .iter()
             .filter(|hit| {
                 hit.distance.is_finite()
-                    && hit.distance >= 0.0
                     && hit.normal.is_finite()
                     && hit.normal.length_squared() > 1.0e-12
             })
@@ -1298,39 +1295,58 @@ pub fn fold_raycast_wheel_mass(
 /// the 0.3 m the authored spring implies. Deriving it here means a suspension swap
 /// (`rocker.usda`, `rigid.usda`) moves the strut with it, and nothing needs re-typing.
 ///
-/// A `rigid` mount (`rest_length` 0) returns `−wheel_radius`: the ray starts at the
+/// A `rigid` mount (`rest_length` 0) returns `−wheel_radius`: its strut top is the
 /// contact patch, which is where a wheel bolted straight to the hull touches down.
+/// The ray itself starts at [`suspension_ray_origin`].
 pub fn strut_offset(rest_length: f64, wheel_radius: f64) -> f64 {
     rest_length - wheel_radius
 }
 
-/// Return the query length for a suspension ray whose physical travel is
-/// `rest_length`.
+/// Distance the suspension ray travels before it reaches the strut top.
+///
+/// A ray that starts below the ground surface cannot find that surface. When the
+/// strut top lies below the hub (`rest_length < wheel_radius`), any penetration
+/// deeper than the rest length would put it there, so the ray starts at the hub
+/// instead. [`cast_wheel_ray_hits_parallel`] subtracts this lead-in: every
+/// [`RayHits`] distance of a wheel is measured from the strut top, and is negative
+/// when the ground is above it.
+pub fn suspension_ray_lead_in(rest_length: f64, wheel_radius: f64) -> f64 {
+    (wheel_radius - rest_length).max(0.0)
+}
+
+/// Height above the hub at which the suspension ray starts: the strut top, or
+/// the hub when the strut top is below it.
+pub fn suspension_ray_origin(rest_length: f64, wheel_radius: f64) -> f64 {
+    strut_offset(rest_length, wheel_radius) + suspension_ray_lead_in(rest_length, wheel_radius)
+}
+
+/// Return the query length for a suspension ray that must reach `length`: the
+/// lead-in plus the authored rest length.
 ///
 /// Avian accepts a ray hit only when `distance < max_distance`. A freshly
 /// settled wheel is intentionally placed at exactly its authored rest length,
-/// so using `rest_length` as the query bound makes that valid contact
+/// so using that length as the query bound makes that valid contact
 /// disappear because of a strict boundary comparison (and because authored
 /// USD values have already crossed the f32/f64 boundary once). The added
 /// micrometre-scale margin is numerical query tolerance only: suspension
 /// compression and force still use the authored `rest_length`, so it cannot
 /// create physical travel or load.
-pub fn suspension_ray_max_distance(rest_length: f64) -> f64 {
-    if !rest_length.is_finite() || rest_length <= 0.0 {
-        return rest_length;
+pub fn suspension_ray_max_distance(length: f64) -> f64 {
+    if !length.is_finite() || length <= 0.0 {
+        return length;
     }
-    rest_length + 1.0e-6 * rest_length.max(1.0)
+    length + 1.0e-6 * length.max(1.0)
 }
 
 /// Resolve the authored ray's ground contact in the same physics frame as the
 /// wheel hub.
 ///
-/// The ray starts at the strut top and points along the wheel's local -Y axis.
-/// The returned point is the point at which the ground reaction acts. Both the
+/// `hit_distance` is measured from the strut top along the wheel's local -Y axis
+/// and is negative when the ground is above the strut top. The returned point is the point at which the ground reaction acts. Both the
 /// analytical suspension force and the analytical tire force must use this
 /// point so the reduced realization preserves the contact lever arm and load
 /// transfer of the physical wheel realization. The wheel entity is the axle
-/// and the authored ray starts at the strut top. Presentation consumers use
+/// and the strut top follows from the authored suspension. Presentation consumers use
 /// this same reconstruction for contact-derived annotations rather than
 /// rebuilding a second wheel geometry model.
 ///
@@ -1343,9 +1359,9 @@ pub fn raycast_contact_point(
     wheel_radius: f64,
     hit_distance: f64,
 ) -> DVec3 {
-    let ray_origin =
+    let strut_top =
         hub_position + hub_rotation * DVec3::Y * strut_offset(rest_length, wheel_radius);
-    ray_origin + hub_rotation * DVec3::NEG_Y * hit_distance
+    strut_top + hub_rotation * DVec3::NEG_Y * hit_distance
 }
 
 /// Upper clamp on the suspension force magnitude (N) applied per spring.
@@ -3107,10 +3123,11 @@ fn report_wheel_force_error(
 /// to prevent oscillation. Force is only applied upward (along hit normal)
 /// to avoid pulling the chassis into the ground.
 ///
-/// **Geometry**: the wheel entity transform is the AXLE. The ray starts
-/// [`strut_offset`] above it — the strut top — and points straight down, so
-/// `hit_distance` is the distance from the strut top to the ground and the spring
-/// is compressed when `hit_distance < rest_length`. The wheel visual is positioned
+/// **Geometry**: the wheel entity transform is the AXLE. The strut top is
+/// [`strut_offset`] above it and the ray points straight down, so `hit_distance`
+/// is the distance from the strut top to the ground and the spring is compressed
+/// when `hit_distance < rest_length`. For a zero-travel wheel that is any
+/// penetration of the tire into the ground. The wheel visual is positioned
 /// at `ground_y + wheel_radius`, which in wheel-local Y is the compression, so an
 /// unloaded wheel draws exactly at its authored mount.
 fn apply_wheel_suspension(
@@ -3325,7 +3342,9 @@ fn sync_raycast_wheel_physics_pose(
             );
             // Avian transforms this local origin and NEG_Y direction by the
             // same solved hub rotation used by raycast_contact_point below.
-            let ray_origin = DVec3::Y * strut_offset(suspension.rest_length, wheel.wheel_radius);
+            let ray_origin =
+                DVec3::Y * suspension_ray_origin(suspension.rest_length, wheel.wheel_radius);
+            let lead_in = suspension_ray_lead_in(suspension.rest_length, wheel.wheel_radius);
             // Discover a support before the next master step can cross the
             // bump stop. This extends the query only; spring/contact consumers
             // still qualify physical contact against the authored rest length.
@@ -3334,7 +3353,8 @@ fn sync_raycast_wheel_physics_pose(
             let step = physics_time.delta_secs_f64();
             let swept_distance = point_velocity.length() * step
                 + acceleration.map_or(0.0, |a| 0.5 * f64::from(a.0.length()) * step * step);
-            let ray_distance = suspension_ray_max_distance(suspension.rest_length + swept_distance);
+            let ray_distance =
+                suspension_ray_max_distance(lead_in + suspension.rest_length + swept_distance);
             // A NaN rotation or origin poisons the cast and avian asserts on it.
             // avian's `raycast` asserts `origin.is_finite()` and takes the whole
             // app down with it. Do not leave the wheel on an old pose and let the
@@ -3405,23 +3425,24 @@ fn suppress_native_wheel_raycasts(
 /// automatic parallel-query batching. This mirrors Avian's `RayCaster`
 /// semantics (filter, solid mode, distance, hit limit, and disabled clearing)
 /// while retaining the `RayHits` component consumed by mobility and telemetry.
+/// Wheel hit distances are published from the strut top, not from the ray origin;
+/// see [`suspension_ray_lead_in`].
 fn cast_wheel_ray_hits_parallel(
-    mut wheels: Query<
-        (
-            Entity,
-            &mut RayCaster,
-            &mut RayHits,
-            &WheelRaycastParallelState,
-        ),
-        With<WheelRaycast>,
-    >,
+    mut wheels: Query<(
+        Entity,
+        &mut RayCaster,
+        &mut RayHits,
+        &WheelRaycastParallelState,
+        &WheelRaycast,
+        &Suspension,
+    )>,
     spatial_query: SpatialQuery,
     diagnostics: Option<ResMut<SpatialQueryDiagnostics>>,
 ) {
     let started = bevy::platform::time::Instant::now();
     wheels
         .par_iter_mut()
-        .for_each(|(entity, mut caster, mut hits, state)| {
+        .for_each(|(entity, mut caster, mut hits, state, wheel, suspension)| {
             if state.enabled_before_native_cast {
                 if caster.ignore_self {
                     caster.query_filter.excluded_entities.insert(entity);
@@ -3458,6 +3479,13 @@ fn cast_wheel_ray_hits_parallel(
                             }
                         },
                     );
+                }
+                let lead_in = suspension_ray_lead_in(suspension.rest_length, wheel.wheel_radius);
+                if lead_in > 0.0 {
+                    for hit in &mut hits.0 {
+                        // Explicit Avian query scalar boundary.
+                        hit.distance = (f64::from(hit.distance) - lead_in) as f32;
+                    }
                 }
             } else if !hits.is_empty() {
                 hits.clear();
@@ -4143,6 +4171,13 @@ mod wheel_raycast_parallel_tests {
             .world_mut()
             .spawn((
                 WheelRaycast::default(),
+                Suspension {
+                    rest_length: 5.0,
+                    travel_distance: 5.0,
+                    spring_k: 0.0,
+                    damping_c: 0.0,
+                    local_axis: DVec3::Y,
+                },
                 Position(DVec3::new(0.0, 2.0, 0.0)),
                 Rotation(Quat::IDENTITY),
                 Transform::from_xyz(0.0, 2.0, 0.0),

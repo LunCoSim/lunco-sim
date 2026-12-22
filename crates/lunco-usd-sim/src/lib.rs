@@ -4045,17 +4045,18 @@ fn setup_raycast_wheel(
     // projects the complete joint-connected assembly into the exclusion set
     // after Avian's runtime joint graph is available; setup cannot infer that
     // topology from one ChildOf edge.
-    // THE RAY STARTS AT THE STRUT TOP, NOT AT THE PRIM. The wheel prim is the AXLE —
+    // THE RAY MEASURES FROM THE STRUT TOP, NOT FROM THE PRIM. The wheel prim is the AXLE —
     // the same point the `physical` realization puts its wheel body at — so casting
     // from the prim itself would hang the hub a whole `rest_length` below the mount
     // and the two realizations would not share a ride height. `strut_offset` derives
     // the strut's rest extent (`rest_length − radius`) from the authored suspension,
     // which is what the drivetrain overlay used to fake with a 0.5 m difference in
-    // the authored mount.
+    // the authored mount. A strut top below the hub cannot find a surface that the
+    // tire has penetrated, so `suspension_ray_origin` then starts the ray at the hub.
     let mut ray_caster = RayCaster::new(
         DVec3::new(
             0.0,
-            lunco_mobility::strut_offset(susp.rest_length, params.radius),
+            lunco_mobility::suspension_ray_origin(susp.rest_length, params.radius),
             0.0,
         ),
         Dir3::NEG_Y,
@@ -4065,7 +4066,9 @@ fn setup_raycast_wheel(
     // traverse the entire collider tree every physics tick. The suspension
     // solver consumes only the nearest contact, so one bounded hit is the
     // complete physical query and keeps its cost independent of world extent.
-    .with_max_distance(lunco_mobility::suspension_ray_max_distance(susp.rest_length) as f32)
+    .with_max_distance(lunco_mobility::suspension_ray_max_distance(
+        lunco_mobility::suspension_ray_lead_in(susp.rest_length, params.radius) + susp.rest_length,
+    ) as f32)
     .with_max_hits(1);
     // Mask out the non-physical layers so suspension rays ignore trigger-zone
     // sensors (else the wheels ride up on an invisible waypoint sphere) and

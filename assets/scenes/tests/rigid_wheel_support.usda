@@ -1,0 +1,36 @@
+#usda 1.0
+(
+    defaultPrim = "RigidWheelSupport"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "RigidWheelSupport" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+)
+{
+    def Plane "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI"]
+    )
+    {
+        double width = 200.0
+        double length = 200.0
+        uniform token axis = "Y"
+        bool physics:collisionEnabled = true
+        uniform token lunco:terrain:surfaceRole = "flat-site"
+    }
+    def Xform "Rover" (
+        prepend references = @lunco://vessels/rovers/rucheyok/rucheyok.usda@</Rucheyok>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 1.5, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/rigid_wheel_support.rhai@
+    }
+}

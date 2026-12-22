@@ -467,7 +467,7 @@ It **cannot function** without suspension compliance parameters ($k, c, \text{re
 A wheel with no travel is still authored explicitly — "no suspension" is never
 spelled as "omit the schema", which §4.1 rejects. Two authored realizations are
 valid:
-* **Raycast, zero travel** — reference `components/mobility/suspensions/rigid.usda`, which applies `PhysxVehicleSuspensionAPI` + `LunCoSuspensionAPI` with `restLength = 0` and a stiff, damped spring. The wheel remains on the raycast path.
+* **Raycast, zero travel** — reference `components/mobility/suspensions/rigid.usda`, which applies `PhysxVehicleSuspensionAPI` + `LunCoSuspensionAPI` with `restLength = 0` and a stiff, damped spring. The wheel remains on the raycast path. Its strut top is the tire's contact patch, so the support ray starts at the hub, which keeps the ground in view while the tire is loaded. Contact distances are still measured from the strut top: a loaded rigid wheel reports a small negative distance, and the travel stop carries most of its load.
 * **Physical wheel** — author a rigid suspension carrier with `PhysicsRigidBodyAPI`, connect the chassis to that carrier with a `PhysicsPrismaticJoint`, and connect the wheel body to the carrier with a `PhysicsRevoluteJoint`. The carrier may carry `PhysicsDriveAPI:linear`; zero travel is expressed by the prismatic limits, not by bypassing the carrier or attaching the wheel directly to the chassis.
 
 The reusable `physical_drivetrain.usda` is this second form. The rover owns the

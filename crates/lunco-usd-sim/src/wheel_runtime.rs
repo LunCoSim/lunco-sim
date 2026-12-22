@@ -67,7 +67,10 @@ pub(crate) fn validate_native_parameters(
         }
     }
     if params.suspension.is_some_and(|suspension| {
-        let distance = lunco_mobility::suspension_ray_max_distance(suspension.rest_length);
+        let distance = lunco_mobility::suspension_ray_max_distance(
+            lunco_mobility::suspension_ray_lead_in(suspension.rest_length, params.radius)
+                + suspension.rest_length,
+        );
         !distance.is_finite() || distance > f64::from(f32::MAX)
     }) {
         return Err("wheel suspension ray exceeds the native query range".to_owned());
@@ -334,11 +337,13 @@ pub(crate) fn resync_wheels_for_stage(
             ) {
                 ray.origin = DVec3::new(
                     0.0,
-                    lunco_mobility::strut_offset(susp.rest_length, u.params.radius),
+                    lunco_mobility::suspension_ray_origin(susp.rest_length, u.params.radius),
                     0.0,
                 );
-                ray.max_distance =
-                    lunco_mobility::suspension_ray_max_distance(susp.rest_length) as f32;
+                ray.max_distance = lunco_mobility::suspension_ray_max_distance(
+                    lunco_mobility::suspension_ray_lead_in(susp.rest_length, u.params.radius)
+                        + susp.rest_length,
+                ) as f32;
             }
             continue;
         }
