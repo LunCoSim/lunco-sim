@@ -69,7 +69,8 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 
 Takes can be recorded, and cut into a film, without using this computer.
 [`scripts/cloud_job.py`](../../scripts/cloud_job.py) runs on a rented Vast.ai
-machine: it records a list of offscreen takes with a published nightly, checks
+machine: it records a list of offscreen takes with a published nightly (they
+are in the releases of LunCoSim/lunco-sim-updates), checks
 the frame counts, can cut them into a film with voice, music and captions,
 uploads the results to Backblaze B2, reports to a URL and ends the rental. LunCo
 starts it from Hyperdrive, workflow "Video production: record takes and cut films

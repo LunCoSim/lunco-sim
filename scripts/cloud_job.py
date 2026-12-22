@@ -20,7 +20,7 @@ as root, from the instance's start command. Nobody logs in. From the environment
             "shots": [{"clip": "wide", "start": 3, "seconds": null,
                        "line": "Spoken words.", "voice": "https://..."}]}}
 
-`release` empty means the newest nightly. `passes` are answers of B2's
+`release` empty means the newest nightly of LunCoSim/lunco-sim-updates. `passes` are answers of B2's
 b2_get_upload_url: they can only add files to one bucket, for 24 hours. A shot's
 `clip` is the name of a take of this job or a link to a stored one. Without
 `seconds` a shot lasts as long as its line needs.
@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-REPO = "LunCoSim/lunco-sim"
+NIGHTLIES = "LunCoSim/lunco-sim-updates"   # versioned releases are in LunCoSim/lunco-sim
 ASSET = "LunCoSim-Linux-x86_64.AppImage"
 PACKAGES = ("ca-certificates curl ffmpeg vulkan-tools libvulkan1 libegl1 libgl1 libx11-6 "
             "libxext6 libxkbcommon0 libudev1 libcap2 libasound2t64").split()
@@ -95,14 +95,20 @@ def prepare(work, record):
 
 
 def install(work, release):
-    try:
-        run("curl", "-fsSL", "--retry", 5, "-o", work / "releases.json",
-            f"https://api.github.com/repos/{REPO}/releases?per_page=30")
-    except Failed as e:
-        raise MachineFault(f"reading the releases: {e}") from e
-    found = [r for r in json.loads((work / "releases.json").read_text())
-             if (r["tag_name"] == release if release else r["tag_name"].startswith("nightly-"))]
-    found = [(r["published_at"], r["tag_name"], a) for r in found for a in r["assets"] if a["name"] == ASSET]
+    api = "https://api.github.com/repos"
+    urls = [f"{api}/{NIGHTLIES}/releases?per_page=10"]
+    if release:
+        urls = [f"{api}/{r}/releases/tags/{release}" for r in (NIGHTLIES, "LunCoSim/lunco-sim")]
+    releases = []
+    for url in urls:
+        try:
+            got = json.loads(run("curl", "-fsSL", "--retry", 5, url)[0])
+            releases += got if isinstance(got, list) else [got]
+        except Failed as e:
+            if "404" not in str(e):
+                raise MachineFault(f"reading the releases: {e}") from e
+    found = [(r["published_at"], r["tag_name"], a) for r in releases for a in r["assets"]
+             if a["name"] == ASSET and (release or r["tag_name"].startswith("nightly-"))]
     if not found:
         raise Failed(f"no {ASSET} in release '{release or 'newest nightly'}'")
     _, tag, asset = max(found, key=lambda f: f[0])
