@@ -100,7 +100,15 @@ fn celestial_test_app() -> App {
     app.init_resource::<Assets<Mesh>>();
     app.init_asset::<Image>();
     install_test_input_bindings(&mut app);
+    // What the program gives a simulation step: its tick, commands and reports.
+    app.add_plugins(lunco_core_runtime::LunCoCoreRuntimePlugin);
+    app.init_resource::<lunco_core::CommandResults>()
+        .init_resource::<lunco_core::ActiveCommandId>()
+        .init_resource::<lunco_core::RuntimeDiagnostics>()
+        .init_resource::<lunco_core::RuntimeFaults>();
     app.add_plugins(CelestialPlugin);
+    // One step an update, however long an update takes on this computer.
+    app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(1));
     // Production loads the authored quality profile before celestial hierarchy
     // creation. This mechanics fixture supplies the smallest valid profile so
     // it exercises celestial propagation instead of render-policy loading.
@@ -260,6 +268,7 @@ fn celestial_test_quality_profile() -> lunco_render::RenderQualityProfile {
     profile.terrain_derived_ao_radius_fraction = 0.1;
     profile.terrain_derived_roughness_saturation_radians = 0.1;
     profile.terrain_derived_texture_anisotropy = 1;
+    profile.terrain_regolith_detail_resolution = 64;
     profile.terrain_rock_max_instances = 1;
     profile.terrain_rock_mesh_buckets = 2;
     profile.terrain_rock_mesh_cube_count = 1;
@@ -637,6 +646,8 @@ fn rendered_and_analytical_orbit_use_the_same_typed_frame_transform() {
         .spawn((orbit, Transform::default(), GlobalTransform::default()))
         .id();
 
+    // Clock and pose are of one moment only while no step runs.
+    app.world_mut().resource_mut::<TimeTransport>().mode = TransportMode::Paused;
     for _ in 0..4 {
         app.update();
     }
@@ -960,4 +971,121 @@ fn descendant_link_endpoint_uses_nearest_geodetic_anchor() {
         endpoint_pose.pos,
         station_pose.pos
     );
+}
+
+/// What a step reads: the tick, the clocks, and the range of an orbiting link.
+type StepRecord = (u64, u64, u64, Option<(u64, bool)>);
+
+#[derive(Resource, Default)]
+struct StepRecords(Vec<StepRecord>);
+
+fn record_step(
+    tick: Res<lunco_core_runtime::SimTick>,
+    world_time: Res<WorldTime>,
+    celestial: Res<CelestialTime>,
+    links: Query<&lunco_celestial_spatial_core::LinkState, With<lunco_celestial::KeplerOrbit>>,
+    mut records: ResMut<StepRecords>,
+) {
+    let link = links
+        .iter()
+        .flat_map(|state| &state.peers)
+        .next()
+        .map(|peer| (peer.range_m.to_bits(), peer.connected));
+    records.0.push((
+        tick.0,
+        world_time.sim_secs.to_bits(),
+        celestial.epoch_jd.to_bits(),
+        link,
+    ));
+}
+
+/// A little over one turn of the satellite at 1000x.
+const STEPS: usize = 400;
+
+/// Fly a satellite over a ground station at 1000x and record every step, with
+/// `steps_per_update` steps in each update in turn. No step in an update is
+/// what a late model causes, several at once is how the simulation catches up.
+fn fly_over_a_station(steps_per_update: &[u32]) -> Vec<StepRecord> {
+    let mut app = celestial_test_app();
+    app.insert_resource(EphemerisResource {
+        provider: Arc::new(CelestialTestEphemeris),
+    });
+    app.init_resource::<StepRecords>().add_systems(
+        FixedUpdate,
+        record_step.in_set(lunco_core::RuntimeCycleSet::Simulation),
+    );
+    // Both on the equator, so the satellite passes over the station once in
+    // every turn, and Earth hides it for most of the rest.
+    let link = lunco_celestial_spatial_core::LinkNode::default;
+    app.world_mut().spawn((
+        Transform::IDENTITY,
+        lunco_celestial::KeplerOrbit {
+            body: lunco_celestial::ephemeris_id::EARTH,
+            elements: lunco_celestial::kepler::KeplerianElements {
+                semi_major_axis_m: 6_928_137.0,
+                ..default()
+            },
+        },
+        lunco_core::GlobalEntityId::from_raw(1),
+        link(),
+    ));
+    app.world_mut().spawn((
+        Transform::IDENTITY,
+        lunco_celestial::geo::GeodeticAnchor {
+            body: lunco_celestial::ephemeris_id::EARTH,
+            geodetic: lunco_celestial::geo::Geodetic::new(0.0, 0.0, 1000.0),
+        },
+        lunco_core::GlobalEntityId::from_raw(2),
+        link(),
+    ));
+    // The scene settles before its first step.
+    app.world_mut().resource_mut::<TimeTransport>().mode = TransportMode::Paused;
+    app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(0));
+    for _ in 0..4 {
+        app.update();
+    }
+    app.world_mut()
+        .trigger(lunco_time::domain::SetCelestialClock {
+            scale: Some(1000.0),
+            ..default()
+        });
+    app.world_mut().resource_mut::<TimeTransport>().mode = TransportMode::Playing;
+    app.update();
+    for steps in steps_per_update.iter().cycle().take(20 * STEPS) {
+        if app.world().resource::<StepRecords>().0.len() >= STEPS {
+            break;
+        }
+        app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(*steps));
+        app.update();
+    }
+    let faults = app.world().resource::<lunco_core::RuntimeFaults>();
+    assert!(!faults.active(), "the flight stopped: {faults:?}");
+    let mut records = app.world_mut().remove_resource::<StepRecords>().unwrap().0;
+    records.truncate(STEPS);
+    records
+}
+
+/// A slow computer or a late model bunches steps into fewer updates. Every step
+/// must still read the same clocks and links, to the last bit.
+#[test]
+fn a_step_reads_the_same_sky_however_steps_fall_on_updates() {
+    let even = fly_over_a_station(&[1]);
+    assert_eq!(even.len(), STEPS);
+    let ranges: std::collections::BTreeSet<_> = even.iter().filter_map(|r| r.3).collect();
+    assert!(
+        ranges.len() > STEPS / 2,
+        "the link must follow the orbit step by step, or this proves nothing: {} ranges",
+        ranges.len()
+    );
+    assert!(
+        ranges.iter().any(|(_, up)| *up) && ranges.iter().any(|(_, up)| !*up),
+        "the pass must begin or end within the flight"
+    );
+    for bunched in [&[0, 0, 5, 1][..], &[3], &[8, 0, 1, 2]] {
+        let flown = fly_over_a_station(bunched);
+        assert_eq!(flown.len(), even.len(), "{bunched:?}");
+        for (step, reference) in flown.iter().zip(&even) {
+            assert_eq!(step, reference, "steps per update {bunched:?}");
+        }
+    }
 }
