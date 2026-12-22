@@ -50,6 +50,7 @@ REPO = "LunCoSim/lunco-sim"
 ASSET = "LunCoSim-Linux-x86_64.AppImage"
 PACKAGES = ("ca-certificates curl ffmpeg vulkan-tools libvulkan1 libegl1 libgl1 libx11-6 "
             "libxext6 libxkbcommon0 libudev1 libcap2 libasound2t64").split()
+SETUP = 300          # seconds for the packages, and for the build: slower is a faulty machine
 STALL = 240          # seconds without any output before a recording is given up
 LEAD, TAIL = 0.2, 0.4   # silence before and after a spoken line
 VOICE_LUFS = -14
@@ -81,7 +82,7 @@ def prepare(work, record):
     try:
         os.environ["DEBIAN_FRONTEND"] = "noninteractive"
         run("apt-get", "-o", "DPkg::Lock::Timeout=180", "install", "-y", "-qq",
-            "--no-install-recommends", *(PACKAGES if record else ["ca-certificates", "curl", "ffmpeg"]))
+            "--no-install-recommends", *(PACKAGES if record else ["ca-certificates", "curl", "ffmpeg"]), timeout=SETUP)
         if not record:
             return None
         r = subprocess.run(["vulkaninfo", "--summary"], capture_output=True, text=True, timeout=60)
@@ -106,8 +107,9 @@ def install(work, release):
         raise Failed(f"no {ASSET} in release '{release or 'newest nightly'}'")
     _, tag, asset = max(found, key=lambda f: f[0])
     try:
-        app = fetch(asset["browser_download_url"], work / "app")
-    except Failed as e:
+        app = work / "app"
+        run("curl", "-fsSL", "--retry", 3, "-o", app, asset["browser_download_url"], timeout=SETUP)
+    except (Failed, subprocess.TimeoutExpired) as e:
         raise MachineFault(f"downloading LunCoSim: {e}") from e
     if hashlib.sha256(app.read_bytes()).hexdigest() != (asset.get("digest") or "").removeprefix("sha256:"):
         raise MachineFault("downloading LunCoSim: wrong checksum")
