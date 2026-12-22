@@ -933,8 +933,10 @@ workbench's dock and pointer geometry. Ordinary surfaces draw on
 `WorkbenchEguiHost`. Surfaces with `"overlay": true` draw above dock panels
 on `WorkbenchOverlayCamera`. Both share the scene camera's main texture and
 MSAA/HDR key. Use `"owner": "application"` in the application manifest when a
-surface needs to survive scene teardown and Twin changes. Use `Panel`/egui for
-docked editors and `runtime-ui` for authored HTML/CSS surfaces. The
+surface needs to survive scene teardown and Twin changes. New dock
+panels are HTML surfaces with `panel` placement; write an egui `Panel` only for
+a [stated exception](../../docs/architecture/runtime-authored-ui.md#html-dock-panels),
+and delete the egui version in the change that moves a panel. The
 manifest controls the retained surface's outer rectangle: the runtime pins its
 minimum and maximum size to the resolved placement and clips overflow, while
 the authored CSS/profile must fit its contents inside that boundary. The

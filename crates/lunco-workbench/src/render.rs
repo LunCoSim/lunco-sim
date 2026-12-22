@@ -514,6 +514,9 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
                     return true;
                 };
                 let is_main_scene = panel.scene_target() == Some(PanelRenderTarget::MainViewport);
+                if panel.shows_retained_body(self.world) {
+                    return false;
+                }
                 !panel_body_is_transparent(
                     self.world,
                     panel.transparent_background(),

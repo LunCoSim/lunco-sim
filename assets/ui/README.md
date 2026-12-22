@@ -195,7 +195,9 @@ Optional surfaces mount lazily when their exposure, perspective, gate, and
 placement are valid.
 
 Runtime surfaces use the existing `WorkbenchEguiHost`/`PrimaryEguiContext`
-camera. Full-window surfaces occupy the window. Docked surfaces use the
+camera. Full-window surfaces occupy the window. A surface with `"mode": "panel"`
+is a dock tab of its own ([HTML dock panels](../../docs/architecture/runtime-authored-ui.md#html-dock-panels)).
+Docked surfaces use the
 workbench's authoritative `PanelRects` rectangle and existing scene-pick
 ownership; they do not duplicate dock widths, reconstruct egui hit regions, or
 spawn a second UI camera. The manifest owns the outer rectangle and CSS owns

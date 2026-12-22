@@ -110,6 +110,20 @@ impl RuntimeUiDiagnostics {
         self.entries.values()
     }
 
+    /// Why `surface` cannot be drawn at all, when that is known.
+    pub(crate) fn unavailable(&self, surface: &str) -> Option<&str> {
+        use RuntimeUiDiagnosticKind::*;
+        self.iter()
+            .find(|entry| {
+                entry.surface == surface
+                    && matches!(
+                        entry.kind,
+                        PolicyFailed | TemplateInvalid | StylesheetInvalid | SurfaceUnbound
+                    )
+            })
+            .map(|entry| entry.reason.as_str())
+    }
+
     /// Record a diagnostic; a new one is raised once, and a known one only
     /// takes its current reason. A file failure attributed to a surface
     /// replaces its surface-less report.
@@ -191,7 +205,7 @@ fn binds_ports(
     bindings.values().any(|binding| binding.port.is_some())
 }
 
-fn mounted_namespace<'a>(
+pub(crate) fn mounted_namespace<'a>(
     definition: &'a RuntimeUiSurfaceDefinition,
     workspace: Option<&WorkspaceResource>,
 ) -> &'a str {

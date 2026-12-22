@@ -25,6 +25,7 @@ mod accessibility;
 mod chart;
 mod choice;
 mod diagnostics;
+mod dock_panels;
 mod select;
 mod table;
 mod ui_probe;
@@ -61,7 +62,7 @@ use lunco_viewport_core::SceneViewport;
 use lunco_workbench_core::presentation::WorkbenchOverlayCamera;
 use lunco_workbench_core::scene_pick::ScenePickGate;
 use lunco_workbench_core::viewport::PanelRects;
-use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
+use lunco_workbench_core::{PanelId, PanelMenuGroup, PanelSlot, WorkbenchSnapshot};
 use lunco_workbench_state::{RuntimeSurfaceLayout, RuntimeSurfaceLayouts};
 use lunco_workspace::{TwinClosed, TwinId, WorkspaceResource};
 use serde::Deserialize;
@@ -1809,6 +1810,23 @@ pub struct RuntimeUiDropdownDefinition {
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RuntimeUiPlacementDefinition {
     Viewport,
+    /// The surface is a dock panel of its own: its id is the panel id and its
+    /// title the tab title.
+    Panel {
+        /// Home slot, named as in perspective policies.
+        slot: PanelSlot,
+        /// View-menu group.
+        #[serde(default)]
+        group: PanelMenuGroup,
+        /// Perspective that shows the panel without a policy placing it.
+        #[serde(default)]
+        perspective: Option<String>,
+        #[serde(default = "default_panel_closable")]
+        closable: bool,
+        #[serde(default)]
+        inset: f32,
+    },
+    /// Cover the body of a panel that another owner registers.
     DockPanel {
         panel: PanelId,
         #[serde(default)]
@@ -1823,6 +1841,10 @@ pub enum RuntimeUiPlacementDefinition {
         width: f32,
         height: f32,
     },
+}
+
+fn default_panel_closable() -> bool {
+    true
 }
 
 /// Logical region in which an authored window is anchored and constrained.
@@ -2242,6 +2264,7 @@ impl RuntimeUiManifest {
                 require_non_empty("modal dismiss action", action)?;
             }
             validate_placement(&surface.placement)?;
+            dock_panels::validate(surface)?;
 
             for (target, binding) in &surface.bindings {
                 require_non_empty("binding target", target)?;
@@ -2424,8 +2447,11 @@ fn require_asset_path(label: &str, value: &str) -> Result<(), String> {
 fn validate_placement(placement: &RuntimeUiPlacementDefinition) -> Result<(), String> {
     match placement {
         RuntimeUiPlacementDefinition::Viewport => Ok(()),
-        RuntimeUiPlacementDefinition::DockPanel { panel, inset } => {
-            require_non_empty("dock panel", panel.as_str())?;
+        RuntimeUiPlacementDefinition::Panel { inset, .. }
+        | RuntimeUiPlacementDefinition::DockPanel { inset, .. } => {
+            if let RuntimeUiPlacementDefinition::DockPanel { panel, .. } = placement {
+                require_non_empty("dock panel", panel.as_str())?;
+            }
             if !inset.is_finite() || *inset < 0.0 {
                 Err("dock panel inset must be finite and non-negative".to_string())
             } else {
@@ -2559,6 +2585,7 @@ impl Plugin for RuntimeUiPlugin {
             .init_resource::<RuntimeUiRecordingContract>()
             .init_resource::<RuntimeUiCaptureState>()
             .init_resource::<RuntimeUiGates>()
+            .init_resource::<lunco_workbench_core::AuthoredPanels>()
             .init_resource::<RuntimeUiCursorMirror>()
             .init_scene_resource::<RuntimeUiDiagnostics>()
             .init_resource::<lunco_exposure_core::PortReadouts>()
@@ -2569,6 +2596,10 @@ impl Plugin for RuntimeUiPlugin {
                     diagnostics::reconcile_runtime_ui_surface_diagnostics
                         .after(sync_runtime_ui_manifest),
                     diagnostics::report_runtime_ui_asset_failures,
+                    dock_panels::publish_panel_bodies
+                        .after(apply_runtime_ui_exposures)
+                        .after(diagnostics::reconcile_runtime_ui_surface_diagnostics)
+                        .after(diagnostics::report_runtime_ui_asset_failures),
                     diagnostics::sync_runtime_ui_port_readouts.after(sync_runtime_ui_manifest),
                     diagnostics::publish_runtime_ui_diagnostics
                         .after(diagnostics::sync_runtime_ui_port_readouts)
@@ -2718,6 +2749,8 @@ pub struct RuntimeUiManifestState {
     revision: u64,
     application_revision: u64,
     applied_application: Option<u64>,
+    /// Compiled panel ids the applied manifest was checked against.
+    applied_compiled_panels: u64,
     selected: Option<TwinId>,
     manifest: Option<RuntimeUiManifest>,
     error: Option<String>,
@@ -2747,6 +2780,7 @@ fn dismissible_hud(surface: &RuntimeUiSurfaceDefinition) -> bool {
         && !matches!(
             &surface.placement,
             RuntimeUiPlacementDefinition::DockPanel { .. }
+                | RuntimeUiPlacementDefinition::Panel { .. }
         )
 }
 
@@ -3346,10 +3380,14 @@ enum RuntimeUiPlacement {
     },
 }
 
-impl From<&RuntimeUiPlacementDefinition> for RuntimeUiPlacement {
-    fn from(value: &RuntimeUiPlacementDefinition) -> Self {
-        match value {
+impl RuntimeUiPlacement {
+    fn of(surface: &RuntimeUiSurfaceDefinition) -> Self {
+        match &surface.placement {
             RuntimeUiPlacementDefinition::Viewport => Self::Viewport,
+            RuntimeUiPlacementDefinition::Panel { inset, .. } => Self::DockPanel {
+                panel: PanelId::intern(&surface.id),
+                inset: *inset,
+            },
             RuntimeUiPlacementDefinition::DockPanel { panel, inset } => Self::DockPanel {
                 panel: *panel,
                 inset: *inset,
@@ -3559,7 +3597,7 @@ impl RuntimeUiSurface {
             presentation_ready: false,
             presentation_visible: false,
             presentation_generation: 0,
-            placement: (&definition.placement).into(),
+            placement: RuntimeUiPlacement::of(definition),
             has_projected_exposure: false,
             applied_revision: 0,
             applied_placement: None,
@@ -4435,9 +4473,13 @@ fn sync_runtime_ui_manifest(
     mut functions: HtmlFunctions,
     mut surface_layouts: ResMut<RuntimeSurfaceLayouts>,
     mut faults: ResMut<lunco_core::PresentationFaults>,
+    mut panels: ResMut<lunco_workbench_core::AuthoredPanels>,
 ) {
     let selected = workspace.as_ref().and_then(|w| w.active_twin);
-    if state.applied == Some(state.revision) && state.selected == selected {
+    if state.applied == Some(state.revision)
+        && state.selected == selected
+        && state.applied_compiled_panels == panels.compiled_revision()
+    {
         return;
     }
     let Some(application) = state.scopes.get(&None) else {
@@ -4450,6 +4492,10 @@ fn sync_runtime_ui_manifest(
             manifest
                 .clone()
                 .ok_or_else(|| "application UI manifest is missing".to_string())
+        })
+        .and_then(|manifest| {
+            dock_panels::refuse_compiled_ids(&manifest, &panels)?;
+            Ok(manifest)
         });
     let resolved = application
         .as_ref()
@@ -4458,6 +4504,7 @@ fn sync_runtime_ui_manifest(
             let mut manifest = application.clone();
             if let Some(layer) = state.workspace_layer(selected)? {
                 manifest.apply_workspace_layer(layer)?;
+                dock_panels::refuse_compiled_ids(&manifest, &panels)?;
             }
             Ok(manifest)
         });
@@ -4466,6 +4513,7 @@ fn sync_runtime_ui_manifest(
         state.hud_visibility_overrides.clear();
     }
     state.selected = selected;
+    state.applied_compiled_panels = panels.compiled_revision();
     state.applied = Some(state.revision);
     state.applied_application = application
         .as_ref()
@@ -4496,6 +4544,7 @@ fn sync_runtime_ui_manifest(
             lunco_core::trigger_runtime_error(&mut commands, "runtime-ui-manifest-invalid", error);
             let Ok(mut application) = application else {
                 state.manifest = None;
+                panels.publish(selected.map(TwinId::raw), Vec::new());
                 return;
             };
             // A rejected workspace layer cannot retire independent app controls.
@@ -4505,6 +4554,20 @@ fn sync_runtime_ui_manifest(
             application
         }
     };
+    // The dock waits for a Twin's own document before it restores tabs. A folder
+    // opened without a Twin manifest declares no documents and has no scope.
+    if selected.is_none_or(|twin| {
+        state.scopes.contains_key(&Some(twin))
+            || workspace
+                .as_ref()
+                .and_then(|w| w.twin(twin))
+                .is_some_and(|twin| twin.manifest.is_none())
+    }) {
+        panels.publish(
+            selected.map(TwinId::raw),
+            dock_panels::declarations(&manifest),
+        );
+    }
     state.manifest = Some(manifest.clone());
     register_dynamic_action(&mut functions);
     let ids = manifest

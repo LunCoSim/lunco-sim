@@ -2,10 +2,10 @@
 name: runtime-ui
 description: >
   Author or review a reloadable application or Twin HTML/CSS-like runtime
-  surface in LunCoSim. Use this for HUDs, telemetry cards, progress overlays, view
+  surface in LunCoSim. Use this for HUDs, new dock panels, telemetry cards, progress overlays, view
   switchers, runtime UI bindings, HTML/CSS hot reload, HUI, Flair,
   EngineExposures, or questions about the limits of the native HTML UI. Use
-  lunco-ui instead for workbench/egui panels and docking internals.
+  lunco-ui instead for existing egui panels and docking internals.
 ---
 
 # Runtime-authored UI
@@ -39,7 +39,11 @@ semantics.
 
 Use runtime HTML/CSS for a small authored presentation surface that should be
 changed without recompiling Rust: HUDs, status cards, progress overlays,
-telemetry summaries, and simple buttons.
+telemetry summaries, simple buttons, and new dock panels. A surface with
+`"placement": { "mode": "panel", "slot": "right" }` is a dock tab that
+perspective policies place by id; see
+[HTML dock panels](../../docs/architecture/runtime-authored-ui.md#html-dock-panels)
+for its fields and for the reasons that still justify an egui panel.
 
 Use `lunco-workbench`/egui for the application shell, docking, code editors,
 large inspectors, rich text input, complex forms, modal dialogs, and controls

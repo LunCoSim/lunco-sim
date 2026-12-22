@@ -153,6 +153,77 @@ impl WorkbenchLayout {
         self.rebuild_dock();
     }
 
+    /// Dock a panel declared as data. Unlike [`Self::register_boxed`] this never
+    /// rebuilds a live perspective: a new panel joins the active perspective
+    /// when it belongs there, and a changed declaration only replaces the
+    /// renderer, so an edited Twin keeps the user's tabs and splits.
+    pub fn register_authored_panel(&mut self, panel: Box<dyn Panel>) {
+        let id = panel.id();
+        if self.panels.contains_key(&id) {
+            self.capability_revision = self.capability_revision.wrapping_add(1);
+            self.panels.insert(id, panel);
+            return;
+        }
+        let Some(perspective) = self.active_perspective.clone() else {
+            self.register_boxed(panel);
+            return;
+        };
+        let slot = panel.visible_in_perspective(perspective);
+        self.capability_revision = self.capability_revision.wrapping_add(1);
+        self.panels.insert(id, panel);
+        if let Some(slot) = slot {
+            self.add_panel_to_slot(id, slot);
+            self.insert_panel_into_dock(id, slot);
+        }
+    }
+
+    /// Retire a singleton panel from the live and cached perspectives.
+    pub fn unregister_panel(&mut self, id: PanelId) {
+        if self.panels.remove(&id).is_none() {
+            return;
+        }
+        self.capability_revision = self.capability_revision.wrapping_add(1);
+        let tab = TabId::Singleton(id);
+        self.floating_hud_overrides
+            .retain(|(_, candidate), _| *candidate != tab);
+        self.floating_panels.retain(|p| p.tab != tab);
+        for intent in [
+            &mut self.side_browser,
+            &mut self.side_browser_bottom,
+            &mut self.center,
+            &mut self.right_inspector,
+            &mut self.right_inspector_bottom,
+            &mut self.bottom,
+        ] {
+            intent.retain(|panel| *panel != id);
+        }
+        self.active_center_tab = self
+            .active_center_tab
+            .min(self.center.len().saturating_sub(1));
+        while let Some(path) = self.dock.find_tab(&tab) {
+            self.dock.remove_tab(path);
+        }
+        for slot in self.dock_cache.values_mut() {
+            slot.floating_panels.retain(|p| p.tab != tab);
+            for intent in [
+                &mut slot.side_browser,
+                &mut slot.side_browser_bottom,
+                &mut slot.center,
+                &mut slot.right_inspector,
+                &mut slot.right_inspector_bottom,
+                &mut slot.bottom,
+            ] {
+                intent.retain(|panel| *panel != id);
+            }
+            slot.active_center_tab = slot
+                .active_center_tab
+                .min(slot.center.len().saturating_sub(1));
+            while let Some(path) = slot.dock.find_tab(&tab) {
+                slot.dock.remove_tab(path);
+            }
+        }
+    }
+
     fn add_panel_to_slot(&mut self, id: PanelId, slot: PanelSlot) {
         let entries = match slot {
             PanelSlot::SideBrowser => &mut self.side_browser,
@@ -2084,6 +2155,66 @@ mod tests {
         fn layout(&self) -> PerspectiveLayoutPlan {
             self.plan.clone()
         }
+    }
+
+    #[test]
+    fn an_authored_panel_joins_and_leaves_without_disturbing_the_user_layout() {
+        let perspective = PerspectiveId::new("work");
+        let center = PanelId("work_center");
+        let moved = PanelId("work_moved");
+        let notes = PanelId("work_notes");
+        let mut layout = WorkbenchLayout::default();
+        for id in [center, moved] {
+            layout.register(TestPanel {
+                id,
+                slot: PanelSlot::Center,
+                contribution: None,
+            });
+        }
+        let mut plan = PerspectiveLayoutPlan::new();
+        plan.center = plan.center.single(Some(center));
+        layout.register_perspective(TestPerspective {
+            id: perspective.clone(),
+            plan,
+        });
+        layout.activate_perspective(perspective.clone());
+        // A tab the user docked by hand, which the authored plan does not name.
+        layout.dock.main_surface_mut().split_left(
+            NodeIndex::root(),
+            0.3,
+            vec![TabId::Singleton(moved)],
+        );
+
+        let revision = layout.capability_revision;
+        layout.register_authored_panel(Box::new(TestPanel {
+            id: notes,
+            slot: PanelSlot::RightInspector,
+            contribution: Some((perspective.clone(), PanelSlot::RightInspector)),
+        }));
+        assert_ne!(layout.capability_revision, revision);
+        for id in [center, moved, notes] {
+            assert!(layout.dock.find_tab(&TabId::Singleton(id)).is_some());
+        }
+
+        // Editing the declaration does not reopen a tab the user closed.
+        layout.remove_panel_from_dock(notes, false);
+        layout.register_authored_panel(Box::new(TestPanel {
+            id: notes,
+            slot: PanelSlot::Bottom,
+            contribution: Some((perspective.clone(), PanelSlot::Bottom)),
+        }));
+        assert!(layout.dock.find_tab(&TabId::Singleton(notes)).is_none());
+
+        layout.insert_panel_into_dock(notes, PanelSlot::Bottom);
+        layout.snapshot_perspective(perspective.clone());
+        layout.unregister_panel(notes);
+        assert!(!layout.panels.contains_key(&notes));
+        assert!(!layout.has_slot_intent(notes));
+        assert!(layout.dock.find_tab(&TabId::Singleton(notes)).is_none());
+        assert!(layout.dock.find_tab(&TabId::Singleton(moved)).is_some());
+        let cached = &layout.dock_cache[&perspective];
+        assert!(cached.dock.find_tab(&TabId::Singleton(notes)).is_none());
+        assert!(!cached.right_inspector.contains(&notes));
     }
 
     #[test]

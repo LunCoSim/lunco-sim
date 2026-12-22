@@ -102,7 +102,7 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(
             Update,
             compose
-                .after(crate::drain_registered_panels)
+                .after(crate::authored_panels::reconcile)
                 .before(crate::drain_pending_layout_requests),
         )
         .add_observer(retire_twin);
@@ -230,6 +230,8 @@ fn compose(
     mut admission: ResMut<PerspectiveAdmission>,
     hooks: Res<lunco_hooks::HookRegistry>,
     twin_hooks: Option<Res<lunco_hooks::TwinHookRegistry>>,
+    authored: Option<Res<lunco_workbench_core::AuthoredPanels>>,
+    hosts: Res<crate::authored_panels::AuthoredPanelHosts>,
 ) {
     let revision = Revision {
         capabilities: layout.capability_revision,
@@ -253,6 +255,16 @@ fn compose(
             twin_id: revision.twin,
             preparing: true,
         };
+    }
+    // Policies place panels by id, and session restoration drops tabs whose panel
+    // is missing, so both wait for the panels this Twin declares as data.
+    if authored.is_some() && !hosts.ready_for(revision.twin) {
+        *admission = PerspectiveAdmission {
+            twin_id: revision.twin,
+            preparing: true,
+        };
+        state.observed = None;
+        return;
     }
     // Retain the single worker until its synchronous hook evaluation finishes.
     // Dropping a task cannot interrupt an invocation already running on a pool.
@@ -497,8 +509,10 @@ fn floating_panels(
                     .find(|id| id.as_str() == name)
                     .copied()
                     .ok_or_else(|| format!("Unavailable floating panel `{name}`"))?;
-                if layout.panels[&id].scene_target().is_some() {
-                    return Err("Scene panels must remain in their scene host".into());
+                if !layout.panels[&id].can_float() {
+                    return Err(format!(
+                        "Panel `{name}` cannot float; scene and HTML panels stay docked"
+                    ));
                 }
                 TabId::Singleton(id)
             } else {

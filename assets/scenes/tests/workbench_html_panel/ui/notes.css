@@ -1,0 +1,4 @@
+.field-panel { width: 100%; height: 100%; flex-direction: column; align-items: flex-start; padding: var(--space-panel); row-gap: var(--space-panel); background-color: var(--panel-background); }
+.field-headline { font-size: var(--font-body); color: var(--text-color); }
+.field-button { padding: var(--space-item); background-color: var(--button-background); }
+.field-button text { font-size: var(--font-body); color: var(--text-color); }

@@ -615,7 +615,10 @@ primary actions. They use the same size and responsive layout as Welcome,
 stacking when a narrow panel cannot fit them side by side.
 
 Optional panel contributions still use `Panel::visible_in_perspective`, for
-example requirement details in Editor. Terrain is a specialist preset available under View → Perspectives, without
+example requirement details in Editor. HTML panels declared in a runtime UI manifest
+([HTML dock panels](runtime-authored-ui.md#html-dock-panels)) enter the same
+registry through `AuthoredPanels`, so policies place them by id and composition
+waits for the active Twin's declarations. Terrain is a specialist preset available under View → Perspectives, without
 a pinned title-bar tab. Compact windows collapse pinned tasks into one picker.
 
 Use the title-bar tabs or **View → Perspectives** to select a task. **View →

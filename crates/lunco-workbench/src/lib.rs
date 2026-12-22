@@ -68,6 +68,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod accessibility;
+mod authored_panels;
 mod authored_perspectives;
 mod frame_pacing;
 mod interface_scale;
@@ -966,6 +967,7 @@ impl Plugin for WorkbenchPlugin {
             .init_resource::<PendingTabRequests>()
             .init_resource::<PendingLayoutRequests>()
             .init_resource::<PendingPanelFocus>()
+            .init_resource::<authored_panels::AuthoredPanelHosts>()
             .init_resource::<HelpAnchors>()
             .init_resource::<DockSizes>()
             .init_resource::<PendingTabCloses>()
@@ -991,6 +993,7 @@ impl Plugin for WorkbenchPlugin {
                 // perspective, not the outgoing one.
                 (
                     drain_registered_panels,
+                    authored_panels::reconcile,
                     drain_pending_layout_requests,
                     drain_pending_tab_requests,
                     sync_workbench_snapshot.in_set(WorkbenchSnapshotPublishSet),

@@ -328,7 +328,7 @@ The fields are:
 | `namespace` | Exact key in `EngineExposures`; use a capability name, not a widget name. |
 | `bindings` | Optional map from template property name to a value source: either `source`, an exposure property name, or `port`, `{ "prim": "/Path", "name": "port_name", "decimals": 2, "unit": true }`, which reads a declared port directly (see below). A `map` translates exact rendered values. `css: true` explicitly projects a binding into a CSS custom property; prose stays in template text. |
 | `actions` | Maps a unique HUI callback name to a built-in semantic action or a Twin-authored action identifier. Built-ins are handled by the host or shared Rhai action policy; unclaimed identifiers become the typed `runtime.ui.action` event for the Twin. |
-| `title` | Optional nonblank human-readable HUD menu label. The stable identity is still `id`. |
+| `title` | Optional nonblank human-readable HUD menu label. Required for `panel` placement, where it is the tab title. The stable identity is still `id`. |
 | `built_in_hud` | Application manifest only: lists a dismissible surface in Built-in HUDs even when scene composition has not admitted it. Twin layers cannot assign this classification. Other dismissible runtime surfaces list under Twin HUDs for the active Twin. |
 | `visible_in_perspective` | Optional workbench perspective id or array of 1–32 distinct nonempty ids. The same filter gates interactive rendering and capture readiness; omission means unrestricted. |
 | `gate` | Optional named host gate. Unknown gates are closed. In LunCoSim, `interactive_scene_view` follows the main scene viewport’s visibility in the interactive workbench, including Twin-authored perspectives. It stays closed while the viewport shows the loading backdrop or the empty-scene card, so scene HUDs appear with the rendered scene. |
@@ -339,7 +339,7 @@ The fields are:
 | `interactive` | Enables input ownership for authored controls carrying HUI `on_press`; only those controls' computed Bevy UI rectangles enter the existing chrome/scene pick gate. The surface root and a `viewport` placement never claim the full window. |
 | `modal` | Requires an interactive viewport surface and makes its visible root claim the full-window scene-pick gate. This is the generic simple-modal primitive, not a rich dialog queue. |
 | `dismiss_action` | Optional authored semantic action emitted by Escape while the surface is visible. Rhai owns what dismissal means. |
-| `draggable` | Allows a `window` surface root to move with primary-button dragging. The user position is clamped to the live logical target, keyed by stable `id`, and reset to the authored anchor with a primary-button double click. `viewport` and `dock_panel` roots cannot opt in. The shipped `celestial-view` switcher opts in and also has a surface-specific reset in View ▸ HUDs ▸ Built-in HUDs. |
+| `draggable` | Allows a `window` surface root to move with primary-button dragging. The user position is clamped to the live logical target, keyed by stable `id`, and reset to the authored anchor with a primary-button double click. `viewport`, `panel` and `dock_panel` roots cannot opt in. The shipped `celestial-view` switcher opts in and also has a surface-specific reset in View ▸ HUDs ▸ Built-in HUDs. |
 | `resizable` | Allows a `window` surface root to resize from a descendant tagged `tag:ui_resize_handle="true"`. The runtime clamps the minimum and live-target size and stores it with the Twin's existing layout override. |
 | `resize_min_size` | Optional `[width, height]` logical minimum for a resizable window; defaults to `[320, 200]` and cannot exceed the authored window size. |
 | `placement` | The outer rectangle and its relationship to the workbench. |
@@ -1064,12 +1064,13 @@ Runtime surfaces draw on `WorkbenchEguiHost` by default. On desktop,
 `WorkbenchOverlayCamera` above dock panels. The two passes share the main
 texture and the workbench uses measured overlay bounds to route pointer input.
 
-The three placement modes are:
+The four placement modes are:
 
 | Mode | Use |
 |---|---|
 | `viewport` | Full-window overlay, useful for HUDs that frame the 3D scene. |
-| `dock_panel` | Surface aligned to a workbench panel, using its authoritative `PanelRects` rectangle and an optional logical-point `inset`. |
+| `panel` | The surface is a dock panel of its own, declared without Rust or egui. See [HTML dock panels](#html-dock-panels). |
+| `dock_panel` | Surface aligned to a workbench panel that another owner registers, using its authoritative `PanelRects` rectangle and an optional logical-point `inset`. |
 | `window` | Fixed logical-point rectangle anchored at a window corner or center, with an offset and explicit width/height. |
 
 Set `interactive: true` only when the surface contains controls that should own
@@ -1090,6 +1091,61 @@ an actual resize, or a style rebuild — not a per-frame placement loop. During
 startup, a zero-sized target is ignored until the primary window has valid
 dimensions; this prevents top-center surfaces from appearing at a temporary
 negative position.
+
+### HTML dock panels
+
+New workbench panels are HTML by default. Write an egui `Panel` only when the
+panel needs something this runtime does not provide yet, and state that reason
+in the module documentation of the panel. Current reasons are a code editor, a
+node canvas, a live 3D image, or a list too long to mount as rows. When a panel
+moves to HTML, delete its egui implementation in the same change.
+
+```json
+{
+  "id": "field-notes",
+  "title": "Field notes",
+  "namespace": "field-notes",
+  "template": "ui/notes.html",
+  "stylesheet": "ui/notes.css",
+  "interactive": true,
+  "placement": { "mode": "panel", "slot": "right", "group": "analysis" }
+}
+```
+
+| Placement field | Meaning |
+|---|---|
+| `slot` | Home slot: `left`, `center`, `right`, `right_bottom`, `bottom`, or `hidden`. The first five are the names perspective policies use. |
+| `group` | View-menu group: `builder`, `analysis`, `editor`, `lunica`, `other` (default), or `hidden`. |
+| `perspective` | Optional perspective that shows the panel in its home slot without a policy placing it, and that opens when the panel is focused by id. |
+| `closable` | Whether the tab can be closed; `true` by default. |
+| `inset` | Optional logical-point margin inside the tab body. |
+
+The surface `id` is the panel id and `title`, which is required, is the tab
+title. Everything else is the same surface: bindings, collections, tables,
+charts, actions and exposures work as they do in a window. Perspective policies
+see the panel in `facts.panels` and place it by id beside compiled panels, and
+saved layouts, the View menu and `FocusPanel` treat it like any other tab. A
+panel can also be named by another surface's `dock_panel` placement.
+
+The dock tab decides when the panel shows, so `overlay`, `setting`, `gate`,
+`visible_in_perspective`, `dismiss_action`, `built_in_hud`, dragging and
+resizing are rejected. A panel cannot float in a perspective; use a `window`
+surface for that. An id owned by a compiled panel is rejected with the
+`runtime-ui-manifest-invalid` fault. Paint the root with
+`background-color: var(--panel-background)`; without a background the scene
+shows through the tab.
+
+`lunco-workbench-core::AuthoredPanels` carries the declarations from this
+runtime to the dock and the state of each body back. While the HTML is not on
+screen the dock paints the body itself: empty while the surface is prepared,
+“Waiting for data” until something presents its namespace, and the diagnostic
+reason when it cannot be drawn. Perspective composition and session restoration
+wait until the active Twin's declarations are docked. An edited manifest
+replaces a panel in place and keeps the user's tabs and splits; `TwinClosed`
+retires the panels of that Twin.
+
+`scenes/tests/workbench_html_panel` and
+`scenes/tests/workbench_html_panel_invalid` are the acceptance scenes.
 
 ### Units and interface scale
 

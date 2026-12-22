@@ -94,6 +94,10 @@ those capabilities are unavailable. Referencing an unknown panel rejects that
 scope's complete plan and reports the exact missing id; it does not create a
 placeholder panel or crash the simulation.
 
+A Twin can also bring its own panel. Declare an HTML surface with `panel`
+placement in its runtime UI manifest, then name its id in a slot like any other
+panel; see [HTML dock panels](../architecture/runtime-authored-ui.md#html-dock-panels).
+
 The owner prefixes local ids with `twin/`: select this task using
 `ActivatePerspective { id: "twin/power-study" }`, or **View → Perspectives**.
 

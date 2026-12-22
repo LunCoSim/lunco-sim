@@ -6,6 +6,7 @@
 //! or application services.
 
 pub mod app_close;
+mod authored_panel;
 mod menu;
 pub mod navigation;
 mod panel;
@@ -23,6 +24,7 @@ pub mod viewport;
 pub mod commands;
 pub mod presentation;
 
+pub use authored_panel::{AuthoredPanel, AuthoredPanelBody, AuthoredPanels};
 pub use menu::{
     CustomMenu, DeferredWorldTriggers, HudMenuGroup, HudMenuRow, HudVisibility, MenuCallback,
     MenuCtx, MenuIntents, ScriptedMenu, SetAllHudVisibility, SettingsSubmenu, UndoProbe,
