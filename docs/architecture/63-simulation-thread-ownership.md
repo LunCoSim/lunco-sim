@@ -287,8 +287,10 @@ the stage that moves it.
      first-fault-wins report for render, camera-path, terrain-visual and
      runtime-UI contracts. It fails recordings, appears as `/api/ready`
      `presentation_fault` and as `Presentation stopped` in Recent Events, and
-     never holds readiness or simulation ticks. Simulation-owned faults stay in
-     `RuntimeFaults`.
+     never holds readiness or simulation ticks. The window reports its first
+     fault to the simulation World with the scene generation that raised it;
+     a report for a replaced scene is dropped, and scene teardown clears the
+     fault in both Worlds. Simulation-owned faults stay in `RuntimeFaults`.
    - Inspector writes. Mass, damping and the joint setpoint are local-user
      `SetPorts` writes to the body's `mass`, `linear_damping`,
      `angular_damping` and the joint's `angle` ports;

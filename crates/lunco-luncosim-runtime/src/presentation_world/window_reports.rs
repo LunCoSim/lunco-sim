@@ -6,7 +6,7 @@
 //! order: the [`SceneViewRecords`] that answer `InspectSceneViewObject`, a
 //! replica of [`SelectedEntities`] by stable identity, the port readouts and
 //! chart series the runtime UI asks for, the runtime UI's diagnostics, the
-//! Twin setting keys it declares, and the events scripts wait on: scene
+//! first presentation fault of the scene, the Twin setting keys it declares, and the events scripts wait on: scene
 //! pointer contexts and viewport image measurements.
 //! [`mirror_requested_data`] carries back what the simulation could read.
 
@@ -20,7 +20,10 @@ use lunco_api::queries::{
 use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{ApiQueryError, ApiQueryResult};
 use lunco_api_core::{ApiErrorCode, ApiQuerySchema, ApiValue};
-use lunco_core::{GlobalEntityId, RuntimeDiagnostic, RuntimeDiagnostics};
+use lunco_core::{
+    GlobalEntityId, PresentationFaults, RuntimeDiagnostic, RuntimeDiagnostics, RuntimeFault,
+    SceneTransitionCoordinator,
+};
 use lunco_core_runtime::{SimulationProgress, SimulationProgressKey, SimulationProgressOwner};
 use lunco_exposure_core::{
     ChartFeeds, ChartSeriesRequest, PortReadoutRequest, PortReadouts,
@@ -62,7 +65,7 @@ pub(super) fn install_window_reports(app: &mut App, sender: Sender<FeedApply>) {
             ),
         )
         .init_resource::<SceneFrameWait>()
-        .add_systems(Last, report_scene_frame)
+        .add_systems(Last, (report_scene_frame, report_presentation_fault))
         .add_observer(report_ordered_event)
         .add_observer(report_event);
 }
@@ -112,6 +115,43 @@ fn apply_scene_frame(progress: &mut SimulationProgress, generation: u64, waits_f
     });
     if let Some(key) = held {
         progress.update_reason(key, format!("Drawing the scene: {detail}"));
+    }
+}
+
+/// Report the followed scene's first presentation fault once, so readiness and
+/// scripts answer with it while the scene keeps running.
+fn report_presentation_fault(
+    faults: Res<PresentationFaults>,
+    mirror: Res<super::SnapshotMirror>,
+    mut reported: Local<Option<u64>>,
+    reports: Res<WindowReports>,
+) {
+    let (Some(fault), Some(generation)) = (faults.first.as_ref(), mirror.followed) else {
+        return;
+    };
+    if *reported == Some(generation) {
+        return;
+    }
+    *reported = Some(generation);
+    let fault = RuntimeFault {
+        // The window's entity names nothing in the simulation World.
+        entity: None,
+        ..fault.clone()
+    };
+    reports.send(move |world| apply_presentation_fault(world, generation, fault));
+}
+
+/// Record the window's fault unless its scene is already being replaced or the
+/// simulation recorded an earlier one. The window has logged it.
+fn apply_presentation_fault(world: &mut World, generation: u64, fault: RuntimeFault) {
+    let current = world
+        .resource::<SceneTransitionCoordinator>()
+        .lifecycle_generation();
+    if current == Some(generation) {
+        world
+            .resource_mut::<PresentationFaults>()
+            .first
+            .get_or_insert(fault);
     }
 }
 
@@ -453,8 +493,8 @@ impl ApiQueryProvider for ReportedSceneViewObject {
 mod tests {
     use super::*;
     use lunco_core::{
-        SceneTransition, SceneTransitionCoordinator, SceneTransitionFailed,
-        SceneTransitionFailureKind, SceneTransitionId, SceneTransitionStarted,
+        SceneTransition, SceneTransitionFailed, SceneTransitionFailureKind, SceneTransitionId,
+        SceneTransitionStarted,
     };
 
     fn start(app: &mut App) -> SceneTransitionId {
@@ -505,5 +545,28 @@ mod tests {
             error: String::new(),
         });
         assert!(!app.world().resource::<SimulationProgress>().is_held());
+    }
+
+    #[test]
+    fn a_presentation_fault_reaches_only_the_scene_that_raised_it() {
+        let fault = |kind| RuntimeFault {
+            kind,
+            entity: None,
+            subject: "/World/Light".to_owned(),
+            detail: String::new(),
+        };
+        let mut app = App::new();
+        app.init_resource::<PresentationFaults>()
+            .init_resource::<SceneTransitionCoordinator>();
+        let earlier = start(&mut app).get();
+        let later = start(&mut app).get();
+
+        apply_presentation_fault(app.world_mut(), earlier, fault("retired-scene"));
+        assert!(!app.world().resource::<PresentationFaults>().active());
+
+        apply_presentation_fault(app.world_mut(), later, fault("first"));
+        apply_presentation_fault(app.world_mut(), later, fault("second"));
+        let faults = app.world().resource::<PresentationFaults>();
+        assert_eq!(faults.first.as_ref().map(|fault| fault.kind), Some("first"));
     }
 }
