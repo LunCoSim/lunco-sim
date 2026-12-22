@@ -247,7 +247,8 @@ private dock layout.
    other progress uses the active StatusBus entry’s start. The timer ends with initial
    readiness or a fault. Determinate progress remains in the status strip without
    adding a redundant progress track to the card. “Recent status details” and the status
-   strip open the recent-history popup, which replaces the notice while it is open. History renders discrete events only; it
+   strip open the recent-history popup, which replaces the notice while it is open. While the main view
+   is covered, the popup carries the same progress summary above its list. The list renders discrete events only; it
    never inserts live progress rows. While history is open, the strip hides its entire
    event summary, including discrete-history fallback, so the event list stays stable;
    the empty strip area remains clickable to close the popup.
@@ -255,7 +256,9 @@ private dock layout.
    ownership; the enclosing layout response supplies the popup anchor.
    Terrain streaming, derived terrain, and post-projection scene-visual progress remain on StatusBus for
    visual-readiness consumers, but drive the loading notice only while a scene
-   transition is admitted or active. This prevents camera-driven terrain streaming from
+   transition is admitted or active or the main view is covered (`SceneViewport::loading_since`).
+   A covered view always has a notice: when no subsystem reports progress, as during a Twin scan,
+   the notice and the strip report the scene load itself. This prevents camera-driven terrain streaming from
    reopening the scene-loading notice after the scene has loaded. Completion removes the
    compact notice; an expanded history popup remains open until the user closes it.
    The persisted Terrain setting “Record terrain streaming in Recent Events” is off

@@ -174,7 +174,8 @@ CPU mesh builds and other presentation streaming continue independently.
 projection.
 Visual-readiness consumers keep reading that source after scene admission, while
 the workbench treats terrain and scene-visual progress as a loading notice only
-for an admitted or active scene transition. The gate pauses `Time<Virtual>`;
+for an admitted or active scene transition or while the backdrop is up. The
+notice is shown for as long as the backdrop is, with or without a progress entry. The gate pauses `Time<Virtual>`;
 the outgoing scene's rate resets to 1× at teardown, and the replacement's
 play/pause intent is resolved by the scene-time owner. Physics readiness
 stays in its existing owner and continues to control physics admission; the
