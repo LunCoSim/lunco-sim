@@ -21,8 +21,10 @@ model ProbeFeed "Typed boundary for one ground probe, fed by live serial frames 
   output Real source_time_s = feed.sample_time_s;
   output Real raw_counts = feed.frame_counts "Payload of the last frame on the line, ADC counts";
   output Real frames_seen = feed.frames_seen "Line frame count at the bridge's last read";
-  LunCo.Sensors.SoilProbe.SoilWaterStore soil(watering_seq = watering_seq, active = simulated);
-  LunCo.Sensors.SoilProbe.MoistureSensor sensor(wetness = soil.wetness);
+  LunCo.Soil.WateringDose watered(watering = watering_seq, active = simulated);
+  LunCo.Soil.LayeredColumn soil(step_time = 0.5, initial_content = 0.1017,
+    irrigation = watered.irrigation) "Soil at the probe, dry at the start";
+  LunCo.Soil.MoistureSensor sensor(water_content = soil.surface_content);
   LunCo.Sensors.SoilProbe.AnalogProbeOutput probe(response = sensor.response);
   LunCo.Sensors.SoilProbe.AnalogReadSketch sketch(a0_volts = probe.a0_volts,
     powered = 1 - fault_stale);

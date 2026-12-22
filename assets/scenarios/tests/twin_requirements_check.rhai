@@ -59,7 +59,7 @@ fn on_tick(me, ctx) {
     report_verdict([
         t_true(engine != () && engine.message.contains("needs engine 99.0.0 or newer; this build has "),
             "an older engine names the required and actual versions: " + engine),
-        t_true(library != () && library.message.contains("made for modelica.LunCo 0.9.0; this build has 1."),
+        t_true(library != () && library.message.contains("made for modelica.LunCo 0.9.0; this build has 2."),
             "a library major-version mismatch names both versions: " + library),
         t_true(unknown != () && invalid != (),
             "an unknown component and a malformed version are reported"),

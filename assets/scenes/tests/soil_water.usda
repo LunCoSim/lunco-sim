@@ -1,0 +1,109 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "LunCo.Soil gate: the bucket and the layered column behind the same ports, and a working and a blocked dripper. One simulated second stands for a day in the soil models."
+)
+
+def Xform "World"
+{
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 1.0
+    }
+    def Scope "Bucket" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Soil/WaterBucket.mo@
+        uniform bool lunco:program:realtimeSafe = true
+        custom double parameters:step_time = 1.0
+        custom double parameters:drainage_time = 0.001
+        custom double parameters:field_capacity = 0.31083333333333335
+        custom double parameters:wilting_point = 0.2068333333333333
+        custom double inputs:rain = 0.0
+        custom double inputs:runoff = 0.0
+        custom double inputs:irrigation = 0.0
+        custom double inputs:capillary_rise = 0.0
+        custom double inputs:reference_et = 0.0
+        custom double outputs:storage = 0.0
+        custom double outputs:water_content = 0.0
+        custom double outputs:surface_content = 0.0
+        custom double outputs:available = 0.0
+        custom double outputs:capacity = 0.0
+        custom double outputs:budget_error = 0.0
+        custom double outputs:taken = 0.0
+        custom double outputs:unmet = 0.0
+        custom double outputs:drained = 0.0
+        custom double outputs:total_in = 0.0
+        custom double outputs:total_out = 0.0
+    }
+    def Scope "Column" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Soil/LayeredColumn.mo@
+        uniform bool lunco:program:realtimeSafe = true
+        custom double parameters:step_time = 1.0
+        custom double parameters:drainage_time = 0.001
+        custom double inputs:rain = 0.0
+        custom double inputs:runoff = 0.0
+        custom double inputs:irrigation = 0.0
+        custom double inputs:capillary_rise = 0.0
+        custom double inputs:reference_et = 0.0
+        custom double outputs:storage = 0.0
+        custom double outputs:water_content = 0.0
+        custom double outputs:surface_content = 0.0
+        custom double outputs:available = 0.0
+        custom double outputs:capacity = 0.0
+        custom double outputs:budget_error = 0.0
+        custom double outputs:taken = 0.0
+        custom double outputs:unmet = 0.0
+        custom double outputs:drained = 0.0
+        custom double outputs:total_in = 0.0
+        custom double outputs:total_out = 0.0
+    }
+    def Scope "Dripper" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Soil/DripEmitter.mo@
+        uniform bool lunco:program:realtimeSafe = true
+        custom double parameters:step_time = 1.0
+        custom double inputs:discharge = 2.0
+        custom double inputs:open = 1.0
+        custom double inputs:watering = 0.0
+        custom double outputs:volume = 0.0
+        custom double outputs:radius = 0.0
+        custom double outputs:depth = 0.0
+        custom double outputs:irrigation = 0.0
+    }
+    def Scope "Blocked" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Soil/DripEmitter.mo@
+        uniform bool lunco:program:realtimeSafe = true
+        custom double parameters:step_time = 1.0
+        custom double inputs:discharge = 2.0
+        custom double inputs:open = 0.0
+        custom double inputs:watering = 0.0
+        custom double outputs:volume = 0.0
+        custom double outputs:radius = 0.0
+        custom double outputs:depth = 0.0
+        custom double outputs:irrigation = 0.0
+    }
+    def Scope "SoilGate" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/soil_water.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+}
