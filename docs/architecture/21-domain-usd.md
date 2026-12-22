@@ -176,6 +176,8 @@ projector prepares native collision geometry and its basis together, then
 applies that basis once inside the authored body frame. Rendering narrows the
 same basis explicitly for its visual child. `PhysicalWheel` retains independent
 mechanical and geometry bases so client roll is `roll_about_axle * geometry_basis`.
+Every prim child of a wheel moves with the hub in both realizations, except a
+strut part marked with `LunCoSuspensionVisualAPI`.
 An explicit child with standard `purpose=render` is the wheel's render root.
 Its rest rotation and geometry basis affect presentation only; both wheel
 realizations roll about the authored mechanical axle. Hide the collision

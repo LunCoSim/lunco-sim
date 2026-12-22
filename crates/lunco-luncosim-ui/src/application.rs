@@ -1004,8 +1004,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 lunco_usd_sim::MirroredWheelVisual::of,
                 lunco_usd_sim::MirroredWheelVisual::apply,
             );
-            // A raycast wheel has no body: the window mounts its visual as the
-            // simulation does and poses it from the snapshot's axle rows.
+            // A raycast wheel has no body: the window poses the wheel's parts
+            // as the simulation does, from the snapshot's axle rows.
             lunco_luncosim_runtime::mirror_component_to_presentation(
                 app,
                 lunco_usd_sim::MirroredRaycastWheelVisual::of,
@@ -1209,7 +1209,9 @@ fn build_split_window_app(
         Update,
         (
             lunco_usd_sim::mount_presented_wheel_visuals,
-            lunco_usd_sim::pose_presented_raycast_wheels,
+            lunco_usd_sim::steer_presented_raycast_wheels,
+            lunco_usd_sim::wheel_parts::mark_wheel_parts,
+            lunco_usd_sim::wheel_parts::pose_wheel_parts,
         )
             .chain()
             .after(lunco_luncosim_runtime::ProjectedBodyPoses),

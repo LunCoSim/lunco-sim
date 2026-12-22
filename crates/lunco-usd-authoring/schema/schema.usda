@@ -745,7 +745,7 @@ class "LunCoSuspensionVisualAPI" (
 )
 {
     uniform token lunco:suspensionVisual:role (
-        doc = "Which moving part this prim is. `\"piston\"` ⇒ the prim is stamped\n        with a `SuspensionPiston` Bevy component (translates along the travel axis);\n        `\"spring\"` ⇒ a `SuspensionSpring` component (scales along the travel axis);\n        `casing` is carrier-mounted static geometry and receives no animation.\n        A `kind` token is NOT used for this — `kind` is USD's regulated model\n        taxonomy (component/assembly/subcomponent), and \"piston\"/\"spring\" are not\n        valid kinds. Read at load by `process_usd_sim_prim_read` (lunco-usd-sim).\n        No fallback and no `\"\"`: applying the API IS the claim to be a moving part,\n        so there is no such thing as a roleless one."
+        doc = "Which moving part this prim is. `\"piston\"` ⇒ the prim\n        travels with the hub along the suspension axis;\n        `\"spring\"` ⇒ the prim\n        spans the hub and the strut top, scaled along the suspension axis;\n        `casing` is carrier-mounted static geometry and receives no animation.\n        A `kind` token is NOT used for this — `kind` is USD's regulated model\n        taxonomy (component/assembly/subcomponent), and \"piston\"/\"spring\" are not\n        valid kinds. Read by `wheel_parts` (lunco-usd-sim).\n        No fallback and no `\"\"`: applying the API IS the claim to be a moving part,\n        so there is no such thing as a roleless one."
         allowedTokens = ["casing", "piston", "spring"]
     )
 }

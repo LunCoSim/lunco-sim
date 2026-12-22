@@ -475,7 +475,6 @@ mod tests {
                 OutputPorts::default(),
             ))
             .id();
-        let visual = app.world_mut().spawn(Transform::default()).id();
         app.world_mut().spawn((
             WheelRaycast {
                 suspension_port: port,
@@ -487,8 +486,7 @@ mod tests {
                 heading_rotation: bevy::math::DQuat::IDENTITY,
                 wheel_radius: 0.5,
                 wheel_width: 0.28,
-                visual_entity: Some(visual),
-                visual_base_rotation: Quat::from_rotation_arc(Vec3::Y, Vec3::X),
+                visual_mount_basis: Some(Quat::from_rotation_arc(Vec3::Y, Vec3::X)),
                 last_normal_force: 100.0, // Positive load with a valid native hit.
                 spin_angle: 0.0,
                 spin_velocity: 0.0,
@@ -576,7 +574,6 @@ mod tests {
                 OutputPorts::default(),
             ))
             .id();
-        let visual = app.world_mut().spawn(Transform::default()).id();
         let wheel = app
             .world_mut()
             .spawn((
@@ -590,8 +587,7 @@ mod tests {
                     heading_rotation: bevy::math::DQuat::IDENTITY,
                     wheel_radius: 0.4,
                     wheel_width: 0.28,
-                    visual_entity: Some(visual),
-                    visual_base_rotation: Quat::from_rotation_arc(Vec3::Y, Vec3::Z),
+                    visual_mount_basis: Some(Quat::from_rotation_arc(Vec3::Y, Vec3::Z)),
                     // AIRBORNE: no normal force, no hit — the solved shaft torque
                     // and authored bearing loss are the only rotational terms.
                     last_normal_force: 0.0,

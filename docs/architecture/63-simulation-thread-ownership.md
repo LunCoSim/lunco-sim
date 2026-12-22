@@ -889,10 +889,12 @@ the stage that moves it.
       it runs every frame because a paused window runs no fixed step. The
       editor scene test `wheel_visual_orientation` checks the drawn wheels of
       the Crater Cup mules against their axles. A raycast wheel has no body:
-      the window mounts its visual from the mirrored
-      `MirroredRaycastWheelVisual` and `pose_presented_raycast_wheels` poses it
-      from the snapshot's `PhysicsWheelAxle` rows through the same
-      `wheel_axle::wheel_visual_pose` the simulation uses.
+      the window takes the wheel's geometry from the mirrored
+      `MirroredRaycastWheelVisual`, `steer_presented_raycast_wheels` turns the
+      wheel mount, and `pose_wheel_parts`, the same system the simulation runs,
+      poses the wheel's children from the snapshot's `PhysicsWheelAxle` rows.
+      The editor scene test `wheel_parts` checks the window's treads, hub
+      covers and struts.
 
       Both Worlds share one Twin mount registry: the window's `TwinRoots`
       passes through `SimulationThread::spawn` into the simulation's asset
