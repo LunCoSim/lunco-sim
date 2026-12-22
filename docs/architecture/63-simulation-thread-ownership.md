@@ -844,7 +844,9 @@ the stage that moves it.
       interface refresh). It publishes the set, latest wins, only when it
       changes. A newly demanded slot is described again with its whole
       history; afterwards it contributes its new `(slot, sample)` pairs. A
-      released slot's replica drops its samples. The simulation scans the
+      released slot's replica keeps the samples it has, so a plot shown again
+      draws its last curve until the whole history replaces it in one step.
+      The simulation scans the
       whole registry only when its `catalog_revision` moves or signal
       owners' identities change; otherwise it visits only the demanded slots,
       so a publication costs the shown signals, not the catalog. In a Twin

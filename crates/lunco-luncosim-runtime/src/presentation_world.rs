@@ -638,15 +638,14 @@ where
 /// simulation's registry slot. A recorder is described once, when it appears
 /// or its owner, metadata or capacity changes. Samples cross only for the
 /// slots the presentation World demands: a newly demanded slot is described
-/// again with its whole history, and afterwards each publication carries its
-/// new samples.
+/// again with its whole history, which replaces what its replica held in one
+/// step, and afterwards each publication carries its new samples. A replica
+/// that is no longer demanded keeps the samples it has, so a plot shown again
+/// draws its last curve until the history arrives.
 struct MirroredSignalBatch {
     /// Slots whose recorder the simulation retired, applied first so a
     /// reused slot's new descriptor follows its removal.
     removed: Vec<usize>,
-    /// Slots the presentation World no longer demands: their replicas drop
-    /// their samples until a later demand sends the history again.
-    released: Vec<usize>,
     descriptors: Vec<MirroredSignalDescriptor>,
     /// New samples since the last publication, in recording order per slot.
     samples: Vec<(usize, lunco_signal::ScalarSample)>,
@@ -719,7 +718,6 @@ fn send_mirrored_signals(
     }
     let mut batch = MirroredSignalBatch {
         removed: Vec::new(),
-        released: Vec::new(),
         descriptors: Vec::new(),
         samples: Vec::new(),
     };
@@ -728,7 +726,6 @@ fn send_mirrored_signals(
         for &slot in demanded.difference(&next) {
             if let Some(Some(state)) = sent.get_mut(slot) {
                 state.last_time = None;
-                batch.released.push(slot);
             }
         }
         *demanded = next;
@@ -811,11 +808,7 @@ fn send_mirrored_signals(
             }
         }
     }
-    if batch.removed.is_empty()
-        && batch.released.is_empty()
-        && batch.descriptors.is_empty()
-        && batch.samples.is_empty()
-    {
+    if batch.removed.is_empty() && batch.descriptors.is_empty() && batch.samples.is_empty() {
         return;
     }
     feed.send(FeedMessage::Apply(FeedApply(Box::new(
@@ -1012,20 +1005,6 @@ impl MirroredSignalSlot {
             }
         }
     }
-
-    /// Drop the samples the replica holds; its description stays.
-    fn release(&mut self, registry: &mut lunco_signal::SignalRegistry) {
-        match &mut self.target {
-            MirroredSignalTarget::Bound { binding, .. } => {
-                if registry.recording_is_current(binding)
-                    && let Err(error) = registry.clear_bound_history(binding)
-                {
-                    error!("[presentation] mirrored signal '{}': {error}", self.path);
-                }
-            }
-            MirroredSignalTarget::Pending { samples, .. } => samples.clear(),
-        }
-    }
 }
 
 fn apply_mirrored_signals(world: &mut World, batch: MirroredSignalBatch) {
@@ -1046,11 +1025,6 @@ fn apply_mirrored_signals(world: &mut World, batch: MirroredSignalBatch) {
                 }) = slots.remove(slot)
                 {
                     registry.remove_signal(&signal);
-                }
-            }
-            for slot in batch.released {
-                if let Some(mirrored) = slots.slots.get_mut(&slot) {
-                    mirrored.release(&mut registry);
                 }
             }
             let api = world.resource::<lunco_api::ApiEntityRegistry>();
@@ -3830,19 +3804,35 @@ mod signal_mirror_tests {
         publish(&mut simulation, &mut window, &receiver);
         assert_eq!(times(&window, &shown), Some(vec![0.0, 1.0, 2.0]));
 
-        // Unread past the release delay, the replica drops its samples and
-        // the simulation stops sending them.
+        // Unread past the release delay, the simulation stops sending samples
+        // and the replica keeps the ones it has.
         let _ = window.resource_mut::<SignalRegistry>().take_history_reads();
         demand(&mut window, 10);
         assert_eq!(demanded(&window), 0);
         record(&mut simulation, &shown, 3.0);
         publish(&mut simulation, &mut window, &receiver);
-        assert_eq!(times(&window, &shown), Some(vec![]));
+        assert_eq!(times(&window, &shown), Some(vec![0.0, 1.0, 2.0]));
 
         // Read again, it is sent whole again.
         demand(&mut window, 11);
         publish(&mut simulation, &mut window, &receiver);
         assert_eq!(times(&window, &shown), Some(vec![0.0, 1.0, 2.0, 3.0]));
+
+        // A history that restarted while it was unread replaces the old one,
+        // even when its newest sample is later than the replica's.
+        let _ = window.resource_mut::<SignalRegistry>().take_history_reads();
+        demand(&mut window, 20);
+        simulation
+            .world_mut()
+            .resource_mut::<SignalRegistry>()
+            .clear_history(&shown);
+        record(&mut simulation, &shown, 2.5);
+        record(&mut simulation, &shown, 4.0);
+        publish(&mut simulation, &mut window, &receiver);
+        let _ = times(&window, &shown);
+        demand(&mut window, 21);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &shown), Some(vec![2.5, 4.0]));
     }
 
     #[test]
