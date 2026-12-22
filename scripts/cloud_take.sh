@@ -13,7 +13,7 @@
 #   UPLOAD_URL UPLOAD_TOKEN     the answer of B2's b2_get_upload_url: it can only
 #                 add files to one bucket, for 24 hours
 #   FILE_NAME     name in the bucket, e.g. takes/solar-rover-01.mp4
-#   DONE_URL      gets one POST: {ok, error, file, frames, ...}
+#   DONE_URL      gets one POST: {ok, machine, error, file, frames, ...}
 #
 # Vast.ai sets CONTAINER_ID and CONTAINER_API_KEY, a key for this machine only.
 # The owner of the machine can read all of this: never pass an account key or a
@@ -48,7 +48,7 @@ finish() {
             '{ok: false, error: "failed while \($stage)", log: $log}' 2>/dev/null) ||
             body="{\"ok\":false,\"error\":\"failed while $stage\"}"
     fi
-    curl -sS -m 30 --retry 5 --retry-all-errors -X POST -H "Content-Type: application/json" -d "$body" "$DONE_URL" || true
+    curl -sS -m 30 --retry 5 --retry-all-errors -X POST -H "Content-Type: application/json" -d "${body%\}},\"machine\":\"$CONTAINER_ID\"}" "$DONE_URL" || true
     destroy
 }
 trap finish EXIT
