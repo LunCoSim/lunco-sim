@@ -1700,30 +1700,12 @@ impl CanonicalStages {
         self.by_asset.is_empty()
     }
 
-    /// Replace the live stage after a coarse document edit. The new stage has
-    /// an empty change sink, but is already authored state: advance the existing
-    /// generation so every reader selects it instead of the initial asset plan.
-    /// A failed build leaves the previous stage and generation unchanged.
-    pub fn rebuild(
-        &mut self,
-        asset: bevy::asset::AssetId<crate::UsdStageAsset>,
-        recipe: &lunco_usd_compose::recipe::StageRecipe,
-    ) -> bool {
-        match CanonicalStage::from_recipe(recipe) {
-            Ok(stage) => {
-                self.replace_rebuilt(asset, stage, None);
-                true
-            }
-            Err(e) => {
-                bevy::log::warn!("[canonical] rebuild from recipe failed for {asset:?}: {e}");
-                false
-            }
-        }
-    }
-
     /// Commit a canonical stage that was built and validated before any
     /// stage-owned ECS state was retired. This keeps the replacement boundary
     /// infallible after owners prepare for the reset.
+    /// The generation advances, so every reader selects the new stage instead of
+    /// the initial asset plan. Projection waits for the stage's native asset
+    /// paths: `exact_plan` carries them, otherwise the owner admits them later.
     pub fn replace_rebuilt(
         &mut self,
         asset: bevy::asset::AssetId<crate::UsdStageAsset>,
