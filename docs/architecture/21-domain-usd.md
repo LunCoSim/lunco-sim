@@ -819,6 +819,9 @@ remain separate; ordinary incremental edits do not serialize the full base.
 The production `saved_component_reference.rhai` gate observes a saved component
 and a newly opened referencing assembly. Its API driver creates and restores a
 journaled source fixture and verifies both child inclusion and f64 translation.
+The editor gate `saved_reference_reload.rhai` saves an edit to a layer that the
+open scene references through another layer, restarts the scene, and requires the
+reloaded entities to match a cold open.
 
 Structural base-layer edits, including documentation updates and `RemovePrim`,
 operate on canonical SDF data. Source text is serialized by the native writer;
