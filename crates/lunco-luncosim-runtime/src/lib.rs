@@ -21,7 +21,7 @@ mod simulation_thread;
 pub use simulation_thread::SimulationThread;
 mod save_scenario;
 pub use presentation_world::{
-    LivePose, MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin,
+    InterfaceDrawn, LivePose, MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin,
     PresentationStep, PresentationThread, PresentationWorld, PresentationWorldStatus,
     ProjectedBodyPoses, SceneFrameWait, SignalDemandSettings, SimulationEnd, SimulationReady,
     StallPresentationWorld, add_presentation, forward_event_projection_to_presentation,

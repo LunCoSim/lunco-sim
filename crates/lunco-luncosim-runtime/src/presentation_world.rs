@@ -85,7 +85,7 @@ pub use live_poses::{LivePose, forward_live_pose_to_presentation};
 pub use modelica_rows::mirror_modelica_rows_to_presentation;
 pub use ports::mirror_ports_to_presentation;
 use window_reports::mirror_requested_data;
-pub use window_reports::{SceneFrameWait, receive_window_reports};
+pub use window_reports::{InterfaceDrawn, SceneFrameWait, receive_window_reports};
 mod query_colliders;
 pub use query_colliders::mirror_query_colliders_to_presentation;
 mod query_joints;

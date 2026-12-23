@@ -424,9 +424,11 @@ high-resolution sleep and a short final spin; a frame that overruns starts the
 next slot from its own end, so pacing never produces catch-up bursts. Pacing
 evens out frames that finish early and keeps sustained load below the
 processor's power limit; it cannot shorten a frame whose work exceeds the
-slot. Continuous pacing demand (offline recording, `--no-throttle`) and
-`SimulationExecutionMode::MaxSpeed` run unpaced, and unfocused windows keep
-the host's reactive update modes.
+slot. While a scene load covers the main view, the window draws only its
+interface at about 15 FPS, whatever the target, so the loading notice moves and
+the processor is left to the load. Continuous pacing demand (offline recording,
+`--no-throttle`) and `SimulationExecutionMode::MaxSpeed` run unpaced, and
+unfocused windows keep the host's reactive update modes.
 
 ### 3.2 Contract-only integrations
 
