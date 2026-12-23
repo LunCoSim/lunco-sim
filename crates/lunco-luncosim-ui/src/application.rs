@@ -1017,6 +1017,10 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 lunco_usd_sim_shader::ports::MirroredShaderLive::of,
                 lunco_usd_sim_shader::ports::MirroredShaderLive::apply,
             );
+            // ...and the looks that live edits gave its entities.
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_usd_sim_shader::live_look::LiveLook,
+            >(app);
             // The window draws the labels and markers the simulation projected.
             // The window's camera policy seats the view on the authored
             // avatar the simulation's USD projection assigns the local role.

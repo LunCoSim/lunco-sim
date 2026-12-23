@@ -857,7 +857,13 @@ the stage that moves it.
       The window resolves the scene's materials with `UsdShaderPlugin`; the
       simulation's `ShaderPortsPlugin` drives live shader values, which reach
       the window as `MirroredShaderLive` and are written onto its resolved
-      looks. The application presentation (`lunco_luncosim_presentation`)
+      looks. The simulation also owns live appearance edits
+      (`SetObjectProperty`): it records the edited look as `LiveLook`, the
+      window puts the recorded look on its entity, and a look authored later
+      retires the record. The simulation holds the source of every shader its
+      looks name (`LookShaders`), because it checks a value against the
+      shader's declared parameters and has no material that keeps the source
+      loaded. The application presentation (`lunco_luncosim_presentation`)
       runs in the window with replicas of the simulation's
       `SceneTransitionCoordinator`, `RuntimeFaults` and `TerrainGenStatus`.
       `mirror_signals_to_presentation` carries the simulation's live scalar

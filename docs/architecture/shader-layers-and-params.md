@@ -106,6 +106,12 @@ of the reflected `ParamValue`. Geometry `primvars:` are reserved for standard
 `UsdGeom` primvars such as `primvars:displayColor`; they are not a generic
 shader-parameter namespace.
 
+An interactive edit changes the live look only. It is checked against the
+parameters the shader declares, so it is refused while the source is still
+loading, and an entity with a shader reads every appearance name, `base_color`
+included, as a shader parameter. The gate `live_appearance` checks these edits
+in a window.
+
 The uniform block is deliberately **opaque**: the same 512 bytes are reinterpreted by
 each shader through its own `struct Material`. That is what makes the parameter set a
 property of the *asset*, not of the engine. A name that is not in the schema is

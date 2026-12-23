@@ -271,15 +271,20 @@ impl MirroredShaderLive {
     }
 }
 
-/// Writes [`MirroredShaderLive`] values onto the presentation World's
-/// resolved [`ShaderLook`]s.
+/// Puts the simulation's live looks and [`MirroredShaderLive`] values onto the
+/// looks a presentation World resolved from USD.
 pub struct ShaderLivePresentationPlugin;
 
 impl Plugin for ShaderLivePresentationPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            apply_mirrored_shader_live.after(lunco_usd_sim_core::UsdSimSet::ProjectionPrepare),
+            (
+                crate::live_look::apply_live_looks,
+                apply_mirrored_shader_live,
+            )
+                .chain()
+                .after(lunco_usd_sim_core::UsdSimSet::ProjectionPrepare),
         );
     }
 }
@@ -287,7 +292,7 @@ impl Plugin for ShaderLivePresentationPlugin {
 fn apply_mirrored_shader_live(
     mut looks: Query<
         (&MirroredShaderLive, &mut ShaderLook),
-        Or<(Changed<MirroredShaderLive>, Added<ShaderLook>)>,
+        Or<(Changed<MirroredShaderLive>, Changed<ShaderLook>)>,
     >,
 ) {
     for (live, mut look) in &mut looks {

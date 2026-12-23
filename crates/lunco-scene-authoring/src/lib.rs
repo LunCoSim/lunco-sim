@@ -29,14 +29,21 @@ register_commands!(
 
 impl Plugin for SceneAuthoringPlugin {
     fn build(&self, app: &mut App) {
-        use lunco_core::DeferredCommandAppExt;
+        use lunco_core::{AppSceneExt, DeferredCommandAppExt};
         register_all_commands(app);
         app.register_deferred_command::<properties::SetObjectProperty>();
         app.init_resource::<shader_doc::ShaderRegistry>();
         app.add_observer(shader_doc::retire_shader_documents);
         app.init_resource::<shader_sources::PendingShaderSources>();
+        app.init_scene_resource::<shader_sources::LookShaders>();
         app.add_observer(shader_sources::retire_shader_sources);
-        app.add_systems(Update, shader_sources::publish_shader_sources);
+        app.add_systems(
+            Update,
+            (
+                shader_sources::publish_shader_sources,
+                shader_sources::hold_look_shaders,
+            ),
+        );
         app.add_systems(
             Update,
             shader_doc::wire_shader_journal_handle

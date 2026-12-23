@@ -48,6 +48,8 @@ use lunco_usd_sim_core::UsdSimSet;
 use openusd::sdf::Path as SdfPath;
 use std::collections::BTreeMap;
 
+/// Appearance edits made while a scene runs.
+pub mod live_look;
 /// Port backend for shader parameters driven by USD connections.
 pub mod ports;
 
@@ -68,13 +70,16 @@ pub struct UsdShaderResolved;
 pub struct UsdShaderPlugin;
 
 /// Installs the shader-parameter port backend, through which co-simulation
-/// connections drive a [`ShaderLook`]'s live values. The simulation installs
-/// it with [`UsdShaderPlugin`].
+/// connections drive a [`ShaderLook`]'s live values, and the retirement of
+/// [`live_look::LiveLook`] edits that an authored look replaces. The simulation
+/// installs it with [`UsdShaderPlugin`].
 pub struct ShaderPortsPlugin;
 
 impl Plugin for ShaderPortsPlugin {
     fn build(&self, app: &mut App) {
         ports::build(app);
+        app.add_observer(live_look::retire_replaced::<PbrLook>)
+            .add_observer(live_look::retire_replaced::<ShaderLook>);
     }
 }
 

@@ -171,8 +171,9 @@ Live reveal reads those facts immediately. Once a canonical stage is mounted
 the same query reads its current composed namespace, including view-layer edits.
 The runtime resolver uses native
 Imageable schema accessors to substitute the live ordinary visibility opinion;
-no USD layer is mutated. `SetObjectProperty(visible, Interactive)` is the
-same visibility owner, not a direct Bevy component write; persistent visibility
+no USD layer is mutated. `SetObjectProperty(visible, Interactive)`
+is a `SetSceneView` write, so it needs a prim of the mounted scene and shows in
+a window as well; persistent visibility
 edits author the document and leave independent scene-view opinions intact.
 
 `MoveEntity`, `RotateEntity`, `TransformEntity`, and compound poses share one

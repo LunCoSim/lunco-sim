@@ -158,7 +158,7 @@ crates. Project declarations are generated from the schema source by
 | **`lunco-usd-sim-domain`** | Render-free USD domain projection: its public `network` module reads and validates component-network facts, `synthesis` owns Rhai-backed policies and generated-plan contracts, and the parent module owns Modelica member-class lifecycle, ECS projection, and lifecycle-queued generated-source document synchronization using `lunco-usd-sim-core::PendingEntityWork`. Generic USD actuator lowering lives in `lunco-usd-actuation`; its optional API query providers live in `lunco-usd-sim-domain-api`. |
 | **`lunco-usd-sim-domain-api`** | Optional typed API query providers for generated Modelica source inspection, bounded metadata reads, and linked-document source/generation checks. Kept outside the render-free domain projector so its direct dependency set does not include the `lunco-api` query surface. |
 | **`lunco-usd-sim-celestial`** | Independent render-free projector for USD-authored celestial anchors, orbits, link nodes, occluders, and reflected-light metadata. It owns the celestial projection marker and does not depend on vehicle or cosimulation projection. |
-| **`lunco-usd-sim-shader`** | Independent render-free projector for `UsdShade` WESL material intent. It authors `ShaderLook` and consumes per-surface shader changes and scene projection resets. `ShaderPortsPlugin` is its co-simulation port backend for live shader values; a presentation World installs only `UsdShaderPlugin` and `ShaderLivePresentationPlugin`. |
+| **`lunco-usd-sim-shader`** | Independent render-free projector for `UsdShade` WESL material intent. It authors `ShaderLook` and consumes per-surface shader changes and scene projection resets. `ShaderPortsPlugin` is its co-simulation port backend for live shader values. `live_look::LiveLook` records the look an interactive edit gave an entity, so a presentation World can show it; a presentation World installs only `UsdShaderPlugin` and `ShaderLivePresentationPlugin`. |
 | **`lunco-usd-sim-telemetry`** | Independent render-free Avian rigid-body and wheel telemetry recorder. It publishes through the shared signal/telemetry registries and is isolated from USD vehicle projection changes. Its per-source dense channel slots retain lease-checked recording bindings and metadata-publication revisions; the shared signal registry owns metadata and history. A compact reusable extraction buffer preserves the configured fixed-time cadence. |
 | **`lunco-usd-terrain`** | Terrain bridge: projects authored terrain prims into `lunco-terrain-surface`'s `DemTerrainRequest` + composable `TerrainLayerStack` (craters / rocks / edits), and carries hand edits back as journaled, undoable USD ops on the document's **runtime** layer. Standard `UsdShade` owns terrain material intent. |
 | **`lunco-scene-command-contracts`** | Typed scene-command payloads shared by editor producers and runtime handlers. It owns no observer behavior; UI packages depend on these contracts instead of the scene-handler implementation. |
@@ -893,8 +893,8 @@ coalesced `UsdSceneChangeBatch` path/generation message,
 visual-split markers, and the
 stage revision/ancestry helpers, authored billboard contracts, and the runtime
 namespace visibility owner (`RuntimeVisibilityOverride`, indexed subtree
-reconciliation and native Imageable opinions). The same owner is consumed by
-both `SetSceneView` and interactive `SetObjectProperty`. It also owns the shared
+reconciliation and native Imageable opinions). `SetSceneView` consumes that
+owner; interactive `SetObjectProperty(visible)` is a `SetSceneView` write. It also owns the shared
 USD primitive and indexed-mesh readers and the composed collision/placement envelope readers in
 `lunco_usd_bevy_scene::collision` (`collision_aabb`, `prim_geometry_aabb`, and
 `ObjectAabb`). Avian, terrain, and other headless projections depend on this
