@@ -1009,7 +1009,7 @@ pub fn attach_requested_scenarios(
             discard_pending_scenario_asset(&mut commands, entity, dedicated_host);
             continue;
         }
-        if lunco_scripting_rhai_world::source_asset::required_source_data_pending(
+        if lunco_scripting_rhai_world::source_asset::required_source_data_wait(
             &request.handle,
             &assets,
             &asset_server,
@@ -1017,7 +1017,9 @@ pub fn attach_requested_scenarios(
             roots.as_deref(),
             mount.as_ref().and_then(|mount| mount.active_root()),
             &mut commands,
-        ) {
+        )
+        .is_some()
+        {
             continue;
         }
         match driver.runtime.try_commit_asset_dependency_closure(
@@ -1145,6 +1147,11 @@ pub fn attach_embedded_scenarios(
 ) {
     for (entity, embedded, asset_id, prim_path) in q.iter() {
         let source_asset = asset_id.map(|id| id.0.as_str());
+        let subject = || match (source_asset, prim_path) {
+            (Some(source), _) => source.to_owned(),
+            (None, Some(prim)) => prim.path.clone(),
+            (None, None) => format!("{entity:?}"),
+        };
         let stage_source = match prim_path {
             Some(prim_path) => match asset_server
                 .as_deref()
@@ -1156,7 +1163,7 @@ pub fn attach_embedded_scenarios(
                         faults.raise(
                             "scenario-source-failed",
                             None,
-                            format!("{entity:?}"),
+                            subject(),
                             "Cannot resolve the authored scenario's USD stage identity",
                         );
                     }
@@ -1181,12 +1188,7 @@ pub fn attach_embedded_scenarios(
             Ok(owner) => owner,
             Err(error) => {
                 if let Some(faults) = faults.as_deref_mut() {
-                    faults.raise(
-                        "scenario-source-failed",
-                        None,
-                        format!("{entity:?}"),
-                        &error,
-                    );
+                    faults.raise("scenario-source-failed", None, subject(), &error);
                 }
                 error!("[rhai] embedded scenario ownership rejected for {entity:?}: {error}");
                 commands
@@ -1220,12 +1222,7 @@ pub fn attach_embedded_scenarios(
             }
             Err(error) => {
                 if let Some(faults) = faults.as_deref_mut() {
-                    faults.raise(
-                        "scenario-source-failed",
-                        None,
-                        format!("{entity:?}"),
-                        &error,
-                    );
+                    faults.raise("scenario-source-failed", None, subject(), &error);
                 }
                 error!("[rhai] embedded scenario attach rejected for {entity:?}: {error}");
                 admissions.cancel_source(entity, &mut progress);
@@ -1318,6 +1315,104 @@ pub fn retire_embedded_source(
         .try_remove::<EmbeddedSourcePreparation>();
 }
 
+/// Seconds a scenario source may wait for one thing before it is reported.
+#[cfg(feature = "rhai")]
+const SOURCE_WAIT_REPORT_S: f64 = 30.0;
+/// Producer and code of the finding for a scenario source that keeps waiting.
+#[cfg(feature = "rhai")]
+const SOURCE_WAIT_PRODUCER: &str = "scenario-source";
+#[cfg(feature = "rhai")]
+const SOURCE_WAIT_CODE: &str = "scenario-source-waiting";
+
+/// What an authored scenario source waits for, and since when.
+#[cfg(feature = "rhai")]
+#[derive(Debug, Clone, PartialEq)]
+struct SourceWait {
+    source: String,
+    on: String,
+    since: f64,
+}
+
+/// Names what each authored scenario source waits for. A source holds the
+/// whole simulation, so its hold says what it needs, and a wait for one thing
+/// that lasts [`SOURCE_WAIT_REPORT_S`] of real time becomes a finding. Slow
+/// storage is not a failure: the hold stays, and the finding leaves with it.
+#[cfg(feature = "rhai")]
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct SourceWaits<'w, 's> {
+    waits: Local<'s, std::collections::HashMap<Entity, SourceWait>>,
+    time: Res<'w, Time<Real>>,
+    findings: Option<ResMut<'w, lunco_core::RuntimeDiagnostics>>,
+}
+
+#[cfg(feature = "rhai")]
+impl SourceWaits<'_, '_> {
+    fn note(
+        &mut self,
+        entity: Entity,
+        source: &bevy::asset::AssetPath<'static>,
+        on: String,
+        admissions: &mut ScenarioPreparationAdmissions,
+        progress: &mut lunco_core_runtime::SimulationProgress,
+    ) {
+        let source = source.to_string();
+        if self
+            .waits
+            .get(&entity)
+            .is_some_and(|wait| wait.on == on && wait.source == source)
+        {
+            return;
+        }
+        admissions.describe_source(
+            entity,
+            format!("Loading authored scenario source `{source}`: waiting for {on}"),
+            progress,
+        );
+        let since = self.time.elapsed_secs_f64();
+        self.waits.insert(entity, SourceWait { source, on, since });
+    }
+
+    /// Forget the sources that no longer wait and publish the long waits.
+    fn report(&mut self, waiting: impl Fn(Entity) -> bool) {
+        self.waits.retain(|entity, _| waiting(*entity));
+        let Some(findings) = self.findings.as_mut() else {
+            return;
+        };
+        let now = self.time.elapsed_secs_f64();
+        let mut current: Vec<_> = self
+            .waits
+            .values()
+            .filter(|wait| now - wait.since >= SOURCE_WAIT_REPORT_S)
+            .map(|wait| lunco_core::RuntimeDiagnostic {
+                code: SOURCE_WAIT_CODE.into(),
+                severity: lunco_core::DiagnosticSeverity::Warning,
+                producer: SOURCE_WAIT_PRODUCER.into(),
+                subject: wait.source.clone(),
+                message: format!(
+                    "The simulation cannot start: scenario source `{}` has waited more than \
+                     {SOURCE_WAIT_REPORT_S} s for {}",
+                    wait.source, wait.on
+                ),
+            })
+            .collect();
+        current.sort_by(|a, b| a.subject.cmp(&b.subject));
+        current.dedup();
+        let known = findings
+            .findings
+            .iter()
+            .filter(|finding| finding.producer == SOURCE_WAIT_PRODUCER);
+        if known.clone().eq(&current) {
+            return;
+        }
+        for finding in &current {
+            if !known.clone().any(|other| other == finding) {
+                warn!("[scripting] {}", finding.message);
+            }
+        }
+        findings.replace_producer(SOURCE_WAIT_PRODUCER, current);
+    }
+}
+
 /// Resolve USD `info:sourceAsset` and its recursive imports through the native
 /// asset owner, then transfer residency and admission to the attached program.
 #[cfg(feature = "rhai")]
@@ -1354,6 +1449,7 @@ pub fn resolve_embedded_scenario_paths(
         >,
     >,
     mut removed: RemovedComponents<lunco_core::EmbeddedScenarioPath>,
+    mut waits: SourceWaits,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
     datasets: Option<Res<lunco_assets_datasets::DatasetRegistry>>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
@@ -1400,7 +1496,7 @@ pub fn resolve_embedded_scenario_paths(
             info!("[scripting] loading scenario script `{label}` for {entity:?}");
             (path.0.clone(), asset_server.load(uri))
         });
-        if lunco_scripting_rhai_world::source_asset::required_source_data_pending(
+        if let Some(wait) = lunco_scripting_rhai_world::source_asset::required_source_data_wait(
             handle,
             &sources,
             &asset_server,
@@ -1409,6 +1505,7 @@ pub fn resolve_embedded_scenario_paths(
             mount.as_ref().and_then(|mount| mount.active_root()),
             &mut commands,
         ) {
+            waits.note(entity, &path.0, wait, &mut admissions, &mut progress);
             continue;
         }
         match driver
@@ -1416,14 +1513,26 @@ pub fn resolve_embedded_scenario_paths(
             .try_commit_asset_dependency_closure(handle, &sources, &asset_server)
         {
             Ok(true) => {}
-            Ok(false) => continue,
+            Ok(false) => {
+                let wait = "an imported script, which is loaded but not published yet".into();
+                waits.note(entity, &path.0, wait, &mut admissions, &mut progress);
+                continue;
+            }
             Err(error) => {
                 preparation.failed = true;
                 faults.raise(
                     "scenario-source-failed",
                     Some(entity),
-                    "authored scenario source",
-                    error,
+                    path.0.to_string(),
+                    &error,
+                );
+                admissions.describe_source(
+                    entity,
+                    format!(
+                        "Authored scenario source `{}` cannot be loaded: {error}",
+                        path.0
+                    ),
+                    &mut progress,
                 );
                 pending.remove(&entity);
                 continue;
@@ -1460,7 +1569,7 @@ pub fn resolve_embedded_scenario_paths(
                 faults.raise(
                     "scenario-source-failed",
                     Some(entity),
-                    "authored scenario source",
+                    path.0.to_string(),
                     format!("loaded source {} has no native asset identity", path.0),
                 );
                 pending.remove(&entity);
@@ -1481,6 +1590,7 @@ pub fn resolve_embedded_scenario_paths(
             pending.remove(&entity);
         }
     }
+    waits.report(|entity| pending.contains_key(&entity));
 }
 
 /// Register (or hot-replace) a named rhai **tool library** — a reusable bundle

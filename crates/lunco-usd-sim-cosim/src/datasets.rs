@@ -583,14 +583,15 @@ pub(crate) fn bind_loaded_datasets(
             },
             // A declared artifact may still be downloading; its publication
             // restarts the load.
-            None if lunco_assets_datasets::required_asset_data_pending(
+            None if lunco_assets_datasets::required_asset_data_wait(
                 id,
                 &asset_server,
                 registry.as_deref(),
                 roots.as_deref(),
                 mount.as_ref().and_then(|mount| mount.active_root()),
                 &mut commands,
-            ) =>
+            )
+            .is_some() =>
             {
                 continue;
             }

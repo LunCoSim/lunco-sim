@@ -3627,7 +3627,13 @@ impl RhaiScenarioRuntime {
             // Bevy state retains failed dependencies across child reloads;
             // traverse this explicit import graph using current source states.
             match asset_server.load_state(handle) {
-                bevy::asset::LoadState::Failed(error) => return Err(error.to_string()),
+                bevy::asset::LoadState::Failed(error) => {
+                    // An import fails its importer, so name the source itself.
+                    return Err(match asset_server.get_path(handle.id()) {
+                        Some(path) => format!("cannot load Rhai source `{path}`: {error}"),
+                        None => error.to_string(),
+                    });
+                }
                 bevy::asset::LoadState::Loaded => {}
                 _ => return Ok(false),
             }
@@ -6555,6 +6561,10 @@ mod tests {
         );
         files.insert_asset_text(Path::new("a.rhai"), "fn value() { 1 }");
         files.insert_asset_text(Path::new("z.rhai"), "fn value() { 2 }");
+        files.insert_asset_text(
+            Path::new("broken.rhai"),
+            "import \"lunco://gone.rhai\" as gone;",
+        );
         let mut app = App::new();
         app.register_asset_source(
             AssetSourceId::Name(lunco_assets_core::LUNCO_SCHEME.into()),
@@ -6650,6 +6660,20 @@ mod tests {
                 .get("lunco://z.rhai", "fn value() { 2 }")
                 .is_some()
         );
+
+        // A missing import fails the program that needs it, by name.
+        let broken = server.load::<RhaiSource>("lunco://broken.rhai");
+        let error = loop {
+            app.update();
+            let assets = app.world().resource::<Assets<RhaiSource>>();
+            match runtime.try_commit_asset_dependency_closure(&broken, assets, &server) {
+                Ok(committed) => assert!(!committed),
+                Err(error) => break error,
+            }
+            assert!(Instant::now() < deadline, "the missing import never failed");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(error.contains("`lunco://gone.rhai`"), "{error}");
     }
 
     #[test]

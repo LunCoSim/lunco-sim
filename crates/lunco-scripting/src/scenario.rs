@@ -896,6 +896,18 @@ impl ScenarioPreparationAdmissions {
         );
     }
 
+    /// Say what a held source waits for.
+    pub fn describe_source(
+        &self,
+        entity: Entity,
+        reason: String,
+        progress: &mut lunco_core_runtime::SimulationProgress,
+    ) {
+        if let Some(key) = self.pending_sources.get(&entity) {
+            progress.update_reason(*key, reason);
+        }
+    }
+
     pub fn cancel_source(
         &mut self,
         entity: Entity,
