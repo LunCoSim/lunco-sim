@@ -114,13 +114,13 @@ def Xform "World" (
 {{
     over "Sun"
     {{
-        double3 xformOp:rotateXYZ = (-14.0, 70.0, 0.0)
+        double3 xformOp:rotateXYZ = (-11.0, 64.0, 0.0)
     }}
     def DomeLight "RegolithBounce" (
         doc = "Sunlight scattered from the surrounding regolith onto shaded faces."
     )
     {{
-        float inputs:intensity = 5000.0
+        float inputs:intensity = 1600.0
         color3f inputs:color = (1.0, 0.97, 0.93)
     }}
     def Scope "PressFinishes"
@@ -129,6 +129,7 @@ def Xform "World" (
     }}
 {ridge}
 {chr(10).join(overs)}
+    over "NightSky" {{ token visibility = "invisible" }}
     over "Court" {{ token visibility = "invisible" }}
     over "Sample1" {{ token visibility = "invisible" }}
     over "Sample2" {{ token visibility = "invisible" }}

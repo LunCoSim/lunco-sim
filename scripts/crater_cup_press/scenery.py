@@ -6,12 +6,12 @@ def dflat(x,z):
     return min(math.hypot(x-c[0],z-c[1])-r for c,r in FLAT)
 def sstep(a,b,t):
     t=max(0.0,min(1.0,(t-a)/(b-a))); return t*t*(3-2*t)
-WAVES=[(random.uniform(0,6.283),random.uniform(0,6.283),w,a) for w,a in ((1/210.,5.0),(1/140.,3.2),(1/90.,2.0),(1/55.,1.1),(1/31.,0.55),(1/17.,0.25))]
+WAVES=[(random.uniform(0,6.283),random.uniform(0,6.283),w,a) for w,a in ((1/210.,5.0),(1/140.,3.2),(1/90.,2.0),(1/55.,1.1),(1/31.,0.7),(1/17.,0.45),(1/9.,0.22))]
 CRATERS=[]
-while len(CRATERS)<70:
+while len(CRATERS)<260:
     x,z=random.uniform(-720,720),random.uniform(-720,720)
-    r=random.choice([7,9,12,12,16,22,30,45])*random.uniform(0.8,1.2)
-    if dflat(x,z)>r*1.6+25: CRATERS.append((x,z,r))
+    r=random.choice([3,4,4,5,6,7,9,12,12,16,22,30,45])*random.uniform(0.8,1.2)
+    if dflat(x,z)>r*1.6+12: CRATERS.append((x,z,r))
 RIMPH=[random.uniform(0,6.283) for _ in range(5)]
 def height(x,z):
     d=dflat(x,z)
@@ -30,7 +30,7 @@ def height(x,z):
             h+= r*0.2*((q*q-1.0) if q<1.0 else 0.0) + r*0.045*math.exp(-((q-1.05)/0.22)**2)
     return max(-0.25, f*h - 0.25*(1-f))
 def terrain():
-    step=12.0; n=int(1480/step)+1; x0=-740.0
+    step=8.0; n=int(1480/step)+1; x0=-740.0
     pts=[];nrm=[]
     for j in range(n):
         for i in range(n):
@@ -211,16 +211,16 @@ def hardware():
     # lattice lighting masts
     for k,(x,z,yaw) in enumerate(MASTS):
         P=[];I=[];LP=[];LI=[]
-        H=9.5; w0=0.55; w1=0.3; bays=7
+        H=11.0; w0=0.5; w1=0.24; bays=10
         def corner(i,y):
             w=w0+(w1-w0)*y/H; sx=(-1,1,1,-1)[i]; sz=(-1,-1,1,1)[i]; return (x+sx*w,y,z+sz*w)
-        for i in range(4): _strut(P,I,corner(i,0),corner(i,H),0.07)
+        for i in range(4): _strut(P,I,corner(i,0),corner(i,H),0.05)
         for b in range(bays):
             y0=H*b/bays; y1=H*(b+1)/bays
             for i in range(4):
                 j=(i+1)%4
-                _strut(P,I,corner(i,y1),corner(j,y1),0.04)
-                _strut(P,I,corner(i,y0) if b%2==0 else corner(j,y0), corner(j,y1) if b%2==0 else corner(i,y1),0.035)
+                _strut(P,I,corner(i,y1),corner(j,y1),0.028)
+                _strut(P,I,corner(i,y0) if b%2==0 else corner(j,y0), corner(j,y1) if b%2==0 else corner(i,y1),0.024)
         _box(P,I,(x,0.12,z),(1.6,0.24,1.6))
         ry=math.radians(yaw)
         _box(P,I,(x,H+0.12,z),(1.5,0.12,0.5),ry)
@@ -258,6 +258,116 @@ def hardware():
             a=i*M+j; b=(i+1)*M+j; I.append([a,b,b+1,a+1])
     out.append(_mesh("BlastBerm",P,I,"/World/Regolith"))
     return '\n'.join(out)
+
+def _tube(P,I,pts,r,sides=6):
+    """Thin round tube along a polyline."""
+    n0=len(P); rings=[]
+    for k,p in enumerate(pts):
+        a=pts[max(0,k-1)]; b=pts[min(len(pts)-1,k+1)]
+        d=[b[i]-a[i] for i in range(3)]; L=math.sqrt(sum(q*q for q in d)) or 1; d=[q/L for q in d]
+        u=(0,1,0) if abs(d[1])<0.9 else (1,0,0)
+        e1=[d[1]*u[2]-d[2]*u[1], d[2]*u[0]-d[0]*u[2], d[0]*u[1]-d[1]*u[0]]; l=math.sqrt(sum(q*q for q in e1)); e1=[q/l for q in e1]
+        e2=[d[1]*e1[2]-d[2]*e1[1], d[2]*e1[0]-d[0]*e1[2], d[0]*e1[1]-d[1]*e1[0]]
+        ring=[]
+        for sI in range(sides):
+            t=6.283*sI/sides
+            P.append(tuple(p[i]+r*(math.cos(t)*e1[i]+math.sin(t)*e2[i]) for i in range(3))); ring.append(len(P)-1)
+        rings.append(ring)
+    for k in range(len(rings)-1):
+        for sI in range(sides):
+            a,b=rings[k][sI],rings[k][(sI+1)%sides]; c,d=rings[k+1][(sI+1)%sides],rings[k+1][sI]
+            I.append([a,b,c,d])
+def _cable(P,I,a,b,r=0.035,sag=0.0):
+    """Cable lying on the ground from a to b, wandering a little."""
+    L=math.hypot(b[0]-a[0],b[1]-a[1]); n=max(6,int(L/1.2)); pts=[]
+    px,pz=-(b[1]-a[1])/L,(b[0]-a[0])/L; ph=random.uniform(0,6.283); amp=random.uniform(0.25,0.7)
+    for k in range(n+1):
+        t=k/n; w=math.sin(t*math.pi)*amp*(math.sin(t*7+ph)+0.5*math.sin(t*17+ph*2))
+        pts.append((a[0]+(b[0]-a[0])*t+px*w, r*0.9, a[1]+(b[1]-a[1])*t+pz*w))
+    _tube(P,I,pts,r,5)
+def _ladder(P,I,x,z,h,ry,w=0.42):
+    ca,sa=math.cos(ry),math.sin(ry)
+    for s in (-1,1):
+        _strut(P,I,(x+s*w/2*ca,0.0,z+s*w/2*sa),(x+s*w/2*ca,h,z+s*w/2*sa),0.035)
+    y=0.3
+    while y<h:
+        _strut(P,I,(x-w/2*ca,y,z-w/2*sa),(x+w/2*ca,y,z+w/2*sa),0.022); y+=0.3
+def _railring(P,I,cx,cz,r,y,n=14,h=1.05):
+    pts=[(cx+r*math.cos(6.283*k/n),cz+r*math.sin(6.283*k/n)) for k in range(n)]
+    for k in range(n):
+        a=pts[k]; b=pts[(k+1)%n]
+        _strut(P,I,(a[0],y,a[1]),(a[0],y+h,a[1]),0.03)
+        _strut(P,I,(a[0],y+h,a[1]),(b[0],y+h,b[1]),0.03)
+        _strut(P,I,(a[0],y+h*0.5,a[1]),(b[0],y+h*0.5,b[1]),0.022)
+def detail():
+    out=[]
+    out.append("""        def Scope "DetailLooks"
+        {
+            def Material "Cable"
+            {
+                token outputs:surface.connect = </World/Scenery/DetailLooks/Cable/Surface.outputs:surface>
+                def Shader "Surface"
+                {
+                    uniform token info:id = "UsdPreviewSurface"
+                    custom color3f inputs:diffuseColor = (0.035, 0.035, 0.04)
+                    custom float inputs:roughness = 0.7
+                    custom float inputs:metallic = 0.0
+                    custom token outputs:surface = ""
+                }
+            }
+            def Material "Track" (
+                prepend references = </World/Regolith>
+            )
+            {
+                over "Shader"
+                {
+                    color3f inputs:colorA = (0.16, 0.15, 0.15)
+                    custom color3f inputs:albedo = (0.06, 0.058, 0.055)
+                }
+            }
+        }""")
+    # power and data cables on the ground between equipment
+    P=[];I=[]
+    runs=[((-45,-9),(-41,-19.3)),((-41,-19.3),(-30,-20)),((-45,-9),(-46,-2)),((-34,-3),(-38.5,10.6)),((-46,5),(-38.5,10.6)),((-38.5,10.6),(-24,6)),((-24,6),(-19,2)),((-39,-15),(-34,-9)),((-26,-12),(-31,-8)),((-45,-9),(-58,-30)),((-58,-30),(-72,-42)),((-21,-40),(-28,-49)),((-47,-63),(-40,-56)),((-46,-4),(-80,-8)),((-46.6,-4.4),(-80.5,-9.2)),((-45.4,-3.6),(-79.5,-6.8)),((-12,26),(-15,30)),((-24,6),(-12,26))]
+    for a,b in runs: _cable(P,I,a,b,random.choice([0.03,0.04,0.05]))
+    out.append(_mesh("Cables",P,I,"/World/Scenery/DetailLooks/Cable"))
+    # ladders, handrails and a service platform on the retort and tanks
+    P=[];I=[]
+    rx,rz=-46.0,0.3
+    _ladder(P,I,rx+1.6,rz,4.4,0.0)
+    _railring(P,I,rx,rz,1.62,4.15,16,0.95)
+    for tz in (-6.7,0.8):
+        tx=-33.9
+        _ladder(P,I,tx+1.33,tz,3.0,0.0)
+        for s in (-1,1):
+            _strut(P,I,(tx-0.35,2.98,tz+s*1.6),(tx+0.35,2.98,tz+s*1.6),0.03)
+        for dx in (-0.35,0.35):
+            _strut(P,I,(tx+dx,2.98,tz-1.6),(tx+dx,2.98,tz+1.6),0.03)
+            for zz in (-1.6,-0.8,0,0.8,1.6): _strut(P,I,(tx+dx,2.98,tz+zz),(tx+dx,3.75,tz+zz),0.025)
+            _strut(P,I,(tx+dx,3.75,tz-1.6),(tx+dx,3.75,tz+1.6),0.028)
+    out.append(_mesh("Access",P,I,"/World/Scenery/Looks/Truss"))
+    # small cargo: crates and cable drums beside the masts
+    P=[];I=[]
+    for (x,z,_) in MASTS:
+        for k in range(random.randint(1,3)):
+            a=random.uniform(0,6.283); d=random.uniform(1.6,3.0); s=random.uniform(0.45,0.9)
+            _box(P,I,(x+d*math.cos(a),s*0.35,z+d*math.sin(a)),(s,s*0.7,s*0.75),random.uniform(0,3.1))
+    out.append(_mesh("Crates",P,I,"/World/Scenery/Looks/Radiator"))
+    # wheel tracks pressed into the regolith along the haul roads
+    P=[];I=[]
+    for a,b in SEGS[:5]+[((-30,-3),(-34,-3)),((-46,6),(-43,40))]:
+        L=math.hypot(b[0]-a[0],b[1]-a[1]); n=max(4,int(L/2.0)); px,pz=-(b[1]-a[1])/L,(b[0]-a[0])/L
+        for off in (-1.05,1.05,-1.35,0.8):
+            ph=random.uniform(0,6.283); w=random.uniform(0.16,0.3)
+            for k in range(n):
+                t0,t1=k/n,(k+1)/n; q=[]
+                for t in (t0,t1):
+                    wob=0.25*math.sin(t*9+ph)+0.12*math.sin(t*23+ph*1.7)
+                    cx=a[0]+(b[0]-a[0])*t+px*(off+wob); cz=a[1]+(b[1]-a[1])*t+pz*(off+wob)
+                    q.append(((cx-px*w/2,0.012,cz-pz*w/2),(cx+px*w/2,0.012,cz+pz*w/2)))
+                n0=len(P); P+= [q[0][0],q[0][1],q[1][1],q[1][0]]; I.append([n0,n0+3,n0+2,n0+1])
+    out.append(_mesh("WheelTracks",P,I,"/World/Scenery/DetailLooks/Track"))
+    return '\n'.join(out)
 def scenery():
     t,nv=terrain(); r,nr=rocks()
     return f'''    def Scope "Scenery" (
@@ -271,4 +381,5 @@ def scenery():
         }}
 {structures()}
 {hardware()}
+{detail()}
     }}''', nv, nr
