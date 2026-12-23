@@ -837,6 +837,11 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             >(app);
             // The simulation owns the Twins and documents the window lists.
             lunco_luncosim_runtime::mirror_workspace_to_presentation(app);
+            // The simulation reads the active Twin's globe limits; the window
+            // draws the globe within them.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_celestial_spatial::GlobeLodBudget,
+            >(app);
             // Only the simulation indexes an open Twin's JSON assets. Its
             // scope snapshots give the window's consumers (the runtime UI
             // manifest, input profiles) the Twin's files, and its closing

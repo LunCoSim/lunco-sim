@@ -1006,6 +1006,8 @@ fn report_scene_spawn_status(
         With<lunco_celestial_spatial::GlobeLod>,
     >,
     coordinator: Res<lunco_core::SceneTransitionCoordinator>,
+    globe_budget: Option<Res<lunco_celestial_spatial::GlobeLodBudget>>,
+    mut globe_limited: Local<bool>,
     // `Option` for the same reason as the terrain mirror: `--no-ui` is a RUNTIME
     // choice on a binary that still has the `ui` feature compiled in.
     bus: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
@@ -1036,6 +1038,24 @@ fn report_scene_spawn_status(
         coordinator.active(),
         Some(lunco_core::SceneTransition::Clear)
     );
+    // Reported once per scene: a moving view can cross the limit many times.
+    if globes.is_empty() {
+        *globe_limited = false;
+    } else if !*globe_limited
+        && !clearing
+        && let Some(budget) = globe_budget
+        && globes.iter().flatten().any(|ready| ready.limited_by_memory)
+    {
+        *globe_limited = true;
+        bus.push(
+            VISUAL_SOURCE,
+            lunco_status_core::status_bus::StatusLevel::Warn,
+            format!(
+                "Globe detail is reduced to fit {} MiB; a Twin can raise `celestial.globe_lod.max_resident_mesh_bytes`",
+                budget.max_resident_mesh_bytes / (1024 * 1024)
+            ),
+        );
+    }
     if clearing
         || in_flight.is_some()
         || projection.is_some()
