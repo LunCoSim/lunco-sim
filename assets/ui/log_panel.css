@@ -1,6 +1,6 @@
 @import "engine_panel.css";
 
-/* Console and Diagnostics: a log under a bar with its actions. */
+/* Console, Diagnostics and Change history: a log under a bar. */
 
 #log-messages {
   display: var(--ui-messages-display);

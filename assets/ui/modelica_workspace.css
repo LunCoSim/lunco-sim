@@ -1,0 +1,9 @@
+@import "engine_panel.css";
+
+#workspace-guidance { max-width: 35rem; }
+#workspace-show { display: var(--ui-show-display); }
+#workspace-learn {
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--accent-color);
+}

@@ -41,6 +41,10 @@ fn on_action(ctx) {
     }
     if action == "console.clear" { return cmd("ClearConsole", #{}); }
     if action == "console.copy" { return cmd("CopyConsole", #{}); }
+    if action == "modelica_workspace.show" { return cmd("ShowActiveModel", #{}); }
+    if action == "modelica_workspace.new" { return cmd("CreateNewScratchModel", #{}); }
+    if action == "modelica_workspace.open" { return cmd("ShowOpenFilePicker", #{}); }
+    if action == "modelica_workspace.learn" { return cmd("FocusPanel", #{ id: "modelica_welcome" }); }
     if action == "diagnostics.clear" { return cmd("ClearModelicaDiagnostics", #{}); }
     if action == "diagnostics.copy" { return cmd("CopyModelicaDiagnostics", #{}); }
     if action == "diagnostics.open" {

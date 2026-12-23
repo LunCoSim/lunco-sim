@@ -673,6 +673,58 @@
       "placement": { "mode": "panel", "slot": "bottom", "group": "lunica" }
     },
     {
+      "id": "modelica_journal",
+      "requires": "modelica",
+      "title": "Change history",
+      "owner": "application",
+      "namespace": "modelica_journal",
+      "template": "ui/journal.html",
+      "stylesheet": "ui/journal.css",
+      "interactive": true,
+      "bindings": {
+        "count": { "source": "count" },
+        "messages_display": { "source": "state", "css": true, "map": { "no_document": "none", "unchanged": "none", "changed": "flex" } },
+        "empty_display": { "source": "state", "css": true, "map": { "no_document": "flex", "unchanged": "flex", "changed": "none" } },
+        "empty_title": { "source": "state", "map": { "no_document": "No document open", "unchanged": "No changes yet", "changed": "No changes yet" } },
+        "empty_text": { "source": "state", "map": { "no_document": "Open a document to see the changes made to it.", "unchanged": "Edits to this document are listed here as you make them.", "changed": "Edits to this document are listed here as you make them." } }
+      },
+      "data_sources": [{ "source": "entries", "key": "key" }],
+      "tables": [
+        {
+          "id": "entries",
+          "source": "entries",
+          "empty": "No changes",
+          "row_class": "class",
+          "follow_end": true,
+          "columns": [
+            { "field": "time", "header": "time", "width": "6rem", "align": "end" },
+            { "field": "order", "header": "order", "width": "4rem", "align": "end" },
+            { "field": "tag", "header": "kind", "width": "4rem" },
+            { "field": "author", "header": "author", "width": "8rem" },
+            { "field": "summary", "header": "change", "width": "fit" }
+          ]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "editor" }
+    },
+    {
+      "id": "modelica_workspace",
+      "requires": "modelica",
+      "title": "Modelica Workspace",
+      "owner": "application",
+      "namespace": "modelica_workspace",
+      "template": "ui/modelica_workspace.html",
+      "stylesheet": "ui/modelica_workspace.css",
+      "interactive": true,
+      "bindings": {
+        "title": { "source": "has_model", "map": { "true": "Modelica workspace", "false": "No Modelica model open" } },
+        "guidance": { "source": "has_model", "map": { "true": "Open another source from Twin, or create a model. Model views open in center tabs.", "false": "Choose a model in the Twin browser, open a Modelica file, or start a new model." } },
+        "show_label": { "source": "show_label" },
+        "show_display": { "source": "has_model", "css": true, "map": { "true": "flex", "false": "none" } }
+      },
+      "placement": { "mode": "panel", "slot": "center", "group": "lunica" }
+    },
+    {
       "id": "lunco.workbench.twin_settings",
       "title": "Twin settings",
       "owner": "application",

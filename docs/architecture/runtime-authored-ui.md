@@ -373,6 +373,8 @@ contract; the others that `InspectWorkbench` lists may change.
 | Command Deck | `command_deck` |
 | Console | `modelica_console` |
 | Diagnostics | `modelica_diagnostics` |
+| Change history | `modelica_journal` |
+| Modelica Workspace | `modelica_workspace` |
 | Twin settings | `lunco.workbench.twin_settings` |
 | Keybindings | `input_keybindings` |
 
@@ -1594,8 +1596,9 @@ retires the panels of that Twin.
 
 #### Moving an egui panel to HTML
 
-Joint State, Command Deck, Console and Diagnostics are the reference. Their
-files are `assets/ui/{joint_state,command_deck,console,diagnostics}.html` with
+Joint State, Command Deck, Console, Diagnostics, Change history and Modelica
+Workspace are the reference. Their
+files are `assets/ui/{joint_state,command_deck,console,diagnostics,journal,modelica_workspace}.html` with
 their stylesheets, and `scenes/tests/engine_panels.usda` tests them.
 
 1. **Publish the data.** In the domain crate, replace the `Panel` with one

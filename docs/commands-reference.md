@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**395 commands** across **63** crates. All documented.
+**396 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -35,7 +35,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (25 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (26 commands)
 
 **Co-simulation**
 
@@ -1053,6 +1053,16 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `DocumentId` |  Document whose canvas to zoom; unassigned (`0` over the API) = active. |
 | `zoom` | `f32` |  Zoom factor, `1.0` = 100%. |
+
+#### `ShowActiveModel`
+
+ Show the view of the active Modelica model in the current perspective.
+
+ Each perspective has its own dock, so a model opened in another one is still
+ the active document while no view of it is on screen here.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/workspace.rs`
+- *fields:* none — call with `ShowActiveModel` (no params)
 
 ## Co-simulation
 

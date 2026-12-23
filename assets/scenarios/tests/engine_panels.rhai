@@ -1,7 +1,8 @@
 // The engine's own HTML dock panels, as one windowed editor scene test.
 //
-// Joint State, Command Deck, Environment, Console and Diagnostics ship as HTML, CSS and
-// `runtime_ui` actions over data their domain crates publish. The test reads
+// Joint State, Command Deck, Environment, Console, Diagnostics, Change history and
+// Modelica Workspace ship as HTML, CSS and `runtime_ui` actions over data their
+// domain crates publish. The test reads
 // what each panel shows and presses its buttons with the real pointer: the
 // empty state without a selection, a rover's joints, requesting and releasing
 // its control, the findings of a new Modelica model, the jump from a finding
@@ -19,6 +20,8 @@ const JOINTS = "sandbox_joint_state";
 const DECK = "command_deck";
 const CONSOLE = "modelica_console";
 const DIAGNOSTICS = "modelica_diagnostics";
+const HISTORY = "modelica_journal";
+const WORKSPACE = "modelica_workspace";
 const ENVIRONMENT = "sandbox_environment";
 const INSPECTOR = "sandbox_inspector";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
@@ -266,6 +269,10 @@ fn task(me, ctx) {
         environment(|v| v["craters.density"] == "0", "a new seed keeps the other settings"),
         shot("obstacles"),
 
+        act("FocusPanel", #{ id: WORKSPACE }),
+        shows(WORKSPACE, ["No Modelica model open", "New Model"], ["Modelica workspace"], "without a model the workspace offers to start one"),
+        refused("ShowActiveModel", #{}, "no Modelica model is active"),
+        shot("workspace"),
         // The command has no answer; its document shows in the panel below.
         once(|m| { cmd("NewDocument", #{ kind: "modelica" }); }),
         act("FocusPanel", #{ id: DIAGNOSTICS }),
@@ -284,6 +291,17 @@ fn task(me, ctx) {
         shot("diagnostics"),
         press(DIAGNOSTICS, "Clear"),
         shows(DIAGNOSTICS, ["0 messages"], ["time"], "the pressed Clear empties Diagnostics"),
+
+        act("FocusPanel", #{ id: HISTORY }),
+        table(HISTORY, |shown| shown.row_count > 0 && shown.headings == ["time", "order", "kind", "author", "change"]
+            && shown.first_visible_cells.contains("document opened"), "the history of the new model starts with its opening"),
+        shot("history"),
+        act("FocusPanel", #{ id: WORKSPACE }),
+        shows(WORKSPACE, ["Modelica workspace"], ["No Modelica model open"], "the workspace offers the active model"),
+        press(WORKSPACE, "New Model"),
+        act("FocusPanel", #{ id: HISTORY }),
+        table(HISTORY, |shown| shown.row_count == 1, "the pressed New Model opens another model with its own history"),
+        act("ShowActiveModel", #{}),
 
         act("FocusPanel", #{ id: CONSOLE }),
         table(CONSOLE, |shown| shown.visible_rows.len() > 0 && shown.headings == ["time", "level", "message"]

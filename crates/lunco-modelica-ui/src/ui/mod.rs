@@ -458,11 +458,7 @@ impl Plugin for ModelicaUiPlugin {
             app.add_plugins(lunco_doc_bevy::TwinJournalPlugin);
         }
 
-        // Per AGENTS.md §3 (Tunability): Journal panel display knobs
-        // go through `lunco-settings`. Registered here so `settings.json`
-        // round-trips them.
         use lunco_settings::AppSettingsExt;
-        app.register_settings_section::<panels::journal::JournalPanelSettings>();
         app.register_settings_section::<panels::code_editor::EditorSettings>();
 
         // Document hot-exit: persist every open Modelica buffer into the
@@ -497,6 +493,8 @@ impl Plugin for ModelicaUiPlugin {
         lunco_core::AppSceneExt::init_scene_resource::<lunco_exposure_core::EngineExposures>(app);
         panels::console::install(app);
         panels::diagnostics::install(app);
+        panels::journal::install(app);
+        panels::workspace::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
@@ -659,11 +657,9 @@ impl Plugin for ModelicaUiPlugin {
                 )
                     .chain(),
             )
-            .register_panel(panels::workspace::ModelicaWorkspacePanel)
             .register_panel(panels::welcome::WelcomePanel)
             .register_panel(panels::telemetry::TelemetryPanel)
             .register_instance_panel(panels::graphs::ModelicaPlotPanel)
-            .register_panel(panels::journal::JournalPanel)
             .register_panel(panels::experiments::ExperimentsPanel)
             .init_resource::<lunco_experiments_ui::ExperimentVisibility>()
             .init_resource::<lunco_experiments_ui::PlotPanelStates>()
