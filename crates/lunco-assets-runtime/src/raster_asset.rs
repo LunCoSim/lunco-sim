@@ -16,7 +16,7 @@ pub struct RasterAsset {
 /// Loader of GeoTIFF bands. It claims no extension: a `.tif` file is also a
 /// height source or an image, and only a request for this type means samples.
 #[derive(Default, TypePath)]
-pub struct RasterLoader;
+pub(crate) struct RasterLoader;
 
 impl AssetLoader for RasterLoader {
     type Asset = RasterAsset;

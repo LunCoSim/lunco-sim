@@ -25,6 +25,7 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use std::time::Duration;
 
+pub mod articulation;
 pub mod assembly;
 pub mod avian_backend;
 pub mod body_mass;

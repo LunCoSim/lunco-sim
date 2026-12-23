@@ -341,6 +341,18 @@ The measured port reads that report rather than reconstructing a spring force
 or omitting velocity-only damping. Its native producer is required when the
 joint port backend is installed.
 
+`gravity_torque` (N m, revolute) and `gravity_force` (N, prismatic) are the
+effort of gravity along the same coordinate, from every body the joint carries.
+They come from the current pose, not from the solve: a controller, usually a
+Modelica model, compensates gravity with the opposite effort. A joint in a
+closed loop has no independent coordinate, so the port has no sample.
+`QueryArticulation { id, base, point }` gives scripts the whole chain that
+carries one body: its joints from the base outwards, the Jacobian of a point on
+the body, the mass matrix and the gravity effort of each joint.
+[`lunco_physics::articulation`](../../crates/lunco-physics/src/articulation.rs)
+owns both. It ignores contacts, motors, limits and damping, and refuses closed
+loops and joints that are not fixed, revolute or prismatic.
+
 The USD-specific boundary is split between
 [`lunco-usd-sim-domain`](../../crates/lunco-usd-sim-domain/),
 [`lunco-usd-sim-domain-api`](../../crates/lunco-usd-sim-domain-api/),
@@ -587,8 +599,8 @@ sets the level and releases it at the following simulation callback, as in the
 | Kind | Ports |
 |---|---|
 | **Rigid body** | out: `position_{x,y,z}`, `velocity_{x,y,z}`, `quat_{w,x,y,z}`, `yaw`/`pitch`/`roll`, `angvel_{x,y,z}`; in: `force_{x,y,z}`, `force_local_{x,y,z}`, `torque_{x,y,z}`, `mass`, `inertia_{xx,yy,zz}`, `com_{x,y,z}` |
-| **Revolute joint** | `angle` (out = measured, in = drives `AngularMotor`) |
-| **Prismatic joint** | `displacement` (out = slider offset, in = drives `LinearMotor`) |
+| **Revolute joint** | `angle` (out = measured, in = drives `AngularMotor`); out: `angular_velocity`, `torque`, `gravity_torque` |
+| **Prismatic joint** | `displacement` (out = slider offset, in = drives `LinearMotor`); out: `velocity`, `force`, `gravity_force` |
 | **Avian observations** | Native rigid-body/contact ports plus generic ray ray_distance, ray_hit_valid, hit point/normal, and sample time |
 | **Modelica sensor conversions** | IMU, altimeter, attitude estimator, and touchdown models with authored inputs/outputs wires |
 | **Modelica / hardware** | model `input`/`output` vars; `value` / `raw` |
