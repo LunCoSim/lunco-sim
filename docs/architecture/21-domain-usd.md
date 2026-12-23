@@ -212,7 +212,9 @@ retained mesh contact needs measured rolling, slip and penetration validation.
 projection slice. Its default loading scale of three applies to the time and
 entity limits for both prim projection and direct-child admission. The host
 returns between updates to service status and input. A completed scene uses
-the regular budgets for subsequent updates and edits.
+the regular budgets for subsequent updates and edits. Resetting or retiring a prim
+discards its unfinished child admission, so a rebuild that starts during another
+admits every child again.
 
 `UsdSimulationProjectionSettings` keeps simulation and ownerless marker work
 separately bounded (32 and 128 per Update by default); zero limits raise a

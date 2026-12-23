@@ -274,6 +274,7 @@ impl Plugin for UsdProjectionPlugin {
             // view-model re-derives one frame later — the right trade for a
             // panel, not for anything a simulation step depends on.
             .add_observer(on_usd_prim_added)
+            .add_observer(on_usd_prim_removed)
             .add_observer(on_cell_coord_added)
             // Rover/vehicle-mounted cameras: a nested `def Camera` is realised
             // as a grid-direct follower. `resolve` rigs it once during load; `follow`
@@ -2176,6 +2177,18 @@ fn on_usd_prim_added(
     commands
         .entity(entity)
         .try_insert((UsdSceneAwaitingStage, UsdSceneProjectionQueued));
+}
+
+/// A prim that is retired or reset for reprojection gives up its unfinished
+/// child admission. A reset despawns the children already admitted, and the
+/// next projection of the prim queues every child again.
+fn on_usd_prim_removed(
+    trigger: On<Remove<UsdPrimPath>>,
+    mut pending_children: ResMut<UsdPendingChildAdmissions>,
+) {
+    if pending_children.has_parent(trigger.entity) {
+        pending_children.discard_parent(trigger.entity);
+    }
 }
 
 /// Observer: fires when `CellCoord` is added to an entity.
@@ -4464,6 +4477,67 @@ mod reset_xform_stack_tests {
         app.update();
         let second = app.world().get::<Transform>(reset).unwrap().translation.x;
         assert!((second - first).abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod child_admission_tests {
+    use super::*;
+
+    /// Two stage rebuilds in a row reset a prim between two batches of its
+    /// children. Every child is admitted again, including the ones the first
+    /// rebuild had already spawned.
+    #[test]
+    fn reset_between_child_batches_admits_every_child_again() {
+        let mut app = App::new();
+        app.init_resource::<UsdPendingChildAdmissions>()
+            .add_observer(on_usd_prim_removed);
+        let stage = Handle::<UsdStageAsset>::default();
+        let parent = app
+            .world_mut()
+            .spawn(UsdPrimPath {
+                stage_handle: stage.clone(),
+                path: "/Scene".into(),
+            })
+            .id();
+        let paths = ["/Scene/Ground", "/Scene/Route"];
+        let enqueue = |pending: &mut UsdPendingChildAdmissions| {
+            for path in paths {
+                pending.enqueue(parent, &SdfPath::new(path).unwrap());
+            }
+        };
+
+        let admitted = app.world_mut().spawn_empty().id();
+        let mut pending = app.world_mut().resource_mut::<UsdPendingChildAdmissions>();
+        enqueue(&mut pending);
+        assert_eq!(pending.pop_first_ready().unwrap().0, paths[0]);
+        pending.refresh_live_child_keys(parent, Default::default(), Default::default());
+        assert!(pending.insert_live_child_key(parent, stage.id(), paths[0].into()));
+        pending.register_child_entity(parent, admitted);
+        assert!(!pending.finish_child(parent));
+
+        let prim = app
+            .world_mut()
+            .entity_mut(parent)
+            .take::<UsdPrimPath>()
+            .unwrap();
+        app.world_mut().entity_mut(parent).insert(prim);
+
+        let mut pending = app.world_mut().resource_mut::<UsdPendingChildAdmissions>();
+        assert!(!pending.has_parent(parent));
+        enqueue(&mut pending);
+        for path in paths {
+            assert_eq!(pending.pop_first_ready().unwrap().0, path);
+            if pending.needs_live_child_key_refresh(parent, false, None) {
+                pending.refresh_live_child_keys(parent, Default::default(), Default::default());
+            }
+            assert!(
+                pending.insert_live_child_key(parent, stage.id(), path.into()),
+                "{path} was skipped after the reset"
+            );
+            pending.finish_child(parent);
+        }
+        assert!(!pending.has_parent(parent));
     }
 }
 

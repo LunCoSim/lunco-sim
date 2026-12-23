@@ -479,7 +479,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SetSceneViewObject`
 
- Set or clear a keyed presentation child of a mounted USD owner.
+ Set or clear a keyed presentation child of a mounted USD owner. The result stays pending until the window has built the prims it names.
 
 - *defined in:* `crates/lunco-luncosim-edit-ui/src/script_tools/view_objects.rs`
 

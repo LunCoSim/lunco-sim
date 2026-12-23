@@ -813,6 +813,11 @@ fn route_step_move_preview_action(me) {
         }
         let ghost = waypoint_editor::move_preview_target(this.doc, ROUTE);
         if ghost == () || ghost.ok == false || ghost.armed != true { return; }
+        let refusal = command_result(this.absent_preview_command);
+        if refusal.status == "pending" { return; }
+        this.checks.push(t_true(refusal.ok == false,
+            "a preview of a prim that does not exist is refused once projection settles: "
+                + refusal.to_string()));
         this.checks.push(t_true(true,
             "the explicit Move action selects and arms the point with a disposable view marker"));
         this.checks.push(t_true(true,
@@ -855,6 +860,9 @@ fn route_step_move_preview_action(me) {
     this.checks.push(t_true(first_arm.ok && canceled.ok && idle.ok && !idle.armed
         && route_revision(this.doc) == before_drag,
         "arming and canceling a waypoint drag preserves the document generation"));
+    let absent = cmd("SetSceneViewObject", #{doc_id:this.doc, owner_id:find_path(ROUTE), key:"route.absent",
+        shape:#{MeshPreview:#{subject_id:1, mesh_id:2, color:[1.0,1.0,1.0,1.0]}}});
+    this.absent_preview_command = absent.id;
     let move_action = waypoint_editor::on_move_begin(
         context(this.doc, this.new_point, ()),
     );

@@ -450,7 +450,14 @@ the stage that moves it.
      move. A routed command crosses with its typed params and origin over an
      unbounded `crossbeam_channel`. The owning World admits it in `First`,
      which in the simulation World is a tick boundary, and validates and runs
-     it. A handler that needs the calling script's Twin, phase or identity reads
+     it. A command never overtakes the state it was sent against: the
+     simulation end marks its messages as admissible in
+     `CommandRouteSet::Publish`, after the feed published that update, and the
+     window drains the feed between `CommandRouteSet::Receive` and
+     `CommandRouteSet::Admit`. The window can still be projecting what the feed
+     brought. `SetSceneViewObject` therefore keeps its reply until the prims
+     it names are built, and refuses only once projection has settled. A
+     handler that needs the calling script's Twin, phase or identity reads
      it from that origin (`ActiveCommandId::origin`); the script bridge's
      `execution_context()` is set only on the thread that runs the script. The
      outcome returns under the caller's id, so `cmd()` callers and

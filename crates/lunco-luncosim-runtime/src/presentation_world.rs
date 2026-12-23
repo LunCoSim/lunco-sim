@@ -1657,7 +1657,10 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
             publish_presentation_scene_document,
             complete_published_ticks,
         )
-            .chain(),
+            .chain()
+            // The window admits a command only after the state it was sent
+            // against.
+            .before(lunco_api::CommandRouteSet::Publish),
     );
 }
 
@@ -2781,7 +2784,10 @@ impl Plugin for PresentationPlugin {
             // World's clock follows.
             .add_systems(
                 First,
-                drain_presentation_feed.before(lunco_time::RecordingClockSet),
+                drain_presentation_feed
+                    .after(lunco_api::CommandRouteSet::Receive)
+                    .before(lunco_api::CommandRouteSet::Admit)
+                    .before(lunco_time::RecordingClockSet),
             )
             .add_systems(
                 FixedUpdate,
