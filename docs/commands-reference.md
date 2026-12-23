@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**397 commands** across **63** crates. All documented.
+**401 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -35,7 +35,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (27 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (31 commands)
 
 **Co-simulation**
 
@@ -757,6 +757,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | `height` | `f32` |   |
 | `signal` | `String` |   |
 
+#### `AddLibraryComponent`
+
+ Insert a library component into the active Modelica model. Successive
+ components step across a grid. Refused without a writable model.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/palette.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `class` | `String` |  Fully-qualified name of the component's class. |
+
 #### `AddSignalToPlot`
 
  Add one signal to an existing plot panel.
@@ -797,6 +808,13 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/panels/diagnostics.rs`
 - *fields:* none — call with `ClearModelicaDiagnostics` (no params)
+
+#### `ClearPaletteFilter`
+
+ Show all components in the Component Library panel again.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/palette.rs`
+- *fields:* none — call with `ClearPaletteFilter` (no params)
 
 #### `CompileFromView`
 
@@ -848,6 +866,17 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/panels/diagnostics.rs`
 - *fields:* none — call with `CopyModelicaDiagnostics` (no params)
+
+#### `DragLibraryComponent`
+
+ Start dragging a library component to a diagram, which inserts it where the
+ pointer is released. Refused without a writable model.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/palette.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `class` | `String` |  Fully-qualified name of the component's class. |
 
 #### `DuplicateModelFromReadOnly`
 
@@ -1074,6 +1103,16 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/panels/workspace.rs`
 - *fields:* none — call with `ShowActiveModel` (no params)
+
+#### `TogglePaletteGroup`
+
+ Open or close a group of the Component Library panel.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/palette.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `group` | `String` |  The group's row `key`. |
 
 ## Co-simulation
 

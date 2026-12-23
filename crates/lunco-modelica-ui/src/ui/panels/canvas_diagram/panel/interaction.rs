@@ -183,7 +183,11 @@ pub(crate) fn handle_drag_and_drop(
         .resource::<crate::ui::panels::palette::ComponentDragPayload>()
         .and_then(|p| p.def.clone());
     if let Some(def) = drag_payload_def {
-        let hover_pos = response.hover_pos();
+        // The dragged row keeps the hover until the release, so ask where the pointer is.
+        let hover_pos = response
+            .contains_pointer()
+            .then(|| ui.input(|input| input.pointer.latest_pos()))
+            .flatten();
         if let Some(p) = hover_pos {
             let painter = ui.painter_at(response.rect);
             let zoom = state

@@ -301,6 +301,7 @@ impl Plugin for RuntimeUiPlugin {
                     update_runtime_ui_form_text
                         .after(attach_runtime_ui_text_inputs)
                         .before(bevy_hui::HuiSystems::Style),
+                    sync_drag_actions.after(bevy_hui::HuiSystems::Build),
                     sync_runtime_ui_html_classes
                         .after(bevy_hui::HuiSystems::Build)
                         .after(sync_runtime_ui_workspace_tab_states)

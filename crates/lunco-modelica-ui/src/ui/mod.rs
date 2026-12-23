@@ -496,6 +496,7 @@ impl Plugin for ModelicaUiPlugin {
         panels::journal::install(app);
         panels::workspace::install(app);
         panels::welcome::install(app);
+        panels::palette::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
@@ -513,8 +514,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::canvas_diagram::on_apply_ops_requested)
             .add_observer(panels::canvas_diagram::on_drill_into_class_requested)
             .add_observer(crate::ui::commands::sim::on_set_model_input_requested)
-            .add_observer(panels::palette::on_clear_component_drag_payload)
-            .add_observer(panels::palette::on_place_component_requested)
             .add_observer(panels::package_browser::on_open_package_class_requested)
             .add_observer(panels::experiments::on_load_experiment_requested)
             .add_observer(panels::experiments::on_export_experiment_requested)
@@ -576,8 +575,6 @@ impl Plugin for ModelicaUiPlugin {
             // UI→core: workbench Untitled-draft rename → RenameModelicaClass.
             .add_observer(rename_chain::on_rename_open_document_chain_to_modelica)
             .init_resource::<panels::canvas_projection::DiagramAutoLayoutSettings>()
-            .init_resource::<panels::palette::PaletteState>()
-            .init_resource::<panels::palette::ComponentDragPayload>()
             // WP-8 / CQ-208: the Telemetry panel's active-class parameter
             // list is a pure view over `TelemetryViewModel`, re-flattened
             // only when the active doc / class / index generation changes.
@@ -679,7 +676,6 @@ impl Plugin for ModelicaUiPlugin {
             // needs. See `cancel_inactive_projections` rustdoc.
             .add_systems(Update, panels::canvas_diagram::cancel_inactive_projections)
             .register_panel(panels::inspector::InspectorPanel::default())
-            .register_panel(panels::palette::ComponentPalettePanel)
             // Multi-instance: one tab per open document. Instances are
             // opened at runtime by the Package Browser.
             .register_instance_panel(panels::model_view::ModelViewPanel::default())

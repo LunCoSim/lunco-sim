@@ -1,0 +1,25 @@
+@import "form_controls.css";
+
+#palette-search { flex-grow: 1; width: 8rem; }
+#palette-package { display: var(--ui-package-display); }
+#palette-clear { display: var(--ui-clear-display); }
+#palette-read-only { display: var(--ui-read-only-display); }
+#palette-no-model { display: var(--ui-no-model-display); }
+
+.palette-row { display: flex; width: 100%; }
+.palette-group, .palette-component {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  column-gap: var(--space-item);
+  padding: 0px 0px 0px var(--ui-indent);
+  border-width: 1px;
+  border-color: transparent;
+  background-color: transparent;
+}
+.palette-group:hover, .palette-component:hover { background-color: var(--highlight-color); }
+.palette-group:focus { border-color: var(--accent-color); }
+.palette-sign { width: 12px; flex-shrink: 0; font-size: var(--font-body); color: var(--muted-color); }
+.palette-group-title { font-size: var(--font-body); color: var(--muted-color); }
+.palette-copy { display: flex; flex-direction: column; flex-grow: 1; flex-basis: 0px; min-width: 0px; }
+.palette-name { font-size: var(--font-body); color: var(--text-color); }

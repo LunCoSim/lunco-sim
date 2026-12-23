@@ -708,6 +708,38 @@
       "placement": { "mode": "panel", "slot": "bottom", "group": "editor" }
     },
     {
+      "id": "modelica_component_palette",
+      "requires": "modelica",
+      "title": "Component Library",
+      "owner": "application",
+      "namespace": "modelica_component_palette",
+      "template": "ui/component_palette.html",
+      "stylesheet": "ui/component_palette.css",
+      "interactive": true,
+      "bindings": {
+        "count": { "source": "count" },
+        "guidance": { "source": "guidance" },
+        "read_only_display": { "source": "target", "css": true, "map": { "none": "none", "read_only": "flex", "writable": "none" } },
+        "no_model_display": { "source": "target", "css": true, "map": { "none": "flex", "read_only": "none", "writable": "none" } },
+        "package_display": { "source": "has_library", "css": true, "map": { "true": "flex", "false": "none" } },
+        "clear_display": { "source": "filtered", "css": true, "map": { "true": "flex", "false": "none" } }
+      },
+      "data_sources": [{ "source": "libraries", "key": "key" }, { "source": "packages", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "palette-rows",
+          "key": "key",
+          "row_height": 34,
+          "template": "ui/palette_component.html",
+          "template_field": "kind",
+          "row_templates": { "group": "ui/palette_group.html", "note": "ui/palette_note.html" },
+          "css": ["indent"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right", "group": "lunica" }
+    },
+    {
       "id": "modelica_welcome",
       "requires": "modelica",
       "title": "Welcome",

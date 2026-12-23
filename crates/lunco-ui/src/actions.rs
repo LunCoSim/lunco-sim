@@ -137,30 +137,65 @@ pub(crate) fn register_dynamic_action(functions: &mut HtmlFunctions) {
     functions.register(
         DYNAMIC_ACTION_CALLBACK,
         |In(source): In<Entity>, mut world: bevy::ecs::world::DeferredWorld| {
-            let Some(tags) = world.get::<Tags>(source) else {
-                return;
-            };
-            let action = tags.tags().get("action").cloned().unwrap_or_default();
-            let Some((owner, scope)) = authored_action_origin(&world, source) else {
-                return;
-            };
-            let form_id = tags.tags().get("ui_form").map(String::as_str);
-            let form_values = form_id.and_then(|form_id| {
-                world
-                    .get_resource::<RuntimeUiForms>()
-                    .and_then(|forms| forms.form_in_scope(&scope, form_id))
-                    .map(|form| &form.values)
-            });
-            let parameters = runtime_ui_action_parameters(tags, form_values);
-            let action = RuntimeUiAction {
-                scope,
-                action,
-                source,
-                parameters,
-            };
-            emit_action(&mut world, owner, action);
+            emit_authored_action(&mut world, source, "action");
         },
     );
+}
+
+/// Emit the action an element names in its tag `name`, with the element's tags
+/// and form as parameters.
+fn emit_authored_action(world: &mut bevy::ecs::world::DeferredWorld, source: Entity, name: &str) {
+    let Some(tags) = world.get::<Tags>(source) else {
+        return;
+    };
+    let action = tags.tags().get(name).cloned().unwrap_or_default();
+    let Some((owner, scope)) = authored_action_origin(world, source) else {
+        return;
+    };
+    let form_id = tags.tags().get("ui_form").map(String::as_str);
+    let form_values = form_id.and_then(|form_id| {
+        world
+            .get_resource::<RuntimeUiForms>()
+            .and_then(|forms| forms.form_in_scope(&scope, form_id))
+            .map(|form| &form.values)
+    });
+    let parameters = runtime_ui_action_parameters(tags, form_values);
+    let action = RuntimeUiAction {
+        scope,
+        action,
+        source,
+        parameters,
+    };
+    emit_action(world, owner, action);
+}
+
+/// An element whose `tag:ui_drag_action` is emitted when a drag starts on it.
+#[derive(Component)]
+pub(crate) struct DragAction;
+
+/// Let the elements that name a `ui_drag_action` be dragged.
+pub(crate) fn sync_drag_actions(
+    mut commands: Commands,
+    elements: Query<(Entity, &Tags), (Changed<Tags>, Without<DragAction>)>,
+) {
+    for (entity, tags) in &elements {
+        if tags.tags().contains_key("ui_drag_action") {
+            commands
+                .entity(entity)
+                .try_insert((DragAction, Pickable::default()))
+                .observe(begin_drag_action);
+        }
+    }
+}
+
+fn begin_drag_action(
+    mut event: On<bevy::picking::events::PointerDragStart>,
+    mut world: bevy::ecs::world::DeferredWorld,
+) {
+    if event.button == PointerButton::Primary {
+        event.propagate(false);
+        emit_authored_action(&mut world, event.entity, "ui_drag_action");
+    }
 }
 
 /// Bridge HUI's namespaced HTML class tag to Flair's retained class list.

@@ -376,6 +376,7 @@ contract; the others that `InspectWorkbench` lists may change.
 | Change history | `modelica_journal` |
 | Modelica Workspace | `modelica_workspace` |
 | Welcome | `modelica_welcome` |
+| Component Library | `modelica_component_palette` |
 | Twin settings | `lunco.workbench.twin_settings` |
 | Keybindings | `input_keybindings` |
 
@@ -851,6 +852,11 @@ when the keyed host mounts, including after an exposure rebuild. Publications
 are removed when the owner Twin closes or another Twin takes ownership. This
 keeps application code, Rhai policy, and HTML templates on the same generic
 data path without giving scripts direct resource access.
+
+An element with `tag:ui_drag_action` emits that action when a drag with the primary
+button starts on it, with the element's other tags as parameters. The action's
+command names what is dragged; its owner takes it on release. Put a button that acts
+on a press beside the dragged element, not around it.
 
 A row template's outermost element takes no `{property}` values: put a button that
 names its row inside a plain `<node>`.
@@ -1601,8 +1607,8 @@ retires the panels of that Twin.
 #### Moving an egui panel to HTML
 
 Joint State, Command Deck, Console, Diagnostics, Change history, Modelica
-Workspace and Welcome are the reference. Their
-files are `assets/ui/{joint_state,command_deck,console,diagnostics,journal,modelica_workspace,welcome}.html` with
+Workspace, Welcome and Component Library are the reference. Their
+files are `assets/ui/{joint_state,command_deck,console,diagnostics,journal,modelica_workspace,welcome,component_palette}.html` with
 their stylesheets, and `scenes/tests/engine_panels.usda` tests them.
 
 1. **Publish the data.** In the domain crate, replace the `Panel` with one

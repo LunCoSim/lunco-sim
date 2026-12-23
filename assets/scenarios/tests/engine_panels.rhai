@@ -1,7 +1,7 @@
 // The engine's own HTML dock panels, as one windowed editor scene test.
 //
 // Joint State, Command Deck, Environment, Console, Diagnostics, Change history,
-// Modelica Workspace and Welcome ship as HTML, CSS and `runtime_ui` actions over data their
+// Modelica Workspace, Welcome and Component Library ship as HTML, CSS and `runtime_ui` actions over data their
 // domain crates publish. The test reads
 // what each panel shows and presses its buttons with the real pointer: the
 // empty state without a selection, a rover's joints, requesting and releasing
@@ -23,6 +23,7 @@ const DIAGNOSTICS = "modelica_diagnostics";
 const HISTORY = "modelica_journal";
 const WORKSPACE = "modelica_workspace";
 const WELCOME = "modelica_welcome";
+const COMPONENTS = "modelica_component_palette";
 const ENVIRONMENT = "sandbox_environment";
 const INSPECTOR = "sandbox_inspector";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
@@ -283,11 +284,18 @@ fn task(me, ctx) {
         shot("welcome"),
         refused("PressWelcomeRow", #{ row: "demo/Nothing" }, "has no row"),
         refused("PressWelcomeRow", #{ row: "path/99" }, "has no row"),
+        refused("AddLibraryComponent", #{ class: "No.Such.Part" }, "Open or create"),
         press(WELCOME, "Balloon"),
         // The demo is the active model once it has loaded.
         act("FocusPanel", #{ id: WORKSPACE }),
         shows(WORKSPACE, ["Modelica workspace"], ["No Modelica model open"], "the pressed demo opens a model"),
         shot("demo"),
+        // The demos are read-only.
+        act("FocusPanel", #{ id: COMPONENTS }),
+        shows(COMPONENTS, ["0 components", "The active Modelica source is read-only. Duplicate it to add components."], ["Clear"], "the component library says why it cannot add to a demo"),
+        refused("AddLibraryComponent", #{ class: "No.Such.Part" }, "read-only"),
+        refused("DragLibraryComponent", #{ class: "No.Such.Part" }, "read-only"),
+        shot("components"),
         // The command has no answer; its document shows in the panel below.
         once(|m| { cmd("NewDocument", #{ kind: "modelica" }); }),
         act("FocusPanel", #{ id: DIAGNOSTICS }),
@@ -317,6 +325,7 @@ fn task(me, ctx) {
         act("FocusPanel", #{ id: HISTORY }),
         table(HISTORY, |shown| shown.row_count == 1, "the pressed New Model opens another model with its own history"),
         act("ShowActiveModel", #{}),
+        refused("AddLibraryComponent", #{ class: "No.Such.Part" }, "have no component"),
 
         act("FocusPanel", #{ id: CONSOLE }),
         table(CONSOLE, |shown| shown.visible_rows.len() > 0 && shown.headings == ["time", "level", "message"]
