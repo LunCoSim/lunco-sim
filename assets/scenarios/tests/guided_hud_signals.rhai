@@ -91,7 +91,9 @@ fn on_tick(me, ctx) {
     // The fall must be seen, not only one sample.
     if this.first.value - chart.value < 2.0 { return; }
     this.checks.push(t_true(chart.unit == "m" && gauge.unit == "m", "the values have their unit: " + chart.unit));
-    this.checks.push(t_true(chart.points > this.first.points, "the chart grows: " + this.first.points + " to " + chart.points));
+    // A full window keeps its number of points, so the time tells that it follows.
+    this.checks.push(t_true(chart.points > 1 && chart.time[1] > this.first.time[1],
+        "the chart follows the fall: " + this.first.time + " to " + chart.time));
     this.checks.push(t_true(chart.range[0] < LANDING && chart.range[1] > this.first.value,
         "the threshold and the fall are inside the chart: " + chart.range));
     this.checks.push(t_true((chart.time[1] - chart.time[0] - 20.0).abs() < 1e-6, "the chart shows its window: " + chart.time));
