@@ -161,8 +161,11 @@ fn sync_sliders(
     mut faults: ControlFaults,
 ) {
     for (entity, tags, shown) in &sliders {
-        let state = slider_state(&tags, &forms);
         let kept = shown.filter(|shown| drawn.contains(shown.thumb));
+        if !forms.is_changed() && !tags.is_changed() && kept.is_some() {
+            continue;
+        }
+        let state = slider_state(&tags, &forms);
         if !tags.is_changed() && kept.is_some_and(|shown| shown.state == state) {
             continue;
         }

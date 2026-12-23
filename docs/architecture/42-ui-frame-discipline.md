@@ -39,6 +39,23 @@ reload loop, and exposure revision boundary. The same frame-budget rules apply:
 the authored surface avoids unnecessary rebuilds, but it is still part of the
 rendered UI and must be measured with the rest of the frame.
 
+The interface has a budget, in milliseconds of a window frame with the
+repository's dev profile on a desktop PC:
+
+| What | Budget |
+|---|---|
+| The whole interface, average frame | 1.0 |
+| A frame with an egui pass, 95th percentile | 2.0 |
+| One open HTML panel | 0.25 |
+| Opening a panel or a perspective | 8.0 |
+
+`scenes/tests/interface_cost/runner.usda` measures it; run it alone. An open HTML
+panel costs mostly for the nodes it has built, whether or not its values change:
+build a long list lazily with `row_height`. The Inspector (about 0.5) and
+Environment (about 0.6) are above the budget; the test holds them where they are. Systems of one
+schedule run in parallel, so the time a profiler gives one system is not what a
+frame saves without it; compare whole frames.
+
 ## 1. Per-frame work is the anti-default
 Bevy makes it easy to write `Update` systems that do work every tick.
 **Do not treat that as the right shape for UI state.** A system that

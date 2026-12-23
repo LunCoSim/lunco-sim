@@ -13,6 +13,11 @@
 
 use super::*;
 
+/// How far from the visible part rows are built, in heights of the view.
+const BUILD_MARGIN: f32 = 0.5;
+/// How far they are given up again.
+const DROP_MARGIN: f32 = 1.0;
+
 /// Stands for a row whose template is not built.
 #[derive(Component)]
 pub(crate) struct RowPlaceholder;
@@ -108,8 +113,8 @@ pub(crate) fn build_rows_near_view(
             span.end >= view.start - margin && span.start <= view.end + margin
         };
         let scale = area.0.inverse_scale_factor();
-        let built = (view.start - page / 2.0 - list.start) * scale
-            ..(view.end + page / 2.0 - list.start) * scale;
+        let built = (view.start - page * BUILD_MARGIN - list.start) * scale
+            ..(view.end + page * BUILD_MARGIN - list.start) * scale;
         if lazy.built != built {
             lazy.built = built;
         }
@@ -131,13 +136,13 @@ pub(crate) fn build_rows_near_view(
                 continue;
             };
             let place = span(place);
-            if placeholder && near(&place, page / 2.0) {
+            if placeholder && near(&place, page * BUILD_MARGIN) {
                 lazy.settled = false;
                 commands
                     .entity(child)
                     .try_remove::<RowPlaceholder>()
                     .try_insert((Node::default(), HtmlNode(row.template.clone())));
-            } else if !placeholder && place.end > place.start && !near(&place, page) {
+            } else if !placeholder && place.end > place.start && !near(&place, page * DROP_MARGIN) {
                 let focused = focus.get().is_some_and(|focused| {
                     focused == child || parents.iter_ancestors(focused).any(|e| e == child)
                 });

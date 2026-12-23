@@ -6,17 +6,20 @@
 // blank panel in the same dock slot, and measures the frame time it adds. The
 // Environment panel, whose animation clock runs, and the Inspector of a selected
 // rover are measured against the Ports panel they share their slot with. The
-// limits below are the regression gate; they hold for the repository's dev
-// profile on a desktop PC. Every measured number is printed as an
+// limits below hold for the repository's dev profile on a desktop PC. Every measured number is printed as an
 // `INTERFACE COST` line, so runs can be compared. Other work on the machine
 // makes the numbers worse: run it alone.
 const TEST_KIND = "editor";
 
-// Milliseconds.
-const PASS_MEDIAN_LIMIT = 2.5;
-const PASS_P95_LIMIT = 5.0;
-const PANEL_FIRST_DRAW_LIMIT = 25.0;
-const HTML_PANEL_LIMIT = 1.0;
+// The agreed budget, in milliseconds: the whole interface takes 1.0 of a frame
+// and at most 2.0 of a frame with an egui pass; one HTML panel takes 0.25; opening
+// a panel or perspective takes 8.0.
+const INTERFACE_LIMIT = 1.0;
+const PASS_P95_LIMIT = 2.0;
+// Where a panel is above the budget, or a single reading varies around it, the limit
+// is what the panel takes today and only catches a step back.
+const PANEL_FIRST_DRAW_LIMIT = 10.0;
+const HTML_PANELS = [["joints", "Joint State", 0.35], ["environment", "Environment", 0.65], ["inspector", "Inspector", 0.55]];
 
 const PERSPECTIVES = ["sandbox_view", "analysis", "rover_build", "editor", "systems", "modelica_analyze"];
 const SETTLE_S = 2.0;
@@ -133,6 +136,7 @@ fn numbers(row) {
 
 fn verdict() {
     let checks = [];
+    let heaviest_pass = 0.0;
     for id in PERSPECTIVES {
         let row = this.read[id][0];
         for name in row.keys() {
@@ -140,8 +144,9 @@ fn verdict() {
         }
         let opening = this.read["open " + id][0].slowest[0];
         say(id + " | slowest pass while opening | " + opening.ms.dec(1) + " ms " + opening.parts);
-        checks.push(t_true(row.pass.median_ms <= PASS_MEDIAN_LIMIT && row.pass.p95_ms <= PASS_P95_LIMIT,
-            id + ": an egui pass stays within " + PASS_MEDIAN_LIMIT + " ms, p95 " + PASS_P95_LIMIT + ": " + numbers(row.pass)));
+        heaviest_pass = max(heaviest_pass, row.pass.mean_ms * parse_float(row.pass.count.to_string()) / parse_float(row.frame.count.to_string()));
+        checks.push(t_true(row.pass.p95_ms <= PASS_P95_LIMIT,
+            id + ": an egui pass stays within " + PASS_P95_LIMIT + " ms: " + numbers(row.pass)));
         checks.push(t_true(opening.ms <= PANEL_FIRST_DRAW_LIMIT,
             id + ": opening it takes no pass longer than " + PANEL_FIRST_DRAW_LIMIT + " ms: " + opening.ms));
     }
@@ -154,9 +159,15 @@ fn verdict() {
             + this.typical(key, "frame", "p95_ms").dec(3) + " | egui pass mean " + this.typical(key, "pass", "mean_ms").dec(3)
             + " | rounds " + this.read[key].map(|round| round.frame.mean_ms));
     }
-    checks.push(t_true(added["joints"] <= HTML_PANEL_LIMIT, "the Joint State panel adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["joints"]));
-    checks.push(t_true(added["environment"] <= HTML_PANEL_LIMIT, "the Environment panel adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["environment"]));
-    checks.push(t_true(added["inspector"] <= HTML_PANEL_LIMIT, "the Inspector adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["inspector"]));
+    let heaviest_panel = 0.0;
+    for panel in HTML_PANELS {
+        let cost = added[panel[0]];
+        heaviest_panel = max(heaviest_panel, cost);
+        checks.push(t_true(cost <= panel[2], panel[1] + " adds at most " + panel[2] + " ms to a frame: " + cost));
+    }
+    let whole = heaviest_pass + heaviest_panel;
+    say("whole interface | " + whole.dec(3) + " ms of an average frame: egui " + heaviest_pass.dec(3) + ", heaviest HTML panel " + heaviest_panel.dec(3));
+    checks.push(t_true(whole <= INTERFACE_LIMIT, "the interface takes at most " + INTERFACE_LIMIT + " ms of an average frame: " + whole));
     report_verdict(checks, "INTERFACE COST", "INTERFACE_COST");
 }
 
