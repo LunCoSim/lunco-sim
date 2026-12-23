@@ -20,7 +20,8 @@
 //!
 //! **Depth.** egui paints over everything, so a label whose subject is behind a
 //! ridge would otherwise still be readable. Labels are drawn nearest-last, and
-//! each is dropped once its subject passes `fade_end`. A label that authors
+//! each recedes over the second half of its range and is dropped once its subject
+//! passes `fade_end`. A label that authors
 //! `lunco:billboard:occlude = true` is also dropped while drawn scene geometry
 //! lies between the camera and its anchor: [`compute_billboard_occlusion`]
 //! casts one ray per such label against the physics colliders (a BVH query, so
@@ -471,9 +472,7 @@ pub fn draw_billboard_overlay(
     let mut occupied = Vec::with_capacity(drawn.len());
 
     for d in drawn {
-        // Fade with distance so far labels recede instead of all shouting
-        // equally; never fully transparent before `fade_end` drops it outright.
-        let fade = (1.0 - (d.distance as f32 / d.fade_end)).clamp(0.25, 1.0);
+        let fade = label_fade(d.distance, d.fade_end);
         let alpha = (255.0 * fade) as u8;
         let c = theme.tokens.text;
         let color = egui::Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha);
@@ -553,6 +552,14 @@ struct Placed {
     distance: f64,
     fade: f32,
     bg: egui::Rect,
+}
+
+/// Opacity of a label at `distance`, so far labels recede instead of all
+/// shouting equally. The first half of the range keeps full strength: a label
+/// that dims from the start cannot be read long before `fade_end`, where it is
+/// dropped outright.
+fn label_fade(distance: f64, fade_end: f32) -> f32 {
+    (2.0 * (1.0 - distance as f32 / fade_end)).clamp(0.25, 1.0)
 }
 
 /// Pick a bounded, non-overlapping screen-space slot for one label.
@@ -794,6 +801,15 @@ mod tests {
             assert!((displacement.dot(up) - 0.8).abs() < 1e-6);
             assert!(displacement.y < 0.0);
         }
+    }
+
+    #[test]
+    fn a_label_keeps_full_strength_over_half_its_range() {
+        // A ground station seen by a camera that shows the whole Earth.
+        assert_eq!(super::label_fade(42.4e6, 150.0e6), 1.0);
+        assert_eq!(super::label_fade(75.0e6, 150.0e6), 1.0);
+        assert!((super::label_fade(112.5e6, 150.0e6) - 0.5).abs() < 1.0e-6);
+        assert_eq!(super::label_fade(150.0e6, 150.0e6), 0.25);
     }
 
     #[test]
