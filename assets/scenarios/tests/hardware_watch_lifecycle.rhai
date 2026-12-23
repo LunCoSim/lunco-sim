@@ -4,7 +4,9 @@
 // so no snapshot follows, and unwatching a watch that is not running is a
 // visible rejection, as is a prefix that names no serial ports or an unknown
 // parity, register kind or out-of-range period. The watch reads input
-// registers (function 0x04) with even parity. Twin-close
+// registers (function 0x04) with even parity. A session capture records every
+// event of a watch, as this script receives it, on the tick it arrives, and
+// nothing after the watch has ended. Twin-close
 // retirement is covered by the owner's unit test.
 
 const PREFIX = "/dev/ttyUSB";
@@ -13,11 +15,13 @@ const QUIET_S = 2.0;
 const TIMEOUT_S = 20.0;
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: [], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadSessionInputStream"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
     this.checks = [];
+    this.received = [];
+    this.recording = cmd("StartSessionInputCapture", #{}).ok == true;
     this.phase = "watching";
     this.started = timestamp();
     this.snapshots = 0;
@@ -57,7 +61,40 @@ fn on_start(me, ctx) {
     }
 }
 
+// The recorded events of `name`, as [tick, time] pairs.
+fn recorded(stream, name) {
+    let found = [];
+    for record in stream.records {
+        if record.producer.kind != "external_source" { continue; }
+        let event = record.payload.value;
+        if record.payload.kind != "external_event" || event.name != name { continue; }
+        found.push([record.effective_tick.to_string(), event.data.Map.time_s.F64]);
+    }
+    found
+}
+
+fn received_as(received, name) {
+    received.filter(|event| event[0] == name).map(|event| [event[1], event[2]])
+}
+
+fn check_record(received) {
+    let stopped = cmd("StopSessionInputCapture", #{});
+    let stream = query("ReadSessionInputStream", #{});
+    let checks = [t_true(this.recording && stopped.ok == true && stream.state == "complete",
+        "the session capture completes: " + stopped.to_string())];
+    for name in ["modbus.snapshot", "serial.lines"] {
+        let kept = recorded(stream, name);
+        let seen = received_as(received, name);
+        checks.push(t_true(seen.len() >= 2 && kept == seen,
+            "the capture holds each " + name + " event on the tick it arrived: recorded " + kept + ", received " + seen));
+    }
+    checks
+}
+
 fn on_event(me, evt, ctx) {
+    if evt.name == "serial.lines" || evt.name == "modbus.snapshot" {
+        this.received.push([evt.name, evt.sim_tick.to_string(), evt.value.time_s]);
+    }
     if evt.name == "serial.lines" {
         this.line_events += 1;
         this.lines_empty = this.lines_empty && evt.value.prefix == LINES.prefix && evt.value.ports.len() == 0;
@@ -102,6 +139,7 @@ fn on_tick(me, ctx) {
         let missing = cmd("UnwatchJson", #{ id: "never-started" });
         this.checks.push(t_true(missing.ok == false && missing.status == "rejected",
             "unwatching an unknown JSON watch is rejected: " + missing.to_string()));
+        this.checks += this.check_record(this.received);
         this.phase = "done";
         report_verdict(this.checks, "HARDWARE WATCH LIFECYCLE", "HARDWARE_WATCH_LIFECYCLE");
     }

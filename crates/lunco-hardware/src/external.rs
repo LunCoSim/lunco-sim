@@ -6,6 +6,11 @@
 //! - text lines a device prints on a serial port, sent as `serial.lines`;
 //! - JSON documents over HTTPS, sent as `fetch.json`.
 //!
+//! A reading is an input of the session, like an external `SetPorts`: it is
+//! admitted for the next fixed tick, recorded by a session capture, and published
+//! as an event on that tick. While the simulation is paused or no scene is
+//! loaded, readings wait, at most [`SAMPLES_WAITING`] for each watch.
+//!
 //! Serial ports are opened through the `serialport` crate on Linux, macOS and
 //! Windows; a port is named by its device path, its stable
 //! `/dev/serial/by-id` link, or its `COM` name.
@@ -30,7 +35,7 @@
 use lunco_twin::NetworkHostList;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -40,10 +45,16 @@ use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::{
     ActiveCommandId, Command, CommandOrigin, RuntimeScope, on_command, register_commands,
 };
-use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
+use lunco_core_session::{PendingSessionInputs, SessionInputPayload, SessionInputProducer};
+use lunco_telemetry_core::TelemetryValue;
 
 /// Poll the same register block on every serial port whose name starts with
-/// `prefix`.
+/// `prefix`, and send what the ports hold as `modbus.snapshot` events.
+///
+/// An event holds `prefix`, `time_s` and `ports`. Each port has its name `port`,
+/// an `error`, the `registers` last read, the UTC `time_s` they were received or
+/// the read failed, `valid`, which is false after a failure, and `age_s`, the
+/// seconds from that time to the event.
 #[Command(default, simulation)]
 pub struct WatchModbus {
     /// Start of the port names to read. On Linux and macOS a `/dev/` path:
@@ -126,11 +137,52 @@ const REPLY_TIMEOUT: Duration = Duration::from_millis(400);
 /// How often the scanner looks for a new reading.
 const CHECK: Duration = Duration::from_millis(20);
 const HEARTBEAT: Duration = Duration::from_millis(500);
+/// Most samples of one watch that wait for the simulation to take them.
+const SAMPLES_WAITING: usize = 16;
+
+/// One event of a watch on its way to the simulation.
+struct Sample {
+    event: &'static str,
+    data: TelemetryValue,
+    stop: Arc<AtomicBool>,
+    waiting: Arc<AtomicUsize>,
+}
+
+/// Where the thread of one watch leaves its samples.
+struct Outbox {
+    sender: Sender<Sample>,
+    stop: Arc<AtomicBool>,
+    waiting: Arc<AtomicUsize>,
+}
+
+impl Outbox {
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Whether the simulation still has as many samples to take as may wait.
+    fn is_full(&self) -> bool {
+        self.waiting.load(Ordering::Relaxed) >= SAMPLES_WAITING
+    }
+
+    /// Leave a sample; false once nobody takes them any more.
+    fn send(&self, event: &'static str, data: TelemetryValue) -> bool {
+        self.waiting.fetch_add(1, Ordering::Relaxed);
+        self.sender
+            .send(Sample {
+                event,
+                data,
+                stop: self.stop.clone(),
+                waiting: self.waiting.clone(),
+            })
+            .is_ok()
+    }
+}
 
 #[derive(Resource)]
 struct Sources {
-    sender: Sender<(&'static str, TelemetryValue)>,
-    receiver: Mutex<Receiver<(&'static str, TelemetryValue)>>,
+    sender: Sender<Sample>,
+    receiver: Mutex<Receiver<Sample>>,
     watches: HashMap<String, Watch>,
     /// Numbers the connections of line watches, so that a watch started again
     /// does not repeat one.
@@ -158,14 +210,9 @@ impl Default for Sources {
 }
 
 impl Sources {
-    /// The stop flag for a new watch, or `None` if it already runs as configured.
+    /// The outbox for a new watch, or `None` if it already runs as configured.
     /// The latest caller owns the watch either way.
-    fn start(
-        &mut self,
-        name: String,
-        config: String,
-        twin: Option<u64>,
-    ) -> Option<Arc<AtomicBool>> {
+    fn start(&mut self, name: String, config: String, twin: Option<u64>) -> Option<Outbox> {
         if let Some(watch) = self.watches.get_mut(&name) {
             if watch.config == config {
                 watch.twin = twin;
@@ -182,7 +229,11 @@ impl Sources {
                 twin,
             },
         );
-        Some(stop)
+        Some(Outbox {
+            sender: self.sender.clone(),
+            stop,
+            waiting: Arc::default(),
+        })
     }
 
     /// End a watch, so that the next [`Sources::start`] of this name runs anew.
@@ -210,7 +261,13 @@ pub(crate) fn build(app: &mut App) {
     use lunco_core::AppSceneExt;
     app.init_resource::<Sources>()
         .init_scene_resource::<NetworkNotices>()
-        .add_systems(Update, (deliver, announce_network_hosts))
+        .add_systems(
+            Update,
+            (
+                admit_samples.run_if(lunco_time::simulation_is_running),
+                announce_network_hosts,
+            ),
+        )
         .add_observer(retire_twin_watches);
     register_all_commands(app);
 }
@@ -367,20 +424,47 @@ fn pause(duration: Duration, stop: &AtomicBool) {
     }
 }
 
-fn deliver(sources: Res<Sources>, mut commands: Commands) {
+/// Admit the waiting samples as session inputs of the next fixed tick. A sample
+/// whose watch has ended is dropped, so it cannot reach a Twin opened later.
+fn admit_samples(
+    sources: Res<Sources>,
+    scene: Res<lunco_core::SceneTransitionCoordinator>,
+    tick: Res<lunco_core_runtime::SimTick>,
+    grid: Query<&lunco_core::GlobalEntityId, With<lunco_spatial::WorldGrid>>,
+    mut pending: ResMut<PendingSessionInputs>,
+    mut order: ResMut<lunco_control_core::SimulationInputOrderAllocator>,
+    mut commands: Commands,
+) {
+    // Without a scene there is no tick to admit a sample into; it waits.
+    let (Some(generation), Ok(grid)) = (scene.completed_generation(), grid.single()) else {
+        return;
+    };
     let Ok(receiver) = sources.receiver.lock() else {
         return;
     };
-    for (name, data) in receiver.try_iter() {
-        commands.trigger(TelemetryEvent {
-            name: name.to_owned(),
-            source: 0,
-            severity: Severity::Info,
-            data,
-            timestamp: 0.0,
-            sim_secs: 0.0,
-            sim_tick: 0,
-        });
+    for sample in receiver.try_iter() {
+        sample.waiting.fetch_sub(1, Ordering::Relaxed);
+        if sample.stop.load(Ordering::Relaxed) {
+            continue;
+        }
+        let admitted = pending.admit(
+            &mut order,
+            SessionInputProducer::ExternalSource,
+            *grid,
+            generation,
+            tick.0 + 1,
+            SessionInputPayload::ExternalEvent {
+                name: sample.event.to_owned(),
+                data: sample.data,
+            },
+            None,
+        );
+        if let Err(message) = admitted {
+            commands.trigger(lunco_core::RuntimeError {
+                name: "external-sample-refused".to_owned(),
+                message,
+            });
+        }
     }
 }
 
@@ -411,9 +495,9 @@ trait PortReader: Clone + Send + 'static {
     /// it again later.
     fn read(&self, path: &str, slot: &PortSlot<Self::State>, stop: &AtomicBool);
 
-    /// The fields of one port in the event. What is taken out of `state` is
-    /// sent once.
-    fn fields(state: &mut Self::State) -> Vec<(&'static str, TelemetryValue)>;
+    /// The fields of one port in an event made at `now_s`. What is taken out of
+    /// `state` is sent once.
+    fn fields(state: &mut Self::State, now_s: f64) -> Vec<(&'static str, TelemetryValue)>;
 }
 
 /// The state of each present port, and whether it changed since the last event.
@@ -470,11 +554,10 @@ fn watch_ports<R: PortReader>(
     prefix: String,
     reader: R,
 ) -> Result<(), String> {
-    if let Some(stop) = sources.start(name, config, twin) {
-        let sender = sources.sender.clone();
+    if let Some(outbox) = sources.start(name, config, twin) {
         std::thread::Builder::new()
             .name("serial-scan".to_owned())
-            .spawn(move || scan(prefix, reader, sender, stop))
+            .spawn(move || scan(prefix, reader, outbox))
             .map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -605,18 +688,13 @@ fn present_ports(prefix: &str) -> Vec<String> {
 }
 
 /// Keep one reader per present port and publish what they last saw.
-fn scan<R: PortReader>(
-    prefix: String,
-    reader: R,
-    sender: Sender<(&'static str, TelemetryValue)>,
-    stop: Arc<AtomicBool>,
-) {
+fn scan<R: PortReader>(prefix: String, reader: R, outbox: Outbox) {
     let states: PortStates<R::State> = Arc::default();
     let mut readers: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
     let mut retry_at: HashMap<String, Instant> = HashMap::new();
     let mut sent_ports: Vec<String> = Vec::new();
     let mut sent_at: Option<Instant> = None;
-    while !stop.load(Ordering::Relaxed) {
+    while !outbox.stopped() {
         let present = present_ports(&prefix);
         for port in &present {
             let running = readers
@@ -624,7 +702,7 @@ fn scan<R: PortReader>(
                 .is_some_and(|reader| !reader.is_finished());
             let waiting = retry_at.get(port).is_some_and(|at| Instant::now() < *at);
             if !running && !waiting {
-                let (reader, stop) = (reader.clone(), stop.clone());
+                let (reader, stop) = (reader.clone(), outbox.stop.clone());
                 let slot = PortSlot {
                     path: port.clone(),
                     states: states.clone(),
@@ -637,8 +715,9 @@ fn scan<R: PortReader>(
             }
         }
         // Pass a reading on as soon as it arrives. Without one, a heartbeat
-        // still reports which ports are present.
-        let ports = {
+        // still reports which ports are present. With a full outbox the readers
+        // go on, and the next event carries what they hold by then.
+        let event = {
             let Ok(mut states) = states.lock() else {
                 break;
             };
@@ -646,36 +725,38 @@ fn scan<R: PortReader>(
             let quiet = states.values().all(|(_, fresh)| !fresh)
                 && states.keys().eq(sent_ports.iter())
                 && sent_at.is_some_and(|at| at.elapsed() < HEARTBEAT);
-            if quiet {
+            if quiet || outbox.is_full() {
                 None
             } else {
                 sent_ports = states.keys().cloned().collect();
+                // Taken under the lock, so no reading is newer than its event.
+                let now_s = unix_s();
                 let ports = states.iter_mut().map(|(port, (state, fresh))| {
                     *fresh = false;
                     let mut fields = vec![("port", TelemetryValue::String(port.clone()))];
-                    fields.extend(R::fields(state));
+                    fields.extend(R::fields(state, now_s));
                     map(fields)
                 });
-                Some(ports.collect())
+                Some((now_s, ports.collect()))
             }
         };
-        let Some(ports) = ports else {
+        let Some((now_s, ports)) = event else {
             std::thread::sleep(CHECK);
             continue;
         };
         sent_at = Some(Instant::now());
         let snapshot = map([
             ("prefix", TelemetryValue::String(prefix.clone())),
-            ("time_s", TelemetryValue::F64(unix_s())),
+            ("time_s", TelemetryValue::F64(now_s)),
             ("ports", TelemetryValue::Array(ports)),
         ]);
-        if sender.send((R::EVENT, snapshot)).is_err() {
+        if !outbox.send(R::EVENT, snapshot) {
             break;
         }
         std::thread::sleep(CHECK);
     }
     // The readers see the same flag; the watch ends once every port is closed.
-    stop.store(true, Ordering::Relaxed);
+    outbox.stop.store(true, Ordering::Relaxed);
     for reader in readers.into_values() {
         let _ = reader.join();
     }
@@ -863,7 +944,7 @@ impl PortReader for Request {
         }
     }
 
-    fn fields(state: &mut RegisterState) -> Vec<(&'static str, TelemetryValue)> {
+    fn fields(state: &mut RegisterState, now_s: f64) -> Vec<(&'static str, TelemetryValue)> {
         let registers = state
             .registers
             .iter()
@@ -872,6 +953,8 @@ impl PortReader for Request {
         vec![
             ("error", TelemetryValue::String(state.error.clone())),
             ("time_s", TelemetryValue::F64(state.time_s)),
+            ("valid", TelemetryValue::Bool(state.error.is_empty())),
+            ("age_s", TelemetryValue::F64(now_s - state.time_s)),
             ("registers", TelemetryValue::Array(registers)),
         ]
     }
@@ -1006,7 +1089,7 @@ impl PortReader for LineReader {
         }
     }
 
-    fn fields(state: &mut LineState) -> Vec<(&'static str, TelemetryValue)> {
+    fn fields(state: &mut LineState, _now_s: f64) -> Vec<(&'static str, TelemetryValue)> {
         let count = |value: u64| TelemetryValue::I64(i64::try_from(value).unwrap_or(i64::MAX));
         let lines = state
             .lines
@@ -1134,12 +1217,15 @@ fn on_watch_json(
     // A repeated request comes from a script that started over and has no document,
     // so it is fetched at once rather than at the old watch's next turn.
     sources.stop(&name);
-    if let Some(stop) = sources.start(name, config, caller) {
-        let sender = sources.sender.clone();
+    if let Some(outbox) = sources.start(name, config, caller) {
         std::thread::Builder::new()
             .name("json-watch".to_owned())
             .spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
+                while !outbox.stopped() {
+                    if outbox.is_full() {
+                        pause(HEARTBEAT, &outbox.stop);
+                        continue;
+                    }
                     let (ok, error, body, wait) = match fetch(&url) {
                         Ok(body) => (true, String::new(), body, every),
                         Err(error) => (false, error, map([]), Duration::from_secs(60)),
@@ -1151,10 +1237,10 @@ fn on_watch_json(
                         ("time_s", TelemetryValue::F64(unix_s())),
                         ("body", body),
                     ]);
-                    if sender.send(("fetch.json", event)).is_err() {
+                    if !outbox.send("fetch.json", event) {
                         return;
                     }
-                    pause(wait, &stop);
+                    pause(wait, &outbox.stop);
                 }
             })
             .map_err(|error| error.to_string())?;
@@ -1273,12 +1359,111 @@ mod tests {
                 .is_none()
         );
         assert!(sources.stop("json:sky"));
-        assert!(first.load(Ordering::Relaxed));
+        assert!(first.stopped());
         assert!(!sources.stop("json:sky"));
         assert!(
             sources
                 .start("json:sky".to_owned(), "a".to_owned(), None)
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn samples_wait_for_a_running_scene_and_enter_it_as_session_inputs() {
+        let mut app = App::new();
+        app.init_resource::<Sources>()
+            .init_resource::<lunco_core::SceneTransitionCoordinator>()
+            .init_resource::<lunco_core_runtime::SimTick>()
+            .init_resource::<PendingSessionInputs>()
+            .init_resource::<lunco_control_core::SimulationInputOrderAllocator>()
+            .insert_resource(Time::<Virtual>::default())
+            .add_systems(
+                Update,
+                admit_samples.run_if(lunco_time::simulation_is_running),
+            );
+        let grid = lunco_core::GlobalEntityId::from_raw(42);
+        app.world_mut().spawn((lunco_spatial::WorldGrid, grid));
+        let (kept, ended) = {
+            let mut sources = app.world_mut().resource_mut::<Sources>();
+            let mut start = |name: &str| {
+                sources
+                    .start(name.to_owned(), String::new(), None)
+                    .expect("a new watch")
+            };
+            (start("modbus:a"), start("modbus:b"))
+        };
+        let reading = |value| TelemetryValue::F64(value);
+        while !kept.is_full() {
+            assert!(kept.send("modbus.snapshot", reading(1.5)));
+        }
+        assert!(ended.send("modbus.snapshot", reading(2.5)));
+        let waiting = |app: &App| app.world().resource::<PendingSessionInputs>().len();
+
+        app.update();
+        assert_eq!(waiting(&app), 0, "no scene is loaded");
+        {
+            let mut scene = app
+                .world_mut()
+                .resource_mut::<lunco_core::SceneTransitionCoordinator>();
+            let (path, root_prim) = ("scene".to_owned(), "/World".to_owned());
+            scene.admit(lunco_core::SceneTransitionRequest::load(
+                path.clone(),
+                root_prim.clone(),
+            ));
+            scene.take_admitted().expect("an admitted scene");
+            let load = scene.start(lunco_core::SceneTransition::Load { path, root_prim });
+            assert!(scene.complete(load));
+        }
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        app.update();
+        assert_eq!(waiting(&app), 0, "the simulation is paused");
+        assert!(kept.is_full());
+
+        app.world_mut().resource_mut::<Sources>().stop("modbus:b");
+        app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+        app.update();
+        assert!(!kept.is_full());
+        let inputs = app.world().resource::<PendingSessionInputs>();
+        assert_eq!(
+            inputs.len(),
+            SAMPLES_WAITING,
+            "the sample of the ended watch is dropped"
+        );
+        for input in inputs.entries() {
+            let record = input.record();
+            assert_eq!(record.producer, SessionInputProducer::ExternalSource);
+            assert_eq!((record.target, record.effective_tick), (grid, 1));
+            assert_eq!(
+                record.payload,
+                SessionInputPayload::ExternalEvent {
+                    name: "modbus.snapshot".to_owned(),
+                    data: reading(1.5),
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_register_read_is_not_valid_and_a_kept_one_ages() {
+        let fields = |error: &str| {
+            let mut state = RegisterState {
+                registers: vec![25],
+                error: error.to_owned(),
+                time_s: 100.0,
+            };
+            map(<Request as PortReader>::fields(&mut state, 101.5))
+        };
+        let field = |value: &TelemetryValue, name: &str| match value {
+            TelemetryValue::Map(entries) => entries[name].clone(),
+            other => panic!("a port is a map, not {other:?}"),
+        };
+        let good = fields("");
+        assert_eq!(field(&good, "valid"), TelemetryValue::Bool(true));
+        assert_eq!(field(&good, "age_s"), TelemetryValue::F64(1.5));
+        assert_eq!(field(&good, "time_s"), TelemetryValue::F64(100.0));
+        assert_eq!(
+            field(&fields("no reply"), "valid"),
+            TelemetryValue::Bool(false)
         );
     }
 
@@ -1306,9 +1491,9 @@ mod tests {
             root: std::path::PathBuf::from("/twin/a"),
             was_active: true,
         });
-        assert!(own.load(Ordering::Relaxed));
-        assert!(!other.load(Ordering::Relaxed));
-        assert!(!application.load(Ordering::Relaxed));
+        assert!(own.stopped());
+        assert!(!other.stopped());
+        assert!(!application.stopped());
         let sources = app.world().resource::<Sources>();
         assert!(!sources.watches.contains_key("json:a"));
         assert_eq!(sources.watches.len(), 2);
@@ -1396,10 +1581,7 @@ mod tests {
 
     /// Wait for the next event with a port row that `wanted` accepts.
     #[cfg(unix)]
-    fn port_row(
-        receiver: &Receiver<(&'static str, TelemetryValue)>,
-        wanted: impl Fn(&PortRow) -> bool,
-    ) -> PortRow {
+    fn port_row(receiver: &Receiver<Sample>, wanted: impl Fn(&PortRow) -> bool) -> PortRow {
         let field = |value: &TelemetryValue, name: &str| match value {
             TelemetryValue::Map(entries) => entries
                 .iter()
@@ -1421,11 +1603,12 @@ mod tests {
             other => panic!("not an integer: {other:?}"),
         };
         let deadline = Instant::now() + Duration::from_secs(10);
-        while let Ok((name, event)) =
+        while let Ok(sample) =
             receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()))
         {
-            assert_eq!(name, "serial.lines");
-            for port in array(field(&event, "ports")) {
+            sample.waiting.fetch_sub(1, Ordering::Relaxed);
+            assert_eq!(sample.event, "serial.lines");
+            for port in array(field(&sample.data, "ports")) {
                 let row = PortRow {
                     error: text(field(&port, "error")),
                     connection: integer(field(&port, "connection")),
@@ -1460,7 +1643,12 @@ mod tests {
                 parity: serialport::Parity::None,
                 openings: Arc::default(),
             };
-            std::thread::spawn(move || scan(path, reader, sender, stop))
+            let outbox = Outbox {
+                sender,
+                stop,
+                waiting: Arc::default(),
+            };
+            std::thread::spawn(move || scan(path, reader, outbox))
         };
         let refused = port_row(&receiver, |row| !row.error.is_empty());
         assert!(refused.error.contains("in use"), "{refused:?}");

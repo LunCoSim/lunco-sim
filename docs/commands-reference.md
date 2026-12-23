@@ -1218,7 +1218,12 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `WatchModbus`
 
  Poll the same register block on every serial port whose name starts with
- `prefix`.
+ `prefix`, and send what the ports hold as `modbus.snapshot` events.
+
+ An event holds `prefix`, `time_s` and `ports`. Each port has its name `port`,
+ an `error`, the `registers` last read, the UTC `time_s` they were received or
+ the read failed, `valid`, which is false after a failure, and `age_s`, the
+ seconds from that time to the event.
 
 - *defined in:* `crates/lunco-hardware/src/external.rs`
 

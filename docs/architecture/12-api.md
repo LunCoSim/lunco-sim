@@ -165,7 +165,7 @@ Queries return structured data from the simulation. They use the same `POST /api
 | `ReadActuatorStatus` | `{"api_id": u64, "command_port": string, "measured_port": string, "rate_port": string, "tolerance": f64, "rate_tolerance": f64}` | Report target, measured value, error, rate, limits, and whether an actuator is within position and motion tolerances. |
 | `InspectVehicleTrail` | `{"id": u64}` | Read bounded solved-wheel contact history and its transient render publication: physical and rendered full widths, current contact, disconnected stroke endpoints, point counts, terrain/contact-mesh projection and terminal publication errors. Registered by the shared visual trail plugin in viewport and GPU recorder hosts. |
 | `CausalTrace` | `{"target": u64, "correlation_id": u64?}` | Explain one semantic edge through its authored binding, selected port owner, USD connection/admission state, current measured channels, classified producer origin, and optional fixed-tick admission stamp. |
-| `ReadSessionInputStream` | `{}` | Read the bounded in-memory capture of physical frames and admitted held/edge semantic inputs, including producer, admission, and typed payload records. |
+| `ReadSessionInputStream` | `{}` | Read the bounded in-memory capture of physical frames, admitted held/edge semantic inputs and external device readings, including producer, admission, and typed payload records. |
 | `ReadSessionInputArchiveExport` | `{}` | Read the latest durable session-input archive export state, capture/export identities, filename, record and byte counts, and terminal failure. |
 
 `ListOpenDocuments`, `ListRecentFiles`, and `ListTwin` are owned by
