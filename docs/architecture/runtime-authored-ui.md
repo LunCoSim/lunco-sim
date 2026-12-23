@@ -287,6 +287,122 @@ retained roots through the same asset owner.
 Rhai owns exposure contents, visibility and action meaning. Rust owns source
 admission, validated composition and retained-tree lifecycle.
 
+## Interface packages a Twin can replace
+
+> Status: agreed 23 December 2026, not implemented. The manifest does not accept
+> `mode` yet, there is no system layer, and F10 does nothing. Until they ship,
+> Twins extend the interface as described above.
+
+An interface is the set of files a Twin already ships; it needs no new file
+type:
+
+| Part | Declared in |
+|---|---|
+| Surfaces: HTML, CSS, data and actions | the manifest named by `runtime_ui` in `[documents]` of `twin.toml` |
+| Layouts | the Twin policy `workbench.perspectives.twin` |
+| First layout | `default_perspective` in `twin.toml` |
+| Behaviour | the Twin's Rhai policies |
+
+The application's default interface uses the same parts and has no private
+features.
+
+### Modes
+
+The manifest takes one optional top-level field, `"mode"`:
+
+| `mode` | What the user sees |
+|---|---|
+| `extend` (also when omitted) | The default interface plus the Twin's surfaces and layouts. A Twin surface with the ID of a shared application surface replaces that one. |
+| `replace` | Only the Twin's surfaces and layouts, over the 3D view: no application menus, perspective tabs, status bar, HUD surfaces or layouts. |
+
+A `replace` package supplies at least one layout, and `default_perspective`
+names one of them. A downloaded Twin replaces the interface without asking,
+because the system layer always offers the way back. With several Twins open,
+the interface is the active Twin's.
+
+### Layers
+
+| Layer | Contents | Can a Twin change it? |
+|---|---|---|
+| System (top) | Permission and download prompts, fatal and interface errors, Exit, Close Twin, Use default interface | No |
+| Interface | The default package or the Twin's | Yes |
+| 3D view | The scene | Through the scene and its cameras |
+
+The system layer gets input first and stays hidden until it is needed. **F10**
+always opens it. A Twin cannot bind or capture F10, or claim the ID of a system
+surface. The required-data notice (`asset-consent`) belongs to this layer, so a
+Twin cannot supply its own.
+
+### Standard panels
+
+In both modes a Twin places standard panels in its layouts by ID. It cannot
+redefine one: a changed panel ships under a new ID. These IDs are part of the
+contract; the others that `InspectWorkbench` lists may change.
+
+| Panel | ID |
+|---|---|
+| 3D view | `workbench::viewport` |
+| Entities | `entity_list` |
+| Inspector | `sandbox_inspector` |
+| Ports | `port_inspector` |
+| Telemetry | `telemetry_browser` |
+| Graphs (an instance kind) | `modelica_plot` |
+| Joint State | `sandbox_joint_state` |
+| Command Deck | `command_deck` |
+| Console | `modelica_console` |
+| Diagnostics | `modelica_diagnostics` |
+| Twin settings | `lunco.workbench.twin_settings` |
+| Keybindings | `input_keybindings` |
+
+An application offers the panels whose capabilities it has. The layout slots are
+those of [Dynamic assembly and Twin policies](11-workbench.md#dynamic-assembly-and-twin-policies).
+
+### Version
+
+The manifest's `kind` carries the version, now `lunco.runtime-ui-manifest.v1`.
+It covers the elements and attributes, theme values, published data, actions and
+commands that this document describes, the standard panel IDs above, and the
+layout slots.
+
+- Adding an optional field, element, theme value, data name or panel keeps the
+  version.
+- Removing, renaming or changing the meaning of one needs the next version.
+- An unknown field or version is refused with a message that names it, so an
+  older application refuses a newer package instead of showing part of it.
+- The application reads one version. A new version ships with conversion
+  instructions for Twin authors.
+
+### Switching and failure
+
+Activating a Twin loads and checks its package in the background: version,
+files, elements, data names, actions, panel IDs and layouts. The current
+interface stays usable, and the new one appears in one step. Closing the Twin
+removes everything it owned and shows the next active Twin's interface, or the
+default. Editing a file updates the running application and keeps scroll and
+selection by stable ID where possible. A switch does not affect simulation time
+or physics. The user can choose the default interface for a Twin; the choice is
+saved in the user's settings, not in the Twin.
+
+| Failure | Result |
+|---|---|
+| The package is invalid when the Twin opens | The complete default interface shows, and the system layer reports the reason |
+| An edit makes a working package invalid | The last valid version stays, with the same report |
+| A layout names a missing panel | The check fails and names the ID |
+| A surface fails after it was shown | The rest stays, and the system layer reports it |
+
+The simulation keeps running in every case.
+
+### Existing overrides
+
+| Override | `extend` | `replace` |
+|---|---|---|
+| A surface with the ID of a shared application surface | Kept, except system surfaces | Not needed: application surfaces are not shown |
+| Twin layouts (`workbench.perspectives.twin`) | Kept | Kept; they are the only layouts |
+| `ui.hide_app_tabs`, `ui.status_bar` | Kept | No effect, and reported as such |
+
+A Twin without `mode` needs no change unless it supplies its own
+`asset-consent`.
+
 ## Authoring a surface
 
 ### 1. Register the surface
