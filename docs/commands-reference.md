@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**396 commands** across **63** crates. All documented.
+**397 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -35,7 +35,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (26 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (27 commands)
 
 **Co-simulation**
 
@@ -1003,6 +1003,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | `doc_id` | `DocumentId` |  Document to pan; unassigned (`0` over the API) = active. |
 | `x` | `f32` |  Horizontal offset in canvas units. |
 | `y` | `f32` |  Vertical offset in canvas units. |
+
+#### `PressWelcomeRow`
+
+ Press a row of the Welcome panel: open or close a section or a learning path,
+ or open the model it names. An unknown row is refused.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/welcome.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `row` | `String` |  The row's `key`. |
 
 #### `SetPlotScrubTime`
 

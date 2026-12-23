@@ -708,6 +708,41 @@
       "placement": { "mode": "panel", "slot": "bottom", "group": "editor" }
     },
     {
+      "id": "modelica_welcome",
+      "requires": "modelica",
+      "title": "Welcome",
+      "owner": "application",
+      "namespace": "modelica_welcome",
+      "template": "ui/welcome.html",
+      "stylesheet": "ui/welcome.css",
+      "interactive": true,
+      "bindings": {
+        "folder_display": { "source": "folders", "css": true, "map": { "true": "flex", "false": "none" } },
+        "file_display": { "source": "folders", "css": true, "map": { "true": "none", "false": "flex" } }
+      },
+      "data_sources": [{ "source": "packages", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "welcome-rows",
+          "key": "key",
+          "row_height": 40,
+          "template": "ui/welcome_note.html",
+          "template_field": "kind",
+          "row_templates": {
+            "section": "ui/welcome_section.html",
+            "heading": "ui/welcome_heading.html",
+            "path": "ui/welcome_path.html",
+            "model": "ui/welcome_model.html",
+            "problem": "ui/welcome_problem.html",
+            "filter": "ui/welcome_filter.html"
+          },
+          "css": ["mark_border", "mark_fill"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "center", "group": "lunica" }
+    },
+    {
       "id": "modelica_workspace",
       "requires": "modelica",
       "title": "Modelica Workspace",

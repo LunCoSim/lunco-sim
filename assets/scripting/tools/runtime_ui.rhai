@@ -45,6 +45,8 @@ fn on_action(ctx) {
     if action == "modelica_workspace.new" { return cmd("CreateNewScratchModel", #{}); }
     if action == "modelica_workspace.open" { return cmd("ShowOpenFilePicker", #{}); }
     if action == "modelica_workspace.learn" { return cmd("FocusPanel", #{ id: "modelica_welcome" }); }
+    if action == "welcome.press" { return cmd("PressWelcomeRow", #{ row: parameters.row }); }
+    if action == "welcome.folder" { return cmd("ShowOpenFolderPicker", #{}); }
     if action == "diagnostics.clear" { return cmd("ClearModelicaDiagnostics", #{}); }
     if action == "diagnostics.copy" { return cmd("CopyModelicaDiagnostics", #{}); }
     if action == "diagnostics.open" {

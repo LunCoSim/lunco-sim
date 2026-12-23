@@ -375,6 +375,7 @@ contract; the others that `InspectWorkbench` lists may change.
 | Diagnostics | `modelica_diagnostics` |
 | Change history | `modelica_journal` |
 | Modelica Workspace | `modelica_workspace` |
+| Welcome | `modelica_welcome` |
 | Twin settings | `lunco.workbench.twin_settings` |
 | Keybindings | `input_keybindings` |
 
@@ -850,6 +851,9 @@ when the keyed host mounts, including after an exposure rebuild. Publications
 are removed when the owner Twin closes or another Twin takes ownership. This
 keeps application code, Rhai policy, and HTML templates on the same generic
 data path without giving scripts direct resource access.
+
+A row template's outermost element takes no `{property}` values: put a button that
+names its row inside a plain `<node>`.
 
 A list of unlike rows names a `template_field` and its `row_templates`; a row
 whose field has another value uses `template`. A row whose template changes is
@@ -1596,9 +1600,9 @@ retires the panels of that Twin.
 
 #### Moving an egui panel to HTML
 
-Joint State, Command Deck, Console, Diagnostics, Change history and Modelica
-Workspace are the reference. Their
-files are `assets/ui/{joint_state,command_deck,console,diagnostics,journal,modelica_workspace}.html` with
+Joint State, Command Deck, Console, Diagnostics, Change history, Modelica
+Workspace and Welcome are the reference. Their
+files are `assets/ui/{joint_state,command_deck,console,diagnostics,journal,modelica_workspace,welcome}.html` with
 their stylesheets, and `scenes/tests/engine_panels.usda` tests them.
 
 1. **Publish the data.** In the domain crate, replace the `Panel` with one

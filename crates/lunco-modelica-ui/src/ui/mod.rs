@@ -495,6 +495,7 @@ impl Plugin for ModelicaUiPlugin {
         panels::diagnostics::install(app);
         panels::journal::install(app);
         panels::workspace::install(app);
+        panels::welcome::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
@@ -647,17 +648,6 @@ impl Plugin for ModelicaUiPlugin {
                     .chain()
                     .before(lunco_workbench_core::WorkbenchRenderSet),
             )
-            .init_resource::<panels::welcome::ExamplePathRegistry>()
-            .init_resource::<panels::welcome::ExamplePathCatalogState>()
-            .add_systems(
-                Update,
-                (
-                    panels::welcome::load_example_path_catalog,
-                    panels::welcome::update_example_path_catalog,
-                )
-                    .chain(),
-            )
-            .register_panel(panels::welcome::WelcomePanel)
             .register_panel(panels::telemetry::TelemetryPanel)
             .register_instance_panel(panels::graphs::ModelicaPlotPanel)
             .register_panel(panels::experiments::ExperimentsPanel)

@@ -1,7 +1,7 @@
 // The engine's own HTML dock panels, as one windowed editor scene test.
 //
-// Joint State, Command Deck, Environment, Console, Diagnostics, Change history and
-// Modelica Workspace ship as HTML, CSS and `runtime_ui` actions over data their
+// Joint State, Command Deck, Environment, Console, Diagnostics, Change history,
+// Modelica Workspace and Welcome ship as HTML, CSS and `runtime_ui` actions over data their
 // domain crates publish. The test reads
 // what each panel shows and presses its buttons with the real pointer: the
 // empty state without a selection, a rover's joints, requesting and releasing
@@ -22,6 +22,7 @@ const CONSOLE = "modelica_console";
 const DIAGNOSTICS = "modelica_diagnostics";
 const HISTORY = "modelica_journal";
 const WORKSPACE = "modelica_workspace";
+const WELCOME = "modelica_welcome";
 const ENVIRONMENT = "sandbox_environment";
 const INSPECTOR = "sandbox_inspector";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
@@ -273,6 +274,20 @@ fn task(me, ctx) {
         shows(WORKSPACE, ["No Modelica model open", "New Model"], ["Modelica workspace"], "without a model the workspace offers to start one"),
         refused("ShowActiveModel", #{}, "no Modelica model is active"),
         shot("workspace"),
+        press(WORKSPACE, "Learning paths and examples"),
+        shows(WELCOME, ["New Model", "Learning paths", "+ Installed library examples (0 available)"], ["Balloon"], "the pressed link opens Welcome with its demos closed"),
+        act("PressWelcomeRow", #{ row: "section/examples" }),
+        shows(WELCOME, ["No Modelica library is indexed yet. The LunCoSim demos remain available."], [], "without a library the examples say so"),
+        act("PressWelcomeRow", #{ row: "section/demos" }),
+        shows(WELCOME, ["Balloon", "BouncyBall Projectile under gravity with floor collisions"], [], "the demos section opens"),
+        shot("welcome"),
+        refused("PressWelcomeRow", #{ row: "demo/Nothing" }, "has no row"),
+        refused("PressWelcomeRow", #{ row: "path/99" }, "has no row"),
+        press(WELCOME, "Balloon"),
+        // The demo is the active model once it has loaded.
+        act("FocusPanel", #{ id: WORKSPACE }),
+        shows(WORKSPACE, ["Modelica workspace"], ["No Modelica model open"], "the pressed demo opens a model"),
+        shot("demo"),
         // The command has no answer; its document shows in the panel below.
         once(|m| { cmd("NewDocument", #{ kind: "modelica" }); }),
         act("FocusPanel", #{ id: DIAGNOSTICS }),
