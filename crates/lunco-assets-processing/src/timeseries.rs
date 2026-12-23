@@ -6,6 +6,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZon
 use lunco_assets_datasets::{
     ProcessConfig,
     timeseries::{ChannelSamples, GapPolicy, Interpolation, SeriesTerms, TimeSeries},
+    totals::{PeriodTotal, Periods, TotalOf},
 };
 use serde::Deserialize;
 use std::{io, path::Path};
@@ -32,6 +33,8 @@ struct SeriesRecipe {
     missing: Vec<String>,
     max_gap_s: f64,
     gap_policy: GapPolicy,
+    /// Store the totals of equal UTC periods instead of the samples.
+    totals: Option<Periods>,
     time: TimeRecipe,
     channels: Vec<ChannelRecipe>,
 }
@@ -67,6 +70,8 @@ struct ChannelRecipe {
     /// Unit after `scale` and `offset`.
     unit: String,
     interpolation: Interpolation,
+    /// With `totals`: what one sample states.
+    total: Option<TotalOf>,
     #[serde(default = "one")]
     scale: f64,
     #[serde(default)]
@@ -150,7 +155,8 @@ fn prepare(bytes: &[u8], recipe: SeriesRecipe, control: &ProcessControl) -> io::
                 unix_seconds(text, &recipe.time.format, offset)
                     .map_err(|error| invalid(format!("{}: {error}", row.place)))
             })?;
-        if times.last().is_some_and(|last| time <= *last) {
+        // `totals` states its own treatment of repeated and late samples.
+        if recipe.totals.is_none() && times.last().is_some_and(|last| time <= *last) {
             return Err(invalid(format!(
                 "{}: time '{}' is not later than the row before it",
                 row.place,
@@ -179,14 +185,28 @@ fn prepare(bytes: &[u8], recipe: SeriesRecipe, control: &ProcessControl) -> io::
             values.push(value);
         }
     }
+    let mut terms = SeriesTerms {
+        source: recipe.source,
+        license: recipe.license,
+        source_sha256: lunco_assets_datasets::pipeline::digest(bytes),
+        max_gap_s: recipe.max_gap_s,
+        gap_policy: recipe.gap_policy,
+    };
+    if let Some(periods) = recipe.totals {
+        let (times, channels) =
+            period_channels(periods, recipe.max_gap_s, &times, recipe.channels, values)?;
+        // Each total stands until the next one is due.
+        terms.max_gap_s = periods.period_s;
+        return TimeSeries::new(terms, times, channels);
+    }
+    if let Some(channel) = recipe.channels.iter().find(|c| c.total.is_some()) {
+        return Err(invalid(format!(
+            "channel '{}' states a `total`, but the series has no `totals` periods",
+            channel.name
+        )));
+    }
     TimeSeries::new(
-        SeriesTerms {
-            source: recipe.source,
-            license: recipe.license,
-            source_sha256: lunco_assets_datasets::pipeline::digest(bytes),
-            max_gap_s: recipe.max_gap_s,
-            gap_policy: recipe.gap_policy,
-        },
+        terms,
         times,
         recipe
             .channels
@@ -200,6 +220,79 @@ fn prepare(bytes: &[u8], recipe: SeriesRecipe, control: &ProcessControl) -> io::
             })
             .collect(),
     )
+}
+
+/// Each channel's totals at the end of their periods, when they become known,
+/// and beside it the share of each period its samples account for. An
+/// incomplete total is no value.
+fn period_channels(
+    periods: Periods,
+    max_gap_s: f64,
+    times: &[f64],
+    recipes: Vec<ChannelRecipe>,
+    values: Vec<Vec<Option<f64>>>,
+) -> io::Result<(Vec<f64>, Vec<ChannelSamples>)> {
+    let mut totalled = Vec::with_capacity(recipes.len());
+    for (recipe, values) in recipes.into_iter().zip(values) {
+        let name = &recipe.name;
+        let of = recipe.total.ok_or_else(|| {
+            invalid(format!(
+                "channel '{name}' needs `total = \"increment\"` or `\"counter\"` in a series of totals"
+            ))
+        })?;
+        if recipe.interpolation != Interpolation::Hold {
+            return Err(invalid(format!(
+                "channel '{name}' is a total; its interpolation is `hold`"
+            )));
+        }
+        let samples: Vec<_> = times.iter().copied().zip(values).collect();
+        let totals = periods
+            .totals(of, max_gap_s, &samples)
+            .map_err(|error| invalid(format!("channel '{name}': {error}")))?;
+        if !totals.iter().any(|period| period.complete) {
+            return Err(invalid(format!(
+                "channel '{name}' has no period that its samples account for completely"
+            )));
+        }
+        totalled.push((recipe, totals));
+    }
+    let mut ends: Vec<f64> = totalled
+        .iter()
+        .flat_map(|(_, totals)| totals.iter().map(|period| period.end_unix_s))
+        .collect();
+    ends.sort_by(f64::total_cmp);
+    ends.dedup();
+    let channels = totalled
+        .into_iter()
+        .flat_map(|(recipe, totals)| {
+            let column = |read: fn(&PeriodTotal) -> Option<f64>| {
+                ends.iter()
+                    .map(|end| {
+                        let at = totals.partition_point(|period| period.end_unix_s < *end);
+                        totals
+                            .get(at)
+                            .filter(|period| period.end_unix_s == *end)
+                            .and_then(read)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            [
+                ChannelSamples {
+                    name: format!("{}_coverage", recipe.name),
+                    unit: "1".into(),
+                    interpolation: Interpolation::Hold,
+                    values: column(|period| Some(period.coverage)),
+                },
+                ChannelSamples {
+                    values: column(|period| period.total.filter(|_| period.complete)),
+                    name: recipe.name,
+                    unit: recipe.unit,
+                    interpolation: Interpolation::Hold,
+                },
+            ]
+        })
+        .collect();
+    Ok((ends, channels))
 }
 
 fn csv_rows(
@@ -491,6 +584,45 @@ mod tests {
         assert_eq!(arrays.time_unix_s, objects.time_unix_s);
         assert_eq!(arrays.channels, objects.channels);
         assert_ne!(arrays.source_sha256, objects.source_sha256);
+    }
+
+    #[test]
+    fn totals_are_stamped_when_known_and_incomplete_ones_have_no_value() {
+        // Hourly rain over three days: 06:00 on the second day repeats, and the
+        // third day has a hole.
+        let mut table = String::from("time,rain\n");
+        for hour in (0..=72).filter(|hour| !(50..60).contains(hour)) {
+            for _ in 0..if hour == 30 { 2 } else { 1 } {
+                table += &format!("{},2\n", hour * 3600);
+            }
+        }
+        let recipe = |total: &str, duplicates: &str| {
+            format!(
+                "skip_lines=0\nmax_gap_s=3600\ntime={{column='time',format='unix_s'}}\n\
+                 channels=[{{name='rain',unit='mm',interpolation='hold'{total}}}]\n\
+                 totals={{boundary_s=0,duplicates='{duplicates}',late='reject'}}\n"
+            )
+        };
+        let series = run(&table, &recipe(",total='increment'", "first")).unwrap();
+        assert_eq!(series.max_gap_s, 86_400.0);
+        assert_eq!(series.time_unix_s, [0.0, 86_400.0, 172_800.0, 259_200.0]);
+        let rain = series.channel("rain").unwrap();
+        assert_eq!(rain.values, [None, Some(48.0), Some(48.0), None]);
+        let coverage = series.channel("rain_coverage").unwrap();
+        assert_eq!(coverage.values[1..3], [Some(1.0), Some(1.0)]);
+        assert!((coverage.values[3].unwrap() - 13.0 / 24.0).abs() < 1e-12);
+        // The total of the second day stands through the third and no longer.
+        let read = |time| series.read(rain, time).map(|r| (r.value, r.valid));
+        assert_eq!(read(172_800.0 + 3600.0), Some((48.0, true)));
+        assert_eq!(read(259_200.0 + 3600.0), Some((48.0, false)));
+
+        for (total, duplicates, expected) in [
+            (",total='increment'", "reject", "given twice"),
+            ("", "first", "needs `total"),
+        ] {
+            let error = run(&table, &recipe(total, duplicates)).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
     }
 
     #[test]

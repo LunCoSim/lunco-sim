@@ -12,6 +12,7 @@ pub mod pipeline;
 mod plugin;
 mod registry;
 pub mod timeseries;
+pub mod totals;
 
 pub use manifest::{
     AssetCatalog, AssetEntry, CompositeSource, CompositeSpec, GeoWindow, PROCESS_PIPELINE_VERSION,

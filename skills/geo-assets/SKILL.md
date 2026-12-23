@@ -336,7 +336,7 @@ output crop, frame and vertical datum.
 | `albedo` | grayscale PDS3 `.IMG` or georeferenced TIFF orthophoto | stable linear material-albedo PNG at `output` (a FILE) |
 | `normalmap` | DTM | DEM-local ENU normal PNG (`RGB = n*0.5+0.5`, decoded by the shared terrain-surface shader kernel) |
 | `texture` | any image | resized PNG (non-geo default) |
-| `timeseries` | CSV or JSON table | JSON series at `output` (a FILE): UTC times, units, interpolation, gaps, source, licence. See [Time series](../../docs/architecture/asset-processing.md#time-series) |
+| `timeseries` | CSV or JSON table | JSON series at `output` (a FILE): UTC times, units, interpolation, gaps, source, licence; or daily totals with coverage. See [Time series](../../docs/architecture/asset-processing.md#time-series) |
 | `gltf` | .glb | Draco-normalized .glb; WebP extension conversion pending |
 
 The built-in processors are registered through

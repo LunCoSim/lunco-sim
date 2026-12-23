@@ -1405,6 +1405,7 @@ fn build_world_engine_base(
     #[cfg(not(target_arch = "wasm32"))]
     crate::http::register(&mut engine);
     crate::twin_files::register(&mut engine);
+    crate::period_totals::register(&mut engine);
     #[cfg(not(target_arch = "wasm32"))]
     crate::datasets::register(&mut engine);
 

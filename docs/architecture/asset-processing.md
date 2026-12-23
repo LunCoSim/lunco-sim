@@ -184,6 +184,47 @@ channels = [
   `invalid` and `hold` record every gap, meaning no value inside it or the last
   sample carried through it.
 
+### Daily and other period totals
+
+`totals` stores the totals of equal UTC periods instead of the samples, for
+example daily rain from an hourly gauge:
+
+```toml
+max_gap_s = 3600
+gap_policy = "invalid"
+totals = { boundary_s = 0, duplicates = "first", late = "reject" }
+channels = [
+  { name = "rain", column = "rain (mm)", unit = "mm", interpolation = "hold", total = "increment" },
+  { name = "water", column = "meter (L)", unit = "L", interpolation = "hold", total = "counter" },
+]
+```
+
+- **Period.** It starts `boundary_s` seconds after 00:00 UTC and lasts
+  `period_s`, a day when omitted. A sample at the boundary belongs to the period
+  it ends.
+- **`total = "increment"`.** A sample is the amount since the sample before it
+  and counts at its own time.
+- **`total = "counter"`.** A sample is the reading of a counter that only grows.
+  The difference between two readings is spread evenly over the time between
+  them. A reading lower than the one before is a reset: the amount around it is
+  unknown, so it is left out and the period is incomplete.
+- **Repeated and late rows.** `duplicates` is `reject`, `first` or `last`;
+  `late` is `reject`, `drop` or `sort`. Both must be stated.
+- **Coverage.** An interval longer than `max_gap_s`, or one that ends in a
+  missing value, is not accounted for. `<name>_coverage` holds the share of each
+  period that is. Only a fully covered period without a reset has a total; the
+  others have no value, never zero. A gauge that reports only when it rains
+  cannot show that it was working, so give it a `max_gap_s` that says how long
+  its silence means no rain.
+
+A total is stamped with the end of its period, when it becomes known, and stands
+for one period after that. Connected through a dataset prim, yesterday's total
+arrives at the boundary, and `valid` is 0 on the day after an incomplete one.
+
+`period_totals(samples, options)` applies the same rules to samples a script has
+collected, and also returns the partial amount of an incomplete period.
+`assets/scenes/tests/dataset_totals.usda` covers both.
+
 The artifact states `source`, `license`, `source_sha256`, `start_utc`,
 `end_utc`, the gap terms, `time_unix_s`, and for each channel its `unit`,
 `interpolation`, own coverage, `missing` count, `gaps` and `values`. Its

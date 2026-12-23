@@ -14,6 +14,7 @@ pub mod http;
 pub mod mission_progress;
 #[cfg(feature = "native-plugins")]
 pub mod native_plugins;
+mod period_totals;
 pub mod policy;
 pub mod public_state;
 pub mod source_asset;

@@ -442,7 +442,8 @@ retirement after the runner ends.
 **`lunco-assets-datasets`**
 The lightweight dataset contract boundary. It admits typed catalog projections,
 scoped dataset identity, artifact-path and integrity contracts, lifecycle state,
-process-output ownership validation, and the Bevy registry and command events. It deliberately excludes network,
+process-output ownership validation, the time-series artifact and its period totals,
+and the Bevy registry and command events. It deliberately excludes network,
 archive, image, GeoTIFF, and native processing dependencies so readers and
 domain crates can inspect dataset state without linking the provisioning stack.
 
