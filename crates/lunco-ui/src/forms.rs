@@ -1,20 +1,111 @@
-//! Twin-owned form values, operator status and the data sources a Twin publishes.
+//! Form values, operator status and the data sources a Twin publishes.
+//!
+//! A Twin owns the forms it publishes with `SetRuntimeUiFormValues`. The
+//! application's own panels keep theirs in the same resource, where they do not
+//! depend on a Twin; their ids are closed to Twins.
 
 use super::*;
 
-/// Values and operator status for a Twin-authored form embedded in HUI markup.
-/// Forms are keyed by the Twin that published them so a delayed action cannot
-/// read values from a different active Twin.
+/// Values and operator status of the forms embedded in HUI markup. A Twin's forms
+/// are keyed by the Twin that published them so a delayed action cannot read
+/// values from a different active Twin.
 #[derive(Resource, Default)]
 pub struct RuntimeUiForms {
     pub(crate) owner_twin_id: Option<u64>,
     pub(crate) forms: BTreeMap<String, RuntimeUiFormState>,
+    /// The forms of the application's panels.
+    pub(crate) application: BTreeMap<String, RuntimeUiFormState>,
     pub(crate) published_data_sources: HashMap<(String, String), Vec<ExposureValue>>,
     /// How often each data source was published, equal rows included.
     pub(crate) data_source_revisions: HashMap<(String, String), u64>,
 }
 
 impl RuntimeUiForms {
+    /// Set fields of an application form and show them in its controls. Fields
+    /// that already have the value are left alone, so text being typed in
+    /// another field is kept.
+    pub fn publish_application<'a>(
+        &mut self,
+        form_id: &str,
+        values: impl IntoIterator<Item = (&'a str, String)>,
+    ) {
+        let form = self.application.entry(form_id.to_owned()).or_default();
+        for (field, value) in values {
+            if form.values.get(field) != Some(&value) {
+                form.pending_fields.insert(field.to_owned());
+                form.values.insert(field.to_owned(), value);
+            }
+        }
+    }
+
+    /// Drop the fields of an application form that `keep` rejects.
+    pub fn retain_application_fields(&mut self, form_id: &str, keep: impl Fn(&str) -> bool) {
+        if let Some(form) = self.application.get_mut(form_id) {
+            form.values.retain(|field, _| keep(field));
+            form.pending_fields.retain(|field| keep(field));
+        }
+    }
+
+    /// What a field of an application form holds, as text.
+    pub fn application_value(&self, form_id: &str, field: &str) -> Option<&str> {
+        self.application
+            .get(form_id)?
+            .values
+            .get(field)
+            .map(String::as_str)
+    }
+
+    /// The form a control names. An application id never names a Twin's form.
+    pub(crate) fn form(&self, form_id: &str) -> Option<&RuntimeUiFormState> {
+        self.application
+            .get(form_id)
+            .or_else(|| self.forms.get(form_id))
+    }
+
+    pub(crate) fn form_mut(&mut self, form_id: &str) -> Option<&mut RuntimeUiFormState> {
+        match self.application.get_mut(form_id) {
+            Some(form) => Some(form),
+            None => self.forms.get_mut(form_id),
+        }
+    }
+
+    /// The form an action of `scope` may read.
+    pub(crate) fn form_in_scope(
+        &self,
+        scope: &RuntimeUiActionScope,
+        form_id: &str,
+    ) -> Option<&RuntimeUiFormState> {
+        if scope.application {
+            self.application.get(form_id)
+        } else if self.owner_twin_id == scope.owner_twin_id {
+            self.forms.get(form_id)
+        } else {
+            None
+        }
+    }
+
+    /// The owner of a form that is in use now: `Some(None)` for the
+    /// application's, `None` when no such form is shown for `active_twin`.
+    pub(crate) fn owner(&self, form_id: &str, active_twin: Option<u64>) -> Option<Option<u64>> {
+        if self.application.contains_key(form_id) {
+            Some(None)
+        } else if self.owner_twin_id.is_some()
+            && self.owner_twin_id == active_twin
+            && self.forms.contains_key(form_id)
+        {
+            Some(self.owner_twin_id)
+        } else {
+            None
+        }
+    }
+
+    /// Retire a Twin's forms and rows.
+    fn clear_twin(&mut self) {
+        self.owner_twin_id = None;
+        self.forms.clear();
+        self.published_data_sources.clear();
+    }
+
     /// The rows last published for one Twin data source. They outlive a surface
     /// policy replacing the surface's exposure properties.
     pub fn published_rows(&self, namespace: &str, source: &str) -> Option<&[ExposureValue]> {
@@ -67,7 +158,8 @@ pub struct SetRuntimeUiFormStatus {
     pub status: String,
 }
 
-/// Read Twin-scoped form values for runtime integration tests and diagnostics.
+/// Read the values of a form of the active Twin or the application, for
+/// integration tests and diagnostics.
 #[lunco_core::Command(default, window)]
 pub struct InspectRuntimeUiForm {
     pub form_id: String,
@@ -89,6 +181,12 @@ pub(crate) fn on_set_runtime_ui_form_values(
     let event = trigger.event();
     if event.form_id.trim().is_empty() || event.form_id.len() > 64 {
         return Err("form_id must contain 1 to 64 characters".to_owned());
+    }
+    if forms.application.contains_key(&event.form_id) {
+        return Err(format!(
+            "form `{}` belongs to the application",
+            event.form_id
+        ));
     }
     if event.values.len() > 64 {
         return Err("a runtime HTML form may contain at most 64 values".to_owned());
@@ -449,17 +547,13 @@ pub(crate) fn on_inspect_runtime_ui_form(
     workspace_pages: Query<&RuntimeUiWorkspacePageRoot>,
     rows: Query<&RuntimeUiCollectionRow>,
 ) -> Result<Ack, String> {
-    let owner = workspace
-        .as_deref()
-        .and_then(|workspace| workspace.active_twin)
-        .map(TwinId::raw)
-        .ok_or_else(|| "InspectRuntimeUiForm requires an active Twin".to_owned())?;
-    if forms.owner_twin_id != Some(owner) {
-        return Err("the active Twin has not initialized this HTML form".to_owned());
-    }
+    let form_id = &trigger.event().form_id;
+    let active_twin = active_twin_id(workspace.as_deref());
+    let owner = forms
+        .owner(form_id, active_twin)
+        .ok_or_else(|| "the requested runtime HTML form is not initialized".to_owned())?;
     let form = forms
-        .forms
-        .get(&trigger.event().form_id)
+        .form(form_id)
         .ok_or_else(|| "the requested runtime HTML form is not initialized".to_owned())?;
     let mounted_workspace_pages = surfaces.iter().filter_map(|(entity, surface)| {
         let active = surface.active_workspace_page.as_ref()?;
@@ -484,7 +578,8 @@ pub(crate) fn on_inspect_runtime_ui_form(
             ("form_id", HookValue::str(trigger.event().form_id.clone())),
             ("field_count", HookValue::UInt(form.values.len() as u64)),
             ("status", HookValue::str(form.status.clone())),
-            ("owner_twin_id", HookValue::UInt(owner)),
+            // Zero names a form of the application.
+            ("owner_twin_id", HookValue::UInt(owner.unwrap_or_default())),
             ("data_sources", HookValue::map(published_rows)),
             (
                 "surfaces",
@@ -519,40 +614,51 @@ pub(crate) fn on_runtime_ui_form_owner_closed(
 ) {
     if forms.owner_twin_id == Some(trigger.event().twin.raw()) {
         clear_runtime_ui_data_sources(&mut forms, exposures.as_deref_mut());
-        *forms = RuntimeUiForms::default();
+        forms.clear_twin();
     }
+}
+
+fn active_twin_id(workspace: Option<&WorkspaceResource>) -> Option<u64> {
+    workspace
+        .and_then(|workspace| workspace.active_twin)
+        .map(TwinId::raw)
 }
 
 pub(crate) fn apply_runtime_ui_form_values(
     mut forms: ResMut<RuntimeUiForms>,
-    mut inputs: Query<(&RuntimeUiTextInput, &mut EditableText)>,
+    mut inputs: Query<(&mut RuntimeUiTextInput, &mut EditableText)>,
     workspace: Option<Res<WorkspaceResource>>,
 ) {
-    let Some(owner) = forms.owner_twin_id else {
-        return;
-    };
-    if workspace
-        .as_deref()
-        .and_then(|workspace| workspace.active_twin)
-        .map(TwinId::raw)
-        != Some(owner)
-    {
-        return;
-    }
     // Tables read published rows from this resource and rebuild when it
     // changes, so borrow it mutably only when a value is waiting.
-    if forms
-        .forms
-        .values()
-        .all(|form| form.pending_fields.is_empty())
-    {
+    let waiting = |forms: &BTreeMap<String, RuntimeUiFormState>| {
+        forms.values().any(|form| !form.pending_fields.is_empty())
+    };
+    let twin_shown = forms.owner_twin_id.is_some()
+        && forms.owner_twin_id == active_twin_id(workspace.as_deref());
+    if !waiting(&forms.application) && !(twin_shown && waiting(&forms.forms)) {
         return;
     }
-    for (form_id, form) in &mut forms.forms {
+    let owner = forms.owner_twin_id;
+    let RuntimeUiForms {
+        application,
+        forms: twin_forms,
+        ..
+    } = &mut *forms;
+    let owned = application
+        .iter_mut()
+        .map(|(id, form)| (None, id, form))
+        .chain(
+            twin_forms
+                .iter_mut()
+                .filter(|_| twin_shown)
+                .map(|(id, form)| (owner, id, form)),
+        );
+    for (owner, form_id, form) in owned {
         if form.pending_fields.is_empty() {
             continue;
         }
-        for (input, mut editable) in &mut inputs {
+        for (mut input, mut editable) in &mut inputs {
             if input.owner_twin_id != owner || &input.form_id != form_id {
                 continue;
             }
@@ -560,6 +666,7 @@ pub(crate) fn apply_runtime_ui_form_values(
                 && let Some(value) = form.values.get(&input.field_id)
             {
                 editable.editor_mut().set_text(value);
+                input.reported.clone_from(value);
             }
         }
         form.pending_fields.clear();
@@ -571,30 +678,21 @@ pub(crate) fn store_runtime_ui_form_input_changes(
     inputs: Query<(&RuntimeUiTextInput, &EditableText), Changed<EditableText>>,
     workspace: Option<Res<WorkspaceResource>>,
 ) {
-    let Some(owner) = forms.owner_twin_id else {
-        return;
-    };
-    if workspace
-        .as_deref()
-        .and_then(|workspace| workspace.active_twin)
-        .map(TwinId::raw)
-        != Some(owner)
-    {
-        return;
-    }
+    let active_twin = active_twin_id(workspace.as_deref());
     for (input, editable) in &inputs {
-        if input.owner_twin_id != owner {
+        if forms.owner(&input.form_id, active_twin) != Some(input.owner_twin_id) {
             continue;
         }
-        let Some(form) = forms.forms.get_mut(&input.form_id) else {
-            continue;
-        };
+        let value = editable.value().to_string();
         // The layout system can mark an editable field changed even when its
         // text is from the prior frame. Preserve the newly authored value
         // until the next Update has projected it into this widget.
-        if !form.pending_fields.contains(&input.field_id) {
-            form.values
-                .insert(input.field_id.clone(), editable.value().to_string());
+        let stale = forms.form(&input.form_id).is_none_or(|form| {
+            form.pending_fields.contains(&input.field_id)
+                || form.values.get(&input.field_id) == Some(&value)
+        });
+        if !stale && let Some(form) = forms.form_mut(&input.form_id) {
+            form.values.insert(input.field_id.clone(), value);
         }
     }
 }
@@ -604,20 +702,14 @@ pub(crate) fn update_runtime_ui_form_text(
     mut texts: Query<(&Tags, &mut Text)>,
     workspace: Option<Res<WorkspaceResource>>,
 ) {
-    let Some(owner) = forms.owner_twin_id else {
-        return;
-    };
-    if workspace
-        .as_deref()
-        .and_then(|workspace| workspace.active_twin)
-        .map(TwinId::raw)
-        != Some(owner)
-    {
-        return;
-    }
+    let active_twin = active_twin_id(workspace.as_deref());
     for (tags, mut text) in &mut texts {
         let tags = tags.tags();
-        let Some(form) = tags.get("ui_form").and_then(|id| forms.forms.get(id)) else {
+        let Some(form) = tags
+            .get("ui_form")
+            .filter(|id| forms.owner(id, active_twin).is_some())
+            .and_then(|id| forms.form(id))
+        else {
             continue;
         };
         if tags.get("ui_status").map(String::as_str) == Some("true") {

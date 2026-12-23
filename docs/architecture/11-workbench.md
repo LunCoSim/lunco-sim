@@ -1462,10 +1462,12 @@ application's perspectives in the title bar. The camera status HUD shows only in
 
 #### 9b.4 Twin settings view
 
-The workbench's **Twin settings** panel walks the active Twin's generic
-`[settings]` map as a change-driven view model. It groups keys by namespace
-and renders the stored scalar type directly: booleans, integers, numbers, and
-text. Edits dispatch the generic `SetTwinSetting` command;
+The **Twin settings** panel is `assets/ui/twin_settings.html`, with one row
+template for each kind of setting. `lunco-workbench` publishes the active Twin's
+generic `[settings]` map, grouped by namespace, and an application form with the
+values. An edit reaches `EditTwinSetting`, which reads the text as the setting's
+own type and dispatches the generic `SetTwinSetting`; a refused one is shown in
+the panel and the field gets its value back.
 `ResetTwinSetting` removes a key so the owning authored surface's declared
 default applies.
 
@@ -1482,8 +1484,8 @@ action. These choices use the stable Twin source identity and the same scene
 command as other Twin loads. The live `SceneMountState` decides whether this
 empty state is visible, so an isolated Editor preview does not hide it.
 
-The Twin view is cleared on `TwinClosed`; workspace changes
-rebuild the snapshot, so setting edits, reload, Twin replacement, and reset
+Closing the Twin empties the panel and its form. The form takes the manifest's
+values whenever they change, so setting edits, reload, Twin replacement, and reset
 use the same manifest/storage owner. The panel is intentionally limited to
 the generic scalar map for other Twin settings. Structured manifest sections
 such as `[usd]` and `[journal]` remain owned by their domain/workspace
@@ -1507,6 +1509,10 @@ surfaces, and user-global preferences remain in `settings.json`.
   in the status bar. The UI host remains available in either case.
 
 Settings → Keybindings opens the application-owned `input_settings` perspective.
+The panel is `assets/ui/keybindings.html`. Its text lives in the application form
+`input_keybindings`, and `EditKeybinding`, `SaveKeybinding`, `UnbindKeybinding`
+and `RestoreDefaultKeybinding` act on a binding named `intent:<name>` or
+`command:<name>`. A refused save keeps the typed text and shows the reason.
 `command_bindings` maps an identity to a physical chord, reflected command,
 typed scalar arguments, and an explicit text-focus permission. Menu hints and
 Rhai `input_hint(...)` read the effective map. `SetCommandKeyBinding` validates
@@ -1516,7 +1522,7 @@ The admitted application asset also publishes `ApplicationInputBindings` before
 preferences are composed; `lunco-input-core` composes them in each World, and
 the split window receives the simulation's admitted snapshots. Keybindings uses that current snapshot for explicit
 Restore default actions; it never reconstructs defaults from a compiled keymap.
-Record captures physical keys or a chord while suppressing command dispatch;
+The `<shortcut>` control captures a key or a chord while suppressing command dispatch;
 unbind and conflict previews use the same authoritative settings resolver.
 The standard GUI retains the window owner's saved geometry. Explicit fast and
 portrait launch options select their requested startup sizes.

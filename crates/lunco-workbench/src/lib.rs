@@ -49,7 +49,6 @@ use egui_dock::{DockArea, Style, TabViewer, widgets::tab_viewer::OnCloseResponse
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::{ActiveCommandId, CommandOutcome, CommandResults, on_command, register_commands};
 use lunco_settings::{AppSettingsExt, SettingsSection};
-use lunco_workbench_core::WorkbenchPanelAppExt;
 use lunco_workbench_core::commands::{CloseTab, FocusPanel, OpenTab, OpenTabPreserveFocus};
 use lunco_workbench_core::presentation::{HelpAnchors, ViewportPlaceholder};
 use lunco_workbench_core::scene::{CurrentSceneName, CurrentScenePath};
@@ -73,6 +72,7 @@ mod authored_perspectives;
 mod frame_pacing;
 mod interface_scale;
 mod keybindings;
+mod keybindings_panel;
 mod layout_render;
 mod navigation;
 mod recent_events;
@@ -971,7 +971,6 @@ impl Plugin for WorkbenchPlugin {
             .init_resource::<HelpAnchors>()
             .init_resource::<DockSizes>()
             .init_resource::<PendingTabCloses>()
-            .init_resource::<twin_settings::TwinSettingsView>()
             // Cross-domain URI registry. Starts empty; each domain
             // plugin (lunco-modelica-core, a future USD command domain, …) pushes
             // its own handler on build. See `uri.rs` for the trait.
@@ -980,11 +979,6 @@ impl Plugin for WorkbenchPlugin {
             .init_resource::<CurrentScenePath>()
             .add_observer(on_open_tab_preserve_focus)
             .add_observer(request_close_panel)
-            .add_observer(twin_settings::clear_on_twin_closed)
-            .add_systems(
-                Update,
-                twin_settings::refresh_view.run_if(resource_changed::<WorkspaceResource>),
-            )
             .add_systems(
                 Update,
                 // A navigation gesture may request both a perspective and a
@@ -1007,7 +1001,7 @@ impl Plugin for WorkbenchPlugin {
         keybindings::install(app);
         recent_events::install(app);
         register_all_commands(app);
-        app.register_panel(twin_settings::TwinSettingsPanel::default());
+        twin_settings::install(app);
         drain_registered_panels(app.world_mut());
         app.add_systems(
             EguiPrimaryContextPass,
@@ -1026,10 +1020,16 @@ impl Plugin for WorkbenchPlugin {
             (
                 register_graphics_settings_menu,
                 register_workbench_appearance_settings_menu,
-                twin_settings::register_workspace_settings_menu,
             ),
         );
     }
+}
+
+/// Runs a panel's publisher at the exposure rate.
+fn panel_publication_due() -> impl FnMut(Res<Time<Real>>) -> bool + Clone {
+    bevy::time::common_conditions::on_real_timer(std::time::Duration::from_secs_f32(
+        1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
+    ))
 }
 
 /// Transfer renderer-neutral registrations into the concrete shell once its

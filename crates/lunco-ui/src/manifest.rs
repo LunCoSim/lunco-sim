@@ -336,7 +336,14 @@ pub struct RuntimeUiActionDefinition {
 pub struct RuntimeUiCollectionDefinition {
     pub source: String,
     pub container: String,
+    /// Draws the rows that have no template of their own in `row_templates`.
     pub template: String,
+    /// The row field that chooses one of `row_templates`.
+    #[serde(default)]
+    pub template_field: Option<String>,
+    /// Templates by the value of `template_field`, for a list of unlike rows.
+    #[serde(default)]
+    pub row_templates: BTreeMap<String, String>,
     pub key: String,
     /// Row fields explicitly admitted to Flair's CSS custom-property stream.
     #[serde(default)]
@@ -344,6 +351,31 @@ pub struct RuntimeUiCollectionDefinition {
     /// Optional authored vertical scrollbar track id, sharing this collection's scroll position.
     #[serde(default)]
     pub scrollbar: Option<String>,
+}
+
+impl RuntimeUiCollectionDefinition {
+    /// Every template path of the collection.
+    pub(crate) fn templates_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        std::iter::once(&mut self.template).chain(self.row_templates.values_mut())
+    }
+
+    fn check_templates(&self) -> Result<(), String> {
+        require_asset_path("collection template", &self.template)?;
+        for (value, template) in &self.row_templates {
+            require_non_empty("collection row_templates value", value)?;
+            require_asset_path("collection row template", template)?;
+        }
+        if self.template_field.is_some() == self.row_templates.is_empty() {
+            return Err(format!(
+                "collection `{}` needs both `template_field` and `row_templates`, or neither",
+                self.source
+            ));
+        }
+        match &self.template_field {
+            Some(field) => require_non_empty("collection template_field", field),
+            None => Ok(()),
+        }
+    }
 }
 
 /// An authored data source consumed by a generic runtime control such as a
@@ -866,7 +898,7 @@ impl RuntimeUiManifest {
                     for collection in &page.collections {
                         require_non_empty("workspace collection source", &collection.source)?;
                         require_non_empty("workspace collection container", &collection.container)?;
-                        require_asset_path("workspace collection template", &collection.template)?;
+                        collection.check_templates()?;
                         require_non_empty("workspace collection key", &collection.key)?;
                         if let Some(scrollbar) = &collection.scrollbar {
                             require_non_empty("workspace collection scrollbar", scrollbar)?;
@@ -1071,7 +1103,7 @@ impl RuntimeUiManifest {
                 require_non_empty("collection container", &collection.container)?;
                 require_non_empty("collection template", &collection.template)?;
                 require_non_empty("collection key", &collection.key)?;
-                require_asset_path("collection template", &collection.template)?;
+                collection.check_templates()?;
                 if let Some(scrollbar) = &collection.scrollbar {
                     require_non_empty("collection scrollbar", scrollbar)?;
                 }

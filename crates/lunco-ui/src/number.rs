@@ -12,7 +12,8 @@
 //! Down change it by one step, and dragging a label sideways changes it by a
 //! step every few pixels. The form follows a drag; the action is emitted once,
 //! at the end of the gesture, so one gesture is one command and one undo step.
-//! `value` is a float, or an array of floats for a vector. Text that is no
+//! `value` is a float, or an array of floats for a vector. `tag:ui_whole="true"`
+//! takes only whole numbers that `f64` holds exactly. Text that is no
 //! number or is outside the limits is refused with a message under the field,
 //! and changes neither the form nor anything else. Escape restores the field.
 //!
@@ -33,6 +34,8 @@ use bevy::ui::InteractionDisabled;
 
 /// Pointer travel that changes a dragged value by one step, in logical pixels.
 const DRAG_PX_PER_STEP: f32 = 4.0;
+/// The largest whole number up to which `f64` holds every one.
+const MAX_WHOLE: f64 = 9_007_199_254_740_991.0;
 
 #[derive(Component, Default)]
 pub(super) struct RuntimeUiHtmlNumber;
@@ -48,6 +51,8 @@ struct NumberSpec {
     min: f64,
     max: f64,
     step: f64,
+    /// Only whole numbers up to [`MAX_WHOLE`] are taken.
+    whole: bool,
 }
 
 impl NumberSpec {
@@ -75,6 +80,7 @@ impl NumberSpec {
             min: number("ui_min", f64::NEG_INFINITY)?,
             max: number("ui_max", f64::INFINITY)?,
             step: number("ui_step", 1.0)?,
+            whole: tags.tags().get("ui_whole").map(String::as_str) == Some("true"),
         };
         if spec.max < spec.min {
             return Err(format!(
@@ -98,6 +104,11 @@ impl NumberSpec {
             return Ok(Vec::new());
         };
         let values: Option<Vec<f64>> = text.split_whitespace().map(finite).collect();
+        if self.whole && values.iter().flatten().any(|value| value.abs() > MAX_WHOLE) {
+            return Err(format!(
+                "its form value `{text}` is too large to edit exactly"
+            ));
+        }
         values
             .filter(|values| values.len() == self.parts())
             .ok_or_else(|| match self.parts() {
@@ -134,6 +145,9 @@ impl NumberSpec {
                 format!("{of}`{text}` is not a number in {}", self.unit)
             });
         };
+        if self.whole && (value.fract() != 0.0 || value.abs() > MAX_WHOLE) {
+            return Err(format!("{of}`{text}` is not a whole number"));
+        }
         if value < self.min {
             return Err(format!("{of}the least is {}", unit(self.min)));
         }
@@ -684,6 +698,7 @@ mod tests {
             min: 0.0,
             max: 40.0,
             step: 0.1,
+            whole: false,
         }
     }
 
@@ -712,6 +727,23 @@ mod tests {
         };
         assert_eq!(vector.typed(1, "").unwrap_err(), "Y: enter a number");
         assert!(vector.stored(Some("1 2 3")).is_err());
+    }
+
+    #[test]
+    fn a_whole_number_takes_neither_fractions_nor_inexact_integers() {
+        let spec = NumberSpec {
+            unit: String::new(),
+            max: f64::INFINITY,
+            whole: true,
+            ..depth()
+        };
+        assert_eq!(spec.typed(0, "9007199254740991"), Ok(MAX_WHOLE));
+        assert_eq!(
+            spec.typed(0, "7.5").unwrap_err(),
+            "`7.5` is not a whole number"
+        );
+        assert!(spec.typed(0, "9007199254740993").is_err());
+        assert!(spec.stored(Some("9007199254740993")).is_err());
     }
 
     #[test]

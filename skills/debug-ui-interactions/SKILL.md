@@ -24,7 +24,8 @@ part of the failure.
 For a Twin-specific keymap, declare `input_bindings = "<file>.json"` in the
 `twin.toml` [documents] table; the file has `kind: "lunco.input-bindings.v1"`
 and semantic bindings/chords or `command_bindings`. Settings → Keybindings edits
-the global map through typed setters. A Twin chord displaces conflicting global
+the global map through typed setters, and its controls are pressed and typed in
+with the runtime UI test commands on surface `input_keybindings`. A Twin chord displaces conflicting global
 chords only in the effective map; inspect `InspectInputBindings` and Recent Events
 for the winning and displaced identities. Command shortcuts use reflected command
 dispatch, including terminal rejection reporting.

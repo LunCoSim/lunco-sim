@@ -145,8 +145,7 @@ pub(crate) fn register_dynamic_action(functions: &mut HtmlFunctions) {
             let form_values = form_id.and_then(|form_id| {
                 world
                     .get_resource::<RuntimeUiForms>()
-                    .filter(|forms| forms.owner_twin_id == scope.owner_twin_id)
-                    .and_then(|forms| forms.forms.get(form_id))
+                    .and_then(|forms| forms.form_in_scope(&scope, form_id))
                     .map(|form| &form.values)
             });
             let parameters = runtime_ui_action_parameters(tags, form_values);

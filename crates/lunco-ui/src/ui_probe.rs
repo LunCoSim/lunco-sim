@@ -122,9 +122,8 @@ struct ProbeView<'w, 's> {
             Option<&'static Text>,
             Option<&'static bevy::text::TextLayoutInfo>,
             Has<RuntimeUiPressCallbacks>,
-            Has<select::RuntimeUiHtmlSelect>,
             Has<InteractionDisabled>,
-            Has<select::RuntimeUiSelectOption>,
+            Has<choice::RuntimeUiChoiceOption>,
             Option<&'static controls::RuntimeUiControl>,
             Option<&'static controls::RuntimeUiPartName>,
         ),
@@ -165,7 +164,6 @@ impl ProbeView<'_, '_> {
                     text,
                     layout,
                     pressable,
-                    select,
                     disabled,
                     option,
                     control,
@@ -178,6 +176,7 @@ impl ProbeView<'_, '_> {
                     match control.kind {
                         controls::ControlKind::Checkbox => Role::Checkbox,
                         controls::ControlKind::Slider => Role::Slider,
+                        controls::ControlKind::Select => Role::Select,
                         controls::ControlKind::Menu => Role::Menu,
                         controls::ControlKind::MenuItem | controls::ControlKind::Button => {
                             Role::Button
@@ -187,8 +186,6 @@ impl ProbeView<'_, '_> {
                     }
                 } else if editable.is_some() {
                     Role::Input
-                } else if select {
-                    Role::Select
                 } else if pressable || option {
                     Role::Button
                 } else if text.is_some_and(|text| !text.0.trim().is_empty()) {
@@ -263,7 +260,7 @@ impl ProbeView<'_, '_> {
             };
             current = parent.parent();
             if let Ok(node) = self.nodes.get(current)
-                && (node.6.is_some() || node.9 || node.10 || node.12 || node.13.is_some())
+                && (node.6.is_some() || node.9 || node.11 || node.12.is_some())
             {
                 return true;
             }

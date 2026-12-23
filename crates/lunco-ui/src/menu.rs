@@ -29,12 +29,17 @@ pub(super) struct RuntimeUiHtmlMenu;
 #[derive(Component)]
 struct MenuShown(Entity);
 
+/// One row of a popup list.
 #[derive(Debug, PartialEq)]
-struct MenuRow {
-    key: String,
-    label: String,
-    enabled: bool,
+pub(super) struct MenuRow {
+    pub(super) key: String,
+    pub(super) label: String,
+    pub(super) enabled: bool,
 }
+
+/// The classes of a popup row; `focused` joins them while the keyboard is on it.
+#[derive(Component)]
+struct MenuRowClasses(String);
 
 pub(super) fn install(app: &mut App) {
     register_element::<RuntimeUiHtmlMenu>(app, "menu");
@@ -50,7 +55,8 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-fn menu_rows(rows: Option<&[ExposureValue]>) -> Vec<MenuRow> {
+/// The rows with a key and a label, in published order.
+pub(super) fn menu_rows(rows: Option<&[ExposureValue]>) -> Vec<MenuRow> {
     rows.unwrap_or_default()
         .iter()
         .filter_map(|row| {
@@ -149,7 +155,32 @@ pub(super) fn drive_menu(
         return;
     };
     let popup = commands.spawn(popup).id();
-    let rows = runtime_ui_surface_ancestor(menu, &roots, &parents)
+    for row in popup_rows(menu, tags, &roots, &parents, &sources) {
+        let classes = if row.enabled {
+            "menu-item"
+        } else {
+            "menu-item disabled"
+        };
+        let key = row.key.clone();
+        let enabled = row.enabled;
+        let mut item = spawn_item(&mut commands, popup, row, classes, "menu-item-label");
+        if enabled {
+            item.observe(move |_: On<Activate>, mut writer: FieldWriter| {
+                writer.report(menu, "key", HookValue::str(key.clone()));
+            });
+        }
+    }
+}
+
+/// The rows a control's popup lists, or its `ui_empty` text.
+pub(super) fn popup_rows(
+    control: Entity,
+    tags: &Tags,
+    roots: &Query<(Entity, &RuntimeUiSurface)>,
+    parents: &Query<&ChildOf>,
+    sources: &SurfaceRows,
+) -> Vec<MenuRow> {
+    let rows = runtime_ui_surface_ancestor(control, roots, parents)
         .and_then(|root| roots.get(root).ok())
         .and_then(|(_, surface)| sources.get(&surface.namespace, tags.tags().get("ui_source")?));
     let mut rows = menu_rows(rows);
@@ -161,12 +192,17 @@ pub(super) fn drive_menu(
             enabled: false,
         });
     }
-    for row in rows {
-        spawn_item(&mut commands, menu, popup, row);
-    }
+    rows
 }
 
-fn spawn_item(commands: &mut Commands, menu: Entity, popup: Entity, row: MenuRow) {
+/// Draw one row of a popup; a disabled one cannot be chosen.
+pub(super) fn spawn_item<'a>(
+    commands: &'a mut Commands,
+    popup: Entity,
+    row: MenuRow,
+    classes: &str,
+    label_class: &str,
+) -> EntityCommands<'a> {
     let mut node = accesskit::Node::new(accesskit::Role::MenuItem);
     node.set_label(row.label.clone());
     let mut item = commands.spawn((
@@ -176,7 +212,7 @@ fn spawn_item(commands: &mut Commands, menu: Entity, popup: Entity, row: MenuRow
             padding: UiRect::axes(px(12), px(6)),
             ..default()
         },
-        ClassList::new(item_classes(row.enabled, false)),
+        (ClassList::new(classes), MenuRowClasses(classes.to_owned())),
         Pickable::default(),
         bevy_ui_widgets::MenuItem,
         AccessibilityNode(node),
@@ -192,41 +228,30 @@ fn spawn_item(commands: &mut Commands, menu: Entity, popup: Entity, row: MenuRow
         Node::default(),
         Text::new(row.label),
         TextLayout::no_wrap(),
-        ClassList::new("menu-item-label"),
+        ClassList::new(label_class),
         Pickable::IGNORE,
     ));
-    if row.enabled {
-        let key = row.key;
-        item.observe(move |_: On<Activate>, mut writer: FieldWriter| {
-            writer.report(menu, "key", HookValue::str(key.clone()));
-        });
-    } else {
+    if !row.enabled {
         item.insert(InteractionDisabled);
     }
-}
-
-fn item_classes(enabled: bool, focused: bool) -> &'static str {
-    match (enabled, focused) {
-        (true, false) => "menu-item",
-        (true, true) => "menu-item focused",
-        (false, false) => "menu-item disabled",
-        (false, true) => "menu-item disabled focused",
-    }
+    item
 }
 
 fn mark_focused_item(
     mut commands: Commands,
     focus: Res<InputFocus>,
-    items: Query<(Entity, Has<InteractionDisabled>), With<bevy_ui_widgets::MenuItem>>,
+    items: Query<(Entity, &MenuRowClasses)>,
 ) {
     if !focus.is_changed() {
         return;
     }
-    for (entity, disabled) in &items {
-        let focused = focus.get() == Some(entity);
-        commands
-            .entity(entity)
-            .try_insert(ClassList::new(item_classes(!disabled, focused)));
+    for (entity, MenuRowClasses(classes)) in &items {
+        let shown = if focus.get() == Some(entity) {
+            ClassList::new(&format!("{classes} focused"))
+        } else {
+            ClassList::new(classes)
+        };
+        commands.entity(entity).try_insert(shown);
     }
 }
 

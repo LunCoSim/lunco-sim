@@ -886,9 +886,10 @@ fn authored_text_inputs_round_trip_form_values_only_for_the_active_twin() {
     );
     app.insert_resource(forms);
     let input = RuntimeUiTextInput {
-        owner_twin_id: 23,
+        owner_twin_id: Some(23),
         form_id: "factory_recipe".to_owned(),
         field_id: "fraction_1".to_owned(),
+        reported: String::new(),
     };
     let entity = app
         .world_mut()
@@ -1107,6 +1108,7 @@ fn collection_template_inputs_resolve_dynamic_tags_and_form_values() {
             .with("field", "ingredient_1")
             .with("tab", "3"),
         RuntimeUiCollectionRow {
+            template: Handle::default(),
             host: surface_root,
             key: "ingredient-1".to_owned(),
             property_names: vec!["field".to_owned(), "tab".to_owned()],
@@ -1169,9 +1171,10 @@ fn form_value_commands_project_back_into_retained_text_inputs() {
         .world_mut()
         .spawn((
             RuntimeUiTextInput {
-                owner_twin_id: 23,
+                owner_twin_id: Some(23),
                 form_id: "factory_recipe".to_owned(),
                 field_id: "batch_kg".to_owned(),
+                reported: String::new(),
             },
             EditableText::new("1000.0"),
         ))
@@ -2265,6 +2268,7 @@ fn new_collection_row_scrolls_its_outer_form_without_a_host_scroll_area() {
             },
             UiGlobalTransform::from_xy(0.0, 180.0),
             RuntimeUiCollectionRow {
+                template: Handle::default(),
                 host,
                 key: "last".to_owned(),
                 property_names: Vec::new(),

@@ -9,22 +9,24 @@ pub(crate) fn load_runtime_ui_collections(
     definitions
         .iter()
         .map(|collection| {
-            let template = match server {
-                Some(server) => server.load(
-                    lunco_assets_core::asset_path::load_asset_path(
-                        &collection.template,
-                        None,
-                        None,
-                        None,
-                    )
-                    .map_err(|error| error.to_string())?,
-                ),
-                None => Handle::default(),
+            let load = |path: &str| match server {
+                Some(server) => {
+                    lunco_assets_core::asset_path::load_asset_path(path, None, None, None)
+                        .map(|path| server.load(path))
+                        .map_err(|error| error.to_string())
+                }
+                None => Ok(Handle::default()),
             };
             Ok(RuntimeUiCollection {
                 source: collection.source.clone(),
                 container: collection.container.clone(),
-                template,
+                template: load(&collection.template)?,
+                template_field: collection.template_field.clone(),
+                row_templates: collection
+                    .row_templates
+                    .iter()
+                    .map(|(value, path)| Ok((value.clone(), load(path)?)))
+                    .collect::<Result<_, String>>()?,
                 key: collection.key.clone(),
                 css: collection.css.clone(),
                 scrollbar: collection.scrollbar.clone(),
@@ -38,15 +40,29 @@ pub(crate) struct RuntimeUiCollection {
     pub(crate) source: String,
     pub(crate) container: String,
     pub(crate) template: Handle<HtmlTemplate>,
+    pub(crate) template_field: Option<String>,
+    pub(crate) row_templates: BTreeMap<String, Handle<HtmlTemplate>>,
     pub(crate) key: String,
     pub(crate) css: Vec<String>,
     pub(crate) scrollbar: Option<String>,
+}
+
+impl RuntimeUiCollection {
+    /// The template that draws a row with these fields.
+    fn template_for(&self, fields: &[(String, String)]) -> &Handle<HtmlTemplate> {
+        self.template_field
+            .as_ref()
+            .and_then(|name| fields.iter().find(|(field, _)| field == name))
+            .and_then(|(_, value)| self.row_templates.get(value))
+            .unwrap_or(&self.template)
+    }
 }
 
 #[derive(Component, Debug, PartialEq, Eq)]
 pub(crate) struct RuntimeUiCollectionRow {
     pub(crate) host: Entity,
     pub(crate) key: String,
+    pub(crate) template: Handle<HtmlTemplate>,
     pub(crate) property_names: Vec<String>,
 }
 
@@ -240,7 +256,14 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     continue;
                 }
 
-                let entity = if let Some(entity) = existing.remove(&key) {
+                let template = collection.template_for(&fields);
+                // A row drawn by another template is replaced with those left over.
+                let drawn = existing.get(&key).copied().filter(|entity| {
+                    rows.get(*entity)
+                        .is_ok_and(|(_, row)| &row.template == template)
+                });
+                let entity = if let Some(entity) = drawn {
+                    existing.remove(&key);
                     if let Ok(mut state) = properties.get_mut(entity) {
                         let previous = rows
                             .get(entity)
@@ -270,6 +293,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     let row = RuntimeUiCollectionRow {
                         host,
                         key: key.clone(),
+                        template: template.clone(),
                         property_names: fields.iter().map(|(name, _)| name.clone()).collect(),
                     };
                     if rows.get(entity).ok().map(|(_, current)| current) != Some(&row) {
@@ -277,7 +301,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     }
                     entity
                 } else {
-                    added_row = true;
+                    added_row |= !existing.contains_key(&key);
                     let mut state = TemplateProperties::default();
                     for (name, value) in &fields {
                         state.set(name, value);
@@ -285,11 +309,12 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     commands
                         .spawn((
                             Node::default(),
-                            HtmlNode(collection.template.clone()),
+                            HtmlNode(template.clone()),
                             state,
                             RuntimeUiCollectionRow {
                                 host,
                                 key: key.clone(),
+                                template: template.clone(),
                                 property_names: fields
                                     .iter()
                                     .map(|(name, _)| name.clone())

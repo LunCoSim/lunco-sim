@@ -4,9 +4,12 @@ use super::*;
 
 #[derive(Component, Clone, Debug)]
 pub(crate) struct RuntimeUiTextInput {
-    pub(crate) owner_twin_id: u64,
+    /// The Twin whose form this is; `None` for one of the application's.
+    pub(crate) owner_twin_id: Option<u64>,
     pub(crate) form_id: String,
     pub(crate) field_id: String,
+    /// The text last published to the field or reported through `ui_action`.
+    pub(crate) reported: String,
 }
 
 #[derive(Component)]
@@ -27,16 +30,10 @@ pub(crate) fn attach_runtime_ui_text_inputs(
     workspace: Option<Res<WorkspaceResource>>,
     forms: Res<RuntimeUiForms>,
 ) {
-    let Some(owner) = workspace
+    let active_twin = workspace
         .as_deref()
         .and_then(|workspace| workspace.active_twin)
-        .map(TwinId::raw)
-    else {
-        return;
-    };
-    if forms.owner_twin_id != Some(owner) {
-        return;
-    }
+        .map(TwinId::raw);
     for (entity, tags, text, properties) in &candidates {
         let tags = tags.tags();
         let (Some(form_id), Some(field_id)) = (tags.get("ui_form"), tags.get("ui_field")) else {
@@ -57,17 +54,19 @@ pub(crate) fn attach_runtime_ui_text_inputs(
         let Ok((_, surface)) = roots.get(surface_root) else {
             continue;
         };
-        if !surface.mounted || !forms.forms.contains_key(form_id) {
+        let Some(owner) = forms.owner(form_id, active_twin) else {
+            continue;
+        };
+        if !surface.mounted {
             continue;
         }
-        let initial = forms.forms[form_id]
-            .values
-            .get(field_id)
-            .cloned()
+        let initial = forms
+            .form(form_id)
+            .and_then(|form| form.values.get(field_id).cloned())
             .or_else(|| properties.and_then(|properties| properties.get("value").cloned()))
             .or_else(|| text.map(|text| text.0.clone()))
             .unwrap_or_default();
-        let mut editable = EditableText::new(initial);
+        let mut editable = EditableText::new(initial.clone());
         editable.max_characters = tags
             .get("ui_max_chars")
             .and_then(|value| value.parse::<usize>().ok())
@@ -88,6 +87,7 @@ pub(crate) fn attach_runtime_ui_text_inputs(
                 owner_twin_id: owner,
                 form_id: form_id.clone(),
                 field_id: field_id.clone(),
+                reported: initial,
             },
             bevy_ui_widgets::TextInput,
             bevy_ui_widgets::SelectAllOnFocus,
@@ -121,6 +121,57 @@ pub(crate) fn attach_runtime_ui_text_inputs(
     }
 }
 
+/// Report the text of an input that has a `ui_action` when Enter is pressed.
+/// Escape restores the text last reported.
+pub(crate) fn text_input_key(
+    event: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>,
+    mut inputs: Query<(&mut RuntimeUiTextInput, &mut EditableText, &Tags)>,
+    mut writer: controls::FieldWriter,
+) {
+    if event.input.state != bevy::input::ButtonState::Pressed {
+        return;
+    }
+    match event.input.key_code {
+        KeyCode::Enter | KeyCode::NumpadEnter => {
+            report_text_input(event.focused_entity, &mut inputs, &mut writer);
+        }
+        KeyCode::Escape => {
+            if let Ok((input, mut editable, tags)) = inputs.get_mut(event.focused_entity)
+                && tags.tags().contains_key("ui_action")
+            {
+                editable.editor_mut().set_text(&input.reported);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An input that loses the keyboard reports what was typed.
+pub(crate) fn leave_text_input(
+    event: On<bevy::input_focus::FocusLost>,
+    mut inputs: Query<(&mut RuntimeUiTextInput, &mut EditableText, &Tags)>,
+    mut writer: controls::FieldWriter,
+) {
+    report_text_input(event.entity, &mut inputs, &mut writer);
+}
+
+fn report_text_input(
+    entity: Entity,
+    inputs: &mut Query<(&mut RuntimeUiTextInput, &mut EditableText, &Tags)>,
+    writer: &mut controls::FieldWriter,
+) {
+    let Ok((mut input, editable, tags)) = inputs.get_mut(entity) else {
+        return;
+    };
+    let text = editable.value().to_string();
+    if !tags.tags().contains_key("ui_action") || text == input.reported {
+        return;
+    }
+    input.reported.clone_from(&text);
+    writer.store(entity, &text);
+    writer.report(entity, "value", HookValue::str(text));
+}
+
 /// Publish whether retained UI owns the keyboard. A pointer press focuses any
 /// control with a `TabIndex`, including buttons; only an editable text field, an
 /// open menu or keyboard-navigated focus (the visible focus indicator) takes the
@@ -141,6 +192,7 @@ pub(crate) type RuntimeUiKeyOwner = Or<(
     With<bevy_ui_widgets::MenuItem>,
     With<color::ColorArea>,
     With<chart_control::ChartPlot>,
+    With<shortcut::RuntimeUiShortcutRecording>,
 )>;
 
 fn retained_ui_has_keys(
@@ -156,11 +208,12 @@ fn retained_ui_has_keys(
 /// Give every key press to one UI. egui reads its own copy of the window's
 /// keys, so a Tab that moves the retained focus would also move egui's, and a
 /// typed character would reach both. Shortcuts with a command modifier stay
-/// with egui, which owns the application menus.
+/// with egui, which owns the application menus, unless a shortcut is recorded.
 pub(crate) fn keep_retained_ui_keys_from_egui(
     focus: Res<bevy::input_focus::InputFocus>,
     visible: Res<bevy::input_focus::InputFocusVisible>,
     key_owners: Query<(), RuntimeUiKeyOwner>,
+    recording: Query<(), With<shortcut::RuntimeUiShortcutRecording>>,
     mut contexts: Query<
         (&mut bevy_egui::EguiInput, &mut bevy_egui::EguiContext),
         With<PrimaryEguiContext>,
@@ -175,9 +228,10 @@ pub(crate) fn keep_retained_ui_keys_from_egui(
         }
         input.0.events.retain(|event| match event {
             egui::Event::Key { modifiers, .. } => {
-                modifiers.ctrl || modifiers.command || modifiers.alt
+                recording.is_empty() && (modifiers.ctrl || modifiers.command || modifiers.alt)
             }
             egui::Event::Text(_) => false,
+            egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => recording.is_empty(),
             _ => true,
         });
     }

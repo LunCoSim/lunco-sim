@@ -235,6 +235,24 @@ pub(crate) fn scroll_runtime_ui_new_collection_rows_into_view(
     }
 }
 
+/// Keep the control the keyboard moved to in view.
+pub(crate) fn scroll_runtime_ui_focus_into_view(
+    mut commands: Commands,
+    focus: Res<bevy::input_focus::InputFocus>,
+    visible: Res<bevy::input_focus::InputFocusVisible>,
+    roots: Query<(Entity, &RuntimeUiSurface)>,
+    parents: Query<&ChildOf>,
+) {
+    if !focus.is_changed() || !visible.0 {
+        return;
+    }
+    if let Some(entity) = focus.get()
+        && runtime_ui_surface_ancestor(entity, &roots, &parents).is_some()
+    {
+        commands.trigger(bevy_ui_widgets::ScrollIntoView { entity });
+    }
+}
+
 #[derive(Component)]
 pub(crate) struct RuntimeUiScrollbarThumb;
 

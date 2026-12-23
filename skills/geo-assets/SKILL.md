@@ -52,7 +52,7 @@ smallest typed operation at the owning USD layer first.
 The native texture decoder defaults to a bounded 1 GiB allocation budget.
 Users can edit Settings > Data & libraries > Texture preparation, or author
 `"assets.texture_decode_max_bytes" = 2147483648` in a Twin's `[settings]`
-for 2 GiB. Existing Twin values are editable in the native Twin settings panel.
+for 2 GiB. Existing Twin values are editable in the Twin settings panel.
 Precedence is explicit asset `max_decode_bytes`, owning Twin setting, then
 application setting. Changes affect the next job; Rebuild reruns cached output.
 For a large ordinary texture source that fails decoding with `Memory limit

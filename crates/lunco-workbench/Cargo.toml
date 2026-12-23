@@ -25,6 +25,7 @@ lunco-api-core = { path = "../lunco-api-core" }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-ui = { path = "../lunco-ui" }
+lunco-exposure-core = { path = "../lunco-exposure-core" }
 lunco-storage = { path = "../lunco-storage" }
 lunco-telemetry = { path = "../lunco-telemetry" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }

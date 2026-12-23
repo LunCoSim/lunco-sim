@@ -387,9 +387,10 @@ pub(crate) fn admit_runtime_ui_manifest(
                 }
             }
             for collection in &mut surface.collections {
-                if !collection.template.contains("://") {
-                    collection.template =
-                        format!("{}{}", scope.asset_root_uri, collection.template);
+                for template in collection.templates_mut() {
+                    if !template.contains("://") {
+                        *template = format!("{}{template}", scope.asset_root_uri);
+                    }
                 }
             }
             for template in surface
@@ -410,9 +411,10 @@ pub(crate) fn admit_runtime_ui_manifest(
                         }
                     }
                     for collection in &mut page.collections {
-                        if !collection.template.contains("://") {
-                            collection.template =
-                                format!("{}{}", scope.asset_root_uri, collection.template);
+                        for template in collection.templates_mut() {
+                            if !template.contains("://") {
+                                *template = format!("{}{template}", scope.asset_root_uri);
+                            }
                         }
                     }
                 }

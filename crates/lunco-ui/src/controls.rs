@@ -11,6 +11,7 @@ use bevy::input_focus::{InputFocus, InputFocusVisible};
 pub(super) enum ControlKind {
     Checkbox,
     Slider,
+    Select,
     Menu,
     MenuItem,
     Button,
@@ -47,11 +48,12 @@ pub(super) struct FieldWriter<'w, 's> {
     diagnostics: Option<ResMut<'w, RuntimeUiDiagnostics>>,
     workspace: Option<Res<'w, WorkspaceResource>>,
     scene: Option<Res<'w, lunco_core::SceneTransitionCoordinator>>,
+    exposures: Option<Res<'w, EngineExposures>>,
 }
 
 impl FieldWriter<'_, '_> {
-    /// Store `value` in the control's form field. A form the Twin has not
-    /// published drops the value and raises a `form-missing` diagnostic,
+    /// Store `value` in the control's form field and show it in the text inputs
+    /// of that field. A form the Twin has not published drops the value and raises a `form-missing` diagnostic,
     /// withdrawn when the form is published. Returns whether it was stored.
     pub(super) fn store(&mut self, control: Entity, value: &str) -> bool {
         let Ok(tags) = self.tags.get(control) else {
@@ -60,8 +62,11 @@ impl FieldWriter<'_, '_> {
         let Some((form_id, field)) = form_field(tags) else {
             return false;
         };
-        if let Some(form) = self.forms.forms.get_mut(form_id) {
-            form.values.insert(field.to_owned(), value.to_owned());
+        if let Some(form) = self.forms.form_mut(form_id) {
+            if form.values.get(field).map(String::as_str) != Some(value) {
+                form.values.insert(field.to_owned(), value.to_owned());
+                form.pending_fields.insert(field.to_owned());
+            }
             return true;
         }
         if let Some(diagnostics) = &mut self.diagnostics
@@ -91,15 +96,26 @@ impl FieldWriter<'_, '_> {
         let Some(action) = tags.tags().get("ui_action") else {
             return;
         };
+        let Some(root) = runtime_ui_surface_ancestor(control, &self.roots, &self.parents) else {
+            return;
+        };
+        let Ok((_, surface)) = self.roots.get(root) else {
+            return;
+        };
+        let scope = surface.action_scope(
+            self.workspace.as_deref(),
+            self.scene.as_deref(),
+            self.exposures.as_deref(),
+        );
         let form_values = form_field(tags)
-            .and_then(|(form, _)| self.forms.forms.get(form))
+            .and_then(|(form, _)| self.forms.form_in_scope(&scope, form))
             .map(|form| &form.values);
         let mut parameters = runtime_ui_action_parameters(tags, form_values);
         if let HookValue::Map(fields) = &mut parameters {
             fields.push((name.to_owned(), value));
         }
         self.commands.trigger(RuntimeUiAction {
-            scope: RuntimeUiActionScope::capture(self.workspace.as_deref(), self.scene.as_deref()),
+            scope,
             action: action.clone(),
             parameters,
             source: control,
@@ -120,8 +136,7 @@ fn form_field(tags: &Tags) -> Option<(&str, &str)> {
 pub(super) fn stored_value<'a>(tags: &Tags, forms: &'a RuntimeUiForms) -> Option<&'a str> {
     let (form, field) = form_field(tags)?;
     forms
-        .forms
-        .get(form)?
+        .form(form)?
         .values
         .get(field)
         .map(String::as_str)
@@ -195,6 +210,9 @@ pub(super) fn control_focus(
     if !label.is_empty() {
         node.set_label(label);
     }
+    if let Some(description) = tags.tags().get("aria_description") {
+        node.set_description(description.clone());
+    }
     let index = tags
         .tags()
         .get("ui_tab_index")
@@ -248,9 +266,11 @@ pub(super) fn install(app: &mut App) {
     checkbox::install(app);
     slider::install(app);
     menu::install(app);
+    select::install(app);
     number::install(app);
     color::install(app);
     popup::install(app);
+    shortcut::install(app);
     tooltip::install(app);
 }
 

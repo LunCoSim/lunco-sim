@@ -1,392 +1,216 @@
-//! `<select>` for Twin-authored surfaces.
-//!
-//! A select is a form field whose choices come from a published data source. It
-//! is drawn with the same retained nodes as the rest of the surface, so the
-//! surface's stylesheet styles it:
+//! `<select>`: a form field whose choices come from a data source.
 //!
 //! ```html
 //! <select tag:ui_form="farm" tag:ui_field="block" tag:ui_source="blocks"
 //!         tag:ui_action="farm.pick" tag:ui_placeholder="Choose a block"/>
 //! ```
 //!
-//! Source rows carry `key` and `label`. Choosing a row stores its key as the
-//! field's form value and, when `ui_action` is set, emits that action with the
-//! select's tags, `key` and the form's fields. Classes: `select`,
-//! `select-label`, `select-chevron`, `select-popup`, `select-option`, and
-//! `selected` on the chosen option.
+//! Source rows carry `key` and `label`; a row whose `disabled` is `true` is
+//! shown but cannot be chosen. Choosing a row stores its key as the field's form
+//! value and, when `ui_action` is set, emits that action with the select's tags,
+//! `key` and the form's fields. The list opens and takes keys as a `<menu>`
+//! does. Classes: `select`, `select-label`, `select-chevron`, `select-popup`,
+//! `select-option`, `select-option-label`, `selected` on the stored option,
+//! `focused` on the one the keyboard is on, and `disabled`.
 
-use super::controls::FieldWriter;
+use super::controls::*;
+use super::menu::{MenuRow, menu_rows, popup_rows, spawn_item};
+use super::popup::PopupHost;
 use super::*;
-use bevy::picking::events::PointerPress;
+use bevy::ui::InteractionDisabled;
+use bevy_ui_widgets::{Activate, MenuButton, MenuEvent};
 
-const POPUP_MAX_HEIGHT: f32 = 320.0;
-const OPTION_HEIGHT: f32 = 40.0;
-const POPUP_Z: i32 = 9000;
-
-#[derive(Component)]
+#[derive(Component, Default)]
 pub(super) struct RuntimeUiHtmlSelect;
 
-/// One choosable row of an open select list.
+/// The nodes and state a select shows.
 #[derive(Component)]
-pub(super) struct RuntimeUiSelectOption;
-
-/// The nodes a select owns once attached.
-#[derive(Component)]
-struct SelectParts {
+struct SelectShown {
     label: Entity,
-    chevron: Entity,
-}
-
-/// Root of an open list; `backdrop` catches presses outside it.
-#[derive(Component)]
-struct SelectPopup {
-    select: Entity,
-    backdrop: Entity,
+    text: String,
 }
 
 pub(super) fn install(app: &mut App) {
-    app.world_mut()
-        .resource_mut::<bevy_hui::prelude::ComponentBindings>()
-        .register("select", |mut entity| {
-            entity.insert((
-                Node::default(),
-                HtmlStyle::default(),
-                // Selects compile their tags the way inputs do.
-                RuntimeUiHtmlInput,
-                RuntimeUiHtmlSelect,
-            ));
-        });
+    register_element::<RuntimeUiHtmlSelect>(app, "select");
     app.add_systems(
         Update,
-        (
-            attach_selects
-                .after(resolve_runtime_ui_html_input_attributes)
-                .after(sync_runtime_ui_html_classes)
-                .before(bevy_hui::HuiSystems::Style),
-            sync_select_labels.after(attach_selects),
-            close_select_popups,
-        ),
+        draw_selects
+            .after(resolve_runtime_ui_html_input_attributes)
+            .after(sync_runtime_ui_html_classes)
+            .before(bevy_hui::HuiSystems::Style),
     );
 }
 
-/// `(key, label)` of every usable row, in published order.
-pub(super) fn options(rows: Option<&[ExposureValue]>) -> Vec<(String, String)> {
-    rows.unwrap_or_default()
-        .iter()
-        .filter_map(|row| {
-            let fields = collection_item_fields(row, "key")?;
-            let field = |name: &str| {
-                fields
-                    .iter()
-                    .find(|(field, _)| field == name)
-                    .map(|(_, value)| value.clone())
-            };
-            Some((field("key")?, field("label")?))
-        })
-        .collect()
-}
-
-fn chosen_label<'a>(options: &'a [(String, String)], value: Option<&str>) -> Option<&'a str> {
+fn chosen_label(rows: &[MenuRow], value: Option<&str>) -> Option<String> {
     let value = value?;
-    options
-        .iter()
-        .find(|(key, _)| key == value)
-        .map(|(_, label)| label.as_str())
+    rows.iter()
+        .find(|row| row.key == value)
+        .map(|row| row.label.clone())
 }
 
-fn attach_selects(
+fn draw_selects(
     mut commands: Commands,
-    selects: Query<(Entity, &Tags, Option<&SelectParts>), With<RuntimeUiHtmlSelect>>,
-    existing: Query<(), With<Text>>,
-) {
-    for (entity, tags, parts) in &selects {
-        if !tags.tags().contains_key("ui_source")
-            || parts.is_some_and(|parts| existing.contains(parts.label))
-        {
-            continue;
-        }
-        if let Some(parts) = parts {
-            commands.entity(parts.chevron).try_despawn();
-        }
-        let label = commands
-            .spawn((
-                Node::default(),
-                Text::new(""),
-                ClassList::new("select-label"),
-                Pickable::IGNORE,
-                ChildOf(entity),
-            ))
-            .id();
-        // Two borders of a turned square; the surface fonts have no arrow glyph.
-        let chevron = commands
-            .spawn((
-                Node {
-                    width: px(9),
-                    height: px(9),
-                    flex_shrink: 0.0,
-                    margin: UiRect::horizontal(px(4)),
-                    border: UiRect {
-                        right: px(2),
-                        bottom: px(2),
-                        ..default()
-                    },
-                    ..default()
-                },
-                UiTransform::from_rotation(Rot2::degrees(45.0)),
-                BorderColor::all(Color::WHITE),
-                ClassList::new("select-chevron"),
-                Pickable::IGNORE,
-                ChildOf(entity),
-            ))
-            .id();
-        let first = parts.is_none();
-        // Keep the authored classes beside the element's own.
-        let classes = match tags.tags().get("class") {
-            Some(classes) => format!("{classes} select"),
-            None => "select".to_owned(),
-        };
-        commands
-            .entity(entity)
-            .insert((SelectParts { label, chevron }, ClassList::new(&classes)))
-            .insert(Pickable::default());
-        if first {
-            commands.entity(entity).observe(toggle_select);
-        }
-    }
-}
-
-fn sync_select_labels(
-    selects: Query<(Entity, &Tags, &SelectParts)>,
+    selects: Query<
+        (Entity, Ref<Tags>, Option<&SelectShown>),
+        (
+            With<RuntimeUiHtmlSelect>,
+            With<RuntimeUiHtmlInputAttributesCompiled>,
+        ),
+    >,
+    drawn: Query<(), With<Text>>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
     sources: SurfaceRows,
-    mut texts: Query<&mut Text>,
+    mut faults: ControlFaults,
 ) {
-    for (entity, tags, parts) in &selects {
-        let tags = tags.tags();
-        let Some(root) = runtime_ui_surface_ancestor(entity, &roots, &parents) else {
+    for (entity, tags, shown) in &selects {
+        let kept = shown.filter(|shown| drawn.contains(shown.label));
+        let redraw = kept.is_none() || tags.is_changed();
+        if !redraw && !sources.is_changed() {
             continue;
-        };
-        let Ok((_, surface)) = roots.get(root) else {
+        }
+        let rows = runtime_ui_surface_ancestor(entity, &roots, &parents)
+            .and_then(|root| roots.get(root).ok())
+            .and_then(|(_, surface)| {
+                sources.get(&surface.namespace, tags.tags().get("ui_source")?)
+            });
+        let text = chosen_label(&menu_rows(rows), stored_value(&tags, &sources.forms))
+            .or_else(|| tags.tags().get("ui_placeholder").cloned())
+            .unwrap_or_else(|| "Choose".to_owned());
+        if !redraw && kept.is_some_and(|shown| shown.text == text) {
             continue;
+        }
+        let label = match kept {
+            Some(shown) => shown.label,
+            None => {
+                commands.entity(entity).despawn_related::<Children>();
+                draw_parts(&mut commands, entity)
+            }
         };
-        let rows = tags
-            .get("ui_source")
-            .and_then(|source| sources.get(&surface.namespace, source));
-        let value = tags
-            .get("ui_form")
-            .zip(tags.get("ui_field"))
-            .and_then(|(form, field)| sources.forms.forms.get(form)?.values.get(field));
-        let options = options(rows);
-        let shown = chosen_label(&options, value.map(String::as_str))
-            .or_else(|| tags.get("ui_placeholder").map(String::as_str))
-            .unwrap_or("Choose");
-        if let Ok(mut text) = texts.get_mut(parts.label)
-            && text.0 != shown
-        {
-            text.0 = shown.to_owned();
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn toggle_select(
-    mut press: On<PointerPress>,
-    mut commands: Commands,
-    selects: Query<(&Tags, &ComputedNode, &UiGlobalTransform)>,
-    boxes: Query<(&ComputedNode, &UiGlobalTransform)>,
-    popups: Query<(Entity, &SelectPopup)>,
-    roots: Query<(Entity, &RuntimeUiSurface)>,
-    parents: Query<&ChildOf>,
-    sources: SurfaceRows,
-    theme: Option<Res<lunco_theme::Theme>>,
-) {
-    if press.button != PointerButton::Primary {
-        return;
-    }
-    press.propagate(false);
-    let select = press.entity;
-    let mut was_open = false;
-    for (entity, popup) in &popups {
-        was_open |= popup.select == select;
-        commands.entity(popup.backdrop).try_despawn();
-        commands.entity(entity).try_despawn();
-    }
-    if was_open {
-        return;
-    }
-    let Ok((tags, node, transform)) = selects.get(select) else {
-        return;
-    };
-    let Some(root) = runtime_ui_surface_ancestor(select, &roots, &parents) else {
-        return;
-    };
-    let (Ok((_, surface)), Ok((root_node, root_transform))) = (roots.get(root), boxes.get(root))
-    else {
-        return;
-    };
-    let tags = tags.tags();
-    let options = options(
-        tags.get("ui_source")
-            .and_then(|source| sources.get(&surface.namespace, source)),
-    );
-    let value = tags
-        .get("ui_form")
-        .zip(tags.get("ui_field"))
-        .and_then(|(form, field)| sources.forms.forms.get(form)?.values.get(field));
-
-    // The list is a child of the surface root, so no scrolling card clips it.
-    let scale = node.inverse_scale_factor;
-    let origin = root_transform.translation - root_node.size / 2.0;
-    let top_left = transform.translation - node.size / 2.0 - origin;
-    let width = node.size.x * scale;
-    let below = (top_left.y + node.size.y) * scale + 4.0;
-    let height = (options.len().max(1) as f32 * OPTION_HEIGHT + 10.0).min(POPUP_MAX_HEIGHT);
-    let top = if below + height <= root_node.size.y * scale {
-        below
-    } else {
-        (top_left.y * scale - height - 4.0).max(0.0)
-    };
-
-    let default_theme;
-    let theme = match theme.as_deref() {
-        Some(theme) => theme,
-        None => {
-            default_theme = lunco_theme::Theme::default();
-            &default_theme
-        }
-    };
-    let color = |c: egui::Color32| Color::srgba_u8(c.r(), c.g(), c.b(), c.a());
-
-    let backdrop = commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                top: px(0),
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-            GlobalZIndex(POPUP_Z),
-            Pickable::default(),
-            ChildOf(root),
-        ))
-        .observe(close_on_backdrop)
-        .id();
-    let popup = commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(top_left.x * scale),
-                top: px(top),
-                width: px(width),
-                max_height: px(POPUP_MAX_HEIGHT),
-                flex_direction: FlexDirection::Column,
-                overflow: Overflow::scroll_y(),
-                padding: UiRect::all(px(4)),
-                border: UiRect::all(px(1)),
-                border_radius: BorderRadius::all(px(theme.rounding.button)),
-                ..default()
-            },
-            BackgroundColor(color(theme.tokens.surface_raised)),
-            BorderColor::all(color(theme.tokens.surface_raised_border)),
-            ClassList::new("select-popup"),
-            GlobalZIndex(POPUP_Z + 1),
-            ScrollPosition::default(),
-            bevy_ui_widgets::ScrollArea,
-            Pickable::default(),
-            SelectPopup { select, backdrop },
-            ChildOf(root),
-        ))
-        .id();
-    let empty = options.is_empty();
-    let rows = if empty {
-        let text = tags
-            .get("ui_empty")
+        commands.entity(label).insert(Text::new(text.clone()));
+        let fault = field_fault(&tags).or_else(|| {
+            (!tags.tags().contains_key("ui_source")).then(|| "it needs tag:ui_source".to_owned())
+        });
+        faults.set(entity, &tags, "select", fault.as_deref());
+        let name = tags
+            .tags()
+            .get("aria_label")
             .cloned()
-            .unwrap_or_else(|| "Nothing to choose yet".to_owned());
-        vec![(String::new(), text)]
-    } else {
-        options
-    };
-    for (key, label) in rows {
-        let selected = !empty && value == Some(&key);
-        let classes = if selected {
-            "select-option selected"
-        } else {
-            "select-option"
-        };
-        let option = commands
-            .spawn((
-                Node {
-                    align_items: AlignItems::Center,
-                    min_height: px(OPTION_HEIGHT),
-                    flex_shrink: 0.0,
-                    padding: UiRect::horizontal(px(12)),
-                    ..default()
-                },
-                ClassList::new(classes),
-                Pickable::default(),
-                RuntimeUiSelectOption,
-                ChildOf(popup),
-            ))
-            .with_child((
-                Node::default(),
-                Text::new(label),
-                ClassList::new("select-option-label"),
-                Pickable::IGNORE,
-            ))
-            .id();
-        if !empty {
-            commands.entity(option).observe(
-                move |mut press: On<PointerPress>,
-                      mut commands: Commands,
-                      popups: Query<(Entity, &SelectPopup)>,
-                      mut writer: FieldWriter| {
-                    if press.button != PointerButton::Primary {
-                        return;
-                    }
-                    press.propagate(false);
-                    for (entity, popup) in &popups {
-                        commands.entity(popup.backdrop).try_despawn();
-                        commands.entity(entity).try_despawn();
-                    }
-                    writer.store(select, &key);
-                    writer.report(select, "key", HookValue::str(key.clone()));
-                },
-            );
+            .unwrap_or_else(|| text.clone());
+        let mut control = commands.entity(entity);
+        if shown.is_none() {
+            control
+                .insert((MenuButton, Pickable::default()))
+                .observe(drive_select);
         }
+        if fault.is_some() {
+            control.insert(InteractionDisabled);
+        } else {
+            control.remove::<InteractionDisabled>();
+        }
+        let mut node = accesskit::Node::new(accesskit::Role::ComboBox);
+        node.set_value(text.clone());
+        control.insert((
+            control_classes(&tags, "select"),
+            control_focus(&tags, node, &name),
+            RuntimeUiControl {
+                kind: ControlKind::Select,
+                label: name,
+                text: text.clone(),
+            },
+            SelectShown { label, text },
+        ));
     }
 }
 
-fn close_on_backdrop(
-    mut press: On<PointerPress>,
-    mut commands: Commands,
-    popups: Query<(Entity, &SelectPopup)>,
-) {
-    press.propagate(false);
-    for (entity, popup) in &popups {
-        commands.entity(popup.backdrop).try_despawn();
-        commands.entity(entity).try_despawn();
-    }
+/// Draw the label and the chevron. Returns the label. A box around the label
+/// cuts a value longer than the select; a node does not clip its own text.
+fn draw_parts(commands: &mut Commands, select: Entity) -> Entity {
+    let clip = commands
+        .spawn((
+            Node {
+                min_width: px(0),
+                flex_shrink: 1.0,
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            Pickable::IGNORE,
+            ChildOf(select),
+        ))
+        .id();
+    let label = commands
+        .spawn((
+            Node {
+                flex_shrink: 0.0,
+                ..default()
+            },
+            ClassList::new("select-label"),
+            Pickable::IGNORE,
+            ChildOf(clip),
+        ))
+        .id();
+    // Two borders of a turned square; the surface fonts have no arrow glyph.
+    commands.spawn((
+        Node {
+            width: px(9),
+            height: px(9),
+            flex_shrink: 0.0,
+            margin: UiRect::horizontal(px(4)),
+            border: UiRect {
+                right: px(2),
+                bottom: px(2),
+                ..default()
+            },
+            ..default()
+        },
+        UiTransform::from_rotation(Rot2::degrees(45.0)),
+        BorderColor::all(Color::WHITE),
+        ClassList::new("select-chevron"),
+        Pickable::IGNORE,
+        ChildOf(select),
+    ));
+    label
 }
 
-/// Escape, or a select that is gone or hidden, closes its list.
-fn close_select_popups(
+/// Open and close the list as the select, its popup and its options ask.
+fn drive_select(
+    mut event: On<MenuEvent>,
     mut commands: Commands,
-    keys: Option<Res<ButtonInput<KeyCode>>>,
-    popups: Query<(Entity, &SelectPopup)>,
-    selects: Query<&InheritedVisibility, With<RuntimeUiHtmlSelect>>,
+    selects: Query<&Tags, With<RuntimeUiHtmlSelect>>,
+    mut host: PopupHost,
+    roots: Query<(Entity, &RuntimeUiSurface)>,
+    parents: Query<&ChildOf>,
+    sources: SurfaceRows,
 ) {
-    let escape = keys.is_some_and(|keys| keys.just_pressed(KeyCode::Escape));
-    for (entity, popup) in &popups {
-        let shown = selects
-            .get(popup.select)
-            .is_ok_and(|visibility| visibility.get());
-        if escape || !shown {
-            commands.entity(popup.backdrop).try_despawn();
-            commands.entity(entity).try_despawn();
+    let select = event.source;
+    let Ok(tags) = selects.get(select) else {
+        return;
+    };
+    event.propagate(false);
+    let Some(popup) = host.drive(select, event.action, "select-popup") else {
+        return;
+    };
+    let popup = commands.spawn(popup).id();
+    // The list is at least as wide as the field.
+    commands
+        .entity(popup)
+        .entry::<Node>()
+        .and_modify(|mut node| node.min_width = percent(100));
+    let value = stored_value(tags, &sources.forms).map(str::to_owned);
+    for row in popup_rows(select, tags, &roots, &parents, &sources) {
+        let classes = match (row.enabled, value.as_deref() == Some(&row.key)) {
+            (true, false) => "select-option",
+            (true, true) => "select-option selected",
+            (false, _) => "select-option disabled",
+        };
+        let key = row.key.clone();
+        let enabled = row.enabled;
+        let mut item = spawn_item(&mut commands, popup, row, classes, "select-option-label");
+        if enabled {
+            item.observe(move |_: On<Activate>, mut writer: FieldWriter| {
+                writer.store(select, &key);
+                writer.report(select, "key", HookValue::str(key.clone()));
+            });
         }
     }
 }
@@ -395,19 +219,16 @@ fn close_select_popups(
 mod tests {
     use super::*;
 
-    fn row(key: &str, label: &str) -> ExposureValue {
-        ExposureValue::Map(vec![
-            ("key".to_owned(), ExposureValue::Text(key.to_owned())),
-            ("label".to_owned(), ExposureValue::Text(label.to_owned())),
-        ])
-    }
-
     #[test]
     fn a_select_shows_the_label_of_its_stored_key() {
+        let row = |key: &str, label: &str| MenuRow {
+            key: key.to_owned(),
+            label: label.to_owned(),
+            enabled: true,
+        };
         let rows = [row("a", "Block A"), row("b", "Block B")];
-        let options = options(Some(&rows));
-        assert_eq!(chosen_label(&options, Some("b")), Some("Block B"));
-        assert_eq!(chosen_label(&options, Some("gone")), None);
-        assert_eq!(chosen_label(&options, None), None);
+        assert_eq!(chosen_label(&rows, Some("b")).as_deref(), Some("Block B"));
+        assert_eq!(chosen_label(&rows, Some("gone")), None);
+        assert_eq!(chosen_label(&rows, None), None);
     }
 }

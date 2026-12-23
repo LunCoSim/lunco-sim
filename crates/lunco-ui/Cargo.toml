@@ -41,6 +41,7 @@ lunco-exposure-core = { path = "../lunco-exposure-core" }
 # JSON loader or a path-specific manifest convention.
 lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-readiness = { path = "../lunco-readiness" }
+lunco-input-core = { path = "../lunco-input-core" }
 lunco-interaction-core = { path = "../lunco-interaction-core" }
 lunco-render = { path = "../lunco-render" }
 lunco-status-core = { path = "../lunco-status-core" }

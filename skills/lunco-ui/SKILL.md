@@ -1149,6 +1149,8 @@ dispatches through the transport-free reflected command core. Menu labels read
 `ActiveInputBindings::label` so remapping and Twin overrides remain visible.
 Twin bindings displace conflicting global chords in the effective snapshot only;
 Recent Events reports the winner and displaced identity when conflicts change.
+The panel itself is HTML; `scenes/tests/settings_panels/runner.usda` covers
+editing, conflicts, saving and keyboard use of it and of Twin settings.
 Use `InspectInputBindings` plus native injected key events in authored behavior
 trees to verify override, rejection, notification and restoration. Run
 `scripts/api/test_command_keybindings.py --port <owned-free-port>` and inspect

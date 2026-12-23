@@ -138,7 +138,7 @@ simulation. Choose the owner by what the value is:
 | State | Owner | API |
 |---|---|---|
 | Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
-| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source; `<checkbox>` for on/off and `<slider>` for a number in a range; `<number>` for an exact number with a unit, `<vector>` for two to four of them, `<color>` for a colour |
+| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source; `<checkbox>` for on/off and `<slider>` for a number in a range; `<number>` for an exact number with a unit, `<vector>` for two to four of them, `<color>` for a colour, `<shortcut>` to record a key |
 | A list of commands behind one button | Twin data source | `<menu tag:ui_source="id" tag:ui_action="id">`; the action carries the row's `key` |
 | Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
 | Nodes and wires the user arranges and connects | Twin data sources; the Twin answers every edit by publishing again | `diagrams` + `<diagram tag:ui_diagram="id">`, `InspectRuntimeUiDiagrams` |
@@ -418,6 +418,7 @@ port names with `ListPorts`; a wrong name raises
 `runtime-ui-binding-source-missing`.
 
 Only bindings with `"css": true` also project `--ui-<property-name>` into CSS.
+For a list of unlike rows, declare `template_field` and `row_templates`.
 For collection rows, explicitly list presentation fields in the collection's
 `css` array. Each row publishes its own `--ui-<field-name>` custom properties.
 Use these in Flair for dynamic layout, including collapsed details and hidden

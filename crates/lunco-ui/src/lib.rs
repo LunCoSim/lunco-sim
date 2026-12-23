@@ -52,6 +52,8 @@ mod popup;
 mod rows;
 mod scroll;
 mod select;
+mod shortcut;
+pub use shortcut::RuntimeUiShortcutRecording;
 mod slider;
 mod style;
 mod surface;
@@ -215,7 +217,6 @@ impl Plugin for RuntimeUiPlugin {
                 ));
             });
         accessibility::install(app);
-        select::install(app);
         choice::install(app);
         controls::install(app);
         ui_probe::install(app);
@@ -229,6 +230,8 @@ impl Plugin for RuntimeUiPlugin {
             .add_observer(set_runtime_hud_visibility)
             .add_observer(set_all_runtime_hud_visibility)
             .add_observer(dispatch_runtime_ui_press)
+            .add_observer(text_input_key)
+            .add_observer(leave_text_input)
             .init_resource::<RuntimeSurfaceLayouts>()
             .init_resource::<RuntimeUiRenderState>()
             .init_resource::<RuntimeUiPresentationGeneration>()
@@ -362,6 +365,7 @@ impl Plugin for RuntimeUiPlugin {
                         .before(bevy::ui::UiSystems::Content),
                     update_runtime_ui_recording_contract
                         .after(apply_runtime_ui_placement_after_style),
+                    scroll_runtime_ui_focus_into_view.after(bevy::ui::UiSystems::PostLayout),
                     scroll_runtime_ui_new_collection_rows_into_view
                         .after(bevy::ui::UiSystems::PostLayout)
                         .after(sync_runtime_ui_collection_scroll_areas),

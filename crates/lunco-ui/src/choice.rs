@@ -17,12 +17,16 @@
 //! shown while the source has no rows.
 
 use super::controls::FieldWriter;
-use super::select::{RuntimeUiSelectOption, options};
+use super::menu::menu_rows;
 use super::*;
 use bevy::picking::events::PointerPress;
 
 #[derive(Component)]
 pub(super) struct RuntimeUiHtmlChoice;
+
+/// One option of a choice.
+#[derive(Component)]
+pub(super) struct RuntimeUiChoiceOption;
 
 /// What a choice draws: its rows, the stored key and the empty text.
 #[derive(Clone, PartialEq)]
@@ -66,14 +70,17 @@ fn choice_view(
     sources: &SurfaceRows,
     namespace: &str,
 ) -> ChoiceView {
-    let rows = options(
+    let rows = menu_rows(
         tags.get("ui_source")
             .and_then(|source| sources.get(namespace, source)),
-    );
+    )
+    .into_iter()
+    .map(|row| (row.key, row.label))
+    .collect();
     let value = tags
         .get("ui_form")
         .zip(tags.get("ui_field"))
-        .and_then(|(form, field)| sources.forms.forms.get(form)?.values.get(field))
+        .and_then(|(form, field)| sources.forms.form(form)?.values.get(field))
         .cloned();
     let empty = tags
         .get("ui_empty")
@@ -158,7 +165,7 @@ fn spawn_option(
             },
             ClassList::new(classes),
             Pickable::default(),
-            RuntimeUiSelectOption,
+            RuntimeUiChoiceOption,
             ChildOf(choice),
         ))
         .with_child((

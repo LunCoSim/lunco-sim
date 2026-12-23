@@ -632,6 +632,10 @@ The stable runtime contract uses a deliberately small HUI vocabulary:
 </template>
 ```
 
+Give every bound `<property>` a non-empty default (`—` for a text that starts
+absent): HUI does not register an empty one, so its binding never applies. A
+`tag:` value takes a property only as the whole value, `tag:x="{label}"`.
+
 Use `<template>`, `<property>`, `<node>`, `<text>`, and `<button>` with stable
 `id` values, property interpolation (`{title}`), and `on_press` callbacks. A
 button's visible caption must be a nested `<text>` node; raw text directly under
@@ -701,6 +705,16 @@ are removed when the owner Twin closes or another Twin takes ownership. This
 keeps application code, Rhai policy, and HTML templates on the same generic
 data path without giving scripts direct resource access.
 
+A list of unlike rows names a `template_field` and its `row_templates`; a row
+whose field has another value uses `template`. A row whose template changes is
+replaced, the others stay:
+
+```json
+{ "source": "settings", "container": "rows", "key": "key",
+  "template": "ui/text_row.html", "template_field": "kind",
+  "row_templates": { "group": "ui/group_row.html", "flag": "ui/flag_row.html" } }
+```
+
 ### Native searchable dropdowns
 
 Declare a dropdown on a surface or workspace page with a unique `id`, a
@@ -728,9 +742,40 @@ with `SetRuntimeUiFormValues`; until then inputs do not attach and a choice is
 not stored: a `form-missing` diagnostic names the surface, form and field, and
 publishing the form withdraws it. Choosing a row stores its key as the form
 value and, with `tag:ui_action`, emits that action with the select's tags, `key`
-and the form's fields. The list is drawn with retained nodes and styled by the
-surface's stylesheet through `select`, `select-label`, `select-chevron`,
-`select-popup`, `select-option` and `selected`.
+and the form's fields. The list opens and takes keys as a `<menu>` does, starting
+on its first row, and a row with `disabled` set to `true` cannot be chosen. It
+is drawn with retained nodes and styled by the surface's stylesheet through
+`select`, `select-label`, `select-chevron`, `select-popup`, `select-option`,
+`select-option-label`, `selected`, `focused` and `disabled`.
+
+### Text fields and application forms
+
+An `<input type="text">` with `tag:ui_action` emits that action with its text as
+`value` on Enter or when it loses the keyboard, if the text changed. Escape
+restores the text last reported. Without `ui_action` the form follows every
+keystroke and nothing is emitted.
+
+A Twin publishes its forms with `SetRuntimeUiFormValues`. An engine panel's form
+belongs to the application: its Rust owner publishes the fields with
+`RuntimeUiForms::publish_application`, reads them with `application_value` and
+drops them with `retain_application_fields`. It exists without a Twin, survives a
+Twin change, and the command refuses to write it, so a Twin cannot change what an
+engine panel is about to save.
+
+### Recording a key
+
+```html
+<shortcut tag:ui_form="keys" tag:ui_field="chord" tag:ui_label="Record shortcut"
+          tag:ui_action="keys.recorded" />
+```
+
+A press, Enter or Space starts recording and the button shows `tag:ui_prompt`.
+The next key with its held modifiers is stored as text such as `Ctrl+Shift+P` and
+emitted as `value`. `tag:ui_keys="single"` records one physical key, a modifier
+included. Escape, losing the keyboard or hiding the panel cancels. While it
+records, the key reaches neither egui, the scene nor the command shortcuts, which
+check `RuntimeUiShortcutRecording`. Classes: `shortcut`, `recording` and
+`shortcut-label`; style both states.
 
 `<choice>` takes the same tags and rows but draws every option inline, so the
 current one is always visible: a segmented control, or an on/off toggle over a
@@ -820,6 +865,8 @@ negative cases.
   field says why, and the field has the class `invalid`. A colour code that is no
   colour is marked in the same way. The stored value has to match the element,
   or the field raises `control-invalid`.
+- **`ui_whole="true"`** takes only whole numbers, up to 2^53 - 1, the largest `f64`
+  holds exactly. Edit larger ones, such as entity ids, as text.
 - **`ui_axes`** names the parts of a vector; it is `X Y Z` by default. A vector with
   `ui_axes="R G B"` on a colour's field edits its exact components.
 - **Colours** are linear, as USD stores them. The picker rounds to six decimals,
@@ -1804,7 +1851,8 @@ surface ancestry, visibility and disabled state at delivery. Reparenting outside
 an interactive surface or removing callbacks retires the menu entry, native node
 and tab stop. Authored `tag:ui_tab_index` is preserved when a control is enabled
 again; omitted button and input indices use the shared zero-order navigation
-group. Every input is a tab stop, because pointer focus only lands on one.
+group. Every input is a tab stop, because pointer focus only lands on one. A
+control reached with the keyboard is scrolled into view.
 
 UI tests address these controls by element id or label: `InspectRuntimeUiNodes`
 lists roles, labels, visible text, rectangles and layout faults, and
