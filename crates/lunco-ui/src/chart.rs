@@ -107,6 +107,8 @@ pub(super) struct ChartParts {
     /// The last data of the zoomed span of each series, shown until the feed
     /// has read the present span.
     zoomed: HashMap<(String, String), ChartSeries>,
+    /// The value axis while the chart follows its newest samples.
+    value_axis: lunco_viz_core::SteadyRange,
 }
 
 /// What a chart currently shows, for `InspectRuntimeUiCharts`.
@@ -417,6 +419,7 @@ fn attach_charts(
                 material,
                 built_for: None,
                 zoomed: HashMap::new(),
+                value_axis: default(),
             },
             ChartView::default(),
         ));
@@ -500,10 +503,12 @@ pub(super) fn with_unit(value: f64, unit: Option<&str>) -> String {
 }
 
 /// Vertical limits: authored ones, else the visible data and reference with a
-/// margin; a flat line gets a band around its value.
+/// margin; a flat line gets a band around its value. `steady` widens the data
+/// limits to a range that holds still while the chart follows its samples.
 fn axis_range(
     chart: &RuntimeUiChartDefinition,
     values: impl Iterator<Item = f64>,
+    steady: impl FnOnce([f64; 2]) -> Option<[f64; 2]>,
 ) -> Option<(f64, f64)> {
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
@@ -513,6 +518,9 @@ fn axis_range(
     }
     if !low.is_finite() {
         return chart.y_min.zip(chart.y_max);
+    }
+    if let Some([steady_low, steady_high]) = steady([low, high]) {
+        (low, high) = (steady_low, steady_high);
     }
     if high - low < f64::EPSILON * high.abs().max(1.0) {
         let band = (high.abs() * 0.1).max(1.0);
@@ -704,6 +712,13 @@ fn draw_charts(
                 .iter()
                 .flat_map(|line| visible_values(line, start, end))
                 .filter(|value| value.is_finite()),
+            |limits| {
+                if zoom.is_some() {
+                    return None;
+                }
+                let filling = history.is_some_and(|(first, latest)| latest - first < window);
+                parts.value_axis.update(limits, filling)
+            },
         );
 
         let mut uniform = ChartUniform::default();
@@ -1027,13 +1042,13 @@ mod tests {
     fn axis_range_includes_the_reference_and_widens_a_flat_line() {
         let mut definition =
             chart(r#"{"id":"c","window_s":10,"series":[{"prim":"/A","signal":"v","label":"V"}]}"#);
-        let (low, high) = axis_range(&definition, [2.0, 2.0].into_iter()).unwrap();
+        let (low, high) = axis_range(&definition, [2.0, 2.0].into_iter(), |_| None).unwrap();
         assert!(low < 2.0 && high > 2.0);
         definition.reference = Some(RuntimeUiChartReference {
             value: 10.0,
             label: "max".into(),
         });
-        let (_, high) = axis_range(&definition, [0.0, 1.0].into_iter()).unwrap();
+        let (_, high) = axis_range(&definition, [0.0, 1.0].into_iter(), |_| None).unwrap();
         assert!(high > 10.0);
         assert_eq!(format_value(0.012345), "0.0123");
         assert_eq!(format_value(1234.6), "1235");

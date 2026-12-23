@@ -11404,6 +11404,7 @@ dependencies = [
  "lunco-theme",
  "lunco-twin",
  "lunco-viewport-core",
+ "lunco-viz-core",
  "lunco-workbench-core",
  "lunco-workbench-state",
  "lunco-workbench-widgets",

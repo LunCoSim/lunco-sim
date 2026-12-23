@@ -299,7 +299,8 @@ explicit when historical bench results accompany a different live scene. Read ba
 inspect the image before recording; labels never convert units or samples.
 Use `follow_latest=true` to scroll with new samples while keeping the current
 horizontal window. `time_window_s=5` sets an initial five-second span; subsequent
-user zoom is retained, and zero uses the current span. Turning follow off
+user zoom is retained, and zero uses the current span. While following, the value
+axis holds round limits and moves only when a value leaves them. Turning follow off
 restores fit-all. These are viewing controls, independent of telemetry retention.
 For clean Modelica and connection diagrams, dispatch
 `ConfigureDiagramPresentation {show_controls:false,use_authored_colors:true,show_hover_values:false}`.

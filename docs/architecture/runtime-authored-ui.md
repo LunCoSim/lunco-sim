@@ -850,7 +850,13 @@ series without one take the first four of those in order, then the theme's plot
 colours. `reference` draws a dashed horizontal line. `markers` names telemetry events
 (`emit(...)` in Rhai) that are drawn as vertical lines at their simulation time.
 `y_min`/`y_max` fix axis limits; omitted ones follow the visible data and the
-reference. A surface with a workspace declares no charts.
+reference. A chart that follows its newest samples holds the value axis still
+while the data moves inside it: the limits are round, grow with headroom when a
+value leaves them, and are fitted again when the data needs less than a quarter
+of them. Until the samples span the window, the axis covers at least 0.1 % of
+the values' magnitude, so a tiny drift does not look like a cliff.
+`lunco_viz_core::SteadyRange` owns this rule for HTML charts and for native
+plots with `follow_latest`. A surface with a workspace declares no charts.
 
 Three options let the user work with a chart. The first two need an
 `interactive` surface:

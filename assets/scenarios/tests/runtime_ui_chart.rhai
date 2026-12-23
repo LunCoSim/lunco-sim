@@ -7,7 +7,8 @@
 // two probes on one chart. Negative cases: a series in a different unit is not
 // drawn and raises `value-dropped`; a series of an unrecorded signal raises
 // `binding-source-missing`. A valid series must never be reported missing,
-// not even before physics records its first sample. Each plot must grow with the window, and the frame
+// not even before physics records its first sample. While the first samples fill
+// a chart its value axis moves for few of them. Each plot must grow with the window, and the frame
 // time with six live charts is reported. The board's title is a script-owned
 // screen value, its only producer. Screenshots go to target/scene-tests/.
 // The window World serves the surface, so its reads and commands answer on a
@@ -42,7 +43,21 @@ fn charts() {
         for chart in result.data.charts { out[chart.chart] = chart; }
     }
     this.last_charts = out;
+    if out.speed != () { this.watch_axis(out.speed); }
     out
+}
+
+// Counts how often the speed chart shows a new value and how often its value
+// axis moves for it.
+fn watch_axis(speed) {
+    let last = speed.series[0].last;
+    if last == () || last == this.speed_value { return; }
+    this.speed_value = last;
+    this.new_values += 1;
+    if speed.range != this.speed_range {
+        this.speed_range = speed.range;
+        this.axis_moves += 1;
+    }
 }
 
 fn ui_finding(code, text) {
@@ -64,6 +79,10 @@ fn on_start(me, ctx) {
     this.small_plot = ();
     this.all = ();
     this.last_charts = ();
+    this.speed_value = ();
+    this.speed_range = ();
+    this.new_values = 0;
+    this.axis_moves = 0;
     this.window_size = ();
     this.resized = false;
     this.done = false;
@@ -154,6 +173,8 @@ fn on_tick(me, ctx) {
         if all == () { return; }
         let large = all.height.plot_size;
         let small = this.small_plot;
+        this.checks.push(t_true(this.new_values >= 8 && this.axis_moves * 2 < this.new_values,
+            "the value axis holds still while a rising speed fills the chart: " + this.axis_moves + " moves for " + this.new_values + " new values"));
         this.checks.push(t_true(small != () && large != () && large[0] > small[0] * 1.3 && large[1] > small[1] * 1.3,
             "the plot grows with the window: " + small + " -> " + large));
         this.next("large-shot");

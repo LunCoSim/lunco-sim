@@ -1055,6 +1055,18 @@ impl LinePlot {
                 }))
             });
         let egui_ctx = ctx.ui.ctx().clone();
+        if style.follow_latest && style.x_signal.is_none() {
+            plot = crate::multi_series_plot::steady_value_axis(
+                plot,
+                &egui_ctx,
+                egui::Id::new(("line_plot", config.id.raw())),
+                crate::multi_series_plot::joined_bounds(
+                    series_to_plot.iter().map(|(series, _, _)| series.2),
+                ),
+                shared_time.map(|axis| axis.span_s).or(endpoints),
+                style.time_window_s,
+            );
+        }
         let response = crate::multi_series_plot::with_plot_text(ctx.ui, style.text_size, |ui| {
             plot.show(ui, |plot_ui| {
                 for (series, label, color) in &mut series_to_plot {
