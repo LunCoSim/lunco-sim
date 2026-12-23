@@ -2,7 +2,8 @@
 //! signal, and the application's signal reader publishes it decimated.
 //!
 //! A runtime UI chart declares series (prim path and signal path) and a time
-//! window in its manifest. It cannot read the signal registry, so it records
+//! window in its manifest, and a guided HUD card gets them from its script.
+//! Neither can read the signal registry, so each consumer records
 //! one [`ChartSeriesRequest`] per series in [`ChartFeeds`]. The feeder resolves
 //! the prim in the active scene, takes the signal's history off the UI thread,
 //! keeps the requested [`ChartSpan`] and reduces it to at most
@@ -74,6 +75,9 @@ pub struct ChartSeries {
 /// Requested chart series, their published data and the ones that are missing.
 #[derive(Resource, Debug, Default)]
 pub struct ChartFeeds {
+    /// What each consumer asks for; `requests` and `marker_names` are the
+    /// union.
+    asked: BTreeMap<&'static str, (BTreeSet<ChartSeriesRequest>, BTreeSet<String>)>,
     requests: BTreeSet<ChartSeriesRequest>,
     /// Requested marker event names.
     marker_names: BTreeSet<String>,
@@ -89,12 +93,17 @@ pub struct ChartFeeds {
 }
 
 impl ChartFeeds {
-    /// Replace the requests. Returns whether they changed.
+    /// Replace the requests of one `consumer`; the others keep theirs. Returns
+    /// whether the requests of all consumers together changed.
     pub fn set_requests(
         &mut self,
+        consumer: &'static str,
         requests: BTreeSet<ChartSeriesRequest>,
         marker_names: BTreeSet<String>,
     ) -> bool {
+        self.asked.insert(consumer, (requests, marker_names));
+        let requests: BTreeSet<_> = self.asked.values().flat_map(|a| &a.0).cloned().collect();
+        let marker_names: BTreeSet<_> = self.asked.values().flat_map(|a| &a.1).cloned().collect();
         if self.requests == requests && self.marker_names == marker_names {
             return false;
         }
@@ -106,6 +115,12 @@ impl ChartFeeds {
         self.revision = self.revision.wrapping_add(1);
         self.data_revision = self.data_revision.wrapping_add(1);
         true
+    }
+
+    /// The requests of one `consumer`.
+    pub fn requests_of(&self, consumer: &str) -> &BTreeSet<ChartSeriesRequest> {
+        static NONE: BTreeSet<ChartSeriesRequest> = BTreeSet::new();
+        self.asked.get(consumer).map_or(&NONE, |asked| &asked.0)
     }
 
     pub fn requests(&self) -> &BTreeSet<ChartSeriesRequest> {
@@ -267,7 +282,11 @@ mod tests {
     #[test]
     fn markers_are_kept_only_when_requested_and_bounded() {
         let mut feeds = ChartFeeds::default();
-        feeds.set_requests(BTreeSet::new(), BTreeSet::from(["IRRIGATE".to_owned()]));
+        feeds.set_requests(
+            "a",
+            BTreeSet::new(),
+            BTreeSet::from(["IRRIGATE".to_owned()]),
+        );
         feeds.record_marker("OTHER", 1.0);
         for i in 0..(CHART_MAX_MARKERS + 3) {
             feeds.record_marker("IRRIGATE", i as f64);
@@ -275,5 +294,20 @@ mod tests {
         assert!(!feeds.markers.contains_key("OTHER"));
         assert_eq!(feeds.markers["IRRIGATE"].len(), CHART_MAX_MARKERS);
         assert_eq!(feeds.markers["IRRIGATE"][0], 3.0);
+    }
+
+    #[test]
+    fn one_consumer_does_not_withdraw_the_requests_of_another() {
+        let request = |signal: &str| ChartSeriesRequest {
+            prim: "/A".into(),
+            signal: signal.into(),
+            span: ChartSpan::new(10.0, None),
+        };
+        let mut feeds = ChartFeeds::default();
+        assert!(feeds.set_requests("a", [request("x"), request("y")].into(), BTreeSet::new()));
+        assert!(feeds.set_requests("b", [request("y"), request("z")].into(), BTreeSet::new()));
+        assert!(feeds.set_requests("a", BTreeSet::new(), BTreeSet::new()));
+        assert_eq!(*feeds.requests(), [request("y"), request("z")].into());
+        assert!(!feeds.set_requests("c", [request("z")].into(), BTreeSet::new()));
     }
 }

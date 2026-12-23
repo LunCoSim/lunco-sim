@@ -1,0 +1,5 @@
+name = "guided_hud_signals"
+version = "0.1.0"
+
+[usd]
+default_scene = "runner.usda"

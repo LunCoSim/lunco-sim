@@ -662,6 +662,12 @@ share a scene card by supplying the same explicit `hud` id, for example
 `guided_hud_actions("mission-controls", tool, hook, actions)`. The Twin is part
 of the identity; never choose a card by last writer, hook name, or label.
 
+A lesson or mission that needs one live value shows it on this card with
+`guided_hud_signals(list)`: small charts with a threshold line, or gauges, bound
+by prim path and signal name. Do not draw them from Rhai or format numbers into
+`hint`. For a dashboard, declare `<chart>` elements in a Twin surface. Fields
+and limits: `docs/architecture/runtime-authored-ui.md`.
+
 `GuidedHudVisibility` supplies the host default (View in LunCoSim).
 `hud_perspectives(ids)` or `hud_perspectives(hud, ids)` declares a per-card
 allowlist; `[]` explicitly allows all. Unknown ids reject atomically. Scope

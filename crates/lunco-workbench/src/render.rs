@@ -2027,6 +2027,7 @@ pub(crate) fn render_status_bar_inner(
                                 width: sparkline_width,
                                 height: 18.0,
                                 reference_y: Some(16.67),
+                                reference_color: None,
                                 line_color: None,
                             },
                         );

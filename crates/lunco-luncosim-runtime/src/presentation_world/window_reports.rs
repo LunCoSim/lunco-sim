@@ -6,8 +6,8 @@
 //! order: the [`SceneViewRecords`] that answer `InspectSceneViewObject`, a
 //! replica of [`SelectedEntities`] by stable identity, the user's
 //! [`InputBindingsSettings`], the port readouts and
-//! chart series the runtime UI asks for, the diagnostics of the runtime UI and
-//! the camera rigs, the
+//! chart series the runtime UI and the guided HUD ask for, the diagnostics of
+//! both and of the camera rigs, the
 //! first presentation fault of the scene, the Twin setting keys it declares, and the events scripts wait on: scene
 //! pointer contexts and viewport image measurements.
 //! [`mirror_requested_data`] carries back what the simulation could read.
@@ -29,8 +29,8 @@ use lunco_core::{
 };
 use lunco_core_runtime::{SimulationProgress, SimulationProgressKey, SimulationProgressOwner};
 use lunco_exposure_core::{
-    ChartFeeds, ChartSeriesRequest, PortReadoutRequest, PortReadouts,
-    RUNTIME_UI_DIAGNOSTIC_PRODUCER,
+    ChartFeeds, ChartSeriesRequest, GUIDED_HUD_DIAGNOSTIC_PRODUCER, PortReadoutRequest,
+    PortReadouts, RUNTIME_UI_DIAGNOSTIC_PRODUCER,
 };
 use lunco_input_core::InputBindingsSettings;
 use lunco_interaction_core::{SceneViewRecord, SceneViewRecords};
@@ -345,7 +345,7 @@ fn report_chart_requests(
     reports.send(move |world| {
         world
             .get_resource_or_init::<ChartFeeds>()
-            .set_requests(requests, markers);
+            .set_requests("window", requests, markers);
     });
 }
 
@@ -374,8 +374,12 @@ fn report_window_findings(
 }
 
 fn window_producers() -> impl Iterator<Item = &'static str> {
-    std::iter::once(RUNTIME_UI_DIAGNOSTIC_PRODUCER)
-        .chain(CAMERA_RIG_DIAGNOSTIC_PRODUCERS.iter().copied())
+    [
+        RUNTIME_UI_DIAGNOSTIC_PRODUCER,
+        GUIDED_HUD_DIAGNOSTIC_PRODUCER,
+    ]
+    .into_iter()
+    .chain(CAMERA_RIG_DIAGNOSTIC_PRODUCERS.iter().copied())
 }
 
 /// Send the window the port readouts it asked for that have no source, and the

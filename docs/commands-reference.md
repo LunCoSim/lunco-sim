@@ -130,7 +130,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
 - [`lunco-workbench-core`](#lunco-workbench-core) (18 commands)
 - [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (7 commands)
-- [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (14 commands)
+- [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (15 commands)
 - [`lunco-workbench-help-ui`](#lunco-workbench-help-ui) (1 command)
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
 - [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
@@ -5570,6 +5570,21 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `hud` | `String` |  Scene card id. Omitted/empty uses the calling script's own card. |
 | `perspectives` | `Vec < String >` |  Registered workbench perspective ids allowed to display this card. |
+
+#### `SetGuidedHudSignals`
+
+ Show recorded signals on the HUD card as small time charts or gauges, up to
+ six. The set replaces the previous one; an empty `signals` list clears it.
+ An invalid entry rejects the whole set. A signal that nothing records shows
+ the reason on the card and raises a `guided-hud` diagnostic. Rhai:
+ `guided_hud_signals(list)`.
+
+- *defined in:* `crates/lunco-workbench-guided-ui/src/hud.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `hud` | `String` |  Scene card id. Omitted/empty uses the calling script's own card. |
+| `signals` | `Vec < GuidedHudSignal >` |  Signals in display order. |
 
 #### `SetHint`
 

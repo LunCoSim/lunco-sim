@@ -171,6 +171,7 @@ impl Plugin for LunCoSimRuntimePlugin {
                 "SetObjectives",
                 "SetGuidedHudActions",
                 "SetGuidedHudPerspectives",
+                "SetGuidedHudSignals",
                 "Spotlight",
                 "ClearSpotlight",
                 "FocusPanel",

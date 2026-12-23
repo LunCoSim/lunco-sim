@@ -10,6 +10,9 @@ pub use exposure::{
 /// The `RuntimeDiagnostics` producer of the runtime UI, which finds its faults
 /// in the World that draws it.
 pub const RUNTIME_UI_DIAGNOSTIC_PRODUCER: &str = "runtime-ui";
+/// The `RuntimeDiagnostics` producer of the guided HUD, which also runs only in
+/// the World that draws it.
+pub const GUIDED_HUD_DIAGNOSTIC_PRODUCER: &str = "guided-hud";
 
 pub mod port_readout;
 pub use port_readout::{PortReadoutRequest, PortReadouts};

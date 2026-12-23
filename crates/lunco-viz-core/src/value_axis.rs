@@ -1,4 +1,4 @@
-//! The value axis of a chart that follows its newest samples.
+//! The value axis of a chart, and the text of its values and time span.
 
 /// While the time window fills, the smallest axis span as a part of the
 /// values' magnitude: a drift of 0.01 on 2000 is not drawn as a cliff.
@@ -71,6 +71,82 @@ fn round_out(low: f64, high: f64) -> Option<[f64; 2]> {
     (range[0].is_finite() && range[1].is_finite() && range[0] < range[1]).then_some(range)
 }
 
+/// Vertical limits of a chart: `fixed` ones, else the visible `values` and the
+/// reference with a margin; a flat line gets a band around its value. `steady`
+/// widens the data limits to a range that holds still while the chart follows
+/// its samples.
+pub fn axis_range(
+    values: impl Iterator<Item = f64>,
+    reference: Option<f64>,
+    fixed: [Option<f64>; 2],
+    steady: impl FnOnce([f64; 2]) -> Option<[f64; 2]>,
+) -> Option<(f64, f64)> {
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for value in values.chain(reference) {
+        low = low.min(value);
+        high = high.max(value);
+    }
+    if !low.is_finite() {
+        return fixed[0].zip(fixed[1]);
+    }
+    if let Some([steady_low, steady_high]) = steady([low, high]) {
+        (low, high) = (steady_low, steady_high);
+    }
+    if high - low < f64::EPSILON * high.abs().max(1.0) {
+        let band = (high.abs() * 0.1).max(1.0);
+        low -= band;
+        high += band;
+    } else {
+        let margin = (high - low) * 0.08;
+        low -= margin;
+        high += margin;
+    }
+    let low = fixed[0].unwrap_or(low);
+    let high = fixed[1].unwrap_or(high);
+    (low < high).then_some((low, high))
+}
+
+/// Three significant figures, without a trailing exponent for ordinary values.
+pub fn format_value(value: f64) -> String {
+    let magnitude = value.abs();
+    if magnitude == 0.0 {
+        return "0".to_owned();
+    }
+    if !(1e-3..1e6).contains(&magnitude) {
+        return format!("{value:.2e}");
+    }
+    let decimals = (2 - magnitude.log10().floor() as i32).max(0) as usize;
+    format!("{value:.decimals$}")
+}
+
+/// A length of time in the unit that reads best.
+pub fn format_span(seconds: f64) -> String {
+    let trimmed = |value: f64| {
+        let text = format_value(value);
+        if text.contains('.') {
+            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            text
+        }
+    };
+    if seconds < 120.0 {
+        format!("{} s", trimmed(seconds))
+    } else if seconds < 7200.0 {
+        format!("{} min", trimmed(seconds / 60.0))
+    } else {
+        format!("{} h", trimmed(seconds / 3600.0))
+    }
+}
+
+/// The value and its unit; a dimensionless value has none.
+pub fn with_unit(value: f64, unit: Option<&str>) -> String {
+    match unit.filter(|unit| !unit.is_empty() && *unit != "1") {
+        Some(unit) => format!("{} {unit}", format_value(value)),
+        None => format_value(value),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +199,19 @@ mod tests {
         assert!(filling[1] - filling[0] > 1.0 && full[1] - full[0] < 0.05);
         axis.update([0.0, 1000.0], false);
         assert!(axis.update([0.0, 2.0], false).unwrap()[1] < 5.0);
+    }
+
+    #[test]
+    fn axis_range_includes_the_reference_and_widens_a_flat_line() {
+        let flat = [2.0, 2.0].into_iter();
+        let (low, high) = axis_range(flat, None, [None; 2], |_| None).unwrap();
+        assert!(low < 2.0 && high > 2.0);
+        let values = [0.0, 1.0].into_iter();
+        let (_, high) = axis_range(values, Some(10.0), [None; 2], |_| None).unwrap();
+        assert!(high > 10.0);
+        assert_eq!(format_value(0.012345), "0.0123");
+        assert_eq!(format_value(1234.6), "1235");
+        assert_eq!(format_span(3600.0), "60 min");
+        assert_eq!(format_span(10.0), "10 s");
     }
 }

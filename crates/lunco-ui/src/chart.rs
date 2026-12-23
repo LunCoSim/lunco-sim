@@ -35,7 +35,10 @@ use bevy::shader::ShaderRef;
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 use lunco_exposure_core::{
     CHART_MAX_POINTS, ChartFeeds, ChartSeries, ChartSeriesRequest, ChartSpan,
+    RUNTIME_UI_DIAGNOSTIC_PRODUCER,
 };
+pub(super) use lunco_viz_core::with_unit;
+use lunco_viz_core::{axis_range, format_span};
 use std::collections::BTreeSet;
 
 /// The points of all series fill a 32 KiB uniform; graphics devices guarantee
@@ -278,7 +281,7 @@ fn sync_chart_requests(
             }
             markers.extend(chart.markers.iter().cloned());
         }
-        feeds.set_requests(requests, markers);
+        feeds.set_requests(RUNTIME_UI_DIAGNOSTIC_PRODUCER, requests, markers);
     }
     if !settled && !changed {
         // Until the scene settles, keep what was known.
@@ -464,78 +467,6 @@ fn series_color(
         .unwrap_or(&theme.plot.series_invalid)
 }
 
-/// Three significant figures, without a trailing exponent for ordinary values.
-fn format_value(value: f64) -> String {
-    let magnitude = value.abs();
-    if magnitude == 0.0 {
-        return "0".to_owned();
-    }
-    if !(1e-3..1e6).contains(&magnitude) {
-        return format!("{value:.2e}");
-    }
-    let decimals = (2 - magnitude.log10().floor() as i32).max(0) as usize;
-    format!("{value:.decimals$}")
-}
-
-fn format_span(seconds: f64) -> String {
-    let trimmed = |value: f64| {
-        let text = format_value(value);
-        if text.contains('.') {
-            text.trim_end_matches('0').trim_end_matches('.').to_owned()
-        } else {
-            text
-        }
-    };
-    if seconds < 120.0 {
-        format!("{} s", trimmed(seconds))
-    } else if seconds < 7200.0 {
-        format!("{} min", trimmed(seconds / 60.0))
-    } else {
-        format!("{} h", trimmed(seconds / 3600.0))
-    }
-}
-
-pub(super) fn with_unit(value: f64, unit: Option<&str>) -> String {
-    match unit.filter(|unit| !unit.is_empty() && *unit != "1") {
-        Some(unit) => format!("{} {unit}", format_value(value)),
-        None => format_value(value),
-    }
-}
-
-/// Vertical limits: authored ones, else the visible data and reference with a
-/// margin; a flat line gets a band around its value. `steady` widens the data
-/// limits to a range that holds still while the chart follows its samples.
-fn axis_range(
-    chart: &RuntimeUiChartDefinition,
-    values: impl Iterator<Item = f64>,
-    steady: impl FnOnce([f64; 2]) -> Option<[f64; 2]>,
-) -> Option<(f64, f64)> {
-    let mut low = f64::INFINITY;
-    let mut high = f64::NEG_INFINITY;
-    for value in values.chain(chart.reference.as_ref().map(|reference| reference.value)) {
-        low = low.min(value);
-        high = high.max(value);
-    }
-    if !low.is_finite() {
-        return chart.y_min.zip(chart.y_max);
-    }
-    if let Some([steady_low, steady_high]) = steady([low, high]) {
-        (low, high) = (steady_low, steady_high);
-    }
-    if high - low < f64::EPSILON * high.abs().max(1.0) {
-        let band = (high.abs() * 0.1).max(1.0);
-        low -= band;
-        high += band;
-    } else {
-        let margin = (high - low) * 0.08;
-        low -= margin;
-        high += margin;
-    }
-    let low = chart.y_min.unwrap_or(low);
-    let high = chart.y_max.unwrap_or(high);
-    (low < high).then_some((low, high))
-}
-
 /// The values a line shows in a span; those next to it when it has none inside.
 fn visible_values(line: &[(f64, f64)], start: f64, end: f64) -> Vec<f64> {
     let inside: Vec<f64> = line
@@ -707,11 +638,12 @@ fn draw_charts(
             })
             .collect();
         let range = axis_range(
-            &chart,
             lines
                 .iter()
                 .flat_map(|line| visible_values(line, start, end))
                 .filter(|value| value.is_finite()),
+            chart.reference.as_ref().map(|reference| reference.value),
+            [chart.y_min, chart.y_max],
             |limits| {
                 if zoom.is_some() {
                     return None;
@@ -1036,23 +968,5 @@ mod tests {
         assert!(validate_charts("s", false, &[first.clone(), second.clone()]).is_ok());
         second.window_s = 5.0;
         assert!(validate_charts("s", false, &[first, second]).is_err());
-    }
-
-    #[test]
-    fn axis_range_includes_the_reference_and_widens_a_flat_line() {
-        let mut definition =
-            chart(r#"{"id":"c","window_s":10,"series":[{"prim":"/A","signal":"v","label":"V"}]}"#);
-        let (low, high) = axis_range(&definition, [2.0, 2.0].into_iter(), |_| None).unwrap();
-        assert!(low < 2.0 && high > 2.0);
-        definition.reference = Some(RuntimeUiChartReference {
-            value: 10.0,
-            label: "max".into(),
-        });
-        let (_, high) = axis_range(&definition, [0.0, 1.0].into_iter(), |_| None).unwrap();
-        assert!(high > 10.0);
-        assert_eq!(format_value(0.012345), "0.0123");
-        assert_eq!(format_value(1234.6), "1235");
-        assert_eq!(format_span(3600.0), "60 min");
-        assert_eq!(format_span(10.0), "10 s");
     }
 }

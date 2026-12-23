@@ -1819,6 +1819,28 @@ appropriate when a scenario and a callback tool update the same presentation.
 There is no tutorial classification, current-writer selection, or asset-name
 policy in the engine.
 
+`guided_hud_signals(hud, list)` shows up to six recorded signals on the card,
+each a `chart` or a `gauge`:
+
+```rhai
+guided_hud_signals("descent", [
+    #{ kind: "chart", prim: "/World/Lander", signal: "position.y", label: "Height",
+       window_s: 30.0, threshold: 5.0, threshold_label: "Landing" },
+    #{ kind: "gauge", prim: "/World/Lander", signal: "position.y", label: "Height left",
+       min: 0.0, max: 80.0 },
+]);
+```
+
+The list replaces the previous one; a signal that stays keeps its line. An
+invalid entry refuses the whole list: a gauge needs `min` and `max`, and a
+threshold must be inside them. The script gives only the binding. The card asks
+`ChartFeeds` for the history, as an HTML chart does, and takes the unit from the
+signal. `ChartFeeds` keeps the requests of each consumer apart. A signal that
+nothing records shows the reason on the card and raises a
+`guided-hud-signal-missing` finding. `InspectGuidedHud` reports what each signal
+shows. For several series on one chart, zoom or markers, use a `<chart>` in a
+Twin surface. The gate is `scenes/tests/guided_hud_signals/runner.usda`.
+
 Action sets are validated and stored with a required `ToolHookBinding`
 lease on the card's own entity. Replacing or clearing actions despawns the
 previous lease. A click is dispatched only while its lease is live and carries

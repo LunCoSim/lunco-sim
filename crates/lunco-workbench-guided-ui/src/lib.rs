@@ -9,6 +9,7 @@
 //! ```rhai
 //! hint("Press F to take control of the rover");
 //! objectives_hud([ #{ text: "Reach the flag", state: "active" } ]);
+//! guided_hud_signals([ #{ kind: "chart", prim: "/World/Rover", signal: "position.y", label: "Height" } ]);
 //! spotlight("twin_browser", "Your models live here");
 //! clear_spotlight();
 //! ```
@@ -22,10 +23,12 @@
 //! perspective scope, and callback leases; coaches retain anchored presentation.
 
 mod hud;
+mod signals;
 pub use hud::{
     GuidedHudAction, GuidedHudActionRequested, GuidedHudVisibility, InspectGuidedHud,
-    SetGuidedHudActions, SetGuidedHudPerspectives, SetHint, SetObjectives,
+    SetGuidedHudActions, SetGuidedHudPerspectives, SetGuidedHudSignals, SetHint, SetObjectives,
 };
+pub use signals::GuidedHudSignal;
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};

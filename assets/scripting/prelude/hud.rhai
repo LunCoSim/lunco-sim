@@ -97,6 +97,17 @@ fn guided_hud_actions(hud, tool, hook, actions) {
 fn clear_guided_hud_actions() { guided_hud_actions("", "", []) }
 fn clear_guided_hud_actions(hud) { guided_hud_actions(hud, "", "", []) }
 
+/// Show recorded signals on the HUD card, up to six. The list replaces the
+/// previous one. Each entry has a `kind` ("chart" or "gauge"), the `prim` path
+/// and `signal` as `ListTelemetryChannels` names them, and a `label`. Optional:
+/// `threshold` with `threshold_label`, `min` and `max` (a gauge needs both), and
+/// for a chart `window_s`, the seconds of simulation time shown (60 when omitted).
+fn guided_hud_signals(signals) { cmd("SetGuidedHudSignals", #{ signals: signals }) }
+fn guided_hud_signals(hud, signals) { cmd("SetGuidedHudSignals", #{ hud: hud, signals: signals }) }
+/// Remove the signals from the HUD card.
+fn clear_guided_hud_signals() { guided_hud_signals([]) }
+fn clear_guided_hud_signals(hud) { guided_hud_signals(hud, []) }
+
 /// Per-Twin runtime camera HUD policy. The surface is visible by default when
 /// the key is absent; projects and tutorials can opt out without a Rust field.
 fn camera_status_visible()     {

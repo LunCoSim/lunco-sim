@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 mod value_axis;
 
-pub use value_axis::SteadyRange;
+pub use value_axis::{SteadyRange, axis_range, format_span, format_value, with_unit};
 
 /// Unique identifier for one live visualization instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
