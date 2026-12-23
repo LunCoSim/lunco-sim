@@ -1337,6 +1337,7 @@ mod tests {
         WorkspaceGraphViewState {
             id: 9,
             visible: true,
+            perspective: None,
             columns: 1,
             signals: vec![WorkspaceGraphSignalState {
                 target,
