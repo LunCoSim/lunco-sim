@@ -5,7 +5,9 @@
 //! subsystem reports in-flight work (the
 //! recorder's own definition, [`lunco_capture::screenshot::scene_visual_work_pending`]),
 //! and the render world has rendered its views with every pipeline compiled,
-//! including mesh phase items whenever an active camera sees a mesh. Until then the `first_frame` item is
+//! including mesh phase items whenever an active camera sees a mesh. The active
+//! Twin's layout must be restored too: until then the workbench shows panels that
+//! are about to be replaced. Until all of that holds the `first_frame` item is
 //! pending. It is reported once per scene: later streaming does not make a
 //! frame that was already complete incomplete. While no 3D camera is active
 //! (a diagram or document perspective), no viewport is on screen and nothing
@@ -197,7 +199,9 @@ fn report_first_frame(
     contract: Res<CameraContractStatus>,
     readiness: Option<ResMut<PresentationReadiness>>,
     hooks: Res<lunco_hooks::HookRegistry>,
+    layout: lunco_workbench_state::WorkspaceRestoreProgress,
 ) {
+    const LAYOUT_WAIT: &str = "waiting for the Twin's workbench layout";
     let Some(mut readiness) = readiness else {
         return;
     };
@@ -209,10 +213,12 @@ fn report_first_frame(
         // The simulation starts the scene's clock on this.
         let wait = if loading.loading {
             Some("waiting for its preparation")
-        } else if presented.0
-            || mount.active_root().is_none()
-            || !expects_frame(&viewport, &contract)
-        {
+        } else if presented.0 || mount.active_root().is_none() {
+            None
+        } else if layout.is_pending() {
+            // The restored layout decides whether a view is shown.
+            Some(LAYOUT_WAIT)
+        } else if !expects_frame(&viewport, &contract) {
             None
         } else {
             Some("waiting for its camera")
@@ -239,6 +245,8 @@ fn report_first_frame(
             Some("the viewport has not drawn the scene's meshes yet".to_owned())
         } else if !receipt.pipelines_ready {
             Some("render pipelines are still compiling".to_owned())
+        } else if layout.is_pending() {
+            Some(LAYOUT_WAIT.to_owned())
         } else {
             None
         }

@@ -184,7 +184,7 @@ report into `lunco_readiness::presentation::PresentationReadiness`:
 | Kind | Label | Owner | Pending while |
 |---|---|---|---|
 | `ui_mount` | `runtime UI` | `lunco-ui` | the manifest is being applied, or a surface with a visible exposure is not yet mounted and laid out |
-| `first_frame` | `viewport` | `lunco-luncosim-ui` (the World that draws the window) | mesh assets are loading, a surface waits for its textures, a visual subsystem reports work on the status bus, or the window's render views have not drawn the scene's mesh items with compiled pipelines; reported once per scene. The main view stays covered until it resolves |
+| `first_frame` | `viewport` | `lunco-luncosim-ui` (the World that draws the window) | mesh assets are loading, a surface waits for its textures, a visual subsystem reports work on the status bus, the window's render views have not drawn the scene's mesh items with compiled pipelines, or the active Twin's workbench layout is not restored yet; reported once per scene. The main view stays covered until it resolves |
 | `dataset` | the dataset id | `lunco-usd-bevy-runtime-core` | a dataset the composed scene consumes is not installed |
 
 The `readiness.presentation` Rhai policy (`assets/scripting/policy/readiness.rhai`,

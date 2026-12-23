@@ -495,8 +495,8 @@ no pending stream work. Derived-map preparation is separate from simulation
 readiness; a usable viewport alone does not prove that preparation has finished.
 The main camera stays inactive behind the loading backdrop while the
 simulation prepares the scene, then renders behind it until the view's first
-complete frame (`first_frame`): terrain cover, textures and GPU pipelines are
-prepared before the backdrop lifts. Validate the first visible main-view screenshot as
+complete frame (`first_frame`): terrain cover, textures, GPU pipelines and the
+Twin's workbench layout are prepared before the backdrop lifts. Validate the first visible main-view screenshot as
 well as settled coverage, since main-world draw publication is not GPU receipt.
 Use `TerrainLodStatus.exposed_viewport_camera` for the exposed-camera milestone,
 not a nonzero tile count. The progressive-startup driver checks the first
