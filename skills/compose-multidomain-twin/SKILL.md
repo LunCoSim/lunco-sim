@@ -576,7 +576,8 @@ and connect its outputs to the models that need them; do not copy values into
 `inputs:` or poll a file from Rhai. Prepare the file with a
 [`timeseries`](../geo-assets/SKILL.md) entry, name it in
 `lunco:dataset:artifact`, and declare one `double outputs:<channel>` per channel
-used. For a sensor, set `lunco:dataset:mode = "live"` with
+used. For a map, name the `.tif`, declare one output and connect a body's
+`outputs:position_x`, `_y` and `_z`, or state a latitude and longitude. For a sensor, set `lunco:dataset:mode = "live"` with
 `lunco:dataset:maxAge` and write the values and `sample_time` with `SetPorts`.
 Connect or check `outputs:valid` wherever stale data matters. The contract is in
 [`22-domain-cosim.md`](../../docs/architecture/22-domain-cosim.md#reference-data-as-a-participant);

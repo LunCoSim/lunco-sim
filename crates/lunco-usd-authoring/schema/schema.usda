@@ -1027,21 +1027,25 @@ class "LunCoDatasetAPI" (
     customData = {
     token apiSchemaType = "singleApply"
 }
-    doc = "Reference data as a co-simulation participant. Each authored `double outputs:<name>` is published every tick and can be connected, read and recorded like the output of a model. In `replay` each output takes the channel of the same name from the time series in `lunco:dataset:artifact`, read at the simulation's UTC; without an artifact the outputs are constants and publish their authored values. In `live` each output takes the input of the same name, which a data source writes with `SetPorts` together with `inputs:sample_time`. An authored value of a channel or live output is published until the first sample; without one the output has no value until then. The prim must not also be a program, a probe or a physics rigid body."
+    doc = "Reference data as a co-simulation participant. Each authored `double outputs:<name>` is published every tick and can be connected, read and recorded like the output of a model. In `replay` each output takes the channel of the same name from the time series in `lunco:dataset:artifact`, read at the simulation's UTC; from a GeoTIFF the single output takes the first band's value at the place named by either `inputs:latitude` and `inputs:longitude` (degrees of the raster's datum) or `inputs:position_x`, `inputs:position_y` and `inputs:position_z` (the scene's site frame, m); without an artifact the outputs are constants and publish their authored values. In `live` each output takes the input of the same name, which a data source writes with `SetPorts` together with `inputs:sample_time`. An authored value of an output that is not a constant is published until the first sample; without one the output has no value until then. The prim must not also be a program, a probe or a physics rigid body."
 )
 {
     uniform token lunco:dataset:mode = "replay" (
         allowedTokens = ["replay", "live"]
-        doc = "Where the values come from: a prepared time series, or writes to the inputs."
+        doc = "Where the values come from: a prepared file, or writes to the inputs."
     )
     asset lunco:dataset:artifact (
-        doc = "The time series that `replay` reads, as prepared by a `timeseries` entry of Assets.toml. A declared artifact is a requirement of the scene, which waits until it is installed."
+        doc = "The file that `replay` reads: a time series prepared by a `timeseries` entry of Assets.toml, or a georeferenced `.tif`. A declared artifact is a requirement of the scene, which waits until it is installed."
+    )
+    uniform token lunco:dataset:filter = "bilinear" (
+        allowedTokens = ["bilinear", "nearest"]
+        doc = "How a raster is read between its pixel centres. Use `nearest` for class maps."
     )
     double lunco:dataset:maxAge = 0.0 (
         doc = "Greatest age of a sample that is still valid, s. Required in `live`. In `replay`, 0 leaves validity to the coverage and gap policy of the series."
     )
     string[] lunco:dataset:units (
-        doc = "Units of outputs that no time series describes, as `name=symbol`, e.g. `depth=m`."
+        doc = "Units of outputs that no time series describes, a raster's included, as `name=symbol`, e.g. `depth=m`."
     )
     double outputs:valid (
         doc = "1 while every output has a value for the current instant, otherwise 0. Outputs keep their last sample while it is 0."

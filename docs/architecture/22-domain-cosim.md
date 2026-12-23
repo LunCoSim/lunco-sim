@@ -1289,18 +1289,26 @@ def Scope "Thermal" (prepend apiSchemas = ["LunCoProgramAPI"])
 | Source | Authored as | Value of `outputs:<name>` |
 |---|---|---|
 | Time series | `lunco:dataset:artifact`, a prepared [`timeseries`](asset-processing.md#time-series) file | The channel `<name>` at the simulation's UTC, by its interpolation and gap policy. Every output must be a channel. |
+| Raster | `lunco:dataset:artifact`, a georeferenced `.tif`, and inputs that name a place | The first band under that place. One output per prim. |
 | Constant | no artifact | The authored value. |
 | Live | `lunco:dataset:mode = "live"` and `lunco:dataset:maxAge` | `inputs:<name>`, written with `SetPorts` or connected, once `inputs:sample_time` is set. |
 
+A raster is read at `inputs:latitude` and `inputs:longitude`, in degrees of its
+own datum, or at `inputs:position_x`, `inputs:position_y` and
+`inputs:position_z` in the scene's site frame, which needs a site anchor. Connect
+the position outputs of a body to read what lies beneath it; the value follows
+the body by one tick. `lunco:dataset:filter = "nearest"` keeps the values of a
+class map; the default blends neighbouring pixels. Use one prim per layer; prims
+that name the same file share it.
+
 `outputs:valid` is 1 while every value holds for the current instant and 0 in a
-gap, before the first sample, after the end of the data, or when the oldest
+gap, off the raster or over its no-data, before the first sample, after the end of the data, or when the oldest
 sample is older than `lunco:dataset:maxAge`. The values then stay at their last
 sample; they never become zero. `outputs:age_s` and `outputs:sample_time` (UTC,
 POSIX seconds) describe the oldest sample in use. One `valid` covers the whole
 prim, so put quantities with different coverage on separate prims.
 
-Before its first sample a time-series or live output publishes its authored
-value with `valid = 0`. Without an authored value it has no sample, and a
+Before its first sample an output publishes its authored value with `valid = 0`. Without an authored value it has no sample, and a
 Modelica model connected to it waits for one before it starts.
 
 Values are published on the fixed tick before the causal exchange. The file is
@@ -1310,7 +1318,7 @@ corrupt file or a live prim without a maximum age makes the participant fail
 with a reason instead of publishing. A live source never holds the simulation.
 
 The unit of an output is the channel's; `lunco:dataset:units` states it for
-constants and live values (`["depth=m"]`). Coherent SI symbols (`m`, `m/s`, `K`,
+constants, rasters and live values (`["depth=m"]`). Coherent SI symbols (`m`, `m/s`, `K`,
 `W`, …) are checked against the unit of the connected input; any other symbol
 is shown but not checked or converted. Scale a wire with `lunco:factor:<input>`
 and `lunco:offset:<input>`. Connections can be added, moved and removed while the
@@ -1322,9 +1330,9 @@ participants, so it states every outside value the run read. Writes a scenario
 makes on the simulation clock are part of the scene and are not captured.
 
 `crates/lunco-usd-sim-cosim/src/datasets.rs` owns the participant;
-`assets/scenes/tests/dataset_participant.usda` and
-`dataset_participant_unbound.usda` test it. Values that depend on a position,
-such as a raster, have no source kind here.
+`assets/scenes/tests/dataset_participant.usda`, `dataset_participant_unbound.usda`
+and `dataset_raster.usda` test it. To sample many points at once from a script,
+use the `RasterLayer` query instead.
 
 ### Interface before solution
 

@@ -59,6 +59,25 @@ impl Datum {
         (self.semi_major_m - self.semi_minor_m).abs() <= self.semi_major_m * 1e-12
     }
 
+    /// Whether the raster lies on a body of this mean radius: a sphere must be
+    /// the body's own, and an ellipsoid is Earth's.
+    pub fn check_body(&self, radius_m: f64, earth: bool) -> Result<(), String> {
+        if !self.is_sphere() {
+            return if earth {
+                Ok(())
+            } else {
+                Err("an ellipsoidal (WGS84) source needs a site on Earth".into())
+            };
+        }
+        let sphere = self.semi_major_m;
+        if (sphere - radius_m).abs() > radius_m * 1e-6 {
+            return Err(format!(
+                "the source's sphere radius {sphere} m differs from the site body's {radius_m} m"
+            ));
+        }
+        Ok(())
+    }
+
     /// Flattening `(a - b) / a`.
     pub fn flattening(&self) -> f64 {
         (self.semi_major_m - self.semi_minor_m) / self.semi_major_m

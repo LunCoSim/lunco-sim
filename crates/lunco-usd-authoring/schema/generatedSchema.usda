@@ -389,6 +389,9 @@ class "LunCoDatasetAPI"
         allowedTokens = ["replay", "live"]
     )
     asset lunco:dataset:artifact
+    uniform token lunco:dataset:filter = "bilinear" (
+        allowedTokens = ["bilinear", "nearest"]
+    )
     double lunco:dataset:maxAge = 0.0
     string[] lunco:dataset:units
     double outputs:valid

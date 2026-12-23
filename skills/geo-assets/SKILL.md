@@ -487,6 +487,9 @@ the value under each point (`()` off the raster or over no-data; `filter` is
 newer load of a name replaces the older one; `UnloadRasterLayer` releases it,
 and the scene releases every layer when it closes. Points are in the raster's
 own datum. `assets/scenarios/tests/raster_layers.rhai` is the gate.
+To feed one value into a model or display as a port, name the raster on a
+`LunCoDatasetAPI` prim instead; see
+[reference data](../../docs/architecture/22-domain-cosim.md#reference-data-as-a-participant).
 
 The terrain prim anchors with `lunco:anchor:body = 399` and the crop centre's
 latitude/longitude. Earth crops are written on the 6371 km Earth sphere; see

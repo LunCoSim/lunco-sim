@@ -982,7 +982,7 @@ pub(crate) fn process_usd_cosim_prims(
             continue;
         }
         if reader.has_api_schema(&sdf_path, "LunCoDatasetAPI") {
-            let load = |authored: &str| {
+            let locate = |authored: &str| {
                 let address = lunco_usd_bevy_stage::asset::resolve_stage_asset_path(
                     &asset_server,
                     id,
@@ -996,9 +996,9 @@ pub(crate) fn process_usd_cosim_prims(
                     roots.as_deref(),
                 )
                 .map_err(|error| format!("has an artifact without an address: {error}"))?;
-                Ok((uri, asset_server.load(address)))
+                Ok((uri, address))
             };
-            let installed = datasets::read(&reader, &sdf_path, load)
+            let installed = datasets::read(&reader, &sdf_path, &asset_server, locate)
                 .and_then(|dataset| dataset.install(&mut commands.entity(entity)));
             if let Err(reason) = installed {
                 error!("[cosim] dataset {} {reason}; refused", prim_path.path);
@@ -3185,7 +3185,8 @@ impl Plugin for UsdSimCosimPlugin {
         app.add_observer(interfaces::invalidate_preparing_bindings);
         app.add_systems(lunco_core::SceneTeardown, preparations::retire);
         app.init_schedule(lunco_cosim_core::schedule::InitializationSampling);
-        app.init_asset::<lunco_assets_runtime::TimeSeriesAsset>();
+        app.init_asset::<lunco_assets_runtime::TimeSeriesAsset>()
+            .init_asset::<lunco_assets_runtime::RasterAsset>();
         let datasets_can_publish = || {
             any_with_component::<datasets::DatasetParticipant>
                 .and_then(resource_exists::<lunco_time::MissionClock>)

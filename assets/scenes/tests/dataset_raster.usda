@@ -1,0 +1,96 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2460890.5
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 45.25
+    double lunco:anchor:lon = 20.4
+    double lunco:anchor:height = 78.0
+    def DistantLight "Sun"
+    {
+    }
+    def Cube "Mover" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        float physics:mass = 10.0
+        vector3f physics:velocity = (100.0, 60.0, 0.0)
+        custom double3 xformOp:translate = (-200.0, 20.0, -200.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom double outputs:position_x = -200.0
+        custom double outputs:position_y = 20.0
+        custom double outputs:position_z = -200.0
+    }
+    def Scope "Beneath" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @terrain_imagery/fixtures/earth_imagery_field/imagery/S2_20250803_B08.tif@
+        string[] lunco:dataset:units = ["dn=1"]
+        custom double inputs:position_x
+        double inputs:position_x.connect = </World/Mover.outputs:position_x>
+        custom double inputs:position_y
+        double inputs:position_y.connect = </World/Mover.outputs:position_y>
+        custom double inputs:position_z
+        double inputs:position_z.connect = </World/Mover.outputs:position_z>
+        custom double outputs:dn = 0.0
+    }
+    def Scope "Point" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @terrain_imagery/fixtures/earth_imagery_field/imagery/S2_20250803_B04.tif@
+        string[] lunco:dataset:units = ["dn=1"]
+        custom double inputs:latitude = 45.2518
+        custom double inputs:longitude = 20.39745
+        custom double outputs:dn = 0.0
+    }
+    def Scope "Smooth" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @terrain_imagery/fixtures/earth_imagery_field/imagery/S2_20250803_B04.tif@
+        string[] lunco:dataset:units = ["dn=1"]
+        custom double inputs:position_x = -3.0
+        custom double inputs:position_y = 0.0
+        custom double inputs:position_z = -200.0
+        custom double outputs:dn = 0.0
+    }
+    def Scope "Class" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @terrain_imagery/fixtures/earth_imagery_field/imagery/S2_20250803_B04.tif@
+        string[] lunco:dataset:units = ["dn=1"]
+        custom double inputs:position_x = -3.0
+        custom double inputs:position_y = 0.0
+        custom double inputs:position_z = -200.0
+        uniform token lunco:dataset:filter = "nearest"
+        custom double outputs:dn = 0.0
+    }
+    def Scope "Elsewhere" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @terrain_imagery/fixtures/earth_imagery_field/imagery/S2_20250803_B04.tif@
+        string[] lunco:dataset:units = ["dn=1"]
+        custom double inputs:latitude = 10.0
+        custom double inputs:longitude = 10.0
+        custom double outputs:dn = 7.0
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/dataset_raster.rhai@
+    }
+}

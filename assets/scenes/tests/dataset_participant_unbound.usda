@@ -34,6 +34,25 @@ def Xform "World" (
         uniform token lunco:dataset:mode = "live"
         custom double outputs:level = 1.0
     }
+    def Scope "Unplaced" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @terrain_imagery/fixtures/earth_imagery_field/imagery/S2_20250803_B04.tif@
+        string[] lunco:dataset:units = ["dn=1"]
+        custom double outputs:dn = 0.0
+    }
+    def Scope "Double" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @terrain_imagery/fixtures/earth_imagery_field/imagery/S2_20250803_B04.tif@
+        string[] lunco:dataset:units = ["dn=1"]
+        custom double inputs:latitude = 45.25
+        custom double inputs:longitude = 20.4
+        custom double outputs:dn = 0.0
+        custom double outputs:other = 0.0
+    }
     def Scope "Test" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

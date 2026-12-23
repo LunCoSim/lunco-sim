@@ -281,18 +281,10 @@ pub(crate) fn sample_band(
     filter: SampleFilter,
 ) -> Result<Vec<f64>, String> {
     let raster = GeoRaster::decode(bytes, MAX_SAMPLES).map_err(|error| error.to_string())?;
-    let datum = raster.source().datum;
-    if datum.is_sphere() {
-        let radius = datum.semi_major_m;
-        if (radius - placement.radius_m).abs() > placement.radius_m * 1e-6 {
-            return Err(format!(
-                "imagery sphere radius {radius} m differs from the site body's {} m",
-                placement.radius_m
-            ));
-        }
-    } else if !placement.earth {
-        return Err("an ellipsoidal (WGS84) source needs a site on Earth".into());
-    }
+    raster
+        .source()
+        .datum
+        .check_body(placement.radius_m, placement.earth)?;
     let frame = LocalTangentFrame::body_fixed(&placement.anchor, placement.radius_m);
     let mut values = Vec::with_capacity(n * n);
     for row in 0..n {

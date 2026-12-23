@@ -430,7 +430,7 @@ archives, raster, SVG, GeoTIFF, or native processing.
 
 **`lunco-assets-runtime`**
 The Bevy asset-source, authored-text, and selected-dataset runtime. It owns
-source registration, discovery/catalogs, typed scene inventory facts from admitted Twin inventories, canonical installed-source admission with language-neutral resident inventories, library/model/script/text loaders, the checked and hashed `TimeSeriesAsset`,
+source registration, discovery/catalogs, typed scene inventory facts from admitted Twin inventories, canonical installed-source admission with language-neutral resident inventories, library/model/script/text loaders, the checked and hashed `TimeSeriesAsset` and `RasterAsset`,
 policy-requested dataset artifact reads, web fetch integration, the optional
 shared egui byte loader, and the asset-manifest tool while consuming identity and storage contracts from
 `lunco-assets-core` and dataset declarations from `lunco-assets-datasets`.
@@ -1147,7 +1147,7 @@ teardown. Source admission rejects an absent runnable target at this owner.
 Generic scene commands and mount/teardown mechanics live in
 `lunco-usd-bevy-runtime-core`; `sync` owns the
 fixed-step port exchange and authored event projection. `datasets` publishes
-`LunCoDatasetAPI` constants, time series and live values as participant outputs
+`LunCoDatasetAPI` constants, time series, rasters and live values as participant outputs
 and names replayed files in the session capture. Its optional API query
 providers live in `lunco-usd-sim-cosim-api`.
 
