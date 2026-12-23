@@ -14,6 +14,7 @@ rhai = { workspace = true }
 csv = "1.4"
 serde_json = { workspace = true }
 toml = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

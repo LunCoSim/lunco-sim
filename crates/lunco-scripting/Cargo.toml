@@ -40,6 +40,7 @@ anyhow = { workspace = true, optional = true }
 # Scenario lifecycle uses the transport-free registry and command session facts;
 # the Rhai interpreter and world bridge live in the sibling runtime package.
 lunco-api = { path = "../lunco-api", optional = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [features]
 default = []

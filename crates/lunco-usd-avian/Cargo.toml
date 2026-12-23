@@ -21,6 +21,7 @@ lunco-usd-avian-filters = { path = "../lunco-usd-avian-filters" }
 lunco-environment = { path = "../lunco-environment" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 lunco-usd-bevy-core = { path = "../lunco-usd-bevy-core" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [features]
 default = ["3d"]

@@ -16,6 +16,7 @@ description = "The workspace hashing substrate — two tiers behind one field-st
 cid = { workspace = true, optional = true }
 multihash-codetable = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [features]
 default = []

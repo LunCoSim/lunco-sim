@@ -34,6 +34,7 @@ lunco-usd-document = { path = "../lunco-usd-document" }
 lunco-workspace = { path = "../lunco-workspace" }
 openusd = { workspace = true }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

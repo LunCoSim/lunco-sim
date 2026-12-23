@@ -12,6 +12,7 @@ bevy_reflect = { workspace = true }
 lunco-core = { path = "../lunco-core" }
 lunco-mobility = { path = "../lunco-mobility" }
 lunco-physics = { path = "../lunco-physics" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

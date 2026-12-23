@@ -35,6 +35,7 @@ lunco-usd-document = { path = "../lunco-usd-document" }
 lunco-twin-journal = { path = "../lunco-twin-journal" }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-workbench-file-dialog = { path = "../lunco-workbench-file-dialog" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 lunco-usd-queries = { path = "../lunco-usd-queries" }

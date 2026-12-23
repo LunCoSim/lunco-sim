@@ -64,6 +64,7 @@ lunco-celestial-spatial-core = { path = "../lunco-celestial-spatial-core" }
 # so it reads the same final `GlobalTransform` the renderer uses for the lander mesh.
 # big_space is a transform crate — it pulls no wgpu, so it stays clear of the GPU boundary.
 big_space = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

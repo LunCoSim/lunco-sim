@@ -16,6 +16,7 @@ lunco-twin-journal = { path = "../lunco-twin-journal" }
 # back into the domain's `D::Op` — the networked-edit consume path.
 serde = { workspace = true }
 serde_json = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

@@ -43,6 +43,7 @@ lunco-workspace = { path = "../lunco-workspace" }
 lunco-workspace-api = { path = "../lunco-workspace-api", optional = true }
 serde_json = { workspace = true }
 crossbeam-channel = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [features]
 default = []

@@ -17,6 +17,7 @@ lunco-render = { path = "../lunco-render" }
 lunco-scene-selection = { path = "../lunco-scene-selection" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

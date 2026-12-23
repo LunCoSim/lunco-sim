@@ -46,6 +46,7 @@ lunco-usd-bevy-runtime-core = { path = "../lunco-usd-bevy-runtime-core" }
 lunco-usd-sim-core = { path = "../lunco-usd-sim-core" }
 lunco-usd-sim-domain = { path = "../lunco-usd-sim-domain" }
 openusd = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 lunco-usd-compose = { path = "../lunco-usd-compose" }

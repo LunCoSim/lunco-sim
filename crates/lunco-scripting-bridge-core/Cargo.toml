@@ -26,6 +26,7 @@ lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-time = { path = "../lunco-time" }
 lunco-workspace = { path = "../lunco-workspace", optional = true }
 lunco-assets-core = { path = "../lunco-assets-core", optional = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

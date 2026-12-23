@@ -42,6 +42,7 @@ lunco-usd-commands = { path = "../lunco-usd-commands" }
 lunco-usd-core = { path = "../lunco-usd-core" }
 lunco-usd-document = { path = "../lunco-usd-document" }
 lunco-workspace = { path = "../lunco-workspace" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 tempfile = { workspace = true }

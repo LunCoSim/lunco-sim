@@ -9,6 +9,7 @@ description = "Native dynamic loader that adapts shared-library providers to Lun
 libloading = "0.8"
 lunco-hooks = { path = "../lunco-hooks" }
 lunco-hooks-plugin-api = { path = "../lunco-hooks-plugin-api" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

@@ -27,6 +27,7 @@ lunco-usd-bevy-runtime-core = { path = "../lunco-usd-bevy-runtime-core" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
 lunco-usd-sim-cosim = { path = "../lunco-usd-sim-cosim" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

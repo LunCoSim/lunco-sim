@@ -225,6 +225,7 @@ members = [
     "crates/lunco-worker-transport",
     "crates/lunco-terrain-bake",
     "crates/lunco-terrain-surface",
+    "crates/workspace-hack",
     # Doc generator, covered by `cargo clippy --workspace` and
     # `cargo test --workspace`.
     "tools/gen-command-docs"
@@ -571,6 +572,11 @@ split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Named, so that Cargo does not lower it for build scripts and macros in some
+# commands and not in others, which compiles them and all that uses them again.
+[profile.dev.build-override]
+debug = "line-tables-only"
 
 [profile.dev.package.lunco-physics]
 opt-level = 3

@@ -7,6 +7,7 @@ description = "Shared web-frontend boot library for LunCoSim wasm apps: the stre
 
 [dependencies]
 bevy = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 # Wasm-only: call the page's `window.__lc_app_ready()` hook. Native is a
 # no-op so `app.add_plugins(WebReadyPlugin)` compiles on every target.

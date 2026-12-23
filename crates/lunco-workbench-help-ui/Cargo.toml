@@ -13,6 +13,7 @@ lunco-theme = { path = "../lunco-theme" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-workbench-layout = { path = "../lunco-workbench-layout" }
 lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

@@ -17,6 +17,7 @@ lunco-core-session = { path = "../lunco-core-session" }
 lunco-port-core = { path = "../lunco-port-core" }
 lunco-spatial = { path = "../lunco-spatial" }
 lunco-physics = { path = "../lunco-physics" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 lunco-command-contracts = { path = "../lunco-command-contracts" }

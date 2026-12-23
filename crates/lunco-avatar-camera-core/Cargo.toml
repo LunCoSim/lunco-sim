@@ -10,6 +10,7 @@ bevy = { workspace = true }
 big_space = { workspace = true }
 lunco-camera-core = { path = "../lunco-camera-core" }
 lunco-environment = { path = "../lunco-environment" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

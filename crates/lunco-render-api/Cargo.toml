@@ -9,6 +9,7 @@ description = "API query providers for render-world inventory: meshes, visibilit
 bevy = { workspace = true, features = ["bevy_light"] }
 lunco-api = { path = "../lunco-api" }
 lunco-api-core = { path = "../lunco-api-core" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

@@ -10,6 +10,7 @@ bevy = { workspace = true, features = ["bevy_camera"] }
 big_space = { workspace = true }
 lunco-celestial = { path = "../lunco-celestial", default-features = false }
 lunco-spatial = { path = "../lunco-spatial" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

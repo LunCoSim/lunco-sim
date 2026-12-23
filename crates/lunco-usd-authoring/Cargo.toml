@@ -12,6 +12,7 @@ openusd = { workspace = true }
 openusd-schemas = { workspace = true }
 lunco-usd-compose = { path = "../lunco-usd-compose" }
 lunco-usd-data = { path = "../lunco-usd-data" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [build-dependencies]
 openusd = { workspace = true }

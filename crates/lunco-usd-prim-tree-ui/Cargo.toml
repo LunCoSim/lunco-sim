@@ -19,6 +19,7 @@ lunco-usd-viewport-core = { path = "../lunco-usd-viewport-core" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
 openusd = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

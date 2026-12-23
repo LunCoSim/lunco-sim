@@ -26,6 +26,7 @@ lunco-usd-data = { path = "../lunco-usd-data" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }
 openusd = { workspace = true }
 openusd-schemas = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 lunco-usd-compose = { path = "../lunco-usd-compose" }

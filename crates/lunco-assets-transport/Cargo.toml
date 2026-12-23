@@ -8,6 +8,7 @@ description = "Small native HTTP transport primitives shared by LunCoSim asset c
 [dependencies]
 lunco-settings = { path = "../lunco-settings" }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = { workspace = true, features = ["rustls", "platform-verifier", "gzip"] }

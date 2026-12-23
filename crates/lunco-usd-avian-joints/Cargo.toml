@@ -13,6 +13,7 @@ lunco-physics = { path = "../lunco-physics" }
 lunco-usd-avian-contracts = { path = "../lunco-usd-avian-contracts" }
 lunco-usd-avian-filters = { path = "../lunco-usd-avian-filters" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

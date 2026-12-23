@@ -25,6 +25,7 @@ lunco-embodiment-core = { path = "../lunco-embodiment-core" }
 lunco-cosim-core = { path = "../lunco-cosim-core" }
 lunco-physics = { path = "../lunco-physics" }
 lunco-time = { path = "../lunco-time" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

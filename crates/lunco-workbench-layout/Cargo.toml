@@ -12,6 +12,7 @@ lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-workbench-state = { path = "../lunco-workbench-state" }
 lunco-interaction-core = { path = "../lunco-interaction-core" }
 serde_json = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

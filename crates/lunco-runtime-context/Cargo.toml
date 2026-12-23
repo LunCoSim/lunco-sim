@@ -8,6 +8,7 @@ description = "Owner-neutral runtime cycle, route, clock, and invocation context
 [dependencies]
 bevy_reflect = { workspace = true }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

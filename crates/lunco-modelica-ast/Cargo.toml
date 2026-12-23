@@ -14,6 +14,7 @@ rumoca-core = { workspace = true }
 rumoca-ir-ast = { workspace = true }
 rumoca-phase-parse = { workspace = true }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 serde_json = { workspace = true }

@@ -13,6 +13,7 @@ description = "Universal lint substrate: domain crates supply FACTS, authored rh
 bevy = { workspace = true }
 lunco-hooks = { path = "../lunco-hooks" }
 lunco-doc = { path = "../lunco-doc" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

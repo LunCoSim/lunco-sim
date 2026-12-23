@@ -19,6 +19,7 @@ web-sys = { workspace = true, features = [
     "MessageEvent",
     "ErrorEvent",
 ] }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

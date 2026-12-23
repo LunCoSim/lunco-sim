@@ -23,6 +23,7 @@ lunco-usd-sim-core = { path = "../lunco-usd-sim-core" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 lunco-usd-sim-shader = { path = "../lunco-usd-sim-shader" }
 lunco-materials = { path = "../lunco-materials" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 lunco-usd-compose = { path = "../lunco-usd-compose" }

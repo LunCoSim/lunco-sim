@@ -18,6 +18,7 @@ lunco-control-core = { path = "../lunco-control-core" }
 lunco-interaction-core = { path = "../lunco-interaction-core" }
 lunco-spatial = { path = "../lunco-spatial" }
 lunco-time = { path = "../lunco-time" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

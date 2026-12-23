@@ -12,6 +12,7 @@ lyon_path = "1"
 lyon_tessellation = "1"
 lunco-modelica-ast = { path = "../lunco-modelica-ast" }
 lunco-theme = { path = "../lunco-theme" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

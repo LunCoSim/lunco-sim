@@ -60,6 +60,7 @@ lunco-interaction-core = { path = "../lunco-interaction-core" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

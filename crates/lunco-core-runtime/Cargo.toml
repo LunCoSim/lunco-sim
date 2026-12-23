@@ -14,6 +14,7 @@ lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 serde = { workspace = true }
 crossbeam-channel.workspace = true
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

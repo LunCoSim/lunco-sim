@@ -12,6 +12,7 @@ bevy = { workspace = true }
 lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-workspace = { path = "../lunco-workspace" }
 web-time = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

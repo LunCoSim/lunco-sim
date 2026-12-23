@@ -14,6 +14,7 @@ lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-modelica-document = { path = "../lunco-modelica-document" }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-usd-sim-domain = { path = "../lunco-usd-sim-domain" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

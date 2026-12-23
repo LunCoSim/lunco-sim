@@ -16,6 +16,7 @@ bevy_curve = "0.20.0"
 bevy_mesh = { workspace = true }
 spade = "2.15.1"
 truck-geometry = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

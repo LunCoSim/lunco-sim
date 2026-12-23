@@ -27,6 +27,7 @@ lunco-workspace = { path = "../lunco-workspace" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 crossbeam-channel = { workspace = true }
 futures-lite = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 # A browser fetch is !Send and must stay on the JS event loop.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

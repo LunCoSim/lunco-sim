@@ -11,6 +11,7 @@ description = "Projection-agnostic terrain LOD spine: quadtree-CDLOD selection, 
 # live in lunco-terrain-surface / lunco-terrain-globe (the two scales). That is
 # what keeps the LOD spine wasm-safe, fast to compile, and unit-testable in isolation.
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

@@ -34,6 +34,7 @@ lunco-core = { path = "../lunco-core" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 crossbeam-channel = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon.workspace = true
 

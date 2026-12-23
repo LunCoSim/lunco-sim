@@ -35,6 +35,7 @@ uuid = { workspace = true }
 web-time = { workspace = true }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-storage = { path = "../lunco-storage" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

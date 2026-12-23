@@ -9,6 +9,7 @@ description = "Shared cursor-interaction contracts for LunCoSim runtimes"
 lunco-core = { path = "../lunco-core" }
 lunco-api-core = { path = "../lunco-api-core" }
 bevy = { workspace = true, features = ["bevy_camera", "bevy_picking", "bevy_window"] }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

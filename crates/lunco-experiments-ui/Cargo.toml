@@ -9,6 +9,7 @@ description = "Render-independent experiment and plot-view state shared by LunCo
 bevy.workspace = true
 lunco-experiments = { path = "../lunco-experiments" }
 lunco-viz-core = { path = "../lunco-viz-core" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

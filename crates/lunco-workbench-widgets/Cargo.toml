@@ -8,6 +8,7 @@ description = "Reusable egui widgets shared by LunCoSim domain UI crates"
 [dependencies]
 egui = { workspace = true }
 lunco-theme = { path = "../lunco-theme" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

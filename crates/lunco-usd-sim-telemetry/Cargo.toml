@@ -18,6 +18,7 @@ lunco-signal = { path = "../lunco-signal" }
 lunco-telemetry = { path = "../lunco-telemetry" }
 lunco-time = { path = "../lunco-time" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true
