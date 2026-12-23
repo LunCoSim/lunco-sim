@@ -1380,7 +1380,9 @@ impl UsdDocument {
     /// the authored layer (the stage browser) take this instead of serializing [`source`](Self::source) and
     /// parsing it again, which on a large scene costs a frame of a few hundred milliseconds.
     pub fn base_layer(&self) -> Option<std::sync::Arc<sdf::Data>> {
-        self.parse_error.is_none().then(|| std::sync::Arc::clone(&self.base))
+        self.parse_error
+            .is_none()
+            .then(|| std::sync::Arc::clone(&self.base))
     }
 
     /// The **runtime** layer's overlay data — user-authored edits kept outside
@@ -1509,6 +1511,31 @@ impl UsdDocument {
             .map_err(author_err)
     }
 
+    /// Author `ops` into an empty overlay over this document's persistent layers
+    /// and return that overlay. The document is unchanged. `recipe` is the
+    /// resolved dependency closure the operations are checked against, and every
+    /// operation must target the view layer, which the overlay stands in for.
+    pub fn overlay_from_ops(
+        &self,
+        recipe: StageRecipe,
+        ops: Vec<UsdOp>,
+    ) -> Result<sdf::Data, DocumentError> {
+        if ops.iter().any(|op| !op.edit_target().is_view()) {
+            return Err(DocumentError::ValidationFailed(
+                "an overlay operation must target the view layer".into(),
+            ));
+        }
+        let mut scratch = self.clone();
+        scratch.view = std::sync::Arc::new(usda_to_data(EMPTY_USDA).map_err(author_err)?);
+        scratch.set_authoring_recipe(None, Some(recipe));
+        let mut editor = UsdEditSession::new(&mut scratch);
+        for op in ops {
+            editor.apply(op)?;
+        }
+        drop(editor);
+        Ok(std::sync::Arc::unwrap_or_clone(scratch.view))
+    }
+
     /// Whether an edit would find this document already composed for authoring.
     pub fn authoring_stage_is_warm(&self) -> bool {
         authoring_stage_cache::is_warm(self, false)
@@ -1516,7 +1543,10 @@ impl UsdDocument {
 
     /// Read this document composed without its view layer, through the authoring stage kept between edits
     /// (see `authoring_stage_cache`): a large scene is composed once, not for every read. `read` must not author.
-    pub fn with_authoring_stage<R>(&self, read: impl FnOnce(&Stage) -> R) -> Result<R, DocumentError> {
+    pub fn with_authoring_stage<R>(
+        &self,
+        read: impl FnOnce(&Stage) -> R,
+    ) -> Result<R, DocumentError> {
         let stage = match authoring_stage_cache::take(self, false) {
             Some(stage) => stage,
             None => {
@@ -2306,9 +2336,18 @@ mod authoring_stage_cache {
                 [
                     (entry.include_view != include_view, "view inclusion"),
                     (!Arc::ptr_eq(&entry.base, &document.base), "base layer"),
-                    (!Arc::ptr_eq(&entry.runtime, &document.runtime), "runtime layer"),
-                    (include_view && !Arc::ptr_eq(&entry.view, &document.view), "view layer"),
-                    (!same_recipe(&entry.recipe, &document.authoring_recipe), "dependency recipe"),
+                    (
+                        !Arc::ptr_eq(&entry.runtime, &document.runtime),
+                        "runtime layer"
+                    ),
+                    (
+                        include_view && !Arc::ptr_eq(&entry.view, &document.view),
+                        "view layer"
+                    ),
+                    (
+                        !same_recipe(&entry.recipe, &document.authoring_recipe),
+                        "dependency recipe"
+                    ),
                 ]
                 .iter()
                 .filter(|(changed, _)| *changed)

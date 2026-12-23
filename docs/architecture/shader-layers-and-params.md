@@ -170,7 +170,8 @@ pipeline variant can still fail when it is drawn.
 At run time Bevy's shader cache owns linking and pipeline specialization. When a
 pipeline fails, `failed_pipelines` compiles its shader again through
 `shader_compile` to find the source line, and reports the material once as
-`shader-render` / `render-shader-stage` with file, line and reason. An offline
+`shader-render` / `render-shader-stage` with file, line and reason, in the log,
+`RuntimeDiagnostics` and Recent Events. An offline
 recording ends with that error.
 
 Stage selection is a positive contract, not a blacklist. A source asset used as

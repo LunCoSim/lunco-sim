@@ -4764,7 +4764,16 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `OpenTwinScene`
 
- Open one Twin-relative scene selected by the active Rhai loading policy.
+ Open one Twin-relative scene, from its authored state or from given start
+ values.
+
+ Start values replace authored model parameters, body poses and body
+ velocities, by prim path, before the first simulation step. They are not
+ edits: the document and its files keep the authored state. `RestartScene`
+ starts from the same values again; opening the scene without start values
+ returns to the authored state. A value that does not fit the scene ends the
+ request with a `SCENE_START_VALUES_REFUSED` runtime error that names it, and
+ the running scene stays.
 
 - *defined in:* `crates/lunco-usd-bevy-runtime-core/src/scene_runtime.rs`
 
@@ -4772,6 +4781,8 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `twin_id` | `u64` |  Workspace identity of the Twin whose source owns the scene. |
 | `relative_path` | `String` |  Indexed path relative to the Twin root. |
+| `start_bodies` | `Vec < SceneStartBody >` |  Poses and velocities that rigid bodies start with. |
+| `start_parameters` | `Vec < SceneStartParameters >` |  Parameter values that Modelica programs start with. |
 
 #### `ResetSceneRuntime`
 

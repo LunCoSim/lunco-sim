@@ -26,6 +26,7 @@ pub mod scene;
 pub use scene_runtime::SceneSourceRepairReady;
 mod scene_runtime;
 mod stage_replay;
+mod start_values;
 mod twin_projection;
 pub use stage_replay::{
     StageEditLog, StageEdits, UsdStageChangeProjectionSet, UsdStageReplayPlugin,
@@ -34,6 +35,7 @@ pub use stage_replay::{
 pub use twin_projection::DocumentProjectionScope;
 
 pub use scene_runtime::OpenTwinScene;
+pub use start_values::{SceneStartBody, SceneStartParameters};
 
 /// Install the USD scene admission and live projection systems.
 ///
@@ -156,6 +158,8 @@ impl Plugin for UsdSceneRuntimePlugin {
                 ),
         );
         app.add_plugins(lunco_usd_bevy_authored_runtime::UsdAuthoredRuntimePlugin);
+        app.register_type::<SceneStartBody>()
+            .register_type::<SceneStartParameters>();
         scene::register_all_commands(app);
         scene_runtime::register_all_commands(app);
     }

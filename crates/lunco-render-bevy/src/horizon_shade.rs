@@ -1125,7 +1125,7 @@ mod tests {
         app.world_mut().spawn((
             lunco_terrain_surface::LodTileOf(terrain),
             MeshMaterial3d(tile_handle.clone()),
-            RenderLayers::layer(64),
+            RenderLayers::none().with(64),
         ));
         app.update();
 

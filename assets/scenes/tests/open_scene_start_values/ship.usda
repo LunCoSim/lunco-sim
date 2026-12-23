@@ -1,0 +1,33 @@
+#usda 1.0
+(
+    defaultPrim = "Ship"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "Ship" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+)
+{
+    float physics:mass = 10.0
+    float3 physics:diagonalInertia = (4.0, 4.0, 4.0)
+    point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+    custom float physxRigidBody:linearDamping = 0.0
+    custom float physxRigidBody:angularDamping = 0.0
+    custom double outputs:velocity_x = 0.0
+    custom double outputs:velocity_y = 0.0
+    custom double outputs:velocity_z = 0.0
+    custom double outputs:angvel_x = 0.0
+    custom double outputs:angvel_y = 0.0
+    custom double outputs:angvel_z = 0.0
+    def Sphere "Hull" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double radius = 0.5
+    }
+}

@@ -10423,6 +10423,7 @@ dependencies = [
  "lunco-render",
  "lunco-settings",
  "lunco-spatial",
+ "lunco-status-core",
  "lunco-terrain-surface",
  "lunco-time",
  "lunco-usd-bevy-scene",
@@ -11751,6 +11752,7 @@ dependencies = [
  "lunco-hooks",
  "lunco-readiness",
  "lunco-render",
+ "lunco-scene-authoring",
  "lunco-spatial",
  "lunco-storage",
  "lunco-telemetry-core",
@@ -11771,6 +11773,7 @@ dependencies = [
  "lunco-workspace",
  "openusd",
  "openusd-schemas",
+ "serde",
  "tempfile",
 ]
 
@@ -11840,9 +11843,12 @@ dependencies = [
  "bevy",
  "lunco-assets-core",
  "lunco-doc",
+ "lunco-usd-authoring",
  "lunco-usd-bevy-stage",
+ "lunco-usd-compose",
  "lunco-usd-document",
  "lunco-workspace",
+ "openusd",
 ]
 
 [[package]]
