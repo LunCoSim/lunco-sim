@@ -275,7 +275,8 @@ pub(crate) fn apply_runtime_ui_workspace_page_exposures(
 ) {
     for (entity, mut page, properties, existing_style) in &mut pages {
         let theme_changed = theme.is_changed();
-        if page.applied_revision == Some(exposures.revision) && !theme_changed {
+        let revision = exposures.namespace_revision(&page.namespace);
+        if page.applied_revision == Some(revision) && !theme_changed {
             continue;
         }
         let Some(exposure) = exposures.surfaces.get(&page.namespace) else {
@@ -335,6 +336,6 @@ pub(crate) fn apply_runtime_ui_workspace_page_exposures(
         if properties_changed {
             commands.queue(move |world: &mut World| compile_runtime_ui_context(world, entity));
         }
-        page.applied_revision = Some(exposures.revision);
+        page.applied_revision = Some(revision);
     }
 }

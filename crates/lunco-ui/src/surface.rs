@@ -566,6 +566,7 @@ pub(crate) fn apply_runtime_ui_exposures(
         );
         let placement_changed = surface.applied_placement != placement;
         let exposure = exposures.surfaces.get(&surface.namespace);
+        let revision = exposures.namespace_revision(&surface.namespace);
         let visibility_state = lunco_workbench_core::HudVisibility {
             enabled: manifest_state.hud_enabled(
                 &surface.layout_id,
@@ -621,7 +622,7 @@ pub(crate) fn apply_runtime_ui_exposures(
             commands.entity(entity).try_despawn();
             continue;
         }
-        if surface.applied_revision == exposures.revision
+        if surface.applied_revision == revision
             && !layout_changed
             && !gates_changed
             && !surface_layouts_changed
@@ -638,9 +639,8 @@ pub(crate) fn apply_runtime_ui_exposures(
                 apply_placement(&mut node, placement.rect);
             }
         }
-        // Writes below go through equality checks: a live HUD advances the
-        // global exposure revision every frame, and an identical write would
-        // still mark every surface and its visibility changed for downstream
+        // Writes below go through equality checks: a live HUD advances its
+        // revision every frame, and an identical write would still mark every surface and its visibility changed for downstream
         // change-driven consumers (visibility propagation, accessibility).
         if placement_changed {
             surface.applied_placement = placement;
@@ -649,7 +649,7 @@ pub(crate) fn apply_runtime_ui_exposures(
         let Some(exposure) = exposure else {
             visibility.set_if_neq(Visibility::Hidden);
             // `applied_revision` is this system's private projection cache key.
-            surface.bypass_change_detection().applied_revision = exposures.revision;
+            surface.bypass_change_detection().applied_revision = revision;
             continue;
         };
 
@@ -742,7 +742,7 @@ pub(crate) fn apply_runtime_ui_exposures(
         if !surface.has_projected_exposure {
             surface.has_projected_exposure = true;
         }
-        surface.bypass_change_detection().applied_revision = exposures.revision;
+        surface.bypass_change_detection().applied_revision = revision;
     }
 }
 

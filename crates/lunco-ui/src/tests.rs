@@ -2553,7 +2553,9 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
     );
     assert_eq!(
         root_ref.get::<RuntimeUiSurface>().unwrap().applied_revision,
-        app.world().resource::<EngineExposures>().revision,
+        app.world()
+            .resource::<EngineExposures>()
+            .namespace_revision("control-hud"),
         "the projection still records the revision it applied"
     );
     assert_eq!(
