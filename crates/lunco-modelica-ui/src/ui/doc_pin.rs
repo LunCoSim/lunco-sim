@@ -28,6 +28,22 @@ pub struct DocPinState {
 }
 
 impl DocPinState {
+    fn pin(&self, kind: PinKind) -> Option<DocumentId> {
+        match kind {
+            PinKind::Telemetry => self.telemetry,
+            PinKind::Inspector => self.inspector,
+            PinKind::Experiments => self.experiments,
+        }
+    }
+
+    fn pin_mut(&mut self, kind: PinKind) -> &mut Option<DocumentId> {
+        match kind {
+            PinKind::Telemetry => &mut self.telemetry,
+            PinKind::Inspector => &mut self.inspector,
+            PinKind::Experiments => &mut self.experiments,
+        }
+    }
+
     pub fn forget(&mut self, doc: DocumentId) {
         if self.telemetry == Some(doc) {
             self.telemetry = None;
@@ -135,6 +151,36 @@ pub enum PinKind {
     Experiments,
 }
 
+/// Name the model a property panel shows, and offer to keep the panel on it while
+/// other tabs are used.
+pub(crate) fn pin_rows(
+    rows: &mut lunco_ui::property_panel::Rows,
+    ctx: &lunco_workbench_core::PanelCtx,
+    kind: PinKind,
+) {
+    let pinned = ctx
+        .resource::<DocPinState>()
+        .and_then(|state| state.pin(kind));
+    let active = active_doc_ctx(ctx);
+    let Some(name) = pinned
+        .or(active)
+        .and_then(|doc| modelica_doc_name_ctx(ctx, doc))
+    else {
+        return;
+    };
+    let (label, action) = if pinned.is_some() {
+        ("Pinned model", "Follow the active tab")
+    } else {
+        ("Model", "Pin to this model")
+    };
+    rows.value("model", label, name);
+    rows.action("pin", action, move |ctx| {
+        ctx.resource_scope::<DocPinState, _>(|_, state| {
+            *state.pin_mut(kind) = if pinned.is_some() { None } else { active };
+        });
+    });
+}
+
 /// Render a one-line "follow active tab | 📌 pinned to {name}" row
 /// at the top of an inspector panel. Click the pin button to lock
 /// the panel onto the currently-active doc; click again to release.
@@ -147,12 +193,7 @@ pub fn render_pin_header(
 
     let current_pin = ctx
         .resource::<DocPinState>()
-        .map(|s| match kind {
-            PinKind::Telemetry => s.telemetry,
-            PinKind::Inspector => s.inspector,
-            PinKind::Experiments => s.experiments,
-        })
-        .unwrap_or(None);
+        .and_then(|state| state.pin(kind));
     let active = active_doc_ctx(ctx);
     let target = current_pin.or(active);
     let muted = ctx
@@ -194,11 +235,7 @@ pub fn render_pin_header(
     });
     if toggle {
         let mut state = ctx.resource::<DocPinState>().cloned().unwrap_or_default();
-        let slot = match kind {
-            PinKind::Telemetry => &mut state.telemetry,
-            PinKind::Inspector => &mut state.inspector,
-            PinKind::Experiments => &mut state.experiments,
-        };
+        let slot = state.pin_mut(kind);
         *slot = match *slot {
             Some(_) => None,
             None => active,

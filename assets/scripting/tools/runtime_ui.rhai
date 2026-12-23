@@ -69,8 +69,8 @@ fn on_action(ctx) {
     }
     if action.starts_with("environment.") { return environment_action(action, parameters); }
     // A row of the Inspector. The form's text keeps every digit.
-    if action == "inspector.edit" { return cmd("EditInspectorRow", #{ row: parameters.row, value: parameters.fields[parameters.row] }); }
-    if action == "inspector.press" { return cmd("EditInspectorRow", #{ row: parameters.row, value: "" }); }
+    if action == "property.edit" { return cmd("EditPropertyRow", #{ panel: parameters.panel, row: parameters.row, value: parameters.fields[parameters.row] }); }
+    if action == "property.press" { return cmd("EditPropertyRow", #{ panel: parameters.panel, row: parameters.row, value: "" }); }
     if action == "keybindings.edit" { return cmd("EditKeybinding", #{ target: parameters.target }); }
     if action == "keybindings.recorded" {
         return cmd("EditKeybinding", #{ target: parameters.target, keys: parameters.value });

@@ -21,7 +21,7 @@ use lunco_usd_viewport_core::{
 use lunco_workbench_core::PanelCtx;
 use openusd::sdf::Path as SdfPath;
 
-use crate::rows::{Limits, Rows};
+use lunco_ui::property_panel::{Limits, Rows};
 
 const JOINT_TYPES: &[&str] = &[
     "PhysicsJoint",

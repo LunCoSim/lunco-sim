@@ -1,0 +1,10 @@
+<template>
+  <property name="key">—</property>
+  <property name="panel">—</property>
+  <property name="label">—</property>
+
+  <node tag:class="form-row property-row">
+    <text tag:class="property-label">{label}</text>
+    <input type="text" tag:class="form-input" tag:ui_form="{panel}" tag:ui_field="{key}" tag:aria_label="{label}" />
+  </node>
+</template>

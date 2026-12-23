@@ -497,6 +497,8 @@ impl Plugin for ModelicaUiPlugin {
         panels::workspace::install(app);
         panels::welcome::install(app);
         panels::palette::install(app);
+        panels::inspector::install(app);
+        panels::telemetry::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
@@ -519,9 +521,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::experiments::on_export_experiment_requested)
             .add_observer(panels::experiments::on_rerun_experiment_requested)
             .add_observer(panels::experiments::on_set_experiment_run_target_requested)
-            .add_observer(panels::inspector::on_plot_binding_requested)
-            .add_observer(panels::inspector::on_plot_title_requested)
-            .add_observer(panels::inspector::on_diagram_text_requested)
             .add_observer(panels::graphs::on_export_graph_requested)
             .add_observer(panels::model_view::on_sync_model_tab_requested)
             .add_observer(panels::model_view::on_fast_run_setup_requested)
@@ -575,11 +574,6 @@ impl Plugin for ModelicaUiPlugin {
             // UI→core: workbench Untitled-draft rename → RenameModelicaClass.
             .add_observer(rename_chain::on_rename_open_document_chain_to_modelica)
             .init_resource::<panels::canvas_projection::DiagramAutoLayoutSettings>()
-            // WP-8 / CQ-208: the Telemetry panel's active-class parameter
-            // list is a pure view over `TelemetryViewModel`, re-flattened
-            // only when the active doc / class / index generation changes.
-            .init_resource::<panels::telemetry::TelemetryViewModel>()
-            .add_systems(Update, panels::telemetry::populate_telemetry_view_model)
             // WP-8 / CQ-207: the experiments plot reads shared `Arc` sample
             // arrays + the variable catalog from `ExperimentsViewModel`,
             // rebuilt only when the twin's run set / sample totals change.
@@ -645,7 +639,6 @@ impl Plugin for ModelicaUiPlugin {
                     .chain()
                     .before(lunco_workbench_core::WorkbenchRenderSet),
             )
-            .register_panel(panels::telemetry::TelemetryPanel)
             .register_instance_panel(panels::graphs::ModelicaPlotPanel)
             .register_panel(panels::experiments::ExperimentsPanel)
             .init_resource::<lunco_experiments_ui::ExperimentVisibility>()
@@ -675,7 +668,6 @@ impl Plugin for ModelicaUiPlugin {
             // projections steal cycles the active tab's projection
             // needs. See `cancel_inactive_projections` rustdoc.
             .add_systems(Update, panels::canvas_diagram::cancel_inactive_projections)
-            .register_panel(panels::inspector::InspectorPanel::default())
             // Multi-instance: one tab per open document. Instances are
             // opened at runtime by the Package Browser.
             .register_instance_panel(panels::model_view::ModelViewPanel::default())

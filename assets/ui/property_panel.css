@@ -1,0 +1,21 @@
+@import "form_controls.css";
+
+.property-label { width: 9rem; flex-shrink: 0; -bevy-line-break: word-or-character; font-size: var(--font-body); color: var(--text-color); }
+.property-value { flex-shrink: 1; -bevy-line-break: word-or-character; font-size: var(--font-body); color: var(--muted-color); }
+.property-heading { font-size: var(--font-body); color: var(--accent-color); }
+.property-control { display: flex; flex-shrink: 0; align-items: center; column-gap: var(--space-item); }
+
+.property-group {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  column-gap: var(--space-item);
+  margin: var(--space-item) 0px 0px 0px;
+  border-width: 1px;
+  border-color: transparent;
+  background-color: transparent;
+}
+.property-group:hover { background-color: var(--highlight-color); }
+.property-group:focus { border-color: var(--accent-color); }
+.property-sign { width: 12px; font-size: var(--font-section); color: var(--muted-color); }
+.property-title { font-size: var(--font-section); color: var(--text-color); }

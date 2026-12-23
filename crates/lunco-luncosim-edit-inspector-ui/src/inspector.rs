@@ -1,12 +1,11 @@
 //! The Inspector's sections and the edits they make.
 //!
 //! [`inspector_rows`] describes the selection as [`Rows`], which
-//! `assets/ui/inspector.html` shows. Reads go through [`PanelCtx`] and, for
+//! `assets/ui/property_panel.html` shows. Reads go through [`PanelCtx`] and, for
 //! query-derived data such as the camera or joint, the change-driven
 //! [`InspectorView`]. Every edit is a typed event, applied by an observer below or
 //! by the command's own owner.
 
-use crate::rows::{Limits, Rows};
 use bevy::prelude::*;
 use lunco_command_contracts::OpId;
 use lunco_control_core::{EguiFocus, IntentState, UserIntent};
@@ -14,6 +13,7 @@ use lunco_core::EditIntent;
 use lunco_doc::Document;
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment};
 use lunco_modelica_runtime::SetModelicaParameter;
+use lunco_ui::property_panel::{Limits, Rows};
 use lunco_workbench_core::PanelCtx;
 // Appearance INTENT. The Material (PBR) section edits this component, not the
 // material asset — see `material_pbr_section`.

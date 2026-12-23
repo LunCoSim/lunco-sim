@@ -15,7 +15,6 @@ use lunco_workbench_core::view_model::ViewModelAppExt;
 mod environment;
 pub mod inspector;
 mod panel;
-mod rows;
 pub mod usd_animation;
 pub mod usd_joint;
 pub mod usd_mount;

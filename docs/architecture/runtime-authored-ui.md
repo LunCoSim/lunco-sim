@@ -377,6 +377,8 @@ contract; the others that `InspectWorkbench` lists may change.
 | Modelica Workspace | `modelica_workspace` |
 | Welcome | `modelica_welcome` |
 | Component Library | `modelica_component_palette` |
+| Component Properties | `modelica_diagram_inspector` |
+| Model State | `modelica_inspector` |
 | Twin settings | `lunco.workbench.twin_settings` |
 | Keybindings | `input_keybindings` |
 
@@ -933,14 +935,16 @@ of it, so a refused edit returns to the real value. It exists without a Twin, su
 Twin change, and the command refuses to write it, so a Twin cannot change what an
 engine panel is about to save.
 
-### The Inspector's rows
+### Property panels
 
-The Inspector (`sandbox_inspector`) has no markup for a particular property. Its
-Rust sections describe the selection as one list of rows with
-`Rows::number`, `vector`, `flag`, `choice`, `color`, `text` and `action` in
-`lunco-luncosim-edit-inspector-ui`, and each row's kind picks its
-`ui/inspector_<kind>.html` template. A new property is one more call with the edit
-it makes. `EditInspectorRow` carries an answer back by the row's key and refuses an
+The Inspector (`sandbox_inspector`), Component Properties and Model State have no
+markup for a particular property. They share `ui/property_panel.html`, and
+`lunco_ui::property_panel::publish_property_panel` shows the rows their Rust owners
+describe with `Rows::number`, `vector`, `flag`, `choice`, `color`, `text`, `search`
+and `action`. Each row's kind picks its `ui/property_<kind>.html` template, and
+`Rows::hint` gives the next row a tooltip. A new property is one more call with the
+edit it makes. `EditPropertyRow` carries an answer back by the panel and the row's
+key and refuses an
 unknown row, text the row cannot hold and a number outside its limits. A pressed
 section title closes or opens the section; a closed one publishes no rows.
 

@@ -277,7 +277,7 @@ fn animation_time_label(time: f64, tcps: f64) -> String {
 /// Key creation and removal for the selected USD prim. Playback stays in the
 /// Environment panel and uses the `ControlAnimation` command.
 pub(crate) fn authored_animation_section(
-    rows: &mut crate::rows::Rows,
+    rows: &mut lunco_ui::property_panel::Rows,
     ctx: &lunco_workbench_core::PanelCtx,
     entity: Entity,
 ) {

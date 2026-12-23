@@ -1,7 +1,8 @@
 // The engine's own HTML dock panels, as one windowed editor scene test.
 //
 // Joint State, Command Deck, Environment, Console, Diagnostics, Change history,
-// Modelica Workspace, Welcome and Component Library ship as HTML, CSS and `runtime_ui` actions over data their
+// Modelica Workspace, Welcome, Component Library, Component Properties and Model
+// State ship as HTML, CSS and `runtime_ui` actions over data their
 // domain crates publish. The test reads
 // what each panel shows and presses its buttons with the real pointer: the
 // empty state without a selection, a rover's joints, requesting and releasing
@@ -24,6 +25,8 @@ const HISTORY = "modelica_journal";
 const WORKSPACE = "modelica_workspace";
 const WELCOME = "modelica_welcome";
 const COMPONENTS = "modelica_component_palette";
+const PROPERTIES = "modelica_diagram_inspector";
+const STATE = "modelica_inspector";
 const ENVIRONMENT = "sandbox_environment";
 const INSPECTOR = "sandbox_inspector";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
@@ -296,6 +299,20 @@ fn task(me, ctx) {
         refused("AddLibraryComponent", #{ class: "No.Such.Part" }, "read-only"),
         refused("DragLibraryComponent", #{ class: "No.Such.Part" }, "read-only"),
         shot("components"),
+        act("FocusPanel", #{ id: PROPERTIES }),
+        shows(PROPERTIES, ["Model", "Pin to this model", "No component selected"], ["No Modelica model open"], "component properties wait for a selection"),
+        refused("EditPropertyRow", #{ panel: PROPERTIES, row: "none/modifications/R", value: "1" }, "shows no editable row"),
+        refused("EditPropertyRow", #{ panel: "no_such_panel", row: "a", value: "1" }, "is not a property panel"),
+        press(PROPERTIES, "Pin to this model"),
+        shows(PROPERTIES, ["Pinned model", "Follow the active tab"], ["Pin to this model"], "the pressed pin keeps the panel on its model"),
+        press(PROPERTIES, "Follow the active tab"),
+        shows(PROPERTIES, ["Pin to this model"], ["Pinned model"], "the pressed Follow releases it"),
+        act("FocusPanel", #{ id: STATE }),
+        shows(STATE, ["Simulation", "Compile", "Filter", "Plot in"], [], "the model state offers to compile the demo"),
+        shot("model_state"),
+        press(STATE, "Compile"),
+        shows(STATE, ["Time", "Play"], ["Compile"], "the compiled demo has a time and run controls"),
+        shot("model_state_run"),
         // The command has no answer; its document shows in the panel below.
         once(|m| { cmd("NewDocument", #{ kind: "modelica" }); }),
         act("FocusPanel", #{ id: DIAGNOSTICS }),

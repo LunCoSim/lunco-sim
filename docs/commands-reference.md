@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**401 commands** across **63** crates. All documented.
+**401 commands** across **62** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -24,7 +24,6 @@ actually call, with the fields the deserializer actually accepts. See the
 **Scene editing & authoring**
 
 - [`lunco-luncosim-edit-core`](#lunco-luncosim-edit-core) (1 command)
-- [`lunco-luncosim-edit-inspector-ui`](#lunco-luncosim-edit-inspector-ui) (1 command)
 - [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (32 commands)
 - [`lunco-scene-commands`](#lunco-scene-commands) (4 commands)
 
@@ -52,7 +51,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (17 commands)
+- [`lunco-ui`](#lunco-ui) (18 commands)
 - [`lunco-workbench`](#lunco-workbench) (14 commands)
 
 **Scripting & scenarios**
@@ -151,21 +150,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `enabled` | `bool` |   |
-
-### `lunco-luncosim-edit-inspector-ui` <a id="lunco-luncosim-edit-inspector-ui"></a>
-
-#### `EditInspectorRow`
-
- Change one row of the Inspector, or press it. The row's section turns the value
- into its own command, such as a USD edit. A row that is not shown, or a value
- the row cannot hold, is refused.
-
-- *defined in:* `crates/lunco-luncosim-edit-inspector-ui/src/panel.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `row` | `String` |  Key of the row, as published in `rows`. |
-| `value` | `String` |  The new value as text; empty for a button. |
 
 ### `lunco-luncosim-edit-ui` <a id="lunco-luncosim-edit-ui"></a>
 
@@ -1377,6 +1361,20 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-ui/src/modal/mod.rs`
 - *fields:* none — call with `CloseModal` (no params)
+
+#### `EditPropertyRow`
+
+ Change one row of a property panel, such as the Inspector, or press it. The
+ row's owner turns the value into its own command, such as a USD edit. A row that
+ is not shown, or a value the row cannot hold, is refused.
+
+- *defined in:* `crates/lunco-ui/src/property_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `panel` | `String` |  Id of the panel, such as `sandbox_inspector`. |
+| `row` | `String` |  Key of the row, as published in the panel's `rows`. |
+| `value` | `String` |  The new value as text; empty for a button. |
 
 #### `InspectRuntimeHuds`
 

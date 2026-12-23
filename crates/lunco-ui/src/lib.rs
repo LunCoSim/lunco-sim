@@ -52,6 +52,7 @@ mod number;
 mod offscreen;
 mod placement;
 mod popup;
+pub mod property_panel;
 mod rows;
 mod scroll;
 mod select;
@@ -227,6 +228,7 @@ impl Plugin for RuntimeUiPlugin {
         controls::install(app);
         ui_probe::install(app);
         values::install(app);
+        property_panel::install(app);
         chart::install(app);
         diagram::install(app);
         table::install(app);

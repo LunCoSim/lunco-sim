@@ -28,6 +28,28 @@ pub(crate) fn no_model_open(
     }
 }
 
+/// The rows of a property panel that has no Modelica model to show.
+fn no_model_rows(rows: &mut lunco_ui::property_panel::Rows, guidance: &str) {
+    rows.heading("No Modelica model open");
+    rows.note(guidance);
+    rows.action("new", "New Model", |ctx| {
+        ctx.trigger(crate::ui::commands::CreateNewScratchModel::default());
+    });
+    rows.action("open", "Open Modelica File…", |ctx| {
+        ctx.trigger(lunco_workbench_file_ops::ShowOpenFilePicker {});
+    });
+}
+
+fn panel_visible(
+    panel: &'static str,
+) -> impl FnMut(Option<bevy::prelude::Res<lunco_workbench_core::WorkbenchSnapshot>>) -> bool + Clone
+{
+    move |workbench| {
+        workbench
+            .is_some_and(|snapshot| snapshot.is_panel_visible(lunco_workbench_core::PanelId(panel)))
+    }
+}
+
 /// Whether the logs shown as HTML tables may be published again, at most once
 /// per exposure period.
 fn log_publication_due()

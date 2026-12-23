@@ -1,6 +1,6 @@
 // The Inspector over a live object and over a USD preview, as one windowed test.
 //
-// The panel (`assets/ui/inspector.html`) lists the properties its Rust sections
+// The panel (`assets/ui/property_panel.html`) lists the properties its Rust sections
 // describe. The test edits a live object by typing into the panel with the real
 // keyboard and by the row command, selects two objects, of which the last one is
 // shown and edited, opens a closed section, then selects a prim of
@@ -83,7 +83,7 @@ fn select(paths) {
 // Change one row of the shown object by its command.
 fn edit(row, value) {
     wait_until(|m| {
-        let result = this.window_command("edit", "EditInspectorRow", #{ row: this.keys[row], value: value });
+        let result = this.window_command("edit", "EditPropertyRow", #{ panel: PANEL, row: this.keys[row], value: value });
         if result == () { return false; }
         this.check(result.ok == true, row + " takes " + value + ": " + result);
         true
@@ -96,7 +96,7 @@ fn push_button(row) {
     wait_until(|m| {
         let other = this.keys["transform/translate"];
         let key = other.sub_string(0, other.index_of("/") + 1) + row;
-        let result = this.window_command("push", "EditInspectorRow", #{ row: key, value: "" });
+        let result = this.window_command("push", "EditPropertyRow", #{ panel: PANEL, row: key, value: "" });
         if result == () { return false; }
         this.check(result.ok == true, row + " is pressed: " + result);
         true
@@ -106,7 +106,7 @@ fn push_button(row) {
 fn refused(row, value, reason) {
     wait_until(|m| {
         let key = if this.keys.contains(row) { this.keys[row] } else { row };
-        let result = this.window_command("refused", "EditInspectorRow", #{ row: key, value: value });
+        let result = this.window_command("refused", "EditPropertyRow", #{ panel: PANEL, row: key, value: value });
         if result == () { return false; }
         this.check(result.ok != true && result.to_string().contains(reason), row + " refuses " + value + ": " + result);
         true
@@ -231,7 +231,7 @@ fn task(me, ctx) {
         select_in_preview(PREVIEW, PRIM),
         values(|v| v["transform/translate"] == "11 0 0" && !v.contains("position/xyz"), "the preview shows the document's transform, not the live position"),
         wait_until(|m| {
-            let late = this.window_command("late", "EditInspectorRow", #{ row: this.live_row, value: "0 0 0" });
+            let late = this.window_command("late", "EditPropertyRow", #{ panel: PANEL, row: this.live_row, value: "0 0 0" });
             if late == () { return false; }
             this.check(late.ok != true, "an edit of the object selected before is refused: " + late);
             true

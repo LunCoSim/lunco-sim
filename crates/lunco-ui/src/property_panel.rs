@@ -1,17 +1,149 @@
-//! The Inspector's rows: one ordered list of values, each with the edit it makes.
+//! Panels that are one list of values, each with the edit it makes.
 //!
-//! A section describes a property with one call, such as [`Rows::number`], and
-//! passes the edit as a closure. The kind of the row chooses its template from
-//! `assets/ui/inspector_*.html`, so a new property needs no new markup and no new
-//! command. `EditInspectorRow` brings an answer back by the row's key.
+//! A panel's owner describes its subject with one call per value, such as
+//! [`Rows::number`], and passes the edit as a closure. The kind of the row chooses
+//! its template from `assets/ui/property_*.html`, so a new property needs no new
+//! markup and no new command. [`publish_property_panel`] shows the rows; the
+//! `runtime_ui` action policy brings an answer back by the row's key with
+//! [`EditPropertyRow`].
 
-use bevy::platform::collections::HashMap;
-use lunco_exposure_core::ExposureValue;
+use bevy::platform::collections::{HashMap, HashSet};
+use bevy::prelude::*;
+use lunco_command_contracts::{Ack, OpId};
+use lunco_core::{Command, SceneResource, on_command, register_commands};
+use lunco_exposure_core::{EngineExposures, ExposureValue};
 use lunco_workbench_core::PanelCtx;
+
+use crate::RuntimeUiForms;
+
+/// What one panel shows, and which of its sections the user opened or closed.
+#[derive(Default)]
+struct PropertyPanel {
+    open: HashMap<String, bool>,
+    edits: HashMap<String, EditableRow>,
+}
+
+/// The property panels by panel id.
+#[derive(Resource, Default)]
+struct PropertyPanels(HashMap<&'static str, PropertyPanel>);
+
+impl SceneResource for PropertyPanels {}
+
+/// Show the rows `describe` adds in `panel`, which is also the exposure namespace
+/// and the form id. Call it while the panel is visible. `subject` names what the
+/// rows belong to and has no `/`.
+pub fn publish_property_panel(
+    world: &mut World,
+    panel: &'static str,
+    subject: String,
+    describe: impl FnOnce(&mut Rows, &mut PanelCtx),
+) {
+    let mut state = world
+        .resource_mut::<PropertyPanels>()
+        .0
+        .remove(panel)
+        .unwrap_or_default();
+    let mut rows = Rows::new(panel, subject, &state.open);
+    let mut ctx = PanelCtx::new(world);
+    describe(&mut rows, &mut ctx);
+    let intents = ctx.take_intents();
+    let Rows {
+        rows,
+        choices,
+        fields,
+        edits,
+        ..
+    } = rows;
+    state.edits = edits;
+    world
+        .resource_mut::<PropertyPanels>()
+        .0
+        .insert(panel, state);
+    intents.apply(world);
+
+    world.resource_scope(|world, mut exposures: Mut<EngineExposures>| {
+        exposures.retain_across_scenes(panel);
+        let mut surface = exposures.writer(panel);
+        surface.property("rows", ExposureValue::Array(rows));
+        surface.property("choices", ExposureValue::Array(choices));
+        surface.visible(true);
+        let mut forms = world.resource_mut::<RuntimeUiForms>();
+        let shown: HashSet<&str> = fields.iter().map(|(key, _)| key.as_str()).collect();
+        forms.retain_application_fields(panel, |field| shown.contains(field));
+        forms.follow_application(
+            panel,
+            fields
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.clone())),
+        );
+    });
+}
+
+/// Change one row of a property panel, such as the Inspector, or press it. The
+/// row's owner turns the value into its own command, such as a USD edit. A row that
+/// is not shown, or a value the row cannot hold, is refused.
+#[Command(default, window)]
+pub struct EditPropertyRow {
+    /// Id of the panel, such as `sandbox_inspector`.
+    pub panel: String,
+    /// Key of the row, as published in the panel's `rows`.
+    pub row: String,
+    /// The new value as text; empty for a button.
+    pub value: String,
+}
+
+#[on_command(EditPropertyRow)]
+fn on_edit_property_row(
+    trigger: On<EditPropertyRow>,
+    panels: Res<PropertyPanels>,
+    mut commands: Commands,
+) -> Result<Ack, String> {
+    let key = trigger.row.clone();
+    let (panel, shown) = panels
+        .0
+        .get_key_value(trigger.panel.as_str())
+        .ok_or_else(|| format!("`{}` is not a property panel in use", trigger.panel))?;
+    let value = shown
+        .edits
+        .get(&key)
+        .ok_or_else(|| format!("`{panel}` shows no editable row `{key}`"))?
+        .read(&trigger.value)?;
+    let panel = *panel;
+    commands.queue(move |world: &mut World| {
+        let edits = |world: &mut World, change: &mut dyn FnMut(&mut PropertyPanel)| {
+            if let Some(state) = world.resource_mut::<PropertyPanels>().0.get_mut(panel) {
+                change(state);
+            }
+        };
+        let mut taken = None;
+        edits(world, &mut |state| taken = state.edits.remove(&key));
+        let Some(row) = taken else {
+            return;
+        };
+        let mut ctx = PanelCtx::new(world);
+        (row.edit)(&mut ctx, &value);
+        ctx.take_intents().apply(world);
+        let mut row = Some(row);
+        edits(world, &mut |state| {
+            if let Some(row) = row.take() {
+                state.edits.insert(key.clone(), row);
+            }
+        });
+    });
+    Ok(Ack::new(OpId::new()))
+}
+
+register_commands!(on_edit_property_row);
+
+pub(crate) fn install(app: &mut App) {
+    use lunco_core::AppSceneExt;
+    register_all_commands(app);
+    app.init_scene_resource::<PropertyPanels>();
+}
 
 /// What the user set a row to.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum RowValue {
+enum RowValue {
     Number(f64),
     Numbers(Vec<f64>),
     Flag(bool),
@@ -33,7 +165,7 @@ enum Accepts {
 
 /// The limits, step and unit of a number.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Limits {
+pub struct Limits {
     min: Option<f64>,
     max: Option<f64>,
     step: f64,
@@ -44,7 +176,7 @@ pub(crate) struct Limits {
 
 impl Limits {
     /// A number without limits.
-    pub(crate) fn free(step: f64) -> Self {
+    pub fn free(step: f64) -> Self {
         Self {
             min: None,
             max: None,
@@ -56,24 +188,24 @@ impl Limits {
     }
 
     /// A number between two limits, with a slider beside it.
-    pub(crate) fn range(min: f64, max: f64) -> Self {
+    pub fn range(min: f64, max: f64) -> Self {
         Self {
             slider: max > min,
             ..Self::free(step_for(max - min)).within(Some(min), Some(max))
         }
     }
 
-    pub(crate) fn within(mut self, min: Option<f64>, max: Option<f64>) -> Self {
+    pub fn within(mut self, min: Option<f64>, max: Option<f64>) -> Self {
         (self.min, self.max) = (min, max);
         self
     }
 
-    pub(crate) fn unit(mut self, unit: &str) -> Self {
+    pub fn unit(mut self, unit: &str) -> Self {
         self.unit = unit.to_owned();
         self
     }
 
-    pub(crate) fn whole(mut self) -> Self {
+    pub fn whole(mut self) -> Self {
         self.whole = true;
         self.step = self.step.max(1.0).round();
         self
@@ -104,17 +236,17 @@ fn step_for(range: f64) -> f64 {
     }
 }
 
-pub(crate) type Edit = Box<dyn Fn(&mut PanelCtx, &RowValue) + Send + Sync>;
+type Edit = Box<dyn Fn(&mut PanelCtx, &RowValue) + Send + Sync>;
 
 /// A row the user can change.
-pub(crate) struct EditableRow {
+struct EditableRow {
     accepts: Accepts,
-    pub(crate) edit: Edit,
+    edit: Edit,
 }
 
 impl EditableRow {
     /// Read the text of an edit, or say why the row does not take it.
-    pub(crate) fn read(&self, text: &str) -> Result<RowValue, String> {
+    fn read(&self, text: &str) -> Result<RowValue, String> {
         let number = |text: &str| {
             text.parse::<f64>()
                 .ok()
@@ -154,22 +286,26 @@ impl EditableRow {
 
 /// The rows of one publication. Every key starts with the subject, so an edit
 /// that arrives after the selection changed finds no row and is refused.
-pub(crate) struct Rows<'a> {
+pub struct Rows<'a> {
+    panel: &'static str,
     subject: String,
-    section: &'static str,
+    section: String,
+    hint: String,
     section_start: usize,
-    open: &'a HashMap<&'static str, bool>,
-    pub(crate) rows: Vec<ExposureValue>,
-    pub(crate) choices: Vec<ExposureValue>,
-    pub(crate) fields: Vec<(String, String)>,
-    pub(crate) edits: HashMap<String, EditableRow>,
+    open: &'a HashMap<String, bool>,
+    rows: Vec<ExposureValue>,
+    choices: Vec<ExposureValue>,
+    fields: Vec<(String, String)>,
+    edits: HashMap<String, EditableRow>,
 }
 
 impl<'a> Rows<'a> {
-    pub(crate) fn new(subject: String, open: &'a HashMap<&'static str, bool>) -> Self {
+    fn new(panel: &'static str, subject: String, open: &'a HashMap<String, bool>) -> Self {
         Self {
+            panel,
             subject,
-            section: "",
+            section: String::new(),
+            hint: String::new(),
             section_start: 0,
             open,
             rows: Vec::new(),
@@ -183,6 +319,8 @@ impl<'a> Rows<'a> {
         let key = format!("{}/{}/{name}", self.subject, self.section);
         let mut fields = vec![
             ("key".to_owned(), ExposureValue::from(key.clone())),
+            ("panel".to_owned(), self.panel.into()),
+            ("hint".to_owned(), std::mem::take(&mut self.hint).into()),
             ("kind".to_owned(), kind.into()),
             ("label".to_owned(), label.into()),
         ];
@@ -200,15 +338,21 @@ impl<'a> Rows<'a> {
 
     /// Start a section. False when the user closed it: its rows are then not
     /// wanted.
-    pub(crate) fn section(&mut self, id: &'static str, title: &str, open: bool) -> bool {
-        self.section = id;
+    pub fn section(&mut self, id: &str, title: &str, open: bool) -> bool {
+        self.section = id.to_owned();
         self.section_start = self.rows.len();
         let open = self.open.get(id).copied().unwrap_or(open);
         let sign = if open { "–" } else { "+" };
         let key = self.row("group", "", title, &[("sign", sign)]);
+        let (panel, id) = (self.panel, id.to_owned());
         let toggle: Edit = Box::new(move |ctx, _| {
-            ctx.resource_scope::<super::panel::InspectorPanel, _>(|_, panel| {
-                panel.open.insert(id, !open);
+            ctx.resource_scope::<PropertyPanels, _>(|_, panels| {
+                panels
+                    .0
+                    .entry(panel)
+                    .or_default()
+                    .open
+                    .insert(id.clone(), !open);
             });
         });
         self.edits.insert(
@@ -221,29 +365,59 @@ impl<'a> Rows<'a> {
         open
     }
 
+    /// Explain the row that is added next.
+    pub fn hint(&mut self, text: &str) -> &mut Self {
+        self.hint = text.trim().to_owned();
+        self
+    }
+
+    /// Text the user types to narrow the rows down. Returns it as typed so far;
+    /// [`Rows::clear_search`] empties it.
+    pub fn search(&mut self, ctx: &PanelCtx, name: &str, label: &str) -> String {
+        let key = self.row("search", name, label, &[]);
+        let typed = ctx
+            .resource::<RuntimeUiForms>()
+            .and_then(|forms| forms.application_value(self.panel, &key))
+            .unwrap_or_default()
+            .to_owned();
+        self.fields.push((key, typed.clone()));
+        typed
+    }
+
+    /// A button that empties the search `name` of the same section.
+    pub fn clear_search(&mut self, name: &str, label: &str) {
+        let panel = self.panel;
+        let key = format!("{}/{}/{name}", self.subject, self.section);
+        self.action(&format!("clear-{name}"), label, move |ctx| {
+            ctx.resource_scope::<RuntimeUiForms, _>(|_, forms| {
+                forms.publish_application(panel, [(key.as_str(), String::new())]);
+            });
+        });
+    }
+
     /// Plain text. Rows without an edit are told apart by their position in
     /// the section.
-    pub(crate) fn note(&mut self, text: impl AsRef<str>) {
+    pub fn note(&mut self, text: impl AsRef<str>) {
         let name = format!("note-{}", self.rows.len() - self.section_start);
         self.row("note", &name, text.as_ref(), &[]);
     }
 
-    pub(crate) fn heading(&mut self, text: impl AsRef<str>) {
+    pub fn heading(&mut self, text: impl AsRef<str>) {
         let name = format!("heading-{}", self.rows.len() - self.section_start);
         self.row("heading", &name, text.as_ref(), &[]);
     }
 
-    pub(crate) fn problem(&mut self, text: impl AsRef<str>) {
+    pub fn problem(&mut self, text: impl AsRef<str>) {
         let name = format!("problem-{}", self.rows.len() - self.section_start);
         self.row("problem", &name, text.as_ref(), &[]);
     }
 
     /// A value the user cannot change here.
-    pub(crate) fn value(&mut self, name: &str, label: &str, value: impl AsRef<str>) {
+    pub fn value(&mut self, name: &str, label: &str, value: impl AsRef<str>) {
         self.row("value", name, label, &[("value", value.as_ref())]);
     }
 
-    pub(crate) fn number(
+    pub fn number(
         &mut self,
         name: &str,
         label: &str,
@@ -277,7 +451,7 @@ impl<'a> Rows<'a> {
     }
 
     /// Two to four numbers; `axes` names them.
-    pub(crate) fn vector(
+    pub fn vector(
         &mut self,
         name: &str,
         label: &str,
@@ -300,7 +474,7 @@ impl<'a> Rows<'a> {
     }
 
     /// Linear red, green and blue.
-    pub(crate) fn color(
+    pub fn color(
         &mut self,
         name: &str,
         label: &str,
@@ -333,7 +507,7 @@ impl<'a> Rows<'a> {
         );
     }
 
-    pub(crate) fn flag(
+    pub fn flag(
         &mut self,
         name: &str,
         label: &str,
@@ -354,7 +528,7 @@ impl<'a> Rows<'a> {
     }
 
     /// One of `options`, given as key and label.
-    pub(crate) fn choice(
+    pub fn choice(
         &mut self,
         name: &str,
         label: &str,
@@ -384,7 +558,7 @@ impl<'a> Rows<'a> {
         );
     }
 
-    pub(crate) fn text(
+    pub fn text(
         &mut self,
         name: &str,
         label: &str,
@@ -404,7 +578,7 @@ impl<'a> Rows<'a> {
         );
     }
 
-    pub(crate) fn action(
+    pub fn action(
         &mut self,
         name: &str,
         label: &str,
