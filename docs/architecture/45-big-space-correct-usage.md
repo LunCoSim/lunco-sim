@@ -146,6 +146,24 @@ translation and rotation together, both from the physics pose, and publishes the
 same pose to `Position`/`Rotation`: the bridge reads an external `Transform`
 write as the body's whole pose.
 
+### Drawing live poses between ticks
+
+A window draws between two simulation ticks. A live pose of an entity that is no
+rigid body travels to the window with the tick it was written in
+(`presentation_world/live_poses.rs`) and is eased over that tick at the drawn
+moment, like a rigid body's snapshot pose.
+
+A drawn position is `(CellCoord, Transform.translation)`, and the pair is one
+value. The same place has many such pairs, and BigSpace may replace one by
+another on any frame. So an eased position keeps both ends as offsets in the
+cell of the newer pose, converts the older end by whole cells
+(`(old_cell - new_cell) * cell_edge_length`, in f64), and writes the cell
+together with the offset on every eased frame. Taking a tick changes the pair
+and never the picture. A spacecraft that crosses a cell on every tick, and two
+vehicles that cross a border on different ticks, are eased like any other
+motion. Code that eases or blends a position on a grid follows the same rule:
+never compare or interpolate offsets of different cells.
+
 Environment direction projections follow the same boundary. A source id names
 one finite target entity or one explicitly framed infinite ray; the resolver
 converts that source to each `EnvironmentProbe` frame through the shared

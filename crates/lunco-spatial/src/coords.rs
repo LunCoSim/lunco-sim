@@ -1302,6 +1302,16 @@ pub fn grid_local_remainder(
     Ok(abs.0 - grid.cell_to_float(cell))
 }
 
+/// The offset, in `cell`, of the place that `local` names in the cell `from`.
+///
+/// One place has a `(CellCoord, Transform)` pair for every cell of its grid.
+/// Offsets of different cells are not comparable; convert one before
+/// subtracting, blending or easing them.
+pub fn grid_local_in_cell(grid: &Grid, from: &CellCoord, local: Vec3, cell: &CellCoord) -> DVec3 {
+    grid.grid_position_double(from, &Transform::from_translation(local))
+        - grid.grid_position_double(cell, &Transform::IDENTITY)
+}
+
 /// Why a solved body pose has no stored `Transform`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SolvedPoseError {
