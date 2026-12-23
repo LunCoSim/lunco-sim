@@ -78,6 +78,7 @@ use lunco_usd_bevy_stage::canonical::{
     CanonicalStage, CanonicalStageRecipeSnapshot, CanonicalStages,
 };
 
+mod held_rows;
 mod live_poses;
 mod modelica_rows;
 mod ports;
@@ -565,10 +566,10 @@ fn send_mirrored_documents<D>(
 /// onto the presentation entity with the same [`GlobalEntityId`], in feed
 /// order. `project` reads `C` and the rest of its entity. The simulation
 /// sends a row when an identified entity's `C` changes to a new projection or
-/// is removed. The presentation World applies a row with `apply` at once when
-/// the identity is bound, and otherwise when the prim that carries it is
-/// projected there. A component that precedes its entity's identity is
-/// sent when the identity is assigned.
+/// is removed. The presentation World applies a row with `apply` when the
+/// identity is bound, and applies it again to each later entity that takes the
+/// identity, because this World can build a prim again on its own. A component
+/// that precedes its entity's identity is sent when the identity is assigned.
 pub fn mirror_component_to_presentation<C, P>(
     app: &mut App,
     project: fn(&C, EntityRef) -> P,
@@ -585,12 +586,13 @@ pub fn mirror_component_to_presentation<C, P>(
         ),
     >,
                      mut removed: RemovedComponents<C>,
+                     live: Query<()>,
                      mut sent: Local<HashMap<Entity, (GlobalEntityId, P)>>,
                      mut feed: ResMut<PresentationFeed>| {
         let mut rows = Vec::new();
         for entity in removed.read() {
             if let Some((id, _)) = sent.remove(&entity) {
-                rows.push((id, None));
+                rows.push((id, MirroredRow::removed(live.contains(entity))));
             }
         }
         for (entity, id, component, entity_ref) in &changed {
@@ -602,7 +604,7 @@ pub fn mirror_component_to_presentation<C, P>(
                 continue;
             }
             sent.insert(entity, (*id, value.clone()));
-            rows.push((*id, Some(value)));
+            rows.push((*id, MirroredRow::Present(value)));
         }
         if rows.is_empty() {
             return;
@@ -1121,7 +1123,9 @@ fn apply_mirrored_signals(world: &mut World, batch: MirroredSignalBatch) {
     });
 }
 
-/// Bind the mirrored recorders held for an owner when its identity binds.
+/// Bind the mirrored recorders of an owner when its identity binds. A recorder
+/// bound to an earlier entity of that identity moves to the new one with the
+/// history and metadata it has.
 fn apply_mirrored_signals_on_bind(bound: On<Insert<GlobalEntityId>>, mut commands: Commands) {
     let entity = bound.entity;
     commands.queue(move |world: &mut World| {
@@ -1138,19 +1142,37 @@ fn apply_mirrored_signals_on_bind(bound: On<Insert<GlobalEntityId>>, mut command
                 if mirrored.owner != Some(id) {
                     continue;
                 }
-                let MirroredSignalTarget::Pending {
-                    reset,
-                    meta,
-                    samples,
-                } = &mut mirrored.target
-                else {
-                    continue;
+                let (reset, meta, samples, previous) = match &mut mirrored.target {
+                    MirroredSignalTarget::Pending {
+                        reset,
+                        meta,
+                        samples,
+                    } => (*reset, meta.take(), std::mem::take(samples), None),
+                    MirroredSignalTarget::Bound { signal, .. } if signal.entity == entity => {
+                        continue;
+                    }
+                    MirroredSignalTarget::Bound { signal, binding } => {
+                        let (meta, samples) = registry
+                            .scalar_entry(binding.slot())
+                            .filter(|entry| entry.signal == signal)
+                            .map(|entry| {
+                                (entry.meta.cloned(), entry.history.iter().copied().collect())
+                            })
+                            .unwrap_or_default();
+                        let previous = binding.slot();
+                        registry.remove_signal(signal);
+                        (true, meta, samples, Some(previous))
+                    }
                 };
-                let (reset, meta, samples) = (*reset, meta.take(), std::mem::take(samples));
                 mirrored.bind(&mut registry, entity, reset, meta, samples);
-                bound.push(slot);
+                bound.push((slot, previous));
             }
-            for slot in bound {
+            for (_, previous) in &bound {
+                if let Some(previous) = previous {
+                    slots.replicas.remove(previous);
+                }
+            }
+            for (slot, _) in bound {
                 slots.index(slot);
             }
         });
@@ -1239,38 +1261,65 @@ fn demand_read_signals(world: &mut World, now: Duration) {
         demand.published = set;
     }
 }
-/// Rows of a mirrored component whose identity the presentation World has
-/// not bound yet, and how to apply them.
+/// What the simulation says about one identity's mirrored projection.
+#[derive(Clone)]
+enum MirroredRow<P> {
+    Present(P),
+    /// The entity lives on without the component.
+    Removed,
+    /// The entity is gone.
+    Retired,
+}
+
+impl<P> MirroredRow<P> {
+    fn removed(entity_lives: bool) -> Self {
+        if entity_lives {
+            Self::Removed
+        } else {
+            Self::Retired
+        }
+    }
+
+    fn value(self) -> Option<P> {
+        match self {
+            Self::Present(value) => Some(value),
+            Self::Removed | Self::Retired => None,
+        }
+    }
+}
+
+/// The newest row of a mirrored component for each identity the simulation
+/// has, and how to apply it.
 #[derive(Resource)]
-struct PendingMirroredRows<P: Send + Sync + 'static> {
-    rows: HashMap<GlobalEntityId, Option<P>>,
+struct MirroredRows<P: Send + Sync + 'static> {
+    rows: HashMap<GlobalEntityId, MirroredRow<P>>,
     apply: fn(&mut EntityWorldMut, Option<P>),
 }
 
 fn apply_mirrored_rows<P: Clone + Send + Sync + 'static>(
     world: &mut World,
-    rows: Vec<(GlobalEntityId, Option<P>)>,
+    rows: Vec<(GlobalEntityId, MirroredRow<P>)>,
     apply: fn(&mut EntityWorldMut, Option<P>),
 ) {
-    if !world.contains_resource::<PendingMirroredRows<P>>() {
-        world.insert_resource(PendingMirroredRows::<P> {
+    if !world.contains_resource::<MirroredRows<P>>() {
+        world.insert_resource(MirroredRows::<P> {
             rows: HashMap::new(),
             apply,
         });
         world.add_observer(apply_mirrored_rows_on_bind::<P>);
     }
-    for (id, value) in rows {
+    for (id, row) in rows {
+        let mut held = world.resource_mut::<MirroredRows<P>>();
+        if matches!(row, MirroredRow::Retired) {
+            held.rows.remove(&id);
+        } else {
+            held.rows.insert(id, row.clone());
+        }
         let entity = world
             .resource::<lunco_api::ApiEntityRegistry>()
             .resolve(&id);
-        match entity.and_then(|entity| world.get_entity_mut(entity).ok()) {
-            Some(mut entity) => apply(&mut entity, value),
-            None => {
-                world
-                    .resource_mut::<PendingMirroredRows<P>>()
-                    .rows
-                    .insert(id, value);
-            }
+        if let Some(mut entity) = entity.and_then(|entity| world.get_entity_mut(entity).ok()) {
+            apply(&mut entity, row.value());
         }
     }
 }
@@ -1284,13 +1333,13 @@ fn apply_mirrored_rows_on_bind<P: Clone + Send + Sync + 'static>(
         let Some(id) = world.get::<GlobalEntityId>(entity).copied() else {
             return;
         };
-        let mut pending = world.resource_mut::<PendingMirroredRows<P>>();
-        let Some(value) = pending.rows.remove(&id) else {
+        let held = world.resource::<MirroredRows<P>>();
+        let Some(row) = held.rows.get(&id).cloned() else {
             return;
         };
-        let apply = pending.apply;
+        let apply = held.apply;
         if let Ok(mut entity) = world.get_entity_mut(entity) {
-            apply(&mut entity, value);
+            apply(&mut entity, row.value());
         }
     });
 }
@@ -2346,6 +2395,57 @@ fn take_newest_snapshot(
     present_snapshot(world, grids, snapshot);
 }
 
+fn present_body(
+    entity: &mut EntityWorldMut,
+    tick: u64,
+    body: &lunco_physics::snapshot::BodySample,
+) {
+    let state = MirroredBody {
+        tick,
+        position: body.position,
+        rotation: body.rotation,
+        linear_velocity: body.linear_velocity,
+        angular_velocity: body.angular_velocity,
+    };
+    if let Some(mut current) = entity.get_mut::<MirroredBody>() {
+        *current = state;
+    } else {
+        entity.insert((
+            state,
+            TransformInterpolation,
+            lunco_usd_bevy_scene::UsdPoseExternal,
+        ));
+    }
+}
+
+fn present_wheel(entity: &mut EntityWorldMut, wheel: &lunco_physics::snapshot::WheelSample) {
+    match entity.get_mut::<lunco_physics::PhysicsWheelAxle>() {
+        Some(mut axle) => {
+            axle.set_if_neq(wheel.axle);
+        }
+        None => {
+            entity.insert(wheel.axle);
+        }
+    }
+}
+
+/// Give an entity that just took `id` its state in the presented tick. A held
+/// or paused simulation publishes no later tick that would bring it.
+fn present_latest_state(world: &mut World, entity: Entity, id: GlobalEntityId) {
+    let Some(snapshot) = world.resource::<SimSnapshots>().latest().cloned() else {
+        return;
+    };
+    if let Some(body) = snapshot.body(id) {
+        present_body(&mut world.entity_mut(entity), snapshot.tick, body);
+    }
+    if let Some(wheel) = snapshot.wheel(id) {
+        present_wheel(&mut world.entity_mut(entity), wheel);
+    }
+    if snapshot.physics_frame == SnapshotFrame::Identified(id) {
+        set_mirrored_frame(world, Ok(entity));
+    }
+}
+
 fn present_snapshot(
     world: &mut World,
     grids: &mut QueryState<Entity, With<lunco_spatial::WorldGrid>>,
@@ -2375,23 +2475,7 @@ fn present_snapshot(
         let Some(entity) = by_id(world, &body.id) else {
             continue;
         };
-        let state = MirroredBody {
-            tick: snapshot.tick,
-            position: body.position,
-            rotation: body.rotation,
-            linear_velocity: body.linear_velocity,
-            angular_velocity: body.angular_velocity,
-        };
-        let mut entity = world.entity_mut(entity);
-        if let Some(mut current) = entity.get_mut::<MirroredBody>() {
-            *current = state;
-        } else {
-            entity.insert((
-                state,
-                TransformInterpolation,
-                lunco_usd_bevy_scene::UsdPoseExternal,
-            ));
-        }
+        present_body(&mut world.entity_mut(entity), snapshot.tick, body);
         mirrored += 1;
     }
     // A raycast wheel has no body row; its axle state is presented from the
@@ -2400,15 +2484,7 @@ fn present_snapshot(
         let Some(entity) = by_id(world, &wheel.id) else {
             continue;
         };
-        let mut entity = world.entity_mut(entity);
-        match entity.get_mut::<lunco_physics::PhysicsWheelAxle>() {
-            Some(mut axle) => {
-                axle.set_if_neq(wheel.axle);
-            }
-            None => {
-                entity.insert(wheel.axle);
-            }
-        }
+        present_wheel(&mut world.entity_mut(entity), wheel);
     }
     let frame = match snapshot.physics_frame {
         SnapshotFrame::None => Err("the snapshot names no active physics frame".to_owned()),
@@ -2483,7 +2559,7 @@ fn pose_mirrored_bodies(
     }
 }
 
-/// Pose each mirrored body whose prim was just projected. The projection
+/// Pose each mirrored body whose prim was just projected or took its identity. The projection
 /// writes the authored transform, which differs from the simulated pose once
 /// the simulation moved the body or rewrote it at setup (a split wheel), and
 /// a held or paused simulation sends no new pose that would correct it. This
@@ -2498,7 +2574,10 @@ fn pose_projected_mirrored_bodies(
     q_mirrored: Query<&MirroredBody>,
     mut q_bodies: Query<
         (Entity, &MirroredBody, Option<&CellCoord>, &mut Transform),
-        Added<lunco_usd_bevy_scene::UsdSceneProjected>,
+        Or<(
+            Added<lunco_usd_bevy_scene::UsdSceneProjected>,
+            Added<MirroredBody>,
+        )>,
     >,
     mut poses: ResMut<MirroredPoses>,
     mut chain: Local<Vec<(DVec3, Quat)>>,
@@ -2755,6 +2834,9 @@ impl Plugin for PresentationPlugin {
             .init_resource::<FollowedStage>()
             .init_resource::<ProjectedPrims>()
             .add_observer(collect_projected_prim)
+            // `ReadPresentationComponent` reads the Modelica replicas by reflection.
+            .register_type::<lunco_modelica_runtime::ModelicaModel>()
+            .register_type::<lunco_modelica_runtime::ModelicaVariables>()
             .init_resource::<SimulationEdges>()
             // Presentation faults belong to this World's scene and retire with it.
             .init_resource::<lunco_core::PresentationFaults>()
@@ -3267,6 +3349,7 @@ impl FeedFollower {
         }
         for (entity, id) in bound {
             world.entity_mut(entity).insert(id);
+            present_latest_state(world, entity, id);
         }
     }
 
@@ -4028,5 +4111,80 @@ mod signal_mirror_tests {
         record(&mut simulation, &signal, 2.0);
         publish(&mut simulation, &mut window, &receiver);
         assert_eq!(times(&window, &replica), Some(vec![0.0, 1.0, 2.0]));
+    }
+
+    #[test]
+    fn a_signal_moves_with_its_history_to_an_owner_built_again() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let id = GlobalEntityId::from_raw(42);
+        let owner = simulation.world_mut().spawn(id).id();
+        let signal = SignalRef::new(owner, "speed");
+        record(&mut simulation, &signal, 0.0);
+        publish(&mut simulation, &mut window, &receiver);
+        let first = window.spawn(id).id();
+        window.flush();
+        let _ = times(&window, &SignalRef::new(first, "speed"));
+        demand(&mut window, 0);
+        publish(&mut simulation, &mut window, &receiver);
+
+        window.despawn(first);
+        let rebuilt = window.spawn(id).id();
+        window.flush();
+        assert_eq!(times(&window, &SignalRef::new(first, "speed")), None);
+        let replica = SignalRef::new(rebuilt, "speed");
+        assert_eq!(times(&window, &replica), Some(vec![0.0]));
+        demand(&mut window, 1);
+        record(&mut simulation, &signal, 1.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &replica), Some(vec![0.0, 1.0]));
+        assert_eq!(demanded(&window), 1);
+    }
+}
+
+#[cfg(test)]
+mod component_mirror_tests {
+    use super::*;
+
+    #[derive(Component, Clone, PartialEq, Debug)]
+    struct Label(&'static str);
+
+    #[test]
+    fn a_rebuilt_entity_has_what_the_simulation_last_said_of_its_identity() {
+        let (end, link) = presentation_channel();
+        let mut simulation = App::new();
+        simulation.insert_resource(end.feed);
+        mirror_component_copy_to_presentation::<Label>(&mut simulation);
+        let mut window = World::new();
+        window.init_resource::<lunco_api::ApiEntityRegistry>();
+        let receiver = link.receiver;
+        let publish = |simulation: &mut App, window: &mut World| {
+            simulation.update();
+            while let Ok(message) = receiver.try_recv() {
+                if let FeedMessage::Apply(apply) = message {
+                    (apply.0)(window);
+                }
+            }
+            window.flush();
+        };
+        let id = GlobalEntityId::from_raw(5);
+        let source = simulation.world_mut().spawn((id, Label("first"))).id();
+        // The window's own projection can author the component as well.
+        let rebuild = |window: &mut World| {
+            let entity = window.spawn((Label("authored"), id)).id();
+            window.flush();
+            window.get::<Label>(entity).cloned()
+        };
+        publish(&mut simulation, &mut window);
+        assert_eq!(rebuild(&mut window), Some(Label("first")));
+        assert_eq!(rebuild(&mut window), Some(Label("first")));
+
+        simulation.world_mut().entity_mut(source).remove::<Label>();
+        publish(&mut simulation, &mut window);
+        assert_eq!(rebuild(&mut window), None, "the simulation removed it");
+
+        simulation.world_mut().despawn(source);
+        simulation.world_mut().spawn((id, Label("second")));
+        publish(&mut simulation, &mut window);
+        assert_eq!(rebuild(&mut window), Some(Label("second")));
     }
 }

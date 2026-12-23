@@ -31,8 +31,8 @@ use lunco_port_core::ports::{
 use lunco_usd_sim_core::UsdWiredConnection;
 
 use super::{
-    FeedApply, FeedMessage, PresentationFeed, SignalDemandSettings, apply_mirrored_rows,
-    publish_presentation_feed,
+    FeedApply, FeedMessage, MirroredRow, PresentationFeed, SignalDemandSettings,
+    apply_mirrored_rows, held_rows::HeldRows, publish_presentation_feed,
 };
 
 /// The entities whose port values the window reads. The newest set wins.
@@ -283,7 +283,8 @@ fn send_mirrored_ports(
         sent.rows.retain(|entity, (id, _)| {
             let keep = live.contains(entity);
             if !keep {
-                rows.push((*id, None));
+                let lives = world.get_entity(*entity).is_ok();
+                rows.push((*id, MirroredRow::removed(lives)));
             }
             keep
         });
@@ -298,7 +299,7 @@ fn send_mirrored_ports(
             continue;
         }
         sent.rows.insert(entity, (id, next.clone()));
-        rows.push((id, Some(next)));
+        rows.push((id, MirroredRow::Present(next)));
     }
     if rows.is_empty() {
         return;
@@ -413,12 +414,20 @@ fn send_mirrored_connections(
     ))));
 }
 
-/// The window's connection copies and those that wait for their ends. Keys are
-/// the simulation's connection entities, used only as opaque row names.
+/// The simulation's connections and the window's copy of each one whose ends
+/// are bound. Keys are the simulation's connection entities, used only as
+/// opaque row names.
 #[derive(Resource, Default)]
 struct ConnectionReplicas {
-    presented: HashMap<Entity, Entity>,
-    pending: HashMap<Entity, ConnectionLink>,
+    links: HeldRows<Entity, ConnectionLink>,
+    presented: HashMap<Entity, PresentedConnection>,
+}
+
+struct PresentedConnection {
+    entity: Entity,
+    /// The window entities it names: its start, its end and its authored owner.
+    names: [Option<Entity>; 3],
+    end_connector: String,
 }
 
 fn apply_connections(world: &mut World, rows: Vec<(Entity, Option<ConnectionLink>)>) {
@@ -427,10 +436,16 @@ fn apply_connections(world: &mut World, rows: Vec<(Entity, Option<ConnectionLink
         world.add_observer(apply_connections_on_bind);
     }
     for (key, link) in rows {
-        retire_connection(world, key);
-        if let Some(link) = link {
-            present_connection(world, key, link);
+        let mut replicas = world.resource_mut::<ConnectionReplicas>();
+        match link {
+            Some(link) => {
+                let ids: Vec<GlobalEntityId> = link.ids().collect();
+                replicas.links.hold(key, link, ids);
+            }
+            None => replicas.links.release(&key),
         }
+        retire_connection(world, key);
+        present_connection(world, key);
     }
 }
 
@@ -441,7 +456,16 @@ fn resolve(world: &World, id: GlobalEntityId) -> Option<Entity> {
         .filter(|entity| world.get_entity(*entity).is_ok())
 }
 
-fn present_connection(world: &mut World, key: Entity, link: ConnectionLink) {
+/// Copy the connection held under `key`, once every entity it names is bound.
+fn present_connection(world: &mut World, key: Entity) {
+    let Some(link) = world
+        .resource::<ConnectionReplicas>()
+        .links
+        .get(&key)
+        .cloned()
+    else {
+        return;
+    };
     let ends = (resolve(world, link.start), resolve(world, link.end));
     let authored = link.authored.as_ref().map(|(owner, source, target)| {
         resolve(world, *owner).map(|owner| UsdWiredConnection {
@@ -451,19 +475,17 @@ fn present_connection(world: &mut World, key: Entity, link: ConnectionLink) {
         })
     });
     let (Some(start), Some(end)) = ends else {
-        world
-            .resource_mut::<ConnectionReplicas>()
-            .pending
-            .insert(key, link);
         return;
     };
     if matches!(authored, Some(None)) {
-        world
-            .resource_mut::<ConnectionReplicas>()
-            .pending
-            .insert(key, link);
         return;
     }
+    let owner = authored
+        .iter()
+        .flatten()
+        .map(|authored| authored.owner)
+        .next();
+    let end_connector = link.end_connector.clone();
     if let Some(failure) = link.failure {
         let fault = BrokenConnection {
             entity: end,
@@ -498,51 +520,52 @@ fn present_connection(world: &mut World, key: Entity, link: ConnectionLink) {
         entity.insert(authored);
     }
     let entity = entity.id();
-    world
-        .resource_mut::<ConnectionReplicas>()
-        .presented
-        .insert(key, entity);
+    world.resource_mut::<ConnectionReplicas>().presented.insert(
+        key,
+        PresentedConnection {
+            entity,
+            names: [Some(start), Some(end), owner],
+            end_connector,
+        },
+    );
 }
 
 fn retire_connection(world: &mut World, key: Entity) {
-    let mut replicas = world.resource_mut::<ConnectionReplicas>();
-    replicas.pending.remove(&key);
-    let Some(entity) = replicas.presented.remove(&key) else {
+    let Some(presented) = world
+        .resource_mut::<ConnectionReplicas>()
+        .presented
+        .remove(&key)
+    else {
         return;
     };
-    let Some(connection) = world.get::<SimConnection>(entity) else {
-        return;
-    };
-    let (end, port) = (connection.end_element, connection.end_connector.clone());
-    if let Some(mut diagnostics) = world.get_resource_mut::<CosimDiagnostics>() {
-        diagnostics.remove_fault(end, &port);
+    if let [_, Some(end), _] = presented.names
+        && let Some(mut diagnostics) = world.get_resource_mut::<CosimDiagnostics>()
+    {
+        diagnostics.remove_fault(end, &presented.end_connector);
     }
-    world.despawn(entity);
+    // It may have retired with the end it hung under.
+    if let Ok(entity) = world.get_entity_mut(presented.entity) {
+        entity.despawn();
+    }
 }
 
-/// Present the connections that waited for an end bound to this identity.
+/// Present the connections that name this identity on the entity it binds to.
 fn apply_connections_on_bind(bound: On<Insert<GlobalEntityId>>, mut commands: Commands) {
     let entity = bound.entity;
     commands.queue(move |world: &mut World| {
         let Some(id) = world.get::<GlobalEntityId>(entity).copied() else {
             return;
         };
-        let ready: Vec<Entity> = world
-            .resource::<ConnectionReplicas>()
-            .pending
-            .iter()
-            .filter(|(_, link)| link.ids().any(|end| end == id))
-            .map(|(key, _)| *key)
-            .collect();
-        for key in ready {
-            let Some(link) = world
-                .resource_mut::<ConnectionReplicas>()
-                .pending
-                .remove(&key)
-            else {
-                continue;
-            };
-            present_connection(world, key, link);
+        for key in world.resource::<ConnectionReplicas>().links.naming(id) {
+            let current = world
+                .resource::<ConnectionReplicas>()
+                .presented
+                .get(&key)
+                .is_some_and(|presented| presented.names.contains(&Some(entity)));
+            if !current {
+                retire_connection(world, key);
+                present_connection(world, key);
+            }
         }
     });
 }
@@ -595,5 +618,50 @@ mod tests {
         step(&mut window);
         step(&mut window);
         assert_eq!(read(&window), Some(0.75));
+    }
+
+    #[test]
+    fn a_connection_follows_an_end_the_window_builds_again() {
+        let (end, link) = super::super::presentation_channel();
+        let mut simulation = App::new();
+        simulation
+            .insert_resource(end.feed)
+            .add_systems(Update, send_mirrored_connections);
+        let mut window = App::new();
+        window.add_plugins(lunco_api::ApiEntityRegistryPlugin);
+        let [start, end] = [1, 2].map(GlobalEntityId::from_raw);
+        let world = simulation.world_mut();
+        let (start_element, end_element) = (world.spawn(start).id(), world.spawn(end).id());
+        world.spawn(SimConnection {
+            start_element,
+            start_connector: "out".into(),
+            start_is_input: false,
+            end_element,
+            end_connector: "in".into(),
+            scale: 2.0,
+            offset: 0.0,
+        });
+        window.world_mut().spawn(start);
+        window.world_mut().spawn(end);
+        window.world_mut().flush();
+        simulation.update();
+        while let Ok(message) = link.receiver.try_recv() {
+            if let FeedMessage::Apply(apply) = message {
+                (apply.0)(window.world_mut());
+            }
+        }
+
+        for id in [start, end] {
+            let old = resolve(window.world(), id).unwrap();
+            window.world_mut().despawn(old);
+            window.world_mut().spawn(id);
+            window.world_mut().flush();
+            let ends = [start, end].map(|id| resolve(window.world(), id).unwrap());
+            let world = window.world_mut();
+            let mut connections = world.query::<&SimConnection>();
+            let connection = connections.single(world).expect("one copy");
+            assert_eq!([connection.start_element, connection.end_element], ends);
+            assert_eq!(connection.scale, 2.0);
+        }
     }
 }

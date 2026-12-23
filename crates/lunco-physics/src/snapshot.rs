@@ -117,6 +117,14 @@ impl SimSnapshot {
         &self.wheels
     }
 
+    /// The row for one raycast wheel, if it was published in this tick.
+    pub fn wheel(&self, id: GlobalEntityId) -> Option<&WheelSample> {
+        self.wheels
+            .binary_search_by_key(&id.get(), |wheel| wheel.id.get())
+            .ok()
+            .map(|index| &self.wheels[index])
+    }
+
     /// Every body row, sorted by id.
     pub fn bodies(&self) -> &[BodySample] {
         &self.bodies

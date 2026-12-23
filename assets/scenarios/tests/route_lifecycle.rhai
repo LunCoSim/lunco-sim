@@ -12,6 +12,7 @@ const ADMISSION_LANDING_PATH = "/RouteLifecycle/AdmissionLanding";
 const ADMISSION_POINT_PATH = "/RouteLifecycle/AdmissionPoint";
 const NESTED_ADMISSION_PATH = "/RouteLifecycle/NestedAdmissionMarker";
 const NESTED_ADMISSION_EVENT = "ROUTE_LIFECYCLE_NESTED_EDIT";
+const PAUSED_REBUILD_EVENT = "PAUSED_WINDOW_REBUILD";
 
 fn simulation_dependencies(me, ctx) {
     let subject = find_path(SUBJECT_PATH);
@@ -222,6 +223,7 @@ fn on_start(me, ctx) {
     this.program_path = ();
     this.alternate_program_path = ();
     this.reference_admission_started = false;
+    this.paused_rebuild = "idle";
     this.reference_admission_checked = false;
     this.nested_admission_received = false;
     this.nested_admission_accepted = false;
@@ -296,6 +298,10 @@ fn on_event(me, evt, ctx) {
         // before this broadcast is delivered, so the event's path is the
         // lifecycle identity and the generation is diagnostic context only.
         this.route_ready = true;
+    }
+    if evt.name == PAUSED_REBUILD_EVENT && this.paused_rebuild == "running" {
+        this.checks += evt.value;
+        this.paused_rebuild = "done";
     }
     if evt.name == NESTED_ADMISSION_EVENT && this.nested_admission_pending {
         let execution = evt.value;
@@ -1056,6 +1062,14 @@ fn route_step_redo_referenced_delete_action(me) {
     this.waiting_for = "redo of the referenced point deletion";
     if point_count(this.doc) != 3 || !has_path(this.doc, ROUTE + "/P2")
         || !ribbon_present(this.doc) { return; }
+    // Undo makes the window build the subject again, which the simulation
+    // does not repeat its own state for.
+    this.waiting_for = "the subject's Modelica values in the window after an undo";
+    let shown = this.window_query("undo_variables", "ReadPresentationComponent",
+        #{ paths: [SUBJECT_PATH], component: "ModelicaVariables" });
+    if shown == () || shown.ok == false || shown[SUBJECT_PATH] == () { return; }
+    this.checks.push(t_true(shown[SUBJECT_PATH].to_string().len() > 2,
+        "a subject the window builds again shows its Modelica values"));
     this.checks.push(t_true(true,
         "undo restores a referenced route point and its ribbon"));
     this.checks.push(t_true(find_path(SUBJECT_PATH) == this.subject,
@@ -1870,6 +1884,24 @@ fn route_color_phase(me) {
 }
 fn route_color_complete(me) { this.done || this.color_phase == 7 }
 
+// A program on the presentation clock drives this step, because it pauses the
+// simulation this program ticks with.
+fn paused_rebuild_action(me) {
+    if this.done { return; }
+    this.waiting_for = "the paused window rebuild";
+    if this.paused_rebuild != "idle" { return; }
+    this.paused_rebuild = "running";
+    let started = cmd("RunScenarioAsset", #{
+        target: find_path(ROOT),
+        source_asset: "lunco://scenarios/tests/paused_window_rebuild.rhai",
+        params: #{ doc_id: this.doc, subject: this.subject, subject_path: SUBJECT_PATH,
+            point_path: direct_points(this.doc)[0] },
+    });
+    this.checks.push(t_true(started != () && started.ok != false,
+        "the paused rebuild program starts"));
+}
+fn paused_rebuild_complete(me) { this.done || this.paused_rebuild == "done" }
+
 fn route_lifecycle_steps() {
     seq([
         once(Fn("record_first_behavior_tick")),
@@ -1920,6 +1952,7 @@ fn route_lifecycle_steps() {
         step(Fn("route_step_verify_insert_before_action"), Fn("route_step_verify_insert_before_complete")),
         step(Fn("route_step_verify_insert_after_action"), Fn("route_step_verify_insert_after_complete")),
         step(Fn("route_step_verify_ribbon_add_action"), Fn("route_step_verify_ribbon_add_complete")),
+        step(Fn("paused_rebuild_action"), Fn("paused_rebuild_complete")),
         step(Fn("route_step_nested_projection_admission_action"), Fn("route_step_nested_projection_admission_complete")),
         wait_until(Fn("nested_projection_tick_is_admitted")),
         step(Fn("route_step_nested_projection_verdict_action"), Fn("route_step_nested_projection_verdict_complete")),

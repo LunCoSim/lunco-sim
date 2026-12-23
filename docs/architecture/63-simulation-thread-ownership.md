@@ -388,6 +388,14 @@ the stage that moves it.
      binds each simulation id to its own entity with the same prim path or
      content provenance. It keeps the followed stage's ids, so a prim it
      rebuilds takes the same identity again.
+   - Mirrored rows. The simulation sends a row only when its own state
+     changes, and the presentation World can rebuild a prim without the
+     simulation changing anything. A mirror therefore holds the newest row
+     for as long as the simulation has it, and applies it each time an entity
+     takes an identity the row names (`presentation_world/held_rows.rs` for
+     rows that name several). The bound entity also gets its body, wheel and
+     frame state from the latest snapshot, which a paused simulation does not
+     send again. A new mirror follows the same rule.
    - State. `SimSnapshot::scene_generation` names the scene that owns the
      rows. A snapshot of another generation is ignored; each matching row
      becomes a `MirroredBody` with f64 pose and velocities.
