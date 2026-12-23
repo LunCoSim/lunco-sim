@@ -951,6 +951,29 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                     world.resource_mut::<WindowLightUpdates>().0.push(command);
                 },
             );
+            // The window plays authored animation on playheads of its own, so
+            // the transport moves those as it moves the simulation's.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_time::ControlAnimation,
+                (
+                    Option<lunco_core::GlobalEntityId>,
+                    lunco_time::ControlAnimation,
+                ),
+            >(
+                app,
+                |command, world| {
+                    let target = match command.target {
+                        Some(target) => Some(*world.get::<lunco_core::GlobalEntityId>(target)?),
+                        None => None,
+                    };
+                    Some((target, command.clone()))
+                },
+                present_animation_control,
+            );
+            // The Environment panel shows the field the simulation generates.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_obstacle_field::ObstacleFieldSpec,
+            >(app);
             // The window loads a Twin's theme and scene catalog entries
             // through the mount's source authority; process-wide TwinRoots
             // resolve it there too.
@@ -1143,6 +1166,33 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     lunco_luncosim_runtime::forward_event_to_presentation::<
         lunco_modelica_api::source_roots::ModelicaSourceRootsRejected,
     >(app);
+}
+
+/// Move the window's playhead as `ControlAnimation` moved the simulation's: the
+/// shared animation preview, or the clock of one object.
+#[cfg(not(target_family = "wasm"))]
+fn present_animation_control(
+    world: &mut World,
+    (target, command): (
+        Option<lunco_core::GlobalEntityId>,
+        lunco_time::ControlAnimation,
+    ),
+) {
+    let domain = match target {
+        Some(id) => world
+            .resource::<lunco_api::ApiEntityRegistry>()
+            .resolve(&id),
+        None => world
+            .get_resource::<lunco_time::AnimationPreview>()
+            .map(|preview| preview.domain),
+    };
+    // The simulation reports an unusable command; it changed nothing there.
+    if let Some(domain) = domain
+        && let Some(mut playback) = world.get_mut::<lunco_time::Playback>(domain)
+        && let Err(error) = lunco_time::apply_control_animation(&mut playback, &command)
+    {
+        debug!("[window] ControlAnimation: {error}");
+    }
 }
 
 /// Light updates the simulation received, in order. One that writes the

@@ -4,6 +4,8 @@
 // `InterfaceTimings` for a few seconds of settled frames. It then shows the
 // Joint State panel, an HTML table of live joints, in alternating rounds with a
 // blank panel in the same dock slot, and measures the frame time it adds. The
+// Environment panel, whose animation clock runs, is measured against the Ports
+// panel it shares its slot with. The
 // limits below are the regression gate; they hold for the repository's dev
 // profile on a desktop PC. Every measured number is printed as an
 // `INTERFACE COST` line, so runs can be compared. Other work on the machine
@@ -104,6 +106,10 @@ fn compare() {
             act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost.png" }),
         ];
     }
+    steps.push(show("blank"));
+    for round in 0..ROUNDS {
+        steps += [ show("port_inspector"), measure("ports"), show("sandbox_environment"), measure("environment") ];
+    }
     seq(steps)
 }
 
@@ -138,16 +144,17 @@ fn verdict() {
         checks.push(t_true(opening.ms <= PANEL_FIRST_DRAW_LIMIT,
             id + ": opening it takes no pass longer than " + PANEL_FIRST_DRAW_LIMIT + " ms: " + opening.ms));
     }
-    let blank = this.typical("blank", "frame", "mean_ms");
     let added = #{};
-    for key in ["blank", "joints"] {
+    for pair in [["blank", "blank"], ["joints", "blank"], ["ports", "ports"], ["environment", "ports"]] {
+        let key = pair[0];
         let mean = this.typical(key, "frame", "mean_ms");
-        added[key] = mean - blank;
-        say("dock slot, " + key + " | frame mean " + mean.dec(3) + " ms (" + (mean - blank).dec(3) + " more than the blank panel), p95 "
+        added[key] = mean - this.typical(pair[1], "frame", "mean_ms");
+        say("dock slot, " + key + " | frame mean " + mean.dec(3) + " ms (" + added[key].dec(3) + " more than " + pair[1] + "), p95 "
             + this.typical(key, "frame", "p95_ms").dec(3) + " | egui pass mean " + this.typical(key, "pass", "mean_ms").dec(3)
             + " | rounds " + this.read[key].map(|round| round.frame.mean_ms));
     }
     checks.push(t_true(added["joints"] <= HTML_PANEL_LIMIT, "the Joint State panel adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["joints"]));
+    checks.push(t_true(added["environment"] <= HTML_PANEL_LIMIT, "the Environment panel adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["environment"]));
     report_verdict(checks, "INTERFACE COST", "INTERFACE_COST");
 }
 

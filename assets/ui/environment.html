@@ -1,0 +1,260 @@
+<template>
+  <property name="sun">—</property>
+  <property name="earthshine">—</property>
+  <property name="playing">false</property>
+  <property name="play_label">Play</property>
+  <property name="time_start">0</property>
+  <property name="time_end">120</property>
+  <property name="seed">0</property>
+  <property name="legend">none</property>
+  <property name="sun_display">none</property>
+  <property name="shadow_range_display">none</property>
+  <property name="ambient_display">none</property>
+  <property name="earthshine_display">none</property>
+  <property name="light_none_display">none</property>
+  <property name="animation_display">none</property>
+  <property name="animation_none_display">none</property>
+  <property name="exposure_display">none</property>
+  <property name="exposure_none_display">none</property>
+  <property name="bloom_display">none</property>
+  <property name="overlay_display">none</property>
+  <property name="overlay_none_display">none</property>
+  <property name="overlay_on_display">none</property>
+  <property name="slope_display">none</property>
+  <property name="obstacles_display">none</property>
+  <property name="obstacles_none_display">none</property>
+  <property name="poisson_display">none</property>
+  <property name="clustered_display">none</property>
+
+  <node id="environment" tag:class="panel">
+    <node tag:class="form-scroll" tag:ui_scroll_area="vertical">
+      <text tag:class="environment-heading">Sun and ambient</text>
+      <text id="environment-if-light-none" tag:class="panel-note">This scene has no light to edit.</text>
+      <node id="environment-if-sun" tag:class="form-rows">
+        <text tag:class="panel-note">{sun}</text>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Yaw</text>
+          <node tag:class="environment-control">
+            <slider id="environment-sun-yaw-slider" tag:ui_form="sandbox_environment" tag:ui_field="sun_yaw" tag:aria_label="Yaw" tag:ui_action="environment.light" tag:setting="sun_yaw" tag:ui_min="-180" tag:ui_max="180" tag:ui_step="1" />
+            <number id="environment-sun-yaw" tag:ui_form="sandbox_environment" tag:ui_field="sun_yaw" tag:aria_label="Yaw" tag:ui_action="environment.light" tag:setting="sun_yaw" tag:ui_min="-180" tag:ui_max="180" tag:ui_step="1" tag:ui_unit="°" />
+          </node>
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Pitch</text>
+          <node tag:class="environment-control">
+            <slider id="environment-sun-pitch-slider" tag:ui_form="sandbox_environment" tag:ui_field="sun_pitch" tag:aria_label="Pitch" tag:ui_action="environment.light" tag:setting="sun_pitch" tag:ui_min="-90" tag:ui_max="90" tag:ui_step="1" />
+            <number id="environment-sun-pitch" tag:ui_form="sandbox_environment" tag:ui_field="sun_pitch" tag:aria_label="Pitch" tag:ui_action="environment.light" tag:setting="sun_pitch" tag:ui_min="-90" tag:ui_max="90" tag:ui_step="1" tag:ui_unit="°" />
+          </node>
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Illuminance</text>
+          <number id="environment-illuminance" tag:ui_form="sandbox_environment" tag:ui_field="illuminance" tag:aria_label="Illuminance" tag:ui_action="environment.light" tag:setting="illuminance" tag:ui_min="0" tag:ui_step="500" tag:ui_unit="lx" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Colour</text>
+          <color id="environment-sun-color" tag:ui_form="sandbox_environment" tag:ui_field="sun_color" tag:aria_label="Sun colour" tag:ui_action="environment.light" tag:setting="sun_color" />
+        </node>
+        <node tag:class="form-row">
+          <checkbox id="environment-shadow-maps-enabled" tag:ui_form="sandbox_environment" tag:ui_field="shadow_maps_enabled" tag:ui_label="Cast shadows" tag:ui_action="environment.light" tag:setting="shadow_maps_enabled" />
+        </node>
+      </node>
+      <node id="environment-if-shadow-range" tag:class="form-rows">
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Near shadow bound</text>
+          <number id="environment-shadow-first-cascade-bound" tag:ui_form="sandbox_environment" tag:ui_field="shadow_first_cascade_bound" tag:aria_label="Near shadow bound" tag:ui_action="environment.light" tag:setting="shadow_first_cascade_bound" tag:ui_min="0.1" tag:ui_step="1" tag:ui_unit="m" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Shadow distance</text>
+          <number id="environment-shadow-max-distance" tag:ui_form="sandbox_environment" tag:ui_field="shadow_max_distance" tag:aria_label="Shadow distance" tag:ui_action="environment.light" tag:setting="shadow_max_distance" tag:ui_min="1" tag:ui_step="10" tag:ui_unit="m" />
+        </node>
+      </node>
+      <node id="environment-if-ambient" tag:class="form-rows">
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Ambient</text>
+          <node tag:class="environment-control">
+            <slider id="environment-ambient-brightness-slider" tag:ui_form="sandbox_environment" tag:ui_field="ambient_brightness" tag:aria_label="Ambient" tag:ui_action="environment.light" tag:setting="ambient_brightness" tag:ui_min="0" tag:ui_max="400" tag:ui_step="1" />
+            <number id="environment-ambient-brightness" tag:ui_form="sandbox_environment" tag:ui_field="ambient_brightness" tag:aria_label="Ambient" tag:ui_action="environment.light" tag:setting="ambient_brightness" tag:ui_min="0" tag:ui_max="400" tag:ui_step="1" tag:ui_unit="cd/m²" />
+          </node>
+        </node>
+      </node>
+      <node id="environment-if-earthshine" tag:class="form-rows">
+        <node tag:class="form-row">
+          <text tag:class="environment-label" tag:ui_tooltip="It follows the phase of the Earth, so the simulated time sets it">Earthshine</text>
+          <text>{earthshine}</text>
+        </node>
+      </node>
+      <text tag:class="environment-heading">Animation</text>
+      <text id="environment-if-animation-none" tag:class="panel-note">No animation timeline yet.</text>
+      <node id="environment-if-animation" tag:class="form-rows">
+        <node tag:class="form-row">
+          <button id="environment-play" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="environment.play" tag:playing="{playing}"><text>{play_label}</text></button>
+          <button id="environment-rewind" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="environment.rewind" tag:start="{time_start}"><text>Rewind</text></button>
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Time</text>
+          <node tag:class="environment-control">
+            <slider id="environment-seek-secs-slider" tag:ui_form="sandbox_environment" tag:ui_field="seek_secs" tag:aria_label="Time" tag:ui_action="environment.animation" tag:setting="seek_secs" tag:ui_min="{time_start}" tag:ui_max="{time_end}" tag:ui_step="0.01" />
+            <number id="environment-seek-secs" tag:ui_form="sandbox_environment" tag:ui_field="seek_secs" tag:aria_label="Time" tag:ui_action="environment.animation" tag:setting="seek_secs" tag:ui_min="{time_start}" tag:ui_max="{time_end}" tag:ui_step="0.01" tag:ui_unit="s" />
+          </node>
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Rate</text>
+          <node tag:class="environment-control">
+            <slider id="environment-rate-slider" tag:ui_form="sandbox_environment" tag:ui_field="rate" tag:aria_label="Rate" tag:ui_action="environment.animation" tag:setting="rate" tag:ui_min="0" tag:ui_max="10" tag:ui_step="0.1" />
+            <number id="environment-rate" tag:ui_form="sandbox_environment" tag:ui_field="rate" tag:aria_label="Rate" tag:ui_action="environment.animation" tag:setting="rate" tag:ui_min="0" tag:ui_max="10" tag:ui_step="0.1" tag:ui_unit="×" />
+          </node>
+        </node>
+        <text tag:class="panel-note">This moves the animation only. Pause the simulation in the title bar.</text>
+      </node>
+      <text tag:class="environment-heading">Camera</text>
+      <text id="environment-if-exposure-none" tag:class="panel-note">The active camera has no exposure.</text>
+      <node id="environment-if-exposure" tag:class="form-rows">
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Exposure</text>
+          <node tag:class="environment-control">
+            <slider id="environment-exposure-ev100-slider" tag:ui_form="sandbox_environment" tag:ui_field="exposure_ev100" tag:aria_label="Exposure" tag:ui_action="environment.light" tag:setting="exposure_ev100" tag:ui_min="5" tag:ui_max="18" tag:ui_step="0.1" />
+            <number id="environment-exposure-ev100" tag:ui_form="sandbox_environment" tag:ui_field="exposure_ev100" tag:aria_label="Exposure" tag:ui_action="environment.light" tag:setting="exposure_ev100" tag:ui_min="5" tag:ui_max="18" tag:ui_step="0.1" tag:ui_unit="EV" />
+          </node>
+        </node>
+      </node>
+      <node id="environment-if-bloom" tag:class="form-rows">
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Bloom</text>
+          <node tag:class="environment-control">
+            <slider id="environment-bloom-intensity-slider" tag:ui_form="sandbox_environment" tag:ui_field="bloom_intensity" tag:aria_label="Bloom" tag:ui_action="environment.light" tag:setting="bloom_intensity" tag:ui_min="0" tag:ui_max="1" tag:ui_step="0.01" />
+            <number id="environment-bloom-intensity" tag:ui_form="sandbox_environment" tag:ui_field="bloom_intensity" tag:aria_label="Bloom" tag:ui_action="environment.light" tag:setting="bloom_intensity" tag:ui_min="0" tag:ui_max="1" tag:ui_step="0.01" />
+          </node>
+        </node>
+      </node>
+      <text tag:class="environment-heading">Terrain diagnostic</text>
+      <text id="environment-if-overlay-none" tag:class="panel-note">This scene has no streaming terrain.</text>
+      <node id="environment-if-overlay" tag:class="form-rows">
+        <node tag:class="form-row">
+          <checkbox id="environment-enabled" tag:ui_form="sandbox_environment" tag:ui_field="enabled" tag:ui_label="Show terrain diagnostic" tag:ui_action="environment.overlay" tag:setting="enabled" tag:ui_tooltip="Draw the ground with an analysis material instead of its own" />
+        </node>
+      </node>
+      <node id="environment-if-overlay-on" tag:class="form-rows">
+        <node tag:class="form-row">
+          <checkbox id="environment-lod-depth" tag:ui_form="sandbox_environment" tag:ui_field="lod_depth" tag:ui_label="Level of detail" tag:ui_action="environment.overlay" tag:setting="lod_depth" tag:ui_tooltip="Colour the ground by tile depth instead of slope" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Opacity</text>
+          <node tag:class="environment-control">
+            <slider id="environment-opacity-slider" tag:ui_form="sandbox_environment" tag:ui_field="opacity" tag:aria_label="Opacity" tag:ui_action="environment.overlay" tag:setting="opacity" tag:ui_min="0" tag:ui_max="1" tag:ui_step="0.01" />
+            <number id="environment-opacity" tag:ui_form="sandbox_environment" tag:ui_field="opacity" tag:aria_label="Opacity" tag:ui_action="environment.overlay" tag:setting="opacity" tag:ui_min="0" tag:ui_max="1" tag:ui_step="0.01" />
+          </node>
+        </node>
+      </node>
+      <node id="environment-if-slope" tag:class="form-rows">
+        <node tag:class="form-row">
+          <text tag:class="environment-label" tag:ui_tooltip="Slopes up to this angle stay green">Safe up to</text>
+          <node tag:class="environment-control">
+            <slider id="environment-safe-deg-slider" tag:ui_form="sandbox_environment" tag:ui_field="safe_deg" tag:aria_label="Safe up to" tag:ui_action="environment.overlay" tag:setting="safe_deg" tag:ui_min="0" tag:ui_max="45" tag:ui_step="1" />
+            <number id="environment-safe-deg" tag:ui_form="sandbox_environment" tag:ui_field="safe_deg" tag:aria_label="Safe up to" tag:ui_action="environment.overlay" tag:setting="safe_deg" tag:ui_min="0" tag:ui_max="45" tag:ui_step="1" tag:ui_unit="°" />
+          </node>
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label" tag:ui_tooltip="Slopes from this angle on are red">Cliff from</text>
+          <node tag:class="environment-control">
+            <slider id="environment-cliff-deg-slider" tag:ui_form="sandbox_environment" tag:ui_field="cliff_deg" tag:aria_label="Cliff from" tag:ui_action="environment.overlay" tag:setting="cliff_deg" tag:ui_min="0" tag:ui_max="45" tag:ui_step="1" />
+            <number id="environment-cliff-deg" tag:ui_form="sandbox_environment" tag:ui_field="cliff_deg" tag:aria_label="Cliff from" tag:ui_action="environment.overlay" tag:setting="cliff_deg" tag:ui_min="0" tag:ui_max="45" tag:ui_step="1" tag:ui_unit="°" />
+          </node>
+        </node>
+        <node id="environment-legend"></node>
+        <node tag:class="environment-legend-ends"><text tag:class="panel-note">0°</text><text tag:class="panel-note">45°</text></node>
+      </node>
+      <text tag:class="environment-heading">Obstacle field</text>
+      <text id="environment-if-obstacles-none" tag:class="panel-note">This scene has no obstacle field.</text>
+      <node id="environment-if-obstacles" tag:class="form-rows">
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Seed</text>
+          <text id="environment-seed">{seed}</text>
+          <button id="environment-reseed" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="environment.reseed" tag:seed="{seed}"><text>Reseed</text></button>
+          <button id="environment-regenerate" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="environment.regenerate" tag:seed="{seed}"><text>Regenerate</text></button>
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Half extent</text>
+          <number id="environment-region-half-extent" tag:ui_form="sandbox_environment" tag:ui_field="region_half_extent" tag:aria_label="Half extent" tag:ui_action="environment.obstacles" tag:setting="region_half_extent" tag:ui_min="1" tag:ui_step="10" tag:ui_unit="m" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Grid resolution</text>
+          <number id="environment-grid-resolution" tag:ui_form="sandbox_environment" tag:ui_field="grid_resolution" tag:aria_label="Grid resolution" tag:ui_action="environment.obstacles" tag:setting="grid_resolution" tag:ui_min="17" tag:ui_max="2049" tag:ui_step="16" tag:ui_whole="true" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Pattern</text>
+          <select id="environment-pattern" tag:ui_form="sandbox_environment" tag:ui_field="pattern" tag:ui_source="pattern_options" tag:aria_label="Pattern" tag:ui_action="environment.pattern" />
+        </node>
+      </node>
+      <node id="environment-if-poisson" tag:class="form-rows">
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Least spacing</text>
+          <number id="environment-pattern-min-spacing" tag:ui_form="sandbox_environment" tag:ui_field="pattern.min_spacing" tag:aria_label="Least spacing" tag:ui_action="environment.obstacles" tag:setting="pattern.min_spacing" tag:ui_min="0.1" tag:ui_step="0.5" tag:ui_unit="m" />
+        </node>
+      </node>
+      <node id="environment-if-clustered" tag:class="form-rows">
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Clusters</text>
+          <number id="environment-pattern-clusters" tag:ui_form="sandbox_environment" tag:ui_field="pattern.clusters" tag:aria_label="Clusters" tag:ui_action="environment.obstacles" tag:setting="pattern.clusters" tag:ui_min="1" tag:ui_max="256" tag:ui_step="1" tag:ui_whole="true" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Spread</text>
+          <number id="environment-pattern-spread" tag:ui_form="sandbox_environment" tag:ui_field="pattern.spread" tag:aria_label="Spread" tag:ui_action="environment.obstacles" tag:setting="pattern.spread" tag:ui_min="0.1" tag:ui_step="1" tag:ui_unit="m" />
+        </node>
+      </node>
+      <node id="environment-if-layers" tag:class="form-rows">
+        <text tag:class="environment-group">Craters</text>
+        <node tag:class="form-row">
+          <checkbox id="environment-craters-enabled" tag:ui_form="sandbox_environment" tag:ui_field="craters.enabled" tag:ui_label="Craters, with their detail" tag:ui_action="environment.obstacles" tag:setting="craters.enabled" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Density</text>
+          <number id="environment-craters-density" tag:ui_form="sandbox_environment" tag:ui_field="craters.density" tag:aria_label="Craters density" tag:ui_action="environment.obstacles" tag:setting="craters.density" tag:ui_min="0" tag:ui_step="1" tag:ui_unit="/ha" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Depth ratio</text>
+          <number id="environment-craters-depth-ratio" tag:ui_form="sandbox_environment" tag:ui_field="craters.depth_ratio" tag:aria_label="Depth ratio" tag:ui_action="environment.obstacles" tag:setting="craters.depth_ratio" tag:ui_min="0" tag:ui_max="0.8" tag:ui_step="0.01" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Rim height ratio</text>
+          <number id="environment-craters-rim-height-ratio" tag:ui_form="sandbox_environment" tag:ui_field="craters.rim_height_ratio" tag:aria_label="Rim height ratio" tag:ui_action="environment.obstacles" tag:setting="craters.rim_height_ratio" tag:ui_min="0" tag:ui_max="1.5" tag:ui_step="0.01" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Least radius</text>
+          <number id="environment-craters-size-min" tag:ui_form="sandbox_environment" tag:ui_field="craters.size.min" tag:aria_label="Craters least radius" tag:ui_action="environment.obstacles" tag:setting="craters.size.min" tag:ui_min="0.01" tag:ui_step="0.1" tag:ui_unit="m" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Usual radius</text>
+          <number id="environment-craters-size-mode" tag:ui_form="sandbox_environment" tag:ui_field="craters.size.mode" tag:aria_label="Craters usual radius" tag:ui_action="environment.obstacles" tag:setting="craters.size.mode" tag:ui_min="0.01" tag:ui_step="0.1" tag:ui_unit="m" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Largest radius</text>
+          <number id="environment-craters-size-max" tag:ui_form="sandbox_environment" tag:ui_field="craters.size.max" tag:aria_label="Craters largest radius" tag:ui_action="environment.obstacles" tag:setting="craters.size.max" tag:ui_min="0.01" tag:ui_step="0.1" tag:ui_unit="m" />
+        </node>
+        <text tag:class="environment-group">Rocks</text>
+        <node tag:class="form-row">
+          <checkbox id="environment-rocks-enabled" tag:ui_form="sandbox_environment" tag:ui_field="rocks.enabled" tag:ui_label="Rocks" tag:ui_action="environment.obstacles" tag:setting="rocks.enabled" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Density</text>
+          <number id="environment-rocks-density" tag:ui_form="sandbox_environment" tag:ui_field="rocks.density" tag:aria_label="Rocks density" tag:ui_action="environment.obstacles" tag:setting="rocks.density" tag:ui_min="0" tag:ui_step="1" tag:ui_unit="/ha" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Movable part</text>
+          <number id="environment-rocks-dynamic-fraction" tag:ui_form="sandbox_environment" tag:ui_field="rocks.dynamic_fraction" tag:aria_label="Movable part" tag:ui_action="environment.obstacles" tag:setting="rocks.dynamic_fraction" tag:ui_min="0" tag:ui_max="1" tag:ui_step="0.01" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Least radius</text>
+          <number id="environment-rocks-size-min" tag:ui_form="sandbox_environment" tag:ui_field="rocks.size.min" tag:aria_label="Rocks least radius" tag:ui_action="environment.obstacles" tag:setting="rocks.size.min" tag:ui_min="0.01" tag:ui_step="0.1" tag:ui_unit="m" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Usual radius</text>
+          <number id="environment-rocks-size-mode" tag:ui_form="sandbox_environment" tag:ui_field="rocks.size.mode" tag:aria_label="Rocks usual radius" tag:ui_action="environment.obstacles" tag:setting="rocks.size.mode" tag:ui_min="0.01" tag:ui_step="0.1" tag:ui_unit="m" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="environment-label">Largest radius</text>
+          <number id="environment-rocks-size-max" tag:ui_form="sandbox_environment" tag:ui_field="rocks.size.max" tag:aria_label="Rocks largest radius" tag:ui_action="environment.obstacles" tag:setting="rocks.size.max" tag:ui_min="0.01" tag:ui_step="0.1" tag:ui_unit="m" />
+        </node>
+      </node>
+    </node>
+  </node>
+</template>

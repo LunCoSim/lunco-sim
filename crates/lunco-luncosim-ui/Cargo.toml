@@ -163,6 +163,7 @@ lunco-status-core = { path = "../lunco-status-core" }
 lunco-terrain-surface = { path = "../lunco-terrain-surface" }
 lunco-theme = { path = "../lunco-theme" }
 lunco-time = { path = "../lunco-time" }
+lunco-obstacle-field = { path = "../lunco-obstacle-field" }
 lunco-twin = { path = "../lunco-twin", features = ["bevy"] }
 lunco-ui = { path = "../lunco-ui" }
 lunco-usd-bevy-camera = { path = "../lunco-usd-bevy-camera" }

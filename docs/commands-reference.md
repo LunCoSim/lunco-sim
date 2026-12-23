@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**392 commands** across **63** crates. All documented.
+**393 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -80,7 +80,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Obstacle fields**
 
-- [`lunco-obstacle-field`](#lunco-obstacle-field) (1 command)
+- [`lunco-obstacle-field`](#lunco-obstacle-field) (2 commands)
 
 **API & schema**
 
@@ -2326,6 +2326,19 @@ actually call, with the fields the deserializer actually accepts. See the
 ## Obstacle fields
 
 ### `lunco-obstacle-field` <a id="lunco-obstacle-field"></a>
+
+#### `EditObstacleField`
+
+ Change one setting of the obstacle field and regenerate it. An unusable value
+ is refused and changes nothing. It becomes an `UpdateObstacleFieldSpec` with
+ the other settings unchanged.
+
+- *defined in:* `crates/lunco-obstacle-field/src/plugin.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `field` | `String` |  Path of the setting, such as `seed`, `pattern` or `craters.size.min`. |
+| `value` | `String` |  The new value as text: `true`, `12`, `0.5` or a pattern's name. |
 
 #### `UpdateObstacleFieldSpec`
 

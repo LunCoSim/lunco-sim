@@ -1151,6 +1151,9 @@ Twin bindings displace conflicting global chords in the effective snapshot only;
 Recent Events reports the winner and displaced identity when conflicts change.
 The panel itself is HTML; `scenes/tests/settings_panels/runner.usda` covers
 editing, conflicts, saving and keyboard use of it and of Twin settings.
+A panel over live engine values publishes its form with
+`RuntimeUiForms::follow_application`, as `environment.rs` of
+`lunco-luncosim-edit-inspector-ui` does; `scenes/tests/engine_panels.usda` covers it.
 Use `InspectInputBindings` plus native injected key events in authored behavior
 trees to verify override, rejection, notification and restoration. Run
 `scripts/api/test_command_keybindings.py --port <owned-free-port>` and inspect

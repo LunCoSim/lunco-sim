@@ -1355,7 +1355,7 @@ stale request and the workflow must inspect again.
 `keyframe` and `remove_keyframe` expose the existing reversible
 `SetTimeSample`/`RemoveTimeSample` primitives to agents. The Editor Inspector
 uses those same primitives for a selected prim's current pose, while the
-Environment panel's existing `ControlAnimation` transport plays and scrubs the
+Environment panel's `ControlAnimation` transport plays and scrubs the
 result. The document authoring owner adds a missing xform channel to
 `xformOpOrder` as part of the first keyframe, so a keyed pose is a valid USD
 transform rather than an unattached attribute.

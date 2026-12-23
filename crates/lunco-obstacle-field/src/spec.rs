@@ -5,6 +5,7 @@
 //! the generated geometry, and an experiment sweep just varies these numbers.
 
 use bevy::prelude::*;
+use bevy::reflect::GetPath;
 use serde::{Deserialize, Serialize};
 
 /// A size distribution in metres (rock radius / crater rim radius).
@@ -123,6 +124,48 @@ impl ObstacleFieldSpec {
         self.region_half_extent * 2.0
     }
 
+    /// Set one value from its text. `field` is its path, such as
+    /// `craters.size.min`; `pattern` takes the name of a pattern, which starts
+    /// with its usual parameters. Each size range stays ordered around its mode.
+    pub fn set_field(&mut self, field: &str, text: &str) -> Result<(), String> {
+        let unusable = |kind: &str| format!("{field} must be {kind}, not `{text}`");
+        if field == "pattern" {
+            self.pattern = match text {
+                "Uniform" => Pattern::Uniform,
+                "PoissonDisk" => Pattern::PoissonDisk { min_spacing: 3.0 },
+                "Clustered" => Pattern::Clustered {
+                    clusters: 8,
+                    spread: 25.0,
+                },
+                _ => return Err(unusable("Uniform, PoissonDisk or Clustered")),
+            };
+            return Ok(());
+        }
+        let target = self
+            .reflect_path_mut(field)
+            .map_err(|_| format!("the obstacle field has no setting `{field}`"))?;
+        if let Some(value) = target.try_downcast_mut::<f32>() {
+            *value = text
+                .parse()
+                .ok()
+                .filter(|value: &f32| value.is_finite() && *value >= 0.0)
+                .ok_or_else(|| unusable("a number of zero or more"))?;
+        } else if let Some(value) = target.try_downcast_mut::<bool>() {
+            *value = text.parse().map_err(|_| unusable("true or false"))?;
+        } else if let Some(value) = target.try_downcast_mut::<u32>() {
+            *value = text.parse().map_err(|_| unusable("a whole number"))?;
+        } else if let Some(value) = target.try_downcast_mut::<u64>() {
+            *value = text.parse().map_err(|_| unusable("a whole number"))?;
+        } else {
+            return Err(format!("`{field}` is a group of settings, not one"));
+        }
+        for size in [&mut self.craters.size, &mut self.rocks.size] {
+            size.min = size.min.min(size.mode);
+            size.max = size.max.max(size.mode);
+        }
+        Ok(())
+    }
+
     /// Region area in m².
     pub fn region_area(&self) -> f32 {
         let s = self.region_size();
@@ -162,6 +205,45 @@ impl Default for ObstacleFieldSpec {
                 size: SizeDist::new(0.2, 0.5, 2.5, 0.6),
                 dynamic_fraction: 0.05,
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_setting_is_read_as_its_own_type() {
+        let mut spec = ObstacleFieldSpec::default();
+        spec.set_field("craters.density", "12.5").unwrap();
+        spec.set_field("rocks.enabled", "false").unwrap();
+        spec.set_field("grid_resolution", "129").unwrap();
+        spec.set_field("pattern", "Clustered").unwrap();
+        spec.set_field("pattern.spread", "40").unwrap();
+        assert_eq!(spec.craters.density, 12.5);
+        assert!(!spec.rocks.enabled);
+        assert_eq!(spec.grid_resolution, 129);
+        assert!(
+            matches!(spec.pattern, Pattern::Clustered { clusters: 8, spread } if spread == 40.0)
+        );
+        spec.set_field("craters.size.min", "9").unwrap();
+        assert_eq!(spec.craters.size.min, spec.craters.size.mode);
+    }
+
+    #[test]
+    fn unusable_settings_are_refused() {
+        let mut spec = ObstacleFieldSpec::default();
+        for (field, text) in [
+            ("craters.density", "NaN"),
+            ("craters.density", "-1"),
+            ("grid_resolution", "1.5"),
+            ("pattern", "Spiral"),
+            ("pattern.spread", "4"),
+            ("craters", "1"),
+            ("depth", "1"),
+        ] {
+            assert!(spec.set_field(field, text).is_err(), "{field} = {text}");
         }
     }
 }

@@ -84,3 +84,14 @@
 .number-input:focus { border-color: var(--accent-color); }
 .number-label { font-size: var(--font-body); color: var(--text-color); }
 .number-error { color: var(--danger-color); font-size: var(--font-caption); }
+
+.slider { width: 9rem; }
+.slider-track { height: 4px; border-radius: 2px; background-color: var(--button-border); }
+.slider-fill { background-color: var(--accent-color); }
+.slider-thumb { background-color: var(--text-color); }
+.slider:focus .slider-thumb { background-color: var(--accent-color); }
+
+.color-swatch { border-color: var(--button-border); }
+.color:focus .color-swatch { border-color: var(--accent-color); }
+.color-popup { border-color: var(--button-border); background-color: var(--panel-inner); }
+.color-code { color: var(--text-color); font-size: var(--font-body); }

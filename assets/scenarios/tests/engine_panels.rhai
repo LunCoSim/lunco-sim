@@ -1,11 +1,14 @@
 // The engine's own HTML dock panels, as one windowed editor scene test.
 //
-// Joint State, Command Deck, Console and Diagnostics ship as HTML, CSS and
+// Joint State, Command Deck, Environment, Console and Diagnostics ship as HTML, CSS and
 // `runtime_ui` actions over data their domain crates publish. The test reads
 // what each panel shows and presses its buttons with the real pointer: the
 // empty state without a selection, a rover's joints, requesting and releasing
 // its control, the findings of a new Modelica model, the jump from a finding
-// to the source, and clearing both logs. Negative cases: a part without joints
+// to the source, and clearing both logs. In Environment it types a light value,
+// stops and rewinds the animation, arms the terrain diagnostic and changes the
+// obstacle field; each value read back is the engine's, not the typed one.
+// Negative cases: an unusable obstacle setting is refused, a part without joints
 // or inputs offers no control request, and a finding that does not exist is
 // rejected. Screenshots are saved under target/scene-tests/.
 const TEST_KIND = "editor";
@@ -14,6 +17,7 @@ const JOINTS = "sandbox_joint_state";
 const DECK = "command_deck";
 const CONSOLE = "modelica_console";
 const DIAGNOSTICS = "modelica_diagnostics";
+const ENVIRONMENT = "sandbox_environment";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
 const PART = "/PhysicalRoverControls/Ground";
 // Answers of the window, not ticks.
@@ -82,6 +86,77 @@ fn press(surface, label) { act("PressRuntimeUiNode", #{ surface: surface, label:
 fn select(path) { act("SelectEntities", #{ entity_ids: [find_path(path)], gizmo: false }) }
 fn shot(name) { act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/engine_panels_" + name + ".png" }) }
 
+// Wait until `accept` holds for the Environment form's values.
+fn environment(accept, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let form = this.window_command("form", "InspectRuntimeUiForm", #{ form_id: ENVIRONMENT });
+            if form == () { return false; }
+            this.answers += 1;
+            let values = if form.ok == true { form.data.fields } else { () };
+            let ok = values != () && accept.call(values);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + ": " + values));
+            true
+        }),
+    ])
+}
+
+// Let the window answer `count` times. The simulated clock runs too fast to
+// time the window by.
+fn answers(count) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            if this.window_command("pause", "InspectRuntimeUiForm", #{ form_id: ENVIRONMENT }) != () { this.answers += 1; }
+            this.answers >= count
+        }),
+    ])
+}
+
+fn input(event) { act("InjectWindowInput", #{ event: event }) }
+
+// Scroll the panel until the control is near its middle.
+fn bring(id) {
+    seq([
+        wait_until(|m| {
+            let view = this.window_command("rows", "InspectRuntimeUiNodes", #{ surface: ENVIRONMENT });
+            if view == () || view.ok != true { return false; }
+            for node in view.data.nodes {
+                if node.id == "environment" { this.panel = node.rect; }
+                if node.id == id { this.row = node.rect; }
+            }
+            true
+        }),
+        wait_until(|m| {
+            let at = #{ x: this.panel[0] + this.panel[2] / 2.0, y: this.panel[1] + this.panel[3] / 2.0 };
+            this.window_command("point", "InjectWindowInput", #{ event: #{ PointerMove: at } }) != ()
+        }),
+        answers(5),
+        wait_until(|m| {
+            let lines = (this.panel[1] + this.panel[3] / 2.0 - this.row[1]) / 100.0;
+            this.window_command("scroll", "InjectWindowInput", #{ event: #{ Scroll: #{ x: 0.0, y: lines } } }) != ()
+        }),
+        answers(20),
+    ])
+}
+
+fn press_id(id) { seq([bring(id), act("PressRuntimeUiNode", #{ surface: ENVIRONMENT, id: id })]) }
+
+// Replace a number and confirm it with Enter.
+fn type_number(id, text) {
+    seq([
+        bring(id),
+        act("TypeRuntimeUiNode", #{ surface: ENVIRONMENT, id: id + ".value", text: text }),
+        answers(40),
+        input(#{ Key: #{ key: "Enter", state: "Pressed" } }),
+        input(#{ Key: #{ key: "Enter", state: "Released" } }),
+        // Long enough for the form to show the engine's value again.
+        answers(200),
+    ])
+}
+
 fn finding(row) {
     let cells = row.first_visible_cells;
     cells.len() == 5 && cells[3].contains(":") && row.headings == ["time", "level", "model", "line", "message"]
@@ -115,6 +190,30 @@ fn task(me, ctx) {
         select(PART),
         shows(DECK, ["No live writable control endpoint"], ["Release control"], "a part without inputs has no control endpoint"),
         refused("PressRuntimeUiNode", #{ surface: DECK, id: "command-deck-request" }, "command-deck-request"),
+
+        act("FocusPanel", #{ id: ENVIRONMENT }),
+        environment(|v| v.illuminance != () && v["craters.density"] != (), "the panel has the scene's light and the obstacle field"),
+        type_number("environment-illuminance", "54321"),
+        environment(|v| v.illuminance == "54321", "a typed illuminance reaches the sun"),
+        shows(ENVIRONMENT, ["Pause"], ["Play"], "the animation plays"),
+        press_id("environment-play"),
+        shows(ENVIRONMENT, ["Play"], ["Pause"], "the pressed Pause stops the animation"),
+        press_id("environment-rewind"),
+        environment(|v| v.seek_secs == "0.00", "Rewind returns the stopped animation to its start"),
+        press_id("environment-enabled"),
+        shows(ENVIRONMENT, ["Opacity", "Cliff from"], [], "the terrain diagnostic opens its settings"),
+        shot("environment"),
+        press_id("environment-lod-depth"),
+        shows(ENVIRONMENT, ["Opacity"], ["Cliff from"], "the level of detail view has no slope limits"),
+        press_id("environment-enabled"),
+        shows(ENVIRONMENT, ["Show terrain diagnostic"], ["Opacity"], "a disarmed diagnostic hides its settings"),
+        type_number("environment-craters-density", "0"),
+        environment(|v| v["craters.density"] == "0", "a typed crater density reaches the obstacle field"),
+        refused("EditObstacleField", #{ field: "craters.density", value: "many" }, "must be a number"),
+        environment(|v| v["craters.density"] == "0", "a refused setting changes nothing"),
+        press_id("environment-reseed"),
+        environment(|v| v["craters.density"] == "0", "a new seed keeps the other settings"),
+        shot("obstacles"),
 
         // The command has no answer; its document shows in the panel below.
         once(|m| { cmd("NewDocument", #{ kind: "modelica" }); }),

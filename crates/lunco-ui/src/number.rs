@@ -27,7 +27,7 @@ use super::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::tab_navigation::TabIndex;
-use bevy::input_focus::{FocusLost, FocusedInput};
+use bevy::input_focus::{FocusLost, FocusedInput, InputFocus};
 use bevy::picking::events::{PointerDrag, PointerDragEnd, PointerDragStart};
 use bevy::text::TextReadWriteMode;
 use bevy::ui::InteractionDisabled;
@@ -244,6 +244,7 @@ fn sync_numbers(
     mut texts: Query<&mut EditableText, With<NumberPart>>,
     forms: Res<RuntimeUiForms>,
     theme: Option<Res<lunco_theme::Theme>>,
+    focus: Res<InputFocus>,
     mut faults: ControlFaults,
 ) {
     for (entity, tags, shown, vector, id) in &fields {
@@ -276,7 +277,13 @@ fn sync_numbers(
         };
         if let Some(shown) = kept.filter(same_spec) {
             for (index, input) in shown.inputs.iter().enumerate() {
-                if let Ok(mut text) = texts.get_mut(*input) {
+                // A live value does not replace text that is being typed.
+                let before = shown.state.as_ref().ok();
+                let before = before.and_then(|(_, values)| values.get(index));
+                let before = before.map(f64::to_string).unwrap_or_default();
+                if let Ok(mut text) = texts.get_mut(*input)
+                    && (focus.get() != Some(*input) || text.value().to_string() == before)
+                {
                     text.editor_mut().set_text(&shown_text(index));
                 }
             }
@@ -680,10 +687,9 @@ fn end_number_drag(
         return;
     };
     event.propagate(false);
-    if let Some((_, _, Ok(values))) = fields.read(grip.field)
-        && values != start
-    {
-        fields.report(grip.field, &values);
+    match fields.read(grip.field) {
+        Some((_, _, Ok(values))) if values != start => fields.report(grip.field, &values),
+        _ => fields.writer.settle(grip.field),
     }
 }
 

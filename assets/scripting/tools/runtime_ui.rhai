@@ -57,6 +57,7 @@ fn on_action(ctx) {
     if action == "twin_settings.choose" {
         return cmd("EditTwinSetting", #{ key: parameters.setting, value: parameters.key });
     }
+    if action.starts_with("environment.") { return environment_action(action, parameters); }
     if action == "keybindings.edit" { return cmd("EditKeybinding", #{ target: parameters.target }); }
     if action == "keybindings.recorded" {
         return cmd("EditKeybinding", #{ target: parameters.target, keys: parameters.value });
@@ -78,4 +79,40 @@ fn on_action(ctx) {
     }
     if !emit("runtime.ui.action", ctx) { throw "Runtime UI action could not be published"; }
     #{ ok: true, handled: true }
+}
+
+// An edit in the Environment panel. `setting` names a field of the command.
+fn environment_action(action, parameters) {
+    let edit = #{};
+    if parameters.setting != () { edit[parameters.setting] = parameters.value; }
+    if action == "environment.light" {
+        // The panel shows angles in degrees.
+        if parameters.setting == "sun_yaw" || parameters.setting == "sun_pitch" {
+            edit[parameters.setting] = parameters.value.to_radians();
+        }
+        return cmd("SetEnvironmentLight", edit);
+    }
+    if action == "environment.animation" { return cmd("ControlAnimation", edit); }
+    if action == "environment.play" { return cmd("ControlAnimation", #{ playing: parameters.playing != "true" }); }
+    if action == "environment.rewind" { return cmd("ControlAnimation", #{ seek_secs: parse_float(parameters.start) }); }
+    if action == "environment.overlay" {
+        // A safe slope is never steeper than a cliff.
+        if parameters.setting == "safe_deg" { edit.safe_deg = min(parameters.value, parse_float(parameters.fields.cliff_deg)); }
+        if parameters.setting == "cliff_deg" { edit.safe_deg = min(parameters.value, parse_float(parameters.fields.safe_deg)); }
+        return cmd("SetTerrainOverlay", edit);
+    }
+    if action == "environment.pattern" { return cmd("EditObstacleField", #{ field: "pattern", value: parameters.key }); }
+    if action == "environment.regenerate" { return cmd("EditObstacleField", #{ field: "seed", value: parameters.seed }); }
+    if action == "environment.reseed" {
+        // The last digits of a seed fit a script's whole number.
+        let digits = parameters.seed;
+        if digits.len() > 9 { digits = digits.sub_string(digits.len() - 9); }
+        let seed = (parse_int(digits) * 1103515245 + 12345) % 2147483648;
+        return cmd("EditObstacleField", #{ field: "seed", value: seed.to_string() });
+    }
+    // The field's text is exact; `value` is a float for a number.
+    if action == "environment.obstacles" {
+        return cmd("EditObstacleField", #{ field: parameters.setting, value: parameters.fields[parameters.setting] });
+    }
+    throw "Unknown Environment panel action: " + action;
 }

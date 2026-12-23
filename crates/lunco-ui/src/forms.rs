@@ -5,6 +5,40 @@
 //! depend on a Twin; their ids are closed to Twins.
 
 use super::*;
+use bevy::platform::time::Instant;
+use std::time::Duration;
+
+/// How long a field keeps the user's value after reporting it. The command it
+/// became needs a few frames to reach the owner of the value and come back.
+const ANSWER_TIME: Duration = Duration::from_millis(400);
+/// How long an unfinished gesture keeps its value. A control removed in the
+/// middle of a drag never ends its gesture.
+const GESTURE_TIME: Duration = Duration::from_secs(30);
+
+/// A value the user gave a field, which live values do not replace yet.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HeldField {
+    since: Instant,
+    reported: bool,
+}
+
+impl HeldField {
+    pub(crate) fn new(reported: bool) -> Self {
+        Self {
+            since: Instant::now(),
+            reported,
+        }
+    }
+
+    fn holds(&self) -> bool {
+        let limit = if self.reported {
+            ANSWER_TIME
+        } else {
+            GESTURE_TIME
+        };
+        self.since.elapsed() < limit
+    }
+}
 
 /// Values and operator status of the forms embedded in HUI markup. A Twin's forms
 /// are keyed by the Twin that published them so a delayed action cannot read
@@ -38,11 +72,30 @@ impl RuntimeUiForms {
         }
     }
 
+    /// Make an application form follow values that change on their own. Call it
+    /// with the current values as often as they are shown. A field the user is
+    /// changing, or has just changed, keeps the user's value until the owner has
+    /// had time to take it, and then shows what the owner made of it.
+    pub fn follow_application<'a>(
+        &mut self,
+        form_id: &str,
+        values: impl IntoIterator<Item = (&'a str, String)>,
+    ) {
+        let form = self.application.entry(form_id.to_owned()).or_default();
+        form.held.retain(|_, held| held.holds());
+        let free: Vec<_> = values
+            .into_iter()
+            .filter(|(field, _)| !form.held.contains_key(*field))
+            .collect();
+        self.publish_application(form_id, free);
+    }
+
     /// Drop the fields of an application form that `keep` rejects.
     pub fn retain_application_fields(&mut self, form_id: &str, keep: impl Fn(&str) -> bool) {
         if let Some(form) = self.application.get_mut(form_id) {
             form.values.retain(|field, _| keep(field));
             form.pending_fields.retain(|field| keep(field));
+            form.held.retain(|field, _| keep(field));
         }
     }
 
@@ -128,6 +181,8 @@ pub(crate) struct RuntimeUiFormState {
     pub(crate) values: BTreeMap<String, String>,
     pub(crate) status: String,
     pub(crate) pending_fields: HashSet<String>,
+    /// The fields the user changed, for [`RuntimeUiForms::follow_application`].
+    pub(crate) held: HashMap<String, HeldField>,
 }
 
 /// Set or patch a Twin-authored HTML form's current values. Values are strings

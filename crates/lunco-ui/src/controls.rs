@@ -67,6 +67,7 @@ impl FieldWriter<'_, '_> {
                 form.values.insert(field.to_owned(), value.to_owned());
                 form.pending_fields.insert(field.to_owned());
             }
+            form.held.insert(field.to_owned(), HeldField::new(false));
             return true;
         }
         if let Some(diagnostics) = &mut self.diagnostics
@@ -87,9 +88,21 @@ impl FieldWriter<'_, '_> {
         false
     }
 
-    /// Emit the control's `ui_action`, if it has one, with its tags, the
-    /// form's fields and one typed parameter.
+    /// End a gesture: live values may replace the field's value again.
+    pub(super) fn settle(&mut self, control: Entity) {
+        if let Ok(tags) = self.tags.get(control)
+            && let Some((form_id, field)) = form_field(tags)
+            && let Some(form) = self.forms.form_mut(form_id)
+            && let Some(held) = form.held.get_mut(field)
+        {
+            *held = HeldField::new(true);
+        }
+    }
+
+    /// End a gesture and emit the control's `ui_action`, if it has one, with its
+    /// tags, the form's fields and one typed parameter.
     pub(super) fn report(&mut self, control: Entity, name: &str, value: HookValue) {
+        self.settle(control);
         let Ok(tags) = self.tags.get(control) else {
             return;
         };

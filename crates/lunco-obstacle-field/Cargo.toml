@@ -20,6 +20,7 @@ lunco-core-runtime = { path = "../lunco-core-runtime" }
 bevy = { workspace = true, features = ["bevy_mesh"] }
 bevy_mesh = { workspace = true }
 lunco-core = { path = "../lunco-core" }
+lunco-command-contracts = { path = "../lunco-command-contracts" }
 # `HeightGrid` implements the shared `HeightSource` trait (the impl lives with the
 # type to satisfy the orphan rule); `lunco-terrain-core` is the pure leaf that
 # defines the trait. (The former `lunco-terrain` dep was unused and was removed.)

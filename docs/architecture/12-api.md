@@ -635,7 +635,8 @@ curl -X POST http://127.0.0.1:4101/api/commands \
   -d '{"type":"ExecuteCommand","command":"ControlAnimation","params":{"playing":true,"rate":0.5}}'
 ```
 
-The same controls are in the Inspector's **Animation** section. See
+The same controls are in the Environment panel's **Animation** section. The window
+plays authored animation on playheads of its own and follows each accepted command. See
 [`19-unified-time-and-clock.md`](19-unified-time-and-clock.md) for the clock model.
 
 ### Example: Acquire control / Follow / Focus

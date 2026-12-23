@@ -344,6 +344,7 @@ contract; the others that `InspectWorkbench` lists may change.
 | 3D view | `workbench::viewport` |
 | Entities | `entity_list` |
 | Inspector | `sandbox_inspector` |
+| Environment | `sandbox_environment` |
 | Ports | `port_inspector` |
 | Telemetry | `telemetry_browser` |
 | Graphs (an instance kind) | `modelica_plot` |
@@ -874,7 +875,11 @@ keystroke and nothing is emitted.
 A Twin publishes its forms with `SetRuntimeUiFormValues`. An engine panel's form
 belongs to the application: its Rust owner publishes the fields with
 `RuntimeUiForms::publish_application`, reads them with `application_value` and
-drops them with `retain_application_fields`. It exists without a Twin, survives a
+drops them with `retain_application_fields`. A panel over values that change on
+their own, such as Environment, calls `follow_application` at its publication
+cadence instead: a field the user is changing keeps the user's value until the
+command it became has had time to take effect, and then shows what the engine made
+of it, so a refused edit returns to the real value. It exists without a Twin, survives a
 Twin change, and the command refuses to write it, so a Twin cannot change what an
 engine panel is about to save.
 

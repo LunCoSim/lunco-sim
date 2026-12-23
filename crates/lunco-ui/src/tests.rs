@@ -836,7 +836,7 @@ fn authored_value_and_status_labels_follow_the_active_twins_form() {
         RuntimeUiFormState {
             values: BTreeMap::from([("mixer".to_owned(), "Paddle".to_owned())]),
             status: "Ready to run".to_owned(),
-            pending_fields: HashSet::new(),
+            ..default()
         },
     );
     app.insert_resource(forms);
@@ -3300,4 +3300,33 @@ fn an_idle_interface_marks_nothing_changed() {
     app.update();
     let marked = app.world().resource::<Marked>();
     assert_eq!((marked.nodes, marked.forms), (1, 1));
+}
+
+#[test]
+fn live_values_wait_for_an_edit_in_progress() {
+    let shown = |forms: &RuntimeUiForms| {
+        forms
+            .application_value("panel", "yaw")
+            .map(str::to_owned)
+            .unwrap_or_default()
+    };
+    let mut forms = RuntimeUiForms::default();
+    forms.follow_application("panel", [("yaw", "1".to_owned())]);
+    assert_eq!(shown(&forms), "1");
+
+    // A gesture stores a value and has not ended.
+    let form = forms.form_mut("panel").unwrap();
+    form.values.insert("yaw".to_owned(), "9".to_owned());
+    form.held.insert("yaw".to_owned(), HeldField::new(false));
+    forms.follow_application("panel", [("yaw", "2".to_owned())]);
+    assert_eq!(shown(&forms), "9");
+
+    // Reported, and refused by the owner: the live value returns.
+    let form = forms.form_mut("panel").unwrap();
+    form.held.insert("yaw".to_owned(), HeldField::new(true));
+    forms.follow_application("panel", [("yaw", "2".to_owned())]);
+    assert_eq!(shown(&forms), "9");
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    forms.follow_application("panel", [("yaw", "2".to_owned())]);
+    assert_eq!(shown(&forms), "2");
 }
