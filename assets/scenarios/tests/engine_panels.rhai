@@ -1,8 +1,8 @@
 // The engine's own HTML dock panels, as one windowed editor scene test.
 //
 // Joint State, Command Deck, Environment, Console, Diagnostics, Change history,
-// Modelica Workspace, Welcome, Component Library, Component Properties and Model
-// State ship as HTML, CSS and `runtime_ui` actions over data their
+// Modelica Workspace, Welcome, Component Library, Component Properties, Model State
+// and Experiments ship as HTML, CSS and `runtime_ui` actions over data their
 // domain crates publish. The test reads
 // what each panel shows and presses its buttons with the real pointer: the
 // empty state without a selection, a rover's joints, requesting and releasing
@@ -27,6 +27,7 @@ const WELCOME = "modelica_welcome";
 const COMPONENTS = "modelica_component_palette";
 const PROPERTIES = "modelica_diagram_inspector";
 const STATE = "modelica_inspector";
+const EXPERIMENTS = "modelica_experiments";
 const ENVIRONMENT = "sandbox_environment";
 const INSPECTOR = "sandbox_inspector";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
@@ -135,6 +136,59 @@ fn reveals(name, label) {
     ])
 }
 
+// Press the button of the panel whose label contains `part`, once there is one.
+fn press_part(surface, part) {
+    seq([
+        once(|m| { this.answers = 0; this.label = (); }),
+        wait_until(|m| {
+            let view = this.window_command("nodes", "InspectRuntimeUiNodes", #{ surface: surface });
+            if view == () { return false; }
+            this.answers += 1;
+            if view.ok == true {
+                for node in view.data.nodes {
+                    if node.visible && node.role == "button" && node.label.contains(part) { this.label = node.label; }
+                }
+            }
+            if this.label == () && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(this.label != (), surface + " has a button with " + part));
+            true
+        }),
+        wait_until(|m| {
+            if this.label == () { return true; }
+            let result = this.window_command("act", "PressRuntimeUiNode", #{ surface: surface, label: this.label });
+            if result == () { return false; }
+            this.checks.push(t_true(result.ok == true, "pressed " + this.label));
+            true
+        }),
+    ])
+}
+
+// Set the property row whose key ends with `row`; a `reason` expects a refusal.
+fn set_row(panel, row, value, reason) {
+    seq([
+        once(|m| { this.answers = 0; this.key = (); }),
+        wait_until(|m| {
+            let form = this.window_command("form", "InspectRuntimeUiForm", #{ form_id: panel });
+            if form == () { return false; }
+            if form.ok == true {
+                for key in form.data.fields.keys() { if key.ends_with(row) { this.key = key; } }
+            }
+            this.answers += 1;
+            if this.key == () && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(this.key != (), panel + " shows " + row));
+            true
+        }),
+        wait_until(|m| {
+            if this.key == () { return true; }
+            let result = this.window_command("act", "EditPropertyRow", #{ panel: panel, row: this.key, value: value });
+            if result == () { return false; }
+            let ok = if reason == "" { result.ok == true } else { result.ok != true && result.to_string().contains(reason) };
+            this.checks.push(t_true(ok, row + " set to " + value + ": " + result));
+            true
+        }),
+    ])
+}
+
 fn press(surface, label) { act("PressRuntimeUiNode", #{ surface: surface, label: label }) }
 fn select(path) { act("SelectEntities", #{ entity_ids: [find_path(path)], gizmo: false }) }
 fn shot(name) { act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/engine_panels_" + name + ".png" }) }
@@ -191,6 +245,26 @@ fn bring(id) {
             let lines = (this.panel[1] + this.panel[3] / 2.0 - this.row[1]) / 100.0;
             this.window_command("scroll", "InjectWindowInput", #{ event: #{ Scroll: #{ x: 0.0, y: lines } } }) != ()
         }),
+        answers(20),
+    ])
+}
+
+// Turn the wheel over a property panel, up for positive `lines`. Rows far out of
+// view are not built.
+fn scroll_rows(surface, lines) {
+    seq([
+        wait_until(|m| {
+            let view = this.window_command("rows", "InspectRuntimeUiNodes", #{ surface: surface });
+            if view == () || view.ok != true { return false; }
+            for node in view.data.nodes { if node.id == "property-panel" { this.panel = node.rect; } }
+            true
+        }),
+        wait_until(|m| {
+            let at = #{ x: this.panel[0] + this.panel[2] / 2.0, y: this.panel[1] + this.panel[3] / 2.0 };
+            this.window_command("point", "InjectWindowInput", #{ event: #{ PointerMove: at } }) != ()
+        }),
+        answers(5),
+        wait_until(|m| this.window_command("scroll", "InjectWindowInput", #{ event: #{ Scroll: #{ x: 0.0, y: lines } } }) != ()),
         answers(20),
     ])
 }
@@ -313,6 +387,32 @@ fn task(me, ctx) {
         press(STATE, "Compile"),
         shows(STATE, ["Time", "Play"], ["Compile"], "the compiled demo has a time and run controls"),
         shot("model_state_run"),
+        act("FocusPanel", #{ id: EXPERIMENTS }),
+        shows(EXPERIMENTS, ["– Setup of the next run", "Run", "Automatic"], [], "the experiments offer to run the demo"),
+        scroll_rows(EXPERIMENTS, -20.0),
+        shows(EXPERIMENTS, ["– Runs (1)"], [], "the interactive run is listed"),
+        press_part(EXPERIMENTS, "Parameter overrides (0 of"),
+        set_row(EXPERIMENTS, "/overrides/mass", "heavy", "expected a decimal number"),
+        set_row(EXPERIMENTS, "/overrides/mass", "5.5", ""),
+        shows(EXPERIMENTS, ["Clear override of mass"], [], "an override can be cleared"),
+        set_row(EXPERIMENTS, "/setup/end", "-1", ""),
+        scroll_rows(EXPERIMENTS, 20.0),
+        shows(EXPERIMENTS, ["The end time must be greater than the start time."], ["Run"], "a run that ends before it starts is not offered"),
+        set_row(EXPERIMENTS, "/setup/end", "2", ""),
+        press(EXPERIMENTS, "Run"),
+        scroll_rows(EXPERIMENTS, -20.0),
+        press_part(EXPERIMENTS, "· done in"),
+        scroll_rows(EXPERIMENTS, -20.0),
+        shows(EXPERIMENTS, ["Overrides", "mass = 5.5", "Run again", "Copy to setup", "Export CSV…", "Delete run"], ["Cancel run"], "a finished run shows its setup and what can be done with it"),
+        shot("experiments"),
+        set_row(EXPERIMENTS, "/name", "Heavy", ""),
+        press_part(EXPERIMENTS, "– Heavy · done in"),
+        press_part(EXPERIMENTS, "+ Heavy · done in"),
+        scroll_rows(EXPERIMENTS, -20.0),
+        shows(EXPERIMENTS, ["Delete run"], [], "the renamed run opens again"),
+        press(EXPERIMENTS, "Delete run"),
+        scroll_rows(EXPERIMENTS, -20.0),
+        shows(EXPERIMENTS, ["– Runs (1)"], ["Delete run"], "a deleted run is gone"),
         // The command has no answer; its document shows in the panel below.
         once(|m| { cmd("NewDocument", #{ kind: "modelica" }); }),
         act("FocusPanel", #{ id: DIAGNOSTICS }),

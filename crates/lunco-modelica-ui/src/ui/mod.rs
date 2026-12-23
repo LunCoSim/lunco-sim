@@ -499,6 +499,7 @@ impl Plugin for ModelicaUiPlugin {
         panels::palette::install(app);
         panels::inspector::install(app);
         panels::telemetry::install(app);
+        panels::experiment_setup::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
@@ -640,7 +641,6 @@ impl Plugin for ModelicaUiPlugin {
                     .before(lunco_workbench_core::WorkbenchRenderSet),
             )
             .register_instance_panel(panels::graphs::ModelicaPlotPanel)
-            .register_panel(panels::experiments::ExperimentsPanel)
             .init_resource::<lunco_experiments_ui::ExperimentVisibility>()
             .init_resource::<lunco_experiments_ui::PlotPanelStates>()
             .init_resource::<doc_pin::DocPinState>()

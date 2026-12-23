@@ -19,3 +19,5 @@
 .property-group:focus { border-color: var(--accent-color); }
 .property-sign { width: 12px; font-size: var(--font-section); color: var(--muted-color); }
 .property-title { font-size: var(--font-section); color: var(--text-color); }
+.property-item { width: auto; flex-grow: 1; margin: 0px; }
+.property-mark { width: 10px; height: 10px; flex-shrink: 0; background-color: var(--ui-mark); }

@@ -848,6 +848,7 @@
           "template_field": "kind",
           "row_templates": {
             "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
             "heading": "ui/property_heading.html",
             "note": "ui/property_note.html",
             "problem": "ui/property_problem.html",
@@ -860,7 +861,8 @@
             "text": "ui/property_text.html",
             "search": "ui/property_search.html",
             "action": "ui/property_action.html"
-          }
+          },
+          "css": ["mark"]
         }
       ],
       "placement": { "mode": "panel", "slot": "right", "group": "builder" }
@@ -885,6 +887,7 @@
           "template_field": "kind",
           "row_templates": {
             "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
             "heading": "ui/property_heading.html",
             "note": "ui/property_note.html",
             "problem": "ui/property_problem.html",
@@ -897,7 +900,8 @@
             "text": "ui/property_text.html",
             "search": "ui/property_search.html",
             "action": "ui/property_action.html"
-          }
+          },
+          "css": ["mark"]
         }
       ],
       "placement": { "mode": "panel", "slot": "right", "group": "lunica" }
@@ -922,6 +926,7 @@
           "template_field": "kind",
           "row_templates": {
             "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
             "heading": "ui/property_heading.html",
             "note": "ui/property_note.html",
             "problem": "ui/property_problem.html",
@@ -934,10 +939,50 @@
             "text": "ui/property_text.html",
             "search": "ui/property_search.html",
             "action": "ui/property_action.html"
-          }
+          },
+          "css": ["mark"]
         }
       ],
       "placement": { "mode": "panel", "slot": "right", "group": "lunica" }
+    },
+    {
+      "id": "modelica_experiments",
+      "requires": "modelica",
+      "title": "Experiments",
+      "owner": "application",
+      "namespace": "modelica_experiments",
+      "template": "ui/property_panel.html",
+      "stylesheet": "ui/property_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "lunica" }
     },
     {
       "id": "sandbox_environment",

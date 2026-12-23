@@ -1,0 +1,18 @@
+<template>
+  <property name="key">—</property>
+  <property name="panel">—</property>
+  <property name="hint">—</property>
+  <property name="label">—</property>
+  <property name="sign">—</property>
+  <property name="shown_key">—</property>
+  <property name="shown_label">—</property>
+
+  <node tag:class="form-row property-row">
+    <checkbox tag:ui_form="{panel}" tag:panel="{panel}" tag:ui_field="{shown_key}" tag:row="{shown_key}" tag:aria_label="{shown_label}" tag:ui_action="property.edit" />
+    <node tag:class="property-mark"></node>
+    <button tag:class="property-group property-item" on_press="runtime_ui_authored_action" tag:action="property.press" tag:panel="{panel}" tag:row="{key}" tag:ui_tooltip="{hint}">
+      <text tag:class="property-sign">{sign}</text>
+      <text tag:class="property-value">{label}</text>
+    </button>
+  </node>
+</template>

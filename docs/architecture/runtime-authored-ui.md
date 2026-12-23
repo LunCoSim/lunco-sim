@@ -379,6 +379,7 @@ contract; the others that `InspectWorkbench` lists may change.
 | Component Library | `modelica_component_palette` |
 | Component Properties | `modelica_diagram_inspector` |
 | Model State | `modelica_inspector` |
+| Experiments | `modelica_experiments` |
 | Twin settings | `lunco.workbench.twin_settings` |
 | Keybindings | `input_keybindings` |
 
@@ -937,12 +938,14 @@ engine panel is about to save.
 
 ### Property panels
 
-The Inspector (`sandbox_inspector`), Component Properties and Model State have no
+The Inspector (`sandbox_inspector`), Component Properties, Model State and Experiments have no
 markup for a particular property. They share `ui/property_panel.html`, and
 `lunco_ui::property_panel::publish_property_panel` shows the rows their Rust owners
 describe with `Rows::number`, `vector`, `flag`, `choice`, `color`, `text`, `search`
 and `action`. Each row's kind picks its `ui/property_<kind>.html` template, and
-`Rows::hint` gives the next row a tooltip. A new property is one more call with the
+`Rows::hint` gives the next row a tooltip. `Rows::item` starts a section with a
+checkbox and a colour mark, for one thing of a list, and `Rows::checked_text`
+refuses a text with the reason its check gives. A new property is one more call with the
 edit it makes. `EditPropertyRow` carries an answer back by the panel and the row's
 key and refuses an
 unknown row, text the row cannot hold and a number outside its limits. A pressed

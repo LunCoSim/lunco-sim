@@ -20,8 +20,6 @@ use lunco_viz_core::VizId;
 pub struct ExperimentVisibility {
     /// Free-text filter for a variable picker.
     pub var_filter: String,
-    /// Inline experiment rename state: run id and current draft text.
-    pub editing_name: Option<(ExperimentId, String)>,
     /// Plot receiving run/variable toggles. `None` follows [`ActivePlot`].
     pub target_plot: Option<VizId>,
 }

@@ -152,7 +152,6 @@ enum RowValue {
 }
 
 /// What a row accepts.
-#[derive(Clone, Debug, PartialEq)]
 enum Accepts {
     Number(Limits),
     Numbers(usize),
@@ -160,6 +159,8 @@ enum Accepts {
     /// One of these keys.
     Key(Vec<String>),
     Text,
+    /// Text for which the check finds no problem.
+    Checked(Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>),
     Press,
 }
 
@@ -279,6 +280,10 @@ impl EditableRow {
                 .then(|| RowValue::Text(text.to_owned()))
                 .ok_or_else(|| format!("`{text}` is not one of the choices")),
             Accepts::Text => Ok(RowValue::Text(text.to_owned())),
+            Accepts::Checked(check) => {
+                check(text)?;
+                Ok(RowValue::Text(text.to_owned()))
+            }
             Accepts::Press => Ok(RowValue::Pressed),
         }
     }
@@ -339,11 +344,23 @@ impl<'a> Rows<'a> {
     /// Start a section. False when the user closed it: its rows are then not
     /// wanted.
     pub fn section(&mut self, id: &str, title: &str, open: bool) -> bool {
+        self.titled("group", id, title, open, &[])
+    }
+
+    fn titled(
+        &mut self,
+        kind: &str,
+        id: &str,
+        title: &str,
+        open: bool,
+        more: &[(&str, &str)],
+    ) -> bool {
         self.section = id.to_owned();
         self.section_start = self.rows.len();
         let open = self.open.get(id).copied().unwrap_or(open);
         let sign = if open { "–" } else { "+" };
-        let key = self.row("group", "", title, &[("sign", sign)]);
+        let more = [&[("sign", sign)], more].concat();
+        let key = self.row(kind, "", title, &more);
         let (panel, id) = (self.panel, id.to_owned());
         let toggle: Edit = Box::new(move |ctx, _| {
             ctx.resource_scope::<PropertyPanels, _>(|_, panels| {
@@ -362,6 +379,33 @@ impl<'a> Rows<'a> {
                 edit: toggle,
             },
         );
+        open
+    }
+
+    /// Start a section for one thing of a list, such as a run, with a checkbox in
+    /// its title and a mark in a CSS colour. False while the section is closed, as
+    /// it is at first.
+    pub fn item(
+        &mut self,
+        id: &str,
+        title: &str,
+        mark: &str,
+        (shown_label, shown): (&str, bool),
+        show: impl Fn(&mut PanelCtx, bool) + Send + Sync + 'static,
+    ) -> bool {
+        let shown_key = format!("{}/{id}/shown", self.subject);
+        let open = self.titled(
+            "item",
+            id,
+            title,
+            false,
+            &[
+                ("mark", mark),
+                ("shown_key", &shown_key),
+                ("shown_label", shown_label),
+            ],
+        );
+        self.flag_field(shown_key, shown, show);
         open
     }
 
@@ -515,6 +559,15 @@ impl<'a> Rows<'a> {
         edit: impl Fn(&mut PanelCtx, bool) + Send + Sync + 'static,
     ) {
         let key = self.row("flag", name, label, &[]);
+        self.flag_field(key, value, edit);
+    }
+
+    fn flag_field(
+        &mut self,
+        key: String,
+        value: bool,
+        edit: impl Fn(&mut PanelCtx, bool) + Send + Sync + 'static,
+    ) {
         self.field(
             key,
             value.to_string(),
@@ -576,6 +629,22 @@ impl<'a> Rows<'a> {
                 }
             }),
         );
+    }
+
+    /// Text that is refused with the reason `check` gives.
+    pub fn checked_text(
+        &mut self,
+        name: &str,
+        label: &str,
+        value: &str,
+        check: impl Fn(&str) -> Result<(), String> + Send + Sync + 'static,
+        edit: impl Fn(&mut PanelCtx, &str) + Send + Sync + 'static,
+    ) {
+        self.text(name, label, value, edit);
+        let key = format!("{}/{}/{name}", self.subject, self.section);
+        if let Some(row) = self.edits.get_mut(&key) {
+            row.accepts = Accepts::Checked(Box::new(check));
+        }
     }
 
     pub fn action(

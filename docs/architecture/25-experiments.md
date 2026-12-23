@@ -358,22 +358,23 @@ Bounds beside the Fast button reflect the current document AST annotation; when 
 annotation provides a horizon, the documented run-bound defaults are used.
 Inline-editable. Gear opens override editor.
 
-### Experiments panel (new dock)
+### Experiments panel
 
-```
-┌ Experiments ──────────────────────────────┐
-│ ☑ ● rocket — 1     0..10s   Done    1.2s  │
-│ ☑ ● rocket — 2     0..10s   Done    1.3s  │
-│ ☐ ● rocket — 3     0..30s   Failed       ⓘ│
-│ ☑ ● rocket — 4     0..10s   ▮▮▮▮▱▱ 4.2s   │
-└───────────────────────────────────────────┘
-```
+The panel (`modelica_experiments`, `panels/experiment_setup.rs`) is a
+[property panel](runtime-authored-ui.md#property-panels) with these sections:
 
-Checkbox toggles plot visibility. Color dot is locked to run id. Loading or rerunning a row requires its pinned source document and runtime owner to remain in the active scope; its overrides and bounds apply only to that document's model draft. Cancel is available for queued and running rows.
+- **Setup of the next run**: the model to run, the Run button, start and end time,
+  recorded samples and solver. It edits the model's draft, which Fast Run uses.
+- **Inputs**: values for the model's top-level inputs; an empty one keeps the default.
+- **Parameter overrides**: every parameter with the value the next run uses. A
+  parameter whose type cannot be overridden gives the reason.
+- **Runs**: the interactive run and every recorded one. The checkbox shows the run
+  in the plot used last, and its colour belongs to the run id. An open run shows its
+  name, time, overrides and samples, with Run again, Copy to setup, Export CSV and
+  Delete, or Cancel while it is queued or running.
 
-### Override editor
-
-Table of detected top-level literal parameters with current values + override fields. Params with non-literal bindings appear greyed with "complex binding — override unsupported in v1" tooltip.
+Copying or repeating a run requires its source document and runtime owner to remain
+in the active scope; its overrides and bounds apply only to that document's draft.
 
 ### Graphs panel
 
