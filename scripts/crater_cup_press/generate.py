@@ -59,8 +59,11 @@ for pa,p in targets:
 def emit(node,ind):
     out=[]
     for k,v in node.items():
-        if k=='__mat__': continue
+        if k in ('__mat__','__hide__'): continue
         pad=' '*ind
+        if '__hide__' in v:
+            out.append(f'{pad}over "{k}"\n{pad}{{\n{pad}    token visibility = "invisible"\n{pad}}}')
+            continue
         if '__mat__' in v:
             out.append(f'{pad}over "{k}" (\n{pad}    prepend apiSchemas = ["MaterialBindingAPI"]\n{pad})\n{pad}{{')
             out.append(f'{pad}    rel material:binding = </World/{('RangeFinishes/Foil' if v['__mat__'].startswith('..') else 'PressFinishes/'+v['__mat__'])}>')
@@ -76,6 +79,8 @@ for pa in FOIL:
     for part in pa.split('/'): node=node.setdefault(part,{})
     node['__mat__']='../RangeFinishes/Foil'
 for h in HIDE: tree.pop(h,None)
+for n in ['Retort','RetortFlange0','RetortFlange1','RetortFlange2','RetortFlange3','RetortFlange4','RetortDome','FeedScrew','ResidueScrew']:
+    tree.setdefault('PolarWorks',{})[n]={'__hide__':True}
 overs=emit(tree,4)
 
 matdefs=[]
