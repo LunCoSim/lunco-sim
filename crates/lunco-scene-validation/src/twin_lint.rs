@@ -249,6 +249,12 @@ pub(crate) fn inspect_input(
                 resolution: "shader module lookup by stem within one Twin shader directory"
                     .to_string(),
             });
+            let checked = read_text(rel).and_then(|source| {
+                lunco_materials::validate_shader_syntax(&source).map_err(|error| error.to_string())
+            });
+            if let Err(error) = checked {
+                read_errors.push(format!("{}: {error}", slashed(rel)));
+            }
         }
         if crate::validate::is_usd_path(rel) {
             inspect_usd(rel, &mut entries, &mut read_errors);
@@ -646,10 +652,10 @@ fn modelica_scope(rel: &Path, roots: &[PathBuf]) -> String {
     format!("modelica source root `{root}`")
 }
 
-/// Whether the Twin inspector reads `path` as text: Modelica sources and the
+/// Whether the Twin inspector reads `path` as text: Modelica sources, shaders and the
 /// runtime UI manifests, templates and stylesheets.
 pub(crate) fn is_inspected_text(path: &Path) -> bool {
-    ["mo", "json", "html", "css"]
+    ["mo", "json", "html", "css", "wesl"]
         .iter()
         .any(|extension| has_extension(path, extension))
 }
@@ -716,6 +722,34 @@ mod tests {
         assert_eq!(found[0].scope, "root-a");
         assert_eq!(found[0].entries.len(), 2);
         assert_eq!(found[0].entries[0].source, "a.mo");
+    }
+
+    #[test]
+    fn a_shader_that_does_not_parse_is_reported_with_its_line() {
+        let temp = tempfile::tempdir().expect("temporary Twin root");
+        for (file, text) in [
+            ("good.wesl", "fn level() -> f32 { return 1.0; }"),
+            (
+                "bad.wesl",
+                "fn level() -> f32 {\n    let patch = 1.0;\n    return patch;\n}",
+            ),
+        ] {
+            lunco_storage::write_file_sync(&temp.path().join(file), text.as_bytes())
+                .expect("shader source");
+        }
+        let mode = lunco_twin::TwinMode::open(temp.path()).expect("open Twin folder");
+        let lunco_twin::TwinMode::Folder(twin) = mode else {
+            panic!("a folder without a manifest opens as a folder");
+        };
+        let snapshot = inspect_twin(&lunco_tools::ToolRegistry::default(), &twin);
+        assert_eq!(snapshot.read_errors.len(), 1, "{:?}", snapshot.read_errors);
+        // The live query prepares only these files.
+        assert!(is_inspected_text(Path::new("bad.wesl")));
+        assert!(
+            snapshot.read_errors[0].starts_with("bad.wesl: line 2: "),
+            "{:?}",
+            snapshot.read_errors
+        );
     }
 
     #[test]

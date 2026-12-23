@@ -273,6 +273,8 @@ pub(crate) struct ShaderSourceCache {
     revalidate: HashSet<AssetId<Shader>>,
     /// Rejections already in the log, by the path of the shader.
     logged: HashMap<String, String>,
+    /// Logged rejections that Recent Events does not show yet.
+    unannounced: Vec<String>,
 }
 
 struct CompileFailure {
@@ -397,6 +399,7 @@ impl ShaderSourceCache {
         if self.logged.get(path) != Some(&message) {
             error!("[shader-render] {message}");
             self.logged.insert(path.to_owned(), message.clone());
+            self.unannounced.push(message.clone());
         }
         message
     }
@@ -1223,6 +1226,20 @@ fn validate_shader_assets_on_change(
     }
 }
 
+/// Show each logged rejection in Recent Events.
+fn announce_shader_rejections(
+    mut cache: ResMut<ShaderSourceCache>,
+    mut events: ResMut<lunco_status_core::status_bus::StatusBus>,
+) {
+    for message in cache.unannounced.drain(..) {
+        events.push(
+            lunco_status_core::status_bus::RENDER_SOURCE,
+            lunco_status_core::status_bus::StatusLevel::Error,
+            message,
+        );
+    }
+}
+
 /// Wire the `ShaderLook` binder into an app. Called by
 /// [`LuncoRenderPlugin`](crate::LuncoRenderPlugin).
 ///
@@ -1277,6 +1294,10 @@ pub(crate) fn build(app: &mut App) {
                     .after(crate::reflect_shader_schemas)
                     .after(invalidate_shader_look_ready),
                 validate_shader_assets_on_change.after(crate::reflect_shader_schemas),
+                announce_shader_rejections
+                    .run_if(resource_exists::<lunco_status_core::status_bus::StatusBus>)
+                    .run_if(|cache: Res<ShaderSourceCache>| !cache.unannounced.is_empty())
+                    .after(validate_shader_assets_on_change),
                 colour_rejected_shader_looks
                     .run_if(any_with_component::<ShaderLookRejected>)
                     .after(validate_shader_assets_on_change),
