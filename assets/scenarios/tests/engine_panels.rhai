@@ -308,7 +308,7 @@ fn task(me, ctx) {
         press(PROPERTIES, "Follow the active tab"),
         shows(PROPERTIES, ["Pin to this model"], ["Pinned model"], "the pressed Follow releases it"),
         act("FocusPanel", #{ id: STATE }),
-        shows(STATE, ["Simulation", "Compile", "Filter", "Plot in"], [], "the model state offers to compile the demo"),
+        shows(STATE, ["– Simulation", "Compile", "Filter", "Plot in"], [], "the model state offers to compile the demo"),
         shot("model_state"),
         press(STATE, "Compile"),
         shows(STATE, ["Time", "Play"], ["Compile"], "the compiled demo has a time and run controls"),
