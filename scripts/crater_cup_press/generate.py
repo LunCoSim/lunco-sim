@@ -33,14 +33,16 @@ SKIP_ROOTS=('/World/Ground','/World/CraterRim')
 targets=[(pa,p) for pa,p in prims.items() if p['type'] in GPRIM and p['color'] and not p['bound'] and not pa.startswith(SKIP_ROOTS)]
 
 def finish(c):
-    r,g,b=c; h,s,v=colorsys.rgb_to_hsv(r,g,b)
+    """Flight-hardware palette: white thermal paint, bare and anodised metal, kapton gold."""
+    r,g_,b=c; h,s,v=colorsys.rgb_to_hsv(r,g_,b)
     if s<0.18:
-        if v>0.62: return (min(v,0.82),)*3, 0.52, 0.06      # white thermal paint
-        if v>0.28: return (v*1.05,v*1.07,v*1.1), 0.36, 0.78 # bare aluminium
-        if v>0.09: return (v,v,v*1.04), 0.48, 0.55          # dark anodised steel
-        return (v,v,v), 0.8, 0.1                             # rubber, graphite
-    s2=s*0.72; v2=min(v,0.78)
-    return colorsys.hsv_to_rgb(h,s2,v2), 0.46, 0.22          # industrial paint
+        if v>0.62: return (min(v,0.8),)*3, 0.55, 0.04
+        if v>0.28: return (v*1.05,v*1.07,v*1.1), 0.34, 0.82
+        if v>0.09: return (v,v,v*1.04), 0.46, 0.6
+        return (v,v,v), 0.8, 0.1
+    if 0.06<h<0.19: return (0.74,0.52,0.2), 0.3, 0.88        # yellow, orange: kapton gold
+    if 0.4<h<0.62: return (0.76,0.77,0.78), 0.5, 0.05        # teal, cyan: white paint
+    return colorsys.hsv_to_rgb(h,s*0.3,min(v,0.6)), 0.45, 0.5
 mats={}
 def matname(c):
     k=tuple(round(x,3) for x in c)
@@ -61,12 +63,19 @@ def emit(node,ind):
         pad=' '*ind
         if '__mat__' in v:
             out.append(f'{pad}over "{k}" (\n{pad}    prepend apiSchemas = ["MaterialBindingAPI"]\n{pad})\n{pad}{{')
-            out.append(f'{pad}    rel material:binding = </World/PressFinishes/{v["__mat__"]}>')
+            out.append(f'{pad}    rel material:binding = </World/{('RangeFinishes/Foil' if v['__mat__'].startswith('..') else 'PressFinishes/'+v['__mat__'])}>')
         else:
             out.append(f'{pad}over "{k}"\n{pad}{{')
         out+=emit(v,ind+4)
         out.append(f'{pad}}}')
     return out
+HIDE=['Court','Sample1','Sample2','Sample3','Comet']
+FOIL=['ProductTank0/Insulation','ProductTank0/Cap0','ProductTank0/Cap2','ProductTank1/Insulation','ProductTank1/Cap0','ProductTank1/Cap2','PolarWorks/ColdTrap']
+for pa in FOIL:
+    node=tree
+    for part in pa.split('/'): node=node.setdefault(part,{})
+    node['__mat__']='../RangeFinishes/Foil'
+for h in HIDE: tree.pop(h,None)
 overs=emit(tree,4)
 
 matdefs=[]
@@ -94,7 +103,7 @@ rocks=[]
 doc=f'''#usda 1.0
 (
     defaultPrim = "World"
-    doc = "Crater Cup, presentation layer. Composes the playable scene unchanged and adds what a photograph needs: polar sunlight, light scattered from the regolith, surface finishes for parts that only had a display colour, rising ground with craters and a far rim, loose rocks and outlying structures. Scenery has no collision, so the mission behaves as in crater_cup.usda."
+    doc = "Crater Cup, presentation layer. Composes the playable scene unchanged and adds what a photograph needs: polar sunlight, light scattered from the regolith, surface finishes for parts that only had a display colour, rising ground with craters and a far rim, loose rocks, outlying structures, lighting masts, radiators and a blast berm; the game track and its props are hidden. Scenery has no collision, so the mission behaves as in crater_cup.usda."
     upAxis = "Y"
     metersPerUnit = 1.0
 )
@@ -120,6 +129,11 @@ def Xform "World" (
     }}
 {ridge}
 {chr(10).join(overs)}
+    over "Court" {{ token visibility = "invisible" }}
+    over "Sample1" {{ token visibility = "invisible" }}
+    over "Sample2" {{ token visibility = "invisible" }}
+    over "Sample3" {{ token visibility = "invisible" }}
+    over "Comet" {{ token visibility = "invisible" }}
 }}
 '''
 open(OUT,'w').write(doc)
