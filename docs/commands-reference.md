@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**375 commands** across **63** crates. All documented.
+**376 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -104,7 +104,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
-- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (8 commands)
+- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (9 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (11 commands)
 - [`lunco-modelica-runtime`](#lunco-modelica-runtime) (1 command)
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
@@ -3022,6 +3022,13 @@ actually call, with the fields the deserializer actually accepts. See the
 - *defined in:* `crates/lunco-luncosim-ui/src/ui/scripted_menus.rs`
 - *fields:* none — call with `InspectScriptedMenus` (no params)
 
+#### `ResetInterfaceTimings`
+
+ Start a new measurement for the query `InterfaceTimings`.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/interface_timings.rs`
+- *fields:* none — call with `ResetInterfaceTimings` (no params)
+
 #### `SaveScenario`
 #### `SetDebugConsoleStartup`
 
@@ -5673,7 +5680,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 374 commands from the runtime schema; scanned 1195 .rs files for docs (0 parse failure(s) skipped).
+<!-- 375 commands from the runtime schema; scanned 1195 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
 -->

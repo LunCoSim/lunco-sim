@@ -428,6 +428,15 @@ pub(crate) fn apply_runtime_ui_form_values(
     {
         return;
     }
+    // Tables read published rows from this resource and rebuild when it
+    // changes, so borrow it mutably only when a value is waiting.
+    if forms
+        .forms
+        .values()
+        .all(|form| form.pending_fields.is_empty())
+    {
+        return;
+    }
     for (form_id, form) in &mut forms.forms {
         if form.pending_fields.is_empty() {
             continue;

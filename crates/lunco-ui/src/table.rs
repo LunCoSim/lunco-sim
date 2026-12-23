@@ -348,7 +348,10 @@ fn sync_tables(
                             text.0 = shown;
                         }
                     }
-                    commands.entity(*row).try_insert(ClassList::new(classes));
+                    // A row keeps its classes for as long as it keeps its place.
+                    if parts.order.get(index) != Some(key) {
+                        commands.entity(*row).try_insert(ClassList::new(classes));
+                    }
                     order.push(*row);
                 }
                 None => {

@@ -3132,3 +3132,77 @@ fn empty_exposure_text_does_not_reach_flair_as_css() {
     assert_eq!(properties.get("value").map(String::as_str), Some(""));
     assert_eq!(style.get("--ui-value"), None);
 }
+
+/// Counts the frames on which an idle interface marks its inputs changed.
+/// Each such frame costs a layout pass and a rebuild of every table.
+#[test]
+fn an_idle_interface_marks_nothing_changed() {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Marked {
+        nodes: usize,
+        forms: usize,
+    }
+
+    let mut app = App::new();
+    let mut workspace = WorkspaceResource::new();
+    let twin = TwinId::new(7);
+    workspace.active_twin = Some(twin);
+    app.insert_resource(workspace)
+        .init_resource::<Marked>()
+        .insert_resource(RuntimeUiForms {
+            owner_twin_id: Some(twin.raw()),
+            ..default()
+        })
+        .add_systems(
+            Update,
+            (
+                apply_runtime_ui_form_values,
+                enable_runtime_ui_scroll_area_overflow,
+                |nodes: Query<(), Changed<Node>>,
+                 forms: Res<RuntimeUiForms>,
+                 mut marked: ResMut<Marked>| {
+                    marked.nodes += nodes.iter().count();
+                    marked.forms += usize::from(forms.is_changed());
+                },
+            )
+                .chain(),
+        );
+    app.world_mut()
+        .resource_mut::<RuntimeUiForms>()
+        .forms
+        .insert("form".to_owned(), RuntimeUiFormState::default());
+    let area = app
+        .world_mut()
+        .spawn((
+            Node::default(),
+            RuntimeUiScrollArea {
+                horizontal: false,
+                vertical: true,
+            },
+        ))
+        .id();
+    app.update();
+    *app.world_mut().resource_mut::<Marked>() = Marked::default();
+
+    app.update();
+    app.update();
+    let marked = app.world().resource::<Marked>();
+    assert_eq!((marked.nodes, marked.forms), (0, 0));
+
+    app.world_mut()
+        .get_mut::<RuntimeUiScrollArea>(area)
+        .expect("the scroll area exists")
+        .horizontal = true;
+    app.world_mut()
+        .resource_mut::<RuntimeUiForms>()
+        .forms
+        .get_mut("form")
+        .expect("the form exists")
+        .pending_fields
+        .insert("field".to_owned());
+    app.update();
+    let marked = app.world().resource::<Marked>();
+    assert_eq!((marked.nodes, marked.forms), (1, 1));
+}

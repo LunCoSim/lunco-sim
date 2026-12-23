@@ -1,0 +1,3 @@
+#joints { width: 100%; height: 100%; flex-direction: column; padding: var(--space-panel); row-gap: var(--space-item); }
+#joints-vessel { font-size: var(--font-body); color: var(--text-color); }
+#joint-table { flex-grow: 1; flex-direction: column; font-size: var(--font-body); }

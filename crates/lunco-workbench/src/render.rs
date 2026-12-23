@@ -105,6 +105,7 @@ pub(crate) fn render_workbench(
         return;
     }
 
+    let _span = bevy::log::info_span!("workbench_shell_render").entered();
     // Panel and menu callbacks need mutable access to both their owner state
     // and the rest of the world. The private dock state is the only resource
     // scoped out for that split; the menu registry stays installed in the

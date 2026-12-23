@@ -1331,6 +1331,7 @@ fn build_split_window_app(
     app.world_mut()
         .resource_mut::<lunco_api::ApiQueryRegistry>()
         .register(lunco_api::queries::EnginePerformanceProvider);
+    crate::interface_timings::install(&mut app);
     // This World holds every exposure surface: the ones the simulation
     // mirrors and the presentation facts it publishes.
     app.world_mut()
@@ -1562,7 +1563,8 @@ fn default_plugins_with_profile(
             filter: lunco_luncosim_core::default_log_filter(),
             fmt_layer: |_app| {
                 use bevy::log::tracing_subscriber::Layer;
-                let fmt = lunco_luncosim_core::console::console_layer();
+                let fmt = lunco_luncosim_core::console::console_layer()
+                    .and_then(crate::interface_timings::TimingLayer::default());
                 // `LUNCO_SLOW_SPANS_MS=<ms>` reports every span busier than that, to find frame stalls.
                 match slow_spans::threshold() {
                     Some(limit) => Some(Box::new(fmt.and_then(slow_spans::SlowSpans { limit }))),

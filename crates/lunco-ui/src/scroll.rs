@@ -136,16 +136,21 @@ pub(crate) fn enable_runtime_ui_scroll_area_overflow(
     mut areas: Query<(&RuntimeUiScrollArea, &mut Node)>,
 ) {
     for (area, mut node) in &mut areas {
-        node.overflow.x = if area.horizontal {
-            bevy::ui::OverflowAxis::Scroll
-        } else {
-            bevy::ui::OverflowAxis::Visible
+        let axis = |scrolls| {
+            if scrolls {
+                bevy::ui::OverflowAxis::Scroll
+            } else {
+                bevy::ui::OverflowAxis::Visible
+            }
         };
-        node.overflow.y = if area.vertical {
-            bevy::ui::OverflowAxis::Scroll
-        } else {
-            bevy::ui::OverflowAxis::Visible
+        let overflow = Overflow {
+            x: axis(area.horizontal),
+            y: axis(area.vertical),
         };
+        // Writing the node marks it changed, which costs a layout pass.
+        if node.overflow != overflow {
+            node.overflow = overflow;
+        }
     }
 }
 

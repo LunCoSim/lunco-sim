@@ -1,0 +1,91 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "html-joints",
+      "title": "Joint state (HTML)",
+      "namespace": "html-joints",
+      "template": "ui/joints.html",
+      "stylesheet": "ui/joints.css",
+      "interactive": true,
+      "bindings": {
+        "vessel": {
+          "source": "vessel"
+        }
+      },
+      "data_sources": [
+        {
+          "source": "joints",
+          "key": "key"
+        }
+      ],
+      "tables": [
+        {
+          "id": "joints",
+          "source": "joints",
+          "columns": [
+            {
+              "field": "name",
+              "header": "joint",
+              "width": "14rem"
+            },
+            {
+              "field": "kind",
+              "header": "type",
+              "width": "5rem"
+            },
+            {
+              "field": "angle",
+              "header": "θ rad",
+              "width": "6rem",
+              "align": "end"
+            },
+            {
+              "field": "omega",
+              "header": "ω rad/s",
+              "width": "6rem",
+              "align": "end"
+            },
+            {
+              "field": "target",
+              "header": "target rad/s",
+              "width": "7rem",
+              "align": "end"
+            },
+            {
+              "field": "torque",
+              "header": "τ N·m",
+              "width": "6rem",
+              "align": "end"
+            },
+            {
+              "field": "heading",
+              "header": "heading rad",
+              "width": "7rem",
+              "align": "end"
+            }
+          ],
+          "empty": "No joints"
+        }
+      ],
+      "placement": {
+        "mode": "panel",
+        "slot": "bottom",
+        "group": "analysis"
+      }
+    },
+    {
+      "id": "blank",
+      "title": "Blank",
+      "namespace": "blank",
+      "template": "ui/blank.html",
+      "stylesheet": "ui/joints.css",
+      "bindings": {},
+      "placement": {
+        "mode": "panel",
+        "slot": "bottom",
+        "group": "analysis"
+      }
+    }
+  ]
+}
