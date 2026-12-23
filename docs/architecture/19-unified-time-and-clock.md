@@ -262,6 +262,10 @@ follow `StepTimeSet` under their own cadence. Between steps they are solved only
 while the simulation is parked (`simulation_is_parked`): paused, held for single
 steps, or before the scene's first step.
 
+The window World presents the simulation's ticks but takes no steps of its own.
+It does not run `StepTimeSet`: its planets, spacecraft and camera all use the
+moment it draws (`ResolveDrawnTime`), also in a frame that presents a tick.
+
 After the runner, `WorldTime` is published from the latest completed
 `SimTick`. Its mission seconds, elapsed seconds, and epoch are derived from
 `MissionClock`; no consumer accumulates its own calendar time.

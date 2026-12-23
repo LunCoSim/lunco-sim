@@ -436,7 +436,9 @@ pub struct LastClockT {
 /// [`CelestialTime`] in it, resolves from the moment the World draws between
 /// two ticks ([`SimulationPresentationTime`]) instead of the last whole tick,
 /// so orbits and planets move with the bodies eased between those ticks. At a
-/// high celestial rate one tick is a visible part of an orbit.
+/// high celestial rate one tick is a visible part of an orbit. A tick the World
+/// presents does not publish its own moment ([`StepTimeSet`]): the planets are
+/// placed by then, and a camera would take its level from another one.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct ResolveDrawnTime;
 
@@ -447,6 +449,7 @@ pub struct DomainResolveSet;
 
 /// System set in `FixedUpdate` that publishes the start of the running step as
 /// [`WorldTime`] and [`CelestialTime`], before anything in the step reads them.
+/// A World that only draws ([`ResolveDrawnTime`]) keeps the moment it draws.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StepTimeSet;
 
@@ -1500,7 +1503,12 @@ pub(crate) fn build_domain_tree(app: &mut App) {
                 .after(lunco_core_runtime::SimTickSet)
                 .before(lunco_core::RuntimeCycleSet::Simulation),
         )
-        .add_systems(FixedUpdate, publish_step_time.in_set(StepTimeSet))
+        .add_systems(
+            FixedUpdate,
+            publish_step_time
+                .in_set(StepTimeSet)
+                .run_if(not(resource_exists::<ResolveDrawnTime>)),
+        )
         .add_systems(
             Startup,
             (spawn_well_known_clocks, spawn_animation_preview).chain(),
@@ -2525,6 +2533,39 @@ mod tests {
         app.init_resource::<ResolveDrawnTime>();
         app.update();
         assert_eq!(at(&app), Some(9.25));
+    }
+
+    /// The simulation reads the start of each step. A World that only draws has
+    /// placed its planets before it presents a tick, so the tick must leave the
+    /// drawn moment alone, or the camera's level jumps against them.
+    #[test]
+    fn presenting_a_tick_keeps_the_drawn_sky() {
+        let sky_after_a_step = |draws: bool| {
+            let mut app = App::new();
+            app.insert_resource(lunco_core_runtime::SimTick(600))
+                .init_resource::<lunco_core_runtime::SimulationTimeline>()
+                .init_resource::<crate::MissionClock>()
+                .init_resource::<WorldTime>();
+            build_domain_tree(&mut app);
+            if draws {
+                app.init_resource::<ResolveDrawnTime>();
+            }
+            app.world_mut().run_schedule(Startup);
+            let drawn = CelestialTime {
+                epoch_jd: 2_461_000.25,
+                delta_secs: 0.004,
+            };
+            app.insert_resource(drawn);
+            app.world_mut().run_schedule(FixedUpdate);
+            (
+                app.world().resource::<CelestialTime>().epoch_jd,
+                drawn.epoch_jd,
+            )
+        };
+        let (sky, drawn) = sky_after_a_step(true);
+        assert_eq!(sky, drawn);
+        let (sky, drawn) = sky_after_a_step(false);
+        assert_ne!(sky, drawn, "a step of the simulation reads its own start");
     }
 
     /// CelestialTime is a scaled child of the deterministic WorldTime root.
