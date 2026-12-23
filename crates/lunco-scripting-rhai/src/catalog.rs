@@ -527,6 +527,16 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     ),
     ("quat_inverse", "Quat", "Checked native quaternion inverse."),
     (
+        "quat_from_axis_angle",
+        "Quat",
+        "Rotation by an angle in radians about an axis (Vec3, any length but zero).",
+    ),
+    (
+        "quat_from_directions",
+        "Quat",
+        "quat_from_directions(axis, onto, second_axis, second_onto): the rotation that takes the body direction `axis` exactly onto `onto` and `second_axis` as near to `second_onto` as that allows. Parallel or zero directions are an error.",
+    ),
+    (
         "coordinate_transform",
         "CoordinateTransform",
         "Bind a rigid Transform to explicit source and target frame identities. Frame scale is rejected; convert units separately.",

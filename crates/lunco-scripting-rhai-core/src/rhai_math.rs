@@ -27,7 +27,7 @@
 //! the script's own `== ()` idiom, so a caller that forgets to check gets a
 //! visible type error rather than silent poison.
 
-use bevy::math::{DQuat, DVec2, DVec3, EulerRot};
+use bevy::math::{DMat3, DQuat, DVec2, DVec3, EulerRot};
 use lunco_core::DTransform as CoreDTransform;
 pub use lunco_core::{CoordinateTransform, DTransform, FramedPose, FramedPosition};
 use rhai::{Dynamic, Engine, EvalAltResult, Position};
@@ -357,6 +357,51 @@ fn native_quat_inverse(q: DQuat) -> Result<DQuat, Box<EvalAltResult>> {
     finite_quat(q.inverse(), "quaternion inverse")
 }
 
+fn native_quat_from_axis_angle(axis: DVec3, angle_rad: f64) -> Result<DQuat, Box<EvalAltResult>> {
+    let axis = direction(axis, "rotation axis")?;
+    if !angle_rad.is_finite() {
+        return Err(invalid_value("rotation angle must be finite"));
+    }
+    finite_quat(
+        DQuat::from_axis_angle(axis, angle_rad),
+        "axis-angle rotation",
+    )
+}
+
+fn direction(value: DVec3, label: &str) -> Result<DVec3, Box<EvalAltResult>> {
+    finite_vec3(value, label)?
+        .try_normalize()
+        .ok_or_else(|| invalid_value(format!("{label} must not be zero")))
+}
+
+/// Right-handed orthonormal axes with the first along `primary` and the third
+/// in the plane of `primary` and `secondary`.
+fn triad(primary: DVec3, secondary: DVec3, label: &str) -> Result<DMat3, Box<EvalAltResult>> {
+    let first = direction(primary, label)?;
+    let second = first
+        .cross(finite_vec3(secondary, label)?)
+        .try_normalize()
+        .ok_or_else(|| invalid_value(format!("{label}: the two directions are parallel")))?;
+    Ok(DMat3::from_cols(first, second, first.cross(second)))
+}
+
+/// The rotation that takes the body direction `axis` exactly onto `onto`, and
+/// the body direction `second_axis` as near to `second_onto` as that allows
+/// (the TRIAD attitude solution).
+fn native_quat_from_directions(
+    axis: DVec3,
+    onto: DVec3,
+    second_axis: DVec3,
+    second_onto: DVec3,
+) -> Result<DQuat, Box<EvalAltResult>> {
+    let body = triad(axis, second_axis, "body directions")?;
+    let target = triad(onto, second_onto, "target directions")?;
+    finite_quat(
+        DQuat::from_mat3(&(target * body.transpose())),
+        "rotation from directions",
+    )
+}
+
 fn native_quat_from_euler_xyz_deg(v: DVec3) -> Result<DQuat, Box<EvalAltResult>> {
     finite_vec3(v, "Euler rotation")?;
     finite_quat(
@@ -532,6 +577,8 @@ pub fn register(engine: &mut Engine) {
         .register_fn("quat_from_euler_xyz_deg", native_quat_from_euler_xyz_deg)
         .register_fn("quat_to_euler_xyz_deg", native_quat_to_euler_xyz_deg)
         .register_fn("quat_inverse", native_quat_inverse)
+        .register_fn("quat_from_axis_angle", native_quat_from_axis_angle)
+        .register_fn("quat_from_directions", native_quat_from_directions)
         .register_get("x", |q: &mut DQuat| q.x)
         .register_get("y", |q: &mut DQuat| q.y)
         .register_get("z", |q: &mut DQuat| q.z)
@@ -1055,6 +1102,48 @@ mod tests {
             eval("qrot(quat_from_euler_xyz_deg(vec3(90.0, 0.0, 90.0)), vec3(0.0, 1.0, 0.0))")
                 .cast::<DVec3>();
         assert!((rotated - DVec3::Z).length() < 1e-9);
+    }
+
+    #[test]
+    fn rotation_from_directions_puts_the_first_exactly_and_the_second_nearest() {
+        // Nose (+Y) along east (+X); belly (+Z) as near to "down and a little
+        // east" as a nose pointing east allows, which is straight down.
+        let q = eval(
+            "quat_from_directions(vec3(0.0, 1.0, 0.0), vec3(2.0, 0.0, 0.0), \
+                                  vec3(0.0, 0.0, 1.0), vec3(0.3, -1.0, 0.0))",
+        )
+        .cast::<DQuat>();
+        assert!((q * DVec3::Y - DVec3::X).length() < 1e-12);
+        assert!((q * DVec3::Z - DVec3::NEG_Y).length() < 1e-12);
+        assert!((q.length() - 1.0).abs() < 1e-12);
+
+        // Half turns: the nose straight back, the belly kept; then both turned.
+        let back = eval(
+            "quat_from_directions(vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), \
+                                  vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, 1.0))",
+        )
+        .cast::<DQuat>();
+        assert!((back * DVec3::Y - DVec3::NEG_Y).length() < 1e-12);
+        assert!((back * DVec3::Z - DVec3::Z).length() < 1e-12);
+        let both = eval(
+            "quat_from_directions(vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), \
+                                  vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0))",
+        )
+        .cast::<DQuat>();
+        assert!((both * DVec3::Y - DVec3::NEG_Y).length() < 1e-12);
+        assert!((both * DVec3::Z - DVec3::NEG_Z).length() < 1e-12);
+
+        let turn =
+            eval("quat_from_axis_angle(vec3(0.0, 0.0, 3.0), 1.5707963267948966)").cast::<DQuat>();
+        assert!((turn * DVec3::X - DVec3::Y).length() < 1e-12);
+
+        for bad in [
+            "quat_from_directions(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(0.0, 2.0, 0.0), vec3(0.0, 0.0, 1.0))",
+            "quat_from_directions(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, 1.0))",
+            "quat_from_axis_angle(vec3(0.0, 0.0, 0.0), 1.0)",
+        ] {
+            assert!(engine().eval::<Dynamic>(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
