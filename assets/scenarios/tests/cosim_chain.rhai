@@ -4,6 +4,7 @@
 // only the public runtime surfaces, so the same contract covers the scene
 // loader, source dispatch, cross-entity wiring, Python backend, and Avian sink.
 
+const TEST_REQUIRES = "python";
 const WAIT_S = 30.0;
 
 fn simulation_dependencies(me, ctx) {

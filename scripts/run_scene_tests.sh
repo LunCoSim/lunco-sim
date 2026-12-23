@@ -258,8 +258,14 @@ SCENES=()
 GRAPHICS_SCENES=()
 RENDER_CONTRACT_SCENES=()
 EDITOR_SCENES=()
-while IFS=$'\t' read -r kind scene; do
+SKIPPED_SCENES=()
+while IFS=$'\t' read -r kind scene missing; do
     [[ -n "${scene:-}" ]] || continue
+    # The program lacks an optional runtime this test declares.
+    if [[ -n "$missing" ]]; then
+        [[ "$scene" == *"$FILTER"* ]] && SKIPPED_SCENES+=("$(basename "$scene" .usda) — needs $missing")
+        continue
+    fi
     case "$kind" in
         headless) SCENES+=("$scene") ;;
         graphics) GRAPHICS_SCENES+=("$scene") ;;
@@ -325,7 +331,8 @@ if ((HEADLESS_ONLY)); then
 fi
 
 if [[ ${#SCENES[@]} -eq 0 && ${#GRAPHICS_SCENES[@]} -eq 0 && ${#RENDER_CONTRACT_SCENES[@]} -eq 0 && ${#EDITOR_SCENES[@]} -eq 0 ]]; then
-    echo "no scene matches filter '${FILTER:-all}'" >&2
+    for skipped in "${SKIPPED_SCENES[@]}"; do echo "skipped: $skipped" >&2; done
+    echo "no runnable scene matches filter '${FILTER:-all}'" >&2
     exit 2
 fi
 for s in "${GRAPHICS_SCENES[@]}"; do
@@ -615,6 +622,9 @@ printf '%-28s %-12s %s\n' "SCENE" "RESULT" "DETAIL"
 for i in "${!names[@]}"; do
     printf '%-28s %-12s %s\n' "${names[$i]}" "${statuses[$i]}" "${details[$i]}"
 done
+for skipped in "${SKIPPED_SCENES[@]}"; do
+    printf '%-28s %-12s %s\n' "${skipped%% — *}" "SKIPPED" "${skipped#* — }"
+done
 echo "============================================================"
 echo "logs: $LOG_DIR"
 
@@ -649,7 +659,7 @@ if [[ $STRESS -eq 1 ]]; then
 fi
 
 if [[ $overall -eq 0 ]]; then
-    echo "ALL $total_scene_tests SCENE TESTS PASSED (gate pass)"
+    echo "ALL $total_scene_tests SCENE TESTS PASSED (gate pass), ${#SKIPPED_SCENES[@]} SKIPPED"
 else
     echo "SOME SCENE TESTS FAILED (gate pass)"
 fi

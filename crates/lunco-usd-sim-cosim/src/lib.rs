@@ -37,8 +37,6 @@ use lunco_modelica_runtime::{
 #[cfg(feature = "python")]
 use lunco_scripting::doc::{ScriptDocument, ScriptLanguage};
 #[cfg(feature = "python")]
-use lunco_scripting::python::{PythonStatus, get_python_status};
-#[cfg(feature = "python")]
 use lunco_scripting::source_asset::PythonSource;
 #[cfg(feature = "python")]
 use lunco_scripting::{SceneOwnedScript, ScriptRegistry, doc::ScriptedModel};
@@ -1920,17 +1918,7 @@ fn process_usd_cosim_prim_read(
     // the runtime contract honest on binaries built without the Python feature
     // and on machines whose shared Python library cannot be loaded.
     if let Some(asset_path) = python_path.as_deref() {
-        let python_available = {
-            #[cfg(feature = "python")]
-            {
-                get_python_status() == PythonStatus::Available
-            }
-            #[cfg(not(feature = "python"))]
-            {
-                false
-            }
-        };
-        if !python_available {
+        if !lunco_scripting::python_available() {
             let reason =
                 format!("Python runtime unavailable; cannot run `{asset_path}` in this binary");
             python_unavailable.paths.insert(prim_path.path.clone());

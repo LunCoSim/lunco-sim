@@ -70,8 +70,12 @@ LIST_OUTPUT="$($BIN test --list)" || {
     exit 2
 }
 SCENES=()
-while IFS=$'\t' read -r kind scene; do
+while IFS=$'\t' read -r kind scene missing; do
     [[ "$kind" == "render-contract" && -n "${scene:-}" ]] || continue
+    if [[ -n "$missing" ]]; then
+        echo "==> SKIP $(basename "$scene" .usda) — needs $missing"
+        continue
+    fi
     if [[ -z "$FILTER" ]]; then
         SCENES+=("$scene")
     elif ((EXACT)); then

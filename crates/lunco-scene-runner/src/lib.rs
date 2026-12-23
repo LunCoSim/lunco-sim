@@ -3042,8 +3042,11 @@ pub fn run() -> u8 {
 }
 
 /// Print the authoritative scene-test catalog without constructing Bevy or a
-/// renderer. The shell gates consume this as `KIND<TAB>assets-relative-scene`.
+/// renderer. The shell gates consume this as `KIND<TAB>assets-relative-scene`,
+/// with a third column naming a required runtime this program cannot provide.
 fn list_scene_tests() -> u8 {
+    use lunco_scene_validation::test_discovery::SceneTestRequirement;
+
     let assets_root = match lunco_assets_core::assets_dir_abs() {
         Ok(root) => root,
         Err(error) => {
@@ -3073,7 +3076,13 @@ fn list_scene_tests() -> u8 {
             .expect("discovered scene is below assets root")
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
-        println!("{}\t{scene}", test.kind.as_str());
+        let missing = test.requires.filter(|requirement| match requirement {
+            SceneTestRequirement::Python => !lunco_scripting::python_available(),
+        });
+        match missing {
+            Some(runtime) => println!("{}\t{scene}\t{}", test.kind.as_str(), runtime.as_str()),
+            None => println!("{}\t{scene}", test.kind.as_str()),
+        }
     }
     0
 }

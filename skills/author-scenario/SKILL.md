@@ -612,6 +612,10 @@ the assertion requires the windowed workbench. Omit the declaration for the
 deterministic headless default. Never weaken the ordinary graphics readiness
 gate to accommodate a diagnostic-only fixture.
 
+A test whose scene runs a Python program also declares
+`const TEST_REQUIRES = "python";`. A program without Python then skips the test
+instead of failing it.
+
 ## 3b. A rig test needs a CONTROL, and an anti-trivial guard
 
 A comparative assertion is only as good as its ability to fail. Two traps, both
