@@ -89,6 +89,11 @@ pub struct RuntimeUiSurfaceDefinition {
     pub template: String,
     pub stylesheet: String,
     pub namespace: String,
+    /// The [`RuntimeUiCapabilities`] entry this surface shows. An application
+    /// without it does not have the surface. Only the engine library's
+    /// manifest, which several applications share, declares it.
+    #[serde(default)]
+    pub requires: Option<String>,
     #[serde(default)]
     pub owner: RuntimeUiSurfaceOwner,
     /// Paint in the workbench overlay pass above docked panels.
@@ -414,6 +419,13 @@ pub struct RuntimeUiTableDefinition {
     /// with the row's `key` and the table id as parameters.
     #[serde(default)]
     pub row_action: Option<String>,
+    /// Row field whose value `v` gives the row the class `table-row-v`.
+    #[serde(default)]
+    pub row_class: Option<String>,
+    /// Keep the last row in view while rows are added, until the user scrolls
+    /// away from it.
+    #[serde(default)]
+    pub follow_end: bool,
 }
 
 /// One table column: the row field it shows and its header.
@@ -422,7 +434,9 @@ pub struct RuntimeUiTableDefinition {
 pub struct RuntimeUiTableColumn {
     pub field: String,
     pub header: String,
-    /// `px`, `rem` or `%`; omitted columns share the remaining width.
+    /// `px`, `rem` or `%`; omitted columns share the remaining width. The last
+    /// column may be `fit`: its texts are never cut and the table scrolls
+    /// sideways to the end of the longest one.
     #[serde(default)]
     pub width: Option<String>,
     /// `start` (default), `center` or `end`.

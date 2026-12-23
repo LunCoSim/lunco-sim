@@ -9262,6 +9262,7 @@ dependencies = [
  "lunco-doc",
  "lunco-doc-bevy",
  "lunco-embodiment-core",
+ "lunco-exposure-core",
  "lunco-hooks",
  "lunco-input-core",
  "lunco-interaction-core",
@@ -9636,6 +9637,7 @@ dependencies = [
  "lunco-scripting-rhai-core",
  "lunco-scripting-rhai-runtime",
  "lunco-scripting-rhai-world",
+ "lunco-scripting-ui",
  "lunco-settings",
  "lunco-status-core",
  "lunco-storage",
@@ -10122,6 +10124,7 @@ dependencies = [
  "lunco-doc-bevy",
  "lunco-experiments",
  "lunco-experiments-ui",
+ "lunco-exposure-core",
  "lunco-hooks",
  "lunco-modelica-api",
  "lunco-modelica-assets",
@@ -10139,6 +10142,7 @@ dependencies = [
  "lunco-modelica-ui-core",
  "lunco-scripting-rhai",
  "lunco-scripting-rhai-runtime",
+ "lunco-scripting-ui",
  "lunco-settings",
  "lunco-signal",
  "lunco-status-core",
@@ -11000,6 +11004,21 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+]
+
+[[package]]
+name = "lunco-scripting-ui"
+version = "0.1.0-dev"
+dependencies = [
+ "bevy",
+ "lunco-core",
+ "lunco-hooks",
+ "lunco-scripting-bridge-core",
+ "lunco-scripting-rhai-runtime",
+ "lunco-telemetry-core",
+ "lunco-tools",
+ "lunco-ui",
+ "lunco-workspace",
 ]
 
 [[package]]

@@ -553,9 +553,9 @@ It also lists the five slowest passes with their reason and parts. It reads the
 spans `frame_pacing` and `workbench_*`, so it works in every build.
 
 `scenes/tests/interface_cost/runner.usda` is the regression gate. It measures
-every compiled perspective beside three rovers, then one 12-row joint table as an
-egui panel and as an HTML panel in the same dock slot. Run it alone: other work
-on the machine raises every number.
+every compiled perspective beside three rovers, then the Joint State panel, an
+HTML table of live joints, against a blank panel in the same dock slot. Run it
+alone: other work on the machine raises every number.
 
 Measured on a desktop PC in the dev profile, in milliseconds:
 
@@ -573,9 +573,9 @@ panel costs several times its later ones, and opening the same panel again costs
 about a quarter of that. Refresh and pointer passes stay near the median.
 
 An egui panel costs time only in a pass, about 30 times a second while live. An
-HTML panel costs time in every frame: the 12-row table adds 0.2 ms while
-nothing changes and 0.35 ms while all its numbers change, against 0.25 ms per
-pass in egui. Two rules keep an idle HTML panel cheap:
+HTML panel costs time in every frame: Joint State with live joints adds 0.3 ms
+to a frame. As an egui panel it cost 0.28 ms per pass, 0.06 ms averaged over
+every frame. Two rules keep an idle HTML panel cheap:
 
 - **Write a component only when its value differs.** A write to `Node` or
   `ClassList` starts a style or layout pass even when the value is the same.

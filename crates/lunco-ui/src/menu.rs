@@ -138,7 +138,7 @@ pub(super) fn drive_menu(
     mut host: PopupHost,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
-    forms: Res<RuntimeUiForms>,
+    sources: SurfaceRows,
 ) {
     let menu = event.source;
     let Ok(tags) = menus.get(menu) else {
@@ -151,9 +151,7 @@ pub(super) fn drive_menu(
     let popup = commands.spawn(popup).id();
     let rows = runtime_ui_surface_ancestor(menu, &roots, &parents)
         .and_then(|root| roots.get(root).ok())
-        .and_then(|(_, surface)| {
-            forms.published_rows(&surface.namespace, tags.tags().get("ui_source")?)
-        });
+        .and_then(|(_, surface)| sources.get(&surface.namespace, tags.tags().get("ui_source")?));
     let mut rows = menu_rows(rows);
     if rows.is_empty() {
         let label = tags.tags().get("ui_empty").cloned();

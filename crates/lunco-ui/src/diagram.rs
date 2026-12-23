@@ -690,15 +690,15 @@ impl Diagram {
     }
 }
 
-fn rows_of(forms: &RuntimeUiForms, surface: &RuntimeUiSurfaceDefinition, source: &str) -> Rows {
+fn rows_of(sources: &SurfaceRows, surface: &RuntimeUiSurfaceDefinition, source: &str) -> Rows {
     let key = surface
         .data_sources
         .iter()
         .find(|declared| declared.source == source)
         .map(|declared| declared.key.as_str())
         .unwrap_or_default();
-    forms
-        .published_rows(&surface.namespace, source)
+    sources
+        .get(&surface.namespace, source)
         .unwrap_or_default()
         .iter()
         .filter_map(|row| {
@@ -711,7 +711,7 @@ fn rows_of(forms: &RuntimeUiForms, surface: &RuntimeUiSurfaceDefinition, source:
 #[derive(SystemParam)]
 struct DiagramFeeds<'w, 's> {
     manifest: Res<'w, RuntimeUiManifestState>,
-    forms: Res<'w, RuntimeUiForms>,
+    sources: SurfaceRows<'w>,
     server: Res<'w, AssetServer>,
     theme: Option<Res<'w, lunco_theme::Theme>>,
     roots: Query<'w, 's, (Entity, &'static RuntimeUiSurface)>,
@@ -729,7 +729,7 @@ fn sync_diagrams(
     let themed = feeds.theme.as_ref().is_some_and(|theme| theme.is_changed());
     for (entity, tags, mut diagram) in &mut diagrams {
         if !feeds.manifest.is_changed()
-            && !feeds.forms.is_changed()
+            && !feeds.sources.is_changed()
             && !themed
             && diagram.shown == Some(diagram.newest)
         {
@@ -802,18 +802,15 @@ fn sync_diagrams(
             }
             diagram.tool.cancel_in_flight();
         }
-        diagram.newest = [&declared.nodes, &declared.wires].map(|source| {
-            feeds
-                .forms
-                .data_source_revision(&definition.namespace, source)
-        });
+        diagram.newest = [&declared.nodes, &declared.wires]
+            .map(|source| feeds.sources.revision(&definition.namespace, source));
         // A gesture works on the scene it started with.
         if diagram.shown == Some(diagram.newest) || diagram.tool.is_active() {
             continue;
         }
         diagram.shown = Some(diagram.newest);
-        let nodes = rows_of(&feeds.forms, definition, &declared.nodes);
-        let wires = rows_of(&feeds.forms, definition, &declared.wires);
+        let nodes = rows_of(&feeds.sources, definition, &declared.nodes);
+        let wires = rows_of(&feeds.sources, definition, &declared.wires);
         let mut problems = diagram.apply(&nodes, &wires);
 
         for (key, row) in &wires {

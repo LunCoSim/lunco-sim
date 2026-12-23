@@ -911,7 +911,8 @@ the stage that moves it.
       interaction step's restore and record. Scene clicks resolve through the
       `PossessionRole` that the avatar owner derives in the simulation from
       `InputPorts`, `ControlBinding`, `MobilityRoot` and `Embodiment`; the
-      window mirrors it with `ControlBinding`. Possession commits in the
+      window mirrors it with `ControlBinding`. The Command Deck offers
+      control from the same role. Possession commits in the
       simulation, and its local `BindCameraTarget` and `ClearCameraBinding`
       cross by subject `GlobalEntityId`, so the window binds its own avatar
       camera and `ControlLink` to the same subject. The window

@@ -49,6 +49,7 @@ pub mod modal;
 mod number;
 mod placement;
 mod popup;
+mod rows;
 mod scroll;
 mod select;
 mod slider;
@@ -74,6 +75,7 @@ pub use input_regions::*;
 pub use manifest::*;
 pub use manifest_state::*;
 pub use placement::*;
+use rows::*;
 use scroll::*;
 use style::*;
 pub use surface::*;
@@ -231,6 +233,9 @@ impl Plugin for RuntimeUiPlugin {
             .init_resource::<RuntimeUiRenderState>()
             .init_resource::<RuntimeUiPresentationGeneration>()
             .init_resource::<RuntimeUiForms>()
+            .init_resource::<RuntimeUiCapabilities>()
+            .init_resource::<lunco_core::PresentationFaults>()
+            .init_scene_resource::<EngineExposures>()
             .init_resource::<RuntimeUiRecordingContract>()
             .init_resource::<RuntimeUiCaptureState>()
             .init_resource::<RuntimeUiGates>()

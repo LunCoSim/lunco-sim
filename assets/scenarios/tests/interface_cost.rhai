@@ -1,12 +1,12 @@
 // What the interface costs, as one windowed editor scene test.
 //
 // The test opens each compiled perspective beside a spawned rover and reads
-// `InterfaceTimings` for a few seconds of settled frames. It then shows the same
-// joint table in the same dock slot as an egui panel and as an HTML panel, in
-// alternating rounds with a blank panel, and compares the frame time each one
-// adds. The limits below are the regression gate; they hold for the
-// repository's dev profile on a desktop PC. Every measured number is printed as
-// an `INTERFACE COST` line, so runs can be compared. Other work on the machine
+// `InterfaceTimings` for a few seconds of settled frames. It then shows the
+// Joint State panel, an HTML table of live joints, in alternating rounds with a
+// blank panel in the same dock slot, and measures the frame time it adds. The
+// limits below are the regression gate; they hold for the repository's dev
+// profile on a desktop PC. Every measured number is printed as an
+// `INTERFACE COST` line, so runs can be compared. Other work on the machine
 // makes the numbers worse: run it alone.
 const TEST_KIND = "editor";
 
@@ -21,12 +21,12 @@ const SETTLE_S = 2.0;
 const MEASURE_TICKS = 240;
 const ROUNDS = 3;
 const ROVERS = 3;
-// The rows the egui panel shows for the spawned rovers.
+// The joints of the selected rovers.
 const JOINTS = 12;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetReadiness", "ListSpawnCatalog", "InterfaceTimings", "ReadExposures"], required_inputs: [] }
+       query_reads: ["GetReadiness", "ListSpawnCatalog", "InterfaceTimings"], required_inputs: [] }
 }
 
 fn dec(digits) {
@@ -57,27 +57,12 @@ fn read(key) {
     })
 }
 
-fn joint_rows(tick) {
-    let rows = [];
-    for i in 0..JOINTS {
-        let value = (tick * 7 + i * 131) % 2000;
-        rows.push(#{ key: "j" + i, name: "Bogie Hinge " + i, kind: "revolute",
-            angle: ((value - 1000) / 318.0).dec(3), omega: ((value - 500) / 100.0).dec(3),
-            target: "-", torque: (value / 10.0).dec(3), heading: "-" });
-    }
-    rows
-}
-
-// Measure settled frames; `live` feeds the HTML table at the egui panels' 30 Hz.
-fn measure(key, live) {
+fn measure(key) {
     seq([
         once(|m| { this.ticks = 0; }),
         act("ResetInterfaceTimings", #{}),
         wait_until(|m| {
             this.ticks += 1;
-            if live && this.ticks % 2 == 0 {
-                cmd("SetRuntimeUiDataSource", #{ namespace: "html-joints", source: "joints", items: joint_rows(this.ticks) });
-            }
             this.ticks >= MEASURE_TICKS
         }),
         read(key),
@@ -88,14 +73,12 @@ fn show(panel) {
     seq([ act("FocusPanel", #{ id: panel }), wait(SETTLE_S) ])
 }
 
-// The HTML table must have its rows on screen while it is measured.
-fn html_rows_shown() {
+// The table must have its rows on screen while it is measured.
+fn joints_shown() {
     wait_until(|m| {
-        let view = this.window_command("nodes", "InspectRuntimeUiNodes", #{ surface: "html-joints" });
-        if view == () || view.ok != true { return false; }
-        let table = this.window_command("table", "InspectRuntimeUiTables", #{ surface: "html-joints" });
+        let table = this.window_command("table", "InspectRuntimeUiTables", #{ surface: "sandbox_joint_state" });
         if table == () || table.ok != true { return false; }
-        view.data.nodes.some(|node| node.visible && node.id == "joints-vessel") && table.data.tables[0].row_count == JOINTS
+        table.data.tables[0].row_count >= JOINTS && !table.data.tables[0].visible_rows.is_empty()
     })
 }
 
@@ -106,24 +89,19 @@ fn perspective(id) {
         act("ActivatePerspective", #{ id: id }),
         wait(SETTLE_S),
         read("open " + id),
-        measure(id, false),
+        measure(id),
     ])
 }
 
 fn compare() {
     let steps = [
         act("ActivatePerspective", #{ id: "analysis" }),
-        act("SetRuntimeUiValues", #{ namespace: "html-joints", values: #{ vessel: #{ Text: "World Root - " + JOINTS + " joint(s)" } } }),
-        act("SetRuntimeUiDataSource", #{ namespace: "html-joints", source: "joints", items: joint_rows(0) }),
     ];
     for round in 0..ROUNDS {
         steps += [
-            show("blank"), measure("blank", false),
-            show("sandbox_joint_state"), measure("egui", false),
-            act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost_egui.png" }),
-            show("html-joints"), html_rows_shown(), measure("html still", false),
-            measure("html live", true),
-            act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost_html.png" }),
+            show("blank"), measure("blank"),
+            show("sandbox_joint_state"), joints_shown(), measure("joints"),
+            act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost.png" }),
         ];
     }
     seq(steps)
@@ -162,15 +140,14 @@ fn verdict() {
     }
     let blank = this.typical("blank", "frame", "mean_ms");
     let added = #{};
-    for key in ["blank", "egui", "html still", "html live"] {
+    for key in ["blank", "joints"] {
         let mean = this.typical(key, "frame", "mean_ms");
         added[key] = mean - blank;
-        say("joint table, " + key + " | frame mean " + mean.dec(3) + " ms (" + (mean - blank).dec(3) + " more than the blank panel), p95 "
+        say("dock slot, " + key + " | frame mean " + mean.dec(3) + " ms (" + (mean - blank).dec(3) + " more than the blank panel), p95 "
             + this.typical(key, "frame", "p95_ms").dec(3) + " | egui pass mean " + this.typical(key, "pass", "mean_ms").dec(3)
             + " | rounds " + this.read[key].map(|round| round.frame.mean_ms));
     }
-    checks.push(t_true(this.typical("egui", "panel sandbox_joint_state", "count") > 0, "the egui table was drawn while it was measured"));
-    checks.push(t_true(added["html live"] <= HTML_PANEL_LIMIT, "a live HTML table adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["html live"]));
+    checks.push(t_true(added["joints"] <= HTML_PANEL_LIMIT, "the Joint State panel adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["joints"]));
     report_verdict(checks, "INTERFACE COST", "INTERFACE_COST");
 }
 

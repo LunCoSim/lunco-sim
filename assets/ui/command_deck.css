@@ -1,0 +1,23 @@
+@import "engine_panel.css";
+
+#command-deck-empty { display: var(--ui-empty-display); }
+#command-deck-selection {
+  display: var(--ui-selection-display);
+  flex-direction: column;
+  align-items: flex-start;
+  row-gap: var(--space-item);
+}
+#command-deck-selection .panel-bar { align-self: stretch; }
+#command-deck-control { flex-grow: 1; flex-basis: 0px; }
+#command-deck-request { display: var(--ui-request-display); }
+#command-deck-release { display: var(--ui-release-display); }
+#command-deck-blocked {
+  display: var(--ui-blocked-display);
+  padding: var(--button-padding-y) var(--button-padding-x);
+  border-width: 1px;
+  border-color: var(--panel-border);
+  border-radius: var(--radius-button);
+  color: var(--muted-color);
+  font-size: var(--font-button);
+}
+#command-deck .panel-bar .panel-note { font-size: var(--font-body); }

@@ -87,6 +87,28 @@ impl Panel for AuthoredPanelHost {
     }
 }
 
+/// Tell retained panel bodies which fill the dock paints behind its tabs.
+pub(crate) fn publish_body_fill(
+    mut commands: Commands,
+    theme: Option<Res<lunco_theme::Theme>>,
+    appearance: Res<crate::WorkbenchAppearanceSettings>,
+    published: Option<Res<lunco_workbench_core::DockBodyFill>>,
+) {
+    let Some(theme) = theme else {
+        return;
+    };
+    if published.is_some() && !theme.is_changed() && !appearance.is_changed() {
+        return;
+    }
+    let fill = lunco_workbench_core::DockBodyFill(crate::panel_surface_fill(
+        &theme,
+        appearance.translucent_tab_content,
+    ));
+    if published.as_deref() != Some(&fill) {
+        commands.insert_resource(fill);
+    }
+}
+
 /// Bring the dock in line with the published declarations. Runs after compiled
 /// panels register, so the surface owner can refuse a declaration that takes a
 /// compiled panel's id.

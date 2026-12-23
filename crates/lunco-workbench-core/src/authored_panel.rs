@@ -46,6 +46,11 @@ pub enum AuthoredPanelBody {
     Shown,
 }
 
+/// The fill the dock paints behind the content of its tabs. The dock host
+/// publishes it, and a retained panel body paints the same.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DockBodyFill(pub egui::Color32);
+
 /// Authored panels of the application and the active Twin.
 #[derive(Resource, Debug, Default)]
 pub struct AuthoredPanels {

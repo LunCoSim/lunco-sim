@@ -808,8 +808,8 @@ A panel with nothing to show renders the shared
 state, one line of guidance, and up to three actions that dispatch typed
 commands (for example `OpenTwin` with an empty path, which opens the folder
 picker). An empty panel is a state, not an error, and never appears beside a
-loading spinner. Log panels pass a `LogEmptyState` to
-`lunco_ui::log::render_log_view`, which draws it with the same widget. Start
+loading spinner. An HTML panel draws the same state with the `panel-empty`
+classes of `engine_panel.css`. Start
 surfaces use the same `action_row` buttons. Every
 control that can be disabled chains `on_disabled_hover_text` with its reason,
 because egui hides `on_hover_text` on disabled widgets;
@@ -1682,15 +1682,16 @@ dependency chain. In particular, `lunco-workbench-state` and
   selected views, browser state/actions, and the built-in generic sections.
 - `lunco-ui` is the general UI crate. It draws the HTML surfaces and dock
   panels and owns their elements, styling and input. `ModalPlugin` installs the
-  shared dialog host. Registered domain panels own their snapshots: Command Deck
-  presents selected control authority, Avatar presents local embodiment state,
+  shared dialog host. Domain panels own their data: Command Deck
+  publishes selected control authority to its HTML panel, Avatar presents local embodiment state,
   and the workbench toolbar consumes the shared time transport.
 - `lunco-ui` depends on no domain crate, and a domain crate names neither
   `lunco-ui` nor a UI toolkit, not even behind a feature. It publishes typed data
   and accepts typed commands. Run `scripts/check_ui_boundary.sh` after changing
   dependencies; it also lists the domain crates that still draw with egui.
-- `lunco-ui::log` owns the reusable bounded log model and renderer; domain
-  crates provide panel identity and domain-specific production/navigation.
+- `lunco-ui::log` owns the reusable bounded log model and its table rows; domain
+  crates publish them and own domain-specific production and navigation. The
+  shipped `log_panel.css` draws them.
 - `lunco-viz` owns live and multi-series trajectory rendering; domain crates
   provide the series data and keep experiment policy local.
 - The `lunco-*-ui` crates contribute **Panel** implementations that use `lunco-ui`

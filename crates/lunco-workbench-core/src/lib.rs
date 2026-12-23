@@ -24,7 +24,7 @@ pub mod viewport;
 pub mod commands;
 pub mod presentation;
 
-pub use authored_panel::{AuthoredPanel, AuthoredPanelBody, AuthoredPanels};
+pub use authored_panel::{AuthoredPanel, AuthoredPanelBody, AuthoredPanels, DockBodyFill};
 pub use menu::{
     CustomMenu, DeferredWorldTriggers, HudMenuGroup, HudMenuRow, HudVisibility, MenuCallback,
     MenuCtx, MenuIntents, ScriptedMenu, SetAllHudVisibility, SettingsSubmenu, UndoProbe,

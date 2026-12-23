@@ -993,6 +993,7 @@ impl Plugin for WorkbenchPlugin {
                 // perspective, not the outgoing one.
                 (
                     drain_registered_panels,
+                    authored_panels::publish_body_fill,
                     authored_panels::reconcile,
                     drain_pending_layout_requests,
                     drain_pending_tab_requests,

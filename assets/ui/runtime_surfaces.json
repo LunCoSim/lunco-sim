@@ -3,6 +3,7 @@
   "surfaces": [
     {
       "id": "lunica-schema",
+      "requires": "simulator",
       "built_in_hud": true,
       "title": "Modelica schema",
       "template": "ui/lunica_schema.html",
@@ -65,6 +66,7 @@
     },
     {
       "id": "vehicle-control-left",
+      "requires": "simulator",
       "title": "Vehicle controls (left)",
       "setting": "ui.vehicle_controls",
       "setting_default": true,
@@ -96,6 +98,7 @@
     },
     {
       "id": "vehicle-control-right",
+      "requires": "simulator",
       "title": "Vehicle controls (right)",
       "setting": "ui.vehicle_controls",
       "setting_default": true,
@@ -127,6 +130,7 @@
     },
     {
       "id": "vessel-hud",
+      "requires": "simulator",
       "title": "Vehicle status",
       "template": "ui/vessel_hud.html",
       "stylesheet": "ui/vessel_hud.css",
@@ -169,6 +173,7 @@
     },
     {
       "id": "program-browser",
+      "requires": "simulator",
       "title": "Programs",
       "template": "ui/program_browser.html",
       "stylesheet": "ui/program_browser.css",
@@ -197,6 +202,7 @@
     },
     {
       "id": "camera-status",
+      "requires": "simulator",
       "built_in_hud": true,
       "title": "Camera status",
       "template": "ui/camera_status.html",
@@ -239,6 +245,7 @@
     },
     {
       "id": "celestial-view",
+      "requires": "simulator",
       "user_dismissible": false,
       "title": "Surface view switcher",
       "template": "ui/view_mode.html",
@@ -336,6 +343,7 @@
     },
     {
       "id": "terrain-progress",
+      "requires": "simulator",
       "title": "Terrain preparation",
       "template": "ui/terrain_progress.html",
       "stylesheet": "ui/terrain_progress.css",
@@ -364,6 +372,7 @@
     },
     {
       "id": "asset-consent",
+      "requires": "simulator",
       "title": "Asset download approval",
       "user_dismissible": false,
       "overlay": true,
@@ -402,6 +411,7 @@
     },
     {
       "id": "startup-assets",
+      "requires": "simulator",
       "title": "Startup assets",
       "user_dismissible": false,
       "owner": "application",
@@ -454,6 +464,7 @@
     },
     {
       "id": "scenario-download",
+      "requires": "simulator",
       "title": "Scenario download",
       "template": "ui/scenario_download.html",
       "stylesheet": "ui/scenario_download.css",
@@ -475,6 +486,7 @@
     },
     {
       "id": "twin-navigation",
+      "requires": "simulator",
       "title": "Navigate",
       "namespace": "twin-navigation",
       "template": "ui/twin_navigation.html",
@@ -493,6 +505,135 @@
         "width": 380.0,
         "height": 200.0
       }
+    },
+    {
+      "id": "sandbox_joint_state",
+      "requires": "scene-editor",
+      "title": "Joint State",
+      "owner": "application",
+      "namespace": "sandbox_joint_state",
+      "template": "ui/joint_state.html",
+      "stylesheet": "ui/joint_state.css",
+      "interactive": true,
+      "bindings": {
+        "vessel": { "source": "vessel" },
+        "count": { "source": "count" },
+        "joints_display": { "source": "state", "css": true, "map": { "no_vessel": "none", "no_joints": "none", "joints": "flex" } },
+        "empty_display": { "source": "state", "css": true, "map": { "no_vessel": "flex", "no_joints": "flex", "joints": "none" } },
+        "empty_title": { "source": "state", "map": { "no_vessel": "No vessel selected", "no_joints": "No joints", "joints": "No joints" } },
+        "empty_text": { "source": "state", "map": { "no_vessel": "Select a vessel in the viewport or Entity List to see its joints.", "no_joints": "This vessel has no jointed parts. Select one with wheels, arms or hinges.", "joints": "This vessel has no jointed parts. Select one with wheels, arms or hinges." } }
+      },
+      "data_sources": [{ "source": "joints", "key": "key" }],
+      "tables": [
+        {
+          "id": "joints",
+          "source": "joints",
+          "empty": "No joints",
+          "columns": [
+            { "field": "name", "header": "joint", "width": "14rem" },
+            { "field": "kind", "header": "type", "width": "6rem" },
+            { "field": "angle", "header": "angle rad", "width": "7rem", "align": "end" },
+            { "field": "omega", "header": "speed rad/s", "width": "7rem", "align": "end" },
+            { "field": "target", "header": "target rad/s", "width": "7rem", "align": "end" },
+            { "field": "torque", "header": "torque N m", "width": "7rem", "align": "end" },
+            { "field": "heading", "header": "heading rad", "width": "7rem", "align": "end" }
+          ]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "analysis", "perspective": "analysis" }
+    },
+    {
+      "id": "command_deck",
+      "requires": "scene-editor",
+      "title": "Command Deck",
+      "owner": "application",
+      "namespace": "command_deck",
+      "template": "ui/command_deck.html",
+      "stylesheet": "ui/command_deck.css",
+      "interactive": true,
+      "bindings": {
+        "selected": { "source": "selected" },
+        "control": { "source": "control" },
+        "target": { "source": "target" },
+        "avatar": { "source": "avatar" },
+        "empty_display": { "source": "state", "css": true, "map": { "nothing_selected": "flex", "controlled": "none", "available": "none", "no_inputs": "none" } },
+        "selection_display": { "source": "state", "css": true, "map": { "nothing_selected": "none", "controlled": "flex", "available": "flex", "no_inputs": "flex" } },
+        "request_display": { "source": "state", "css": true, "map": { "nothing_selected": "none", "controlled": "none", "available": "flex", "no_inputs": "none" } },
+        "blocked_display": { "source": "state", "css": true, "map": { "nothing_selected": "none", "controlled": "none", "available": "none", "no_inputs": "flex" } },
+        "release_display": { "source": "state", "css": true, "map": { "nothing_selected": "none", "controlled": "flex", "available": "none", "no_inputs": "none" } }
+      },
+      "placement": { "mode": "panel", "slot": "right", "group": "builder" }
+    },
+    {
+      "id": "modelica_console",
+      "requires": "modelica",
+      "title": "Console",
+      "owner": "application",
+      "namespace": "modelica_console",
+      "template": "ui/console.html",
+      "stylesheet": "ui/log_panel.css",
+      "interactive": true,
+      "bindings": {
+        "count": { "source": "count" },
+        "messages_display": { "source": "has_messages", "css": true, "map": { "true": "flex", "false": "none" } },
+        "empty_display": { "source": "has_messages", "css": true, "map": { "true": "none", "false": "flex" } },
+        "empty_title": { "source": "has_messages", "map": { "true": "No messages yet", "false": "No messages yet" } },
+        "empty_text": { "source": "has_messages", "map": { "true": "Compile, save or open a model to see its messages here.", "false": "Compile, save or open a model to see its messages here." } }
+      },
+      "data_sources": [{ "source": "messages", "key": "key" }],
+      "tables": [
+        {
+          "id": "messages",
+          "source": "messages",
+          "empty": "No messages",
+          "row_class": "class",
+          "follow_end": true,
+          "columns": [
+            { "field": "time", "header": "time", "width": "6rem", "align": "end" },
+            { "field": "level", "header": "level", "width": "4rem" },
+            { "field": "text", "header": "message", "width": "fit" }
+          ]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "lunica" }
+    },
+    {
+      "id": "modelica_diagnostics",
+      "requires": "modelica",
+      "title": "Diagnostics",
+      "owner": "application",
+      "namespace": "modelica_diagnostics",
+      "template": "ui/diagnostics.html",
+      "stylesheet": "ui/log_panel.css",
+      "interactive": true,
+      "bindings": {
+        "count": { "source": "count" },
+        "status": { "source": "status" },
+        "status_display": { "source": "state", "css": true, "map": { "no_model": "none", "not_checked": "none", "checking": "flex", "passed": "none", "failed": "flex" } },
+        "messages_display": { "source": "has_messages", "css": true, "map": { "true": "flex", "false": "none" } },
+        "empty_display": { "source": "has_messages", "css": true, "map": { "true": "none", "false": "flex" } },
+        "empty_title": { "source": "state", "map": { "no_model": "No model open", "not_checked": "Not checked yet", "checking": "Checking the model", "passed": "No problems found", "failed": "Checks did not complete" } },
+        "empty_text": { "source": "state", "map": { "no_model": "Open a Modelica model to check it.", "not_checked": "The current source revision has not been checked.", "checking": "Problems appear here when the check finishes.", "passed": "The current source revision passed its checks.", "failed": "The message above says why." } }
+      },
+      "data_sources": [{ "source": "messages", "key": "key" }],
+      "tables": [
+        {
+          "id": "messages",
+          "source": "messages",
+          "empty": "No messages",
+          "row_class": "class",
+          "follow_end": true,
+          "row_action": "diagnostics.open",
+          "columns": [
+            { "field": "time", "header": "time", "width": "6rem", "align": "end" },
+            { "field": "level", "header": "level", "width": "4rem" },
+            { "field": "model", "header": "model", "width": "12rem" },
+            { "field": "at", "header": "line", "width": "5rem", "align": "end" },
+            { "field": "text", "header": "message", "width": "fit" }
+          ]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "lunica" }
     }
   ]
 }

@@ -657,6 +657,18 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
             }
             return Some(style);
         }
+        // A retained body paints the whole tab, so the dock leaves no margin
+        // around it that nobody would paint.
+        if let TabId::Singleton(id) = *tab
+            && self
+                .panels
+                .get(&id)
+                .is_some_and(|panel| panel.shows_retained_body(self.world))
+        {
+            let mut style = global_style.clone();
+            style.tab_body.inner_margin = egui::Margin::ZERO;
+            return Some(style);
+        }
         None
     }
 }

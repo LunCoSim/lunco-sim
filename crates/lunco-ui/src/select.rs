@@ -159,7 +159,7 @@ fn sync_select_labels(
     selects: Query<(Entity, &Tags, &SelectParts)>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
-    forms: Res<RuntimeUiForms>,
+    sources: SurfaceRows,
     mut texts: Query<&mut Text>,
 ) {
     for (entity, tags, parts) in &selects {
@@ -172,11 +172,11 @@ fn sync_select_labels(
         };
         let rows = tags
             .get("ui_source")
-            .and_then(|source| forms.published_rows(&surface.namespace, source));
+            .and_then(|source| sources.get(&surface.namespace, source));
         let value = tags
             .get("ui_form")
             .zip(tags.get("ui_field"))
-            .and_then(|(form, field)| forms.forms.get(form)?.values.get(field));
+            .and_then(|(form, field)| sources.forms.forms.get(form)?.values.get(field));
         let options = options(rows);
         let shown = chosen_label(&options, value.map(String::as_str))
             .or_else(|| tags.get("ui_placeholder").map(String::as_str))
@@ -198,7 +198,7 @@ fn toggle_select(
     popups: Query<(Entity, &SelectPopup)>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
-    forms: Res<RuntimeUiForms>,
+    sources: SurfaceRows,
     theme: Option<Res<lunco_theme::Theme>>,
 ) {
     if press.button != PointerButton::Primary {
@@ -228,12 +228,12 @@ fn toggle_select(
     let tags = tags.tags();
     let options = options(
         tags.get("ui_source")
-            .and_then(|source| forms.published_rows(&surface.namespace, source)),
+            .and_then(|source| sources.get(&surface.namespace, source)),
     );
     let value = tags
         .get("ui_form")
         .zip(tags.get("ui_field"))
-        .and_then(|(form, field)| forms.forms.get(form)?.values.get(field));
+        .and_then(|(form, field)| sources.forms.forms.get(form)?.values.get(field));
 
     // The list is a child of the surface root, so no scrolling card clips it.
     let scale = node.inverse_scale_factor;

@@ -1,10 +1,11 @@
 // Generic runtime-UI action policy.
 //
 // Rust owns only the HUI action transport and dropdown state. Twin/scenario
-// policy decides what an action means. Camera actions are shared engine
-// capabilities, so this policy consumes them before forwarding unclaimed
-// actions to their Twin owners through runtime.ui.action. Both native pointer
-// and UI actions cross the same ordered tool dispatch boundary.
+// policy decides what an action means. Camera actions and those of the engine's
+// own panels are shared capabilities, so this policy consumes them before
+// forwarding unclaimed actions to their Twin owners through runtime.ui.action.
+// Both native pointer and UI actions cross the same ordered tool dispatch
+// boundary.
 
 fn on_action(ctx) {
     if ctx == () || ctx.action == () || ctx.action == "" {
@@ -31,6 +32,20 @@ fn on_action(ctx) {
     if action == "dismiss" {
         let scope = if parameters.scope == () { "" } else { parameters.scope };
         return cmd("DismissDatasetProvisioning", #{ scope: scope });
+    }
+    if action == "command_deck.request" {
+        return cmd("AcquireControl", #{ target: parse_int(parameters.target), bind_camera: true });
+    }
+    if action == "command_deck.release" {
+        return cmd("ReleaseControlSource", #{ source: parse_int(parameters.avatar) });
+    }
+    if action == "console.clear" { return cmd("ClearConsole", #{}); }
+    if action == "console.copy" { return cmd("CopyConsole", #{}); }
+    if action == "diagnostics.clear" { return cmd("ClearModelicaDiagnostics", #{}); }
+    if action == "diagnostics.copy" { return cmd("CopyModelicaDiagnostics", #{}); }
+    if action == "diagnostics.open" {
+        // A row key is the entry's number, a dot and the line of its text.
+        return cmd("GoToModelicaDiagnostic", #{ entry: parse_int(parameters.key.split(".")[0]) });
     }
     if handle_camera_ui_action(action) {
         return #{ ok: true, handled: true };

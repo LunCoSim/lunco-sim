@@ -43,7 +43,8 @@ telemetry summaries, simple buttons, and new dock panels. A surface with
 `"placement": { "mode": "panel", "slot": "right" }` is a dock tab that
 perspective policies place by id; see
 [HTML dock panels](../../docs/architecture/runtime-authored-ui.md#html-dock-panels)
-for its fields and for the reasons that still justify an egui panel.
+for its fields, for the steps that move an egui panel to HTML, and for the
+reasons that still justify an egui panel.
 
 Use `lunco-workbench`/egui for the application shell, docking, code editors,
 large inspectors, rich text input, complex forms, modal dialogs, and controls
@@ -179,7 +180,8 @@ the body scrolls. A table takes up to 10,000 rows and mounts only those in view:
 publish long lists in parts and change single rows with `merge: true`. A
 publication over the limits is rejected with a `data-rejected` diagnostic. See "Tables" in
 `docs/architecture/runtime-authored-ui.md`;
-`assets/scenarios/tests/runtime_ui_table.rhai` is the reference test.
+`assets/scenarios/tests/runtime_ui_table.rhai` is the reference test. For a log,
+set `follow_end`, `row_class` and the width `fit` on the last column.
 
 ## User visibility
 
@@ -445,6 +447,7 @@ Size a surface from theme tokens and `rem`, never from a private pixel scale:
 
 | Tokens | Theme source |
 |---|---|
+| `--dock-background` | Fill the dock paints behind its tabs; the background of a dock panel's root |
 | `--panel-background`, `--panel-border`, `--panel-inner`, `--button-background`, `--button-border`, `--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`, `--ok-color`, `--caution-color`, `--warm-color`, `--danger-color`, `--highlight-color` | `DesignTokens` colours |
 | `--space-item`, `--space-panel`, `--button-padding-x`, `--button-padding-y` | `SpacingScale` |
 | `--radius-window`, `--radius-button`, `--radius-panel` | `RoundingScale` |

@@ -302,7 +302,7 @@ pub(crate) fn spawn_runtime_ui_surface(
 /// manifest before HUI builds it. This keeps HUI's private build state and all
 /// template-owned presentation components within one lifecycle.
 pub fn mount_runtime_ui_surfaces(
-    theme: Option<Res<lunco_theme::Theme>>,
+    theme: SurfaceTheme,
     mut commands: Commands,
     manifest_state: Res<RuntimeUiManifestState>,
     server: Res<AssetServer>,
@@ -393,7 +393,7 @@ pub fn mount_runtime_ui_surfaces(
         commands.entity(entity).try_insert((
             HtmlNode(surface.template.clone()),
             Styled::new(surface.stylesheet.clone()),
-            themed_inline_style(theme.as_deref()),
+            theme.inline_style(),
         ));
         surface.mounted = true;
     }
@@ -522,7 +522,7 @@ pub(crate) fn apply_runtime_ui_exposures(
     rects: Option<Res<PanelRects>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
-    theme: Option<Res<lunco_theme::Theme>>,
+    theme: SurfaceTheme,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut roots: Query<(
         Entity,
@@ -549,7 +549,7 @@ pub(crate) fn apply_runtime_ui_exposures(
     let workspace_changed = workspace
         .as_ref()
         .is_some_and(|workspace| workspace.is_changed());
-    let theme_changed = theme.as_ref().is_some_and(|theme| theme.is_changed());
+    let theme_changed = theme.is_changed();
     let window = windows.iter().next();
     let ui_scale = live_ui_scale(ui_scale.as_deref());
 
@@ -670,14 +670,7 @@ pub(crate) fn apply_runtime_ui_exposures(
         let mut properties_changed = false;
         let mut style = existing_style.as_deref().cloned().unwrap_or_default();
         let mut style_changed = false;
-        let default_theme;
-        let theme = if let Some(theme) = theme.as_deref() {
-            theme
-        } else {
-            default_theme = lunco_theme::Theme::default();
-            &default_theme
-        };
-        apply_runtime_theme(theme, &mut style, &mut style_changed);
+        theme.apply(&mut style, &mut style_changed);
         if surface.bindings.is_empty() {
             for (name, value) in &exposure.properties {
                 if let Some(rendered) = value.scalar_render() {

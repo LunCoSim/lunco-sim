@@ -97,6 +97,8 @@ impl ExposureSurface {
 pub struct EngineExposures {
     pub surfaces: HashMap<String, ExposureSurface>,
     pub revision: u64,
+    /// The value of `revision` at each namespace's last change.
+    namespace_revisions: HashMap<String, u64>,
     application_surfaces: HashSet<String>,
 }
 
@@ -105,6 +107,7 @@ impl Default for EngineExposures {
         Self {
             surfaces: HashMap::new(),
             revision: 1,
+            namespace_revisions: HashMap::new(),
             application_surfaces: HashSet::new(),
         }
     }
@@ -117,6 +120,11 @@ impl SceneResource for EngineExposures {
         self.application_surfaces = std::mem::take(&mut outgoing.application_surfaces);
         self.surfaces = outgoing
             .surfaces
+            .into_iter()
+            .filter(|(namespace, _)| self.application_surfaces.contains(namespace))
+            .collect();
+        self.namespace_revisions = outgoing
+            .namespace_revisions
             .into_iter()
             .filter(|(namespace, _)| self.application_surfaces.contains(namespace))
             .collect();
@@ -186,8 +194,10 @@ impl ExposureRefresh {
 
 /// Update writer scoped to one named exposure surface.
 pub struct ExposureWriter<'a> {
+    namespace: &'a str,
     surface: &'a mut ExposureSurface,
     revision: &'a mut u64,
+    namespace_revisions: &'a mut HashMap<String, u64>,
 }
 
 impl EngineExposures {
@@ -202,36 +212,57 @@ impl EngineExposures {
         self.application_surfaces.contains(namespace)
     }
 
+    /// Identifies the last change of one namespace: a reader of that namespace
+    /// has nothing new to read while this stays equal. Zero while the namespace
+    /// is absent.
+    pub fn namespace_revision(&self, namespace: &str) -> u64 {
+        self.namespace_revisions
+            .get(namespace)
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// Publish a complete view in one revision, including removal of retired keys.
     pub fn replace_surface(&mut self, namespace: &str, surface: ExposureSurface) {
         if self.surfaces.get(namespace) != Some(&surface) {
             self.surfaces.insert(namespace.to_owned(), surface);
             self.revision = self.revision.wrapping_add(1);
+            self.namespace_revisions
+                .insert(namespace.to_owned(), self.revision);
         }
     }
 
     /// Retire a source identity before its name can be reused.
     pub fn remove_surface(&mut self, namespace: &str) {
+        self.namespace_revisions.remove(namespace);
         if self.surfaces.remove(namespace).is_some() {
             self.revision = self.revision.wrapping_add(1);
         }
     }
 
-    pub fn writer(&mut self, namespace: &str) -> ExposureWriter<'_> {
+    pub fn writer<'a>(&'a mut self, namespace: &'a str) -> ExposureWriter<'a> {
         let surface = self.surfaces.entry(namespace.to_owned()).or_default();
         ExposureWriter {
+            namespace,
             surface,
             revision: &mut self.revision,
+            namespace_revisions: &mut self.namespace_revisions,
         }
     }
 }
 
 impl ExposureWriter<'_> {
+    fn changed(&mut self) {
+        *self.revision = self.revision.wrapping_add(1);
+        self.namespace_revisions
+            .insert(self.namespace.to_owned(), *self.revision);
+    }
+
     pub fn visible(&mut self, value: bool) {
         if self.surface.visible != value || !self.surface.presented {
             self.surface.visible = value;
             self.surface.presented = true;
-            *self.revision = self.revision.wrapping_add(1);
+            self.changed();
         }
     }
 
@@ -241,13 +272,13 @@ impl ExposureWriter<'_> {
         if self.surface.visible || self.surface.presented {
             self.surface.visible = false;
             self.surface.presented = false;
-            *self.revision = self.revision.wrapping_add(1);
+            self.changed();
         }
     }
 
     pub fn property(&mut self, name: impl AsRef<str>, value: impl Into<ExposureValue>) {
         if self.surface.set_property(name, value) {
-            *self.revision = self.revision.wrapping_add(1);
+            self.changed();
         }
     }
 
@@ -259,14 +290,14 @@ impl ExposureWriter<'_> {
     pub fn clear_properties(&mut self) {
         if !self.surface.properties.is_empty() {
             self.surface.properties.clear();
-            *self.revision = self.revision.wrapping_add(1);
+            self.changed();
         }
     }
 
     /// Remove an optional property when its source identity is unavailable.
     pub fn remove_property(&mut self, name: impl AsRef<str>) {
         if self.surface.properties.remove(name.as_ref()).is_some() {
-            *self.revision = self.revision.wrapping_add(1);
+            self.changed();
         }
     }
 
@@ -274,7 +305,7 @@ impl ExposureWriter<'_> {
     pub fn subject(&mut self, value: Option<GlobalEntityId>) {
         if self.surface.subject != value {
             self.surface.subject = value;
-            *self.revision = self.revision.wrapping_add(1);
+            self.changed();
         }
     }
 }
@@ -413,6 +444,13 @@ mod tests {
         }
         let changed = exposures.revision;
         assert!(changed > initial);
+        assert_eq!(exposures.namespace_revision("test"), changed);
+        exposures.writer("other").visible(true);
+        assert_eq!(exposures.namespace_revision("test"), changed);
+        assert_eq!(exposures.namespace_revision("absent"), 0);
+        exposures.remove_surface("other");
+        assert_eq!(exposures.namespace_revision("other"), 0);
+        let changed = exposures.revision;
 
         {
             let mut writer = exposures.writer("test");

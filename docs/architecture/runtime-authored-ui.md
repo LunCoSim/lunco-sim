@@ -337,6 +337,7 @@ The fields are:
 | `owner` | `workspace` by default. See [surface ownership](#application-and-workspace-surface-ownership) for application lifetime, callback scope, and reserved identities. |
 | `overlay` | `false` by default. Set `true` for a surface that must paint above the desktop dock shell. Authored pickable regions reserve the matching pointer areas in the shell. Use `owner` independently for lifetime. |
 | `setting_default` | Value used when `setting` is absent, including when no Twin is active. This is authored per surface; Rust has no per-setting field. |
+| `requires` | Application manifest only: a capability the application must provide (`RuntimeUiCapabilities::provide`), such as `simulator`, `scene-editor` or `modelica`. LunCoSim and Lunica read the same shipped manifest; an application without the capability does not have the surface. |
 | `interactive` | Enables input ownership for authored controls carrying HUI `on_press`; only those controls' computed Bevy UI rectangles enter the existing chrome/scene pick gate. The surface root and a `viewport` placement never claim the full window. |
 | `modal` | Requires an interactive viewport surface and makes its visible root claim the full-window scene-pick gate. This is the generic simple-modal primitive, not a rich dialog queue. |
 | `dismiss_action` | Optional authored semantic action emitted by Escape while the surface is visible. Rhai owns what dismissal means. |
@@ -918,9 +919,13 @@ The surface manifest declares each table under `tables`:
 ```
 
 `source` is one of the surface's `data_sources`; the Twin publishes its rows
-with `SetRuntimeUiDataSource`. A table has 1 to 12 columns, each a row field and
+with `SetRuntimeUiDataSource`, or an engine producer writes them as an array of
+maps under that name in the surface's `EngineExposures` namespace. Published
+Twin rows win. A table has 1 to 12 columns, each a row field and
 header text, with an optional width (`px`, `rem` or `%`; columns without one
-share the rest) and alignment (`start`, `center`, `end`). `empty` is shown while
+share the rest) and alignment (`start`, `center`, `end`). The last column may
+have the width `fit`: its texts are never cut, and the body scrolls sideways when
+the widest one does not fit. `empty` is shown while
 the source has no rows or has not been published. A publication over the data
 source limits is rejected: the rows already shown stay and a `data-rejected`
 diagnostic names the source until it is published within its limits. A row has
@@ -945,6 +950,11 @@ End move between rows and scroll the focused row into view; Enter, Space or a
 press selects the row and emits `row_action` with the row's `key` and the
 `table` id. The body scrolls with the wheel.
 
+`"row_class": "state"` adds the class `table-row-<value>` for each row's `state`
+field, for example to colour errors. `"follow_end": true` is for logs: while the
+last row is in view, new rows keep it in view; after the user scrolls up, the
+table stays where it is.
+
 The stylesheet lays out the table (`flex-direction: column` and
 a size, or `flex-grow` with `min-height: 0px`) and styles `table-header`,
 `table-heading`, `table-body`, `table-row`, `table-row-odd`,
@@ -952,7 +962,8 @@ a size, or `flex-grow` with `min-height: 0px`) and styles `table-header`,
 sets any more keeps its value, so give `table-row` and `table-cell` a value for
 everything `table-row-selected` changes. `InspectRuntimeUiTables` reports the
 headings, the number of rows, the keys of the mounted rows and of those in view,
-the scroll offset, the focused row and the selected one. A surface with a
+the cells and classes of the first one in view, the scroll offset and its limits,
+the focused row and the selected one. A surface with a
 workspace declares no tables. The editor scene test
 `scenes/tests/runtime_ui_table/runner.usda`
 (`assets/scenarios/tests/runtime_ui_table.rhai`) checks the empty state, 5,000
@@ -1346,8 +1357,9 @@ The dock tab decides when the panel shows, so `overlay`, `setting`, `gate`,
 resizing are rejected. A panel cannot float in a perspective; use a `window`
 surface for that. An id owned by a compiled panel is rejected with the
 `runtime-ui-manifest-invalid` fault. Paint the root with
-`background-color: var(--panel-background)`; without a background the scene
-shows through the tab.
+`background-color: var(--dock-background)`, the fill behind every other tab;
+without a background the scene shows through the tab. The body covers the whole
+tab, so the root also sets its own padding.
 
 `lunco-workbench-core::AuthoredPanels` carries the declarations from this
 runtime to the dock and the state of each body back. While the HTML is not on
@@ -1360,6 +1372,43 @@ retires the panels of that Twin.
 
 `scenes/tests/workbench_html_panel` and
 `scenes/tests/workbench_html_panel_invalid` are the acceptance scenes.
+
+#### Moving an egui panel to HTML
+
+Joint State, Command Deck, Console and Diagnostics are the reference. Their
+files are `assets/ui/{joint_state,command_deck,console,diagnostics}.html` with
+their stylesheets, and `scenes/tests/engine_panels.usda` tests them.
+
+1. **Publish the data.** In the domain crate, replace the `Panel` with one
+   system that writes the panel's facts to `EngineExposures`: texts, a `state`
+   word for each case the panel distinguishes, and rows for lists. Use the old
+   panel id as the namespace and call `retain_across_scenes`. Run it at 20 Hz at
+   most, and only while `WorkbenchSnapshot::is_panel_visible`. Format numbers
+   here; leave titles, hints and colours to the HTML.
+2. **Turn buttons into typed commands.** Reuse the command the button sent, or
+   add one in the domain crate that returns an error it can report.
+3. **Register the surface** in `assets/ui/runtime_surfaces.json` with the old
+   panel id as `id` and `namespace`, `"owner": "application"`, `requires`, and a
+   `panel` placement with the old slot, group and perspective. Saved layouts,
+   perspective policies and tutorial anchors (`panel.<id>`) then keep working.
+   Bindings with a `map` turn `state` into texts and, with `css: true`, into the
+   `display` of each part.
+4. **Write the HTML and CSS.** Import `engine_panel.css` for the shared parts:
+   `panel`, `panel-bar`, `panel-heading`, `panel-note`, `panel-button`,
+   `panel-empty` and `panel-table`. Buttons use
+   `on_press="runtime_ui_authored_action"` with `tag:action`.
+5. **Route the actions** to the commands in `on_action` of
+   `assets/scripting/tools/runtime_ui.rhai`.
+6. **Delete the egui panel**, its registration and its view resource.
+7. **Check it** docked, in each perspective that shows it, in every application
+   that provides its capability, and by editing the HTML and CSS while the app
+   runs. Add its behaviour to an authored scene test, and compare
+   `InterfaceTimings` before and after with
+   `scenes/tests/interface_cost/runner.usda`.
+
+The window World has no simulation components. A panel that asks "can this be
+controlled" or "is this moving" reads the mirrored role, snapshot or port
+replica, never the simulation's own component.
 
 ### Units and interface scale
 

@@ -489,6 +489,10 @@ impl Plugin for ModelicaUiPlugin {
         // supplied by `lunco-modelica-api` and installed by `ModelicaPlugin`.
 
         lunco_core::AppSceneExt::init_scene_resource::<core_observers::PlaybackEntities>(app);
+        lunco_ui::RuntimeUiCapabilities::provide(app, "modelica");
+        lunco_core::AppSceneExt::init_scene_resource::<lunco_exposure_core::EngineExposures>(app);
+        panels::console::install(app);
+        panels::diagnostics::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
@@ -508,9 +512,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(crate::ui::commands::sim::on_set_model_input_requested)
             .add_observer(panels::palette::on_clear_component_drag_payload)
             .add_observer(panels::palette::on_place_component_requested)
-            .add_observer(panels::console::on_clear_console_requested)
-            .add_observer(panels::diagnostics::on_clear_diagnostics_requested)
-            .add_observer(panels::diagnostics::on_diagnostic_jump_requested)
             .add_observer(panels::package_browser::on_open_package_class_requested)
             .add_observer(panels::experiments::on_load_experiment_requested)
             .add_observer(panels::experiments::on_export_experiment_requested)
@@ -524,7 +525,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::model_view::on_fast_run_setup_requested)
             .add_observer(clear_modelica_selection_on_twin_closed)
             .init_resource::<LogBuffer>()
-            .init_resource::<panels::diagnostics::DiagnosticsLog>()
             // Journal panel reads directly from the canonical
             // `JournalResource` in `lunco-doc-bevy`; no local cache.
             // Registration of `JournalResource` happens in
@@ -624,7 +624,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::code_editor::editor_on_doc_changed)
             .init_resource::<DocTitleGenCache>()
             .add_systems(Update, derive_doc_title)
-            .add_systems(Update, panels::diagnostics::refresh_diagnostics)
             .add_systems(Startup, register_settings_submenu)
             .add_systems(Startup, register_edit_menu)
             .init_resource::<panels::code_editor::CodeEditorMenuRequest>()
@@ -660,8 +659,6 @@ impl Plugin for ModelicaUiPlugin {
             .register_panel(panels::welcome::WelcomePanel)
             .register_panel(panels::telemetry::TelemetryPanel)
             .register_instance_panel(panels::graphs::ModelicaPlotPanel)
-            .register_panel(panels::console::ConsolePanel)
-            .register_panel(panels::diagnostics::DiagnosticsPanel)
             .register_panel(panels::journal::JournalPanel)
             .register_panel(panels::experiments::ExperimentsPanel)
             .init_resource::<lunco_experiments_ui::ExperimentVisibility>()

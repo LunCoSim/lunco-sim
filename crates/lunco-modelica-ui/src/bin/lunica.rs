@@ -144,6 +144,11 @@ fn main() {
             ));
         }
         app.add_plugins(ModelicaWorkbenchPlugin::default());
+        // The HTML panels and the Rhai policy behind their buttons.
+        app.add_plugins((
+            lunco_ui::RuntimeUiPlugin,
+            lunco_scripting_ui::RuntimeUiPolicyPlugin,
+        ));
         app.world_mut()
             .resource_mut::<lunco_workbench_browser::navigation::BrowserView>()
             .section = lunco_modelica_ui::ui::browser_section::MODELICA_BROWSER_SECTION_ID.into();

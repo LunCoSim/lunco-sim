@@ -81,21 +81,43 @@ pub(crate) fn sync_runtime_ui_theme_colors(
     }
 }
 
-/// The inline style a retained root mounts with: every theme variable its
-/// stylesheets read.
-pub(crate) fn themed_inline_style(theme: Option<&lunco_theme::Theme>) -> InlineStyle {
-    let mut style = InlineStyle::default();
-    let mut changed = false;
-    let default_theme;
-    let theme = match theme {
-        Some(theme) => theme,
-        None => {
-            default_theme = lunco_theme::Theme::default();
-            &default_theme
-        }
-    };
-    apply_runtime_theme(theme, &mut style, &mut changed);
-    style
+/// The theme variables a retained root's stylesheets read.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct SurfaceTheme<'w> {
+    theme: Option<Res<'w, lunco_theme::Theme>>,
+    dock: Option<Res<'w, lunco_workbench_core::DockBodyFill>>,
+}
+
+impl SurfaceTheme<'_> {
+    pub(crate) fn is_changed(&self) -> bool {
+        self.theme.as_ref().is_some_and(|theme| theme.is_changed())
+            || self.dock.as_ref().is_some_and(|dock| dock.is_changed())
+    }
+
+    /// Write every variable; `changed` is set when a value differs.
+    pub(crate) fn apply(&self, style: &mut InlineStyle, changed: &mut bool) {
+        let default_theme;
+        let theme = match self.theme.as_deref() {
+            Some(theme) => theme,
+            None => {
+                default_theme = lunco_theme::Theme::default();
+                &default_theme
+            }
+        };
+        apply_runtime_theme(theme, style, changed);
+        let dock = self
+            .dock
+            .as_deref()
+            .map_or(theme.tokens.overlay_backdrop, |dock| dock.0);
+        set_style_variable(style, changed, "--dock-background", css_color(dock));
+    }
+
+    /// The style a retained root mounts with.
+    pub(crate) fn inline_style(&self) -> InlineStyle {
+        let mut style = InlineStyle::default();
+        self.apply(&mut style, &mut false);
+        style
+    }
 }
 
 pub(crate) fn apply_runtime_theme(
@@ -145,10 +167,14 @@ pub(crate) fn apply_runtime_theme(
     ]
     .map(|(name, size)| (name, format!("{size}px")));
     for (name, value) in values.into_iter().chain(sizes) {
-        if style.get(name) != Some(value.as_str()) {
-            style.set(name, value);
-            *changed = true;
-        }
+        set_style_variable(style, changed, name, value);
+    }
+}
+
+fn set_style_variable(style: &mut InlineStyle, changed: &mut bool, name: &str, value: String) {
+    if style.get(name) != Some(value.as_str()) {
+        style.set(name.to_owned(), value);
+        *changed = true;
     }
 }
 

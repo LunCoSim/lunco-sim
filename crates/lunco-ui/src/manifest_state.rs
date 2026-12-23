@@ -319,8 +319,36 @@ impl RuntimeUiManifestState {
     }
 }
 
+/// What this application can show in the surfaces of the engine library's
+/// manifest. A UI plugin provides its entry while the app is built, and a
+/// surface whose `requires` names an absent entry is left out.
+#[derive(Resource, Default, Debug)]
+pub struct RuntimeUiCapabilities(HashSet<String>);
+
+impl RuntimeUiCapabilities {
+    /// Declare that `app` produces the data of surfaces that require `name`.
+    pub fn provide(app: &mut App, name: &str) {
+        app.init_resource::<Self>()
+            .world_mut()
+            .resource_mut::<Self>()
+            .0
+            .insert(name.to_owned());
+    }
+
+    /// Leave the surfaces this application can show in an engine manifest.
+    fn admit(&self, manifest: &mut RuntimeUiManifest) {
+        manifest.surfaces.retain(|surface| {
+            surface
+                .requires
+                .as_ref()
+                .is_none_or(|name| self.0.contains(name))
+        });
+    }
+}
+
 pub(crate) fn admit_runtime_ui_manifest(
     event: On<JsonAssetScopeChanged>,
+    capabilities: Res<RuntimeUiCapabilities>,
     workspace: Option<Res<WorkspaceResource>>,
     mut state: ResMut<RuntimeUiManifestState>,
     mut settings: ResMut<lunco_workspace::settings_check::TwinSettingDeclarations>,
@@ -344,6 +372,14 @@ pub(crate) fn admit_runtime_ui_manifest(
         };
         let text = document.checked_text()?;
         let mut manifest = parse_runtime_ui_manifest(&document.asset_uri, text)?;
+        if scope.twin_id.is_none() {
+            capabilities.admit(&mut manifest);
+        } else if let Some(surface) = manifest.surfaces.iter().find(|s| s.requires.is_some()) {
+            return Err(format!(
+                "surface `{}` declares `requires`, which only the engine library's manifest may use",
+                surface.id
+            ));
+        }
         for surface in &mut manifest.surfaces {
             for path in [&mut surface.template, &mut surface.stylesheet] {
                 if !path.contains("://") {
@@ -578,5 +614,34 @@ pub(crate) fn sync_runtime_ui_manifest(
         if !retained.contains(surface.id.as_str()) {
             spawn_runtime_ui_surface(&mut commands, surface, &server);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surface_needs_the_capability_it_requires() {
+        let surface = |id: &str, requires: &str| {
+            format!(
+                r#"{{"id":"{id}","title":"{id}","namespace":"{id}","template":"t.html",
+                "stylesheet":"t.css","placement":{{"mode":"viewport"}}{requires}}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"kind":"lunco.runtime-ui-manifest.v1","surfaces":[{},{},{}]}}"#,
+            surface("everywhere", ""),
+            surface("here", r#","requires":"modelica""#),
+            surface("elsewhere", r#","requires":"simulator""#),
+        );
+        let mut manifest = parse_runtime_ui_manifest("test.json", &text).expect("a valid manifest");
+        let mut app = App::new();
+        RuntimeUiCapabilities::provide(&mut app, "modelica");
+        app.world()
+            .resource::<RuntimeUiCapabilities>()
+            .admit(&mut manifest);
+        let left: Vec<_> = manifest.surfaces.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(left, ["everywhere", "here"]);
     }
 }

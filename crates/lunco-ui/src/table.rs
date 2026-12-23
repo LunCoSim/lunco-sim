@@ -11,7 +11,13 @@
 //! shown while the source has no rows, and an optional `row_action`. The Twin
 //! publishes rows with `SetRuntimeUiDataSource`; a publication over the data
 //! source limits is rejected and raises a `data-rejected` diagnostic, and the
-//! rows already shown stay.
+//! rows already shown stay. An engine producer publishes them as an array
+//! property of the surface's namespace.
+//!
+//! A log sets `follow_end`, so new rows stay in view until the user scrolls
+//! away from the last one, and gives its last column the width `fit`, so long
+//! texts are read by scrolling sideways instead of being cut. `row_class` names
+//! a row field whose value `v` adds the class `table-row-v`.
 //!
 //! Only the rows in view, a few on either side and the focused row exist as
 //! nodes; scrolling moves nodes to the rows that come into view. Every row
@@ -46,7 +52,8 @@ struct TableElement;
 /// The nodes a table owns once attached, and what they show.
 #[derive(Component)]
 struct TableParts {
-    header: Entity,
+    /// The header's cells, which follow the body sideways.
+    header_cells: Entity,
     body: Entity,
     /// As tall as all rows together; the mounted rows are placed in it.
     list: Entity,
@@ -69,6 +76,10 @@ struct TableParts {
     /// Whole rows that fit in the body.
     page: usize,
     selected: Option<String>,
+    /// The scroll offset that shows the last row.
+    end: f32,
+    /// Width of the widest row mounted since the table was last empty.
+    fit_width: f32,
     /// The place the keyboard moves focus to.
     focus_next: Option<usize>,
     /// The mounted rows no longer show the state above.
@@ -95,6 +106,16 @@ struct TableRow {
 #[lunco_core::Command(default, window)]
 pub struct InspectRuntimeUiTables {
     pub surface: String,
+}
+
+/// The column width that never cuts a text.
+const FIT: &str = "fit";
+
+fn fits(table: &RuntimeUiTableDefinition) -> bool {
+    table
+        .columns
+        .last()
+        .is_some_and(|column| column.width.as_deref() == Some(FIT))
 }
 
 /// Parse a column width: `px`, `rem` or `%`.
@@ -143,7 +164,7 @@ pub(super) fn validate_tables(surface: &RuntimeUiSurfaceDefinition) -> Result<()
             return Err(format!("{at}: a table has 1 to {MAX_COLUMNS} columns"));
         }
         let mut fields = HashSet::new();
-        for column in &table.columns {
+        for (place, column) in table.columns.iter().enumerate() {
             if column.field.trim().is_empty() || !fields.insert(column.field.as_str()) {
                 return Err(format!(
                     "{at}: every column needs a unique, non-empty field"
@@ -151,9 +172,10 @@ pub(super) fn validate_tables(surface: &RuntimeUiSurfaceDefinition) -> Result<()
             }
             if let Some(width) = &column.width
                 && parse_width(width).is_none()
+                && !(width == FIT && place + 1 == table.columns.len())
             {
                 return Err(format!(
-                    "{at}: column `{}` width `{width}` must be a positive px, rem or % length",
+                    "{at}: column `{}` width `{width}` must be a positive px, rem or % length, or `fit` for the last column",
                     column.field
                 ));
             }
@@ -170,6 +192,13 @@ pub(super) fn validate_tables(surface: &RuntimeUiSurfaceDefinition) -> Result<()
             return Err(format!(
                 "{at}: `empty` is the text shown while there are no rows"
             ));
+        }
+        if table
+            .row_class
+            .as_ref()
+            .is_some_and(|field| field.trim().is_empty())
+        {
+            return Err(format!("{at}: `row_class` must name a row field"));
         }
         if table
             .row_action
@@ -192,6 +221,13 @@ fn tables_of(
 }
 
 fn cell_node(column: &RuntimeUiTableColumn) -> Node {
+    if column.width.as_deref() == Some(FIT) {
+        return Node {
+            flex_grow: 1.0,
+            flex_shrink: 0.0,
+            ..default()
+        };
+    }
     match column.width.as_deref().and_then(parse_width) {
         Some(width) => Node {
             width,
@@ -203,6 +239,15 @@ fn cell_node(column: &RuntimeUiTableColumn) -> Node {
             flex_basis: Val::Px(0.0),
             ..default()
         },
+    }
+}
+
+fn cell_layout(column: &RuntimeUiTableColumn) -> TextLayout {
+    let layout = TextLayout::justify(justify(column.align.as_deref()));
+    if column.width.as_deref() == Some(FIT) {
+        layout.with_no_wrap()
+    } else {
+        layout
     }
 }
 
@@ -233,7 +278,7 @@ fn spawn_cells(
                         ..cell_node(column)
                     },
                     Text::new(text),
-                    TextLayout::justify(justify(column.align.as_deref())),
+                    cell_layout(column),
                     ClassList::new("table-cell"),
                     Pickable::IGNORE,
                     ChildOf(row),
@@ -243,13 +288,17 @@ fn spawn_cells(
         .collect()
 }
 
-fn row_classes(place: usize, selected: bool) -> String {
+fn row_classes(place: usize, selected: bool, class: &str) -> String {
     let mut classes = "table-row".to_owned();
     if place % 2 == 1 {
         classes.push_str(" table-row-odd");
     }
     if selected {
         classes.push_str(" table-row-selected");
+    }
+    if !class.is_empty() {
+        classes.push_str(" table-row-");
+        classes.push_str(class);
     }
     classes
 }
@@ -305,13 +354,24 @@ fn attach_tables(
         let header = commands
             .spawn((
                 Node {
-                    flex_direction: FlexDirection::Row,
                     flex_shrink: 0.0,
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                Pickable::IGNORE,
+                ChildOf(entity),
+            ))
+            .id();
+        let header_cells = commands
+            .spawn((
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    flex_grow: 1.0,
                     ..default()
                 },
                 ClassList::new("table-header"),
                 Pickable::IGNORE,
-                ChildOf(entity),
+                ChildOf(header),
             ))
             .id();
         let empty = commands
@@ -363,7 +423,7 @@ fn attach_tables(
             ))
             .id();
         commands.entity(entity).insert(TableParts {
-            header,
+            header_cells,
             body,
             list,
             ruler,
@@ -378,6 +438,8 @@ fn attach_tables(
             row_height: 0.0,
             page: 1,
             selected: None,
+            end: 0.0,
+            fit_width: 0.0,
             focus_next: None,
             stale: false,
         });
@@ -388,7 +450,7 @@ fn attach_tables(
 fn read_tables(
     mut commands: Commands,
     manifest_state: Res<RuntimeUiManifestState>,
-    forms: Res<RuntimeUiForms>,
+    sources: SurfaceRows,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
     mut tables: Query<(Entity, &Tags, &mut TableParts)>,
@@ -424,17 +486,22 @@ fn read_tables(
                 || parts.namespace != surface.namespace
                 || parts.key_field != key_field
             {
-                commands.entity(parts.header).despawn_children();
+                commands.entity(parts.header_cells).despawn_children();
                 for column in &table.columns {
                     commands.spawn((
                         cell_node(column),
                         Text::new(column.header.clone()),
-                        TextLayout::justify(justify(column.align.as_deref())),
+                        cell_layout(column),
                         ClassList::new("table-heading"),
                         Pickable::IGNORE,
-                        ChildOf(parts.header),
+                        ChildOf(parts.header_cells),
                     ));
                 }
+                commands.entity(parts.body).insert(RuntimeUiScrollArea {
+                    horizontal: fits(table),
+                    vertical: true,
+                });
+                parts.fit_width = 0.0;
                 for row in parts.rows.drain(..) {
                     commands.entity(row.entity).try_despawn();
                 }
@@ -450,19 +517,19 @@ fn read_tables(
             }
         }
 
-        if parts.revision.is_some() && !forms.is_changed() {
+        if parts.revision.is_some() && !sources.is_changed() {
             continue;
         }
         let Some(source) = parts.built_for.as_ref().map(|table| table.source.clone()) else {
             continue;
         };
-        let revision = forms.data_source_revision(&parts.namespace, &source);
+        let revision = sources.revision(&parts.namespace, &source);
         if parts.revision == Some(revision) {
             continue;
         }
         // Published rows all have a key of their own.
-        let order: Vec<String> = forms
-            .published_rows(&parts.namespace, &source)
+        let order: Vec<String> = sources
+            .get(&parts.namespace, &source)
             .unwrap_or_default()
             .iter()
             .map(|row| field_text(row, &parts.key_field))
@@ -480,6 +547,9 @@ fn read_tables(
         }
         parts.revision = Some(revision);
         parts.stale = true;
+        if parts.order.is_empty() {
+            parts.fit_width = 0.0;
+        }
         if let Ok(mut node) = nodes.get_mut(parts.empty) {
             let display = if parts.order.is_empty() {
                 Display::Flex
@@ -497,10 +567,10 @@ fn read_tables(
 #[allow(clippy::too_many_arguments)]
 fn mount_rows(
     mut commands: Commands,
-    forms: Res<RuntimeUiForms>,
+    sources: SurfaceRows,
     mut tables: Query<(Entity, &mut TableParts)>,
     mut bodies: Query<(&ComputedNode, &mut ScrollPosition), With<RuntimeUiScrollArea>>,
-    rulers: Query<&ComputedNode>,
+    laid_out: Query<&ComputedNode>,
     mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
     mut focus: ResMut<InputFocus>,
@@ -516,7 +586,7 @@ fn mount_rows(
             continue;
         };
         // A hidden table has no layout and keeps the height it had.
-        if let Ok(ruler) = rulers.get(parts.ruler) {
+        if let Ok(ruler) = laid_out.get(parts.ruler) {
             let height = ruler.size().y * ruler.inverse_scale_factor();
             if height > 0.0 && (height - parts.row_height).abs() > 0.01 {
                 parts.row_height = height;
@@ -547,6 +617,33 @@ fn mount_rows(
         }
         // Fewer rows can leave the offset past the end until the next layout.
         let end = (count as f32 * row_height - view).max(0.0);
+        if end != parts.end {
+            if table.follow_end && scroll.y >= parts.end - 1.0 {
+                scroll.y = end;
+            }
+            parts.end = end;
+        }
+        if fits(&table) {
+            // A row is as wide as the list, or overflows it while its text is
+            // longer than any before it.
+            let widest = parts
+                .rows
+                .iter()
+                .filter_map(|row| laid_out.get(row.entity).ok())
+                .map(|row| row.content_size().x * row.inverse_scale_factor())
+                .fold(parts.fit_width, f32::max);
+            parts.fit_width = widest;
+            if let Ok(mut list) = nodes.get_mut(parts.list)
+                && list.min_width != Val::Px(widest)
+            {
+                list.min_width = Val::Px(widest);
+            }
+            if let Ok(mut header) = nodes.get_mut(parts.header_cells)
+                && header.left != Val::Px(-scroll.x)
+            {
+                header.left = Val::Px(-scroll.x);
+            }
+        }
         let places = mounted_places(
             scroll.y.clamp(0.0, end),
             view,
@@ -575,8 +672,8 @@ fn mount_rows(
                 list.height = height;
             }
         }
-        let published = forms
-            .published_rows(&parts.namespace, &table.source)
+        let published = sources
+            .get(&parts.namespace, &table.source)
             .unwrap_or_default();
         let before: Vec<Entity> = parts.rows.iter().map(|row| row.entity).collect();
         let mut kept: HashMap<String, MountedRow> = HashMap::new();
@@ -598,7 +695,13 @@ fn mount_rows(
         let mut rows = Vec::with_capacity(places.len());
         for place in places {
             let key = parts.order[place].clone();
-            let classes = row_classes(place, parts.selected.as_ref() == Some(&key));
+            let class = table
+                .row_class
+                .as_deref()
+                .zip(published.get(place))
+                .map(|(field, row)| field_text(row, field))
+                .unwrap_or_default();
+            let classes = row_classes(place, parts.selected.as_ref() == Some(&key), &class);
             // A property that no rule sets any more keeps its value, so a node
             // passes only to a row with the same classes.
             let mut reuse = || {
@@ -814,12 +917,13 @@ fn on_inspect_runtime_ui_tables(
                 )
             })
         };
-        let (scroll, scroll_max) = nodes
+        let class_of = |row: &MountedRow| HookValue::str(row.classes.clone());
+        let (scroll, scroll_max, scroll_x_max) = nodes
             .get(parts.body)
             .map(|(_, computed, _, position)| {
                 let scale = computed.inverse_scale_factor();
-                let max = (computed.content_size().y - computed.size().y).max(0.0) * scale;
-                (position.map_or(0.0, |position| position.y), max)
+                let max = (computed.content_size() - computed.size()).max(Vec2::ZERO) * scale;
+                (position.map_or(0.0, |position| position.y), max.y, max.x)
             })
             .unwrap_or_default();
         let empty_shown = nodes
@@ -874,6 +978,10 @@ fn on_inspect_runtime_ui_tables(
             ("visible_rows", keys(&mut in_view.iter().copied())),
             ("first_visible_cells", HookValue::Array(first_cells)),
             (
+                "first_visible_classes",
+                in_view.first().map_or(HookValue::Unit, |row| class_of(row)),
+            ),
+            (
                 "selected",
                 parts
                     .selected
@@ -883,6 +991,7 @@ fn on_inspect_runtime_ui_tables(
             ("empty_shown", HookValue::Bool(empty_shown)),
             ("scroll", HookValue::Float(f64::from(scroll))),
             ("scroll_max", HookValue::Float(f64::from(scroll_max))),
+            ("scroll_x_max", HookValue::Float(f64::from(scroll_x_max))),
             ("body_rect", rect(parts.body).unwrap_or(HookValue::Unit)),
             ("focused", focused),
         ]));
@@ -939,10 +1048,17 @@ mod tests {
         let good = r#"[{"id":"t","source":"crops","empty":"None",
             "columns":[{"field":"name","header":"Crop","width":"10rem"},{"field":"yield","header":"Yield","align":"end"}]}]"#;
         assert!(validate_tables(&surface(good)).is_ok());
+        assert!(
+            validate_tables(&surface(
+                &good.replace("\"align\":\"end\"", "\"width\":\"fit\"")
+            ))
+            .is_ok()
+        );
         for bad in [
             good.replace("\"crops\",\"empty\"", "\"other\",\"empty\""),
             good.replace("\"empty\":\"None\"", "\"empty\":\" \""),
             good.replace("10rem", "10em"),
+            good.replace("10rem", "fit"),
             good.replace("\"end\"", "\"right\""),
             good.replace("\"field\":\"yield\"", "\"field\":\"name\""),
             r#"[{"id":"t","source":"crops","empty":"None","columns":[]}]"#.to_owned(),
