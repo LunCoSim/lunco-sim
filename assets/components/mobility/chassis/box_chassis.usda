@@ -8,6 +8,7 @@
 def Cube "Chassis" (
     kind = "subcomponent"
     prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+    doc = "Unit box chassis with integral corner guards, service grilles and edge rails. Set the envelope on the chassis so the trim follows the hull."
 )
 {
     double size = 1.0
@@ -29,5 +30,10 @@ def Cube "Chassis" (
             token outputs:surface
             uniform asset info:wesl:sourceAsset = @lunco://shaders/rover_hull.wesl@
         }
+    }
+    def Xform "Trim" (
+        prepend references = @lunco://components/mobility/chassis/box_trim.usda@</ChassisTrim>
+    )
+    {
     }
 }
