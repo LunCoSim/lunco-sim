@@ -65,22 +65,6 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 - **Output goes under `~/.cache/...`**, never `/tmp` (root partition) and never
   the repo.
 
-## Record on a rented GPU
-
-Takes can be recorded, and cut into a film, without using this computer.
-[`scripts/cloud_job.py`](../../scripts/cloud_job.py) runs on a rented Vast.ai
-machine: it records a list of offscreen takes with a published nightly (they
-are in the releases of LunCoSim/lunco-sim-updates), checks
-the frame counts, can cut them into a film with voice, music and captions,
-uploads the results to Backblaze B2, reports to a URL and ends the rental. LunCo
-starts it from Hyperdrive, workflow "Video production: record takes and cut films
-in the cloud", which holds the keys. The header of the script describes the job.
-
-A run costs money, so get the user's limit first. It records only scenes
-packaged in that build: a change that is not in a nightly yet cannot be recorded
-this way. The machine's owner can read everything on it, so never send a private
-Twin or an account key.
-
 ## Offscreen mode: what to know
 
 - `--offscreen` is GPU-full windowless — NOT `--no-ui` (which drops the GPU and
